@@ -18,7 +18,6 @@ import { useState, type FormEvent, type JSX, type KeyboardEvent } from "react";
 
 import {
   CalendarClock,
-  FileText,
   Globe,
   MoreHorizontal,
   Pencil,
@@ -33,13 +32,12 @@ import {
   Textarea,
 } from "@admin/components/ui";
 import { useUpdateRelease } from "@admin/hooks/queries/useReleases";
-import { cn } from "@admin/lib/utils";
 import type { Release } from "@admin/types/releases";
 
 import { releaseErrorMessage } from "./release-error";
 import type { ReleaseRowStatus } from "./release-list";
 import { releaseWhenLine } from "./release-page";
-import { ReleaseStatusBadge } from "./ReleaseListCells";
+import { ReleaseStatusBadge, SingleDocumentMark } from "./ReleaseListCells";
 import type { ReleaseRowAction } from "./ReleaseRowActionDialog";
 import { releaseActionsFor, type OpenDialog } from "./ReleaseRowMenu";
 
@@ -151,11 +149,10 @@ function WhenLine({
   return (
     <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm text-muted-foreground">
       {status ? <ReleaseStatusBadge status={status} /> : null}
+      {/* The mark every list of releases draws, as tall as the state
+          badge beside it, so the page and the lists mark it one way. */}
       {release.kind === "single" ? (
-        <span className="inline-flex h-[22px] items-center gap-1 rounded-sm border border-border px-1.5 text-xs text-muted-foreground">
-          <FileText className="size-3" aria-hidden />
-          Single document
-        </span>
+        <SingleDocumentMark className="h-[22px]" />
       ) : null}
       <CalendarClock className="ml-1 size-4 shrink-0" aria-hidden />
       {time ? (
@@ -382,7 +379,7 @@ function HeaderActions({
                 <DropdownMenuItem
                   key={offer.id}
                   onSelect={() => onOpenDialog({ release, action: offer.id })}
-                  className={cn(offer.destructive && "text-danger-text")}
+                  variant={offer.destructive ? "destructive" : undefined}
                 >
                   {offer.label}
                 </DropdownMenuItem>

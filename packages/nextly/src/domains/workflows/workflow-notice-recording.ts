@@ -14,20 +14,20 @@
  *
  * The notice's email job is queued beside it only where the site sends email (core's email
  * service is registered and configured) and the trigger's switch in the workflow's settings is not
- * off. The bell's notice is recorded either way.
+ * off. The notice in the person's Inbox is recorded either way.
  *
  * Everything the transaction cannot ask without a second connection is read on the pool first
  * ({@link prepareNoticeTelling}): whether the notices table exists, whether email is sent, the
  * workflows' settings and the collections' names.
  *
  * @module domains/workflows/workflow-notice-recording
- * @experimental Until the notices feature is complete.
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import { container } from "../../di/container";
 import { entryHeadingSource } from "../../lib/entry-heading";
+import { documentSubjectId } from "../../services/lib/document-notices";
 import type { CollectionRegistryService } from "../collections/services/collection-registry-service";
 import type { ContentEventActor } from "../content-events/actor";
 import type { EmailService } from "../email/services/email-service";
@@ -42,7 +42,6 @@ import {
   type ReviewDocument,
 } from "./review-state-repository";
 import {
-  documentSubjectId,
   WORKFLOW_APPROVED_NOTICE,
   WORKFLOW_ASSIGNED_NOTICE,
   WORKFLOW_CHANGES_REQUESTED_NOTICE,
@@ -326,6 +325,8 @@ async function tellOne(
       // The part, its review cycle and its new revision: each part's move is its own occurrence.
       occurrence: JSON.stringify([notice.part, cycle, notice.revision]),
       data: await dataOf(tx, telling, notice),
+      // Whom the act counts as: the notices service tells nobody of their own.
+      actor: telling.accountable,
     },
     tx
   );

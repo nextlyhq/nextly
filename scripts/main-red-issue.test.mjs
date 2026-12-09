@@ -37,7 +37,7 @@ const placed = status => ({ [`GET repos/${REPO}/compare/${OLDER}...${SHA}`]: { s
 const issue = (jobs, sha = OLDER, state = "open") => ({
   number: 7,
   state,
-  title: `main is red: Browser tests on ${sha.slice(0, 9)}`,
+  title: `main is red: Browser tests part on ${sha.slice(0, 9)}`,
   body: `<!-- main-red ${JSON.stringify({ sha, jobs })} -->\nmain is red`,
 });
 
@@ -79,7 +79,7 @@ describe("the issue on main", () => {
     const [created] = writes();
     expect(created.key).toBe(`POST repos/${REPO}/issues`);
     expect(created.body.labels).toEqual([LABEL]);
-    expect(created.body.title).toBe(`main is red: Browser tests on ${SHA.slice(0, 9)}`);
+    expect(created.body.title).toBe(`main is red: Browser tests part on ${SHA.slice(0, 9)}`);
     expect(created.body.body).toContain(`https://github.com/${REPO}/actions/runs/${RUN}`);
     expect(created.body.body).toContain(`<!-- main-red {"sha":"${SHA}","jobs":["e2e"],"run":${RUN}} -->`);
     expect(writes()).toHaveLength(1);
@@ -96,7 +96,7 @@ describe("the issue on main", () => {
     const { fetchImpl, writes } = api({ [labelled]: [issue(["e2e"])], ...placed("ahead"), [runJobs]: { jobs: [] } });
     expect(await main(env(all("success", { e2e: "failure" })), { fetchImpl })).toBe(0);
     expect(writes().map(call => call.key)).toEqual([`PATCH repos/${REPO}/issues/7`]);
-    expect(writes()[0].body.title).toBe(`main is red: Browser tests on ${SHA.slice(0, 9)}`);
+    expect(writes()[0].body.title).toBe(`main is red: Browser tests part on ${SHA.slice(0, 9)}`);
   });
 
   it("closes the open one once every job it names has passed, saying on which commit", async () => {
@@ -125,7 +125,7 @@ describe("the issue on main", () => {
     expect(await main(env(untested), { fetchImpl: first.fetchImpl })).toBe(0);
     const [updated] = first.writes();
     expect(updated.body.body).toContain(`<!-- main-red {"sha":"${SHA}","jobs":["e2e","dev-reload"],"run":${RUN}} -->`);
-    expect(updated.body.title).toBe(`main is red: Browser tests, Dev reload applies a saved schema edit on ${SHA.slice(0, 9)}`);
+    expect(updated.body.title).toBe(`main is red: Browser tests part, Dev reload applies a saved schema edit on ${SHA.slice(0, 9)}`);
 
     // Once dev reload has run its test and passed, only the job still failing stays named.
     const retested = all("success", { e2e: "failure" }, { "dev-reload": { tested: "true" } });
@@ -212,7 +212,7 @@ describe("the issue on main", () => {
       "2026-10-27T01:00:01.000Z   ✘  2 [chromium] › tests/dashboard/cards.spec.ts:40:5 › draws the saved layout (5.1s)",
       "2026-10-27T01:00:02.000Z   ✘  2 [chromium] › tests/dashboard/cards.spec.ts:40:5 › draws the saved layout (retry #1) (5.0s)",
     ].join("\n");
-    const jobs = { jobs: [{ id: 91, name: "Browser tests", conclusion: "failure" }] };
+    const jobs = { jobs: [{ id: 91, name: "Browser tests part (page builder 2 of 3)", conclusion: "failure" }] };
     const read = api({ ...label, [labelled]: [], [runJobs]: jobs, [`GET repos/${REPO}/actions/jobs/91/logs`]: log });
     expect(await main(env(all("success", { e2e: "failure" })), { fetchImpl: read.fetchImpl })).toBe(0);
     const body = read.writes()[0].body.body;

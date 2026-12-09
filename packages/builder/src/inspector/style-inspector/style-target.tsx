@@ -19,6 +19,7 @@
  */
 
 import type {
+  BlockDocument,
   BreakpointSet,
   NamedClass,
   NodeStyles,
@@ -26,16 +27,18 @@ import type {
   StyleState,
   TokenMode,
 } from "@nextlyhq/blocks-engine";
-import { findNode, getBlock } from "@nextlyhq/blocks-engine";
+import { findNode, getBlock, walkNodes } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
-import type { EditorState } from "../../editor-state";
 import type { BuilderOp } from "../../op-vocabulary";
 import type {
   PageClassBlocks,
   SharedStylesAccess,
 } from "../../panels/design/shared-styles-panel";
 import { useSurvivingReport } from "../../shell/builder-notices";
+import type { EditorState } from "../../store/editor-state";
+import type { EditClasses } from "../../styles/block-style-actions";
+import { appliedClasses } from "../../styles/class-library";
 import { ClassSelector } from "../../styles/class-selector";
 import {
   sharedStyleReachSentence,
@@ -84,6 +87,13 @@ export interface SharedStylesHost {
   readonly usage?: SharedStylesAccess["usage"];
   /** The blocks on the open page wearing each style. */
   readonly pageBlocks?: PageClassBlocks;
+  /**
+   * The whole-list class write, for what a style holds beside its values (a
+   * block style's icon). Absent: those can't be changed here.
+   *
+   * @experimental Settles with button styles that carry an icon.
+   */
+  readonly editClasses?: EditClasses;
 }
 
 /**
@@ -98,8 +108,30 @@ export type StyleTarget =
       readonly kind: "shared";
       readonly worn: readonly SharedStyleRow[];
       readonly style: SharedStyleRow;
+      /**
+       * The block types it is judged by, which rows fit: those of the blocks
+       * on the page wearing it. Absent, the edited block's own type (a block
+       * style's).
+       */
+      readonly wornBy?: readonly string[];
       /** Why its values can't be changed, when they can't. */
       readonly readOnly: string | undefined;
+      /**
+       * Set while the style is edited on its own and the panel's cascade is
+       * the page's compile of a stand-in block of its type: the block's
+       * provenance is then the style's, so an empty field shows what it
+       * inherits and from where. "worn" for a style a block wears, whose
+       * values the stand-in carries as its own; "own" for the type's own
+       * style, whose values the compile lays over the type's defaults, as
+       * it does for every block of the type.
+       */
+      readonly standIn?:
+        | { readonly kind: "worn" }
+        | {
+            readonly kind: "own";
+            /** Each declaration the own style writes, by `declarationKey`. */
+            readonly writes: ReadonlySet<string>;
+          };
       /** Apply a change to its styles and store it; resolves to the refusal, or nothing. */
       readonly write: (
         change: SharedStyleChange
@@ -113,6 +145,54 @@ function lockedStyleReason(name: string): string {
 
 /** Nothing worn, as one value rather than a fresh array each render. */
 const NONE: readonly SharedStyleRow[] = Object.freeze([]);
+
+/** No block types, as one value. */
+const NO_TYPES: readonly string[] = Object.freeze([]);
+
+/** The blocks on a page wearing a shared style: their ids and their types. */
+export interface StyleWearers {
+  readonly ids: ReadonlySet<string>;
+  readonly types: readonly string[];
+}
+
+/**
+ * The blocks on a page wearing a shared style, as the page renders a block's
+ * classes (`appliedClasses`), components composed in: the one reading of who
+ * wears it, from which the blocks an edit reaches and the block types it is
+ * judged by are both taken.
+ */
+export function styleWearers(
+  document: BlockDocument,
+  library: readonly NamedClass[],
+  styleId: string
+): StyleWearers {
+  const ids = new Set<string>();
+  const types = new Set<string>();
+  walkNodes(document.nodes, node => {
+    if ((node.classes ?? []).length === 0) return;
+    if (
+      appliedClasses(library, node.classes ?? []).some(
+        choice => choice.id === styleId
+      )
+    ) {
+      ids.add(node.id);
+      types.add(node.type);
+    }
+  });
+  return { ids, types: [...types] };
+}
+
+/**
+ * The block types of the blocks on a page wearing a shared style: what a
+ * shared style edited from one of them is judged by.
+ */
+export function wearerTypes(
+  document: BlockDocument,
+  library: readonly NamedClass[],
+  styleId: string
+): readonly string[] {
+  return styleWearers(document, library, styleId).types;
+}
 
 /**
  * The target for the selected block: the chosen shared style while the block
@@ -166,6 +246,15 @@ export function useStyleTarget(
       ? worn.find(row => row.id === chosen.id)
       : undefined;
   const queued = useQueuedStyles(read, host);
+  const readId = read?.id;
+  // Read again only as the page or the library changes, not per render.
+  const wornBy = React.useMemo(
+    () =>
+      readId === undefined || library === undefined
+        ? NO_TYPES
+        : wearerTypes(editor.composed() ?? editor.document, library, readId),
+    [editor, library, readId]
+  );
   if (read === undefined || host === undefined || queued === undefined) {
     return { target: { kind: "block", worn }, choose, held };
   }
@@ -174,6 +263,7 @@ export function useStyleTarget(
       kind: "shared",
       worn,
       style: queued.style,
+      wornBy,
       readOnly: !host.mayChange
         ? NO_DESIGN_RIGHT
         : read.locked

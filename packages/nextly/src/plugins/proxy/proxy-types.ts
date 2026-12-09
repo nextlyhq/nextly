@@ -20,9 +20,19 @@ export interface ProxyAnswer {
    */
   response?: Response;
   /**
+   * Serve the request from this address of the same site instead, as
+   * `NextResponse.rewrite` does: a path such as `/admin/api/files?name=a`,
+   * read against the request's own address. The visitor's address stays the
+   * one asked, and the site's own Proxy is not called. The first handler, in
+   * plugin order, to give a `response` or a `rewrite` answers; a rewrite to
+   * another origin is passed over, as if the handler had given none, so a
+   * handler can never send a request off the site.
+   */
+  rewrite?: string;
+  /**
    * Headers set on whatever is served: the page, prerendered ones included,
-   * or the response a handler answered with. A later plugin's value for a
-   * header replaces an earlier one's.
+   * the response a handler answered with, or the address a rewrite serves.
+   * A later plugin's value for a header replaces an earlier one's.
    */
   headers?: Record<string, string>;
   /**
@@ -43,6 +53,27 @@ export interface ProxyAnswer {
 export interface PluginProxyHandler {
   /** Names the handler in logs. Unique within the plugin. */
   name: string;
+  /**
+   * Whether `request` is one only this handler can answer: an address no
+   * page of the site serves, such as a file the plugin makes. Asked before
+   * Nextly has started, with no context, so it reads the request alone and
+   * must be quick. Where it says yes, a Proxy still starting waits for the
+   * start, up to a limit, rather than send the request on to a page that
+   * would answer not found; every other request is never held. A handler
+   * without it is never waited for.
+   */
+  claims?(request: Request): boolean;
+  /**
+   * What to answer `request` with before Nextly has started, where the
+   * request alone says: asked with no context, so it reads the request alone
+   * and must be quick, as `claims` is. Where it gives a `response` or a
+   * `rewrite`, that is the answer, sent at once without waiting for the
+   * start, and no handler's `handle` is asked; anything else is left to
+   * `handle` once Nextly has started. Never asked once Nextly has started:
+   * `handle` answers from then on, in plugin order with every other
+   * handler. One that throws answers nothing.
+   */
+  answerBeforeStart?(request: Request): ProxyAnswer | undefined;
   /**
    * Asked about `request` with the plugin's own context. Return what to do,
    * or nothing to leave the request alone.

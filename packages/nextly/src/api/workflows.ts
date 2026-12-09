@@ -10,7 +10,6 @@
  * changes, and the version and revision the caller saw.
  *
  * @module api/workflows
- * @experimental
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { z } from "zod";
@@ -27,6 +26,7 @@ import { toNextlyAuthError } from "../auth/middleware/to-nextly-error";
 import type { RequestActor } from "../auth/request-actor";
 import { container } from "../di/container";
 import {
+  SCHEMA_CHANGE_PERMISSIONS,
   SYSTEM_READ_POLICY,
   SYSTEM_WRITE_POLICY,
   type RouteGrant,
@@ -38,6 +38,7 @@ import {
   documentTableOn,
 } from "../domains/workflows/part-versions";
 import { readableAttachedEntities } from "../domains/workflows/readable-attached";
+import { workflowFallbacks } from "../domains/workflows/registry";
 import {
   assignMany,
   reviewStateOf,
@@ -62,6 +63,7 @@ import {
   type WaitingPosition,
 } from "../domains/workflows/waiting-cursor";
 import {
+  listWorkflowCandidates,
   listWorkflowSummaries,
   readWorkflowSettingsView,
   refuseDefinitionKeys,
@@ -102,8 +104,6 @@ import { nextlyValidationFromZod } from "./zod-to-nextly-error";
 
 /**
  * A document as a request names it: an entry of a collection by its id, or a Single by its slug.
- *
- * @experimental
  */
 export type NamedDocument =
   | { collection: string; id: string }
@@ -113,8 +113,6 @@ export type NamedDocument =
  * A document of a move over several that was refused, named as the request named it: a Single by
  * its slug alone, so a refusal (one for a Single the caller may not read included) never tells
  * the caller its stored id.
- *
- * @experimental
  */
 export interface NamedRefusal {
   document: NamedDocument;
@@ -274,8 +272,6 @@ const SettingsChangeBody = z
 /**
  * The shapes a document, a collection or Single, a part and what was seen of it are named in, for
  * another door that parses its own, stricter input from them, so every door names them alike.
- *
- * @experimental
  */
 export const workflowInputShapes = { DocumentRef, EntityRef, Part, Seen };
 
@@ -290,8 +286,6 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
  * Who asks, as each check needs them: the read checks' user and scope, and the step's caller. Null
  * is trusted server code (the Direct API's default), which no read check holds back and which
  * takes a step as the system.
- *
- * @experimental
  */
 export type WorkflowAsker = {
   user: UserContext;
@@ -305,8 +299,6 @@ export type WorkflowAsker = {
  * The asker an authenticated caller is: built with the shared reader constructor, so the read
  * checks judge them as every other read route does, a key by its own scope, never its owner's.
  * A key is named by `apiKeyId`, as the history of its moves names it.
- *
- * @experimental
  */
 export async function workflowAskerOf(
   auth: AuthContext,
@@ -367,6 +359,18 @@ const SETTINGS_READ: RouteGrant = {
     ...SYSTEM_WRITE_POLICY.settings.update.anyOf,
   ],
 };
+
+/** A list's meta where the list is answered whole, on one page. */
+function wholeList(total: number) {
+  return {
+    total,
+    page: 1,
+    limit: total,
+    totalPages: 1,
+    hasNext: false,
+    hasPrev: false,
+  };
+}
 
 /** Who a settings change is recorded as: the person, or the key itself. */
 const actorOf = (asker: WorkflowAsker): RequestActor | null => {
@@ -512,6 +516,8 @@ async function waitingItemsFor(
     /** Where a cursor walk resumes: read from past it. */
     after?: WaitingPosition;
     collection?: string;
+    /** Whether each item's last move is read (`WaitingQuery.withLastMoves`): yes unless `false`. */
+    withLastMoves?: boolean;
   }
 ) {
   const readable = await readableAttached(asker);
@@ -521,6 +527,9 @@ async function waitingItemsFor(
     limit: query.limit,
     offset: query.offset,
     ...(query.after === undefined ? {} : { after: query.after }),
+    ...(query.withLastMoves === undefined
+      ? {}
+      : { withLastMoves: query.withLastMoves }),
     readsEntity: (kind, slug) =>
       Promise.resolve(
         readable.has(slug) &&
@@ -544,8 +553,6 @@ async function waitingItemsFor(
  * The documents of `collection` with a part waiting for `asker`, by the waiting list's own read,
  * no more than `cap` waiting parts' worth: a collection list's `_waitingForMe` filter keeps these.
  * `capped` says more may wait than were read, so the list's total is a floor.
- *
- * @experimental
  */
 export async function waitingEntryIds(
   asker: WaitingAsker,
@@ -556,6 +563,8 @@ export async function waitingEntryIds(
     limit: cap,
     offset: 0,
     collection,
+    // The filter keeps documents by id alone: no part's last move is read for it.
+    withLastMoves: false,
   });
   const ids = [
     ...new Set(
@@ -573,8 +582,6 @@ export async function waitingEntryIds(
 /**
  * What waits for `asker`, a page at a time: the waiting list's own answer, which its route and the
  * dashboard's Needs attention count both read, so the two never disagree.
- *
- * @experimental
  */
 export async function waitingPage(
   asker: WaitingAsker,
@@ -741,8 +748,6 @@ async function assignmentsOf(
 /**
  * What the REST routes and the Direct API both run, each input parsed at the boundary as a
  * request body is: one implementation, so the two doors answer one caller alike.
- *
- * @experimental
  */
 export const workflowOperations = {
   /**
@@ -869,17 +874,31 @@ export const workflowOperations = {
   async list(asker: WorkflowAsker) {
     await assertGrant(asker, SETTINGS_READ);
     const items = await listWorkflowSummaries(adapter());
-    return {
-      items,
-      meta: {
-        total: items.length,
-        page: 1,
-        limit: items.length,
-        totalPages: 1,
-        hasNext: false,
-        hasPrev: false,
-      },
-    };
+    return { items, meta: wholeList(items.length) };
+  },
+
+  /**
+   * The workflows a Schema Builder collection or Single may name, each with its stages as every
+   * surface shows them (`listWorkflowCandidates`). Asked of what the Builder's schema saves ask,
+   * every one of them, not of reading settings: a schema editor picks a workflow without
+   * necessarily being allowed to read Settings.
+   */
+  async candidates(asker: WorkflowAsker) {
+    for (const permission of SCHEMA_CHANGE_PERMISSIONS) {
+      await assertGrant(asker, permission);
+    }
+    const items = await listWorkflowCandidates(adapter());
+    return { items, meta: wholeList(items.length) };
+  },
+
+  /**
+   * The Schema Builder collections and Singles whose workflow this start could not use, each with
+   * why (`workflowFallbacks`): read by whoever may read the workflows list.
+   */
+  async fallbacks(asker: WorkflowAsker) {
+    await assertGrant(asker, SETTINGS_READ);
+    const items = [...workflowFallbacks()];
+    return { items, meta: wholeList(items.length) };
   },
 
   /** A workflow's settings, as they read now. */
@@ -945,6 +964,16 @@ const ROUTES: Record<
 > = {
   async listWorkflows(_request, asker) {
     const { items, meta } = await workflowOperations.list(asker);
+    return configurationResponse(respondList(items, meta));
+  },
+
+  async listWorkflowCandidates(_request, asker) {
+    const { items, meta } = await workflowOperations.candidates(asker);
+    return configurationResponse(respondList(items, meta));
+  },
+
+  async listWorkflowFallbacks(_request, asker) {
+    const { items, meta } = await workflowOperations.fallbacks(asker);
     return configurationResponse(respondList(items, meta));
   },
 
@@ -1049,8 +1078,6 @@ const ROUTES: Record<
 /**
  * Every `/workflows/...` route, dispatched by the method the route parser names. Private to the
  * session, refusals included: what a caller may see of review state depends on who asks.
- *
- * @experimental
  */
 export const handleWorkflowRequest = privateToSession(
   withErrorHandler(

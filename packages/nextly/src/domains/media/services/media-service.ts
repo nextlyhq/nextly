@@ -83,6 +83,8 @@ import type {
   ImageProcessor,
   ImageValidity,
 } from "../../../storage/image-processor";
+import { StorageReadTooLargeError } from "../../../storage/read-errors";
+import { readStoredMediaBytes } from "../../../storage/read-stored-media";
 import type { IStorageAdapter } from "../../../storage/types";
 import {
   isImageMimeType,
@@ -812,13 +814,54 @@ export class MediaService {
   }
 
   /**
+   * The stored bytes of media item `mediaId`, as stored: the original, never
+   * a resized copy. At most `maxBytes` are read: an item larger than that is
+   * refused with `STORAGE_READ_TOO_LARGE` before any byte is read, by the size
+   * the library records, and the read itself is capped too, so a caller is
+   * never handed more than it can hold. `null` when the item's record is there
+   * and its stored file is not; a missing item is NOT_FOUND, as `findById`
+   * answers.
+   *
+   * It checks no access itself: a plugin reaches it through the facade's
+   * checked reads, which judge its caller first, as for `findById`.
+   *
+   * @experimental
+   */
+  // Reached through the plugin facade's checked reads
+  // (`MEDIA_READ_OPTIONS_AT`), picked by name, which the dead-code gate
+  // cannot trace.
+  // fallow-ignore-next-line unused-class-member
+  async readBytes(
+    mediaId: string,
+    options: { readonly maxBytes: number },
+    context: RequestContext = {}
+  ): Promise<Buffer | null> {
+    const item = await this.findById(mediaId, context);
+    if (item.size > options.maxBytes) {
+      throw new StorageReadTooLargeError(
+        `media/${mediaId}`,
+        options.maxBytes,
+        item.size
+      );
+    }
+    const storage = this.getStorage();
+    if (storage === null) {
+      throw NextlyError.internal({
+        logContext: { reason: "media-storage-missing", mediaId },
+      });
+    }
+    return readStoredMediaBytes(storage, item.filename, options.maxBytes);
+  }
+
+  /**
    * @experimental Whether anything uses the item: a document's field, or an
    * avatar or logo that keeps its address. In use whenever that cannot be
    * known yet (no usage record, or one not built for older content), so a
    * caller deleting unused items never deletes on a guess.
    */
-  // Reached through the plugin facade's read list (`PLUGIN_MEDIA_READS`),
-  // picked by name, which the dead-code gate cannot trace.
+  // Reached through the plugin facade's checked reads
+  // (`MEDIA_READ_OPTIONS_AT`), picked by name, which the dead-code gate
+  // cannot trace.
   // fallow-ignore-next-line unused-class-member
   async isInUse(mediaId: string): Promise<boolean> {
     return this.legacyMediaService.isInUse(mediaId);

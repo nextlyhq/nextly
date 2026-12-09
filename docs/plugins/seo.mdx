@@ -163,8 +163,8 @@ bulk insert can omit it too, because that path does not apply nested defaults. S
 | `nosnippet`          | checkbox | No text under the page's link in any Google result                                                                                                                       |
 | `noimageindex`       | checkbox | Asks Google not to index the pictures on the page                                                                                                                        |
 | `unavailableAfter`   | date     | When the page leaves search. After it, the page is served `noindex` and leaves the sitemap and `llms.txt`                                                                |
-| `noarchive`          | checkbox | Asks search engines not to keep a stored copy. Google doesn't use it                                                                                                     |
-| `nocache`            | checkbox | The same request, as some search engines spell it. Google doesn't use it                                                                                                 |
+| `noarchive`          | checkbox | Asks search engines not to keep a stored copy. Google doesn't use it; Bing also keeps the page out of Copilot's answers and AI training                                  |
+| `nocache`            | checkbox | The same request, as some search engines spell it. Google doesn't use it; with it, Bing's Copilot uses only the page's address, title and snippet                        |
 
 <Callout type="warn">
 **Ticking `noindex` does not on its own keep a page out of search results.** The plugin
@@ -275,7 +275,9 @@ The tab shows, in order:
   from, such as "Empty uses the Posts pattern: `{Title} | {Site name}`" or "Empty uses the
   post's excerpt": the content type's pattern, one of the page's own fields, or the site's
   defaults. Typing marks it **Typed for this page**, with one action, **Go back to
-  automatic**, that empties it again.
+  automatic**, that empties it again. While a field is automatic it is empty, so its text
+  can't be selected or edited in place: **Edit the automatic text**, under it, puts that
+  text in the field with the cursor at its end, to change from there.
 - **Advanced**, closed until opened: hiding the page from search, its official address
   (the canonical), a different title and description when shared, the share image, the
   [structured data type](#structured-data), with what the type still lacks, and
@@ -361,25 +363,27 @@ in `optionalDependsOn`.
 
 ## Configuration
 
-| Option            | Type                                                             | Default            | What it does                                                                                                     |
-| ----------------- | ---------------------------------------------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| `collections`     | `string[]`                                                       | every type         | The collections that get the `seo` group, where the site names its types                                         |
-| `singles`         | `string[]`                                                       | none               | The Singles that get the `seo` group, such as a homepage, where the site names its types                         |
-| `exclude`         | `string[]`                                                       | none               | Experimental. Types left without SEO, where no list is named                                                     |
-| `include`         | `string[]`                                                       | none               | Experimental. Plugin collections given SEO as well, where no list is named                                       |
-| `fields`          | `FieldConfig[]`                                                  | the nine above     | The fields placed inside the group                                                                               |
-| `baseUrl`         | `string`                                                         | the request origin | The site's production origin, for every address the sitemap and robots.txt name                                  |
-| `sitemap`         | `boolean`, or `{ collections, maxUrlsPerFile, maxBytesPerFile }` | `true`             | Controls the sitemap at `/sitemap.xml`                                                                           |
-| `robots`          | `boolean`                                                        | `true`             | Controls `/robots.txt`                                                                                           |
-| `aiCrawlers`      | `"all"`, `"search"` or `"block"`                                 | `"all"`            | What robots.txt asks AI crawlers, until the SEO settings choose                                                  |
-| `hiddenTypes`     | `string[]`                                                       | none               | Content types hidden from search as a whole, until the SEO settings name some                                    |
-| `structuredData`  | `{ brand, types, defaultAuthor, breadcrumbs }`                   | none               | Brand facts, and each content type's [structured data](#structured-data) type and fields                         |
-| `socialCard`      | `{ siteName, language, xAccount }`                               | none               | The site's name, language and X account on every page's [social card](#social-cards)                             |
-| `pagePermissions` | `boolean`                                                        | `false`            | Gives a page's SEO a [permission of its own](#who-may-change-seo), per content type                              |
-| `nextBuildDir`    | `string`                                                         | `".next"`          | Where `next build` writes, if `next.config` sets `distDir`: read for [pages built in code](#pages-built-in-code) |
-| `gonePage`        | `string`                                                         | none               | Experimental. The site's own page shown with a [Gone (410)](#redirects) answer, such as `"/gone"`                |
-| `urlFor`          | `(entry, collection) => string \| null \| undefined`             | none               | Deprecated: no longer shapes the sitemap. Declare `publicAddress` instead                                        |
-| `basePath`        | `string`, or a function                                          | none               | Deprecated, as `urlFor`                                                                                          |
+| Option            | Type                                                                              | Default            | What it does                                                                                                                         |
+| ----------------- | --------------------------------------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `collections`     | `string[]`                                                                        | every type         | The collections that get the `seo` group, where the site names its types                                                             |
+| `singles`         | `string[]`                                                                        | none               | The Singles that get the `seo` group, such as a homepage, where the site names its types                                             |
+| `exclude`         | `string[]`                                                                        | none               | Experimental. Types left without SEO, where no list is named                                                                         |
+| `include`         | `string[]`                                                                        | none               | Experimental. Plugin collections given SEO as well, where no list is named                                                           |
+| `fields`          | `FieldConfig[]`                                                                   | the nine above     | The fields placed inside the group                                                                                                   |
+| `baseUrl`         | `string`                                                                          | the request origin | The site's production origin, for every address the sitemap, robots.txt, llms.txt and copies name                                    |
+| `sitemap`         | `boolean`, or `{ collections, maxUrlsPerFile, maxBytesPerFile }`                  | `true`             | Controls the sitemap at `/sitemap.xml`                                                                                               |
+| `robots`          | `boolean`                                                                         | `true`             | Controls `/robots.txt`                                                                                                               |
+| `aiCrawlers`      | `"all"`, `"search"` or `"block"`                                                  | `"all"`            | What robots.txt asks AI crawlers, until the SEO settings choose                                                                      |
+| `hiddenTypes`     | `string[]`                                                                        | none               | Content types hidden from search as a whole, until the SEO settings name some                                                        |
+| `structuredData`  | `{ brand, people, types, defaultAuthor, breadcrumbs }`                            | none               | Brand facts, [People](#people-one-person-on-every-page), and each content type's [structured data](#structured-data) type and fields |
+| `socialCard`      | `{ siteName, language, xAccount }`                                                | none               | The site's name, language and X account on every page's [social card](#social-cards)                                                 |
+| `pagePermissions` | `boolean`                                                                         | `false`            | Gives a page's SEO a [permission of its own](#who-may-change-seo), per content type                                                  |
+| `nextBuildDir`    | `string`                                                                          | `".next"`          | Where `next build` writes, if `next.config` sets `distDir`: read for [pages built in code](#pages-built-in-code)                     |
+| `codeAddresses`   | `{ [route]: params function, or { params, markdown } }`                           | none               | Experimental. [Pages built in code no build names](#pages-a-build-cant-name), and the Markdown of their copies                       |
+| `gonePage`        | `string`                                                                          | none               | Experimental. The site's own page shown with a [Gone (410)](#redirects) answer, such as `"/gone"`                                    |
+| `feeds`           | `{ [name]: { path, sources, title, description, link, limit, everyPage, guid } }` | none               | Experimental. The site's [RSS feeds](#rss-feeds)                                                                                     |
+| `urlFor`          | `(entry, collection) => string \| null \| undefined`                              | none               | Deprecated: no longer shapes the sitemap. Declare `publicAddress` instead                                                            |
+| `basePath`        | `string`, or a function                                                           | none               | Deprecated, as `urlFor`                                                                                                              |
 
 ## The sitemap and robots.txt
 
@@ -394,6 +398,11 @@ own: see [Answering a file at the site root](/docs/plugins/routes#answering-a-fi
 Every published page of each content type that declares a public address, Singles
 included, at that address. The homepage is listed like any other page: a Single or an entry
 whose address is `/`.
+
+[Page Builder](/docs/page-builder) pages are listed too, in each language they are published
+in, at the address the Page Builder serves them at. The page set as the homepage is listed at
+its language's home root (`/`, or `/de` for a language served under a prefix), never at its own
+address.
 
 Whether a page is listed is decided from the same answer its head is built from, so the two
 never disagree. A page is listed when all of these hold:
@@ -439,9 +448,18 @@ On a site with several languages, each page is listed once in every language it 
 published in, at the address that language serves it at, such as `/en/blog/hello` and
 `/de/blog/hallo`, each with its [language links](#languages).
 
-While the address record catches up at start, the sitemap answers `503` with
-`Retry-After: 120` and `cache-control: no-store`, so no crawler or cache keeps a list that
-leaves out pages whose addresses are not recorded yet.
+The sitemap is listed from the address record, which the plugin brings up to date at start
+where content was saved while it was absent or a deploy moved addresses. A server that has
+just started waits a few seconds for that check, which on a site already up to date is a
+read or two, so its first request is answered as any other. Where the record is behind, the
+request brings it up to date itself, awaited, for up to five seconds, and a later request
+goes on from where it stopped: on a serverless host, where nothing runs between requests,
+the catch-up still finishes. Until it does, the sitemap is served from the copy kept from its
+last answer, with `Last-Modified` and `cache-control: public, max-age=60`; with no copy kept
+yet, it answers `503` with `Retry-After: 120` and `cache-control: no-store`, so no crawler or
+cache keeps a list that leaves out pages whose addresses are not recorded yet. A copy is kept
+only for the site's own address (`baseUrl` or its production addresses), and only of the
+sitemap, a list of addresses.
 
 Each entry carries:
 
@@ -478,8 +496,12 @@ in the types it covers, bypassing per-collection read access. Declaring a public
 states that a type's pages are public. To keep a type's pages out, hide the type
 (`hiddenTypes`), or list only some collections with `sitemap: { collections: [...] }`.
 
-It is built from the database on every request. Set `baseUrl` so the answer can be cached,
-and cache `/sitemap.xml` in front of the site on a large one.
+It is built from the database when asked. Set `baseUrl` so the answer can be cached: naming
+the site by its own address, the sitemap, robots.txt, llms.txt and llms-full.txt are each
+answered with `Cache-Control: public, max-age=0, s-maxage=300, stale-while-revalidate=3600`,
+so a CDN in front of the site (Vercel's, for one) keeps each for five minutes and serves it
+for an hour more while it fetches a fresh one, and crawlers don't each rebuild the file. A
+browser asks again every time. An answer while the record catches up keeps its own headers.
 
 </Callout>
 
@@ -536,11 +558,46 @@ These are requests. Well-behaved tools follow them; some ignore them. Asking Goo
 use your pages for AI training (`Google-Extended`) also limits what Gemini can use from
 them. Google Search and Bing are not affected by any choice.
 
+`"search"` and `"block"` also write the shared AI-training opt-out, a group of its own that
+names a policy token rather than a crawler:
+
+```txt
+User-agent: __usage_ai-training
+Disallow: /
+```
+
+AI companies that read it don't train on the pages it disallows; `Disallow: /` covers every
+page, the admin and your own rules' paths included. A `User-agent: *` group never applies to
+the token, so it is always named. Anthropic honours it now, and Google and Microsoft plan to in
+2027; it is an individual IETF draft (`draft-kelley-aipref-training-preference-signal`), not yet
+a standard. `"all"` writes nothing for it.
+
 The crawler names come from each provider's own page (OpenAI, Anthropic, Google, Apple, Common
-Crawl, Meta, Amazon, Perplexity, DuckDuckGo and Mistral), last checked on 13 November 2026. Two crawlers are never asked to stay away, because they visit only what the site itself
+Crawl, Meta, Amazon, Perplexity, DuckDuckGo and Mistral), last checked on 27 November 2026. Two crawlers are never asked to stay away, because they visit only what the site itself
 asked for: OpenAI's ads checker `OAI-AdsBot`, which visits only pages submitted as ads in
 ChatGPT, and `Google-CloudVertexBot`, which crawls only for a Vertex AI agent the site's owner
 set up.
+
+Six fetch a page because a person asked for it, and their providers say robots.txt may not
+apply to them: `ChatGPT-User`, `Perplexity-User`, `meta-externalfetcher`, `Amzn-User`,
+`Google-Agent` and `Google-GeminiNotebook`. `"block"` still asks them to stay away; the
+settings screen lists them apart, as "User-triggered: robots.txt may not apply".
+
+#### A Content-Signal line
+
+**Add a Content-Signal line**, a tick under the AI tools choice, off by default, states the
+choice in the group for every crawler:
+
+```txt
+User-agent: *
+Content-Signal: search=yes, ai-input=yes, ai-train=yes
+Allow: /
+```
+
+`"all"` writes `ai-train=yes`, `"search"` `ai-train=no`, and `"block"` `ai-input=no` and
+`ai-train=no`; `search=yes` always. Content-Signal is Cloudflare's proposal, not a standard:
+some scanners and Cloudflare read it, and crawlers that don't know it skip it, so no rule of
+the file changes with it. The tick is saved with your own rules, so it needs no migration.
 
 ### Your own rules
 
@@ -564,12 +621,14 @@ Each line is read as you type, the way crawlers read robots.txt:
   **Block these pages anyway**. The confirmation is kept with the rules' text and the pages it
   named, so it is asked again when either changes. Each such page stays an error on the
   problem list while the rule stands.
-- A misspelt rule (`Dissalow`) is warned about. A line that is not a standard rule, such as
-  `Content-Signal`, is kept with a note that crawlers may ignore it.
+- A misspelt rule (`Dissalow`) is warned about. A line that is not a standard rule is kept with
+  a note that crawlers may ignore it; a `Content-Signal` line's note also points to the tick
+  above, so the site doesn't state its preference twice.
 - A group naming a crawler is followed by that crawler instead of the rules for every crawler,
   Nextly's own included. For an AI crawler, such as `User-agent: GPTBot`, it is joined with the
   group the AI tools choice writes for it, so a page the choice keeps it from opens only with an
-  `Allow` line; the screen says so.
+  `Allow` line; the screen says so. A group naming `__usage_ai-training` joins the opt-out
+  group the choice writes in the same way.
 - A rule needs a `User-agent` line above it, and a line holding a control character is
   refused, so nothing in the box can start a group of its own you did not write.
 
@@ -581,9 +640,15 @@ plugin's rules are not the ones crawlers read; the plugin reads the site's robot
 production address for that header, at most every ten minutes. The rules are a new field of the settings Single: a site that applies its schema with
 migrations runs `nextly migrate:create` and then `nextly migrate` after upgrading.
 
+### Outside robots.txt
+
 robots.txt can't take a site out of Google's AI Overviews or AI Mode without taking it out of
-Google Search: they read pages with Google Search's own crawler. A page's snippet controls
-keep its text out of them.
+Google Search: they read pages with Google Search's own crawler. Search Console's
+**Settings > Search generative AI** setting leaves a site out of AI Overviews, AI Mode and
+Discover's AI features, and Google says it isn't a ranking signal; a page's snippet controls
+keep one page's text out of them. Bing Webmaster Tools sets whether Bing may use your pages
+for AI training and for grounding Copilot's answers, from 15 December 2026. The settings
+screen's **Outside robots.txt** row links to both.
 
 ### The site's address, and why it affects caching
 
@@ -591,7 +656,8 @@ Both files name the site by one of its production addresses, read as the page's 
 them: `NEXTLY_PRODUCTION_ADDRESSES` first, the one a request reached where it is among them.
 Without one, `baseUrl` is used: an absolute `http(s)` origin with no path, query, fragment
 or credentials. An invalid value throws when the plugin is constructed, so a typo fails at
-boot. A page whose canonical is on another of the site's addresses is listed in that
+boot; with the sitemap off, an invalid value is left out instead, while a valid one still
+names the site in llms.txt and the plain-text copies. A page whose canonical is on another of the site's addresses is listed in that
 address's sitemap.
 
 Without either, each request's own origin is used. That is right for a single-origin deployment,
@@ -736,13 +802,30 @@ for a few seconds after the last save, so a burst of saves makes one notice, and
 the save has finished: a save never waits for IndexNow, and a working draft's save sends
 nothing.
 
-The site proves it owns its pages with a key served at its root, `/<key>.txt`, answered by the
-site's [Proxy](/docs/plugins/proxy) while IndexNow is on. The key is made the first time a
-notice is sent and kept encrypted in the plugin's settings. Every notice goes to
-`api.indexnow.org` only. A refused key (`403` or `422`), a rate limit (`429`) or an endpoint
-that cannot be reached is shown on the Connections tab and listed on the problem list until a
-later notice goes through; the next change is sent again. Notices name the site's production
-address, so IndexNow needs one saved.
+The site proves it owns its pages with a key served at its root, `/<key>.txt`, while IndexNow
+is on. `withNextly()` in `next.config` rewrites that address to the plugin, so the key needs no
+Proxy; a site with a [Proxy](/docs/plugins/proxy) answers it there too. A site not wrapped in
+`withNextly()` adds the rewrite itself, after its own files:
+
+```ts
+// next.config.ts, in rewrites().afterFiles
+{ source: "/:key([0-9a-f]{32}).txt", destination: "/admin/api/indexnow-key/:key" }
+```
+
+Switching IndexNow on in Settings › Connections first reads the key file at the site's
+production address, as Bing will, making the key if there is none yet. Where the file doesn't
+answer with the key, the switch stays off and says so, with **Check again**: Bing refuses every
+notice from a site whose key it can't read. While IndexNow is on, the row shows **Key file:
+answering ✓** and the file is read again once a day. The key is kept encrypted in the plugin's
+settings and never shown in the admin.
+
+Every notice goes to `api.indexnow.org` only. Its `200` is shown as sent. A `202` means the
+notice was received and the key will be read later, so the plugin reads the key file then too:
+the notice is shown as accepted where the file answers, and as a refused key where it doesn't. A
+refused key (`403` or `422`), a rate limit (`429`) or an endpoint that cannot be reached is
+shown on the Connections tab and listed on the problem list until a later notice goes through;
+the next change is sent again. Notices name the site's production address, so IndexNow needs
+one saved.
 
 The plugin may reach only `api.indexnow.org`, `oauth2.googleapis.com`, `www.googleapis.com`
 and `searchconsole.googleapis.com`, each request given ten seconds and following no redirect.
@@ -789,37 +872,59 @@ Settings > Search engines and AI**. Few tools read them today, so neither is on 
 
 - **`/llms.txt`** is a plain list of the site's pages, in the format the
   [llms.txt proposal](https://llmstxt.org) sets out: the site's name as the heading, its
-  default description beneath it, and each page as a link under its content type, with the
-  title and description its head carries, worked out from what the public may read of the
-  page; a page the public may not read is listed by its address alone. It lists exactly the pages the sitemap lists, by
+  default description beneath it, and each page as a link under its section (its content type,
+  unless you [shape the files](#shaping-the-files)), by its
+  [own name](#a-pages-own-name) and with the description its head carries, worked out from
+  what the public may read of the page; a page the public may not read is listed by its
+  address alone. It lists exactly the pages the sitemap lists, by
   the same rules, so a draft, a hidden page or a page whose canonical points elsewhere is
   never in it. Until it is switched on, `/llms.txt` is not found. Like the sitemap, it
-  answers `503` while the address record catches up at start.
+  waits for the address record at start, and answers `503` while a real catch-up outlasts that
+  wait. No copy of it, or of `llms-full.txt`, is kept to serve meanwhile: they carry pages'
+  titles, descriptions and words, which a kept copy would go on serving after the public may
+  no longer read them.
   **What AI tools should know**, on the same tab, is the site's own words placed under the
   summary, as the proposal allows: plain sentences and lists, a line beginning with `#`
-  escaped so it never becomes a heading.
+  escaped so it never becomes a heading. The proposal reserves headings for its sections of
+  links, so a section of your own goes in **Your own sections** instead
+  ([Shaping the files](#shaping-the-files)).
 - **`/llms-full.txt`**, its own switch, served only beside llms.txt and off by default:
-  llms.txt's head, then every page llms.txt lists, in its order, each as its title, its
-  address (`Source:`) and the words of its plain-text copy. A page the public may not read
-  is named by its address alone. It stops before a page that would take it past 5 MB and
-  ends by pointing to llms.txt for the rest. llms.txt links it while it is on. It is not
+  llms.txt's head, then every page llms.txt lists, in its order, each as its own name, its
+  address (`Source:`) and the words of its plain-text copy. A page built in code is written
+  from the Markdown `codeAddresses` gives for it, else from the page as it renders, four
+  pages at a time and within 20 seconds for the whole file; a page whose words can't be had
+  (it doesn't render, or the file's time ran out) is written with its description and listed
+  under **Problems**. A page the public may not read is named by its address alone. It stops before a page that would take it past its
+  size, 5 MB unless you choose a smaller one, and ends by pointing to llms.txt for the rest;
+  **Problems** then lists it as **llms-full.txt stops short**, with how many pages it left out. llms.txt links it while it is on. It is not
   part of the llms.txt proposal; some tools ask for it (ChatGPT's fetcher most, by one
   vendor's logs), others read llms.txt and each page's copy instead.
 - **Plain-text copies** add a text version of each page the sitemap lists, at the page's
   address with `.md` added: `/blog/hello.md` for `/blog/hello`, and `/index.md` for the
   home page (and for any address ending in a slash; `/index.html.md` answers too). The copy
   starts with front matter naming the page (`title` and `description` as its head carries
-  them, `url`, and `last_updated`, as the sitemap dates it), then the page's title as a
-  heading, then the words of its text, long text, rich text and picture fields, in the
-  order its type declares them, those inside its groups and repeaters included. Rich
+  them, `url`, and `last_updated`, as the sitemap dates it), then the page's own name as a
+  heading, then the words of its fields, in the order its type declares them, those inside
+  its groups and repeaters included. Text holding HTML (a site that colours a word with a
+  `<span>`) is written as the words it shows. Rich
   text's headings, lists, links, quotes, code, tables and images are written as Markdown,
   with the bold, italic, struck-through and code a reader sees inside a line; a picture
   field shows its image with its alt text; every link and image written from the site's
   root is made whole (`https://example.com/pricing`). A field group's rich text is read
-  too. A page's SEO fields, its address, fields holding a choice, a number or a date, and
-  other documents read with it, such as an author, are left out. With copies on,
+  too. A fact that means nothing without its name is written beside its field's label: a
+  choice as `Pricing: Free` (the option's label, not its stored value), a ticked box as
+  `Official: yes`, a text field holding only a web or mail address as
+  `Repository: <https://…>`, chips as a list under the label, and another page a
+  relationship names, where the public may read it, as `Author: Sam`, linked to its address
+  where it has one. A page's SEO fields, its address, numbers, dates, code, JSON and
+  pictures drawn in SVG (an icon, a logo) are left out. With copies on,
   `/llms.txt` links each page's copy, and each listed page's head links its copy with
-  `<link rel="alternate" type="text/markdown">`.
+  `<link rel="alternate" type="text/markdown">`. Each server's Proxy learns whether copies
+  are on in the background, reading the setting at most once a minute, so switching copies
+  on or off reaches the `.md` addresses within about a minute. A copy a CDN already keeps is
+  served until it expires, so switching copies off can take up to ten minutes to show there
+  (see the caching below). With copies off, the Proxy leaves every `.md` address to the site, its own Proxy step or route answering it as
+  without the plugin.
 
 A copy is read as a visitor with no session reads the page: the Public role's grants, the
 type's read rule and each field's read rule decide what is in it, so a field kept from the
@@ -831,7 +936,11 @@ linked as the home page itself. A copy's words are escaped
 where Markdown would read them as markup, so it says what the page shows.
 
 A copy at its `.md` address is served as `text/markdown; charset=utf-8`, cacheable for five
-minutes (`Cache-Control: public, max-age=300`), with `X-Robots-Tag: noindex` and a `Link`
+minutes and five more while a fresh one is fetched
+(`Cache-Control: public, max-age=300, s-maxage=300, stale-while-revalidate=300`), so a page
+changed or taken down loses its old copy within ten. Without `baseUrl` or a production
+address, a copy names the page at the host the request reached, which its sender chooses, and
+is sent with `Cache-Control: no-store` instead. It carries `X-Robots-Tag: noindex` and a `Link`
 header naming its page as canonical, so search engines keep listing the page and not the
 copy; with llms.txt on, the `Link` header also points to it (`rel="describedby"`), as the
 [llms.txt proposal](https://llmstxt.org) suggests.
@@ -845,11 +954,33 @@ default, for one) would otherwise serve Markdown at the page's address. It is ne
 noindex there, so a cache's mistake can never mark the page. A browser never asks for
 Markdown, so it is always served the page.
 
+The Proxy reads nothing on a request for a copy at its `.md` address: where copies are on,
+or a server has not read the setting yet, it serves the request from the plugin's copy route, `/admin/api/plain-copy-files`, under the Nextly handler a scaffolded
+project mounts at `/admin/api`, and the visitor's address stays the `.md` one. A site that
+mounts the handler elsewhere (`withNextly({ apiRoute })`) doesn't get its copies at `.md`
+addresses yet: the rewrite always names `/admin/api`. On a host
+such as Vercel the Proxy runs in the visitor's region, often far from the site's database,
+and its answers are never cached; the route runs beside the site's other functions, where
+its reads are quick and its answer can be cached. A server that has only just started does
+the same at once, with nothing started. The route waits for the address record to catch up,
+for a few seconds at most. Past that wait, it answers `503` with `cache-control: no-store` and
+a `Retry-After` header, as the sitemap does, rather than the not-found page a reader might
+keep. Where no copy is served at the address (copies are off, no listed page is there, or a
+page of the site is at that address), the route answers with what the site serves there: it
+asks the site for the address, at the language's own domain where the request reached one the
+site configures, else at its production address (or `baseUrl`), as a visitor does, and passes
+on the answer, the page's own status and headers included. Without either, it answers not
+found, since it never fetches another host a request names. Asked for at the page's own
+address, a copy is answered by the Proxy and never held: the page is served until the copy can
+be.
+
 No reader is told apart by who it is: neither output looks at the user agent, and every
 reader asking the same way gets the same answer. llms.txt is its own file. A copy is
-answered by the site's [Proxy](/docs/plugins/proxy), so the site needs its `proxy.ts`, as
-[redirects](#redirects) do, and its matcher must reach addresses ending in `.md`: a matcher
-that leaves out every address with a dot in its last part leaves the copies to the site. A
+reached through the site's [Proxy](/docs/plugins/proxy), so the site needs its `proxy.ts`, as
+[redirects](#redirects) do, with the matcher `nextlyProxyMatcher` holds, which reaches
+addresses ending in `.md`: a matcher that leaves out every address with a dot in its last part
+leaves the copies to the site. Until the Proxy has handled a request, Settings keeps the switch
+off and says why, and Problems lists copies switched on but not served. A
 site that ships its own `public/llms.txt` or `app/llms.txt/route.ts` keeps serving it.
 
 A copy is made from the page as it is stored, the fields the site renders, wherever those
@@ -862,10 +993,298 @@ the site names one; it reads its `<main>` (or its body, without the header and f
 its headings, paragraphs, lists, links, quotes, code, tables and described images as
 Markdown; scripts, styles, navigation, forms, dialogs and anything hidden are left out, and an
 image with no alt text is decoration, said nothing of. Such a copy is kept for five minutes.
-Its front matter is the page's head. Where the page does not answer with HTML in ten seconds,
-a page built in code has no copy, and the request is the site's to answer; a page whose fields
-hold only its title keeps the copy made from them. With copies on, llms.txt links these pages'
-copies too, and their head links them.
+Its front matter is the page's head. Where the page does not answer with HTML in ten seconds
+(an error, a redirect, a page over 6 MB, or one with no main content), its copy is its name
+and its description, never an empty page, and **Problems** lists it as **Plain-text copy
+could not be made**, with why (`status 500`, `timed out after 10 s`) and a **Try again** link
+to where it was asked for: its copy, or llms-full.txt. A copy made with the page's words, once
+it renders or once it has stored words of its own, takes the problem off.
+With copies on, llms.txt links these pages' copies too, and their head links them.
+
+### Shaping the files
+
+With llms.txt on, **SEO > Settings > Search engines and AI** shapes both files. Every choice is
+kept in one new field of the settings Single (`aiFiles`), so a site that applies its schema with
+migrations runs `nextly migrate:create` and then `nextly migrate` after upgrading; until it does,
+the files are written as before.
+
+- **Sections of llms.txt** lists the groups its pages are listed under, in their order: each
+  content type by its label, every Single's page under **Pages**, and the pages built in code by
+  the folder they fill (`/docs` and `/docs/start` under **Docs**, a page such as `/pricing` at
+  the root under **Other pages**). Rename a group, move it up or down, and give two groups one
+  heading to list them as one section. **Optional** lists a group's pages under the
+  `## Optional` section, written last, which the [llms.txt proposal](https://llmstxt.org) lets AI
+  tools skip when they need less. **Leave out** takes a group out of llms.txt and llms-full.txt;
+  the sitemap still lists its pages.
+- **Your own sections** adds sections of links llms.txt lists besides your pages: a heading, and
+  one link a line as a Markdown list item, `- [API reference](https://example.com/api): Every endpoint`.
+  An address from the site's root (`/pricing`) is made whole. Headings and links are plain words:
+  markup, a heading's `#` or an address that is not a web address is refused. A section with a
+  heading of your pages' joins it, after its pages; one named **Optional** is listed last.
+- **What llms-full.txt holds**: every page llms.txt lists, the pages of the sections you choose,
+  or the pages whose address starts with one of the paths you write, one a line (`/docs/` takes
+  in `/docs` and every page under it), so a site can publish its docs alone. **Stops at** chooses
+  its size, from 1 to 5 MB.
+- **Folders with their own files** gives a folder its own llms files, one folder a line:
+  `docs` serves `/docs/llms.txt` and, with llms-full.txt on, `/docs/llms-full.txt`, each holding
+  only the pages under `/docs`, named by the site and the folder (`# Acme: Docs`). The proposal
+  has a file cover the addresses under its path, and an AI tool use the most specific one. The
+  site's llms.txt names each folder's file after its feeds. Another folder's address is not found.
+  `withNextly()` sends these addresses to the plugin, as it does the feeds; a site whose own
+  dynamic route answers one passes `folderLlmsFiles: false` (see
+  [Answering a file at the site root](/docs/plugins/routes#answering-a-file-at-the-site-root)).
+- **Preview of llms.txt** shows its first 200 lines with the choices as you edit them, before you
+  save, and before llms.txt is switched on.
+
+A content type's row on **Content types** lists its fields under **In plain-text copies**, ticked
+while its `.md` copies and llms-full.txt write them; untick one, such as a button's label or a
+field of notes for staff that the public may read but the page never shows, to leave it out. A
+field copies don't write (a number, a date, code, JSON, or a Page Builder layout, whose words come
+from the rendered page) is shown greyed. A field the site's code
+leaves out is greyed too:
+
+```ts
+import { defineCollection, text } from "nextly/config";
+
+export const Tools = defineCollection({
+  slug: "tools",
+  fields: [
+    text({ name: "name" }),
+    // Never in a plain-text copy or llms-full.txt, whatever the settings say.
+    text({ name: "ctaLabel", custom: { seo: { copy: false } } }),
+  ],
+});
+```
+
+`custom: { seo: { copy: false } }` leaves the field out at any depth, inside a group or a
+repeater too. A field group (a component) is copied as the rich text it holds, read from its
+stored value, so a field inside one is left out by unticking the field group itself.
+
+### A page's own name
+
+llms.txt, llms-full.txt and each copy's heading list a page by its own name, the one
+structured data names the page by (`WebPage.name`), with no markup and without the site's
+name its title ends with: `Pricing`, not `Pricing | Acme`. It is the name the page's route
+gives it in structured data where it gives one; else the first of the type's title fields
+with a value; else the title the page's route gives its head; else its head's title. A home
+page is named by its whole title, which is the site's own.
+
+A type's title fields are the field the `titleFields` option names for it, then the field its
+admin names its entries by (`admin.useAsTitle`), then `title`, `name` and `heading`. The same
+fields fill `{Title}` in a [title pattern](#title-patterns).
+
+A Single's `title` is Nextly's own unless the Single declares it: filled from its label, such
+as "Blog Page". It names the page only where nothing else does, so a Single with a heading of
+its own, or a route that gives its head a title, is named by that instead. Name the field
+yourself where neither fits:
+
+```ts
+import { seoPlugin } from "@nextlyhq/plugin-seo";
+
+seoPlugin({
+  titleFields: { "single:blog": "hero.heading", posts: "headline" },
+});
+```
+
+Keys are a collection's slug or `single:<slug>`; values a field's name or a dotted path into a
+group. A value that is neither is refused when the site starts.
+
+## RSS feeds
+
+Experimental. The plugin serves the site's RSS 2.0 feeds, each named in the `feeds` option:
+where it is served, what it is made from and how many of the newest items it holds. Feed
+readers, newsletter tools and some AI tools follow a site's feed to learn what is new. There
+is no feed until the options name one, and no admin screen for them: a feed is code, set
+where the site sets its plugin, so adding one needs no migration.
+
+```ts
+import { seoPlugin, type FeedItem } from "@nextlyhq/plugin-seo";
+
+// Pages the site builds in code, such as a changelog's release notes.
+const releases = [
+  {
+    version: "1.4.0",
+    title: "Feeds for every section",
+    date: "2026-11-26",
+    summary: "Each section of the site can have a feed of its own.",
+  },
+];
+
+function releaseNotes(): FeedItem[] {
+  return releases.map(release => ({
+    id: `release:${release.version}`,
+    title: release.title,
+    url: `/changelog#${release.version}`,
+    published: release.date,
+    description: release.summary,
+  }));
+}
+
+seoPlugin({
+  collections: ["posts", "tools"],
+  baseUrl: "https://example.com",
+  feeds: {
+    everything: { path: "/feed.xml", sources: ["posts", "tools"] },
+    blog: {
+      path: "/blog/feed.xml",
+      title: "Example blog",
+      description: "New posts from the Example team",
+      sources: ["posts"],
+      limit: 30,
+    },
+    changelog: { path: "/changelog/feed.xml", sources: [releaseNotes] },
+  },
+});
+```
+
+| Option        | Type                       | Default                                   | What it does                                                 |
+| ------------- | -------------------------- | ----------------------------------------- | ------------------------------------------------------------ |
+| `path`        | `string`                   | none                                      | Where it is served: `/feed.xml`, or `feed.xml` in one folder |
+| `sources`     | `(string \| FeedSource)[]` | none                                      | Collections' slugs, and functions giving items built in code |
+| `title`       | `string`                   | the site's name                           | The feed's name, as a reader lists it                        |
+| `description` | `string`                   | the site's default description            | What it holds                                                |
+| `link`        | `string`                   | its folder (`/blog` for `/blog/feed.xml`) | The page that lists what it holds, from the site's root      |
+| `limit`       | `number`, 10 to 50         | `20`                                      | How many of the newest items it holds                        |
+| `everyPage`   | `boolean`                  | `true` for `/feed.xml`, else `false`      | Whether every page's head links it                           |
+| `guid`        | `"stable"` or `"link"`     | `"stable"`                                | What each item's guid is: a stable id, or its address        |
+
+The options are checked when the site starts: an address of another shape (`/blog/rss.xml`,
+`/a/b/feed.xml`), a source that is neither a slug nor a function, a limit out of range, a
+`guid` other than `"stable"` or `"link"`, or two feeds at one address is refused, so a mistake
+fails at boot rather than as a feed that never answers.
+
+### What a feed holds
+
+A collection's items are the pages of it the [sitemap lists](#what-the-sitemap-lists), by the
+same rules: published, not hidden from search, their own canonical, with an address. Of those,
+only the ones a visitor with no session may read are in it, read as that visitor reads them
+(the Public role's grants and the type's and fields' read rules), so a draft, a hidden page or
+a page kept from the public is never an item, and no item holds a word the public may not
+read. A page is listed once, in the site's default language. Singles are not sources.
+
+Each item has:
+
+- **`title`**: the page's [own name](#a-pages-own-name), as llms.txt names it: `Pricing`,
+  not `Pricing | Acme`.
+- **`link`**: its canonical address, whole.
+- **`guid`**: `https://example.com#posts:<id>`, the site's origin, the collection and the
+  entry's id, marked `isPermaLink="false"`. It stays the same when the page's slug changes, so
+  a reader never shows the page twice. With `guid: "link"`, it is the page's canonical address
+  instead (the same as its `link`), marked `isPermaLink="true"`.
+- **`pubDate`**: the date the type maps to `datePublished` in its
+  [structured data](#structured-data), else the first field named like it (`publishedAt`),
+  else when the page was first published, else when it was made.
+- **`description`**: the description its head carries, as plain text.
+- **`dc:creator`**: its author, by name, as structured data names them, never an email
+  address. RSS's own `author` element must be an email, so it is not written.
+- **`category`**: each section and tag structured data reads for the page, by name.
+- **`enclosure`**: the page's own main image, the one the sitemap lists for it (its share
+  image, or the picture a [social card](#social-cards) is cut from), never the site's default
+  share image, so feed readers show it beside the item. Its `length` is `0`, which RSS reads as
+  "not known", so no picture is fetched to write the feed. An image whose file ending names no
+  picture type (`.jpg`, `.png`, `.webp`, `.gif`, `.avif`, `.svg`) is left out.
+
+A code source is a function given the site's origin (`{ origin }`) and giving items, newest
+first or in any order, as plain objects (`FeedItem`): `id`, `title`, `url` (from the site's
+root or whole) and `published` (a `Date` or ISO 8601 text), with `updated`, `description`,
+`author`, `categories` and `image` (a picture from the site's root or whole, written as its
+`enclosure`) where it has them. Its guid is the site's origin and its `id`, so
+give an id that never changes, such as `release:1.4.0`; with `guid: "link"`, it is the item's
+`url`, made whole. An item without an id, a title, an address or a published date is left out
+and logged, and a source that throws gives no items and is logged, so one broken source never
+takes the feed down.
+
+A feed's items from all its sources are put together, newest first, and the newest up to its
+limit are held. An item with no date comes after every dated one.
+
+The channel names the feed's `title`, its `link` (whole), its `description`, the site's
+default language, an `atom:link rel="self"` with the feed's own address, and a
+`lastBuildDate`: its newest item's last change, never the time it was asked for, so a reader
+asking again sees nothing new until something is. Every address is whole, every date is
+written as RFC 822 asks (`Thu, 26 Nov 2026 09:30:00 GMT`), every value is escaped (`&`, `<`
+and quotes in a title included), and any character XML 1.0 cannot hold is taken out, so one
+stray control character in a post never stops a reader parsing the whole feed. The output
+follows the rules the [W3C Feed Validation Service](https://validator.w3.org/feed/) checks.
+
+Full post text (`content:encoded`), share images as `enclosure` and Atom are not served yet.
+
+### How a feed is served
+
+`withNextly()` rewrites `/feed.xml` and `/<folder>/feed.xml` to the plugin, so there is no
+route file to write. A feed is answered as `application/rss+xml; charset=utf-8`, cacheable
+for five minutes (`Cache-Control: public, max-age=300, s-maxage=300`): the many readers
+polling a feed are answered from a cache, and a page published, changed or taken down shows
+within five minutes. Where the site's address is not known (no `baseUrl`, and no address the
+site records), a feed names the address it was asked at and is never cached
+(`Cache-Control: no-store`). An address of that shape no feed names is not found.
+
+A feed lists pages, so, like the sitemap, it waits for the address record when a server has
+only just started, and answers `503` with `Retry-After` while a real catch-up outlasts that
+wait. No copy of it is kept to serve meanwhile: it carries pages' names and descriptions,
+which a kept copy would go on serving after the public may no longer read them.
+
+The rewrite is checked after the site's own files and routes, so a site that ships its own
+`public/feed.xml`, `app/feed.xml/route.ts` or `app/blog/feed.xml/route.ts`, or rewrites the
+address itself, keeps serving its own, as with [the other root files](/docs/plugins/routes#answering-a-file-at-the-site-root).
+A dynamic route is the exception: Next.js asks the rewrite before a route such as
+`app/[section]/feed.xml/route.ts`, so the plugin would answer there instead. A site with one
+turns the feed rewrites off:
+
+```ts
+// next.config.ts
+import { withNextly } from "nextly/next";
+
+export default withNextly({ reactStrictMode: true }, { feedFiles: false });
+```
+
+### Finding a feed from a page
+
+Each page's head links the feeds it belongs to, so a feed reader given any page's address finds
+them:
+
+```html
+<link
+  rel="alternate"
+  type="application/rss+xml"
+  title="Example blog"
+  href="https://example.com/blog/feed.xml"
+/>
+```
+
+A feed with `everyPage` on (`/feed.xml`, by default) is linked from every page. Any other feed
+is linked from its listing page (its `link`) and from each page of a collection it is made
+from. The link is part of the head's metadata, which Next.js writes into the first HTML for the
+crawlers [`nextlyHtmlLimitedBots`](/docs/guides/routing-and-seo) names, not only streamed after
+it. With [llms.txt](#llmstxt-and-plain-text-copies) on, its head names each feed too.
+
+### Moving from the site's own feed
+
+A site that already serves a feed names it in `feeds`, at the same address so subscribers keep
+it, then deletes its own route file: while that file is there, it is what the address serves.
+
+Readers know an item by its guid. By default the plugin's guids are its own, so a reader that
+followed the old feed may show its latest items once more as new after the switch. Many feeds
+use each item's address as its guid. If yours did, set `guid: "link"` and the plugin writes the
+same guids, so readers see nothing new:
+
+```ts
+import { seoPlugin } from "@nextlyhq/plugin-seo";
+
+seoPlugin({
+  collections: ["posts"],
+  baseUrl: "https://example.com",
+  feeds: {
+    blog: { path: "/blog/feed.xml", sources: ["posts"], guid: "link" },
+  },
+});
+```
+
+To check, open the old feed and look at a `<guid>`. If it holds the item's full address (and
+has `isPermaLink="true"`, or no `isPermaLink` at all), use `"link"`. It must also be the address
+the plugin writes: the page's canonical address, with the same `baseUrl`, the same `https` and
+the same trailing slash. If it holds anything else, such as an id or a number, keep the default
+and expect the latest items to show once more. With `"link"`, an item whose address changes
+later is a new item to readers, so keep each page's address.
 
 ## Languages
 
@@ -926,9 +1345,11 @@ declares. Each row shows the title and description search is given for the page,
 comes from (its own value, the page's code, or the pattern it was made from), and its **Status**:
 the most serious problem the [problem list](#problems) holds for the page, else **Not connected**
 for a page built in code whose route doesn't call the plugin, **Hidden** for a page kept out of
-search, or **Good**. **Unconfirmed** marks a page a route with a variable part recorded while the
-server can't read the build's list of the addresses those routes declare
-([why](#pages-built-in-code)). A page no check has reached for you says **Not checked** rather than **Good**:
+search, or **Good**. **Unconfirmed** marks a page a route with a variable part recorded while
+nothing confirms the build being served has it ([why](#pages-built-in-code)). Above the list, a
+line says how many pages built in code the build being served recorded, from which build and
+when (`395 pages built in code from build abc123, recorded 28 Nov 2026, 09:14`); it is a warning
+only where that build recorded none and the server can't read its prerender manifest either. A page no check has reached for you says **Not checked** rather than **Good**:
 no problem listed for it is no evidence of none. **Links** says how many other pages link to the
 page and how many it links to (`3 in · 5 out`), counting each page once, however many links it
 holds, from the links in each page's content in the same language; a dash for a page built in
@@ -989,18 +1410,19 @@ The first time someone opens the section, three short questions come first: the 
 address, what kind of site it is and what AI tools may do, and a logo with a default share image.
 Each answer is saved as they move on, and closing the questions part-way keeps what was answered,
 with a line on the page to finish later. Every answer stays editable on the tabs. Each tab has an
-address of its own (`?tab=general`, `types`, `images`, `brand`, `crawlers`, `connections`), so a
+address of its own (`?tab=general`, `types`, `images`, `brand`, `people`, `crawlers`, `connections`), so a
 link lands on it, and **Save changes** under any tab saves every tab's changes; **Cancel** lets go of
 them:
 
-| Tab                   | What it holds                                                                                                                                                                                                                                                                                                                                       |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| General               | The site's name, its production address (one per domain where a language has its own), the separator between a title and the site's name, and the default description                                                                                                                                                                               |
-| Content types         | Each content type with SEO (set in code), whether it has a public address yet, its title pattern, whether the whole type is hidden from search, and what its pages are described as in structured data, with the field each detail is read from                                                                                                     |
-| Share images          | The default share image, for a page with none of its own                                                                                                                                                                                                                                                                                            |
-| Organization          | The kind of site; the organization's name, other names, logo and social profiles; its description, email, telephone, contact points and founding date; and its parent organization. A fact the site's code gives is shown in its field, marked as set in the code, until one is saved here                                                          |
-| Search engines and AI | Whether pages ask for [large image previews](#how-results-show-a-page), on by default; what AI tools are asked to do with the site's pages: allowed (the default), search but not training, or none; and [llms.txt, llms-full.txt and plain-text copies](#llmstxt-and-plain-text-copies), each off until switched on, and what AI tools should know |
-| Connections           | Optional services, each off until switched on: [Search Console and IndexNow](#search-console-and-indexnow)                                                                                                                                                                                                                                          |
+| Tab                   | What it holds                                                                                                                                                                                                                                                                                                                                                                                         |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| General               | The site's name, its production address (one per domain where a language has its own), the separator between a title and the site's name, and the default description                                                                                                                                                                                                                                 |
+| Content types         | Each content type with SEO (set in code), whether it has a public address yet, its title pattern, whether the whole type is hidden from search, and what its pages are described as in structured data, with the field each detail is read from                                                                                                                                                       |
+| Share images          | The default share image, for a page with none of its own                                                                                                                                                                                                                                                                                                                                              |
+| Organization          | The kind of site; the organization's name, other names, logo and social profiles; its description, email, telephone, contact points and founding date; and its parent organization. On [a person's site](#a-persons-site) the same tab holds the person's name, photo, profiles and short bio. A fact the site's code gives is shown in its field, marked as set in the code, until one is saved here |
+| People                | The [people and teams](#people-one-person-on-every-page) the site names: each one's name, other names, page, photo, job title, bio, profiles, topics, workplace, whether they founded the organization, and the identifier every site names them by. The code's People are shown read-only until one is added here                                                                                    |
+| Search engines and AI | Whether pages ask for [large image previews](#how-results-show-a-page), on by default; what AI tools are asked to do with the site's pages: allowed (the default), search but not training, or none; and [llms.txt, llms-full.txt and plain-text copies](#llmstxt-and-plain-text-copies), each off until switched on, and what AI tools should know                                                   |
+| Connections           | Optional services, each off until switched on: [Search Console and IndexNow](#search-console-and-indexnow)                                                                                                                                                                                                                                                                                            |
 
 The production addresses saved on General are the ones the page's canonical, the sitemap,
 robots.txt and the staging guard all read; `NEXTLY_PRODUCTION_ADDRESSES`, where it is set, wins over
@@ -1021,8 +1443,9 @@ starts with `{Title} | {Site name}`, using the separator chosen on General. Each
 Content types holds its pattern: the variables the type offers can be clicked in, and an example
 title from the type's newest page updates as you type.
 
-- `{Title}` is the page's own title, `{Site name}` the site's name, and any other variable one of
-  the type's own text or number fields, such as `{Category}`.
+- `{Title}` is the page's own title, read from the type's
+  [title fields](#a-pages-own-name), `{Site name}` the site's name, and any other variable one
+  of the type's own text or number fields, such as `{Category}`.
 - A pattern naming a variable the type has no field for is refused before it can be saved.
 - A pattern whose variables a page has no value for gives way to the next source in the order
   below, rather than leaving a gap in the title.
@@ -1181,6 +1604,8 @@ them in each listed page's `robots` tag; a page hidden from search is served non
     problem list names it until the date is removed.
   - **Controls for other search engines**: `noarchive` and `nocache`, closed away, each its
     own switch and off by default. Google uses neither, and no other setting turns either on.
+    Bing reads both for Copilot: `noarchive` keeps the page out of Copilot's answers and AI
+    training, and `nocache` limits Copilot to the page's address, title and snippet.
 
 A route that sets its own limits in `robots` keeps them where they are stricter: the smaller
 image preview and snippet, and the earlier date, are served.
@@ -1251,7 +1676,59 @@ seoPlugin({
 
 The image's alt text is the media item's own, so give share images alt text in the media library.
 
+Where a route's own metadata states a picture that is one of the page's own pictures (its cover or
+featured image, the same address, or its path at the site's production address), the card states the
+size the media library stores for it, never the size the route wrote. A route that writes every
+picture as `1200 × 630` would otherwise have the head claim a share card's size for a picture of
+another shape, and the check below would never say it is cropped. The route's own alt text for it
+stays, and the media item's fills in where the route gives none.
+
+### Article details on the card
+
+A page described as an article of any kind (Article, Blog post or Technical article, see
+[Structured data](#structured-data)) also gets the article details Open Graph reads, with
+`og:type` `article`:
+
+- `article:published_time`, its date published;
+- `article:modified_time`, the date its content last changed;
+- `article:author`, each author's own page where they have one, else their name;
+- `article:tag`, one per tag.
+
+They come from the same details its structured data states, so the two never give the page
+different dates, authors or tags, and they are stated only where its structured data is, with every
+detail its type needs. A value the route's own `openGraph` sets (`type`, `publishedTime`,
+`modifiedTime`, `authors` or `tags`) is kept as the route set it, and the plugin's is not added
+beside it, so no tag is served twice.
+
 ### Share images of the right size
+
+A page's automatic share image, its own picture (a cover or featured image), is served at the right
+size by itself. Where networks would not show the picture in full (the wrong shape, narrower than
+1200 pixels, or an SVG, AVIF or WebP file), the head names a 1200 × 630 JPEG cut from it around its
+focal point, with the picture's alt text, at the plugin's
+`/admin/api/plugins/@nextlyhq/plugin-seo/share-card/<media id>/<version>.jpg`. The version is taken
+from the picture's stored file and focal point, so a new picture, a replaced file or a moved focal
+point is a new address and a new card, and a card is never served from an earlier picture. A new alt
+text needs no new card: the alt is read from the picture with the page's head.
+
+The card is cut when its address is first fetched, from the picture as the site serves it (on
+`baseUrl` where set), and answered with a year's cache, so the browser and any CDN in front of the
+site keep it. Nothing is stored, and naming the card reads nothing the head does not read already,
+so it costs a page's head nothing. An address naming an earlier version is sent on to the current
+card. The route is public, since networks fetch cards with no session, and holds one client to 60
+cuts a minute. It needs `sharp`, as making a share image does; without it, the picture is served as
+it is and the SEO tab says what keeps it from showing. The address assumes the Nextly handler is
+mounted at `/admin/api`, as a scaffolded project mounts it.
+
+Networks fetch a card as crawlers do, and robots.txt keeps crawlers out of `/admin/`, so the
+plugin's robots.txt allows the cards' path,
+`Allow: /admin/api/plugins/@nextlyhq/plugin-seo/share-card/`; the longer rule wins, so nothing else
+under the admin is opened. A site that serves its own robots.txt, such as with core's
+`nextlyRobots`, adds the same path to its `allow` list.
+
+A share image chosen for the page, or one made with **Make a share image**, is the page's own and is
+never replaced: it is served as it is, and the tab says if networks would crop it. The sitemap lists
+the page's picture itself, not the card.
 
 Networks show a share image in full at 1200 × 630. A picture narrower than 1200 pixels, or whose
 width is not between 1.8 and 2.0 times its height, is cropped or shrunk. `shareImageProblems(ctx,
@@ -1280,11 +1757,18 @@ is set. A picture that storage will not serve to an anonymous reader is refused,
 could load it either. It needs the `sharp` image library, which the media library uses to read image sizes:
 install it with `npm install sharp`.
 
+Under **Advanced**, a card cut from the page's picture is shown as the share image, with what it
+was cut from and that it follows that picture.
+
 In the SEO tab, the **When shared** preview says how the share image fits the card: the size every
 network shows in full, or where a picture of another shape is cut, with a dashed line where the card
-cuts a taller one. Under **Advanced**, a share image of the wrong size offers **Make a share image**.
-Once made, the copy is the page's share image, the row says **Made for this page** and what it was
-made from, and **Go back to automatic** returns to the page's own picture.
+cuts a taller one. Under **Advanced**, a share image of the wrong size offers **Make a share image**, as the
+notice above the fields does. While the copy is being made, both buttons say **Making…** and
+wait, so a second click makes no second copy. Once made, the copy is the page's share image, the
+row says **Made for this page** and what it was made from, and **Go back to automatic** returns to
+the page's own picture. Made from the notice, a note in its place says so, shows the copy, and
+**Show it under Advanced** opens Advanced at its row. A copy that can't be made is said where it
+was asked for, with the route's reason, such as a picture the site does not serve publicly.
 
 ## Structured data
 
@@ -1298,7 +1782,9 @@ A page is described as one linked graph, each node naming the others by `@id`:
 
 - the **organisation** that owns the site (`<home>#organization`), from the brand facts: its name,
   other names, logo, description, official profiles, email and phone, contact points, founding date
-  and parent organisation, each where given;
+  and parent organisation, each where given, and its founders, each described beside it as one of
+  the site's [People](#people-one-person-on-every-page), on every page. On
+  [a person's site](#a-persons-site) the person is described instead;
 - the **website** (`<home>#website`), named by the site name, with the brand's other names (which
   Google reads a site's name from), its description and its language. A page read in no particular
   language is in the site's default language;
@@ -1349,11 +1835,15 @@ What each type states beyond what it needs, where the page has it:
 
 - an **article** of any kind: when it was last changed, its keywords (such as its tags), its
   section (such as its category), its word count (a field holding one, or else the words of the
-  page's `content` or `body`, rich text included) and its language. Its author is a person with
-  their job title and, where they have a page of their own, that page and an `@id` made from it, so
-  every post by one author names one person;
-- an **About page** is about the organisation, and names its founders (`brand.founders`), each
-  with an `@id` the organisation's `founder` names; a **Contact page** is about the organisation;
+  page's `content` or `body`, rich text included) and its language. Its author is the one of the
+  site's [People](#people-one-person-on-every-page) the page names, by reference to their one
+  node; else a person with their job title and, where they have a page of their own, that page and
+  an `@id` made from it, so every post by one author names one person;
+- an **About page** and a **Contact page** are about the organisation (the person, on a person's
+  site);
+- a **profile page** is about the person its `person` detail names, as one of the site's People
+  where they are one. A person named there as text is the one whose page it is, so they go by
+  `<the page>#person`, the `@id` a post naming them by their author entry gives them too;
 - a **software app** states its category, operating system and image, a price only where the
   page gives one, and a rating only where the page gives one with its count. Google shows an app as
   a rich result only with both a price and a rating; without them the app is still described, and
@@ -1378,6 +1868,11 @@ holds a date. Where it is empty, as a correction date is on a page never correct
 page's [`<lastmod>`](#the-sitemap-and-robotstxt) date, when its content last changed, rather than
 the row's own `updatedAt`, which every save moves, an SEO-only one included. Map `dateModified`
 (or `datePublished`) to read another field.
+
+A date field that keeps a day alone, as `date()` does by default (`pickerAppearance: "dayOnly"`,
+or `"monthOnly"`), stores the day as midnight in UTC, a time nobody chose. Its value is stated as
+the date alone, `2026-11-26`, which schema.org and Open Graph both read as a date, rather than
+`2026-11-26T00:00:00.000Z`. A field that holds a time of day (`"dayAndTime"`) keeps it.
 
 A detail can also be read from one of the dates every entry holds by itself: `createdAt`, and
 `firstPublishedAt` on a type with drafts and publishing. A type with no publish date of its own can
@@ -1450,12 +1945,115 @@ production address is the origin, and each brand fact saved on **Organization** 
 names, logo, social profiles, description, email, telephone, contact points, founding date, and
 each fact of the parent organisation) wins over the same fact here, one at a time, so moving a fact
 from the code to the admin changes nothing else. A list (other names, profiles, contact points) is
-one fact, taken whole from the settings once they hold one. The founders, a contact point's
-languages and the parent organisation's profiles are given only here. The brand is named by its
+one fact, taken whole from the settings once they hold one. The founders (unless the settings'
+People mark some), a contact point's languages and the parent organisation's profiles are given
+only here. The brand is named by its
 own name, from the settings or these options, before the site's name, and described by the site's
 default description only where neither gives a description. A content type's choice kept in the
 settings wins over the one given here. Whatever the settings leave empty, the options still answer,
 and the Organization tab shows each such value in its field, marked as set in the site's code.
+
+### People: one person on every page
+
+A site names the same people in many places: its founders, the author of each post, the default
+author, the person a profile page is about. Each of the site's **People** is described as one node
+with one `@id` wherever a page names them, so search and answer engines read one person rather
+than several of the same name. List them on **SEO › Settings › People**, or in code:
+
+```ts
+seoPlugin({
+  collections: ["posts", "authors"],
+  baseUrl: "https://example.com",
+  structuredData: {
+    brand: { name: "Example Studio" },
+    people: [
+      {
+        name: "Sam Rivera",
+        otherNames: ["Sam"],
+        // The same identifier on every site this person appears on.
+        id: "https://samrivera.example/#person",
+        url: "https://samrivera.example/",
+        image: "https://samrivera.example/media/sam.jpg",
+        jobTitle: "Founder",
+        sameAs: ["https://github.com/samrivera"],
+        knowsAbout: ["TypeScript"],
+        worksFor: { name: "Northwind", url: "https://northwind.example" },
+        nationality: "Canada",
+        awards: ["Open Source Award 2024"],
+        credentials: [
+          {
+            name: "BSc Computer Science",
+            credentialCategory: "degree",
+            url: "https://university.example/degrees/sam-rivera",
+            recognizedBy: {
+              name: "Example University",
+              url: "https://university.example",
+            },
+          },
+        ],
+        founder: true,
+      },
+      // A team account is described as an organisation.
+      { name: "Example Studio Team", type: "organization", url: "/team" },
+    ],
+  },
+});
+```
+
+- **Matching.** A person a page names is one of the People where their page's address (an author
+  entry's own page) is the one listed, or where the name is the same as theirs or one of their
+  other names, ignoring case and spacing. Only the same name matches, never a near one; a name
+  that matches nobody is described from what the page holds, as before. The brand's own name is
+  the site's organisation.
+- **The `@id`.** The `id` given, an absolute address; else `<their page>#person` (or
+  `#organization` for a team); else, for a person with no page or one sharing a page with another
+  entry (an About page, say), one made from their name at the site's home,
+  `<home>#person-<name>`. The People tab shows the identifier each one gets. To make one person
+  of the same human across several sites, give every site the same `id`, such as the one their own
+  site gives them, and the same profiles: each site still describes them, since a graph must
+  define what it names.
+- **Founders.** The People marked `founder` are the organisation's `founder` on every page, each
+  working for it unless their entry names another workplace. Where none is marked, the
+  `brand.founders` option's are named, each the People entry of the same name where there is one.
+  Founders were described only on the About page before, at `<home>#founder`; they now go by
+  their People `@id`.
+- **Nationality, awards and credentials.** A person's `nationality` is written as
+  `"nationality": { "@type": "Country", "name": "Canada" }`, their `awards` as `award`, and each of
+  their `credentials` as an `EducationalOccupationalCredential` in `hasCredential`, with its
+  `url`, `credentialCategory` and the `Organization` it is `recognizedBy` where given. A
+  credential needs a name, and its addresses must be whole ones. An empty list writes nothing, and
+  a team (`type: "organization"`) writes none of them, as it writes no `jobTitle`. The People tab
+  has no fields for these three yet: it keeps them as given when a person is edited or the code's
+  People are copied in.
+- **The settings and the code.** The People saved in the settings are one fact: once the
+  settings list anyone, the code's list is not read. The People tab shows the code's People
+  read-only until then, and adding one copies them in.
+
+`defaultAuthor: { name }` is matched to the People the same way, so a site crediting unsigned
+posts to a person credits them to that person's one node.
+
+### A person's site
+
+Choose **A person** as the kind of site (or give `brand: { kind: "person" }` in code) for a
+personal site. The person publishes it:
+
+- the person (`<home>#person`, or their People entry's `id`) is described on every page from the
+  Organization tab's facts (the name, the photo saved as the logo, the profiles, the short bio,
+  the email and telephone), with their People entry of the same name adding their job title,
+  workplace and topics; a fact the entry gives wins over the tab's;
+- the website's `publisher`, an article's `publisher` and `defaultAuthor: "organization"` name the
+  person, and an About page is about them;
+- the home page, or the page their entry names as theirs, is a **profile page** whose subject is
+  the person, unless someone chose another type for it; a profile page that names nobody is about
+  them too;
+- no organisation is described. Where they work is named by their entry's `worksFor`, as
+  `<its home>#organization`, the `@id` that organisation's own site gives itself.
+
+The People and a person's site kind are new values of the settings Single. A site that applies its
+schema with migrations runs `nextly migrate:create` and then `nextly migrate` after upgrading;
+until it does, the People tab's list is read as empty, and People can't be saved; the other
+settings save as before.
+The kind is a new choice of an existing field and needs no migration of its own.
 
 ### What a route tells structured data
 
@@ -1567,6 +2165,7 @@ A published page whose address changes leaves a permanent redirect from its old 
 - **One hop.** A redirect is stored to the end of its chain: move a page from `/a` to `/b` and then to `/c`, and `/a` and `/b` both go straight to `/c`.
 - **No loops.** A redirect that would come back to where it started is refused. Moving a page back to an old address takes that address from its redirect, since the page is meant to live there.
 - **None where another page lives.** No redirect is made from an address another page holds after the change, so two pages swapping addresses make none, and a page taken off the site leaves none.
+- **None from the home root.** A page leaving a language's home root, such as a homepage that's no longer chosen, leaves no redirect there. The root stays your site's own.
 - **Kept, or refused.** If a save's redirect cannot be stored, the save is refused with the reason and the page keeps its old address. After a deploy the route has already moved, so the old address is listed among the addresses not found instead.
 
 A redirect's From address is held like a page's address, so a published page and a redirect never share one. A From address may also be a pattern, `/old/*`, sending `/old/anything` to the same place under a new address with a To address of `/new/*`. Where several redirects match, an exact one answers first, then the pattern with the longest fixed part. A page at an address inside a pattern is served, and the pattern still redirects every other address below it.
@@ -1603,14 +2202,17 @@ Redirects answer from the site's Proxy, before the page is served, so a page tha
 
 ```ts
 // src/proxy.ts
-import { createNextlyProxy } from "nextly/runtime";
+import { composeProxy, createNextlyProxy } from "nextly/runtime";
 
 import nextlyConfig from "../nextly.config";
 
-export const proxy = createNextlyProxy(nextlyConfig);
+export const proxy = composeProxy(createNextlyProxy(nextlyConfig));
 
+// The pattern `nextlyProxyMatcher` (from "nextly/runtime") holds, written out.
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+  matcher: [
+    "/((?!_next/static|_next/image|admin(?:/|$)|.*\\.(?:js|mjs|cjs|css|map|png|jpe?g|gif|webp|avif|svg|ico|bmp|tiff?|woff2?|ttf|otf|eot|mp4|webm|ogg|mp3|wav|flac|m4a|mov)$).*)",
+  ],
 };
 ```
 
@@ -1627,42 +2229,38 @@ What the plugin adds to each request is kept off the database:
 - **A page request no redirect is for reads nothing.** Each server reads the addresses redirects hold once, keeps them as a set, and reads them again in the background every 15 seconds. Only a request whose address, or a range above it, a redirect holds reads the database, to choose the redirect.
 - **The staging guard reads only the environment** when `NEXTLY_PRODUCTION_ADDRESSES` is set, which is the setting to use on a production site. Without it, the SEO settings' addresses are read by a server's first request and kept, read again in the background every 30 seconds.
 - **Each server notes once an hour that its Proxy runs**, in the background, which is how the admin knows redirects are served.
+- **On Vercel the Proxy holds one database connection at most**, in its own function, and closes it before the function is suspended: see [On a serverless host](/docs/plugins/proxy#on-a-serverless-host).
 
-Nextly starts on a server's first request through the Proxy and lets requests through as the page alone until it has, so a cold server never waits; redirects apply from the first request after the start. A redirect that must hold from a server's very first request, or a site that needs only a few fixed redirects and a staging `noindex`, is better served by `redirects()` and `headers()` in `next.config`, which run with no function call.
+Nextly starts on a server's first request through the Proxy and lets requests through as the page alone until it has, so a cold server never waits; redirects apply from the first request after the start. The one exception is a page's [plain-text copy](#llmstxt-and-plain-text-copies) at its `.md` address, which no page of the site serves: that request waits for the start. A redirect that must hold from a server's very first request, or a site that needs only a few fixed redirects and a staging `noindex`, is better served by `redirects()` and `headers()` in `next.config`, which run with no function call.
 
 #### A site that already has `middleware.ts`
 
-Next.js 16 refuses to build an app with both `middleware.ts` and `proxy.ts`, and `proxy.ts` cannot run on the Edge runtime. To wire the plugin, rename `middleware.ts` to `proxy.ts`, keep the site's own rules in it, and hand the rest to Nextly. The rules then run on Node.js, which runs everything the Edge runtime does:
+Next.js 16 refuses to build an app with both `middleware.ts` and `proxy.ts`, and `proxy.ts` cannot run on the Edge runtime. To wire the plugin, rename `middleware.ts` to `proxy.ts`, keep the site's own rules in a function, and hand both to `composeProxy`. The rules then run on Node.js, which runs everything the Edge runtime does:
 
 ```ts
 // src/proxy.ts, formerly src/middleware.ts
 import { NextResponse, type NextRequest } from "next/server";
-import { createNextlyProxy } from "nextly/runtime";
+import { composeProxy, createNextlyProxy } from "nextly/runtime";
 
 import nextlyConfig from "../nextly.config";
 
-const nextly = createNextlyProxy(nextlyConfig);
-
-// The site's own rules, as its middleware had them: a response for a
-// request they answer, such as a 410 or a redirect, and nothing otherwise.
-declare function siteRules(request: NextRequest): Response | undefined;
-
-export async function proxy(request: NextRequest) {
-  const own = siteRules(request);
-  if (own !== undefined) return own;
-  // A redirect, or the page with the headers the plugin adds.
-  const response = (await nextly(request)) ?? NextResponse.next();
-  // What the site added to every page goes on whichever response is sent.
+// The site's own rules, as its middleware had them.
+function siteProxy(request: NextRequest) {
+  const response = NextResponse.next();
   response.headers.set("x-frame-options", "DENY");
   return response;
 }
 
+export const proxy = composeProxy(createNextlyProxy(nextlyConfig), siteProxy);
+
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|api/).*)"],
+  matcher: [
+    "/((?!_next/static|_next/image|admin(?:/|$)|.*\\.(?:js|mjs|cjs|css|map|png|jpe?g|gif|webp|avif|svg|ico|bmp|tiff?|woff2?|ttf|otf|eot|mp4|webm|ogg|mp3|wav|flac|m4a|mov)$).*)",
+  ],
 };
 ```
 
-Keep the site's matcher, written out in the file. A request the site's own rules answer is sent as they made it, without the plugin's headers; call `nextly(request)` first instead where the staging guard's `noindex` must reach those responses too. A rewrite the site's rules make (`NextResponse.rewrite`) is answered before the plugin sees the request, as before.
+Nextly's handlers are asked first: a redirect, a page gone, a plain-text copy or the IndexNow key is answered by the plugin, and the site's function is not called for it. Every other request goes to the site's function, and its answer is sent with the plugin's headers added where it set none of its own, its cookies untouched. A site whose rules need more addresses than the matcher above adds its own patterns beside it; the plugin is asked only about the addresses its own pattern matches. [Proxy handlers](/docs/plugins/proxy#a-site-with-a-proxy-of-its-own) has the details.
 
 #### Is the Proxy running?
 
@@ -1884,7 +2482,8 @@ problems once you save.
   changed; when the whole site was last checked is kept on the site's own row.
 - **Serving a page runs no check.** What each check found is kept, and the list reads it.
 - **A full check waits for the plugin's record of addresses** to be brought up to date after a
-  start; until then the list asks to check again in a minute, as the sitemap asks crawlers.
+  start, bringing it up to date itself for a few seconds where it is behind; past that the list
+  asks to check again in a minute, as the sitemap asks crawlers.
 
 The list answers each person with the pages they may read, and names a collection only to its
 readers. It is served at
@@ -2124,14 +2723,31 @@ needs (`.next/required-server-files.json`), so a Vercel deployment and a `standa
 carry them with no setting. A deploy that copies only part of `.next` must keep both: without
 the app paths manifest the screen lists no page built in code.
 
+A host may not ship the prerender manifest with the server all the same. So `next build` also
+records, in the site's database, each page built in code it renders whose route calls
+`seoMetadata`, and each address a route wrapped in [`seoStaticParams`](#pages-a-sitemap-lists-while-next-build-runs)
+declares, under the build's own id (`.next/BUILD_ID`, which every Next.js server reads to
+start). The running site lists the pages the build it serves recorded, whatever build files it
+has: a page prerendered once and never rendered again included. Pages lists each with
+**Recorded by build** and the build's id. This needs the database while the site is built, as
+the build's own reads of content do; a build with no database records nothing, and its server
+lists from the prerender manifest alone. The plugin's table for it (`seo__code_addresses`) is
+created by its migration: run `nextly migrate` after upgrading. Rows of other builds are
+dropped once they are 90 days old.
+
+The prerender manifest stays the cross-check where it is there: an address it says answered not
+found is left out, however else it is known, and so is an address no route of the build serves.
+
 Without a readable prerender manifest (missing, not JSON, or listing no pages on a production
-server), the addresses routes with a variable part declared can't be confirmed. The screen then
-shows a banner naming the file, and the server logs one warning saying so. Each route with no
-variable part is still listed. Each address such a route recorded when it last rendered, which
-`next build` does for every page it renders, is listed as **Unconfirmed** when a route of this
-build could serve it, and a recorded address no route could serve is left out. What is set for
-an unconfirmed page still reaches it whenever its route serves it. The sitemap, `llms.txt` and
-the plain-text copies list confirmed pages only, so they leave it out until the file can be read.
+server) and with nothing recorded by the build being served, the addresses routes with a
+variable part declared can't be confirmed. The screen then shows a warning naming the file, and
+the server logs one warning saying so. Each route with no variable part is still listed. Each
+address such a route recorded when it last rendered is listed as **Unconfirmed** when a route of
+this build could serve it, and a recorded address no route could serve is left out. What is set
+for an unconfirmed page still reaches it whenever its route serves it. The sitemap, `llms.txt`
+and the plain-text copies list confirmed pages only, so they leave it out. The Overview's setup
+checklist, on a site whose build has routes with a variable part, says whether those pages are
+listed, and how many pages built in code are.
 
 What is set there reaches the page once its route adds one line, calling `seoMetadata` with
 its address:
@@ -2282,6 +2898,53 @@ A sitemap rendered per request needs none of this: the plugin's own `/sitemap.xm
 per request, as is a site's `app/sitemap.ts` with `export const dynamic = "force-dynamic"`. One
 with a `revalidate` is still first made during the build, so without `seoStaticParams` it lists
 those pages only from its first refresh.
+
+### Pages a build can't name
+
+A route rendered on demand, with no `generateStaticParams`, such as one whose pages come from the
+database, has addresses no build names. State them in the plugin's `codeAddresses` option
+(experimental), by route as Next.js names it, route groups left out, with a function returning
+the route's params as `generateStaticParams` would:
+
+```ts
+seoPlugin({
+  codeAddresses: {
+    "/products/[slug]": async () =>
+      (await products()).map(product => ({ slug: product.slug })),
+  },
+});
+```
+
+Each page the params make is listed in the sitemap, `llms.txt` and Pages (**Stated in the
+plugin's options**), as a page whose route calls `seoMetadata`: the plugin can't see the route,
+so stating it says so. The params are read again at most once a minute. Params missing a part of
+the route list no page, and the server logs a warning naming the route; a function that throws
+lists none of its pages, with a warning, and changes nothing else.
+
+The same option gives the Markdown a page built in code's [plain-text copy](#llmstxt-and-plain-text-copies)
+is made of, for any page its route serves, however the page is listed. Without it the copy is
+made from the page as it renders: its `<main>`, or its body without the shared header and footer,
+which on a page laid out without `<main>` can hold its navigation and sidebars too. With it, the
+copy says only what the site wrote for it:
+
+```ts
+seoPlugin({
+  codeAddresses: {
+    "/docs/[[...slug]]": {
+      // Optional: the build lists the docs it renders.
+      params: () => source.generateParams(),
+      markdown: ({ params }) => docsMarkdown(params.slug),
+    },
+  },
+});
+```
+
+`markdown` is handed the page's `path` and its `params`, and returns the copy's Markdown, or
+nothing to fall back to the rendered page. The plugin adds the front matter (`title`,
+`description`, `url`, `last_updated`) from the page's head, and never renders the page for it, so
+the copy is served, and linked from `llms.txt`, even where the site names no address of its own. A route is checked when the
+site starts: one that isn't from the root, or has a catch-all before its last segment, fails the
+start with a message naming it.
 
 <Callout type="info">
 **The list of routes comes from the build.** The plugin reads the routes and the addresses

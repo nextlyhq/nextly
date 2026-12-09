@@ -136,16 +136,15 @@ export function roleOf(token: string): string {
 
 /**
  * Every entry here traces to one decision: take the reference palette's border
- * weight and its red rather than darken either to pass. The tokens involved are
- * `--nx-input`, `--nx-border-strong`, `--nx-sidebar-border`, `--nx-destructive`
- * and `--nx-destructive-solid`, all in light mode. Dark mode clears its
- * thresholds unchanged and nothing here applies to it.
+ * weight rather than darken it to pass. The tokens involved are `--nx-input`,
+ * `--nx-border-strong` and `--nx-sidebar-border`, all in light mode. Dark
+ * mode clears its thresholds unchanged and nothing here applies to it.
  *
- * The boundary entries and the text entries are not equivalent trades, and the
- * difference is worth keeping in view. A faint border leaves a control whose
- * label, value and focus ring still identify it; a text ratio below minimum
- * means the words themselves are harder to read. `destructive-foreground` on
- * `destructive-solid` is the sharpest case, being the label of a confirm button.
+ * Only boundaries are accepted, never text: a faint border leaves a control
+ * whose label, value and focus ring still identify it, while a text ratio
+ * below minimum means the words themselves are harder to read. The
+ * destructive red was once accepted here too and is now a deeper red that
+ * clears 4.5:1 on every surface it lands on.
  */
 export const ACCEPTED_REGRESSIONS: AcceptedRegression[] = [
   // --nx-input: the reference field border. The 3:1 boundary minimum wants
@@ -213,86 +212,6 @@ export const ACCEPTED_REGRESSIONS: AcceptedRegression[] = [
     mode: "light",
     ratio: 2.22,
     reason: "Emphasised boundary against the page background.",
-  },
-
-  // --nx-destructive / --nx-destructive-solid: the reference red. Darkening it
-  // to clear 4.5:1 produces a visibly different colour, and the status scale is
-  // mixed from this token, so every destructive shade moves with it.
-  {
-    fg: "destructive",
-    bg: "background",
-    mode: "light",
-    ratio: 3.73,
-    reason: "Destructive label on the page background.",
-  },
-  {
-    fg: "destructive",
-    bg: "popover",
-    mode: "light",
-    ratio: 3.73,
-    reason: "Destructive label inside a popover.",
-  },
-  {
-    fg: "destructive",
-    bg: "card",
-    mode: "light",
-    ratio: 3.84,
-    reason: "Destructive label on a card.",
-  },
-  {
-    fg: "destructive",
-    bg: "page-background",
-    mode: "light",
-    ratio: 3.52,
-    reason:
-      "Destructive label on the page container, which is what .admin-page-container paints and is a separate token from the page background.",
-  },
-  {
-    fg: "destructive",
-    bg: "muted",
-    mode: "light",
-    ratio: 3.52,
-    reason:
-      "Destructive label on the muted surface of a dashboard widget or stat tile. The tightest of the text pairs, muted being the darkest of the surfaces this ink lands on.",
-  },
-  {
-    fg: "destructive",
-    bg: "sidebar-background",
-    mode: "light",
-    ratio: 3.73,
-    reason: "Destructive label on the sidebar surface, in quick-link rows.",
-  },
-  {
-    fg: "destructive-foreground",
-    bg: "destructive-solid",
-    mode: "light",
-    ratio: 3.84,
-    reason:
-      "White label on the solid destructive fill: the Delete / Discard / Unpublish confirm buttons. The most consequential entry in this file.",
-  },
-  {
-    fg: "destructive-600",
-    bg: "muted",
-    mode: "light",
-    ratio: 4.23,
-    reason:
-      "The 600 shade painted directly on the muted surface, in the entry meta strip.",
-  },
-  {
-    fg: "destructive-600",
-    bg: "background",
-    mode: "light",
-    ratio: 4.48,
-    reason:
-      "The same meta-strip ink against the page. Two hundredths short, and the closest entries in this file to passing.",
-  },
-  {
-    fg: "destructive-600",
-    bg: "destructive-50",
-    mode: "light",
-    ratio: 4.33,
-    reason:
-      "Derived chip shade, mixed from the base token rather than chosen, so it moved with it. The closest of these to passing.",
   },
 ];
 

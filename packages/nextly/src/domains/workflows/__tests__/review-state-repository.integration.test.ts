@@ -52,12 +52,17 @@ describe.each(getConfiguredTestDialects())(
 
     it("keeps one row per part, the shared part included, and reads each back", async () => {
       for (const part of [SHARED, EN, ES]) {
-        await createReviewState(db, part, {
-          stage: part.part === "es" ? "inReview" : "drafting",
-          enteredAt: AT,
-          enteredBy: "u1",
-          definitionHash: "h1",
-        });
+        await createReviewState(
+          db,
+          part,
+          {
+            stage: part.part === "es" ? "inReview" : "drafting",
+            enteredAt: AT,
+            enteredBy: "u1",
+            definitionHash: "h1",
+          },
+          "review"
+        );
       }
 
       expect(await readReviewState(db, SHARED)).toMatchObject({
@@ -75,33 +80,49 @@ describe.each(getConfiguredTestDialects())(
       ).toEqual(["en", "es", null].sort());
       // The unique index: a second first state for a part is refused.
       await expect(
-        createReviewState(db, EN, {
-          stage: "drafting",
-          enteredAt: AT,
-          definitionHash: "h1",
-        })
+        createReviewState(
+          db,
+          EN,
+          {
+            stage: "drafting",
+            enteredAt: AT,
+            definitionHash: "h1",
+          },
+          "review"
+        )
       ).rejects.toThrow();
     });
 
     it("applies a step over the revision it read, and refuses one over a revision since moved", async () => {
-      await createReviewState(db, EN, {
-        stage: "drafting",
-        enteredAt: AT,
-        definitionHash: "h1",
-      });
+      await createReviewState(
+        db,
+        EN,
+        {
+          stage: "drafting",
+          enteredAt: AT,
+          definitionHash: "h1",
+        },
+        "review"
+      );
       const approval = { versionNo: 3, digest: "d1", by: "u2", at: AT };
 
       expect(
-        await updateReviewState(db, EN, 1, {
-          stage: "approved",
-          approval,
-          assignee: { kind: "role", id: "editors" },
-        })
+        await updateReviewState(
+          db,
+          EN,
+          1,
+          {
+            stage: "approved",
+            approval,
+            assignee: { kind: "role", id: "editors" },
+          },
+          "review"
+        )
       ).toBe(true);
       // Another step judged at revision 1 lands nowhere.
-      expect(await updateReviewState(db, EN, 1, { stage: "drafting" })).toBe(
-        false
-      );
+      expect(
+        await updateReviewState(db, EN, 1, { stage: "drafting" }, "review")
+      ).toBe(false);
 
       expect(await readReviewState(db, EN)).toMatchObject({
         stage: "approved",
@@ -111,7 +132,13 @@ describe.each(getConfiguredTestDialects())(
       });
       // Clearing the approval and the assignee.
       expect(
-        await updateReviewState(db, EN, 2, { approval: null, assignee: null })
+        await updateReviewState(
+          db,
+          EN,
+          2,
+          { approval: null, assignee: null },
+          "review"
+        )
       ).toBe(true);
       expect(await readReviewState(db, EN)).toMatchObject({
         approval: null,
@@ -124,11 +151,16 @@ describe.each(getConfiguredTestDialects())(
       const other: ReviewPart = { ...DOC, entryId: "e2", part: "en" };
       const elsewhere: ReviewPart = { ...DOC, scopeSlug: "pages", part: "en" };
       for (const part of [EN, ES, other, elsewhere]) {
-        await createReviewState(db, part, {
-          stage: "drafting",
-          enteredAt: AT,
-          definitionHash: "h1",
-        });
+        await createReviewState(
+          db,
+          part,
+          {
+            stage: "drafting",
+            enteredAt: AT,
+            definitionHash: "h1",
+          },
+          "review"
+        );
       }
 
       expect(await deleteDocumentReviewStates(db, DOC)).toBe(2);

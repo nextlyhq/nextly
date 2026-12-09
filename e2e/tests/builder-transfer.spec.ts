@@ -163,7 +163,7 @@ test.describe("moving items between sites as files", () => {
     const row = page.locator("tr", {
       has: page.getByRole("link", { name: seeded.title }),
     });
-    await row.getByRole("button", { name: "Row actions" }).click();
+    await row.getByRole("button", { name: /^Actions for / }).click();
     const downloading = page.waitForEvent("download");
     await page.getByRole("menuitem", { name: "Export" }).click();
     const download = await downloading;
@@ -288,7 +288,7 @@ test.describe("moving items between sites as files", () => {
       name: `Import "Handmade ${tag}"`,
     });
     await expect(
-      dialog.getByText("Breakpoints this site does not have")
+      dialog.getByText("Screen sizes this site does not have")
     ).toBeVisible();
     await expect(dialog.getByText("Odd (333px)")).toBeVisible();
     await expect(dialog.getByText("Used by 1 style")).toBeVisible();

@@ -1,0 +1,148 @@
+/**
+ * What a door hands the run path, and what it gets back: the operation and
+ * its raw input, the door, who is asking, and whether it is a dry run or a
+ * run bound to a plan; then the outcome, the same for every door, which each
+ * door renders its own way.
+ *
+ * @module operations/run/request
+ * @experimental
+ */
+import type {
+  Door,
+  OperationAccess,
+  OperationPlan,
+  OperationSite,
+  RunPerson,
+} from "../definition";
+
+import type { ApprovalDecider, ApprovalRequestRef } from "./approval";
+
+/**
+ * Who asks for a run, as the door that took the request names them. The door
+ * finds the person; the run path asks about them only through this.
+ *
+ * @experimental
+ */
+export type RunCaller =
+  | {
+      readonly kind: "person";
+      readonly person: RunPerson;
+      /** Whether they hold `permission`, spelled as stored (`read-posts`). */
+      holds(permission: string): Promise<boolean>;
+      /** Whether they hold the super-admin role. */
+      isSuperAdmin(): Promise<boolean>;
+    }
+  /** A deploy pipeline acting as itself, holding no person's permissions. */
+  | { readonly kind: "deployment"; readonly name: string }
+  /** No one: a database on this machine that has no administrator yet. */
+  | { readonly kind: "none" }
+  /**
+   * A door that could not settle who asks: refused whatever the operation,
+   * never taken for no one.
+   */
+  | { readonly kind: "unresolved" };
+
+/**
+ * A request to run one operation.
+ *
+ * @experimental
+ */
+export interface OperationRunRequest {
+  /** The operation's ID. */
+  readonly operation: string;
+  /** The input as it came, before its schema parsed it. */
+  readonly input: unknown;
+  readonly door: Door;
+  readonly caller: RunCaller;
+  /** Return the plan and change nothing. */
+  readonly dryRun?: boolean;
+  /**
+   * A plan this run must still match, such as an approved one: when a fresh
+   * plan's fingerprint differs, the run changes nothing.
+   */
+  readonly boundTo?: { readonly planId: string; readonly fingerprint: string };
+}
+
+/**
+ * What the run path needs from outside it.
+ *
+ * @experimental
+ */
+export interface OperationRunDependencies {
+  /** The approval rules, which decide whether a run goes ahead. */
+  readonly approval: ApprovalDecider;
+  /**
+   * How the door reaches the site's data, as the access the run path decided
+   * allows. Asked only once that access is decided, and never for project
+   * work. Left out by a door that gives an operation's code no data.
+   */
+  readonly site?: SiteHandles;
+}
+
+/**
+ * A door's way to the site's data, for one access at a time.
+ *
+ * @experimental
+ */
+export interface SiteHandles {
+  forAccess(
+    access: Exclude<OperationAccess, { kind: "project" }>
+  ): OperationSite;
+}
+
+/**
+ * How a run ended:
+ * - `done`: it ran.
+ * - `planned`: a dry run, which returns the plan.
+ * - `invalid`: what was asked for could not be run as asked (bad input).
+ * - `refused`: refused until something named is fixed or allowed (the
+ *   door, the person's permission, the approval rules, a changed plan).
+ * - `held`: waiting for a person's approval.
+ * - `failed`: it went wrong while planning or running.
+ *
+ * @experimental
+ */
+export type OperationRunStatus =
+  | "done"
+  | "planned"
+  | "invalid"
+  | "refused"
+  | "held"
+  | "failed";
+
+/**
+ * The exit code each way of ending has, from the codes every command shares.
+ * A refusal is 2, so a script or an agent can tell "fix the named thing" from
+ * "this could not run" (1).
+ */
+export const RUN_EXIT_CODES: Readonly<Record<OperationRunStatus, number>> =
+  Object.freeze({
+    done: 0,
+    planned: 0,
+    invalid: 1,
+    failed: 1,
+    refused: 2,
+    held: 5,
+  });
+
+/**
+ * A run's outcome, the same whichever door asked.
+ *
+ * @experimental
+ */
+export interface OperationRunOutcome {
+  readonly status: OperationRunStatus;
+  /** `RUN_EXIT_CODES[status]`. */
+  readonly exitCode: number;
+  /** The operation's result, for a run that is done. */
+  readonly result: unknown;
+  /**
+   * The plan: a dry run's, the one a run went ahead on or is held on, or the
+   * fresh one a changed plan's refusal returns. Absent where none was made.
+   */
+  readonly plan?: OperationPlan;
+  /** The approval request a held run waits on. */
+  readonly approval?: ApprovalRequestRef;
+  /** Why it did not run: a refusal names what to fix. */
+  readonly error?: unknown;
+}

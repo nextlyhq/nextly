@@ -8,58 +8,20 @@ import {
   DataTableView,
   type NextlyColumn,
   type RowAction,
+  rowActionsName,
 } from "@admin/components/ui/table/data-table";
 import { useBranding } from "@admin/context/providers/BrandingProvider";
-import { pluginDisplayName } from "@admin/lib/plugins/plugin-display-name";
-import type { PluginMetadata } from "@admin/types/branding";
+import {
+  groupByPlugin,
+  matchesSearch,
+  type PluginEntityKind,
+  type PluginGroup,
+} from "@admin/lib/entity-lists";
 
-import { matchesSearch } from "./entity-list-columns";
 import {
   usePluginEntities,
   type OwnedListFetcher,
 } from "./use-entity-lists-by-owner";
-
-/** The kinds of entity a plugin's metadata lists, by its slug lists' names. */
-export type PluginEntityKind = "collections" | "singles" | "fieldGroups";
-
-/** One plugin's entries, under the name the admin calls that plugin. */
-interface PluginGroup<Row> {
-  key: string;
-  name: string;
-  rows: Row[];
-}
-
-/**
- * The plugins' entries grouped by the plugin that provides them, in the
- * order the plugins are installed. An entry the plugin metadata does not
- * place (metadata still loading, or a plugin it does not describe) is grouped
- * under "Plugins" rather than under a name nobody chose.
- */
-function groupByPlugin<Row>(
-  rows: readonly Row[],
-  slugOf: (row: Row) => string,
-  kind: PluginEntityKind,
-  plugins: readonly PluginMetadata[]
-): PluginGroup<Row>[] {
-  const groups: PluginGroup<Row>[] = [];
-  const placed = new Set<Row>();
-  for (const plugin of plugins) {
-    const slugs = new Set(plugin[kind] ?? []);
-    const own = rows.filter(row => !placed.has(row) && slugs.has(slugOf(row)));
-    if (own.length === 0) continue;
-    own.forEach(row => placed.add(row));
-    groups.push({
-      key: plugin.name,
-      name: pluginDisplayName(plugin),
-      rows: own,
-    });
-  }
-  const rest = rows.filter(row => !placed.has(row));
-  if (rest.length > 0) {
-    groups.push({ key: "", name: "Plugins", rows: rest });
-  }
-  return groups;
-}
 
 export interface PluginEntitySectionsProps<Row extends { label?: string }> {
   kind: PluginEntityKind;
@@ -223,6 +185,7 @@ function PluginSection<Row extends { label?: string }>({
             onRowClick={onRowClick}
             primaryColumn="label"
             rowActions={rowActions}
+            rowActionsLabel={row => rowActionsName(row.label)}
             ariaLabel={`${group.name} ${noun.many}`}
             bordered={false}
           />

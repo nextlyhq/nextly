@@ -10,7 +10,8 @@ import { findNode, type BlockNode } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
 import { useCanvasTokenMode } from "../../canvas/prefers-dark";
-import type { EditorState } from "../../editor-state";
+import { blockLabel } from "../../panels/add/inserter-catalog";
+import type { EditorState } from "../../store/editor-state";
 import {
   inspectSelection,
   lockViewOf,
@@ -33,6 +34,24 @@ import {
 
 /** The prop that says whether a container is Boxed. */
 const CONTAINED_PROP = "contained";
+
+/**
+ * The words a block whose name is a plural names one of itself by: a Columns
+ * block is "this columns block", where "this columns" is no sentence.
+ */
+const ONE_OF_PLURAL: Readonly<Record<string, string>> = {
+  "core/columns": "Columns block",
+};
+
+/**
+ * A block's name as the content width line says "this …" of it. Only a core
+ * block's own name: another plugin's container may be named by a plural
+ * ("Tiles"), which no rule here can tell from a singular, so it is a block.
+ */
+function oneBlockName(type: string): string {
+  if (!type.startsWith("core/")) return "Block";
+  return ONE_OF_PLURAL[type] ?? blockLabel(type);
+}
 
 /** The block's own settings a Style section draws, by the section's key. */
 function styleRowsOf(
@@ -114,6 +133,10 @@ export function ContentWidthFields({
       tokens={tokens}
       variables={widthVariables(tokens, mode)}
       held={held}
+      // Named by its kind, so the line says "this box" on a Box.
+      blockName={oneBlockName(
+        findNode(editor.document.nodes, nodeId)?.type ?? ""
+      )}
       onContained={next => write(CONTAINED_PROP, next)}
       onWidth={next => write(OWN_WIDTH_PROP, next)}
     />

@@ -184,6 +184,28 @@ export interface PageRobots {
   nocache?: boolean;
 }
 
+/**
+ * @experimental An article's details as its card states them: Open Graph's
+ * `article:published_time`, `article:modified_time`, `article:author` and
+ * one `article:tag` per tag.
+ */
+export interface PageArticle {
+  /** When it was published, as ISO 8601: a bare date for a day alone. */
+  publishedTime?: string;
+  /** When its content last changed, as ISO 8601. */
+  modifiedTime?: string;
+  /** Its authors, each by a profile's address or else by name. */
+  authors?: string[];
+  /** Its tags, one `article:tag` each. */
+  tags?: string[];
+}
+
+/** @experimental A feed the page's head links: its address and its name. */
+export interface PageFeedLink {
+  url: string;
+  title: string;
+}
+
 /** @experimental The page's answer: the values its head is built from. */
 export interface PageMetadataAnswer {
   title?: string;
@@ -200,6 +222,12 @@ export interface PageMetadataAnswer {
     locale?: string;
     type?: "website" | "article";
     /**
+     * An article's own details, placed in the card as `article:*` tags
+     * where `type` is `"article"`. Each a route's own card sets is kept as the
+     * route set it, so none is ever served twice.
+     */
+    article?: PageArticle;
+    /**
      * The X (Twitter) account of the site, as `@handle`, such as `@example`:
      * the card's `twitter:site`. Open Graph has no such tag.
      */
@@ -215,6 +243,13 @@ export interface PageMetadataAnswer {
    * `metadataBase`.
    */
   formats?: Record<string, string>;
+  /**
+   * The site's RSS feeds a reader of the page may subscribe to, each placed
+   * in the head as `<link rel="alternate" type="application/rss+xml" title
+   * href>`, in their order. Replaces a route's own RSS links. Each `url` is
+   * absolute, or root-relative and resolved against `metadataBase`.
+   */
+  feeds?: PageFeedLink[];
   /**
    * The page's structured data: JSON-LD nodes, written without `@context`,
    * which the route helpers hand the page's render as one schema.org graph.

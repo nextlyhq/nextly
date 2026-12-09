@@ -245,7 +245,7 @@ async function bootLocalized(dialect: TestDialect): Promise<TestNextly> {
   return current;
 }
 
-const trusted = () => new Nextly();
+const trusted = () => new Nextly({ overrideAccess: true });
 const as = (id: string) =>
   new Nextly({ overrideAccess: false, user: { id } as never });
 const asPlugin = (id: string) =>

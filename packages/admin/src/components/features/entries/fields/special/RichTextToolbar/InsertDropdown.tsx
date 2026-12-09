@@ -84,7 +84,7 @@ export function InsertDropdown({
           disabled={disabled}
         >
           <Plus className="h-4 w-4" />
-          <span>Insert</span>
+          <span>Add</span>
           <ChevronDown className="h-3 w-3 opacity-50" />
         </Button>
       </DropdownMenuTrigger>

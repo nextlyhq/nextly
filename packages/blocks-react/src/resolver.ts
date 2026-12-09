@@ -9,6 +9,7 @@ import {
 import type {
   FormDrawing,
   FormReference,
+  FormRefusedAnswer,
   FormUnavailableDrawing,
 } from "./context";
 
@@ -115,7 +116,43 @@ export interface SiteFormsService {
     form: FormReference,
     locale: string | undefined
   ): Promise<FormDrawing | FormUnavailableDrawing>;
+  /**
+   * The cache tags a change to a picked form expires, as its provider names
+   * them: a page keeps the form's description under these, so the form's
+   * next write refreshes the page. Optional, since a page builder from before
+   * it offers none, and a route then keeps a description only a short while.
+   */
+  cacheTags?(form: FormReference): readonly string[];
+  /**
+   * Take a form's post on its own page, already parsed, through every check
+   * the receiver's own address applies, and say what it came to rather than
+   * answering it. `request` carries the post's headers, which the checks
+   * read. Optional, since a page builder from before it offers none, and its
+   * pages' forms then post to {@link action}.
+   *
+   * @experimental Settles with the page's own form posts.
+   */
+  take?(
+    entries: readonly (readonly [string, string | File])[],
+    request: Request
+  ): Promise<FormPostTaken>;
 }
+
+/**
+ * What a form's post taken on its own page came to: refused, with every
+ * refused field in the order drawn and what the visitor sent for each field
+ * the form can fill again; or where the visitor goes now, as the receiver's
+ * own answer would send them.
+ *
+ * @experimental Settles with the page's own form posts.
+ */
+export type FormPostTaken =
+  | {
+      readonly kind: "refused";
+      readonly refused: readonly FormRefusedAnswer[];
+      readonly answers: Readonly<Record<string, readonly string[]>>;
+    }
+  | { readonly kind: "go"; readonly location: string };
 
 /**
  * The page builder's `site-forms` service as an instance offers it (its

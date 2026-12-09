@@ -28,7 +28,10 @@ import { join, resolve } from "node:path";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { isNextBuildPhase } from "@nextlyhq/adapter-drizzle/build-phase";
-import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
+import type {
+  PoolConfig,
+  SupportedDialect,
+} from "@nextlyhq/adapter-drizzle/types";
 import { dequal } from "dequal";
 import type { AnyRelations } from "drizzle-orm";
 
@@ -61,12 +64,19 @@ import { createAdapterFromEnv, validateDatabaseEnv } from "../database/factory";
 import { resolveRelations } from "../database/resolve-relations";
 import type { SchemaRegistry } from "../database/schema-registry";
 import { requireNextly } from "../direct-api/nextly";
+import {
+  aiLockSnapshot,
+  refuseAIPluginsUnderLock,
+} from "../domains/ai/ai-switch";
 import { resealPrincipalDigestKeyAtBoot } from "../domains/audit/erase-principal";
 import type { ResolvedAuditRetentionConfig } from "../domains/audit/retention-config";
 import type { ApiKeyService } from "../domains/auth/services/api-key-service";
 import type { AuthService } from "../domains/auth/services/auth-service";
 import type { IdentityService } from "../domains/auth/services/identity-service";
-import type { PermissionSeedService } from "../domains/auth/services/permission-seed-service";
+import {
+  type PermissionSeedService,
+  SYSTEM_PERMISSIONS,
+} from "../domains/auth/services/permission-seed-service";
 import type { RBACAccessControlService } from "../domains/auth/services/rbac-access-control-service";
 import { publishCollectionDbOptions } from "../domains/collections/services/collection-id";
 import { toCodeFirstCollectionConfig } from "../domains/collections/services/collection-sync-service";
@@ -112,6 +122,7 @@ import type { LimitStore } from "../domains/limits/limit-store";
 import { limitsInMemoryWarning } from "../domains/limits/limits-in-memory-warning";
 import { selectLimitStore } from "../domains/limits/select-limit-store";
 import { stopDeleteWindowTimers } from "../domains/media/delete-window-timers";
+import { publishJsonMediaReferences } from "../domains/media/usage/json-media-references";
 import type { MetaService } from "../domains/meta";
 import { readStoredClosedMarks } from "../domains/meta/closed-to-super-admin-marks";
 import type { NoticesService } from "../domains/notices/notices-service";
@@ -121,6 +132,7 @@ import { resolvePreviewRoute } from "../domains/preview/route-config";
 import { startAddressPhase } from "../domains/public-addresses/address-phase";
 import { assertConfiguredPublicAddresses } from "../domains/public-addresses/distinct-public-addresses";
 import { clearParticipants } from "../domains/public-addresses/participants";
+import { clearSiteRoot } from "../domains/public-addresses/site-root";
 import type { ReleasesService } from "../domains/releases/services/releases-service";
 import { publishRetentionPolicies } from "../domains/retention/published-policies";
 import type { ExtensionSchema } from "../domains/schema/extension/build-extension-schema";
@@ -182,14 +194,17 @@ import type { WebhookDeliveryQueryService } from "../domains/webhooks/services/w
 import type { WebhookEndpointService } from "../domains/webhooks/services/webhook-endpoint-service";
 import { publishStoredWebhookRecordingPolicies } from "../domains/webhooks/stored-recording-policy";
 import type { DeferrableEntityKind } from "../domains/widgets/deferred-entities";
-import { withdrawApprovalsUnderEarlierDefinitions } from "../domains/workflows/approval-follows-content";
-import { followWorkflowDefinitions } from "../domains/workflows/definition-sweep";
+import { followRegisteredWorkflows } from "../domains/workflows/follow-registered";
 import {
-  buildWorkflowRegistry,
+  judgeWorkflowAttachments,
+  publishWorkflowJudgement,
   publishWorkflows,
-  type RegisteredWorkflow,
+  workflowFallbackWarning,
+  type BuilderWorkflowTarget,
+  type WorkflowJudgement,
 } from "../domains/workflows/registry";
 import { recheckReleasesInWorkflowScopes } from "../domains/workflows/release-recheck-signal";
+import type { Workflow } from "../domains/workflows/types";
 import { describeError } from "../errors/describe-error";
 import { NextlyError } from "../errors/nextly-error";
 import { getEventBus } from "../events/event-bus";
@@ -220,10 +235,19 @@ import type { RunProdMigrationsArgs } from "../init/prod-migrations";
 import { isProductionStart } from "../init/production-start";
 import { bootSeedingFollows } from "../init/seed-permissions";
 import { unwrittenSlugs } from "../init/sync-outcome";
-import { startCompanionReadinessWarmUp } from "../init/warm-companion-readiness";
+import {
+  startCompanionReadinessWarmUp,
+  stopCompanionReadinessWarmUp,
+} from "../init/warm-companion-readiness";
 import { env } from "../lib/env";
 import type { RateLimitStore } from "../middleware/rate-limit";
 import { maskingServiceLogger } from "../observability/mask-emails";
+import {
+  collectAITasks,
+  forgetAITaskRegistry,
+  recordStartedAITasks,
+  type RegisteredAITask,
+} from "../plugins/ai-tasks/registry";
 import {
   forgetCapabilityProviders,
   recordCapabilityProviders,
@@ -236,7 +260,10 @@ import {
   installedBuilderEntities,
   publishBuilderExtensions,
 } from "../plugins/extended-types";
-import { reportUserMenuItemProblems } from "../plugins/header-item";
+import {
+  reportUserMenuItemProblems,
+  reportUserMenuOverflow,
+} from "../plugins/header-item";
 import { setInitializedPlugins } from "../plugins/initialized-plugins";
 import {
   collectCustomPermissions,
@@ -267,6 +294,7 @@ import {
 import { reportPluginLandingWarnings } from "../plugins/plugin-landing";
 import { reportPluginPanelWarnings } from "../plugins/plugin-panel";
 import { sealPluginSettings } from "../plugins/plugin-settings-provider";
+import { PluginStartupRuns } from "../plugins/plugin-startup-run";
 import { PluginStartupTimes } from "../plugins/plugin-startup-times";
 import {
   clearProxyHandlers,
@@ -313,7 +341,8 @@ import {
 import { assertSettingsPermissionsOwned } from "../plugins/settings-permission";
 import { clearPluginSubscriptions } from "../plugins/subscription-tracker";
 import { assertFieldTypeSettings } from "../plugins/validate-field-type-settings";
-import { setBootedConfig } from "../route-handler/auth-handler";
+import { assertNoticeAudiencesExist } from "../plugins/validate-notice-kinds";
+import { setBootedConfig } from "../route-handler/handler-config";
 import {
   installTagExpiryLedger,
   withdrawTagExpiryLedger,
@@ -363,10 +392,14 @@ import { replaceFieldFunctions } from "../shared/lib/field-level-registry";
 import type {
   AdminConfig,
   AuthConfig,
+  NextlyConfig,
   SanitizedRateLimitingConfig,
 } from "../shared/types/config";
+import { DEFAULT_DB_CONFIG } from "../shared/types/config";
 import { DEFAULT_MIGRATIONS_DIR } from "../shared/types/migrations-dir-default";
 import type { SingleConfig } from "../singles/config/types";
+import { asLocalStorageAdapter } from "../storage/adapters/local-adapter";
+import { uploadsAwaitingMove } from "../storage/adapters/local-uploads-location";
 import type { ImageProcessor } from "../storage/image-processor";
 import { initializeMediaStorage, type MediaStorage } from "../storage/storage";
 import type { IStorageAdapter, StoragePlugin } from "../storage/types";
@@ -397,6 +430,7 @@ import {
   type LoadedBuilderEntity,
   loadBuilderEntities,
   loadDynamicTables,
+  workflowSidesOf,
 } from "./load-dynamic-tables";
 import { registerConfigTablesQuietly } from "./register-config-tables";
 import { forgetRegisteredLocalization } from "./registered-localization";
@@ -461,6 +495,15 @@ export interface NextlyServiceConfig {
    * If not provided, created automatically from environment variables.
    */
   adapter?: DrizzleAdapter;
+
+  /**
+   * The pool the adapter created from the environment takes, each setting
+   * given here winning over the `DB_POOL_*` variables. For a start whose
+   * process serves one narrow purpose, as the site's Proxy does in a
+   * serverless function of its own, so it holds fewer connections than the
+   * app's functions do. Ignored where `adapter` is given.
+   */
+  databasePool?: PoolConfig;
 
   /** Storage plugins for cloud storage providers (S3, Vercel Blob, etc.). */
   storagePlugins?: StoragePlugin[];
@@ -567,6 +610,12 @@ export interface NextlyServiceConfig {
    */
   jobs?: AnyJobDefinition[];
 
+  /**
+   * Review workflows the site defines for the Schema Builder to offer, beside those attached in
+   * code (`NextlyConfig.workflows`).
+   */
+  workflows?: readonly Workflow[];
+
   /** Collection configurations. */
   collections?: CollectionConfig[];
 
@@ -665,6 +714,14 @@ export interface NextlyServiceConfig {
    * writes nothing.
    */
   perLanguageStorage?: boolean;
+
+  /**
+   * The config's AI setting, carried so the boot records whether AI is locked
+   * off. Not in the view a plugin's `setup` receives, so no plugin clears it.
+   *
+   * @experimental
+   */
+  ai?: NextlyConfig["ai"];
 }
 
 // ============================================================
@@ -1023,9 +1080,14 @@ async function registerServicesOnce(
   // Before any plugin context exists to read them: the dependencies `ctx.db`
   // grants table access by are the ones this boot's plugins declare.
   publishPluginDependencies(transformedPlugins);
+  // The media each collection's and Single's own `json` fields declare they
+  // name by id: functions, which the registry keeps no copy of, so the usage
+  // record reads them from this boot's configuration, a plugin's included.
+  publishJsonMediaReferences(transformedConfig);
 
   const {
     adapter: providedAdapter,
+    databasePool,
     storagePlugins,
     imageProcessor,
     logger,
@@ -1106,7 +1168,10 @@ async function registerServicesOnce(
     providedAdapter,
     resolvedLogger,
     transformedConfig.db?.postgres?.schema,
-    { createsSchema: structure.mayDefine }
+    {
+      createsSchema: structure.mayDefine,
+      ...(databasePool === undefined ? {} : { pool: databasePool }),
+    }
   );
 
   // ----------------------------------------
@@ -1458,7 +1523,7 @@ async function registerServicesOnce(
       // After the services are registered, so the workflows can be judged from
       // inside the reconcile: on the definitions it is about to write, before it
       // writes them, and before the code-first syncs below.
-      const workflows = await reconcileBuilderTargets({
+      const judgement = await reconcileBuilderTargets({
         adapter,
         logger: resolvedLogger,
         schemaRegistry: registry,
@@ -1467,8 +1532,13 @@ async function registerServicesOnce(
         deferredExtends,
         unresolvedRelations,
         unresolvedPermissions,
-        beforeWrites: changedComponents =>
-          judgeWorkflows(transformedConfig, changedComponents),
+        beforeWrites: (changedComponents, builder) =>
+          judgeWorkflows(
+            transformedConfig,
+            changedComponents,
+            builder,
+            resolvedLogger
+          ),
         // A production start adds no plugin field to a Builder entity, neither
         // its column nor its registry row: the entity is served as migrated.
         materialize: !structure.productionStart,
@@ -1481,11 +1551,14 @@ async function registerServicesOnce(
         }),
       });
 
+      // The workflows registered, with the Builder entities that fell back to none.
+      const workflows = judgement.registered;
+
       // A production start writes no registry row, no permission and no
       // migration status: it serves the registry `nextly migrate` wrote, and
       // only publishes what the configuration declares in this process.
       if (structure.productionStart) {
-        await publishDeclaredCodeFirstEntities(transformedConfig, workflows);
+        await publishDeclaredCodeFirstEntities(transformedConfig, judgement);
         // Rows behind the build, named from the rows the start already read.
         await reportStartRowsBehindBuild(transformedConfig, resolvedLogger);
       } else {
@@ -1493,7 +1566,7 @@ async function registerServicesOnce(
           adapter,
           resolvedLogger,
           transformedConfig,
-          workflows
+          judgement
         );
       }
 
@@ -1506,19 +1579,17 @@ async function registerServicesOnce(
       // have. Any other production start reads nothing of the schema, so there `nextly migrate`,
       // the deploy step, does this instead (`followWorkflowsAfterMigrate`).
       if (!isProductionRuntime() || migratedAtBoot) {
-        // Review state recorded under an earlier configuration follows the workflows this boot
-        // registered first: a detached collection's is removed, and renamed or mapped stages are
-        // followed. Before the approvals are judged below, so a part a rename kept is judged under
-        // the definition it now carries.
-        await followWorkflowDefinitions(adapter, workflows.values());
-
-        // Approvals given under an earlier definition of a workflow are withdrawn now the
-        // workflows this boot registered are published, unless the definition keeps them. After
-        // the migrations, so the review states table is there to read where it exists at all.
-        await withdrawApprovalsUnderEarlierDefinitions(
-          adapter,
-          workflows.values()
-        );
+        // Review state follows the workflows this boot registered, then approvals given under an
+        // earlier definition are withdrawn (`followRegisteredWorkflows`). Not where a Builder
+        // registry could not be read: the entities it holds are unknown, and following would remove
+        // their review state as though their workflows had been taken away.
+        if ((judgement.builderRowsUnread ?? []).length > 0) {
+          resolvedLogger.warn?.(
+            `Review state was not brought into line with the workflows at this start: ${(judgement.builderRowsUnread ?? []).join(", ")} could not be read. The next start, or \`nextly migrate\`, does it.`
+          );
+        } else {
+          await followRegisteredWorkflows(adapter, workflows.values());
+        }
       }
 
       // The stored language list is read before any plugin starts and before registration publishes:
@@ -1631,8 +1702,19 @@ async function registerServicesOnce(
   // a provider at request time: the route helpers ask the page-metadata
   // provider for every page's head. From the same list, so a plugin that never
   // ran its `init` is never the one asked.
+  // The config's AI setting goes with them: the AI lock is recorded from it and
+  // `NEXTLY_AI` once, at the same point.
   recordCapabilityProviders(
-    globalForReg.__nextly_pluginTeardown.map(entry => entry.plugin)
+    globalForReg.__nextly_pluginTeardown.map(entry => entry.plugin),
+    { ai: transformedConfig.ai }
+  );
+  // The AI tasks the same started plugins declare, recorded for the AI
+  // contract from what the start checked before any database work: a plugin
+  // that did not start declares none, and nothing its `init` changed since is
+  // read again.
+  recordStartedAITasks(
+    pluginBootContributions.aiTasks,
+    globalForReg.__nextly_pluginTeardown.map(entry => entry.plugin.name)
   );
 
   // ----------------------------------------
@@ -1695,7 +1777,8 @@ async function registerServicesOnce(
   // Every translated entity's translation table resolved in the background, so
   // a write inside a caller's own transaction finds the verdict it can only
   // read (see `init/warm-companion-readiness`). Not awaited: a cold start does
-  // not wait for one probe per translated entity.
+  // not wait for one probe per translated entity. The services' teardown stops
+  // it, and waits for a read under way, before the connection closes.
   startCompanionReadinessWarmUp({
     adapter,
     registries: {
@@ -1886,6 +1969,16 @@ function validateBootContributions(
     collectCustomPermissions(transformedConfig, transformedPlugins),
     []
   );
+  // And each plugin Inbox kind's audience: a permission the site doesn't
+  // have would boot, and the kind would reach nobody but super admins. Asked
+  // of the config's entities only: a Schema Builder collection can be deleted
+  // while the site runs, so no plugin's kind may be addressed by one.
+  assertNoticeAudiencesExist(transformedPlugins, {
+    collections: transformedConfig.collections,
+    singles: transformedConfig.singles,
+    core: SYSTEM_PERMISSIONS,
+    collected: collectCustomPermissions(transformedConfig, transformedPlugins),
+  });
 
   // The half of that check the config cannot answer. A CRUD action on a
   // resource the config does not define may name a Schema Builder collection,
@@ -1921,6 +2014,11 @@ function validateBootContributions(
     routes: collectPluginRoutes(transformedPlugins),
     // A proxy handler with no name or no `handle` fails the boot here too.
     proxy: collectProxyHandlers(transformedPlugins),
+    // Fail fast on an AI task no run could complete (no name, a name taken
+    // twice in one plugin, no input or output shape, no known role), for the
+    // same reason. What this checks is what the start records, once the
+    // plugins that start are known (`recordStartedAITasks`).
+    aiTasks: collectAITasks(transformedPlugins),
   };
 
   registerPluginFieldTypes(transformedPlugins);
@@ -2025,6 +2123,12 @@ function logRegisteredPlugins(
   // Beside it for the same reason: a malformed person's-menu item is left
   // out of the menu without a word otherwise.
   reportUserMenuItemProblems(transformedConfig.plugins, logger);
+  // And which well-formed ones the admin moves to Help, past the menu's two.
+  reportUserMenuOverflow(
+    transformedConfig.plugins,
+    transformedConfig.admin?.pluginOverrides,
+    logger
+  );
 
   // Once per start, here rather than in the admin metadata, which is built on
   // every request. Reported in development only and never thrown: the value
@@ -2307,7 +2411,16 @@ async function reconcileBuilderTargets<T>(
   args: BuilderReconcileArgs & {
     /** Runs once the merged definitions are known, before any is written. */
     beforeWrites: (
-      changedComponents: ReadonlyArray<ReconciledBuilderEntity>
+      changedComponents: ReadonlyArray<ReconciledBuilderEntity>,
+      /** The Builder's collections and Singles as the workflows registry judges them. */
+      builder: {
+        collections: BuilderWorkflowTarget[];
+        singles: BuilderWorkflowTarget[];
+        /** The configuration as code still owns it (`workflowSidesOf`). */
+        code: NextlyServiceConfig;
+        /** The Builder registries this start could not read (`unreadRegistries`). */
+        unread: readonly string[];
+      }
     ) => Promise<T>;
     /**
      * Whether the plugin fields merged onto Builder entities are added to
@@ -2445,7 +2558,21 @@ async function reconcileBuilderTargets<T>(
     ),
   };
 
-  const judged = await args.beforeWrites(changed.components);
+  // The Builder's own collections and Singles, each with the fields this start reconciled for it
+  // (plugin extensions included) and the workflow its row names.
+  const reconciledFields =
+    (reconciled: ReadonlyArray<ReconciledBuilderEntity>) => (slug: string) =>
+      reconciled.find(entity => entity.slug === slug)?.fields;
+  // The code's side as code still owns it, a collection handed to the Builder left out of it.
+  const sides = workflowSidesOf(transformedConfig, builderEntities, {
+    collections: reconciledFields(entities.collections),
+    singles: reconciledFields(entities.singles),
+  });
+  const judged = await args.beforeWrites(changed.components, {
+    ...sides.builder,
+    code: sides.config,
+    unread: builderEntities.unreadRegistries ?? [],
+  });
 
   // The changed entities this start installed: each `kind:slug` whose
   // plugin fields reached its table and registry row.
@@ -2983,10 +3110,38 @@ async function recordBootParticipation(
 }
 
 /**
+ * Say, once per start, that a site's media is still in `public/uploads`,
+ * served there as static files, and name the command that moves it. Asked in
+ * the background: the start does not wait on reading a folder for it, and a
+ * folder that cannot be read says nothing.
+ */
+function noticeUploadsAwaitingMove(
+  mediaStorage: MediaStorage,
+  logger: Logger
+): void {
+  const folders = asLocalStorageAdapter(
+    mediaStorage.getAdapterOrNull("media")
+  )?.getFolders();
+  if (folders?.previous === undefined) return;
+  const { current, previous } = folders;
+  void uploadsAwaitingMove(current, previous)
+    .then(awaiting => {
+      if (!awaiting) return;
+      logger.info?.(
+        `[Nextly] Media uploads are still in ${previous}, where Next.js serves them as static files without checking who may read them. Run \`nextly media move-uploads --dry-run\`, then \`nextly media move-uploads\`, to move them to ${current}; their addresses don't change.`
+      );
+    })
+    .catch(() => undefined);
+}
+
+/**
  * Layer 2.5: Initialize Media Storage, and its default adapter if any. The
  * local disk a collection with no storage plugin uploads to is
- * `public/uploads` below `basePath`: the app's root, the working directory
- * unless one is given.
+ * `.nextly/uploads` below `basePath`: the app's root, the working directory
+ * unless one is given. It is outside `public/`, so Nextly's uploads route
+ * serves every file; `public/uploads`, where uploads were kept before, is
+ * read until its files are moved. A collection of private files with no
+ * storage plugin is kept in `.nextly/private` beside it.
  */
 function registerBootMediaStorage(
   storagePlugins: NextlyServiceConfig["storagePlugins"],
@@ -2996,18 +3151,23 @@ function registerBootMediaStorage(
 ): { mediaStorage: MediaStorage; storage: IStorageAdapter | null } {
   // A collection with `files` keeps private files: its storage is routed fail
   // closed, and the start is refused here, before anything is served, when
-  // that storage cannot keep files private (no storage plugin takes the
-  // collection, or its plugin has a public URL in front of it).
+  // the storage plugin that takes it cannot keep files private (a public URL
+  // in front of its bucket). One no plugin takes goes to the private folder.
   const privateCollections = collections
     .filter(collection => collection.files !== undefined)
     .map(collection => collection.slug);
   const mediaStorage = initializeMediaStorage({
     plugins: storagePlugins,
-    local: { uploadDir: join(basePath, "public", "uploads") },
+    local: {
+      uploadDir: join(basePath, ".nextly", "uploads"),
+      previousUploadDir: join(basePath, "public", "uploads"),
+      privateDir: join(basePath, ".nextly", "private"),
+    },
     privateCollections,
   });
   for (const slug of privateCollections) mediaStorage.getPrivateFiles(slug);
   logStorageConfiguration(mediaStorage, storagePlugins, logger);
+  noticeUploadsAwaitingMove(mediaStorage, logger);
   container.registerSingleton<MediaStorage>("mediaStorage", () => mediaStorage);
 
   // Storage adapter resolves from MediaStorage's default adapter.
@@ -3039,7 +3199,7 @@ async function syncCodeFirstEntities(
    * Judged before the Builder reconcile wrote anything: a configuration whose
    * workflows are refused leaves the registries and tables as it found them.
    */
-  workflows: ReadonlyMap<string, RegisteredWorkflow>
+  judgement: WorkflowJudgement
 ): Promise<{ databaseNotSetUp: boolean }> {
   // In development only, what each code-first collection's, Single's and field group's registry
   // row records before the syncs below replace it, held for the apply this start runs next: on
@@ -3124,7 +3284,7 @@ async function syncCodeFirstEntities(
   // ----------------------------------------
   // Layer 6.2: Register the workflows judged above, once the syncs landed
   // ----------------------------------------
-  publishWorkflows(workflows);
+  publishWorkflowJudgement(judgement);
 
   // Whether either sync found the registries not yet created: a fresh
   // database, before migrations and `/setup` have run. Reported so a check
@@ -3672,11 +3832,14 @@ function bindDirectApi(): void {
 /**
  * The contributed routes of the boot's plugin list, folded and validated
  * once, before the adapter connects, and registered by `initializePlugins`
- * once every plugin has a context.
+ * once every plugin has a context. Its AI tasks are checked at the same point
+ * and recorded once the plugins that started are known.
  */
 interface PluginBootContributions {
   routes: CollectedRoute[];
   proxy: CollectedProxyHandler[];
+  /** Every enabled plugin's AI tasks, checked, as copies of their declarations. */
+  aiTasks: RegisteredAITask[];
 }
 
 /**
@@ -3748,6 +3911,12 @@ export async function resolveBootPlugins(config: NextlyServiceConfig): Promise<{
   // BOTH setup here and init later in the boot. Runs over all plugins
   // (including disabled ones) so the schema stays deterministic.
   //
+  // AI locked off (`NEXTLY_AI=off`, or the config's `ai: "off"`) stops a start
+  // that configures an AI-providing plugin, here and before anything else, so
+  // the plugin's `setup` and `init` never run and it registers nothing.
+  const aiLock = aiLockSnapshot(config);
+  refuseAIPluginsUnderLock(config.plugins ?? [], aiLock);
+
   // The consent is read once, here, from the config as the app passed it,
   // and held as a frozen copy: the re-resolution below runs against the SAME
   // grants, and a `setup` transformer, which is plugin code, neither receives
@@ -3804,6 +3973,10 @@ export async function resolveBootPlugins(config: NextlyServiceConfig): Promise<{
     consent: pluginConsent,
     declared: preSetup,
   });
+  // A `setup` transformer can add a plugin; the final list is checked against
+  // the lock as it stood before any `setup` ran, before any plugin's `init`,
+  // so one it added that provides AI is refused as a declared one is.
+  refuseAIPluginsUnderLock(transformed.config.plugins ?? [], aiLock);
   // The unmatched-consent warnings are judged against the FINAL list — the
   // configuration that actually runs and receives the grants. Judged on the
   // pre-transform list, a `setup` transformer removing a listed plugin
@@ -3854,6 +4027,8 @@ async function resolveAdapter(
      * one is a database `nextly migrate` has not set up, and is refused so.
      */
     createsSchema: boolean;
+    /** The pool settings the start asks for, over the environment's. */
+    pool?: PoolConfig;
   }
 ): Promise<DrizzleAdapter> {
   if (providedAdapter) {
@@ -3882,14 +4057,15 @@ async function resolveAdapter(
     env.DB_DIALECT === "postgresql";
   let adapter: DrizzleAdapter;
   try {
-    adapter = await createAdapterFromEnv(
-      postgresSchema !== undefined
+    adapter = await createAdapterFromEnv({
+      ...(postgresSchema !== undefined
         ? {
             schema: postgresSchema,
             ...(schemaReadOnly ? { readOnly: true } : {}),
           }
-        : undefined
-    );
+        : {}),
+      ...(options.pool === undefined ? {} : { pool: options.pool }),
+    });
   } catch (error) {
     if (schemaReadOnly && carriesSqlState(error, INVALID_SCHEMA_NAME)) {
       const { databaseNotSetUp } = await import("../init/first-run");
@@ -4513,8 +4689,16 @@ function registerCodeDefinedAccess(
  */
 async function judgeWorkflows(
   transformedConfig: NextlyServiceConfig,
-  changedBuilderComponents: ReadonlyArray<ReconciledBuilderEntity>
-): Promise<ReadonlyMap<string, RegisteredWorkflow>> {
+  changedBuilderComponents: ReadonlyArray<ReconciledBuilderEntity>,
+  builder: {
+    collections: BuilderWorkflowTarget[];
+    singles: BuilderWorkflowTarget[];
+    /** The configuration as code still owns it: the code's side of the judgement. */
+    code: NextlyServiceConfig;
+    unread: readonly string[];
+  },
+  logger: Logger
+): Promise<WorkflowJudgement> {
   // Whether such a component is translated is the stored row's: the
   // reconcile changes its fields only.
   const builderComponents = await Promise.all(
@@ -4529,12 +4713,26 @@ async function judgeWorkflows(
       };
     })
   );
-  return buildWorkflowRegistry(transformedConfig, await bootConfigPath(), {
-    components: [
-      ...(transformedConfig.fieldGroups ?? []),
-      ...builderComponents,
-    ],
-  });
+  const judgement = await judgeWorkflowAttachments(
+    builder.code,
+    await bootConfigPath(),
+    {
+      components: [
+        ...(transformedConfig.fieldGroups ?? []),
+        ...builderComponents,
+      ],
+    },
+    { collections: builder.collections, singles: builder.singles }
+  );
+  if (builder.unread.length > 0) judgement.builderRowsUnread = builder.unread;
+  // A Builder entity whose workflow cannot be used starts without one: said in the start-up log,
+  // and kept for the admin to read once the judgement is published.
+  const definitionFile =
+    transformedConfig.db?.uiSchemaFile ?? DEFAULT_DB_CONFIG.uiSchemaFile;
+  for (const fallback of judgement.fallbacks) {
+    logger.warn?.(workflowFallbackWarning(fallback, definitionFile));
+  }
+  return judgement;
 }
 
 /**
@@ -4666,7 +4864,7 @@ async function reportStartRowsBehindBuild(
 
 async function publishDeclaredCodeFirstEntities(
   transformedConfig: NextlyServiceConfig,
-  workflows: ReadonlyMap<string, RegisteredWorkflow>
+  judgement: WorkflowJudgement
 ): Promise<void> {
   publishCollectionDbOptions(codeFirstCollectionConfigs(transformedConfig));
   publishDeclaredCollectionFields(transformedConfig.collections ?? []);
@@ -4679,7 +4877,7 @@ async function publishDeclaredCodeFirstEntities(
   // set replaces whatever an earlier registration in this process published.
   await publishBootDeferrals("collection", undefined);
   await publishBootDeferrals("single", undefined);
-  publishWorkflows(workflows);
+  publishWorkflowJudgement(judgement);
 }
 
 /**
@@ -6146,6 +6344,10 @@ async function initializePlugins(
   // Each plugin's own start-up code (its `init` and `onReady`) is timed, and
   // the slow ones named once every plugin has started.
   const startupTimes = new PluginStartupTimes();
+  // And each plugin's start-up writes, its `init` and `onReady` together,
+  // are one run of its own: one activity row naming the plugin, with the
+  // counts, not a row per write.
+  const startupRuns = new PluginStartupRuns();
 
   // PASS 2 — run `init` for each enabled plugin (services from any plugin are now
   // resolvable). Topological order is preserved from `plugins`.
@@ -6162,7 +6364,7 @@ async function initializePlugins(
       initialized.push({ plugin, context: pluginContext });
       try {
         await startupTimes.time(plugin.name, () =>
-          plugin.init?.(pluginContext)
+          startupRuns.run(plugin.name, () => plugin.init?.(pluginContext))
         );
         logger.info?.(`Plugin "${plugin.name}" initialized`);
       } catch (error) {
@@ -6235,7 +6437,9 @@ async function initializePlugins(
       initialized.push({ plugin, context });
     }
     try {
-      await startupTimes.time(plugin.name, () => plugin.onReady?.(context));
+      await startupTimes.time(plugin.name, () =>
+        startupRuns.run(plugin.name, () => plugin.onReady?.(context))
+      );
       logger.info?.(`Plugin "${plugin.name}" ready`);
     } catch (error) {
       // Same policy as init: a plugin that cannot finish starting has not
@@ -6255,8 +6459,10 @@ async function initializePlugins(
     }
   }
 
-  // Every plugin has started: how long each one's own code took, and a
-  // warning naming each that took longer than it should.
+  // Every plugin has started: each start-up that wrote something is
+  // recorded, and how long each one's own code took, with a warning naming
+  // each that took longer than it should.
+  await startupRuns.finishAll();
   startupTimes.report(logger);
 
   // Every plugin is ready, so the Proxy may now run their handlers; until
@@ -6283,6 +6489,7 @@ function clearActiveHookRegistry(): void {
   getActiveHookRegistry().clear();
   // Participants were added by the plugins torn down with these hooks.
   clearParticipants();
+  clearSiteRoot();
   setActiveHookRegistry(undefined);
   // Nothing is initialized in a process whose services have been cleared, and a
   // stale list would let the next reload treat a plugin as started.
@@ -6291,6 +6498,9 @@ function clearActiveHookRegistry(): void {
   // the next instance, through services it no longer has, and an empty record
   // would tell a route there is none before the next boot says.
   forgetCapabilityProviders();
+  // Nor any AI task: the AI contract would go on listing and running the torn
+  // down instance's tasks until the next start records its own.
+  forgetAITaskRegistry();
   clearPluginDependencies();
 }
 
@@ -6390,6 +6600,10 @@ async function releaseServices(opts: {
   // A media delete's timer finishes through them too: it stops with them, and
   // the job queued with the delete's marks finishes what it would have.
   stopDeleteWindowTimers();
+  // Before the adapter disconnects, so a readiness read under way finishes
+  // with it rather than failing on the closed pool, and one not yet begun
+  // never begins.
+  await stopCompanionReadinessWarmUp();
   // Before the adapter disconnects, so destroy can still use db.
   await destroyRegisteredPlugins();
   // Before the adapter disconnects, so a sweep under way finishes with it.
@@ -6455,6 +6669,11 @@ export function clearServices(): void {
   // Stopped first, for the reason `releaseServices` gives.
   stopGrantsExpiryRetry();
   stopDeleteWindowTimers();
+  // Synchronous here, so not waited for: a readiness warm-up not yet begun
+  // never begins, and one reading finishes on its own and logs nothing. A
+  // caller about to close the connection awaits `stopCompanionReadinessWarmUp`
+  // first, as the commands' teardowns do.
+  void stopCompanionReadinessWarmUp();
   // Plugins still running are torn down at the next registration, and their
   // `destroy` may still need the services they were started with: those move
   // aside for them rather than vanish, their contexts re-pointed at them for

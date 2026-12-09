@@ -19,6 +19,8 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { forwardedFromContext } from "../forwarded-context";
+
 const FACADE = join(__dirname, "..", "collection-service.ts");
 
 /**
@@ -100,5 +102,16 @@ describe("the collection facade's forwarded-context seam", () => {
         /user:\s*context\.user,\s*\n\s*overrideAccess:\s*context\.overrideAccess/g
       )
     ).toHaveLength(1);
+  });
+});
+
+describe("an update's dry run on the facade", () => {
+  it("is refused by the seam, which every method but `updateEntry` forwards it through", () => {
+    // `updateEntry` takes it off before forwarding the rest. Any other method
+    // forwarding it would drop it, and make the write it was asked to try.
+    expect(() => forwardedFromContext({ dryRun: true })).toThrow(
+      /dryRun applies to updateEntry only/
+    );
+    expect(forwardedFromContext({ locale: "de" }).locale).toBe("de");
   });
 });

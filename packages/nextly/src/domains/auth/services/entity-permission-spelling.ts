@@ -88,6 +88,25 @@ export function workflowEntityPermissions(
   }));
 }
 
+/**
+ * Every permission the framework creates for an entity of the configuration:
+ * its built-in ones, and the ones the workflow attached to it adds. The two
+ * the seeder creates them from, put together for a reader that needs the
+ * whole set before anything is seeded, such as a check that a permission a
+ * plugin names exists.
+ */
+export function configuredEntityPermissions(
+  kind: "collection" | "single",
+  entity: { slug: string; workflow?: Workflow }
+): EntityPermission[] {
+  return [
+    ...builtInEntityPermissions(kind, entity.slug),
+    ...(entity.workflow === undefined
+      ? []
+      : workflowEntityPermissions(entity.slug, entity.workflow)),
+  ];
+}
+
 /** `blog-posts` reads `Blog Posts`. */
 function slugToLabel(slug: string): string {
   return slug

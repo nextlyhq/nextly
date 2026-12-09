@@ -12,7 +12,7 @@ import type { NextlyError } from "../errors/nextly-error";
 export type ServiceType =
   | "users"
   | "releases"
-  // Review state, steps and assignments under a workflow (@experimental).
+  // Review state, steps and assignments under a workflow.
   | "workflows"
   | "rbac"
   | "auth"
@@ -27,6 +27,9 @@ export type ServiceType =
   | "webhooks"
   | "jobs"
   | "generalSettings"
+  // The site's "Share anonymous usage data" switch; its handler owns its auth
+  // (@experimental).
+  | "usageData"
   | "languages"
   | "pluginSettings"
   | "previewLinks"
@@ -37,6 +40,9 @@ export type ServiceType =
   | "files"
   | "translations"
   | "notices"
+  // Whether AI is configured and what the caller may do with it; its handler
+  // owns its auth.
+  | "ai"
   | "email"
   | "schema"
   // A subject's content events read by subject; its handler owns its auth.
@@ -46,7 +52,13 @@ export type ServiceType =
   | "identities"
   // What the roles screen shows for each collection and Single; its handler
   // owns its auth.
-  | "rolesScreen";
+  | "rolesScreen"
+  // Whether scheduled work is running, answered by who asks; its handler owns
+  // its auth (@experimental).
+  | "scheduledWork"
+  // The Activity log's read: its list, one row and its filters; its handler
+  // owns its auth (@experimental).
+  | "activityLogRead";
 
 export type OperationType =
   | "single"

@@ -41,6 +41,8 @@ import {
 // Actor threading + outbox recording for media writes. Each write records a
 // durable `media.*` event in the same transaction as the row change.
 import { actorForWrite, type RequestActor } from "../auth/request-actor";
+import { contentHashOf } from "../domains/media/hash-backfill/content-hash";
+import { withoutFingerprint } from "../domains/media/hash-backfill/without-fingerprint";
 import {
   lockMediaFolders,
   lockMediaItems,
@@ -87,6 +89,11 @@ import type {
 } from "../types/media";
 
 import { BaseService } from "./base-service";
+import {
+  recordedDerivatives,
+  storeUploadDerivatives,
+  type StoredDerivatives,
+} from "./media/upload-derivatives";
 import type { Logger } from "./shared";
 
 /**
@@ -123,10 +130,22 @@ type BulkDeleteOutcome = BulkOutcome<{
 
 /**
  * A media row as the table holds it. One stored before image sizes were
- * removed may still carry `sizes`, which only the removal of its files reads:
- * every row this service hands back goes through `withoutStoredSizes`.
+ * removed may still carry `sizes`, which only the removal of its files reads;
+ * every row carries its file's `sha256`. Every row this service hands back
+ * goes through `handedBack`.
  */
-type StoredMediaRow = Media & { sizes?: unknown };
+type StoredMediaRow = Media & { sizes?: unknown; sha256?: unknown };
+
+/**
+ * A stored row as this service hands it back: the `Media` shape, without the
+ * retired `sizes` (`withoutStoredSizes`) and without the file's fingerprint.
+ * The media events carry the fingerprint, as they carry the whole stored row;
+ * `Media` does not declare it, so a caller's typed result matches what it
+ * receives.
+ */
+function handedBack(row: StoredMediaRow): Media {
+  return withoutFingerprint(withoutStoredSizes(row));
+}
 
 export class MediaService extends BaseService {
   // Lazy-initialized to avoid capturing a stale MediaStorage singleton
@@ -465,7 +484,7 @@ export class MediaService extends BaseService {
         success: true,
         statusCode: 200,
         message: `Found ${results.length} media file(s)`,
-        data: (results as StoredMediaRow[]).map(row => withoutStoredSizes(row)),
+        data: (results as StoredMediaRow[]).map(row => handedBack(row)),
         meta: {
           total,
           page,
@@ -513,7 +532,7 @@ export class MediaService extends BaseService {
         success: true,
         statusCode: 200,
         message: "Media retrieved successfully",
-        data: withoutStoredSizes(result[0] as StoredMediaRow),
+        data: handedBack(result[0] as StoredMediaRow),
       };
     } catch (error) {
       this.logger.error("[MediaService] Get media error", { error: error });
@@ -551,7 +570,7 @@ export class MediaService extends BaseService {
         success: true,
         statusCode: 200,
         message: "Media retrieved successfully",
-        data: rows.map((row: StoredMediaRow) => withoutStoredSizes(row)),
+        data: rows.map((row: StoredMediaRow) => handedBack(row)),
       };
     } catch (error) {
       this.logger.error("[MediaService] Get media by ids error", { error });
@@ -573,6 +592,9 @@ export class MediaService extends BaseService {
     input: UploadMediaInput,
     actor?: RequestActor
   ): Promise<MediaResponse> {
+    // The image's derived files once stored, so an upload that fails after
+    // storing them can remove them rather than leave them behind.
+    let derived: StoredDerivatives | null = null;
     try {
       const {
         file,
@@ -610,7 +632,9 @@ export class MediaService extends BaseService {
       const isImage = isImageMimeType(mimeType);
       let width: number | null = null;
       let height: number | null = null;
-      let thumbnailUrl: string | null = null;
+      // Made here rather than at the insert, so a warning about a part of the
+      // image that could not be made names the item it belongs to.
+      const mediaId = crypto.randomUUID();
 
       if (isImage) {
         const validity = await this.imageProcessor.isValidImage(file);
@@ -632,42 +656,19 @@ export class MediaService extends BaseService {
           height = dimensions.height;
         }
 
-        try {
-          const thumbnail = await this.imageProcessor.generateThumbnail(file);
-          // Null means no image processing on this install. The upload keeps
-          // its file and simply carries no thumbnail, rather than failing for
-          // a derived artefact that was never essential to storing it.
-          if (thumbnail) {
-            const thumbnailFilename = `thumb_${filename}`;
-            const thumbnailResult = await withRetry(
-              () =>
-                this.storage.upload(thumbnail.buffer, {
-                  filename: thumbnailFilename,
-                  mimeType: "image/jpeg",
-                  collection: "media",
-                }),
-              {
-                maxAttempts: 3,
-                baseDelayMs: 500,
-                shouldRetry: isTransientError,
-                onRetry: (err, attempt) => {
-                  // A storage error can quote a signed URL; errorForLog
-                  // strips its credentials and query before it is logged.
-                  this.logger.warn(
-                    `[MediaService] Thumbnail upload retry ${attempt}`,
-                    { error: errorForLog(err) }
-                  );
-                },
-              }
-            );
-            thumbnailUrl = thumbnailResult.url;
-          }
-        } catch (error) {
-          this.logger.warn("[MediaService] Thumbnail generation failed", {
-            error: errorForLog(error),
-          });
-          // Continue without thumbnail
-        }
+        // The 480 px thumbnail, the two admin thumbnails and the main color,
+        // from one decode, each stored beside the original. A part that
+        // cannot be made or stored is left out with a warning naming the
+        // item; the upload keeps its file either way.
+        derived = await storeUploadDerivatives(
+          {
+            images: this.imageProcessor,
+            storage: this.storage,
+            logger: this.logger,
+          },
+          { buffer: file, filename },
+          mediaId
+        );
       }
 
       const uploadResult = await withRetry(
@@ -694,7 +695,6 @@ export class MediaService extends BaseService {
       );
 
       const now = new Date();
-      const mediaId = crypto.randomUUID();
 
       const mediaRecord = {
         id: mediaId,
@@ -702,11 +702,19 @@ export class MediaService extends BaseService {
         originalFilename: filename,
         mimeType,
         size: storedSize,
+        // The fingerprint of the bytes stored, measured here beside their size
+        // for the same reason: every upload path ends in this insert, the
+        // server action included, so every record gets one. The bytes are the
+        // ones handed to storage, after an SVG was sanitized.
+        sha256: contentHashOf(file),
         width,
         height,
         duration: null,
         url: uploadResult.url,
-        thumbnailUrl,
+        // The 480 px thumbnail, and the admin's own list and tile thumbnails
+        // and the color a tile holds its space with. Recorded here; every read
+        // strips the admin's, and only its gated mount hands them out.
+        ...recordedDerivatives(derived),
         // The upload's own alt text: writing `null` here dropped what every
         // caller gave.
         altText: altText ?? null,
@@ -726,7 +734,16 @@ export class MediaService extends BaseService {
       // that later rolls back. The positional adapter transaction is required
       // because recordMutationEvent writes through the adapter's
       // TransactionContext, not the Drizzle fluent transaction.
-      const insertRow = keysToSnakeCase(mediaRecord) as Record<string, unknown>;
+      // The admin's fields by their column names: snake-casing their keys
+      // would not split the number from the word (`thumbnail96_url`).
+      const { thumbnail96Url, thumbnail320Url, mainColor, ...named } =
+        mediaRecord;
+      const insertRow = {
+        ...(keysToSnakeCase(named) as Record<string, unknown>),
+        thumbnail_96_url: thumbnail96Url,
+        thumbnail_320_url: thumbnail320Url,
+        main_color: mainColor,
+      };
 
       let recorded = false;
       await this.adapter.transaction(async tx => {
@@ -759,10 +776,13 @@ export class MediaService extends BaseService {
         success: true,
         statusCode: 201,
         message: "Media uploaded successfully",
-        data: mediaRecord as unknown as Media,
+        data: handedBack(mediaRecord),
       };
     } catch (error) {
       this.logger.error("[MediaService] Upload media error", { error: error });
+      // No record will name them: the original was not stored, or its row
+      // not written. Removed so a failed upload leaves no thumbnail behind.
+      await this.removeDerivedFiles(derived);
       return {
         success: false,
         statusCode: 500,
@@ -892,7 +912,7 @@ export class MediaService extends BaseService {
         success: true,
         statusCode: 200,
         message: "Media updated successfully",
-        data: updatedRow,
+        data: handedBack(updatedRow),
       };
     } catch (error) {
       this.logger.error("[MediaService] Update media error", { error: error });
@@ -1183,6 +1203,26 @@ export class MediaService extends BaseService {
    * });
    * ```
    */
+  /**
+   * Remove the derived files an upload stored, after it failed. Each is
+   * tried on its own; one storage cannot remove is logged, never thrown, as
+   * the upload's failure is already the answer.
+   */
+  private async removeDerivedFiles(
+    derived: StoredDerivatives | null
+  ): Promise<void> {
+    for (const file of derived?.stored ?? []) {
+      try {
+        await this.storage.delete(file.path, "media");
+      } catch (error) {
+        this.logger.warn(
+          "[MediaService] Could not remove a thumbnail of a failed upload",
+          { path: file.path, error: errorForLog(error) }
+        );
+      }
+    }
+  }
+
   async uploadMediaBulk(
     inputs: UploadMediaInput[]
   ): Promise<BulkUploadOutcome> {

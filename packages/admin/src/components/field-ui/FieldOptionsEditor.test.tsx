@@ -10,6 +10,39 @@ import {
   type FieldOption,
 } from "./FieldOptionsEditor";
 
+// The library's picker, stood in by one that picks "m1" at a press, and the
+// item read, answered at once: what the editor does with a pick is what these
+// cover, not the library.
+/** The type of the file the stand-in picker hands back, per test. */
+const picked = vi.hoisted(() => ({ mimeType: "image/png" }));
+vi.mock("@admin/components/features/media-library/MediaPickerDialog", () => ({
+  MediaPickerDialog: ({
+    open,
+    onSelect,
+    accept,
+  }: {
+    open: boolean;
+    onSelect: (media: { id: string; mimeType: string }[]) => void;
+    accept?: string;
+  }) =>
+    open ? (
+      <button
+        type="button"
+        data-accept={accept}
+        onClick={() => onSelect([{ id: "m1", mimeType: picked.mimeType }])}
+      >
+        Pick m1
+      </button>
+    ) : null,
+}));
+vi.mock("@admin/hooks/queries/useMedia", () => ({
+  useMediaItem: (id?: string) => ({
+    data: id
+      ? { id, url: `/uploads/${id}.webp`, thumbnailUrl: null }
+      : undefined,
+  }),
+}));
+
 afterEach(() => {
   vi.restoreAllMocks();
 });
@@ -31,6 +64,27 @@ describe("FieldOptionsEditor", () => {
     );
     expect(screen.getByDisplayValue("Draft")).toBeInTheDocument();
     expect(screen.getByDisplayValue("published")).toBeInTheDocument();
+  });
+
+  it("puts the columns' captions above the option inputs, not after them", () => {
+    render(
+      <FieldOptionsEditor
+        options={optionsOf(["Draft", "draft"], ["Published", "published"])}
+        onOptionsChange={() => {}}
+      />
+    );
+    const captions = screen.getByTestId("field-options-captions");
+    expect(captions).toHaveTextContent("Label (displayed)");
+    expect(captions).toHaveTextContent("Value (stored)");
+    for (const input of [
+      screen.getByDisplayValue("Draft"),
+      screen.getByDisplayValue("published"),
+    ]) {
+      expect(
+        captions.compareDocumentPosition(input) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy();
+    }
   });
 
   it("adds an empty option", () => {
@@ -341,5 +395,232 @@ describe("FieldOptionsEditor row wiring", () => {
     await waitFor(() =>
       expect(heard).toContain("Picked up option, position 2 of 2.")
     );
+  });
+});
+
+describe("FieldOptionsEditor's option descriptions (opt-in)", () => {
+  it("offers none where the surface did not ask for them", () => {
+    render(
+      <FieldOptionsEditor
+        options={optionsOf(["Draft", "draft"])}
+        onOptionsChange={() => {}}
+      />
+    );
+    // Must-be-found: the row is drawn.
+    expect(screen.getByDisplayValue("Draft")).toBeInTheDocument();
+    // By the name the affordance has where it is offered, and no description
+    // box either.
+    expect(
+      screen.queryByRole("button", { name: "Add description to Draft" })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("textbox", { name: /Description of/ })
+    ).not.toBeInTheDocument();
+  });
+
+  it("opens a description under an option's label, and writes what is typed", () => {
+    const onOptionsChange = vi.fn();
+    const { rerender } = render(
+      <FieldOptionsEditor
+        options={optionsOf(["Pay by the hour", "hourly"])}
+        onOptionsChange={onOptionsChange}
+        descriptions
+      />
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Add description to Pay by the hour",
+      })
+    );
+    const opened = onOptionsChange.mock.calls[0][0] as FieldOption[];
+    expect(opened[0]).toMatchObject({ value: "hourly", description: "" });
+
+    rerender(
+      <FieldOptionsEditor
+        options={opened}
+        onOptionsChange={onOptionsChange}
+        descriptions
+      />
+    );
+    const input = screen.getByRole("textbox", {
+      name: "Description of Pay by the hour",
+    });
+    expect(input).toHaveAttribute(
+      "placeholder",
+      "A second line under the choice"
+    );
+    fireEvent.change(input, { target: { value: "Billed in 15-minute steps" } });
+    const typed = onOptionsChange.mock.lastCall?.[0] as FieldOption[];
+    expect(typed[0]).toMatchObject({
+      label: "Pay by the hour",
+      value: "hourly",
+      description: "Billed in 15-minute steps",
+    });
+  });
+
+  it("removes a description with its × button", () => {
+    const onOptionsChange = vi.fn();
+    render(
+      <FieldOptionsEditor
+        options={[
+          {
+            id: "a",
+            label: "Pay by the hour",
+            value: "hourly",
+            description: "Billed in 15-minute steps",
+          },
+        ]}
+        onOptionsChange={onOptionsChange}
+        descriptions
+      />
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Remove the description of Pay by the hour",
+      })
+    );
+    const next = onOptionsChange.mock.lastCall?.[0] as FieldOption[];
+    expect(next[0]).toEqual({
+      id: "a",
+      label: "Pay by the hour",
+      value: "hourly",
+    });
+  });
+
+  it("carries descriptions on the plain pairs a surface stores", () => {
+    expect(
+      withOptionIds([
+        { label: "Pay by the hour", value: "hourly", description: "Billed" },
+        { label: "Fixed price", value: "fixed" },
+      ])
+    ).toEqual([
+      {
+        id: "opt_seed_0",
+        label: "Pay by the hour",
+        value: "hourly",
+        description: "Billed",
+      },
+      { id: "opt_seed_1", label: "Fixed price", value: "fixed" },
+    ]);
+  });
+});
+
+describe("FieldOptionsEditor's option pictures (opt-in)", () => {
+  it("offers none where the surface did not ask for them", () => {
+    render(
+      <FieldOptionsEditor
+        options={optionsOf(["Red", "red"])}
+        onOptionsChange={() => {}}
+      />
+    );
+    expect(screen.getByDisplayValue("Red")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Add image to Red" })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Choose an icon/ })
+    ).not.toBeInTheDocument();
+  });
+
+  it("adds an image to a choice from the media library", () => {
+    const onOptionsChange = vi.fn();
+    render(
+      <FieldOptionsEditor
+        options={optionsOf(["Red", "red"])}
+        onOptionsChange={onOptionsChange}
+        pictures="images"
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Add image to Red" }));
+    // Images only.
+    const pick = screen.getByRole("button", { name: "Pick m1" });
+    expect(pick).toHaveAttribute("data-accept", "image/*");
+    fireEvent.click(pick);
+    const next = onOptionsChange.mock.lastCall?.[0] as FieldOption[];
+    expect(next[0]).toMatchObject({ label: "Red", value: "red", image: "m1" });
+  });
+
+  it("keeps a file that isn't an image off the choice, and says so", () => {
+    picked.mimeType = "video/mp4";
+    try {
+      const onOptionsChange = vi.fn();
+      render(
+        <FieldOptionsEditor
+          options={optionsOf(["Red", "red"])}
+          onOptionsChange={onOptionsChange}
+          pictures="images"
+        />
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Add image to Red" }));
+      fireEvent.click(screen.getByRole("button", { name: "Pick m1" }));
+      expect(onOptionsChange).not.toHaveBeenCalled();
+      expect(screen.getByText("Choose an image file.")).toBeInTheDocument();
+    } finally {
+      picked.mimeType = "image/png";
+    }
+  });
+
+  it("shows a choice's image, and changes or removes it", () => {
+    const onOptionsChange = vi.fn();
+    render(
+      <FieldOptionsEditor
+        options={[{ id: "a", label: "Red", value: "red", image: "m0" }]}
+        onOptionsChange={onOptionsChange}
+        pictures="images"
+      />
+    );
+    // Drawn through the admin's own media route, as the library draws it.
+    expect(
+      document.querySelector('img[src$="/uploads/m0.webp"]')
+    ).not.toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Change the image of Red" })
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Pick m1" }));
+    expect(
+      (onOptionsChange.mock.lastCall?.[0] as FieldOption[])[0]
+    ).toMatchObject({ image: "m1" });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove the image of Red" })
+    );
+    expect((onOptionsChange.mock.lastCall?.[0] as FieldOption[])[0]).toEqual({
+      id: "a",
+      label: "Red",
+      value: "red",
+    });
+  });
+
+  it("gives each choice an icon field where the surface asks for icons", () => {
+    const onOptionsChange = vi.fn();
+    render(
+      <FieldOptionsEditor
+        options={[
+          { id: "a", label: "Milk", value: "milk", icon: "lucide:milk" },
+          { id: "b", label: "Sugar", value: "sugar" },
+        ]}
+        onOptionsChange={onOptionsChange}
+        pictures="icons"
+      />
+    );
+    // One picker per choice, and a clear where one is chosen.
+    expect(screen.getAllByRole("button", { name: /Icon of/ })).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Clear icon" }));
+    expect((onOptionsChange.mock.lastCall?.[0] as FieldOption[])[0]).toEqual({
+      id: "a",
+      label: "Milk",
+      value: "milk",
+    });
+  });
+
+  it("carries pictures on the plain pairs a surface stores", () => {
+    expect(
+      withOptionIds([
+        { label: "Red", value: "red", image: "m1" },
+        { label: "Milk", value: "milk", icon: "lucide:milk" },
+      ])
+    ).toEqual([
+      { id: "opt_seed_0", label: "Red", value: "red", image: "m1" },
+      { id: "opt_seed_1", label: "Milk", value: "milk", icon: "lucide:milk" },
+    ]);
   });
 });

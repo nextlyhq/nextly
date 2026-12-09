@@ -48,7 +48,7 @@ When the project is ready, the CLI ends with its next steps. With npm, `create-n
 │    npm run dev will create system tables on first run.                    │
 │    Visit http://localhost:3000/admin/setup to create your admin account.  │
 │                                                                           │
-│    Storage: Using local disk (./public/uploads) by default.               │
+│    Storage: Using local disk (./.nextly/uploads) by default.              │
 │    See docs to configure S3, Vercel Blob, or other providers.             │
 │                                                                           │
 ├───────────────────────────────────────────────────────────────────────────╯
@@ -91,12 +91,11 @@ Leave off `-y` and the CLI asks. Each question also has a flag, and a flag answe
 | Question | Choices | Flag |
 | --- | --- | --- |
 | What should your project be called? | The folder to create. `.` uses the current folder. | The first argument, `my-app` |
-| Pick a starting template | Blank project (an empty config), Blog (posts, authors, categories and public pages) or Plugin (a reusable Nextly plugin with a `/dev` playground) | `-t blank`, `-t blog`, `-t plugin` |
-| How would you like to define your content schema? | Code-first or the Visual Schema Builder, for templates that offer both | `-a code-first`, `-a visual` |
+| Pick a starting template | Blank project (an empty config) or Plugin (a reusable Nextly plugin with a `/dev` playground) | `-t blank`, `-t plugin` |
 | Which database will you use? | SQLite, PostgreSQL or MySQL. PostgreSQL and MySQL need a running server and its connection string, which the CLI asks for next; with `-y` it writes a placeholder to `.env` for you to replace. | `-d sqlite`, `-d postgresql`, `-d mysql` |
 | Add Nextly skills for coding agents (Claude Code, Codex, Cursor)? | Yes by default. A plugin project is not asked and gets none. | `--no-skills` leaves them out |
 
-For example, `npx create-nextly-app@alpha my-blog -t blog -y` creates a blog on SQLite. See [Templates](/docs/templates) for what each template ships with.
+For example, `npx create-nextly-app@alpha my-app -t blank -y` creates a Blank project on SQLite. See [Templates](/docs/templates) for what each template ships with, and [Build your front end in code](/docs/guides/build-your-front-end-in-code) to write a site's pages, a blog's among them.
 
 To add Nextly to an app you already have, run the CLI inside it instead: see [Add to an existing Next.js project](/docs/getting-started/installation#option-b-add-to-an-existing-nextjs-project).
 
@@ -107,9 +106,9 @@ To add Nextly to an app you already have, run the CLI inside it instead: see [Ad
 | Node.js | 22.12+ or 24+ (Node 24 LTS recommended) |
 | Next.js | The supported range in [Requirements](/docs/getting-started/installation#requirements), with the App Router |
 | React and React DOM | The supported range in [Requirements](/docs/getting-started/installation#requirements) |
-| Database | PostgreSQL 15 or later, MySQL 8 or later, or SQLite 3.38 or later for local work |
+| Database | PostgreSQL 15 or later, MySQL 8 or later, or SQLite 3.38 or later |
 
-SQLite is the default, so the quick start needs no database server. See [Database](/docs/database) before you deploy.
+SQLite is the default, so the quick start needs no database server. SQLite is great on your own machine and on a single server; on Vercel, choose PostgreSQL. See [Database](/docs/database) before you deploy.
 
 ## Next steps
 

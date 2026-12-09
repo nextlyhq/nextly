@@ -56,6 +56,30 @@ vi.mock("../stored-data-of-run", async importOriginal => {
   };
 });
 
+/**
+ * A write the permission seeding makes, counted into the run it runs in, as a
+ * recorder counts one; off unless a test turns it on.
+ */
+const stepWrite = vi.hoisted(() => ({ on: false }));
+vi.mock("../dev-build", async importOriginal => {
+  const actual = await importOriginal<typeof import("../dev-build")>();
+  const { countRunWrite, currentSystemRun } = await import(
+    "../../../domains/audit/system-run"
+  );
+  return {
+    ...actual,
+    performPermissionSeeding: async (
+      ...args: Parameters<typeof actual.performPermissionSeeding>
+    ) => {
+      await actual.performPermissionSeeding(...args);
+      const run = currentSystemRun();
+      if (stepWrite.on && run !== undefined) {
+        await countRunWrite(run, "updated", "permissions");
+      }
+    },
+  };
+});
+
 import { createScratchDatabase } from "../../../__tests__/helpers/fresh-database";
 import {
   defineCollection,
@@ -166,7 +190,7 @@ describeEachDialect("db:sync and what the database refuses", dialect => {
     vi.spyOn(connection, "executeQuery").mockImplementation(async function (
       this: DrizzleAdapter,
       sql: string,
-      params?: never[]
+      params?: Parameters<DrizzleAdapter["executeQuery"]>[1]
     ) {
       used.add(this);
       if (refuse?.test(sql)) throw new Error("refused by the database");
@@ -251,6 +275,27 @@ describeEachDialect("db:sync and what the database refuses", dialect => {
   const q = (name: string) =>
     dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
 
+  /** Each schema sync the database records: its outcome, and why it failed. */
+  async function syncRows(): Promise<Record<string, unknown>[]> {
+    const rows = await adapter.executeQuery<{
+      actor_type: string;
+      metadata: string;
+    }>(
+      `SELECT ${q("actor_type")}, ${q("metadata")} FROM ${q("activity_log")} WHERE ${q("action")} = 'run' AND ${q("collection")} = 'system-runs'`
+    );
+    return rows.map(row => {
+      expect(row.actor_type).toBe("system");
+      const facts = JSON.parse(row.metadata) as Record<string, unknown>;
+      expect(facts.run).toBe("schema-sync");
+      return {
+        outcome: facts.outcome,
+        ...(facts.failedReason === undefined
+          ? {}
+          : { failedReason: facts.failedReason }),
+      };
+    });
+  }
+
   /** A password inside a container as an earlier release left it: as it was written. */
   async function storePasswordAsWritten(): Promise<void> {
     await adapter.executeQuery(
@@ -294,6 +339,19 @@ describeEachDialect("db:sync and what the database refuses", dialect => {
       expect(await columnsOf(TWO.table)).toContain("two");
       expect(await statusOf(TWO.slug)).toBe("applied");
       expect(run.said.some(m => m.startsWith("Permissions:"))).toBe(true);
+
+      // Each sync is one activity row, the site's own: the first finished,
+      // this one failed, with the refusal's code and never its words. Picked
+      // by what each records: MySQL keeps whole seconds, so two rows written
+      // in one second have no order.
+      const rows = await syncRows();
+      expect(rows).toHaveLength(2);
+      expect(rows).toEqual(
+        expect.arrayContaining([
+          { outcome: "finished" },
+          { outcome: "failed", failedReason: "ENTITIES_NOT_SYNCED" },
+        ])
+      );
     }, 120_000);
 
     it("tries it again in the next run, which records it applied", async () => {
@@ -385,6 +443,24 @@ describeEachDialect("db:sync and what the database refuses", dialect => {
     expect(await storedPassword()).not.toContain("written-plain");
   }, 180_000);
 
+  it("counts a write one of its steps makes into the sync's one row, and records none beside it", async () => {
+    stepWrite.on = true;
+    try {
+      await dbSync(configuration(false));
+    } finally {
+      stepWrite.on = false;
+    }
+    const rows = await adapter.executeQuery<{ metadata: string }>(
+      `SELECT ${q("metadata")} FROM ${q("activity_log")} WHERE ${q("action")} = 'run'`
+    );
+    expect(
+      rows.map(row => {
+        const facts = JSON.parse(row.metadata) as Record<string, unknown>;
+        return { run: facts.run, counts: facts.counts };
+      })
+    ).toEqual([{ run: "schema-sync", counts: { updated: 1 } }]);
+  }, 120_000);
+
   describe("the watch", () => {
     it("reports a refusal of its first sync, and goes on watching", async () => {
       await dbSync(configuration(false));
@@ -419,6 +495,16 @@ describeEachDialect("db:sync and what the database refuses", dialect => {
       expect(said.join("\n")).toContain("refused by the database");
       expect(dataSteps.taken).toBe(1);
       expect(await statusOf(SEO.slug)).toBe("failed");
+      // The watched pass goes on watching, and its run ends failed with the
+      // entities it could not sync, as a run that stops on them does.
+      const rows = await syncRows();
+      expect(rows).toHaveLength(2);
+      expect(rows).toEqual(
+        expect.arrayContaining([
+          { outcome: "finished" },
+          { outcome: "failed", failedReason: "ENTITIES_NOT_SYNCED" },
+        ])
+      );
     }, 120_000);
 
     // A re-sync never takes the data steps, refused or not, so it names no password left either.

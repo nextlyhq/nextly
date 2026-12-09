@@ -11,6 +11,7 @@
 
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -96,6 +97,11 @@ const HEALTHY = {
   storage: { status: "ok", type: "vercel-blob" },
   email: { provider: "Resend" },
   jobs: { queued: 2, running: 0, failed: 0 },
+  scheduledWork: {
+    level: "none",
+    lastPassStartedAt: new Date(Date.now() - 3 * 60 * 1000).toISOString(),
+    missedReleases: 0,
+  },
   runtime: { node: "24.11.0", next: "16.0.1", react: "19.2.0" },
   plugins: [
     { name: "@nextlyhq/plugin-form-builder", version: "0.0.2-alpha.74" },
@@ -118,7 +124,7 @@ const factNames = (card: HTMLElement) =>
   Array.from(card.querySelectorAll("dt")).map(dt => dt.textContent);
 
 describe("the System health card", () => {
-  it("says everything is working, then eight facts, for a healthy install", () => {
+  it("says everything is working, then nine facts, for a healthy install", () => {
     const { card, status, fact } = draw(HEALTHY);
     expect(status.textContent).toBe("Everything is working");
     expect(status.getAttribute("data-tone")).toBe("success");
@@ -131,11 +137,13 @@ describe("the System health card", () => {
       "Storage",
       "Email",
       "Background jobs",
+      "Scheduled work",
     ]);
     expect(fact("version").textContent).toBe("0.0.2-alpha.74Latest");
     expect(fact("database").textContent).toBe("PostgreSQL 17.2 · 4 ms");
     expect(fact("connection").textContent).toBe("EncryptedOK");
     expect(fact("jobs").textContent).toBe("2 queued · 0 failed (24 h)");
+    expect(fact("scheduledWork").textContent).toBe("Last ran 3m agoOK");
     // Nothing to fix, so nothing to follow but Details.
     expect(within(card).queryAllByRole("link")).toHaveLength(0);
   });
@@ -247,6 +255,65 @@ describe("the System health card", () => {
     expect(fact("jobs").textContent).toContain("4 failed (24 h)");
   });
 
+  it("draws scheduled work that is late as a warning, and not running as a problem, at its level", () => {
+    const late = draw({
+      ...HEALTHY,
+      scheduledWork: {
+        level: "late",
+        lastPassStartedAt: null,
+        missedReleases: 0,
+      },
+    });
+    expect(late.status.textContent).toBe("1 thing to check");
+    expect(late.status.getAttribute("data-tone")).toBe("warning");
+    const lateWork = late.fact("scheduledWork");
+    expect(
+      within(lateWork).getByTestId("system-health-value").textContent
+    ).toBe("Never ran");
+    expect(
+      within(lateWork)
+        .getByTestId("system-health-chip")
+        .querySelector('[data-slot="badge-dot"]')?.className
+    ).toContain("bg-warning-solid");
+    expect(within(lateWork).getByTestId("system-health-chip").textContent).toBe(
+      "Late"
+    );
+    const guide = within(lateWork).getByRole("link", { name: "How to fix" });
+    expect(guide.getAttribute("href")).toBe(
+      "https://nextlyhq.com/docs/jobs#when-scheduled-work-stops"
+    );
+    expect(guide.getAttribute("target")).toBe("_blank");
+    cleanup();
+
+    const missed = draw({
+      ...HEALTHY,
+      scheduledWork: {
+        level: "not-running",
+        lastPassStartedAt: new Date(
+          Date.now() - 3 * 60 * 60 * 1000
+        ).toISOString(),
+        missedReleases: 1,
+      },
+    });
+    expect(missed.status.textContent).toBe("1 problem needs attention");
+    expect(missed.status.getAttribute("data-tone")).toBe("destructive");
+    const work = missed.fact("scheduledWork");
+    expect(within(work).getByTestId("system-health-value").textContent).toBe(
+      "Last ran 3h ago"
+    );
+    expect(within(work).getByTestId("system-health-chip").textContent).toBe(
+      "Not running"
+    );
+    expect(
+      within(work)
+        .getByTestId("system-health-chip")
+        .querySelector('[data-slot="badge-dot"]')?.className
+    ).toContain("bg-danger-solid");
+    expect(within(work).getByTestId("system-health-detail").textContent).toBe(
+      "1 scheduled release missed"
+    );
+  });
+
   it("opens Details with every fact, the runtime and each plugin", () => {
     draw(HEALTHY);
     fireEvent.click(screen.getByRole("button", { name: "Details" }));
@@ -255,7 +322,7 @@ describe("the System health card", () => {
     expect(within(details).getByText("Everything is working")).toBeTruthy();
     expect(
       factNames(within(details).getByTestId("system-health-facts"))
-    ).toHaveLength(8);
+    ).toHaveLength(9);
     const runtime = within(details).getByTestId("system-health-runtime");
     expect(
       Array.from(runtime.querySelectorAll("dt,dd")).map(

@@ -410,15 +410,17 @@ export interface RunAsPrincipal {
  *
  * @example
  * ```typescript
- * // Bypass access control (default for Direct API)
- * await nextly.find({ collection: 'posts', overrideAccess: true });
+ * // Checked, as a visitor who is not signed in (the default)
+ * await nextly.find({ collection: 'posts' });
  *
- * // Enforce access control with user context
+ * // Checked, as a person
  * await nextly.find({
  *   collection: 'posts',
- *   overrideAccess: false,
  *   user: { id: 'user-123', role: 'editor' },
  * });
+ *
+ * // Trusted: access rules skipped, asked for explicitly
+ * await nextly.find({ collection: 'posts', overrideAccess: true });
  * ```
  */
 // The language options (`locale`, `fallbackLocale`) come from `LanguageOptionsFrom`, applied to
@@ -427,10 +429,12 @@ export interface DirectAPIConfig extends LanguageOptionsFrom<GeneratedTypes> {
   /**
    * Bypass access control checks.
    *
-   * When `true` (default for Direct API), all access control is skipped.
-   * Set to `false` to enforce collection and field access rules.
+   * When `true`, all access control is skipped: trusted server work asks for
+   * it explicitly. Left out or `false`, collection and field access rules are
+   * enforced, for the `user` named or, when none is, for a site visitor who is
+   * not signed in.
    *
-   * @default true
+   * @default false
    */
   overrideAccess?: boolean;
 

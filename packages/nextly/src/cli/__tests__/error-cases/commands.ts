@@ -7,11 +7,11 @@
  * @module cli/__tests__/error-cases/commands
  */
 import { NextlyError } from "../../../errors/nextly-error";
+import { CliError } from "../../errors";
 import {
   adminEmailInUse,
   adminEmailInvalid,
-  adminNameMissing,
-  adminPasswordMissing,
+  adminLiveDatabase,
   adminPasswordsDiffer,
   adminPasswordTooWeak,
   blockManifestStale,
@@ -24,6 +24,8 @@ import {
   mediaApplyOutsideProject,
   mediaConfigOutsideProject,
   mediaReindexOutsideProject,
+  mediaUploadsMoveRefused,
+  mediaUploadsMoveUnfinished,
   mediaStorageUnlistable,
   mediaThumbnailsNotRemoved,
   packageInstallFailed,
@@ -33,6 +35,7 @@ import {
   setupAlreadyComplete,
   setupInProgress,
   setupTokenSetByEnv,
+  userRoleUnsupported,
   componentMapOutOfDate,
   initAnswersRequired,
   widgetGenerateCancelled,
@@ -91,16 +94,39 @@ export const COMMAND_CASES = {
     mediaConfigOutsideProject("../other-project/nextly.config.ts", PROJECT),
   MEDIA_APPLY_OUTSIDE_PROJECT: () => mediaApplyOutsideProject(PROJECT),
   MEDIA_REINDEX_OUTSIDE_PROJECT: () => mediaReindexOutsideProject(PROJECT),
+  MEDIA_UPLOADS_MOVE_REFUSED: () =>
+    mediaUploadsMoveRefused([
+      "public/uploads is a mounted disk of its own. Files moved off it are no longer on that disk. Mount it at .nextly/uploads instead (or copy its files there), or keep this folder by setting the local storage's basePath to it.",
+    ]),
+  MEDIA_UPLOADS_MOVE_UNFINISHED: () =>
+    mediaUploadsMoveUnfinished(["2025/02/two-versions.pdf"], ".nextly/uploads"),
   SETUP_IN_PROGRESS: () => setupInProgress("setup-token"),
   SETUP_ALREADY_COMPLETE: () => setupAlreadyComplete("users:create-admin"),
   SETUP_TOKEN_SET_BY_ENV: () => setupTokenSetByEnv("NEXTLY_SETUP_TOKEN"),
   ADMIN_EMAIL_INVALID: () => adminEmailInvalid("ada@"),
-  ADMIN_NAME_MISSING: () => adminNameMissing(),
+  // Retired: the name now defaults to the email's part before the `@`. As the last release
+  // that raised it printed it.
+  ADMIN_NAME_MISSING: () =>
+    new CliError("ADMIN_NAME_MISSING", {
+      what: "No name was given for the administrator.",
+      why: "No name was given with `--name` or at the prompt.",
+      next: "Give the administrator's name with `--name`.",
+    }),
   ADMIN_PASSWORDS_DIFFER: () => adminPasswordsDiffer(),
-  ADMIN_PASSWORD_MISSING: () => adminPasswordMissing("NEXTLY_ADMIN_PASSWORD"),
+  // Retired: with no password the command now prints a one-time sign-in link. As the last
+  // release that raised it printed it.
+  ADMIN_PASSWORD_MISSING: () =>
+    new CliError("ADMIN_PASSWORD_MISSING", {
+      what: "No password was given for the administrator.",
+      why: "NEXTLY_ADMIN_PASSWORD is not set, and no password was typed at a prompt. The password is never taken from an argument.",
+      next: "Set NEXTLY_ADMIN_PASSWORD, or run this in a terminal to be asked.",
+    }),
   ADMIN_PASSWORD_TOO_WEAK: () =>
     adminPasswordTooWeak(["Password must be at least 12 characters"]),
   ADMIN_EMAIL_IN_USE: () => adminEmailInUse(),
+  ADMIN_LIVE_DATABASE: () =>
+    adminLiveDatabase("db.example.com:5432/shop · PostgreSQL"),
+  USER_ROLE_UNSUPPORTED: () => userRoleUnsupported("editor"),
   PASSWORD_CLEAR_UNCONFIRMED: () =>
     passwordClearUnconfirmed(
       "--confirm-default-hasher",

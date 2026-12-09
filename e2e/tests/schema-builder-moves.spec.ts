@@ -14,6 +14,7 @@ import { expect, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
+import { OUTLINE_INDENT_PX } from "./support/builder-outline";
 import { LOCK } from "./support/locks";
 import {
   createEntry,
@@ -67,7 +68,7 @@ async function says(page: Page, text: string): Promise<void> {
 
 /**
  * Drag a row by its handle onto another row, the pointer moved `levels` of
- * indent sideways (20px each) on the way: as a person drags, in small steps,
+ * indent sideways (`OUTLINE_INDENT_PX` each) on the way: as a person drags, in small steps,
  * past the 8px it takes to start.
  */
 async function drag(
@@ -86,7 +87,7 @@ async function drag(
   await page.mouse.down();
   await page.mouse.move(x, y + 12, { steps: 4 });
   await page.mouse.move(
-    x + levels * 20 + (levels ? 6 : 0),
+    x + levels * OUTLINE_INDENT_PX + (levels ? 6 : 0),
     target.y + target.height / 2,
     {
       steps: 16,

@@ -40,6 +40,15 @@ export const nextlyNoticesSqlite = sqliteTable(
       .$defaultFn(() => new Date())
       .notNull(),
     readAt: integer("read_at", { mode: "timestamp" }),
+    intent: text("intent").notNull().default("activity"),
+    groupKey: text("group_key"),
+    resolvedAt: integer("resolved_at", { mode: "timestamp" }),
+    doneAt: integer("done_at", { mode: "timestamp" }),
+    // In milliseconds, not the whole seconds the other times keep: it orders
+    // the Inbox and fences what an alert check may close, and a repeat within
+    // the same second must still come after what was read before it.
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }),
+    critical: integer("critical", { mode: "boolean" }).notNull().default(false),
   },
   // The indexes are declared once, in `core-indexes`, for every dialect.
   table => sqliteIndexes(NOTICES_INDEXES, table)

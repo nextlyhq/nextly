@@ -98,7 +98,7 @@ export const SITE_SETTINGS_WRITE_CONTEXT: Readonly<Record<string, unknown>> = {
 
 /** What any other write that changes the site's breakpoints is told. */
 export const BREAKPOINTS_OUTSIDE_SETTINGS =
-  "The site's breakpoints are changed in the page builder's Settings.";
+  "The site's screen sizes are changed in the page builder's Settings.";
 
 /**
  * Refuse a write to this Single that changes its breakpoints, unless the
@@ -804,8 +804,10 @@ function restoredTier(
  *   accident.
  * - NO code-defined access block, so read and update alike fall through to the
  *   `read-site-style` / `update-site-style` permissions seeded with the single.
- *   A published render is unaffected: it reads through the Direct API, whose
- *   `overrideAccess` default returns before any rule is consulted.
+ *   A published render is unaffected: its loaders read the stored sections
+ *   as the server, since every published page compiles them into the public
+ *   CSS a visitor is served. Nothing else the permission guards (the version
+ *   list, a version, a diff or the autosave) is read that way.
  * - Plain `json` fields rather than structured ones, because the shapes are
  *   the ENGINE's contracts and the style studios that will edit them write
  *   whole sections at a time; a field-per-property schema here would be a
@@ -819,7 +821,13 @@ export function siteStyleSingle(
    * The in-use check a write dropping a variable is judged by, once the
    * plugin is installed; absent, such a write is not judged.
    */
-  variablesInUse?: () => VariablesInUseCheck | undefined
+  variablesInUse?: () => VariablesInUseCheck | undefined,
+  /**
+   * The variables the record holds when it is first created: a new site's
+   * starter values (`site-style-starter`), or nothing. Read by core only
+   * when it creates the row, so a stored record is never changed by it.
+   */
+  firstTokens?: () => unknown
 ): SingleConfig {
   return defineSingle({
     slug: SITE_STYLE_SLUG,
@@ -848,9 +856,12 @@ export function siteStyleSingle(
     // A code-defined read rule cannot serve the anonymous render it would be
     // written for. A signed-in check refuses an absent user before consulting
     // any rule, singles are not public endpoints, and the published page does not
-    // use the route at all — `loadSiteStyle` reads through the Direct API,
-    // whose `overrideAccess` default returns from `checkSingleAccess` before
-    // the rule is reached. What such a rule DOES reach is every authenticated
+    // use the route at all — `loadSiteStyle` asks the Direct API for the
+    // server's trust in so many words, which returns from `checkSingleAccess`
+    // before the rule is reached. That trust is sound because the loader
+    // returns only the sections every published page compiles into public
+    // CSS (tokens, fonts, classes, breakpoints) and the document's version.
+    // What such a rule DOES reach is every authenticated
     // principal, returning ahead of the permission lookup, and the `read`
     // action spans more than the published document: the version list, a
     // version, a version diff and the autosave recovery point all resolve to
@@ -858,16 +869,23 @@ export function siteStyleSingle(
     admin: {
       icon: "Palette",
       description:
-        "Site-wide design tokens, fonts, classes and breakpoints for pages built from blocks.",
+        "Site-wide variables, fonts, shared styles and screen sizes for pages built from blocks.",
     },
     fields: [
       json({
         name: "tokens",
-        label: "Design tokens",
+        label: "Variables",
         validate: refusing(raw => checkStoredTokens(raw, policy)),
+        // Answering nothing leaves the column empty, as no default does:
+        // core stores a default only where one is given.
+        ...(firstTokens === undefined
+          ? {}
+          : {
+              defaultValue: firstTokens as () => Record<string, unknown>,
+            }),
         admin: {
           description:
-            'A token set: { tokens: [{ id?, name, label?, kind, values: { light, dark? }, fluid?: { small, large }, group? }], prefix?, darkMode?, fluidRange?: { min, max }, order?: [identity], builtInColoursShown?: boolean, siteText?: { body?, h1?…h6?, link?, button?, caption? } }. Values are per mode; "light" is what a reader with no mode set resolves. `id` is the token\'s stable identity — set it once and a later rename of `name` leaves every page that references the token working; omit it and the name is the identity. `fluid` is the two sizes in px a fluid size was made from, and `fluidRange` the screen widths in px it grows between (360 to 1280 when absent). `group` is the named group a colour is listed under and `order` the identities of the colours in the order they are listed, both display-only. `builtInColoursShown: false` leaves the built-in colours the site does not use out of the Design panel and the colour pickers; they are still written on every page. `siteText` sets the text of every page: each row holds `fontFamily`, `fontSize` and `lineHeight` (a variable reference such as { $token: "font-size.h2" } or a value; the Body font is `body.fontFamily` set to { $token: "font.body" } and the Headings font is `fontFamily` set to { $token: "font.heading" } on every heading row), and the `link` row `color`, `hoverColor` and `underline` ("always", "hover" or "never") instead; a row left out keeps its built-in value.',
+            'The site\'s variables: { tokens: [{ id?, name, label?, kind, values: { light, dark? }, fluid?: { small, large }, group? }], prefix?, darkMode?, fluidRange?: { min, max }, order?: [identity], builtInColoursShown?: boolean, siteText?: { body?, h1?…h6?, link?, button?, caption? } }. Values are per mode; "light" is what a reader with no mode set resolves. `id` is the variable\'s stable identity — set it once and a later rename of `name` leaves every page that references the variable working; omit it and the name is the identity. `fluid` is the two sizes in px a fluid size was made from, and `fluidRange` the screen widths in px it grows between (360 to 1280 when absent). `group` is the named group a color is listed under and `order` the identities of the colors in the order they are listed, both display-only. `builtInColoursShown: false` leaves the built-in colors the site does not use out of the Design panel and the color pickers; they are still written on every page. `siteText` sets the text of every page: each row holds `fontFamily`, `fontSize` and `lineHeight` (a variable reference such as { $token: "font-size.h2" } or a value; the Body font is `body.fontFamily` set to { $token: "font.body" } and the Headings font is `fontFamily` set to { $token: "font.heading" } on every heading row), and the `link` row `color`, `hoverColor` and `underline` ("always", "hover" or "never") instead; a row left out keeps its built-in value.',
         },
       }),
       json({
@@ -895,11 +913,11 @@ export function siteStyleSingle(
       }),
       json({
         name: "breakpoints",
-        label: "Breakpoints",
+        label: "Screen sizes",
         validate: refusing(checkStoredBreakpoints),
         admin: {
           description:
-            "The site's breakpoints: { viewport: [{ id, label, maxWidth? }], container: [...] }. Ids must be unique across both axes; the base breakpoint has no maxWidth.",
+            "The site's screen sizes: { viewport: [{ id, label, maxWidth? }], container: [...] }. Ids must be unique across both axes; the base screen size has no maxWidth.",
         },
       }),
     ],
@@ -943,10 +961,11 @@ function storedSiteStyleOf(doc: unknown): StoredSiteStyle {
  * editor's route answers as it is.
  *
  * Read with whatever access posture the reader has, unless `overrideAccess` is
- * set. Only the editor's route sets it, after deciding who may ask: every
- * published page compiles these sections into the CSS a visitor is served.
- * The published render does not, so a host handing it a reader that enforces
- * access keeps that enforcement.
+ * set. The published render's loaders set it ({@link loadSiteStyle} and the
+ * package root's), since every published page compiles these sections into
+ * the CSS a visitor is served; a route sets it after deciding who may ask.
+ * What this returns is those four sections and the version, never the
+ * Single's version list, a diff or the autosave.
  */
 export async function readStoredSiteStyle(args: {
   nextly: SiteStyleReader;
@@ -1001,10 +1020,16 @@ export async function loadSiteStyle(args: {
 export async function loadSiteStyleVersioned(
   args: Parameters<typeof loadSiteStyle>[0]
 ): Promise<{ style: SiteStyleData; rev: string | undefined }> {
-  // The slug alone, never an access override: this is published, and its
-  // read keeps the posture of the reader it was handed.
+  // Read as the server, whoever the page is drawn for: this returns only the
+  // stored tokens, fonts, classes and breakpoints and the document's version,
+  // and every published page compiles those sections into the public CSS a
+  // signed-out visitor is served. Nothing else the Single's read permission
+  // guards (its version list, a version, a diff or the autosave) is read
+  // here. The trust stays inside this loader; a caller has no option to
+  // change it.
   const { stored, rev } = await readStoredSiteStyleVersioned({
     nextly: args.nextly,
+    overrideAccess: true,
     ...(args.slug === undefined ? {} : { slug: args.slug }),
   });
   return { style: resolvedSiteStyleOf(stored, args.defaults), rev };

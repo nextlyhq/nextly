@@ -25,6 +25,7 @@ import { defineNoticeKind } from "../notices/notice-kinds";
 import {
   mayReadReleaseNotices,
   releaseNoticeLinks,
+  releasesNoLongerNeedingAttention,
 } from "./release-notice-links";
 import { RELEASE_OVERDUE_AFTER_MS } from "./release-tabs";
 
@@ -47,6 +48,13 @@ const OVERDUE_AFTER_WORDS = `${RELEASE_OVERDUE_AFTER_MS / 60_000} minutes`;
 export const RELEASE_OVERDUE_NOTICE =
   defineNoticeKind<ReleaseOverdueNoticeData>({
     key: "releases.overdue",
+    // A site problem: an alert, open until the release is sorted, and
+    // critical, so the Inbox button is marked while it is open.
+    intent: "operational",
+    critical: true,
+    // In the app and by email, at once: a critical alert does not wait.
+    channels: { inApp: true, email: true, emailTiming: "immediate" },
+    label: "Release missed its time",
     subjectType: "release",
     data: overdueData,
     // Said as what was true when it was recorded, in the past tense: the
@@ -73,4 +81,6 @@ export const RELEASE_OVERDUE_NOTICE =
     // Where it leads, and to whom it shows, as every release notice.
     link: releaseNoticeLinks,
     visible: mayReadReleaseNotices,
+    // Fixed once the release has left Needs attention for this reason.
+    resolve: ids => releasesNoLongerNeedingAttention(ids, "overdue"),
   });

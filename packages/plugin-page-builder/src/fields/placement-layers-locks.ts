@@ -31,6 +31,7 @@ import {
   type BlockNode,
   type DocumentLimits,
   type LayersLockChange,
+  type NamedClass,
   type WorkAllowance,
 } from "@nextlyhq/blocks-engine";
 
@@ -148,6 +149,11 @@ export async function placedLayersLocks(args: {
     read: BoundedReader;
     limits: DocumentLimits;
     work: WorkAllowance;
+    /**
+     * The site's styles, so a copy's block style counts as a change to the
+     * block it lands on, as the page draws it.
+     */
+    namedClasses?: readonly NamedClass[] | undefined;
   };
   stored: () => Promise<{ forms: BlockDocument[]; readable: boolean }>;
 }): Promise<PlacedLocksAnswer> {
@@ -161,7 +167,9 @@ export async function placedLayersLocks(args: {
     library === undefined ? args.reading : { ...args.reading, library };
   const document = ungated ?? args.document;
   const composed =
-    ungated === undefined && library === undefined
+    ungated === undefined &&
+    library === undefined &&
+    reading.namedClasses === undefined
       ? args.composed
       : (await composeWithReads({ host: document, ...reading })).composition
           .document;

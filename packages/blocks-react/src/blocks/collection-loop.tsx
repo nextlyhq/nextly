@@ -43,7 +43,7 @@ import type { BlockRenderArgs, ListPageContext, PageContext } from "../context";
 import { LIST_ACTION_ATTRIBUTE, LIST_REF_ATTRIBUTE } from "../editor-markers";
 import { registeredBlocks } from "../resolver";
 
-import { CONTENT } from "./categories";
+import { COLLECTIONS } from "./categories";
 import {
   CONTAINER_CHILD_GAP,
   CONTAINER_SUPPORTS,
@@ -415,7 +415,7 @@ export async function renderCollectionLoop({
   // Boxed or full width, as every container is, and its own tag: an unknown
   // stored one falls back to a `div`, as every container's does.
   const className = withContentWidth(ownClassName, props);
-  const Tag = rootTagOf(props, false);
+  const Tag = rootTagOf(props);
   // An author asked to design what visitors see when nothing matches: the
   // empty state alone, with nothing read. Only where an author is looking.
   if (
@@ -931,7 +931,7 @@ export const collectionLoop: BlockDefinition<CollectionLoopProps, PageContext> =
     editor: {
       label: "Collection list",
       icon: "loop",
-      category: CONTENT,
+      category: COLLECTIONS,
       keywords: ["repeat", "query", "entries", "dynamic", "loop"],
     },
     props: {

@@ -181,6 +181,10 @@ export interface CreateCollectionInput {
   useAsTitle?: string;
   hidden?: boolean;
   order?: number;
+  /**
+   * @deprecated Use `group`, the Content menu group's name as shown
+   * (`group: "Blog"`).
+   */
   sidebarGroup?: string;
   /** Whether the collection has the Draft/Published status feature enabled. */
   status?: boolean;
@@ -209,6 +213,11 @@ export interface CreateCollectionInput {
    */
   hooks?: StoredHookConfig[];
   createdBy?: string;
+  /**
+   * The review workflow the collection names, by slug: the built-in `review` or one the site
+   * defines in code. Absent means none: nothing attaches one by itself.
+   */
+  workflow?: string;
 }
 
 export interface UpdateCollectionInput {
@@ -220,6 +229,10 @@ export interface UpdateCollectionInput {
   useAsTitle?: string;
   hidden?: boolean;
   order?: number;
+  /**
+   * @deprecated Use `group`, the Content menu group's name as shown
+   * (`group: "Blog"`).
+   */
   sidebarGroup?: string;
   /** Toggle Draft/Published. Honoured when defined; undefined leaves it unchanged. */
   status?: boolean;
@@ -241,6 +254,8 @@ export interface UpdateCollectionInput {
    * off every entry.
    */
   hooks?: StoredHookConfig[];
+  /** The review workflow it names, by slug, or null to remove it; undefined leaves it as it is. */
+  workflow?: string | null;
 }
 
 /**
@@ -633,6 +648,25 @@ export class DynamicCollectionService extends BaseService {
       null
     );
 
+    // The workflow it names is judged as a start judges it, before anything is written: a slug the
+    // site does not define, or a collection that would not keep drafts, is refused here rather
+    // than saved and then fallen back from.
+    // So is what it brings to every other entity: a slug whose seeded permission another's workflow
+    // names is refused here, not saved and then taken from that entity (`judgeBuilderSave`).
+    await (
+      await import("./builder-workflow-refresh")
+    ).judgeBuilderSave("collection", normalizedName, null, {
+      status: data.status === true,
+      versions: resolveBuilderVersions(
+        data.versions,
+        data.versionsMaxPerDoc,
+        data.workflow
+      ),
+      localized: data.localized === true,
+      fields: userDefinedFields,
+      workflow: data.workflow,
+    });
+
     const id = this.generateId();
 
     // The schema service automatically adds reserved fields (id, slug,
@@ -720,7 +754,9 @@ export class DynamicCollectionService extends BaseService {
       timestamps: true,
       admin: {
         icon: data.icon,
-        group: data.group?.toLowerCase(),
+        // The Content menu group is shown as written, so only its surrounding
+        // spaces are dropped, never its casing.
+        group: data.group?.trim(),
         useAsTitle: data.useAsTitle,
         hidden: data.hidden,
         order: data.order,
@@ -737,7 +773,11 @@ export class DynamicCollectionService extends BaseService {
       // Persist version history from the create payload; without it a
       // collection created with the switch on is written unversioned and the
       // switch reads as off the moment the editor loads. Retention rides along.
-      versions: resolveBuilderVersions(data.versions, data.versionsMaxPerDoc),
+      versions: resolveBuilderVersions(
+        data.versions,
+        data.versionsMaxPerDoc,
+        data.workflow
+      ),
       // Persist the cache-revalidation opt-out from the create payload (null =
       // standard tags, { disable: true } = off) so the write path reads it back.
       revalidate: resolveBuilderRevalidate(data.revalidate),
@@ -745,6 +785,9 @@ export class DynamicCollectionService extends BaseService {
       // record, { record: false } = off) so boot reads it back and the switch
       // survives a restart rather than lasting only for this process.
       webhooks: resolveBuilderWebhooks(data.webhooks),
+      // The workflow it names, only where it names one, so a collection without
+      // one writes no `workflow` column at all.
+      ...(data.workflow === undefined ? {} : { workflow: data.workflow }),
       schemaHash,
       schemaVersion: 1,
       migrationStatus: "pending" as const,
@@ -849,7 +892,9 @@ export class DynamicCollectionService extends BaseService {
       // replayed, and looked correct in the one place it was authored.
       admin: {
         useAsTitle: data.useAsTitle,
-        group: data.group?.toLowerCase(),
+        // The Content menu group is shown as written, so only its surrounding
+        // spaces are dropped, never its casing.
+        group: data.group?.trim(),
         icon: data.icon,
         hidden: data.hidden,
         order: data.order,
@@ -861,6 +906,9 @@ export class DynamicCollectionService extends BaseService {
       versionsMaxPerDoc: data.versionsMaxPerDoc,
       revalidate: data.revalidate,
       webhooks: data.webhooks,
+      workflow: data.workflow,
+      // Naming a workflow turns drafts on, and the file says so, so they stay on if it is removed.
+      drafts: typeof data.workflow === "string" ? true : undefined,
       fields,
     };
   }
@@ -1390,8 +1438,8 @@ export class DynamicCollectionService extends BaseService {
       };
 
       if (updates.icon !== undefined) nextAdmin.icon = updates.icon;
-      if (updates.group !== undefined)
-        nextAdmin.group = updates.group?.toLowerCase();
+      // Kept as written but for surrounding spaces: it is the shown name.
+      if (updates.group !== undefined) nextAdmin.group = updates.group?.trim();
       if (updates.useAsTitle !== undefined)
         nextAdmin.useAsTitle = updates.useAsTitle;
       if (updates.hidden !== undefined) nextAdmin.hidden = updates.hidden;
@@ -1411,35 +1459,20 @@ export class DynamicCollectionService extends BaseService {
     // it). Mirrors `status` — only written when the caller explicitly sent it.
     if (updates.localized !== undefined)
       metadataUpdates.localized = updates.localized;
-    // Version history toggle. The column holds the resolved config every
-    // runtime reader tests, so the boolean is normalized before it is stored;
-    // off writes null. `status` is deliberately not passed to the resolver —
-    // it aliases to a versioned config for back-compat, which would stop the
-    // toggle from ever turning versioning off on a Draft/Published entity.
-    // Retention without the on/off switch is ambiguous — the resolver needs the
-    // enabled state — so a retention-only update is rejected rather than
-    // silently dropped. This is the chokepoint every collection-update caller
-    // reaches (the dispatcher forwards its raw body here).
-    if (
-      updates.versionsMaxPerDoc !== undefined &&
-      updates.versions === undefined
-    ) {
-      throw NextlyError.validation({
-        errors: [
-          {
-            path: "versionsMaxPerDoc",
-            code: "MISSING_DEPENDENCY",
-            message: "versionsMaxPerDoc requires versions to be set.",
-          },
-        ],
-      });
-    }
-    if (updates.versions !== undefined) {
-      metadataUpdates.versions = resolveBuilderVersions(
-        updates.versions,
-        updates.versionsMaxPerDoc
-      );
-    }
+    // The history this save stores, and the save judged before anything is written, from the row
+    // read above inside the schema lock (`settleBuilderSave`, as every schema update settles it):
+    // recomputed too when only the workflow changes, and drafts a workflow turned on stay until the
+    // switch turns history off.
+    const versionsOnSave = await (
+      await import("./builder-workflow-refresh")
+    ).settleBuilderSave("collection", collectionName, updates, {
+      status: collection.status === true,
+      versions: collection.versions,
+      localized: collection.localized === true,
+      fields: collection.fields ?? [],
+      workflow: (collection as { workflow?: string | null }).workflow,
+    });
+    if (versionsOnSave !== undefined) metadataUpdates.versions = versionsOnSave;
     // Cache-revalidation toggle. The column holds the resolved config the write
     // path reads, so the boolean is normalized before storing; off writes the
     // disable config, on writes null.
@@ -1452,7 +1485,11 @@ export class DynamicCollectionService extends BaseService {
     if (updates.webhooks !== undefined) {
       metadataUpdates.webhooks = resolveBuilderWebhooks(updates.webhooks);
     }
-
+    // The workflow it names: a slug, or null to remove it. Only when the caller sent it, as for
+    // `status`, so a save that does not touch it leaves it as it is.
+    if (updates.workflow !== undefined) {
+      metadataUpdates.workflow = updates.workflow;
+    }
     let migrationSQL: string | null = null;
     let besideStatements: string | null = null;
     let renamedField: FieldRename | null = null;

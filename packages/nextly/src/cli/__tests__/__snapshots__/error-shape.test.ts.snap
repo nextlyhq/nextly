@@ -62,6 +62,13 @@ exports[`each cause a documented code covers, as a command ends with it > PLUGIN
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-resolution-error  (PLUGIN_RESOLUTION_ERROR)"
 `;
 
+exports[`each cause a documented code covers, as a command ends with it > PLUGIN_AI_PLUGIN_WHILE_AI_OFF 1`] = `
+"✗ AI is turned off for this site by NEXTLY_AI=off, and "assistant" provides AI, so the site does not start. Remove it from the config's plugins, or turn AI back on where NEXTLY_AI=off is set.
+  Why:  AI is turned off for this site by NEXTLY_AI=off, and a plugin that provides AI does not start while it is.
+  Next: Remove "assistant" from the config's plugins, or turn AI back on where NEXTLY_AI=off is set.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-resolution-error  (PLUGIN_RESOLUTION_ERROR)"
+`;
+
 exports[`each cause a documented code covers, as a command ends with it > PLUGIN_APPLIED_MIGRATION_CHANGED 1`] = `
 "✗ Plugin "@acme/seo" migration 20261020_120000_add_redirects: a plugin migration that has already been applied no longer matches what was applied.
   Why:  The database does not match the file that claims to describe it.
@@ -447,6 +454,13 @@ exports[`each cause a documented code covers, as a command ends with it > SQLITE
   Docs: https://nextlyhq.com/docs/cli/errors/nextly-migration-foreign-key-violation  (NEXTLY_MIGRATION_FOREIGN_KEY_VIOLATION)"
 `;
 
+exports[`each code, as a command ends with it > ACTING_PERSON_NOT_PERMITTED 1`] = `
+"✗ Ed Editor may not run \`nextly workflow:move-stranded\` here: it needs \`update-posts\`. Nothing was changed.
+  Why:  On a database on this machine the command line acts as the person \`nextly whoami\` names, with the permissions their roles give them in the admin.
+  Next: Give the permission to one of their roles in the admin, or act as someone who holds it with \`nextly whoami --set <email>\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/acting-person-not-permitted  (ACTING_PERSON_NOT_PERMITTED)"
+`;
+
 exports[`each code, as a command ends with it > ACTION_NOT_AVAILABLE 1`] = `
 "✗ This action isn't available for this entry.
   Why:  An action runs only on the entries its plugin declared it for, judged on each entry as its caller reads it. Nothing was run.
@@ -466,6 +480,13 @@ exports[`each code, as a command ends with it > ADMIN_EMAIL_INVALID 1`] = `
   Why:  \`ada@\` is not an email address.
   Next: Give a valid email with \`--email\`.
   Docs: https://nextlyhq.com/docs/cli/errors/admin-email-invalid  (ADMIN_EMAIL_INVALID)"
+`;
+
+exports[`each code, as a command ends with it > ADMIN_LIVE_DATABASE 1`] = `
+"✗ Nothing was created: db.example.com:5432/shop · PostgreSQL is a live database, not one on this machine.
+  Why:  A live site's first administrator is made on the site's setup page, with its setup token, as before.
+  Next: Open /admin/setup on the site and enter its setup token; \`nextly setup-token\` replaces a lost one.
+  Docs: https://nextlyhq.com/docs/cli/errors/admin-live-database  (ADMIN_LIVE_DATABASE)"
 `;
 
 exports[`each code, as a command ends with it > ADMIN_NAME_MISSING 1`] = `
@@ -494,6 +515,13 @@ exports[`each code, as a command ends with it > ADMIN_PASSWORDS_DIFFER 1`] = `
   Why:  The password is asked for twice, and the two answers must match.
   Next: Run \`nextly users:create-admin\` again and type the same password both times.
   Docs: https://nextlyhq.com/docs/cli/errors/admin-passwords-differ  (ADMIN_PASSWORDS_DIFFER)"
+`;
+
+exports[`each code, as a command ends with it > APPROVALS_NOT_AVAILABLE 1`] = `
+"✗ \`nextly media orphans\` can't run through a saved site's command door yet: whether a change run there may go ahead is for approval rules this version of Nextly does not have. Nothing was changed.
+  Why:  Whether a run goes ahead, waits for a person's approval or is refused is decided by the approval rules, never by the operation; until they exist for this door, only what they already settle runs there.
+  Next: Run it where the approval rules already let it go ahead, such as on the machine the database is on, or wait for a version of Nextly that has them.
+  Docs: https://nextlyhq.com/docs/cli/errors/approvals-not-available  (APPROVALS_NOT_AVAILABLE)"
 `;
 
 exports[`each code, as a command ends with it > BASELINE_LOCK_RELEASED 1`] = `
@@ -833,6 +861,13 @@ exports[`each code, as a command ends with it > DATABASE_NOT_BASELINED 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/database-not-baselined  (DATABASE_NOT_BASELINED)"
 `;
 
+exports[`each code, as a command ends with it > DATABASE_SETTINGS_DISAGREE 1`] = `
+"✗ \`DB_DIALECT\` is \`sqlite\`, and \`DATABASE_URL\` is a PostgreSQL address. Nothing was opened or created.
+  Why:  The two settings name different databases. Opened as SQLite, the address would be read as the name of a file to create.
+  Next: To use the PostgreSQL database, set \`DB_DIALECT=postgresql\`. To use SQLite, set \`DATABASE_URL\` to its address, such as \`file:./data/nextly.db\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/database-settings-disagree  (DATABASE_SETTINGS_DISAGREE)"
+`;
+
 exports[`each code, as a command ends with it > DATABASE_UNREACHABLE 1`] = `
 "✗ The command could not connect to the PostgreSQL database.
   Why:  connect ECONNREFUSED 127.0.0.1:5432
@@ -987,6 +1022,13 @@ exports[`each code, as a command ends with it > FIELDS_LEAVING_TRANSLATION_NOT_M
   Docs: https://nextlyhq.com/docs/cli/errors/fields-leaving-translation-not-moved  (FIELDS_LEAVING_TRANSLATION_NOT_MOVED)"
 `;
 
+exports[`each code, as a command ends with it > FIRST_ADMIN_MISSING 1`] = `
+"✗ Create the first admin first: this database has no active administrator yet.
+  Why:  On a database on this machine the command line acts as a person, and \`nextly media orphans\` needs one. Until an administrator exists, only setup commands run, such as \`nextly migrate\`.
+  Next: Create one on the admin's setup page, /admin/setup, or with \`nextly users create --role admin\`, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/first-admin-missing  (FIRST_ADMIN_MISSING)"
+`;
+
 exports[`each code, as a command ends with it > FOREIGN_ELEMENT_REMOVED 1`] = `
 "✗ Migration 20261021_100000_remove_code.sql: this change would remove what another owner built on its tables, so nothing was changed.
   Why:  Removing "code" removes the column code, which plugin "@acme/search"'s index "posts_code_idx" on dc_posts stands on.
@@ -1057,6 +1099,34 @@ exports[`each code, as a command ends with it > LEGACY_BOOKKEEPING_FOUND 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/legacy-bookkeeping-found  (LEGACY_BOOKKEEPING_FOUND)"
 `;
 
+exports[`each code, as a command ends with it > LOCAL_OWNER_GONE 1`] = `
+"✗ The command line acts as ed@example.com on this database, and ed@example.com is deactivated.
+  Why:  The person chosen with \`nextly whoami --set\` is the only one the command line acts as here: it never falls back to someone else.
+  Next: Choose an active person with \`nextly whoami --set <email>\`, or reactivate this one in the admin.
+  Docs: https://nextlyhq.com/docs/cli/errors/local-owner-gone  (LOCAL_OWNER_GONE)"
+`;
+
+exports[`each code, as a command ends with it > LOCAL_OWNER_NOT_FOUND 1`] = `
+"✗ No active person on this database has the email ed@example.com. Nothing was changed.
+  Why:  The command line acts only as an active person of this database: one who has finished signing up and is not deactivated.
+  Next: Check the email on the admin's Users screen, then run \`nextly whoami --set <email>\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/local-owner-not-found  (LOCAL_OWNER_NOT_FOUND)"
+`;
+
+exports[`each code, as a command ends with it > LOCAL_OWNER_NOT_SUPER_ADMIN 1`] = `
+"✗ Ed Editor may not run \`nextly migrate:fresh\` here: it drops or rewrites the site's data or accounts, which needs the super-admin role. Nothing was changed.
+  Why:  On a database on this machine the command line acts as the person \`nextly whoami\` names, and a command that drops or rewrites data or accounts runs only as a super-admin.
+  Next: Act as a super-admin with \`nextly whoami --set <email>\`, or give this person the super-admin role in the admin.
+  Docs: https://nextlyhq.com/docs/cli/errors/local-owner-not-super-admin  (LOCAL_OWNER_NOT_SUPER_ADMIN)"
+`;
+
+exports[`each code, as a command ends with it > LOCAL_OWNER_SETTINGS_UNREADABLE 1`] = `
+"✗ The record of who the command line acts as could not be read: /home/you/.config/nextly-nodejs/local-owners/5e1c0b9d2f4a6e8c1b3d5f7a9c0e2b4d.json.
+  Why:  It is not valid JSON. No command acts as anyone on a database on this machine until it can be read, rather than guess.
+  Next: Move the file aside, then choose again with \`nextly whoami --set <email>\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/local-owner-settings-unreadable  (LOCAL_OWNER_SETTINGS_UNREADABLE)"
+`;
+
 exports[`each code, as a command ends with it > LOCALIZATION_NOT_PROVISIONED 1`] = `
 "✗ Localization could not be brought into step for \`posts\`.
   Why:  Their translation tables could not be created, so their translations are either unwritable or unreadable until they are.
@@ -1104,6 +1174,20 @@ exports[`each code, as a command ends with it > MEDIA_THUMBNAILS_NOT_REMOVED 1`]
   Why:  Could not remove media/2026/10/0b7f0b0e-thumb_x.png: AccessDenied: Access Denied
   Next: Run \`nextly media orphans --apply\` again to list and remove what is left.
   Docs: https://nextlyhq.com/docs/cli/errors/media-thumbnails-not-removed  (MEDIA_THUMBNAILS_NOT_REMOVED)"
+`;
+
+exports[`each code, as a command ends with it > MEDIA_UPLOADS_MOVE_REFUSED 1`] = `
+"✗ Nothing was moved: the move cannot start as things stand.
+  Why:  public/uploads is a mounted disk of its own. Files moved off it are no longer on that disk. Mount it at .nextly/uploads instead (or copy its files there), or keep this folder by setting the local storage's basePath to it.
+  Next: Fix what the Why line names, check with \`nextly media move-uploads --dry-run\`, then run \`nextly media move-uploads\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/media-uploads-move-refused  (MEDIA_UPLOADS_MOVE_REFUSED)"
+`;
+
+exports[`each code, as a command ends with it > MEDIA_UPLOADS_MOVE_UNFINISHED 1`] = `
+"✗ 1 file(s) were not moved; both copies of each are kept.
+  Why:  2025/02/two-versions.pdf: a different file has that name in .nextly/uploads, or it changed while it was copied.
+  Next: Keep the copy you want of each file, delete the other, and run \`nextly media move-uploads\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/media-uploads-move-unfinished  (MEDIA_UPLOADS_MOVE_UNFINISHED)"
 `;
 
 exports[`each code, as a command ends with it > MIGRATE_BACKUP_DECLINED 1`] = `
@@ -1294,6 +1378,13 @@ exports[`each code, as a command ends with it > MISSING_SNAPSHOT 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/missing-snapshot  (MISSING_SNAPSHOT)"
 `;
 
+exports[`each code, as a command ends with it > MOVER_NOT_LOCAL_OWNER 1`] = `
+"✗ \`--as\` names ed@example.com, but the command line acts as ada@example.com on this database. Nothing was moved.
+  Why:  Each move is recorded as the person the command line acts as, so it cannot be recorded as someone else.
+  Next: Leave out \`--as\`, or run \`nextly whoami --set ed@example.com\` first to act as them.
+  Docs: https://nextlyhq.com/docs/cli/errors/mover-not-local-owner  (MOVER_NOT_LOCAL_OWNER)"
+`;
+
 exports[`each code, as a command ends with it > NEXTLY_CORE_DESTRUCTIVE_REFUSED 1`] = `
 "✗ Bringing Nextly's own tables up to date deletes data. Nothing was changed.
   Why:  column dynamic_collections.access_rules: the collections' stored access rules, no longer enforced since 0.0.2-alpha.66
@@ -1457,6 +1548,41 @@ exports[`each code, as a command ends with it > OLD_BUILDER_FILE_VARIANT_ADDED 1
   Docs: https://nextlyhq.com/docs/cli/errors/old-builder-file-variant-added  (OLD_BUILDER_FILE_VARIANT_ADDED)"
 `;
 
+exports[`each code, as a command ends with it > OPERATION_DOOR_REFUSED 1`] = `
+"✗ \`nextly migrate\` does not run through a saved site's command door. Nothing was read or changed.
+  Why:  It runs only on this machine, or in a deploy pipeline.
+  Next: Run \`nextly migrate\` on the machine the database is on.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-door-refused  (OPERATION_DOOR_REFUSED)"
+`;
+
+exports[`each code, as a command ends with it > OPERATION_NEEDS_PERSON 1`] = `
+"✗ \`nextly media orphans\` reads or changes the site's data, and no person was given to act as. Nothing was read or changed.
+  Why:  An operation on the site's data runs as a person, held to their permissions; it never runs with access checks off.
+  Next: On a database on this machine, create the first administrator on the admin's setup page or with \`nextly users:create-admin\`, then run it again.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-needs-person  (OPERATION_NEEDS_PERSON)"
+`;
+
+exports[`each code, as a command ends with it > OPERATION_NOT_TRUSTED 1`] = `
+"✗ \`nextly media orphans\` declares that it runs without access checks (maintenance), and only Nextly's own maintenance operations may. Nothing was read or changed.
+  Why:  Access checks are never off except for Nextly's fixed set of schema upkeep and project operations; any other operation runs as a person, held to their permissions.
+  Next: If a plugin declares this operation, update the plugin or remove it from \`plugins\` in \`nextly.config.ts\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-not-trusted  (OPERATION_NOT_TRUSTED)"
+`;
+
+exports[`each code, as a command ends with it > OPERATION_PLAN_CHANGED 1`] = `
+"✗ What \`nextly events abandon\` would change, or set off, has changed since its plan was made. Nothing was changed.
+  Why:  A run bound to a plan goes ahead only while its target and what it sets off are as the plan found them, and the plan's fingerprint no longer matches.
+  Next: Read the fresh plan where one is returned, or ask for one with \`nextly events abandon --dry-run\`, and ask for the run again if it is still what you want.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-plan-changed  (OPERATION_PLAN_CHANGED)"
+`;
+
+exports[`each code, as a command ends with it > OPERATION_STOPPED_AT_CHANGED_TARGET 1`] = `
+"✗ \`nextly events abandon\` stopped at a write whose target had changed since its plan was made. Writes it made before that one, and any it had under way beside it, were kept.
+  Why:  The service that owns the data checks, inside its own transaction, that what a write changes is still as the plan read it; someone changed it after the plan.
+  Next: Read the fresh plan where one is returned, or ask for one with \`nextly events abandon --dry-run\`, then check what the run already changed before asking for it again.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-stopped-at-changed-target  (OPERATION_STOPPED_AT_CHANGED_TARGET)"
+`;
+
 exports[`each code, as a command ends with it > OWNER_RECORD_UNREADABLE 1`] = `
 "✗ The database was not changed, because the record of what other owners built on its tables could not be read, so whether the change removes any of it is unknown.
   Why:  Nothing was removed.
@@ -1549,11 +1675,25 @@ exports[`each code, as a command ends with it > PLUGIN_CONFIG_NOT_EDITABLE 1`] =
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-config-not-editable  (PLUGIN_CONFIG_NOT_EDITABLE)"
 `;
 
+exports[`each code, as a command ends with it > PLUGIN_DECLARATION_FORMAT_NEWER 1`] = `
+"✗ "@acme/seo" declares itself in format 2, which this Nextly cannot read.
+  Why:  The declaration is in format 2, and this Nextly reads formats up to 1: this format needs a newer Nextly, and the plugin says it works with Nextly "^1.0.0". The package may already be installed; your configuration was not changed.
+  Next: Upgrade Nextly to a release in "^1.0.0" with \`nextly upgrade\`, or add a version of the plugin this Nextly reads.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-declaration-format-newer  (PLUGIN_DECLARATION_FORMAT_NEWER)"
+`;
+
 exports[`each code, as a command ends with it > PLUGIN_DECLARATION_INVALID 1`] = `
 "✗ The \`nextly.plugin\` declaration of "@acme/seo" cannot be used.
   Why:  It names the export seoPlugin, which its entry does not have. The package's package.json declares how it is registered, and that is the plugin's to fix.
   Next: Register it by hand as the package's README shows, then run \`nextly plugins install\` with the plugin's name; and tell the plugin's author.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-declaration-invalid  (PLUGIN_DECLARATION_INVALID)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_DECLARATION_MALFORMED 1`] = `
+"✗ The \`nextly\` declaration of "@acme/seo" cannot be read.
+  Why:  nextly.databases: must name at least one database. The package's package.json says what the plugin needs, and that is the plugin's to fix. The package may already be installed; your configuration was not changed.
+  Next: Tell the plugin's author, or add a version of the plugin whose declaration reads.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-declaration-malformed  (PLUGIN_DECLARATION_MALFORMED)"
 `;
 
 exports[`each code, as a command ends with it > PLUGIN_DEPENDENCY_NOT_INSTALLED 1`] = `
@@ -2326,6 +2466,13 @@ exports[`each code, as a command ends with it > UPGRADE_WORK_MOVED 1`] = `
   Why:  \`nextly migrate\` now moves the migration records of an earlier release, brings Nextly's own tables up to date, hashes passwords stored before this release, removes passwords kept in version history and converts roles holding a retired manage permission. \`nextly i18n:convert-zoned-dates\` converts translated date columns kept with a time zone. \`nextly upgrade\` moves the project's Nextly packages to a release, and takes none of the flags that work had.
   Next: Run \`nextly migrate\` (\`nextly migrate --backup-confirmed\` where no terminal is attached). Once the release serves every instance, run \`nextly i18n:convert-zoned-dates\` if a start or \`nextly migrate\` named such a column. To move the packages, run \`nextly upgrade\` without the flag.
   Docs: https://nextlyhq.com/docs/cli/errors/upgrade-work-moved  (UPGRADE_WORK_MOVED)"
+`;
+
+exports[`each code, as a command ends with it > USER_ROLE_UNSUPPORTED 1`] = `
+"✗ Nothing was created: \`editor\` is not a role this command makes.
+  Why:  \`nextly users create\` makes the first administrator, so it takes \`--role admin\` alone. Other accounts are added in the admin.
+  Next: Run it with \`--role admin\`, or add the account from the admin's Users screen.
+  Docs: https://nextlyhq.com/docs/cli/errors/user-role-unsupported  (USER_ROLE_UNSUPPORTED)"
 `;
 
 exports[`each code, as a command ends with it > WIDGET_GENERATE_CANCELLED 1`] = `

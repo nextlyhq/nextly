@@ -4,13 +4,17 @@
 // - No icon tile, no source badge, no Hooks button. Save schema disabled
 //   when nothing is unsaved and when locked.
 // - Locked state surfaces via the disabled buttons' tooltip text.
-import { fireEvent } from "@testing-library/react";
+import { fireEvent, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { render, screen } from "@admin/__tests__/utils";
 
 import type { BuilderPendingChanges } from "@admin/hooks/useBuilderEntityState";
+
+import { DashboardHeader } from "@admin/components/layout/header/DashboardHeader";
+import { HeaderTrailProvider } from "@admin/components/layout/header/HeaderTrail";
+import { TopBarPlacesProvider } from "@admin/components/layout/header/TopBarPlaces";
 
 import { BuilderToolbar } from "../BuilderToolbar";
 import type { BuilderConfig } from "../builder-config";
@@ -41,6 +45,48 @@ const noPending: BuilderPendingChanges = {
   redo: () => null,
   discardAll: () => {},
 };
+
+// The shell's bar reads the site's plugins for their header items: none here.
+vi.mock("@admin/context/providers/BrandingProvider", () => ({
+  useBranding: () => ({ plugins: [] }),
+}));
+
+describe("BuilderToolbar in the admin's shell", () => {
+  // The shell's one top bar holds the page's place and actions, so the
+  // toolbar is drawn there and no empty bar sits above a row of its own.
+  it("draws its crumb, name and actions in the shell's top bar", () => {
+    render(
+      <HeaderTrailProvider>
+        <TopBarPlacesProvider>
+          <DashboardHeader />
+          <main>
+            <BuilderToolbar
+              config={collectionConfig}
+              name="Posts"
+              unsavedCount={1}
+              pending={noPending}
+              onAddField={vi.fn()}
+              onOpenSettings={vi.fn()}
+              onSave={vi.fn()}
+            />
+          </main>
+        </TopBarPlacesProvider>
+      </HeaderTrailProvider>
+    );
+    const bar = screen.getByRole("banner");
+    expect(within(bar).getByText("Posts")).toBeInTheDocument();
+    expect(
+      within(bar).getByRole("button", { name: "Save" })
+    ).toBeInTheDocument();
+    expect(
+      within(bar).getByRole("button", { name: "Add field" })
+    ).toBeInTheDocument();
+    expect(within(screen.getByRole("main")).queryByText("Posts")).toBeNull();
+    expect(
+      within(screen.getByRole("main")).queryByRole("button", { name: "Save" })
+    ).toBeNull();
+  });
+});
 
 describe("BuilderToolbar", () => {
   it("renders breadcrumb, name, Settings, Save for collections", () => {

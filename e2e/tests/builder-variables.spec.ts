@@ -15,6 +15,7 @@ import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
 import { CANVAS_FRAME, canvasFrame } from "./support/canvas-frame";
 import { signInAsLimitedUser } from "./support/limited-user";
+import { openDesignGroups } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { countEveryPage, writeHeaders } from "./support/usage-count";
@@ -75,12 +76,15 @@ async function openDesign(page: Page): Promise<void> {
     .waitFor({ timeout: 3_000 })
     .then(() => true)
     .catch(() => false);
-  if (restored) return;
-  await page
-    .getByRole("navigation", { name: "Editor panels" })
-    .getByRole("button", { name: "Design", exact: true })
-    .click();
-  await expect(panel).toBeVisible();
+  if (!restored) {
+    await page
+      .getByRole("navigation", { name: "Editor panels" })
+      .getByRole("button", { name: "Design", exact: true })
+      .click();
+    await expect(panel).toBeVisible();
+  }
+  // Every group of the tab open: a first visit opens only the first.
+  await openDesignGroups(panel);
 }
 
 /** Fill one field of the open editor and wait for the save it makes. */
@@ -124,7 +128,10 @@ test("a new variable with a dark value is kept, and the sheet applies it on a da
 
     // "+" opens the new variable's editor with focus on its name.
     const added = styleWrite(page);
-    await page.getByRole("button", { name: "Add colour" }).click();
+    await page
+      .getByRole("button", { name: /^Add color to / })
+      .last()
+      .click();
     await added;
     await expect(
       page.getByRole("dialog", { name: "Edit New colour" })
@@ -529,7 +536,7 @@ function canvasValue(page: Page, property: string): Promise<string> {
 
 /** The add rows the Variables lists end with, every way to add a variable. */
 const ADD_LABELS = [
-  "Add colour",
+  "Add color",
   "Add type size",
   "Add spacing",
   "Add radius",
@@ -603,9 +610,9 @@ test("a role that may read Design but not change it sees the variables read-only
       await expect(field).toBeEnabled();
       await expect(field).not.toBeEditable();
     }
-    // Only what reads, never what changes: copying the code name and listing
-    // where it is used. No Reset, Remove, "Remove dark value" or colour
-    // picker.
+    // Only what reads, never what changes: copying the code name (shown
+    // only while "Show CSS names" is on) and listing where it is used. No
+    // Reset, Remove, "Remove dark value" or colour picker.
     const buttons = await editor
       .getByRole("button")
       .evaluateAll(found =>
@@ -616,7 +623,6 @@ test("a role that may read Design but not change it sees the variables read-only
             ""
         )
       );
-    expect(buttons).toContain("Copy code name");
     expect(
       buttons.filter(
         label => !/^(Copy code name|Show where|Show all \d+)$/.test(label)

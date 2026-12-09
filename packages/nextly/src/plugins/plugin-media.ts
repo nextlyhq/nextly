@@ -11,18 +11,22 @@
  * since the library has no rule such a caller can be judged by. A refusal runs
  * before any work, so the library stays as it was.
  *
- * The plugin acting as itself, with no options or `{ as: "system" }`, stays
- * trusted. A `user` named beside `system` is the one the write is attributed
- * to: a folder records them as its creator.
+ * The plugin acting as itself asks with `{ as: "system" }`, and is trusted; a
+ * call with no options is a signed-out visitor's. A `user` named beside
+ * `system` is the one the write is attributed to: a folder records them as its
+ * creator. The reads of stored records are checked the same way
+ * ({@link PluginMediaReads}).
  *
  * @module plugins/plugin-media
  */
 
-import { runWithCallerScope } from "../auth/caller-scope";
 import type { AuthContext } from "../auth/middleware";
-import { runAsPrincipal } from "../auth/principal-scope";
 import type { RequestActor } from "../auth/request-actor";
-import { checkWrite, directApiActor } from "../direct-api/namespaces/helpers";
+import {
+  checkMediaRead,
+  checkWrite,
+  directApiActor,
+} from "../direct-api/namespaces/helpers";
 import type { DirectAPIConfig } from "../direct-api/types";
 import { SYSTEM_WRITE_POLICY } from "../domains/auth/system-write-policy";
 import { NextlyError } from "../errors/nextly-error";
@@ -30,26 +34,20 @@ import type { MediaService } from "../services/media/media-service";
 import type { RequestContext } from "../services/shared";
 
 import { methodFacade } from "./service-facade";
-import { resolveServiceOpts, type ServiceOpts } from "./service-opts";
+import { MEDIA_OPTIONS_AT, MEDIA_READ_OPTIONS_AT } from "./service-options-at";
+import { callerConfig, runAsCalled, type ServiceOpts } from "./service-opts";
 
-/** The media reads a plugin is handed as they are. */
+/**
+ * The media helpers a plugin is handed as they are: none reads a stored
+ * record, so there is no reader to check. The reads of stored records are
+ * {@link PluginMediaReads}, checked.
+ */
 export const PLUGIN_MEDIA_READS = [
-  "findById",
-  "listMedia",
   "getStorageType",
   "hasStorage",
-  "findFolderById",
-  "listRootFolders",
-  "listSubfolders",
-  "getFolderContents",
   "isImage",
   "validateImage",
   "getImageDimensions",
-  // Whether anything uses an item, for a plugin freeing its own uploads.
-  "isInUse",
-  // A resized copy of an image, for a plugin showing it at a known width.
-  "copyOf",
-  "copiesOf",
 ] as const satisfies readonly (keyof MediaService)[];
 
 /**
@@ -136,11 +134,69 @@ export interface PluginMediaWrites {
   ): Result<"deleteFolder">;
 }
 
+/**
+ * The media reads of stored records, each checked as the Direct API's media
+ * reads are: with no options, or a request context naming nobody, as a
+ * signed-out visitor, answered by the Public role's `read-media`; as a person
+ * by `read-media`; and trusted with `{ as: "system" }`.
+ */
+export interface PluginMediaReads {
+  /** @experimental One file. */
+  findById(mediaId: string, opts?: PluginMediaCaller): Result<"findById">;
+  /** @experimental A page of the library. */
+  listMedia(
+    options?: Arg<"listMedia", 0>,
+    opts?: PluginMediaCaller
+  ): Result<"listMedia">;
+  /** @experimental One folder. */
+  findFolderById(
+    folderId: string,
+    opts?: PluginMediaCaller
+  ): Result<"findFolderById">;
+  /** @experimental The folders at the library's top level. */
+  listRootFolders(opts?: PluginMediaCaller): Result<"listRootFolders">;
+  /** @experimental The folders inside one folder. */
+  listSubfolders(
+    parentId: string,
+    opts?: PluginMediaCaller
+  ): Result<"listSubfolders">;
+  /** @experimental A folder's folders and files, a page at a time. */
+  getFolderContents(
+    folderId: string | null,
+    opts?: PluginMediaCaller,
+    query?: Arg<"getFolderContents", 2>
+  ): Result<"getFolderContents">;
+  /** @experimental A resized copy of an image, for showing it at a known width. */
+  copyOf(
+    source: Arg<"copyOf", 0>,
+    width: number,
+    opts?: PluginMediaCaller
+  ): Result<"copyOf">;
+  /** @experimental An image's resized copies, up to a width. */
+  copiesOf(
+    source: Arg<"copiesOf", 0>,
+    upTo: number,
+    opts?: PluginMediaCaller
+  ): Result<"copiesOf">;
+  /** @experimental Whether anything uses a file, for a plugin freeing its own uploads. */
+  isInUse(mediaId: string, opts?: PluginMediaCaller): Result<"isInUse">;
+  /**
+   * @experimental A file's stored bytes as uploaded, at most `maxBytes`, for a
+   * plugin copying a file elsewhere.
+   */
+  readBytes(
+    mediaId: string,
+    options: Arg<"readBytes", 1>,
+    opts?: PluginMediaCaller
+  ): Result<"readBytes">;
+}
+
 /** `ctx.services.media`. */
 export type PluginMediaService = Pick<
   MediaService,
   (typeof PLUGIN_MEDIA_READS)[number]
 > &
+  PluginMediaReads &
   PluginMediaWrites;
 
 /** The service's durable delete, bound to it: what a plugin's `delete` runs. */
@@ -166,16 +222,18 @@ interface MediaWriteEntry {
  * bytes a storage failure left, so core keeps the record and retries. Named
  * through the service itself, so the method is read where it is used.
  */
+// Each write's options position comes from the one table the codemod
+// rewriting plugin calls reads too (`service-options-at`).
 const MEDIA_WRITES = {
-  upload: { at: 1, actor: true },
-  bulkUpload: { at: 1, actor: true },
-  createFolder: { at: 1, actor: false },
-  update: { at: 2, actor: true },
-  moveToFolder: { at: 2, actor: true },
-  updateFolder: { at: 2, actor: false },
-  delete: { at: 1, actor: true, via: durableDelete },
-  bulkDelete: { at: 1, actor: true },
-  deleteFolder: { at: 2, actor: false },
+  upload: { at: MEDIA_OPTIONS_AT.upload, actor: true },
+  bulkUpload: { at: MEDIA_OPTIONS_AT.bulkUpload, actor: true },
+  createFolder: { at: MEDIA_OPTIONS_AT.createFolder, actor: false },
+  update: { at: MEDIA_OPTIONS_AT.update, actor: true },
+  moveToFolder: { at: MEDIA_OPTIONS_AT.moveToFolder, actor: true },
+  updateFolder: { at: MEDIA_OPTIONS_AT.updateFolder, actor: false },
+  delete: { at: MEDIA_OPTIONS_AT.delete, actor: true, via: durableDelete },
+  bulkDelete: { at: MEDIA_OPTIONS_AT.bulkDelete, actor: true },
+  deleteFolder: { at: MEDIA_OPTIONS_AT.deleteFolder, actor: false },
 } as const satisfies Record<
   keyof PluginMediaWrites & keyof typeof SYSTEM_WRITE_POLICY.media,
   MediaWriteEntry
@@ -222,17 +280,6 @@ function actorFor(
   return own;
 }
 
-/** The caller a write's `ServiceOpts` names, as the seam takes one. */
-function callerConfig(
-  resolved: Awaited<ReturnType<typeof resolveServiceOpts>>
-): DirectAPIConfig {
-  return {
-    overrideAccess: resolved.overrideAccess,
-    user: resolved.user,
-    actor: resolved.authenticatedScope,
-  };
-}
-
 /** One write, with its caller resolved and, when checked, judged first. */
 function checkedWrite(
   service: MediaService,
@@ -248,38 +295,62 @@ function checkedWrite(
     const write = (entry.via?.(service) ?? Reflect.get(service, name)) as (
       ...args: unknown[]
     ) => Promise<unknown>;
-    const opts = (args[at] ?? {}) as ServiceOpts;
-    const resolved = await resolveServiceOpts(opts);
-    const config = callerConfig(resolved);
-    // The whole write runs as the call names it, as `services.collections`
-    // runs its calls: with the person it names (or none) and the scope it
-    // resolved. Without the fresh frame, a write made inside one of the
-    // plugin's people's frames is recorded as that person, and anything the
-    // write sets going runs with grants the call gave up.
-    return runAsPrincipal(opts.principal ?? null, () =>
-      runWithCallerScope(resolved.authenticatedScope, async () => {
-        // The precondition, before any work: the Direct API's own write gate,
-        // so a caller refused there is refused here, and on REST.
-        const caller = await checkWrite(
-          {},
-          config,
-          SYSTEM_WRITE_POLICY.media[name]
-        );
+    // The whole write runs as the call names it (`runAsCalled`). Without the
+    // fresh frame, a write made inside one of the plugin's people's frames is
+    // recorded as that person, and anything the write sets going runs with
+    // grants the call gave up.
+    return runAsCalled(args[at] as ServiceOpts | undefined, async resolved => {
+      const config = callerConfig(resolved);
+      // The precondition, before any work: the Direct API's own write gate,
+      // so a caller refused there is refused here, and on REST.
+      const caller = await checkWrite(
+        {},
+        config,
+        SYSTEM_WRITE_POLICY.media[name]
+      );
 
-        // Nothing past the caller travels but the service's own `actor`.
-        const next: unknown[] = args.slice(0, at);
+      // Nothing past the caller travels but the service's own `actor`.
+      const next: unknown[] = args.slice(0, at);
+      next[at] = { ...resolved } satisfies RequestContext;
+      if (takesActor) {
+        next[at + 1] = actorFor(
+          name,
+          args[at + 1] as RequestActor | undefined,
+          caller,
+          config
+        );
+      }
+      return write.apply(service, next);
+    });
+  };
+}
+
+/**
+ * One read of stored records, with its caller resolved and judged first by
+ * the Direct API's own media read check, so a caller refused there is
+ * refused here. `isInUse` is the one read whose service method takes no
+ * request context, so none is passed on to it.
+ */
+function checkedRead(
+  service: MediaService,
+  name: keyof PluginMediaReads
+): (...args: unknown[]) => Promise<unknown> {
+  const at = MEDIA_READ_OPTIONS_AT[name];
+  return async (...args: unknown[]) => {
+    // Read from the service when called, as the writes are, so a host service
+    // lacking one method fails only the call that needs it.
+    const read = Reflect.get(service, name) as (
+      ...args: unknown[]
+    ) => Promise<unknown>;
+    return runAsCalled(args[at] as ServiceOpts | undefined, async resolved => {
+      // The precondition, before anything is read.
+      await checkMediaRead({}, callerConfig(resolved));
+      const next: unknown[] = args.slice(0, at);
+      if (name !== "isInUse") {
         next[at] = { ...resolved } satisfies RequestContext;
-        if (takesActor) {
-          next[at + 1] = actorFor(
-            name,
-            args[at + 1] as RequestActor | undefined,
-            caller,
-            config
-          );
-        }
-        return write.apply(service, next);
-      })
-    );
+      }
+      return read.apply(service, [...next, ...args.slice(at + 1)]);
+    });
   };
 }
 
@@ -291,8 +362,14 @@ export function mediaForPlugin(service: MediaService): PluginMediaService {
       checkedWrite(service, name),
     ])
   ) as unknown as PluginMediaWrites;
+  const reads = Object.fromEntries(
+    (Object.keys(MEDIA_READ_OPTIONS_AT) as (keyof PluginMediaReads)[]).map(
+      name => [name, checkedRead(service, name)]
+    )
+  ) as unknown as PluginMediaReads;
   return Object.freeze({
     ...methodFacade(service, PLUGIN_MEDIA_READS),
+    ...reads,
     ...writes,
   });
 }

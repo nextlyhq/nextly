@@ -138,7 +138,7 @@ export function NotificationPage({
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem
-                className="text-destructive focus:text-destructive"
+                variant="destructive"
                 onSelect={() => {
                   deleteNotification(notification.id);
                   showNotification(null);

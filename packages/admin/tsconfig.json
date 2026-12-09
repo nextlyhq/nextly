@@ -38,6 +38,10 @@
       "nextly/translation-filter-states": [
         "../nextly/src/domains/i18n/translation-filter-states.ts"
       ],
+      // Same reason: the queue's work vocabulary and its wire shapes.
+      "nextly/translation-queue-states": [
+        "../nextly/src/domains/i18n/translation-queue-states.ts"
+      ],
       // Same reason: the keys a linked filter keeps at its top level.
       "nextly/reserved-filter-keys": [
         "../nextly/src/domains/collections/query/reserved-filter-keys.ts"
@@ -82,6 +86,11 @@
       "nextly/core-widget-data": [
         "../nextly/src/domains/widgets/core-widgets/data.ts"
       ],
+      // Same reason: the AI contract's status and run-target shapes. Reached
+      // through `nextly/runtime` instead, the admin would take that entry's
+      // declarations and with them Next's global types, whose read-only
+      // `NODE_ENV` the admin's tests assign to.
+      "nextly/ai-contract": ["../nextly/src/domains/ai/ai-contract.ts"],
       "@admin/*": ["./src/*"]
     }
   },

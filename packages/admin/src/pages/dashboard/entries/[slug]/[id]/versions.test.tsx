@@ -13,7 +13,7 @@ const { schema, comparePageProps } = vi.hoisted(() => ({
 }));
 
 vi.mock("@admin/components/features/versions/useVersionDocumentTitle", () => ({
-  useVersionDocumentTitle: () => "Launch notes",
+  useVersionDocumentTitle: () => ({ title: "Launch notes", known: true }),
 }));
 vi.mock("@admin/hooks/queries/useCollections", () => ({
   useCollectionSchema: () => schema(),
@@ -48,6 +48,24 @@ describe("an entry's comparison page", () => {
       entityLocalized: true,
       listCrumb: { label: "Posts", href: "/admin/collections/posts" },
     });
+  });
+
+  it("is told which fields each language writes by itself, once the schema says", () => {
+    schema.mockReturnValue({
+      data: {
+        localized: true,
+        fields: [
+          { name: "title", type: "text" },
+          { name: "price", type: "number" },
+        ],
+      },
+    });
+    expect(renderPage()).toMatchObject({
+      writtenPerLanguage: new Set(["title"]),
+    });
+
+    schema.mockReturnValue({ data: undefined });
+    expect(renderPage()).toMatchObject({ writtenPerLanguage: undefined });
   });
 
   it("is told a collection that says nothing of languages is not translated", () => {

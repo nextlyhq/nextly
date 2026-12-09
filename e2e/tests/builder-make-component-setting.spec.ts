@@ -138,11 +138,11 @@ async function makeKickerTheTitle(page: Page, pageId: string): Promise<void> {
     .first()
     .click();
   const section = page.getByRole("region", {
-    name: "Make this a setting of the component",
+    name: "Make this a property of the component",
   });
   await section
     .getByRole("button", {
-      name: "Make Kicker · Text a setting, bound to a field",
+      name: "Let each page change Kicker · Text",
     })
     .click();
   await page
@@ -268,8 +268,9 @@ test.describe("making a component's block a setting from a placement", () => {
       .toEqual(seeded.posts);
 
     await page.getByRole("button", { name: "Save", exact: true }).click();
+    // "Connection", the editor's word for a binding.
     const refusal = page.getByText(
-      /wasn't added to .* card, so this page's binding to it was taken off/
+      /wasn't added to .* card, so this page's connection to it was taken off/
     );
     await expect(refusal).toBeVisible({ timeout: 30_000 });
     // Taken back off: the kicker shows the Card's own text again.

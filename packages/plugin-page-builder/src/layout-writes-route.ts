@@ -27,6 +27,22 @@
  * The default is found on the server and copied AS THE CALLER, so a default
  * this caller cannot read is not found.
  *
+ * ## A page's own header
+ *
+ * Asked from a page's "Header & footer" menu: a copy of the site default's
+ * header, made as a new published component titled "<page> header", and a
+ * PUBLISHED set titled after the page naming that copy and the default's
+ * own footer. Published, because a page's canvas draws only published sets,
+ * and the new header is edited in place on it; no saved page names the new
+ * set until the page's own Save, so no visitor sees any change before then.
+ *
+ * All or nothing, in this order: the caller's right to make and publish
+ * both a set and a component is asked first, before anything is read; the
+ * default is read as it is saved, as the caller, and refused while it holds
+ * changes not published (the copy must be what visitors see); the header is
+ * copied; then the set is made. A refused set removes the copy again. The
+ * site default itself is never written.
+ *
  * ## What a copy holds
  *
  * Everything the set holds, by core's own duplicate, as a draft, titled
@@ -49,8 +65,9 @@ import { LAYOUTS_SLUG } from "./collections/layouts";
 import { deleteUnplacedComponent } from "./component-delete/system-delete";
 import { readBodyWith } from "./composition-route-kit";
 import { createStarterComponent } from "./default-layout/create-in-area-route";
+import { OWN_SET_COMPONENT_CONTEXT_KEY } from "./default-layout/first-fill-hook";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "./default-layout/settings-single";
-import { readLayoutSettings } from "./default-layout/store";
+import { readLayoutSettings, relationId } from "./default-layout/store";
 import { documentVersionOf, withVersionFrom } from "./document-version";
 import {
   entryOf,
@@ -60,12 +77,15 @@ import {
   type AsCallerPage,
 } from "./entry-reads";
 import { fenceStore } from "./host-rewrite/fence";
+import { areaRowsOf } from "./layout-area-rows";
 import {
   LAYOUT_DUPLICATE_ROUTE_PATH,
   LAYOUT_NEW_ROUTE_PATH,
   LAYOUT_TITLE_MAX,
   LAYOUT_TITLE_ROUTE_PATH,
   NEW_LAYOUT_STARTS,
+  OWN_HEADER_START,
+  type MadeOwnHeader,
   type NewLayoutStart,
   type WrittenLayout,
 } from "./layout-writes-contract";
@@ -89,11 +109,22 @@ const TitleBody = z.strictObject({
 });
 const LayoutParams = z.object({ id: z.string().trim().min(1).max(200) });
 
-/** A new set's title and start. */
-const NewBody = z.strictObject({
-  title: z.string().trim().min(1).max(LAYOUT_TITLE_MAX),
-  start: z.enum(NEW_LAYOUT_STARTS as [NewLayoutStart, ...NewLayoutStart[]]),
-});
+/** A new set's title and start, or a page's own header. */
+const NewBody = z.union([
+  z.strictObject({
+    title: z.string().trim().min(1).max(LAYOUT_TITLE_MAX),
+    start: z.enum(NEW_LAYOUT_STARTS as [NewLayoutStart, ...NewLayoutStart[]]),
+  }),
+  // The page's own title, which has no bound of its own: the set made from
+  // it is titled within a set's bound by createOwnHeaderLayout.
+  z.strictObject({
+    title: z.string().trim().min(1),
+    start: z.literal(OWN_HEADER_START),
+  }),
+]);
+
+/** How a page's own header component is titled. */
+const OWN_HEADER_SUFFIX = " header";
 
 /**
  * What the writes read and write with, injected so the decisions below can
@@ -120,6 +151,24 @@ export interface LayoutWrites {
   create(collection: string, data: Record<string, unknown>): Promise<unknown>;
   /** The site default, by id, or null where none is set. */
   defaultLayout(): Promise<string | null>;
+  /**
+   * Whether the caller may create AND publish both sets and components:
+   * what a page's own header makes, asked before anything else.
+   */
+  mayMakeOwnHeader(): Promise<boolean>;
+  /**
+   * A set as it is saved, with its status and areas, or null where the
+   * caller may not read it.
+   */
+  readSetAreas(
+    collection: string,
+    id: string
+  ): Promise<Record<string, unknown> | null>;
+  /**
+   * A new published component, a copy of `id` as published, titled
+   * `title`, made as the caller for a set of its own.
+   */
+  copyComponent(id: string, title: string): Promise<WrittenLayout>;
   /**
    * A new starter header and footer, made as the caller and published, as
    * the areas a set names them in.
@@ -222,7 +271,7 @@ export async function createLayout(
     const defaultId = await writes.defaultLayout();
     if (defaultId === null) {
       throw NextlyError.notFound({
-        message: "This site has no default header & footer set to copy.",
+        message: "This site has no default header & footer to copy.",
         logContext: { route: LAYOUT_NEW_ROUTE_PATH, collection },
       });
     }
@@ -246,6 +295,93 @@ export async function createLayout(
     await writes
       .removeCreated(areas.map(row => row.component))
       .catch(() => undefined);
+    throw error;
+  }
+}
+
+/** The site default's saved areas, refused unless they are what is live. */
+function liveAreasOf(saved: Record<string, unknown> | null): unknown[] {
+  if (saved === null) {
+    throw NextlyError.notFound({
+      message: "This site has no default header & footer to copy.",
+      logContext: { route: LAYOUT_NEW_ROUTE_PATH, start: OWN_HEADER_START },
+    });
+  }
+  if (saved._isWorkingDraft === true || saved.status !== "published") {
+    throw NextlyError.conflict({
+      reason: "state",
+      message:
+        "The site header & footer has changes that aren't published yet. Publish or discard them first, then make a different header.",
+      logContext: { reason: "own-header-default-not-live" },
+    });
+  }
+  if (saved.areas === undefined) {
+    throw NextlyError.forbidden({
+      logContext: { reason: "own-header-areas-unreadable" },
+    });
+  }
+  return areaRowsOf(saved.areas);
+}
+
+/**
+ * Make a page its own header & footer, as the module docblock describes:
+ * the site header copied as "<page> header", and a published set titled
+ * after the page naming the copy and the site's own footer.
+ */
+export async function createOwnHeaderLayout(
+  collection: string,
+  pageTitle: string,
+  writes: LayoutWrites
+): Promise<MadeOwnHeader> {
+  if (!(await writes.mayMakeOwnHeader())) {
+    throw NextlyError.forbidden({
+      logContext: { reason: "own-header-needs-create-and-publish" },
+    });
+  }
+  const defaultId = await writes.defaultLayout();
+  const rows = liveAreasOf(
+    defaultId === null ? null : await writes.readSetAreas(collection, defaultId)
+  ).map(row => {
+    const entry = row as { area?: unknown; component?: unknown };
+    return { area: entry.area, component: relationId(entry.component) };
+  });
+  const header = rows.find(row => row.area === "header")?.component;
+  if (header === undefined || header === null) {
+    throw NextlyError.conflict({
+      reason: "state",
+      message: "The site header & footer has no header to copy.",
+      logContext: { reason: "own-header-no-header" },
+    });
+  }
+  const title = pageTitle.slice(0, LAYOUT_TITLE_MAX);
+  const copy = await writes.copyComponent(
+    header,
+    `${title}${OWN_HEADER_SUFFIX}`.slice(0, LAYOUT_TITLE_MAX)
+  );
+  // The default's rows, its header the copy: no row ids, so the new set's
+  // rows get their own.
+  const areas = rows
+    .filter(row => row.component !== null)
+    .map(row =>
+      row.area === "header" ? { area: row.area, component: copy.id } : row
+    );
+  try {
+    const row = await writeWithSlug(
+      { slug: collection, slugField: SLUG_FIELD },
+      title,
+      writes,
+      slug =>
+        writes.create(collection, {
+          title,
+          ...slug,
+          areas,
+          status: "published",
+        })
+    );
+    return { ...written(row, collection), header: copy };
+  } catch (error) {
+    // A refused set leaves no copy of the header behind.
+    await writes.removeCreated([copy.id]).catch(() => undefined);
     throw error;
   }
 }
@@ -317,6 +453,18 @@ function directLayoutWrites(
       }
     },
     removeCreated: ids => removeUnplaced(ctx, store, ids),
+    mayMakeOwnHeader: () =>
+      mayMakeOwnHeaderAs(ctx.caller, [
+        ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG,
+        componentsOf(ctx, store),
+      ]),
+    readSetAreas: (collection, id) =>
+      readSavedAsCaller(ctx, {
+        collection,
+        id,
+        select: { id: true, title: true, status: true, areas: true },
+      }),
+    copyComponent: (id, title) => copyPublishedComponent(ctx, store, id, title),
     defaultLayout: async () =>
       (
         await readLayoutSettings(requireNextly(), {
@@ -327,6 +475,93 @@ function directLayoutWrites(
         })
       ).defaultLayout,
   };
+}
+
+/**
+ * Whether `caller` may make and publish entries of every one of
+ * `collections`, asked before an own header reads or makes anything. Asked
+ * by type: a rule that lets a person publish only some entries answers yes
+ * here, and the writes, made as the caller, judge the rows they make (a
+ * refused one leaves nothing behind).
+ */
+export async function mayMakeOwnHeaderAs(
+  caller: Pick<NonNullable<PluginRouteContext["caller"]>, "can"> | null,
+  collections: readonly string[]
+): Promise<boolean> {
+  if (caller === null) return false;
+  for (const collection of collections) {
+    if (!(await caller.can("create", collection, { anyEntry: true }))) {
+      return false;
+    }
+    if (!(await caller.can("publish", collection, { anyEntry: true }))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** The components collection, as the site resolved it. */
+function componentsOf(ctx: PluginRouteContext, store: ComponentStore): string {
+  return (
+    store.collection ?? ctx.self.collections[COMPONENTS_SLUG] ?? COMPONENTS_SLUG
+  );
+}
+
+/** The slug field components are stored under, required and unique. */
+const COMPONENT_SLUG_FIELD = { name: "slug", unique: true } as const;
+
+/**
+ * A copy of component `id` as PUBLISHED, made as the caller by core's own
+ * duplicate (so its marks, such as "Use as", come with it), its definition
+ * the published one, published, under `title` and a free slug, for a set of
+ * its own so the site default never takes it.
+ */
+async function copyPublishedComponent(
+  ctx: PluginRouteContext,
+  store: ComponentStore,
+  id: string,
+  title: string
+): Promise<WrittenLayout> {
+  const components = componentsOf(ctx, store);
+  const nextly = requireNextly();
+  const asUser = await readingAsUser(ctx);
+  const found = await nextly.find({
+    collection: components,
+    ...asUser,
+    where: { id: { equals: id } },
+    status: "published",
+    limit: 1,
+    depth: 0,
+    select: { id: true, title: true, [store.field]: true },
+  });
+  const source = found.items[0] as Record<string, unknown> | undefined;
+  if (source === undefined || source[store.field] === undefined) {
+    throw NextlyError.notFound({
+      message: "The site header isn't published, or isn't there any more.",
+      logContext: { reason: "own-header-source-missing" },
+    });
+  }
+  const row = await writeWithSlug(
+    { slug: components, slugField: COMPONENT_SLUG_FIELD },
+    title,
+    { find: args => findAsCaller(ctx, args) },
+    async slug =>
+      (
+        await nextly.duplicate({
+          collection: components,
+          id,
+          overrides: {
+            title,
+            ...slug,
+            [store.field]: source[store.field],
+            status: "published",
+          },
+          context: { [OWN_SET_COMPONENT_CONTEXT_KEY]: true },
+          ...asUser,
+        })
+      ).item
+  );
+  return written(row, components);
 }
 
 /** Delete components nothing places, as the system, one after another. */
@@ -378,9 +613,13 @@ export function layoutWriteRoutes(
         // The path first, then the body, so a bad address is refused before
         // anything else is read.
         const { id } = parseRouteParams(ctx.params, LayoutParams, "set route");
-        const { title } = await readBodyWith(req, TitleBody, "rename set");
+        const { title } = await readBodyWith(
+          req,
+          TitleBody,
+          "rename header & footer"
+        );
         return respondMutation<WrittenLayout>(
-          "The header & footer set was renamed.",
+          "The header & footer was renamed.",
           await renameLayout(setsOf(ctx), id, title, directLayoutWrites(ctx))
         );
       },
@@ -392,7 +631,7 @@ export function layoutWriteRoutes(
       handler: async (_req, ctx) => {
         const { id } = parseRouteParams(ctx.params, LayoutParams, "set route");
         return respondMutation<WrittenLayout>(
-          "The header & footer set was copied.",
+          "The header & footer was copied.",
           await duplicateLayout(setsOf(ctx), id, directLayoutWrites(ctx))
         );
       },
@@ -402,9 +641,20 @@ export function layoutWriteRoutes(
       path: LAYOUT_NEW_ROUTE_PATH,
       checksAccess: true, // Core judges each write, as the caller.
       handler: async (req, ctx) => {
-        const request = await readBodyWith(req, NewBody, "new set");
+        const request = await readBodyWith(req, NewBody, "new header & footer");
+        if (request.start === OWN_HEADER_START) {
+          return respondMutation<MadeOwnHeader>(
+            "The page's own header & footer was made.",
+            await createOwnHeaderLayout(
+              setsOf(ctx),
+              request.title,
+              directLayoutWrites(ctx, store)
+            ),
+            { status: 201 }
+          );
+        }
         return respondMutation<WrittenLayout>(
-          "The header & footer set was made.",
+          "The header & footer was made.",
           await createLayout(
             setsOf(ctx),
             request,

@@ -47,10 +47,10 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import { lockOp } from "../inspector/inspector";
-import { lockedBlockSentence } from "../lock-refusal";
-import { lockBlockingDelete, lockBlockingMove } from "../locking";
 import type { BuilderOp } from "../op-vocabulary";
 import { layerLabel } from "../panels/layers/layers";
+import { lockedBlockSentence } from "../store/lock-refusal";
+import { lockBlockingDelete, lockBlockingMove } from "../store/locking";
 
 import { blockDeletion } from "./delete-block";
 import { blockDuplication } from "./duplicate-block";
@@ -400,6 +400,30 @@ export function selectionMove(
   const refusal = moveLockRefusal(document, ids);
   if (refusal !== null) return refusal;
 
+  return selectionStep(document, ids, direction);
+}
+
+/**
+ * Whether the set is at the edge of its container for this move, locks
+ * aside: what {@link selectionMove} would answer `null` for once nothing
+ * locked held it. A lock refuses before the edge is asked, so a surface that
+ * leaves out moves that can never apply asks this for a locked set.
+ */
+export function selectionAtEdge(
+  document: BlockDocument,
+  selectedIds: readonly string[],
+  direction: "up" | "down"
+): boolean {
+  const ids = normalizeSelection(document, selectedIds);
+  return ids.length > 0 && selectionStep(document, ids, direction) === null;
+}
+
+/** {@link selectionMove}'s plan past its lock check, for normalized ids. */
+function selectionStep(
+  document: BlockDocument,
+  ids: readonly string[],
+  direction: "up" | "down"
+): SelectionMovePlan {
   // The ENGINE's rule, not a copy of it. Every composition planner asks the
   // same question — a pattern, a component and a converted selection are each
   // one run lifted out of one place — and a planner runs in a plugin's server

@@ -2,11 +2,11 @@
  * Pages open straight in the builder, and the rest of the document stays one
  * step away. A Pages row, a row found by search and a Continue card row open
  * the builder on the page's own field; a middle click opens it in a new tab,
- * and opening the form changes nothing about where the next click lands. A
- * collection made at runtime, as the Schema Builder makes one, whose main
- * field is a blocks field opens the same way with no restart, on its first
- * blocks field, asking nothing. In the builder, the top bar's ⋯ menu holds
- * "Open as form", which carries an unsaved edit to the form and back without
+ * and opening the form changes nothing about where the next click lands. (A
+ * collection made at runtime opens the same way: `builder-opens-first-runtime`,
+ * on a development server, since a production build makes none.) In the
+ * builder, the top bar's ⋯ menu holds
+ * "Open in the content editor", which carries an unsaved edit to the form and back without
  * asking, as the same words at the bottom of Page settings do, and "Pin to
  * dashboard", the entry page's own pin. The back arrow is
  * "Back to Pages", asking first while work is unsaved; on a post, which opens
@@ -21,17 +21,14 @@ import { block, clickBlock, pressSave } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { chooseFromMainMenu } from "./support/document-bar";
 import { LOCK } from "./support/locks";
-import {
-  createEntry,
-  createRuntimeCollection,
-  pageWithHeading,
-  removeMigrationsOf,
-  removeRuntimeCollection,
-} from "./support/runtime-collection";
+import { createEntry } from "./support/runtime-collection";
 import { test } from "./support/test";
 
 // The Continue card and the pin read and write the file's own dashboard.
-test.describe.configure({ lock: [LOCK.dashboard], timeout: 180_000 });
+test.describe.configure({
+  lock: [LOCK.dashboard],
+  timeout: 180_000,
+});
 
 const RUN = Date.now().toString(36);
 const LIST = "/collections/pages";
@@ -177,56 +174,22 @@ test.describe("where a page opens", () => {
     await link.click();
     await expect(page).toHaveURL(builderAt(id));
   });
-
-  test("a runtime collection whose main field is a blocks field opens on it, with two blocks fields and no question", async ({
-    page,
-  }) => {
-    // Made through the Schema Builder's own calls while the site runs: the
-    // rule reads the collection as it is now, so no restart is needed.
-    const slug = `opens_first_${RUN}`;
-    const api = page.request;
-    try {
-      await createRuntimeCollection(api, slug, [
-        { name: "body", type: "blocks", label: "Body" },
-        { name: "aside", type: "blocks", label: "Aside" },
-      ]);
-      const id = await createEntry(api, slug, {
-        title: "Two fields",
-        body: pageWithHeading("body-heading", "In the body"),
-        aside: pageWithHeading("aside-heading", "In the aside"),
-      });
-
-      await gotoAdmin(page, `/collections/${slug}`);
-      await rowLink(page, "Two fields").click();
-      // On the first blocks field, by the address: no field is asked for.
-      await expect(page).toHaveURL(
-        new RegExp(`/admin/collections/${slug}/${id}/builder\\?field=body$`)
-      );
-      await builderOpen(page);
-      await expect(await block(page, "body-heading")).toBeVisible();
-      // Its list is named by the collection's plural label.
-      await expect(
-        page.getByRole("button", { name: "Back to Runtime pages" })
-      ).toBeVisible();
-    } finally {
-      await removeRuntimeCollection(api, slug);
-      await removeMigrationsOf(slug);
-    }
-  });
 });
 
 test.describe("the builder's ⋯ menu", () => {
-  test("Open as form carries an unsaved edit to the form and back, asking nothing", async ({
+  test("Open in the content editor carries an unsaved edit to the form and back, asking nothing", async ({
     page,
   }) => {
-    const title = `Open as form ${RUN}`;
+    const title = `Open in the content editor ${RUN}`;
     const id = await savePage(page.request, title);
     await gotoAdmin(page, `${LIST}/${id}/builder?field=content`);
     await builderOpen(page);
     await deleteSecondHeading(page);
 
     await moreMenu(page);
-    await page.getByRole("menuitem", { name: "Open as form" }).click();
+    await page
+      .getByRole("menuitem", { name: "Open in the content editor" })
+      .click();
     await expect(page).toHaveURL(formAt(id));
     await expect(leaveQuestion(page)).toHaveCount(0);
     // The form holds the edit, unsaved.
@@ -242,10 +205,10 @@ test.describe("the builder's ⋯ menu", () => {
     await expect(await block(page, SECOND)).toHaveCount(0);
   });
 
-  test("Open as form at the bottom of Page settings does the same", async ({
+  test("Open in the content editor at the bottom of Page settings does the same", async ({
     page,
   }) => {
-    const title = `Open as form from settings ${RUN}`;
+    const title = `Open in the content editor from settings ${RUN}`;
     const id = await savePage(page.request, title);
     await gotoAdmin(page, `${LIST}/${id}/builder?field=content`);
     await builderOpen(page);
@@ -259,7 +222,9 @@ test.describe("the builder's ⋯ menu", () => {
     await expect(
       settings.getByText("Saved with the page when you Save or Publish.")
     ).toBeVisible();
-    await settings.getByRole("button", { name: "Open as form" }).click();
+    await settings
+      .getByRole("button", { name: "Open in the content editor" })
+      .click();
     await expect(page).toHaveURL(formAt(id));
     await expect(leaveQuestion(page)).toHaveCount(0);
     await expect(
@@ -384,7 +349,9 @@ test("no list row and no entry header carries a pin or star of its own", async (
   page,
 }) => {
   // Pinning lives in the ⋯ menus only: the builder's and the entry page's.
-  const title = `No stars ${RUN}`;
+  // A title with none of the words looked for: a row's actions button is
+  // named for its row ("Actions for …").
+  const title = `Plain row ${RUN}`;
   const id = await savePage(page.request, title);
   const control = /pin|star|favou?rite/i;
 

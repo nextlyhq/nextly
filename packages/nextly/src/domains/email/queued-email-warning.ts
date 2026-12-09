@@ -35,6 +35,90 @@ export const LATE_QUEUED_EMAIL_COUNTED = 100;
 /** What the warning is written to. */
 export type LateQueuedEmailLogger = Logger;
 
+/** The queued emails that are late, and since when. */
+export interface LateQueuedEmails {
+  /**
+   * How many are more than `LATE_QUEUED_EMAIL_MS` past due, up to one past
+   * `LATE_QUEUED_EMAIL_COUNTED`: a count above the ceiling means there are
+   * more than it, and one at it is exact.
+   */
+  late: number;
+  /**
+   * When the first of those read became late, in ms: its due time (its
+   * schedule, its retry, or its creation, whichever is latest) plus
+   * `LATE_QUEUED_EMAIL_MS`. `null` while none is late. Read from the
+   * oldest-created late emails, up to the count's ceiling, so past it an
+   * earlier one may be missed: whether an email was late by a given moment
+   * is asked of {@link queuedEmailLateBy}, which has no ceiling.
+   */
+  lateSince: number | null;
+}
+
+/**
+ * A job's due time, in ms, by the rule `findDue` reads it with: the latest of
+ * its creation, its schedule, its retry and the end of a lease a runner holds
+ * on it (one that crashed leaves its lease to run out).
+ */
+function dueAt(job: {
+  createdAt: Date;
+  runAt: Date | null;
+  nextAttemptAt: Date | null;
+  lockedUntil: Date | null;
+}): number {
+  const at = (value: Date | null) =>
+    value === null ? Number.NEGATIVE_INFINITY : new Date(value).getTime();
+  return Math.max(
+    at(job.createdAt),
+    at(job.runAt),
+    at(job.nextAttemptAt),
+    at(job.lockedUntil)
+  );
+}
+
+/**
+ * The queued emails more than `LATE_QUEUED_EMAIL_MS` past due, and when the
+ * first of them became late, read in one go so the two always agree.
+ */
+export async function readLateQueuedEmails(
+  adapter: DrizzleAdapter,
+  now: Date = new Date()
+): Promise<LateQueuedEmails> {
+  const since = new Date(now.getTime() - LATE_QUEUED_EMAIL_MS);
+  const due = await new JobsRepository(adapter).findDue({
+    now: since,
+    createdBy: since,
+    limit: LATE_QUEUED_EMAIL_COUNTED + 1,
+    slug: QUEUED_EMAIL_JOB,
+  });
+  const lateAt = due
+    .map(job => dueAt(job) + LATE_QUEUED_EMAIL_MS)
+    .filter(at => Number.isFinite(at));
+  return {
+    late: due.length,
+    lateSince: lateAt.length === 0 ? null : Math.min(...lateAt),
+  };
+}
+
+/**
+ * Whether a queued email still waiting now was already late at `at` (ms):
+ * more than `LATE_QUEUED_EMAIL_MS` past due by then, by the job queue's own
+ * rule read as of that moment. One run since then is no longer due as of it,
+ * so this says the queue stayed stuck from `at` on.
+ */
+export async function queuedEmailLateBy(
+  adapter: DrizzleAdapter,
+  at: number
+): Promise<boolean> {
+  const since = new Date(at - LATE_QUEUED_EMAIL_MS);
+  const due = await new JobsRepository(adapter).findDue({
+    now: since,
+    createdBy: since,
+    limit: 1,
+    slug: QUEUED_EMAIL_JOB,
+  });
+  return due.length > 0;
+}
+
 /**
  * How many queued emails are more than `LATE_QUEUED_EMAIL_MS` past due, up
  * to one past `LATE_QUEUED_EMAIL_COUNTED`: a count above the ceiling means
@@ -44,14 +128,7 @@ export async function lateQueuedEmails(
   adapter: DrizzleAdapter,
   now: Date = new Date()
 ): Promise<number> {
-  const since = new Date(now.getTime() - LATE_QUEUED_EMAIL_MS);
-  const due = await new JobsRepository(adapter).findDue({
-    now: since,
-    createdBy: since,
-    limit: LATE_QUEUED_EMAIL_COUNTED + 1,
-    slug: QUEUED_EMAIL_JOB,
-  });
-  return due.length;
+  return (await readLateQueuedEmails(adapter, now)).late;
 }
 
 /**

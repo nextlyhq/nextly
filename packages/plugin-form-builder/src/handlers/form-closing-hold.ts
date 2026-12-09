@@ -428,7 +428,8 @@ async function handOffKey(
     asPluginSubmission(
       { responseKey: key, _overwrite: true },
       { keepAsEvidence: false, setKey: key }
-    )
+    ),
+    { as: "system" }
   );
 }
 

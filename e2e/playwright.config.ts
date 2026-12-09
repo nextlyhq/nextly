@@ -74,15 +74,20 @@ const SERVER = process.env.E2E_SERVER === "production" ? "production" : "dev";
  *   (`tests/production/widget-preview.spec.ts`).
  * - `removed-from-code-singles-list`: the Singles list it reads is the Schema
  *   Builder's, which a production build turns off.
- * - `builder-field-gates`, `builder-runtime-collection`, `builder-nested-field`,
- *   `builder-repeater-row`, `release-add-documents`, `template-addresses`:
- *   each makes its collection through the Schema Builder's own calls.
- * - `notification-bell`: the bell lists the Schema Builder's changes, so the
- *   admin offers it only where the builder runs, and a production build hides
- *   it with the builder.
+ * - `builder-field-gates`, `builder-runtime-collection`,
+ *   `builder-opens-first-runtime`, `builder-nested-field`,
+ *   `builder-repeater-row`, `release-add-documents`, `template-addresses`,
+ *   `builder-design-card-address`, `builder-entry-content-rich-text`,
+ *   `builders-panel`, `entry-form-widths`: each makes its collection through
+ *   the Schema Builder's own calls.
+ * - `user-fields`: the user fields page lives under Builders, with the Schema
+ *   Builder, and saves through its calls.
  * - `builder-fonts` and `builder-fonts-network`: their stand-in font
  *   catalogue is plain http on localhost, which only a development server may
  *   reach; a production server rightly refuses it.
+ * - `admin-frame-renders`: it counts renders from React's own timings
+ *   (`actualStartTime`), which a development build keeps and a production
+ *   build drops, so there every count reads zero.
  * - `admin-hydration`: React reports invalid nesting in a development build
  *   only. The spec also watches the document itself, which holds anywhere.
  * - `builder-publish-requests`: it counts the engine's whole-document survey
@@ -96,15 +101,21 @@ const DEV_SPECS = [
   "**/schema-leaving-translation.spec.ts",
   "**/builder-field-gates.spec.ts",
   "**/builder-runtime-collection.spec.ts",
+  "**/builder-opens-first-runtime.spec.ts",
   "**/builder-nested-field.spec.ts",
   "**/builder-repeater-row.spec.ts",
   "**/release-add-documents.spec.ts",
   "**/template-addresses.spec.ts",
-  "**/notification-bell.spec.ts",
+  "**/builder-design-card-address.spec.ts",
+  "**/builder-entry-content-rich-text.spec.ts",
+  "**/builders-panel.spec.ts",
+  "**/entry-form-widths.spec.ts",
+  "**/user-fields.spec.ts",
   "**/builder-canvas-embed.spec.ts",
   "**/removed-from-code-singles-list.spec.ts",
   "**/builder-fonts.spec.ts",
   "**/builder-fonts-network.spec.ts",
+  "**/admin-frame-renders.spec.ts",
   "**/admin-hydration.spec.ts",
   "**/builder-publish-requests.spec.ts",
 ];
@@ -138,6 +149,76 @@ const LANGUAGES_UNLOCKED_SPECS = ["**/*-languages-unlocked.spec.ts"];
 const LANGUAGES_UNLOCKED_ONLY = process.env.E2E_LANGUAGES_UNLOCKED_ONLY === "1";
 
 /**
+ * The specs of a site holding a collection whose every blocks field is folded
+ * into a named group inside a repeater, which no usage count can reach: on
+ * such a site every count is a floor, and a shared style can never be
+ * removed. One server answers a whole run, so they run by themselves, against
+ * a playground started with that collection (`E2E_FOLDED_BLOCKS_ONLY=1`), and
+ * every other run leaves them out, its counts whole.
+ */
+const FOLDED_BLOCKS_SPECS = ["**/*-folded-blocks.spec.ts"];
+
+/** Only the specs of a site holding the folded collection. */
+const FOLDED_BLOCKS_ONLY = process.env.E2E_FOLDED_BLOCKS_ONLY === "1";
+
+/**
+ * The spec of the site default's first fill: the first header or footer an
+ * author publishes takes the starter's place in the default, once per site.
+ * Every other run spends that fill as it starts (`global-setup`), so no
+ * spec's seeded header changes the default another reads; this one runs by
+ * itself (`E2E_FIRST_FILL_ONLY=1`), on a site where the fill is still to come.
+ */
+const FIRST_FILL_SPECS = ["**/builder-first-header-fills-default.spec.ts"];
+
+/** Only the spec of the site default's first fill. */
+const FIRST_FILL_ONLY = process.env.E2E_FIRST_FILL_ONLY === "1";
+
+/**
+ * The page builder's specs (`builder-*`, so a new one joins them). They are
+ * about two fifths of the suite's tests and most of its time, since each one
+ * opens the editor, so CI runs them apart from the rest, and shards each
+ * half by itself (`--shard`). Playwright cuts a run into shards as
+ * consecutive runs of files by test count, and these files sit together in
+ * the suite's order, so sharding the whole suite at once would give one
+ * shard most of the editor's tests and take twice as long as another.
+ */
+const PAGE_BUILDER_SPECS = ["**/builder-*.spec.ts"];
+
+/**
+ * `E2E_PAGE_BUILDER_SPECS`: `only` runs the page builder's specs and nothing
+ * else, `without` runs everything else; unset, a run takes both. A
+ * production run of each covers the suite once between them.
+ */
+const PAGE_BUILDER_SELECTION = pageBuilderSelection(
+  process.env.E2E_PAGE_BUILDER_SPECS
+);
+
+function pageBuilderSelection(value: string | undefined) {
+  if (value === undefined || value === "") return "both";
+  if (value === "only" || value === "without") return value;
+  // A misspelt value would otherwise run the whole suite in each leg that
+  // set it, twice the work, and report as if the split held.
+  throw new Error(
+    `E2E_PAGE_BUILDER_SPECS is "${value}"; expected "only" or "without"`
+  );
+}
+
+// `only` sets `testMatch`, which a mode run beside it sets too, and only one
+// of the two can apply: say so rather than run the wrong specs.
+if (
+  PAGE_BUILDER_SELECTION === "only" &&
+  (DEV_SPECS_ONLY ||
+    HEADER_FOOTER_IN_CODE_ONLY ||
+    LANGUAGES_UNLOCKED_ONLY ||
+    FOLDED_BLOCKS_ONLY ||
+    FIRST_FILL_ONLY)
+) {
+  throw new Error(
+    "E2E_PAGE_BUILDER_SPECS=only cannot be combined with a run of one mode's specs"
+  );
+}
+
+/**
  * Where a run writes its results and report. The dev specs' run has its own,
  * since Playwright empties its results folder as it starts, and a shared one
  * would lose the production run's traces and screenshots beside it. A run on
@@ -149,9 +230,13 @@ const RUN_OUTPUT = DEV_SPECS_ONLY
     ? "header-footer-in-code"
     : LANGUAGES_UNLOCKED_ONLY
       ? "languages-unlocked"
-      : EVERY_DIALECT_ONLY
-        ? E2E_DATABASE.dialect
-        : "suite";
+      : FOLDED_BLOCKS_ONLY
+        ? "folded-blocks"
+        : FIRST_FILL_ONLY
+          ? "first-fill"
+          : EVERY_DIALECT_ONLY
+            ? E2E_DATABASE.dialect
+            : "suite";
 
 /**
  * The commands that start each server, after the database is emptied.
@@ -160,6 +245,12 @@ const RUN_OUTPUT = DEV_SPECS_ONLY
  * production server does not, so the seed and the plugin install run first, as
  * the production suite's config does. `E2E_PRODUCTION_PREBUILT=1` skips the
  * build, for a caller that built once and runs the suite several times on it.
+ *
+ * `next start` closes a connection idle for five seconds, Node's default, and
+ * a spec's request context keeps its connections open to reuse them: a request
+ * sent on one the server was closing at that moment read ECONNRESET, as a spec
+ * that waits five seconds for a scheduled moment does. The server keeps idle
+ * connections for longer than any spec waits between requests.
  */
 const START = {
   dev: ["pnpm dev:app"],
@@ -169,7 +260,7 @@ const START = {
     ...(process.env.E2E_PRODUCTION_PREBUILT === "1"
       ? []
       : ["pnpm --filter playground exec next build"]),
-    "pnpm --filter playground exec next start",
+    "pnpm --filter playground exec next start --keepAliveTimeout 120000",
   ],
 }[SERVER];
 
@@ -194,12 +285,20 @@ export default defineConfig({
     ...(SERVER === "production" ? DEV_SPECS : []),
     ...(HEADER_FOOTER_IN_CODE_ONLY ? [] : HEADER_FOOTER_IN_CODE_SPECS),
     ...(LANGUAGES_UNLOCKED_ONLY ? [] : LANGUAGES_UNLOCKED_SPECS),
+    ...(FOLDED_BLOCKS_ONLY ? [] : FOLDED_BLOCKS_SPECS),
+    ...(FIRST_FILL_ONLY ? [] : FIRST_FILL_SPECS),
+    ...(PAGE_BUILDER_SELECTION === "without" ? PAGE_BUILDER_SPECS : []),
   ],
+  ...(PAGE_BUILDER_SELECTION === "only"
+    ? { testMatch: PAGE_BUILDER_SPECS }
+    : {}),
   ...(DEV_SPECS_ONLY ? { testMatch: DEV_SPECS } : {}),
   ...(HEADER_FOOTER_IN_CODE_ONLY
     ? { testMatch: HEADER_FOOTER_IN_CODE_SPECS }
     : {}),
   ...(LANGUAGES_UNLOCKED_ONLY ? { testMatch: LANGUAGES_UNLOCKED_SPECS } : {}),
+  ...(FOLDED_BLOCKS_ONLY ? { testMatch: FOLDED_BLOCKS_SPECS } : {}),
+  ...(FIRST_FILL_ONLY ? { testMatch: FIRST_FILL_SPECS } : {}),
   ...(EVERY_DIALECT_ONLY ? { grep: new RegExp(EVERY_DIALECT) } : {}),
   outputDir: `./.playwright/results/${RUN_OUTPUT}`,
 
@@ -239,6 +338,10 @@ export default defineConfig({
   // stays 1 and nothing at the workflow level distinguishes it.
   reporter: process.env.CI
     ? [
+        // Each test's verdict and time as it ends, in the job's log: a job its
+        // timeout stops uploads no report, and this log is then the only record
+        // of which test it was in and how long each before it took.
+        ["list"],
         ["github"],
         ["./flaky-reporter.ts"],
         [
@@ -316,6 +419,9 @@ export default defineConfig({
       // A site that declares no languages, so Settings keeps them, for the run
       // of its own specs only (`E2E_LANGUAGES_UNLOCKED_ONLY`).
       ...(LANGUAGES_UNLOCKED_ONLY ? { NEXTLY_E2E_LANGUAGES: "settings" } : {}),
+      // A site holding the collection whose blocks fields are all folded
+      // away, for the run of its own specs only (`E2E_FOLDED_BLOCKS_ONLY`).
+      ...(FOLDED_BLOCKS_ONLY ? { NEXTLY_E2E_FOLDED_BLOCKS: "1" } : {}),
       // Turns off Next.js's development indicator, whose button a development
       // server injects into the canvas's frame too: a tab stop inside the
       // canvas that a production build never draws, which the keyboard specs

@@ -15,6 +15,8 @@
  */
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
+import type { RequestActor } from "../../auth/request-actor";
+import { getDialectTables } from "../../database/index";
 import { NextlyError } from "../../errors";
 import { getNextlyLogger } from "../../observability/logger";
 import { readRevalidateConfig } from "../../revalidation/intent-builders";
@@ -23,6 +25,7 @@ import type {
   RevalidateConfig,
   RevalidationIntent,
 } from "../../revalidation/types";
+import { NOTICES_TABLE } from "../../schemas/notices/table-name";
 import { releasesTables } from "../../schemas/releases";
 import {
   RELEASE_CANCELLABLE_FROM,
@@ -37,9 +40,11 @@ import type { VersionScopeKind } from "../../schemas/versions/types";
 import type { RowLockServer } from "../../shared/lib/row-lock";
 import { uuidV7 } from "../../utils/uuid-v7";
 import { rowLockServer } from "../audit/audit-log-writer";
-import type { NoticeKind } from "../notices/notice-kinds";
+import { recordSettingsActivityIn } from "../audit/record-settings-activity";
+import type { OperationalNoticeKind } from "../notices/notice-kinds";
 import {
   NoticesService,
+  noticeDedupeKey,
   type NoticesDb,
   type NoticesWriter,
 } from "../notices/notices-service";
@@ -50,6 +55,7 @@ import type {
   VersionsWhereCondition,
 } from "../versions/db-api";
 
+import type { RELEASE_ACTIVITY_COLLECTION } from "./release-activity";
 import {
   tallyByDay,
   placedWithinCondition,
@@ -64,10 +70,12 @@ import {
   keptAsRecord,
   readOneUnderLock,
   recordReleaseEvent,
+  type ReleaseContentEventKind,
   runHistoryOf,
   SYSTEM_RELEASE_EVENT_ACTOR,
   type ReleaseEventActor,
   type ReleaseEventInput,
+  type ReleaseStopReason,
   type LockingReadTx,
   type ReleaseEventTx,
   type ReleaseRunHistory,
@@ -75,11 +83,17 @@ import {
 import { releaseMemberKey } from "./release-member-key";
 import { enqueueReleaseNoticeEmail } from "./release-notice-email";
 import { RELEASE_OVERDUE_NOTICE } from "./release-overdue-notice";
+import {
+  asJson,
+  enqueueReleasePublisherAlerts,
+  type ReleasePublisherAlertsInput,
+} from "./release-publisher-alerts";
 import type {
   ReleaseRecheckDocument,
   ReleaseRecheckTarget,
 } from "./release-recheck";
 import { releaseRevalidationIntent } from "./release-revalidation";
+import { endSetAsideReleaseIn, type ReleaseRunEnds } from "./release-run-rows";
 import { NO_DECISIONS } from "./release-scope";
 import type { ReleaseDecisions } from "./release-scope";
 import { RELEASE_STOPPED_NOTICE } from "./release-stopped-notice";
@@ -153,7 +167,9 @@ export type ReleasesDbApi = Omit<VersionsDbApi, "select"> & {
    * hand every caller a silent non-atomic fallback to forget about.
    */
   transaction<T>(work: (tx: ReleasesTxApi) => Promise<T>): Promise<T>;
-} & Pick<NoticesDb, "dialect" | "tableExists" | "upsert">;
+  // The rest of the notices service's surface, which owners' notices are
+  // recorded through; only the adapter satisfies this port, and it has each.
+} & Pick<NoticesDb, "dialect" | "tableExists" | "upsert" | "getDrizzle">;
 
 /**
  * The database surface a release transition needs INSIDE a transaction.
@@ -174,7 +190,10 @@ export type ReleasesDbApi = Omit<VersionsDbApi, "select"> & {
  */
 export interface ReleasesTxApi
   extends NoticesWriter,
-    Pick<TransactionContext, "getDrizzle"> {
+    Pick<
+      TransactionContext,
+      "getDrizzle" | "savepoint" | "rollbackToSavepoint" | "releaseSavepoint"
+    > {
   /**
    * Hold one row's lock until the transaction ends. Taken on the release
    * before its revision is read, so two membership changes to one release
@@ -226,6 +245,77 @@ function membersOf(releaseIds: readonly string[]) {
  */
 const USERS = "users";
 
+/** Ids per statement: SQLite's lowest per-statement parameter limit is 999. */
+const USER_ID_CHUNK = 500;
+
+/**
+ * People told per transaction by the publishers' job: each commits on its own,
+ * so the job's writes are never one long transaction.
+ */
+const PUBLISHER_CHUNK = 100;
+
+/**
+ * The publishers' job's people, in the order of their alerts' unique key
+ * (the notice's dedupe key, a hex digest), as the unique index stores them.
+ *
+ * Two runs of the job at once write the same alerts. On MySQL a run whose
+ * insert meets the other's uncommitted row waits for a shared lock that also
+ * covers the gap before that row; were the other run's next insert to fall
+ * in that gap, it would wait on the first in turn, and MySQL would end one of
+ * them as a deadlock. Written in key order, every later insert lands after
+ * the row being waited on, never in the gap before it, so the waiting run
+ * only waits. The order of the writes changes nothing else, on any dialect.
+ */
+function inUniqueKeyOrder<TData>(
+  kind: OperationalNoticeKind<TData>,
+  input: Pick<ReleasePublisherAlertsInput, "releaseId" | "occurrence">,
+  userIds: readonly string[]
+): string[] {
+  // The key `NoticesService.record` writes: the person, the kind and its
+  // subject type, the release and the occurrence.
+  const keyed = userIds.map(userId => ({
+    userId,
+    key: noticeDedupeKey({
+      userId,
+      kind: kind.key,
+      subjectType: kind.subjectType,
+      subjectId: input.releaseId,
+      occurrence: input.occurrence,
+    }),
+  }));
+  // Lowercase hex, so code-unit order is the index's order under MySQL's
+  // case-insensitive collations and under a binary one alike.
+  keyed.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  return keyed.map(entry => entry.userId);
+}
+
+/**
+ * Of these people, the ones whose account still exists, read on `tx` or the
+ * pool: one statement per {@link USER_ID_CHUNK} ids rather than one per person.
+ */
+async function existingUsers(
+  tx: Pick<ReleasesTxApi, "select">,
+  userIds: readonly string[]
+): Promise<Set<string>> {
+  const found = new Set<string>();
+  for (let at = 0; at < userIds.length; at += USER_ID_CHUNK) {
+    const rows = await tx.select<{ id: string }>(USERS, {
+      columns: ["id"],
+      where: {
+        and: [
+          {
+            column: "id",
+            op: "IN",
+            value: userIds.slice(at, at + USER_ID_CHUNK),
+          },
+        ],
+      },
+    });
+    for (const row of rows) found.add(String(row.id));
+  }
+  return found;
+}
+
 /** One release to stop, with the instant the pass planned against. */
 export interface BlockRequest {
   id: string;
@@ -236,6 +326,11 @@ export interface BlockRequest {
    * schedule does.
    */
   revision?: number;
+  /**
+   * Why the caller is stopping this release, for its `release.stopped`
+   * webhook event only: the stop itself is the same whatever the reason.
+   */
+  reason?: ReleaseStopReason;
 }
 
 /** The document a member points at. */
@@ -796,6 +891,201 @@ export function draftReleaseRow(input: NewRelease): ReleaseRow {
 }
 
 /**
+ * Record `event`, a change to release `releaseId`, on `tx`, the change's own
+ * transaction: in the release's history, and, for a change a person or a key
+ * made, as its activity row (`recordReleaseChangeIn`), so the two are written
+ * together or not at all. Every event of a change made through this
+ * repository is recorded through here; the drain's start of a run, made in
+ * a content write's transaction, is the system's and writes its history
+ * alone.
+ */
+async function recordChange(
+  tx: ReleasesTxApi,
+  releaseId: string,
+  event: ReleaseEventInput,
+  server: RowLockServer
+): Promise<void> {
+  await recordReleaseEvent(tx, releaseId, event, server);
+  await recordReleaseChangeIn(tx, releaseId, event);
+}
+
+/**
+ * The namespace a release's activity rows are filed under
+ * (`RELEASE_ACTIVITY_COLLECTION`), spelled here so the repository loads no
+ * more modules for it; the type holds it to the writer's constant.
+ */
+const RELEASE_ROWS_NAMESPACE: typeof RELEASE_ACTIVITY_COLLECTION =
+  "content-releases";
+
+/** The activity row one person's change to a release writes. */
+interface ReleaseChangeRow {
+  action: "create" | "update" | "delete";
+  /** What a person did beyond a change of the release's own details. */
+  operation?: string;
+  /** For a change of its details: which moved, by name. */
+  changedFields?: readonly string[];
+}
+
+/**
+ * What each release event a person's change records says in the activity
+ * log: the row's action and the `operation` it names, or nothing for an
+ * event recorded another way. A rename and a new description are one change
+ * of the release's details, recorded as one row by the change itself
+ * (`updateReleaseDetails`), not one per event; a run started, published or
+ * stopped by the drain is the release's run row (`release-run-rows`).
+ */
+const CHANGE_ROWS: Readonly<
+  Partial<Record<ReleaseContentEventKind, ReleaseChangeRow>>
+> = {
+  created: { action: "create" },
+  deleted: { action: "delete" },
+  scheduled: { action: "update", operation: "scheduled" },
+  rescheduled: { action: "update", operation: "rescheduled" },
+  publishNow: { action: "update", operation: "publish-now" },
+  cancelled: { action: "update", operation: "cancelled" },
+  documentAdded: { action: "update", operation: "member-added" },
+  documentRemoved: { action: "update", operation: "member-removed" },
+  documentActionChanged: {
+    action: "update",
+    operation: "member-action-changed",
+  },
+};
+
+/** Who a release event's row names: a person, a key, or no one. */
+function requestActorOf(actor: ReleaseEventActor): RequestActor | null {
+  switch (actor.kind) {
+    case "person":
+      return { type: "user", id: actor.userId };
+    case "apiKey":
+      return { type: "apiKey", id: actor.keyId };
+    case "system":
+      return null;
+  }
+}
+
+/**
+ * Record, in `tx`, the activity row of the release event `event` about
+ * release `releaseId`, written in the same transaction just before. The row
+ * names the release by its id and its title as the transaction now reads it,
+ * the state it is in, and for a change to one of its documents that
+ * document, as the event names it: its collection or Single, its id, its
+ * language and the action it is set to, never anything it holds.
+ *
+ * Nothing for an event the system recorded (the drain, or trusted code that
+ * names no one), or one recorded another way ({@link CHANGE_ROWS}). A row the
+ * log refuses fails the change, unless the log is behind the code
+ * (`recordSettingsActivityIn`).
+ */
+async function recordReleaseChangeIn(
+  tx: ReleasesTxApi,
+  releaseId: string,
+  event: ReleaseEventInput
+): Promise<void> {
+  const row = CHANGE_ROWS[event.kind];
+  if (row === undefined) return;
+  await writeReleaseRowIn(tx, releaseId, event.actor, {
+    ...row,
+    ...memberOf(event),
+  });
+}
+
+/**
+ * Write, in `tx`, the activity row of a person's change to release
+ * `releaseId`, as `by`: named by the release's id and its title as the
+ * transaction reads it, with the state it is in (for a deletion, the one it
+ * was deleted in, read before the release's row goes). Nothing for the
+ * system, or for a release this transaction no longer holds. Through the
+ * strict path (`recordSettingsActivityIn`).
+ */
+async function writeReleaseRowIn(
+  tx: ReleasesTxApi,
+  releaseId: string,
+  by: ReleaseEventActor,
+  row: ReleaseChangeRow & { member?: Record<string, unknown> }
+): Promise<void> {
+  const actor = requestActorOf(by);
+  if (actor === null) return;
+  const [release] = await tx.select<{ title: string; state: string }>(
+    RELEASES,
+    {
+      columns: ["title", "state"],
+      where: { and: [{ column: "id", op: "=", value: releaseId }] },
+    }
+  );
+  if (release === undefined) return;
+  await recordSettingsActivityIn(tx, {
+    action: row.action,
+    collection: RELEASE_ROWS_NAMESPACE,
+    entityId: releaseId,
+    entityTitle: release.title,
+    ...(row.changedFields === undefined
+      ? {}
+      : { changedFields: row.changedFields }),
+    metadata: {
+      state: release.state,
+      ...(row.operation === undefined ? {} : { operation: row.operation }),
+      ...(row.member === undefined ? {} : { member: row.member }),
+    },
+    actor,
+  });
+}
+
+/** What a member's row keeps of the document an event names: who it is, never what it holds. */
+const MEMBER_KEYS = [
+  "scopeKind",
+  "scopeSlug",
+  "entryId",
+  "locale",
+  "action",
+  "from",
+] as const;
+
+/**
+ * The document a membership event names (`documentEventPayload`), by the
+ * keys {@link MEMBER_KEYS} lists and no other, so a key the event's payload
+ * gains later reaches no row unreviewed; nothing for an event about none.
+ */
+function memberOf(event: ReleaseEventInput): {
+  member?: Record<string, unknown>;
+} {
+  const payload = event.payload;
+  if (
+    payload === undefined ||
+    payload === null ||
+    typeof payload.entryId !== "string"
+  ) {
+    return {};
+  }
+  const member: Record<string, unknown> = {};
+  for (const key of MEMBER_KEYS) {
+    if (key in payload) member[key] = payload[key];
+  }
+  return { member };
+}
+
+/**
+ * Lock, on `tx` and before any row of its own, the account of the person
+ * `by` names: the first lock of every change a person makes to a release.
+ * Their history event and their activity row both check that account under
+ * its lock when they are written, after the release's own rows; taken first,
+ * a change holds the account before the rows it owns, as a deletion of the
+ * account does, so neither waits on the other. A key and the system lock no
+ * account. SQLite takes no row lock.
+ */
+async function lockActorFirst(
+  tx: ReleasesTxApi,
+  by: ReleaseEventActor,
+  server: RowLockServer
+): Promise<void> {
+  if (by.kind !== "person") return;
+  // The existence-check lock every write naming a person takes, as the
+  // event's own read of their name does (`readOneUnderLock`); a change
+  // names one person, so there is no order among accounts to keep.
+  const users = getDialectTables(server.dialect).users;
+  await readOneUnderLock(tx, server, users, by.userId, { id: users.id });
+}
+
+/**
  * Write a new release and its `release-created` event, by `by`, on `tx`.
  *
  * The id is generated before the insert and the insert asks for nothing
@@ -811,7 +1101,7 @@ async function insertRelease(
   server: RowLockServer
 ): Promise<void> {
   await tx.insert(RELEASES, { ...row }, { returning: [] });
-  await recordReleaseEvent(tx, row.id, { kind: "created", actor: by }, server);
+  await recordChange(tx, row.id, { kind: "created", actor: by }, server);
 }
 
 /**
@@ -851,7 +1141,7 @@ async function insertMember(
   };
   // Client-side id and no RETURNING, for the reason `insertRelease` gives.
   await tx.insert(MEMBERS, { ...member }, { returning: [] });
-  await recordReleaseEvent(
+  await recordChange(
     tx,
     input.releaseId,
     {
@@ -1174,6 +1464,8 @@ export class ReleasesRepository {
    * without the notice.
    */
   private readonly notices: NoticesService;
+  /** Whether {@link noticesReady} has found the notices table. */
+  private noticesSeen = false;
 
   /**
    * @param revalidator flushed when a release's SCHEDULE changes, so pages
@@ -1198,7 +1490,13 @@ export class ReleasesRepository {
     private readonly revalidateConfigs?: () => Promise<{
       collections: ReadonlyArray<{ slug: string; revalidate?: unknown }>;
       singles: ReadonlyArray<{ slug: string; revalidate?: unknown }>;
-    }>
+    }>,
+    // Everyone who may publish releases now, read on this same database and
+    // on the pool: who a stopped or overdue release alerts beside its creator
+    // (`tellAlert`). The install wires it (`wiredReleasesRepository`); a
+    // repository built without it, for reads, alerts the creator alone.
+    private readonly publishers: () => Promise<readonly string[]> = () =>
+      Promise.resolve([])
   ) {
     this.lockServer = rowLockServer(db, db.dialect);
     this.notices = new NoticesService({
@@ -1216,13 +1514,35 @@ export class ReleasesRepository {
     });
   }
 
-  /** Record a release event on `tx` with this database's row-lock facts. */
+  /**
+   * Whether the notices table is there to record in, probed on the pool: what
+   * every change that reports or fixes a release alert asks before opening
+   * its transaction, never inside it, since a transaction holding the pool's
+   * only connection would starve the probe. Once it has answered yes it stays
+   * yes ({@link noticesSeen}), which a change reads inside its transaction to
+   * leave the publishers' job unqueued while there is no table to tell them
+   * in.
+   */
+  private async noticesReady(): Promise<boolean> {
+    if (await this.notices.ready()) this.noticesSeen = true;
+    return this.noticesSeen;
+  }
+
+  /**
+   * Record a release event on `tx` with this database's row-lock facts, and
+   * its activity row where a person or a key made the change (`recordChange`).
+   */
   private recordEvent(
     tx: ReleasesTxApi,
     releaseId: string,
     event: ReleaseEventInput
   ): Promise<void> {
-    return recordReleaseEvent(tx, releaseId, event, this.lockServer);
+    return recordChange(tx, releaseId, event, this.lockServer);
+  }
+
+  /** Lock the account of the person `by` names first, on `tx` (`lockActorFirst`). */
+  private lockActor(tx: ReleasesTxApi, by: ReleaseEventActor): Promise<void> {
+    return lockActorFirst(tx, by, this.lockServer);
   }
 
   /**
@@ -1276,9 +1596,10 @@ export class ReleasesRepository {
     by: ReleaseEventActor = SYSTEM_RELEASE_EVENT_ACTOR
   ): Promise<ReleaseRow> {
     const row = draftReleaseRow(input);
-    await this.db.transaction(tx =>
-      insertRelease(tx, row, by, this.lockServer)
-    );
+    await this.db.transaction(async tx => {
+      await this.lockActor(tx, by);
+      await insertRelease(tx, row, by, this.lockServer);
+    });
     return row;
   }
 
@@ -1322,9 +1643,22 @@ export class ReleasesRepository {
     by: ReleaseEventActor = SYSTEM_RELEASE_EVENT_ACTOR,
     intent: "schedule" | "publish-now" = "schedule"
   ): Promise<boolean> {
-    const moved = await this.db.transaction(tx =>
-      this.scheduleOn(tx, id, at, timezone, from, expectedRevision, by, intent)
-    );
+    // Before the transaction, for the reason `blockReleases` gives, so the
+    // move can fix the alerts of a release it sorts (`scheduleOn`).
+    await this.noticesReady();
+    const moved = await this.db.transaction(async tx => {
+      await this.lockActor(tx, by);
+      return this.scheduleOn(
+        tx,
+        id,
+        at,
+        timezone,
+        from,
+        expectedRevision,
+        by,
+        intent
+      );
+    });
     if (!moved) return false;
     await this.revalidateMembersOf(id);
     return true;
@@ -1366,6 +1700,12 @@ export class ReleasesRepository {
       ...scheduleEvent(before, at, timezone, intent),
       actor: by,
     });
+    // A stopped release resumed or published now, or an overdue one
+    // rescheduled, is sorted: its alerts are fixed with the move. Only a
+    // release that was stopped or scheduled can have had one.
+    if (before.state === "blocked" || before.state === "scheduled") {
+      await this.fixSortedAlerts(tx, id);
+    }
     return true;
   }
 
@@ -1433,6 +1773,7 @@ export class ReleasesRepository {
     expectedRevision: number
   ): Promise<boolean> {
     return this.db.transaction(async tx => {
+      await this.lockActor(tx, by);
       await tx.lockRow(RELEASES, id);
       const [release] = await tx.select<Pick<ReleaseRow, "state" | "revision">>(
         RELEASES,
@@ -1498,9 +1839,14 @@ export class ReleasesRepository {
    * A release stopped before its instant gains nothing from the flush and
    * loses nothing by it.
    *
-   * Each release's owner is told, in the same transaction, once for the
-   * revision it stopped at ({@link tellOwner}): the notice and the stop stand
-   * or fall together, so no path into `blocked` can stop a release without it.
+   * Each release's creator is told, in the same transaction, once for the
+   * revision it stopped at, and the job that tells everyone who may publish
+   * releases is queued in it ({@link tellAlert}): the alerts and the stop
+   * stand or fall together, so no path into `blocked` can stop a release
+   * without them.
+   *
+   * With `runs`, each release's run is recorded in the same transaction, as
+   * stopped for the entry's reason (`release-run-rows`).
    *
    * @returns the ids actually blocked — every id given, or none at all.
    */
@@ -1516,11 +1862,13 @@ export class ReleasesRepository {
        * pass wrote would stay live for good.
        */
       unlessBegun?: boolean;
+      /** The pass's runs, the stopped releases' recorded as they stop. */
+      runs?: ReleaseRunEnds;
     } = {}
   ): Promise<readonly string[]> {
     // Before the transaction, never inside it: the probe goes through the
     // pool, which a transaction holding its only connection would starve.
-    await this.notices.ready();
+    await this.noticesReady();
     // Whether the stop was refused because a pass began the component, so it
     // stays scheduled; its pages are flushed after all (below), since a
     // reader is shown nothing more of a held component from now on.
@@ -1543,7 +1891,7 @@ export class ReleasesRepository {
         ],
       }),
       async (tx, entry, revision) => {
-        await this.tellOwner(tx, entry.id, {
+        await this.tellAlert(tx, entry.id, {
           kind: RELEASE_STOPPED_NOTICE,
           occurrence: String(revision),
           data: release => ({
@@ -1559,7 +1907,23 @@ export class ReleasesRepository {
           payload: { scheduledAt: isoOf(entry.scheduledAt) },
           fromState: "scheduled",
           toState: "blocked",
+          // The caller's reason, carried to the stop's webhook event.
+          stopReason: entry.reason,
         });
+        // Stopped, the release is no longer overdue: an overdue alert it had
+        // is fixed with the stop, which leaves the new stopped alert open.
+        await this.fixSortedAlerts(tx, entry.id);
+        // The pass's run, where the drain stops it; otherwise (a stop from
+        // the release's own screen) what earlier passes kept of it.
+        const stopped = {
+          outcome: "stopped" as const,
+          ...(entry.reason === undefined ? {} : { reason: entry.reason }),
+        };
+        if (options.runs !== undefined) {
+          await options.runs.endIn(tx, entry.id, stopped);
+        } else {
+          await endSetAsideReleaseIn(tx, entry.id, stopped);
+        }
       },
       options.unlessBegun === true
         ? async (tx, ids) => {
@@ -1683,29 +2047,38 @@ export class ReleasesRepository {
   }
 
   /**
-   * Tell a release's owner, inside the transaction of the change being
-   * reported, once for `occurrence`: the notice, and, when this call created
-   * it, the job that emails its copy (`release-notice-email`). The two commit
-   * with the change, so no change can be reported without its email handed
-   * on, and one seen twice hands it on once.
+   * Tell a release's creator, inside the transaction of the change being
+   * reported, once for `occurrence`: the alert, and, when this call created
+   * it, the job that emails its copy (`release-notice-email`). In the same
+   * transaction, queue the job that gives everyone who may publish releases
+   * the same alert (`release-publisher-alerts`), with the snapshot recorded
+   * here, so every person's alert says the same. All commit with the change,
+   * so no change is reported without them, and the change's locks are held
+   * for a few statements however many publishers the site has: the creator is
+   * told at once, the publishers within the next jobs pass.
    *
-   * Nobody is told when the release records no owner, or its owner's account
-   * is gone: a notice belongs to a person who exists, and writing one for an
-   * account that does not would refuse the whole change. Nor when the release
-   * no longer meets `still`, the conditions a caller that read it before the
-   * transaction requires of it now.
+   * The creator is not told when the release records none, when their account
+   * is gone (a notice belongs to a person who exists, and writing one for an
+   * account that does not would refuse the whole change), or when the caller
+   * found them told already (`creatorTold`). Nobody is told, and no job is
+   * queued, when the release no longer meets `still`, the conditions a caller
+   * that read it before the transaction requires of it now.
    *
-   * @returns whether this call created the notice
+   * @returns whether the release still met `still`, so the creator was told
+   *   or found told, and the publishers' job was queued
    */
-  private async tellOwner<TData>(
+  private async tellAlert<TData>(
     tx: ReleasesTxApi,
     releaseId: string,
     notice: {
-      kind: NoticeKind<TData>;
+      kind: OperationalNoticeKind<TData>;
       occurrence: string;
       /** The kind's snapshot, from the release as the transaction reads it. */
       data: (release: { title: string; timezone: string | null }) => TData;
       still?: readonly VersionsWhereCondition[];
+      /** What a repeat of a notice a person already has does. */
+      onRepeat?: "replace" | "keep";
+      creatorTold?: boolean;
     }
   ): Promise<boolean> {
     const [release] = await tx.select<{
@@ -1721,45 +2094,335 @@ export class ReleasesRepository {
         ],
       },
     });
-    const owner = release?.createdBy ?? null;
-    if (owner === null) return false;
-    const [person] = await tx.select<{ id: string }>(USERS, {
-      columns: ["id"],
-      where: { and: [{ column: "id", op: "=", value: owner }] },
-    });
-    if (person === undefined) return false;
-    const recorded = await this.notices.record(
-      {
+    if (release === undefined) return false;
+    const data = notice.data(release);
+    const onRepeat = notice.onRepeat ?? "replace";
+    if (notice.creatorTold !== true) {
+      await this.tellCreator(tx, release.createdBy, releaseId, {
         kind: notice.kind,
-        userId: owner,
-        subjectId: releaseId,
         occurrence: notice.occurrence,
-        data: notice.data(release),
-      },
-      tx
-    );
-    if (!recorded.created || recorded.id === null) return false;
-    await enqueueReleaseNoticeEmail(tx, recorded.id, new Date());
+        data,
+        onRepeat,
+      });
+    }
+    await this.queuePublisherAlerts(tx, releaseId, {
+      key: notice.kind.key,
+      occurrence: notice.occurrence,
+      data,
+      onRepeat,
+    });
     return true;
   }
 
   /**
-   * Tell the owner of each release overdue at `now` that it has missed its
-   * time, once for each instant it missed (`release-overdue-notice`).
+   * The creator's alert of {@link tellAlert}, with its email job, on `tx`:
+   * nobody when the release records no creator or their account is gone.
+   */
+  private async tellCreator<TData>(
+    tx: ReleasesTxApi,
+    creator: string | null,
+    releaseId: string,
+    notice: {
+      kind: OperationalNoticeKind<TData>;
+      occurrence: string;
+      data: TData;
+      onRepeat: "replace" | "keep";
+    }
+  ): Promise<void> {
+    if (
+      creator === null ||
+      !(await existingUsers(tx, [creator])).has(creator)
+    ) {
+      return;
+    }
+    const recorded = await this.notices.record(
+      { ...notice, userId: creator, subjectId: releaseId },
+      tx
+    );
+    if (recorded.created && recorded.id !== null) {
+      await enqueueReleaseNoticeEmail(tx, recorded.id, new Date());
+    }
+  }
+
+  /**
+   * Queue the publishers' job of {@link tellAlert} on `tx`, with the
+   * creator's snapshot: only for the release alerts, only once the notices
+   * table was found, and only for a snapshot JSON holds as it is.
+   */
+  private async queuePublisherAlerts(
+    tx: ReleasesTxApi,
+    releaseId: string,
+    alert: {
+      key: string;
+      occurrence: string;
+      data: unknown;
+      onRepeat: "replace" | "keep";
+    }
+  ): Promise<void> {
+    const key = alert.key;
+    if (!this.noticesSeen) return;
+    if (key !== "releases.stopped" && key !== "releases.overdue") return;
+    const json = asJson(alert.data);
+    if (json === undefined) return;
+    await enqueueReleasePublisherAlerts(
+      tx,
+      {
+        kind: key,
+        releaseId,
+        occurrence: alert.occurrence,
+        data: json,
+        onRepeat: alert.onRepeat,
+      },
+      new Date()
+    );
+  }
+
+  /**
+   * Give everyone who may publish releases now ({@link publishers}) the alert
+   * the publishers' job was queued with, each their own, with the job that
+   * emails it: the work of `release-publisher-alerts`, outside the
+   * transaction of the change it reports. A person who has the alert already
+   * is left as they are, so a repeat of the job, or two at once, tells nobody
+   * twice: whoever's write lands second finds the row the first made. Written
+   * a chunk of people per transaction without the release's lock, then judged
+   * in one short transaction that takes it, which fixes the alerts if their
+   * occurrence was sorted since ({@link fixIfOccurrenceSorted}), so the
+   * publishers' alerts end as the creator's did.
+   *
+   * @returns how many people this call newly told
+   */
+  async tellPublishers(input: ReleasePublisherAlertsInput): Promise<number> {
+    return input.kind === "releases.stopped"
+      ? this.tellPublishersOf(RELEASE_STOPPED_NOTICE, input)
+      : this.tellPublishersOf(RELEASE_OVERDUE_NOTICE, input);
+  }
+
+  /** {@link tellPublishers}, for one kind, typed by its snapshot. */
+  private async tellPublishersOf<TData>(
+    kind: OperationalNoticeKind<TData>,
+    input: ReleasePublisherAlertsInput
+  ): Promise<number> {
+    // Before the transaction: the probe and the publishers are read on the
+    // pool, which a transaction holding its only connection would starve.
+    if (!(await this.noticesReady())) return 0;
+    const snapshot = kind.data.safeParse(input.data);
+    if (!snapshot.success) {
+      getNextlyLogger().warn({
+        kind: "release-publisher-alerts-skipped",
+        message:
+          "A release alert's snapshot no longer reads as its kind's, so its publishers were not told",
+        releaseId: input.releaseId,
+        noticeKind: kind.key,
+      });
+      return 0;
+    }
+    const publishers = await this.publishers();
+    const told = await this.toldOf(
+      kind,
+      publishers.map(userId => ({
+        userId,
+        subjectId: input.releaseId,
+        occurrence: input.occurrence,
+      }))
+    );
+    const untold = inUniqueKeyOrder(
+      kind,
+      input,
+      publishers.filter(
+        userId => !(told.get(input.releaseId)?.has(userId) ?? false)
+      )
+    );
+    if (untold.length === 0) return 0;
+    // The alerts first, a chunk of people per transaction, each committed
+    // and none holding the release's lock: however many publishers a site
+    // has, nothing that schedules, cancels or runs the release waits on this
+    // fan-out, and a job stopped part-way leaves its chunks told, which its
+    // retry then passes over. Written in the alerts' key order
+    // ({@link inUniqueKeyOrder}), so two runs at once wait on each other
+    // rather than deadlock on MySQL.
+    let newlyTold = 0;
+    for (let at = 0; at < untold.length; at += PUBLISHER_CHUNK) {
+      const chunk = untold.slice(at, at + PUBLISHER_CHUNK);
+      newlyTold += await this.db.transaction(tx =>
+        this.recordPublishers(tx, kind, input, snapshot.data, chunk)
+      );
+    }
+    // Then one short transaction that takes the release's row lock before it
+    // reads anything, and only judges the occurrence. Every chunk committed
+    // before it began, so it sees all their rows; a transition that sorted
+    // the release meanwhile committed before this lock was granted, so this
+    // read sees it too (on MySQL's repeatable read, the snapshot is taken at
+    // this first read after the lock); and one that comes after waits for
+    // this, then fixes every row already committed.
+    await this.db.transaction(async tx => {
+      await tx.lockRow(RELEASES, input.releaseId);
+      await this.fixIfOccurrenceSorted(tx, kind, input);
+    });
+    return newlyTold;
+  }
+
+  /**
+   * One chunk of {@link tellPublishersOf}'s fan-out, on `tx`: each person
+   * whose account still exists gets the alert, and, when this created it, its
+   * email job; how many this created.
+   */
+  private async recordPublishers<TData>(
+    tx: ReleasesTxApi,
+    kind: OperationalNoticeKind<TData>,
+    input: ReleasePublisherAlertsInput,
+    data: TData,
+    userIds: readonly string[]
+  ): Promise<number> {
+    const people = await existingUsers(tx, userIds);
+    let created = 0;
+    for (const userId of userIds) {
+      if (!people.has(userId)) continue;
+      const recorded = await this.notices.record(
+        {
+          kind,
+          userId,
+          subjectId: input.releaseId,
+          occurrence: input.occurrence,
+          data,
+          onRepeat: input.onRepeat,
+        },
+        tx
+      );
+      if (!recorded.created || recorded.id === null) continue;
+      await enqueueReleaseNoticeEmail(tx, recorded.id, new Date());
+      created += 1;
+    }
+    return created;
+  }
+
+  /**
+   * Fix the publishers' job's alerts as the occurrence they report already
+   * ended. A change that sorts a release fixes every alert of it, the
+   * creator's included, so an alert of this occurrence already fixed means
+   * this occurrence was sorted: the publishers' alerts of it are fixed too,
+   * even when the release has since stopped or missed again, whose newer
+   * alerts their own job judges. Where no other alert of this occurrence
+   * stands (a release with no creator to tell), the release's own state is
+   * asked instead ({@link fixSortedAlerts}). Read and written on `tx`, which
+   * holds the release's lock, so no transition lands in between, and which
+   * began after every chunk of the publishers' alerts had committed.
+   */
+  private async fixIfOccurrenceSorted<TData>(
+    tx: ReleasesTxApi,
+    kind: OperationalNoticeKind<TData>,
+    input: ReleasePublisherAlertsInput
+  ): Promise<void> {
+    // The notices table's own columns, read for this one question: whether
+    // the occurrence was already fixed for anyone.
+    const [ended] = await tx.select<{ id: string }>(NOTICES_TABLE, {
+      columns: ["id"],
+      where: {
+        and: [
+          { column: "kind", op: "=", value: kind.key },
+          { column: "subjectId", op: "=", value: input.releaseId },
+          { column: "occurrence", op: "=", value: input.occurrence },
+          { column: "resolvedAt", op: "IS NOT NULL" },
+        ],
+      },
+      limit: 1,
+    });
+    if (ended !== undefined) {
+      await this.notices.resolve(
+        { kind, subjectId: input.releaseId, occurrence: input.occurrence },
+        tx
+      );
+      return;
+    }
+    await this.fixSortedAlerts(tx, input.releaseId);
+  }
+
+  /**
+   * Everyone who may publish releases now ({@link publishers}), or nobody
+   * while the notices table is not there to tell them in. Read on the pool, so
+   * asked before the transaction that tells them opens, never inside it: a
+   * transaction holding the pool's only connection would wait on this forever.
+   */
+  private async publishersIfReady(): Promise<readonly string[]> {
+    if (!(await this.noticesReady())) return [];
+    return this.publishers();
+  }
+
+  /**
+   * Mark this release's alerts fixed, for everyone who received them, where
+   * the change on `tx` took the release out of Needs attention for that
+   * reason: a stopped release resumed, cancelled or published, an overdue one
+   * run, rescheduled or cancelled. Asked of the Needs attention tab's own rule
+   * (`releaseTabQuery`) on `tx`, as the transaction now leaves the release, so
+   * a move that leaves it stopped or overdue fixes nothing, and the alert and
+   * the tab never disagree. The Inbox's own check stays behind it, for a path
+   * that sorts a release without passing here.
+   *
+   * Writes only once the caller asked `notices.ready()` before opening `tx`.
+   */
+  private async fixSortedAlerts(
+    tx: ReleasesTxApi,
+    releaseId: string
+  ): Promise<void> {
+    const now = new Date();
+    await this.fixIfSorted(
+      tx,
+      releaseId,
+      RELEASE_STOPPED_NOTICE,
+      "stopped",
+      now
+    );
+    await this.fixIfSorted(
+      tx,
+      releaseId,
+      RELEASE_OVERDUE_NOTICE,
+      "overdue",
+      now
+    );
+  }
+
+  /** One alert of {@link fixSortedAlerts}: fixed unless still `reason`. */
+  private async fixIfSorted<TData>(
+    tx: ReleasesTxApi,
+    releaseId: string,
+    kind: OperationalNoticeKind<TData>,
+    reason: ReleaseAttentionReason,
+    now: Date
+  ): Promise<void> {
+    const attention = releaseTabQuery("attention", now, "soonest", reason);
+    const [still] = await tx.select<{ id: string }>(RELEASES, {
+      columns: ["id"],
+      where: {
+        and: [{ column: "id", op: "=", value: releaseId }, ...attention.where],
+      },
+    });
+    if (still === undefined) {
+      await this.notices.resolve({ kind, subjectId: releaseId }, tx);
+    }
+  }
+
+  /**
+   * Tell the creator of each release overdue at `now`, and every person who
+   * may publish releases, that it has missed its time, once each for each
+   * instant it missed (`release-overdue-notice`).
    *
    * The drain's pass asks this before it runs anything, so a release the
    * runner stopped reaching, or one the pass then fails to run, is reported
    * whatever the pass does next. Overdue is the Needs attention tab's own
    * rule, read through {@link listingFor}, so the notice and the tab never
    * disagree about which releases are late. Each release is told in a
-   * transaction of its own, which its notice and email job commit in.
+   * transaction of its own, which the creator's alert, its email job and the
+   * publishers' job commit in; the publishers are told by that job
+   * (`release-publisher-alerts`). A release whose creator and publishers all
+   * have the alert is passed over, and one where someone does not, a person
+   * given the permission since included, is told again, which tells only
+   * those who have not been.
    *
-   * @returns how many owners this call newly told
+   * @returns how many releases this call told anyone of
    */
   async recordOverdueReleases(now: Date): Promise<number> {
     // Before any transaction, for the reason `blockReleases` gives; with no
     // table yet nobody can be told, and nothing is read.
-    if (!(await this.notices.ready())) return 0;
+    if (!(await this.noticesReady())) return 0;
     const listing = this.listingFor({
       tab: "attention",
       reason: "overdue",
@@ -1775,69 +2438,132 @@ export class ReleasesRepository {
       where: listing.where,
       orderBy: listing.orderBy,
     });
-    const overdue = rows.flatMap(row =>
-      row.createdBy === null
-        ? []
-        : [
-            {
-              id: row.id,
-              owner: row.createdBy,
-              at: new Date(row.scheduledAt),
-              // The missed instant, as the transition to published keys it.
-              occurrence: isoOf(row.scheduledAt),
-            },
-          ]
+    if (rows.length === 0) return 0;
+    const publishers = await this.publishersIfReady();
+    // A creator whose account is gone can never be told, so is not waited
+    // for: counted among the people to tell, they would keep the release
+    // looking untold on every pass, and each pass would queue the publishers'
+    // job again for nothing.
+    const creators = await existingUsers(
+      this.db,
+      rows.flatMap(row => (row.createdBy === null ? [] : [row.createdBy]))
     );
-    // The misses already told, in one read, so a release that stays overdue
-    // costs each later pass nothing per release before the pass runs what is
-    // due.
-    const told = await this.notices.recorded(
+    const overdue = rows.map(row => {
+      const creator =
+        row.createdBy !== null && creators.has(row.createdBy)
+          ? row.createdBy
+          : null;
+      return {
+        id: row.id,
+        at: new Date(row.scheduledAt),
+        // The missed instant, as the transition to published keys it.
+        occurrence: isoOf(row.scheduledAt),
+        creator,
+        people: [
+          ...new Set([...(creator === null ? [] : [creator]), ...publishers]),
+        ],
+      };
+    });
+    // The misses already told, person by person, so a release that stays
+    // overdue costs each later pass nothing per release before the pass runs
+    // what is due.
+    const toldOf = await this.toldOf(
       RELEASE_OVERDUE_NOTICE,
-      overdue.map(release => ({
-        userId: release.owner,
-        subjectId: release.id,
-        occurrence: release.occurrence,
-      }))
+      overdue.flatMap(release =>
+        release.people.map(userId => ({
+          userId,
+          subjectId: release.id,
+          occurrence: release.occurrence,
+        }))
+      )
     );
-    let newlyTold = 0;
-    for (const [index, release] of overdue.entries()) {
-      if (told[index]) continue;
-      try {
-        const created = await this.db.transaction(tx =>
-          this.tellOwner(tx, release.id, {
-            kind: RELEASE_OVERDUE_NOTICE,
-            occurrence: release.occurrence,
-            data: row => ({
-              title: row.title,
-              scheduledAt: release.occurrence,
-              timezone: row.timezone,
-              ranAt: null,
-            }),
-            // Read before the transaction: a release cancelled, run or
-            // moved since has not missed this instant.
-            still: [
-              {
-                column: "state",
-                op: "=",
-                value: "scheduled" satisfies ReleaseState,
-              },
-              { column: "scheduledAt", op: "=", value: release.at },
-            ],
-          })
-        );
-        if (created) newlyTold += 1;
-      } catch (error) {
-        // One release that cannot be told leaves the others told, rather
-        // than every one after it waiting behind it on every pass.
-        getNextlyLogger().warn({
-          kind: "release-overdue-notice-failed",
-          message: "A release's owner could not be told it is overdue",
-          releaseId: release.id,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
+    let told = 0;
+    for (const release of overdue) {
+      const already = toldOf.get(release.id) ?? new Set<string>();
+      if (release.people.every(userId => already.has(userId))) continue;
+      const creatorTold =
+        release.creator === null || already.has(release.creator);
+      if (await this.tellOverdue(release, creatorTold)) told += 1;
     }
-    return newlyTold;
+    return told;
+  }
+
+  /**
+   * Of these alerts, the ones already recorded, as who holds each, by
+   * release id: one read per {@link USER_ID_CHUNK} people, asked of the
+   * identity `record` writes. Read on the pool.
+   */
+  private async toldOf<TData>(
+    kind: OperationalNoticeKind<TData>,
+    asked: readonly { userId: string; subjectId: string; occurrence: string }[]
+  ): Promise<Map<string, Set<string>>> {
+    const answers: boolean[] = [];
+    for (let at = 0; at < asked.length; at += USER_ID_CHUNK) {
+      answers.push(
+        ...(await this.notices.recorded(
+          kind,
+          asked.slice(at, at + USER_ID_CHUNK)
+        ))
+      );
+    }
+    const toldOf = new Map<string, Set<string>>();
+    for (const [index, notice] of asked.entries()) {
+      if (!answers[index]) continue;
+      const told = toldOf.get(notice.subjectId) ?? new Set<string>();
+      told.add(notice.userId);
+      toldOf.set(notice.subjectId, told);
+    }
+    return toldOf;
+  }
+
+  /**
+   * Tell one overdue release's creator, unless `creatorTold`, and queue its
+   * publishers' job, in a transaction of its own that holds the release's
+   * row lock from its read until it commits: a cancel or move that lands
+   * meanwhile waits, and then fixes the alert this wrote. Whether it told.
+   * A failure is logged and counts none, so one release that cannot be told
+   * leaves the others told, rather than every one after it waiting behind it
+   * on every pass.
+   */
+  private async tellOverdue(
+    release: { id: string; at: Date; occurrence: string },
+    creatorTold: boolean
+  ): Promise<boolean> {
+    try {
+      return await this.db.transaction(async tx => {
+        await tx.lockRow(RELEASES, release.id);
+        return this.tellAlert(tx, release.id, {
+          kind: RELEASE_OVERDUE_NOTICE,
+          occurrence: release.occurrence,
+          data: row => ({
+            title: row.title,
+            scheduledAt: release.occurrence,
+            timezone: row.timezone,
+            ranAt: null,
+          }),
+          // Read before the transaction: a release cancelled, run or moved
+          // since has not missed this instant.
+          still: [
+            {
+              column: "state",
+              op: "=",
+              value: "scheduled" satisfies ReleaseState,
+            },
+            { column: "scheduledAt", op: "=", value: release.at },
+          ],
+          creatorTold,
+        });
+      });
+    } catch (error) {
+      getNextlyLogger().warn({
+        kind: "release-overdue-notice-failed",
+        message:
+          "A release's creator and publishers could not be told it is overdue",
+        releaseId: release.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return false;
+    }
   }
 
   /**
@@ -1862,20 +2588,28 @@ export class ReleasesRepository {
     id: string,
     by: ReleaseEventActor = SYSTEM_RELEASE_EVENT_ACTOR
   ): Promise<boolean> {
+    // Before the transaction, for the reason `blockReleases` gives, so the
+    // cancel can fix the release's alerts.
+    await this.noticesReady();
     const moved = await this.db.transaction(async tx => {
+      await this.lockActor(tx, by);
       const advanced = await this.advanceRevision(
         tx,
         id,
         RELEASE_CANCELLABLE_FROM,
         { set: { state: "cancelled" satisfies ReleaseState } }
       );
-      // `release-cancelled`, by `by`, in the cancel's transaction.
+      // `release-cancelled`, by `by`, in the cancel's transaction, and its
+      // alerts fixed with it: a cancelled release no longer needs attention.
       if (advanced !== null) {
         await this.recordEvent(tx, id, {
           kind: "cancelled",
           actor: by,
           toState: "cancelled",
         });
+        await this.fixSortedAlerts(tx, id);
+        // What earlier passes applied of it, recorded as its run, cancelled.
+        await endSetAsideReleaseIn(tx, id, { outcome: "cancelled" });
       }
       return advanced;
     });
@@ -1917,6 +2651,7 @@ export class ReleasesRepository {
     by: ReleaseEventActor = SYSTEM_RELEASE_EVENT_ACTOR
   ): Promise<ReleaseDetailsWrite | null> {
     return this.db.transaction(async tx => {
+      await this.lockActor(tx, by);
       await tx.lockRow(RELEASES, id);
       const [current] = await tx.select<ReleaseRow>(RELEASES, {
         where: { and: [{ column: "id", op: "=", value: id }] },
@@ -1951,6 +2686,13 @@ export class ReleasesRepository {
         { current, next, changed },
         by
       );
+      // One row for the change, naming the details that moved, in its own
+      // transaction: a rename and a new description saved together are one
+      // change, though each records its own event.
+      await writeReleaseRowIn(tx, id, by, {
+        action: "update",
+        changedFields: changed,
+      });
       return { row: { ...next, revision: current.revision + 1 }, changed };
     });
   }
@@ -1991,6 +2733,7 @@ export class ReleasesRepository {
       and: [{ column: "releaseId", op: "=", value: id }],
     };
     const removed = await this.db.transaction(async tx => {
+      await this.lockActor(tx, by);
       await tx.lockRow(RELEASES, id);
       const [release] = await tx.select<ReleaseRow>(RELEASES, {
         where: { and: [{ column: "id", op: "=", value: id }] },
@@ -2447,23 +3190,30 @@ export class ReleasesRepository {
    * Through `advanceRevision`, so publishing bumps each revision as every
    * other move of a release does.
    *
-   * A release that ran past the overdue cutoff tells its owner it ran late,
-   * in the same transaction, keyed on the instant it missed: the key the
-   * drain's overdue pass uses ({@link recordOverdueReleases}), so a runner
-   * that catches up late still tells the owner, and one miss is told once
-   * whichever saw it first.
+   * A release that ran past the overdue cutoff tells its creator and every
+   * person who may publish releases that it ran late, in the same
+   * transaction, keyed on the instant it missed: the key the drain's overdue
+   * pass uses ({@link recordOverdueReleases}), so a runner that catches up
+   * late still tells them, and one miss is told once whichever saw it first.
+   * Having run, the release is sorted, so its alerts are fixed in the same
+   * transaction ({@link fixSortedAlerts}): a "ran late" alert is emailed and
+   * never stays open.
+   *
+   * With `runs`, each release's run is recorded in the same transaction, as
+   * published (`release-run-rows`).
    */
   async markReleasesPublished(
     entries: readonly { id: string; revision: number; scheduledAt: Date }[],
-    at: Date
+    at: Date,
+    options: { runs?: ReleaseRunEnds } = {}
   ): Promise<readonly string[]> {
     // Asked of the cutoff the Needs attention tab uses, never of arithmetic
     // of its own, so "ran late" and "was overdue" are one judgement.
     const late = (entry: { scheduledAt: Date }) =>
       entry.scheduledAt.getTime() < overdueCutoff(at).getTime();
-    // Before the transaction, for the reason `blockReleases` gives; asked only
-    // when a release ran late, so an ordinary settle reads nothing more.
-    if (entries.some(late)) await this.notices.ready();
+    // Before the transaction, for the reason `blockReleases` gives: a run
+    // fixes any alert its release had, and tells of one that ran late.
+    await this.noticesReady();
     const moved = await this.moveComponentWhole(
       entries,
       entry => ({
@@ -2487,21 +3237,45 @@ export class ReleasesRepository {
           fromState: "scheduled",
           toState: "published",
         });
-        if (!late(entry)) return;
-        const scheduledAt = isoOf(entry.scheduledAt);
-        await this.tellOwner(tx, entry.id, {
-          kind: RELEASE_OVERDUE_NOTICE,
-          occurrence: scheduledAt,
-          data: release => ({
-            title: release.title,
-            scheduledAt,
-            timezone: release.timezone,
-            ranAt: at.toISOString(),
-          }),
-        });
+        if (late(entry)) {
+          await this.tellRanLate(tx, entry, at);
+        }
+        await this.fixSortedAlerts(tx, entry.id);
+        // The pass's run, where the drain settles it; otherwise what earlier
+        // passes kept of it, ended here.
+        if (options.runs !== undefined) {
+          await options.runs.endIn(tx, entry.id, { outcome: "published" });
+        } else {
+          await endSetAsideReleaseIn(tx, entry.id, { outcome: "published" });
+        }
       }
     );
     return moved.map(entry => entry.id);
+  }
+
+  /**
+   * The "ran late" alert of {@link markReleasesPublished}, on its
+   * transaction.
+   */
+  private async tellRanLate(
+    tx: ReleasesTxApi,
+    entry: { id: string; scheduledAt: Date },
+    at: Date
+  ): Promise<void> {
+    const scheduledAt = isoOf(entry.scheduledAt);
+    await this.tellAlert(tx, entry.id, {
+      kind: RELEASE_OVERDUE_NOTICE,
+      occurrence: scheduledAt,
+      data: release => ({
+        title: release.title,
+        scheduledAt,
+        timezone: release.timezone,
+        ranAt: at.toISOString(),
+      }),
+      // A person the drain's pass already told keeps "missed its time": the
+      // run that follows is the same miss, not a new report.
+      onRepeat: "keep",
+    });
   }
 
   /**
@@ -2906,6 +3680,7 @@ export class ReleasesRepository {
     let row: ReleaseMemberRow;
     try {
       row = await this.db.transaction(async tx => {
+        await this.lockActor(tx, by);
         const release = await this.advanceRevision(
           tx,
           input.releaseId,
@@ -2972,9 +3747,13 @@ export class ReleasesRepository {
     // Told apart from a database failure by these, as in `addMember`.
     let fenceMissed = false;
     const limit: { refused: NextlyError | null } = { refused: null };
+    // A schedule here can resume a stopped release, which fixes its alerts:
+    // probed before the transaction, for the reason `blockReleases` gives.
+    if (write.schedule !== undefined) await this.noticesReady();
     let written: MembersWritten;
     try {
       written = await this.db.transaction(async tx => {
+        await this.lockActor(tx, by);
         if (write.create !== undefined) {
           await insertRelease(tx, write.create, by, this.lockServer);
         }
@@ -3073,6 +3852,7 @@ export class ReleasesRepository {
     let removed: ReleaseMemberRow | undefined;
     try {
       removed = await this.db.transaction(async tx => {
+        await this.lockActor(tx, by);
         if (
           (await this.advanceRevision(tx, member.releaseId, allowedStates)) ===
           null
@@ -3152,6 +3932,7 @@ export class ReleasesRepository {
     let outcome: { row: ReleaseMemberRow; wrote: boolean } | undefined;
     try {
       outcome = await this.db.transaction(async tx => {
+        await this.lockActor(tx, by);
         await tx.lockRow(RELEASES, member.releaseId);
         const [stored] = await tx.select<ReleaseMemberRow>(MEMBERS, {
           columns: [...MEMBER_COLUMNS],

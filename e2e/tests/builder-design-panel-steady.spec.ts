@@ -133,14 +133,13 @@ test("switching Design tabs leaves the rows' columns where they were", async ({
         .first()
         .evaluate(body => body.clientWidth);
     const scrolling = await room();
-    await switchTo(page, "Type");
+    await switchTo(page, "Text");
     expect(await room()).toBe(scrolling);
-    for (const tab of ["Styles", "Colours", "Type", "Spacing", "Colours"]) {
+    for (const tab of ["Styles", "Colors", "Text", "Spacing", "Colors"]) {
       await switchTo(page, tab);
     }
     // And once the counts are in, which each row says in its name.
-    await expect(page.locator(".nx-vars__row").first()).toHaveAttribute(
-      "aria-label",
+    await expect(page.locator(".nx-vars__row").first()).toHaveAccessibleName(
       /(Used in|Not used|Not counted yet)/,
       { timeout: 30_000 }
     );
@@ -165,7 +164,10 @@ test("a colour added to a long list opens its editor fully on screen", async ({
     await page.locator(".nx-vars__body").evaluate(body => {
       body.scrollTop = 0;
     });
-    await page.getByRole("button", { name: "Add colour" }).click();
+    await page
+      .getByRole("button", { name: /^Add color to / })
+      .last()
+      .click();
     const editor = page.getByRole("dialog", { name: "Edit New colour" });
     await expect(editor).toBeVisible();
     const box = await editor.boundingBox();

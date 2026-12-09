@@ -232,6 +232,34 @@ describe("viewer", () => {
   });
 });
 
+// "View activity log" opens the whole log: security rows, settings changes and
+// who signed in, beyond the content a role already reads. Admin takes it by
+// its read rule; Viewer, whose rule takes every other read, is kept from it.
+describe("the View activity log permission", () => {
+  const viewActivityLog = perm("read", "activity-log");
+  const holders = ROLE_PRESETS.filter(
+    p => resolvePreset(p, [viewActivityLog], EVERY_PRESET).length === 1
+  ).map(p => p.slug);
+
+  it("is held by the admin preset and by no other", () => {
+    expect(holders).toEqual(["admin"]);
+  });
+
+  it("is withheld from a viewer that still reads the rest", () => {
+    // The control: the same list with the permission in it still gives a
+    // viewer its other reads, so the refusal is of this one read.
+    const granted = slugs(
+      resolvePreset(
+        preset("viewer"),
+        [...PERMISSIONS, viewActivityLog],
+        EVERY_PRESET
+      )
+    );
+    expect(granted).not.toContain("read-activity-log");
+    expect(granted).toContain("read-settings");
+  });
+});
+
 describe("the presets against each other", () => {
   const of = (slug: string) =>
     new Set(slugs(resolvePreset(preset(slug), PERMISSIONS, EVERY_PRESET)));
@@ -330,5 +358,56 @@ describe("the permissions a workflow seeds", () => {
     expect(isWorkflow(perm("Legal-Sign-Off", "Terms"))).toBe(true);
     expect(isWorkflow(perm("approve", "pages"))).toBe(false);
     expect(isWorkflow(perm("publish", "posts"))).toBe(false);
+  });
+});
+
+describe("a plugin's permission that names the presets it is for", () => {
+  const AI = "@nextlyhq/ai";
+  const useAI = perm("use", "ai", AI);
+  const manageAI = perm("manage", "ai-settings", AI);
+  const named: Record<string, string[]> = {
+    "use-ai": ["admin", "editor", "author"],
+    "manage-ai-settings": ["admin", "author", "viewer"],
+  };
+  // The reach the seeder works out from those declarations.
+  const reach: PresetReach = {
+    presetsFor: p => {
+      const presets = named[`${p.action}-${p.resource}`];
+      return presets === undefined ? undefined : new Set(presets);
+    },
+  };
+  const holders = (permission: PresetPermission, by: PresetReach) =>
+    ROLE_PRESETS.filter(
+      p => resolvePreset(p, [permission], by).length === 1
+    ).map(p => p.slug);
+
+  it("reaches each preset it names, Editor and Author included", () => {
+    expect(holders(useAI, reach)).toEqual(["admin", "editor", "author"]);
+  });
+
+  it("still means what each preset means: an author never manages, a viewer only reads", () => {
+    expect(holders(manageAI, reach)).toEqual(["admin"]);
+  });
+
+  it("means it whatever case the plugin writes its action in", () => {
+    // Named for Author, a plugin's "Manage" or "Delete" is still not Author's.
+    const named: PresetReach = {
+      presetsFor: () => new Set(["admin", "author"]),
+    };
+    expect(holders(perm("Manage", "ai-settings", AI), named)).toEqual([
+      "admin",
+    ]);
+    expect(holders(perm("Delete", "ai-cache", AI), named)).toEqual(["admin"]);
+  });
+
+  it("is a plugin's: a permission the app's config declares keeps presets that only narrow", () => {
+    const appUse = perm("use", "ai", "app");
+    expect(holders(appUse, reach)).toEqual(["admin"]);
+  });
+
+  it("reaches no Editor or Author when it names no presets", () => {
+    // The control: the same permission undeclared reaches only Admin, as a
+    // plugin's permission always has.
+    expect(holders(useAI, EVERY_PRESET)).toEqual(["admin"]);
   });
 });

@@ -5,17 +5,23 @@
  * defaults, and:
  *
  * - it draws at a visible size, never a 0px line;
- * - where the blocks spec gives it real-looking content, it shows it (a
- *   Heading's "A section title", a Text's "A paragraph of text.", a List's
- *   "First" and "Second"); a block that starts empty says what to do next
- *   instead, or asks on the canvas (the Columns and Collection list pickers);
+ * - a Heading, Text, List and Quote start with no words and show gray
+ *   placeholder words in their place ("Type a heading…", "Type text…", one
+ *   empty "List item", "Type a quote…"); any other block that starts empty
+ *   says what to do next instead, or asks on the canvas (the Columns and
+ *   Collection list pickers);
  * - adding it fails no request, so no block asks for a missing file.
  *
  * Its own page, named uniquely, so no lock is needed.
  *
  * @module tests/builder-every-block-starts.spec
  */
-import { expect, type Page, type Request } from "@playwright/test";
+import {
+  expect,
+  type Locator,
+  type Page,
+  type Request,
+} from "@playwright/test";
 
 import { selection } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
@@ -24,11 +30,15 @@ import { test } from "./support/test";
 
 const ENTRIES = "/admin/api/collections/pages/entries";
 
-/** The words a block's defaults must show, where the blocks spec names them. */
-const STARTS_WITH: Readonly<Record<string, readonly string[]>> = {
-  Heading: ["A section title"],
-  Text: ["A paragraph of text."],
-  List: ["First", "Second"],
+/**
+ * The placeholder each new text block shows, and the element inside the
+ * block it is drawn in (the block itself where none is named).
+ */
+const PLACEHOLDER: Readonly<Record<string, { words: string; in?: string }>> = {
+  Heading: { words: "Type a heading…" },
+  Text: { words: "Type text…" },
+  List: { words: "List item", in: "li" },
+  Quote: { words: "Type a quote…", in: "p" },
 };
 
 /**
@@ -73,6 +83,31 @@ const NEXT_STEP: Readonly<Record<string, string>> = {
   Embed: "Paste a YouTube, Vimeo or other link",
 };
 
+/**
+ * What is wrong with a new text block's start: it holds no words, and shows
+ * its placeholder instead. Nothing for any other block.
+ */
+async function placeholderProblems(
+  name: string,
+  block: Locator
+): Promise<string[]> {
+  const placeholder = PLACEHOLDER[name];
+  if (placeholder === undefined) return [];
+  const problems: string[] = [];
+  if ((await block.innerText()).trim() !== "") {
+    problems.push(`${name}: starts with words of its own`);
+  }
+  const shown = await (
+    placeholder.in === undefined ? block : block.locator(placeholder.in).first()
+  ).evaluate(element => getComputedStyle(element, "::before").content);
+  if (shown !== `"${placeholder.words}"`) {
+    problems.push(
+      `${name}: shows ${shown}, not "${placeholder.words}", in place of words`
+    );
+  }
+  return problems;
+}
+
 /** The fields a new Form starts with, by their labels. */
 const FORM_STARTS_WITH = ["Name", "Email", "Message"] as const;
 
@@ -110,10 +145,16 @@ async function blockTiles(page: Page): Promise<string[]> {
     .first()
     .getByRole("option")
     .evaluateAll(options =>
-      // A tile's first line is its name, as the panel draws it.
-      options.map(
-        option => (option as HTMLElement).innerText.split("\n")[0]?.trim() ?? ""
-      )
+      options
+        // Blocks only: a published component (the site's header, say) has a
+        // tile in the panel too, named with its Linked or Copy mark, which
+        // is no core block and whose first line is not its whole name.
+        .filter(option => option.getAttribute("data-kind") === "block")
+        // A tile's first line is its name, as the panel draws it.
+        .map(
+          option =>
+            (option as HTMLElement).innerText.split("\n")[0]?.trim() ?? ""
+        )
     );
   // The suite's own fixture blocks, which only a test setup registers, are
   // not core blocks.
@@ -242,14 +283,7 @@ test("every core block starts at a visible size, real or with its next step, and
         problems.push(`Form: does not start with a visible "${field}" field`);
       }
     }
-    if (name === "Quote" && (await block.innerText()).trim() === "") {
-      problems.push("Quote: starts with no words");
-    }
-    for (const words of STARTS_WITH[name] ?? []) {
-      if (!(await block.innerText()).includes(words)) {
-        problems.push(`${name}: does not start with "${words}"`);
-      }
-    }
+    problems.push(...(await placeholderProblems(name, block)));
     // A block that starts empty shows its next step, in its own words.
     const next = NEXT_STEP[name];
     if (

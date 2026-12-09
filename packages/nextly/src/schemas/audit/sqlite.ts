@@ -12,6 +12,9 @@
  * @module schemas/audit/sqlite
  * @since v0.0.3-alpha (Plan A — schemas consolidation)
  */
+// Each dialect declares the same columns with its own builders, so the
+// declarations repeat by design.
+// fallow-ignore-file code-duplication
 
 import type { BuildColumns } from "drizzle-orm";
 import { sqliteTable, integer, text } from "drizzle-orm/sqlite-core";
@@ -23,14 +26,42 @@ import {
 } from "../_internal/core-indexes-sqlite";
 import { sqliteTimestamp } from "../_internal/sqlite-timestamp";
 
-// Append-only by application convention. SQLite has no GRANT, so the posture is
-// enforced by the application rather than the engine here; on Postgres and MySQL
-// the guidance is to revoke DELETE and to scope UPDATE to the three columns an
-// erasure touches, because a blanket revoke would make deleting a user fail —
-// see the PostgreSQL definition. metadata is JSON-encoded text since SQLite has no native
+// Append-only, held by the application alone here: SQLite has no database
+// users and no GRANT, so whatever opens the file can change any row, and
+// `docs/audit-log/append-only.mdx` says so. Rows are inserted, deleted only by
+// the retention pass and edited only by erasure and a collection's rename,
+// which `domains/audit/__tests__/append-only.test.ts` holds. metadata is JSON-encoded text since SQLite has no native
 // JSON column. NULL actor_user_id covers events with no authenticated
 // actor (failed login, failed CSRF). NULL target_user_id covers
 // non-target events (failed CSRF on a non-account-scoped path).
+/**
+ * Who stands behind the row's actor: the agent that acted for them, the door,
+ * the credential, the agent session, an approval, a standing grant, an undo,
+ * or a deployment. The same columns on both trails, written from one mapping
+ * (`domains/audit/attribution`). Every one is nullable, and NULL on a row
+ * nothing stood behind, which is every row written before they existed. The
+ * person an agent acted for is the row's own actor, so erasing that person
+ * erases them here as it does from their own rows, and the agent's name stays.
+ */
+function attributionColumnSet() {
+  return {
+    agentName: text("agent_name"),
+    agentSessionId: text("agent_session_id"),
+    door: text("door"),
+    credentialId: text("credential_id"),
+    approvalRequestId: text("approval_request_id"),
+    approvedByUserId: text("approved_by_user_id"),
+    approvedVia: text("approved_via"),
+    // What was decided where: "approved" or "refused". NULL on a row that
+    // records no decision, which reads as approved, as every earlier row did.
+    approvalDecision: text("approval_decision"),
+    grantId: text("grant_id"),
+    undoesSessionId: text("undoes_session_id"),
+    deploymentHost: text("deployment_host"),
+    deploymentCommit: text("deployment_commit"),
+  };
+}
+
 /** `audit_log` columns, a fresh builder record per call (see `core-table-contributions`). */
 export function auditLogColumns() {
   return {
@@ -50,11 +81,18 @@ export function auditLogColumns() {
     identityErasedAt: integer("identity_erased_at", { mode: "timestamp" }),
     // Who acted, and a plugin-defined person in columns of their own: see
     // the PostgreSQL definition.
+    // Who acted, by kind, as on PostgreSQL: "staff", "apiKey", "core",
+    // "anonymous", a plugin person's "<plugin>:<name>", and "automation",
+    // "release", "plugin", "deployment" and "system" for the machinery that
+    // acts on its own. An automation or a release names the person behind the
+    // run in `actor_user_id`; a plugin, a deployment or the system names no
+    // person. See the PostgreSQL definition and `domains/audit/actor-kinds`.
     actorKind: text("actor_kind"),
     actorPrincipalKind: text("actor_principal_kind"),
     actorPrincipalId: text("actor_principal_id"),
     targetPrincipalKind: text("target_principal_kind"),
     targetPrincipalId: text("target_principal_id"),
+    ...attributionColumnSet(),
   };
 }
 
@@ -79,7 +117,13 @@ export function activityLogColumns() {
   return {
     id: text("id").primaryKey(),
     userId: text("user_id").notNull(),
-    /** What KIND of caller `user_id` refers to; see the PostgreSQL definition. */
+    /**
+     * What KIND of caller `user_id` refers to; see the PostgreSQL definition.
+     * Beside `user`, `apiKey`, `system` and `principal`: `automation` and
+     * `release`, whose `user_id` is the person behind the run (who it runs
+     * as, who scheduled it) so erasing them reaches the row, and `plugin` and
+     * `deployment`, whose `user_id` names no person.
+     */
     actorType: text("actor_type"),
     userName: text("user_name"),
     userEmail: text("user_email"),
@@ -94,6 +138,7 @@ export function activityLogColumns() {
     metadata: text("metadata"), // JSON string for additional context
     createdAt: sqliteTimestamp("created_at"),
     identityErasedAt: integer("identity_erased_at", { mode: "timestamp" }),
+    ...attributionColumnSet(),
   };
 }
 

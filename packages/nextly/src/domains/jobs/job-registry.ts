@@ -96,15 +96,14 @@ export interface JobContext {
   /**
    * Content operations, already bound to `user`.
    *
-   * Handed to the handler rather than left for it to construct, because the
-   * Direct API defaults to `overrideAccess: true` — so a handler importing
-   * `nextly` directly runs with trusted-system authority and the resolved
-   * identity above does nothing. Using this is how a job actually acts as the
-   * person who queued it.
+   * Handed to the handler rather than left for it to construct, because a
+   * handler importing `nextly` directly acts as nobody: a visitor, unless a
+   * call names a person or asks for trust, so the resolved identity above does
+   * nothing there. Using this is how a job actually acts as the person who
+   * queued it.
    *
-   * A job that genuinely needs trusted access still imports `nextly` itself.
-   * That is then one visible line in the handler instead of an invisible
-   * default.
+   * A job that genuinely needs trusted access still imports `nextly` itself
+   * and passes `overrideAccess: true`: one visible line in the handler.
    */
   content: JobContentApi;
   /**
@@ -358,6 +357,17 @@ export class JobRegistry {
   }
 
   private scheduled: JobSchedules | undefined;
+}
+
+/**
+ * Whether the job is one of the site's recurring sweeps, which a pass keeps
+ * queued: the registry's answer, so a plugin's sweep counts as core's does.
+ */
+export function isSweepJob(
+  registry: Pick<JobRegistry, "get">,
+  slug: string
+): boolean {
+  return registry.get(slug)?.sweep === true;
 }
 
 /**

@@ -169,7 +169,7 @@ describe.each(getConfiguredTestDialects())(
           }),
         ],
       } as never);
-      trusted = new Nextly();
+      trusted = new Nextly({ overrideAccess: true });
     }, 180_000);
 
     afterAll(async () => {
@@ -373,7 +373,7 @@ describe.each(getConfiguredTestDialects())(
           }),
         ],
       } as never);
-      trusted = new Nextly();
+      trusted = new Nextly({ overrideAccess: true });
       for (let i = 0; i < 5; i++) {
         const { item } = await trusted.create({
           collection: "upbulk",
@@ -555,7 +555,7 @@ describe.each(getConfiguredTestDialects())(
           }),
         ],
       } as never);
-      trusted = new Nextly();
+      trusted = new Nextly({ overrideAccess: true });
     }, 180_000);
 
     afterAll(async () => {
