@@ -13,6 +13,7 @@ import {
   undeclaredKindReading,
   type ActivityKindDeclaration,
   type ActivityKindReading,
+  type FactsAt,
 } from "./activity-types";
 import {
   publishedPluginAuditKindFacts,
@@ -125,6 +126,22 @@ export function activityRowFacts(row: ActivityRowKind): readonly string[] {
 }
 
 /**
+ * Where an activity-log row's facts are projected when it is read: the
+ * kind its writer projected them at, a settings namespace by its name and a
+ * content row as `collection` or `single`. An agent's read is `agent-read`,
+ * which keeps no before and after, and a kind this version does not know is
+ * named by its raw name, which keeps none either.
+ */
+export function activityRowFactsAt(row: ActivityRowKind): FactsAt {
+  if (isAgentRead(row)) return { trail: "activity", kind: "agent-read" };
+  const declared = activityRowDeclaration(row);
+  return {
+    trail: "activity",
+    kind: "declaration" in declared ? declared.kind : declared.undeclared,
+  };
+}
+
+/**
  * The declaration of an activity row's kind, or the raw name of a kind none
  * declares. A row written before `subject_kind` existed and filed under a
  * settings namespace is that namespace's, as the feed already reads it; any
@@ -132,7 +149,9 @@ export function activityRowFacts(row: ActivityRowKind): readonly string[] {
  */
 function activityRowDeclaration(
   row: ActivityRowKind
-): { declaration: ActivityKindDeclaration } | { undeclared: string } {
+):
+  | { kind: string; declaration: ActivityKindDeclaration }
+  | { undeclared: string } {
   const { subjectKind, collection } = row;
   const settingsRow =
     subjectKind === "settings" ||
@@ -140,14 +159,20 @@ function activityRowDeclaration(
       isSettingsActivityNamespace(collection));
   if (settingsRow) {
     return isSettingsActivityNamespace(collection)
-      ? { declaration: SETTINGS_ACTIVITY_KINDS[collection] }
+      ? { kind: collection, declaration: SETTINGS_ACTIVITY_KINDS[collection] }
       : { undeclared: collection };
   }
   if (subjectKind === null || subjectKind === undefined) {
-    return { declaration: CONTENT_ACTIVITY_KINDS.collection };
+    return {
+      kind: "collection",
+      declaration: CONTENT_ACTIVITY_KINDS.collection,
+    };
   }
   if (subjectKind === "collection" || subjectKind === "single") {
-    return { declaration: CONTENT_ACTIVITY_KINDS[subjectKind] };
+    return {
+      kind: subjectKind,
+      declaration: CONTENT_ACTIVITY_KINDS[subjectKind],
+    };
   }
   return { undeclared: subjectKind };
 }
