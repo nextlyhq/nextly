@@ -28,9 +28,14 @@ import {
   block,
   clickBlock,
   emptyHomepage,
+  headerSettled,
+  OPEN_BUILDER_ACTION,
   openEditorWith,
+  PAGE_BUILDER_CARD,
+  pressBlockMenu,
   pressSave,
 } from "./canvas/editor-driver";
+import { gotoAdmin } from "./support/admin";
 import { emptyScanReason, scanAxe } from "./support/axe-scan.mjs";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
@@ -171,9 +176,9 @@ function blockMenu(page: Page): Locator {
     .getByRole("button", { name: "More actions" });
 }
 
-/** Pick one of the More actions menu's items. */
-async function fromMenu(page: Page, name: string): Promise<void> {
-  await blockMenu(page).click();
+/** Pick one of the More actions menu's items, for the selected block `id`. */
+async function fromMenu(page: Page, id: string, name: string): Promise<void> {
+  await pressBlockMenu(page, id);
   await page.getByRole("menuitem", { name, exact: true }).click();
   await expect(page.getByRole("menu")).toHaveCount(0);
 }
@@ -181,7 +186,7 @@ async function fromMenu(page: Page, name: string): Promise<void> {
 /** Copy one block's style from its menu. */
 async function copyStyleOf(page: Page, id: string): Promise<void> {
   await clickBlock(page, id);
-  await fromMenu(page, "Copy style");
+  await fromMenu(page, id, "Copy style");
 }
 
 /** Show the canvas at one device. */
@@ -271,7 +276,7 @@ test.describe("Copy style and Paste style", () => {
 
     await clickBlock(page, FIRST);
     await clickBlock(page, SECOND, ["Shift"]);
-    await fromMenu(page, "Paste style");
+    await fromMenu(page, FIRST, "Paste style");
 
     for (const id of [FIRST, SECOND]) {
       const target = await block(page, id);
@@ -337,7 +342,7 @@ test.describe("Copy style and Paste style", () => {
     await openEditorWith(page, NODES, PLAIN);
     await copyStyleOf(page, PLAIN);
     await clickBlock(page, FIRST);
-    await fromMenu(page, "Paste style");
+    await fromMenu(page, FIRST, "Paste style");
     await expect(await block(page, FIRST)).not.toHaveCSS("font-size", "56px");
 
     await pressSave(page);
@@ -357,7 +362,7 @@ test.describe("Copy style and Paste style", () => {
     await openEditorWith(page, NODES, SOURCE);
     await copyStyleOf(page, SOURCE);
     await clickBlock(page, PICTURE);
-    await fromMenu(page, "Paste style");
+    await fromMenu(page, PICTURE, "Paste style");
     await expect(
       page.getByText("2 settings don't apply to Image.", { exact: true })
     ).toBeVisible();
@@ -369,12 +374,23 @@ test.describe("Copy style and Paste style", () => {
     // Menus open without their fade, so a scan reads them as drawn.
     await page.emulateMedia({ reducedMotion: "reduce" });
     await openEditorWith(page, NODES, SOURCE);
-    await clickBlock(page, SOURCE);
     for (const dark of [false, true]) {
-      await page.evaluate(wantDark => {
-        document.documentElement.classList.toggle("dark", wantDark);
-      }, dark);
-      await blockMenu(page).click();
+      // Dark as the admin draws it, from its own theme setting: a `dark`
+      // class put on the document by hand darkens the builder's colours and
+      // leaves the admin's light, a mix no author sees.
+      if (dark) {
+        await gotoAdmin(page, "/singles/homepage", "dark");
+        await page
+          .locator(PAGE_BUILDER_CARD)
+          .getByRole("link", { name: OPEN_BUILDER_ACTION })
+          .click();
+        await expect(await block(page, SOURCE)).toBeVisible({
+          timeout: 30_000,
+        });
+        await headerSettled(page, SOURCE);
+      }
+      await clickBlock(page, SOURCE);
+      await pressBlockMenu(page, SOURCE);
       for (const name of ["Copy style", "Paste style"]) {
         await expect(
           page.getByRole("menuitem", { name, exact: true })

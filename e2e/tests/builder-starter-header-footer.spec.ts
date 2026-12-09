@@ -4,8 +4,10 @@
  * a phone's width and a laptop's.
  *
  * The browser tests start on a fresh database, so the site default is the
- * boot's own seed. Specs that change the default hold the same lock and put
- * the previous default back, and none edits the starter.
+ * boot's own seed; the run's setup spends the first fill and puts the
+ * starter back, so no spec's seeded header takes its place. Specs that change
+ * the default hold the same lock and put the previous default back, and none
+ * edits the starter.
  *
  * Black box like the rest of `e2e/`: no product code is imported.
  *
