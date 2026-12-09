@@ -50,14 +50,16 @@ import { NextlyError } from "../errors";
 import { describeError } from "../errors/describe-error";
 import { consoleLogger, type Logger } from "../shared/types";
 
+import { isNextWorkerProcess } from "./next-worker-process";
 import { reloadDynamicTables } from "./reload-dynamic-tables";
 
 const callerLabel = (caller?: string): string =>
   caller ? `[Nextly:${caller}]` : "[Nextly]";
 
 /**
- * Whether this process applies code-first schema on boot: development, and not
- * opted out with `NEXTLY_DISABLE_BOOT_APPLY=1`.
+ * Whether this process applies code-first schema on boot: development, not
+ * opted out with `NEXTLY_DISABLE_BOOT_APPLY=1`, and not a worker `next dev`
+ * forks for one job (`isNextWorkerProcess`), whose dev server applies it.
  *
  * One predicate for everything that creates schema outside migrations at boot
  * — the development push below and the creation of missing extension tables in
@@ -66,7 +68,8 @@ const callerLabel = (caller?: string): string =>
 export function bootApplyEnabled(): boolean {
   return (
     process.env.NODE_ENV === "development" &&
-    process.env.NEXTLY_DISABLE_BOOT_APPLY !== "1"
+    process.env.NEXTLY_DISABLE_BOOT_APPLY !== "1" &&
+    !isNextWorkerProcess()
   );
 }
 
