@@ -463,6 +463,7 @@ function versionChanges(pass: Pass, fieldsOf: VersionFields, row: Row): Row {
     pass,
     fieldsOf[scopeKind].get(scopeSlug),
     declaredOf(pass, scopeKind, scopeSlug),
+    isLanguageDraft(row),
     row.snapshot,
     entryId === undefined
       ? undefined
@@ -532,6 +533,7 @@ function rewriteSnapshotDocument(
   pass: Pass,
   fields: readonly FieldConfig[] | undefined,
   declared: DeclaredJsonReferences,
+  overlay: boolean,
   document: Row
 ): Row {
   const unnamedKeys = (value: unknown) => rewriteLooseValue(pass.map, value);
@@ -545,7 +547,21 @@ function rewriteSnapshotDocument(
     pluginShapes: pass.deps.pluginShapes,
     declaredJsonReferences: declared,
     unnamedKeys,
+    translationOverlay: overlay,
   });
+}
+
+/**
+ * Whether a version row is a language's working draft, which keeps a
+ * repeater's translated rows keyed by row id (`part-drafts`), as its
+ * translation row does.
+ */
+function isLanguageDraft(row: Row): boolean {
+  return (
+    row.draftKey !== null &&
+    row.draftKey !== undefined &&
+    typeof row.locale === "string"
+  );
 }
 
 /** A snapshot rewritten, kept as a string when the dialect stored it so. */
@@ -553,6 +569,7 @@ function rewriteSnapshot(
   pass: Pass,
   fields: readonly FieldConfig[] | undefined,
   declared: DeclaredJsonReferences,
+  overlay: boolean,
   snapshot: unknown,
   moved?: { from: string; to: string }
 ): unknown {
@@ -562,7 +579,7 @@ function rewriteSnapshot(
     return snapshot;
   }
   const document = parsed as Row;
-  let next = rewriteSnapshotDocument(pass, fields, declared, document);
+  let next = rewriteSnapshotDocument(pass, fields, declared, overlay, document);
   // The snapshot keeps its document's own id beside its fields, where the walk
   // does not read: it moves with the entry the version is of.
   if (moved !== undefined && document.id === moved.from) {

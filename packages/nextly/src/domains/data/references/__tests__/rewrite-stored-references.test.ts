@@ -435,4 +435,59 @@ describe("rewriteStoredReferences", () => {
       ),
     });
   });
+
+  // A language's working draft keeps a repeater's translated rows keyed by
+  // row id, as its translation row does.
+  it("reads a language working draft's repeater overlay", async () => {
+    const overlay = {
+      row1: { caption: { root: { children: [{ src: "/uploads/a.png" }] } } },
+    };
+    const { db, updates } = servingDb({
+      [VERSIONS_TABLE]: [
+        {
+          id: "v2",
+          scopeKind: "collection",
+          scopeSlug: "posts",
+          entryId: ENTRY,
+          locale: "fr",
+          draftKey: "draft-fr",
+          snapshot: JSON.stringify({ slides: overlay }),
+        },
+      ],
+    });
+    await rewriteStoredReferences(
+      {
+        db,
+        site: {
+          collections: [
+            {
+              slug: "posts",
+              table: "dc_posts",
+              fields: [
+                {
+                  type: "repeater",
+                  name: "slides",
+                  fields: [{ type: "richText", name: "caption" }],
+                } as unknown as FieldConfig,
+              ],
+            },
+          ],
+          singles: [],
+          fieldGroups: [],
+        },
+        maxParamsPerQuery: 100,
+      },
+      { addresses: new Map([["/uploads/a.png", "https://cdn.example/a.png"]]) }
+    );
+    const version = updates.find(u => u.table === VERSIONS_TABLE);
+    expect(JSON.parse(String(version?.changes.snapshot))).toEqual({
+      slides: {
+        row1: {
+          caption: {
+            root: { children: [{ src: "https://cdn.example/a.png" }] },
+          },
+        },
+      },
+    });
+  });
 });

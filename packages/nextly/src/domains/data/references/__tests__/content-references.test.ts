@@ -733,11 +733,7 @@ describe("review cases, round two", () => {
       assets: { mediaIds: [] },
       settings: {
         seo: {
-          image: {
-            source: "entry",
-            field: "cover",
-            fallback: { value: "/uploads/share.png" },
-          },
+          image: { $bind: "cover", fallback: "/uploads/share.png" },
         },
       },
     };
@@ -746,9 +742,9 @@ describe("review cases, round two", () => {
       { layout },
       mapOf([], { "/uploads/share.png": "https://cdn.example/share.png" })
     );
-    expect((next.layout as typeof layout).settings.seo.image.fallback).toEqual({
-      value: "https://cdn.example/share.png",
-    });
+    expect((next.layout as typeof layout).settings.seo.image.fallback).toBe(
+      "https://cdn.example/share.png"
+    );
   });
 });
 
@@ -814,5 +810,36 @@ describe("review cases, round three", () => {
     expect(next.fields).toEqual([
       { name: "c", options: [{ image: NEW_A, value: A }] },
     ]);
+  });
+});
+
+describe("review cases, round four", () => {
+  it("lists and rewrites an address a block node's image binding falls back to", () => {
+    const fields = [f({ type: "json", name: "layout" })];
+    const layout = {
+      formatVersion: 1,
+      assets: { mediaIds: [] },
+      nodes: [
+        {
+          id: "n1",
+          type: "image",
+          props: {},
+          bindings: {
+            mediaId: { $bind: "cover", fallback: "/uploads/fallback.jpg" },
+          },
+        },
+      ],
+    };
+    expect(listContentReferences(fields, { layout })).toEqual([
+      { kind: "address", fieldPath: "layout", url: "/uploads/fallback.jpg" },
+    ]);
+    const next = rewriteContentReferences(
+      fields,
+      { layout },
+      mapOf([], { "/uploads/fallback.jpg": "https://cdn.example/f.jpg" })
+    );
+    expect(
+      (next.layout as typeof layout).nodes[0]?.bindings.mediaId.fallback
+    ).toBe("https://cdn.example/f.jpg");
   });
 });

@@ -401,9 +401,29 @@ function walkBlockNodes(
   }
   if (!isRecord(value)) return value;
   const isNode = typeof value.type === "string" && "props" in value;
+  const isBinding = "$bind" in value;
   return mapEntries(value, (childKey, child) =>
-    walkBlockNodes(child, childKey, isNode, ids, fieldPath, walk)
+    isBinding && childKey === "fallback"
+      ? walkBindingFallback(child, ids, fieldPath, walk)
+      : walkBlockNodes(child, childKey, isNode, ids, fieldPath, walk)
   );
+}
+
+/**
+ * A binding's `fallback` (`{ $bind, fallback }`), drawn when the bound value
+ * gives nothing: an address is an image's, read as one; anything else is
+ * read as any value in the document is, a listed media id among them.
+ */
+function walkBindingFallback(
+  value: unknown,
+  ids: NodeMediaIds,
+  fieldPath: string,
+  walk: Walk
+): unknown {
+  if (typeof value === "string" && ADDRESS.test(value)) {
+    return visitAddress(value, fieldPath, walk);
+  }
+  return walkBlockNodes(value, "fallback", false, ids, fieldPath, walk);
 }
 
 /** Any id-shaped string, for a document that keeps no list. */
@@ -416,8 +436,9 @@ const LIKELY_MEDIA_IDS: NodeMediaIds = {
 const ADDRESS = /^(?:https?:\/\/|\/)/i;
 
 /**
- * The page's social image binding (`settings.seo.image`): its fallback value
- * is an image's address, or a media item's id the document names.
+ * The page's social image binding (`settings.seo.image`), stored as any
+ * binding is: its fallback an image's address or a media id the document
+ * names.
  */
 function walkSeoImage(
   document: Record<string, unknown>,
@@ -426,31 +447,14 @@ function walkSeoImage(
   walk: Walk
 ): Record<string, unknown> {
   const settings = document.settings;
-  const seo = isRecord(settings) ? settings.seo : undefined;
-  const image = isRecord(seo) ? seo.image : undefined;
-  const fallback = isRecord(image) ? image.fallback : undefined;
-  if (!isRecord(fallback) || typeof fallback.value !== "string") {
-    return document;
-  }
-  const value = fallback.value;
-  const next = ADDRESS.test(value)
-    ? visitAddress(value, fieldPath, walk)
-    : visitNodeString(value, "value", false, ids, fieldPath, walk);
-  if (next === value) return document;
-  const seoRecord = seo as Record<string, unknown>;
-  const imageRecord = image as Record<string, unknown>;
+  if (!isRecord(settings) || !isRecord(settings.seo)) return document;
+  const seo = settings.seo;
+  if (!isRecord(seo.image)) return document;
+  const image = walkBlockNodes(seo.image, "image", false, ids, fieldPath, walk);
   return withKey(
     document,
     "settings",
-    withKey(
-      settings as Record<string, unknown>,
-      "seo",
-      withKey(
-        seoRecord,
-        "image",
-        withKey(imageRecord, "fallback", withKey(fallback, "value", next))
-      )
-    )
+    withKey(settings, "seo", withKey(seo, "image", image))
   );
 }
 
