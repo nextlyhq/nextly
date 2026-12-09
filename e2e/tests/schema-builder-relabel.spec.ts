@@ -15,6 +15,7 @@ import { expect } from "@playwright/test";
 
 import { test } from "./support/test";
 import { gotoAdmin } from "./support/admin";
+import { saveLanded } from "./support/builder-save";
 import { LOCK } from "./support/locks";
 import {
   createRuntimeCollection,
@@ -71,6 +72,7 @@ test("relabelling a saved field keeps its name, with no schema change to review"
     ).toHaveValue("summary");
 
     await page.getByRole("button", { name: "Save", exact: true }).click();
+    await saveLanded(page);
 
     // Saved with no review: the label is a setting, and nothing asks whether to
     // rename or drop the column.

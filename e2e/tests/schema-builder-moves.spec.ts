@@ -15,6 +15,7 @@ import { expect, type Page } from "@playwright/test";
 import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
 import { OUTLINE_INDENT_PX } from "./support/builder-outline";
+import { SAVE_LANDS_MS, saveLanded } from "./support/builder-save";
 import { LOCK } from "./support/locks";
 import {
   createEntry,
@@ -132,9 +133,7 @@ async function saveConfirming(
   await review.getByRole("button").last().click();
   expect((await settingsSaved).ok()).toBe(true);
   await expect(review).toHaveCount(0);
-  await expect(
-    page.getByText("No unsaved changes", { exact: true })
-  ).toBeVisible();
+  await saveLanded(page);
 }
 
 /**
@@ -193,6 +192,7 @@ test.describe("moving fields in the Builder outline", () => {
       "summary_a",
     ]);
     await page.getByRole("button", { name: "Save", exact: true }).click();
+    await saveLanded(page);
     await expect
       .poll(async () => (await storedOrder(page, slug)).slice(0, 2))
       .toEqual(["summary_b", "summary_a"]);
@@ -258,10 +258,11 @@ test.describe("moving fields in the Builder outline", () => {
     await expect(row(page, "meta/summary_b")).toBeVisible();
     await page.getByRole("button", { name: "Save", exact: true }).click();
     // The server's reason, as written, is the field's error: on its row, and
-    // counted beside Save.
+    // counted beside Save. The refusal is this save's answer, so it is waited
+    // for as long as a save may take to land.
     await expect(
       row(page, "meta/summary_b").getByText("Has an error", { exact: true })
-    ).toBeVisible();
+    ).toBeVisible({ timeout: SAVE_LANDS_MS });
     await expect(
       page.getByRole("button", { name: "1 error: show the next" })
     ).toBeVisible();
