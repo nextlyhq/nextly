@@ -123,6 +123,7 @@ import {
   stripUndefinedStatus,
   unknownStatusRefusal,
 } from "../../../lib/status-transition";
+import { immutableSystemColumnNames } from "../../../lib/system-columns";
 import {
   buildEntryRevalidationIntent,
   readRevalidateConfig,
@@ -2199,15 +2200,25 @@ function changesFieldFilterNames(
 }
 
 /**
- * The update's patch without the stamp the write adds to it: `updatedAt` is
- * set by the write, never sent, so a validator is not shown it as sent.
+ * The columns an entry's write sets by itself, which no request may send: the
+ * projection the activity trail leaves out of a save's changed fields too, so
+ * a validator and the trail agree on what a person sent.
+ */
+const SET_BY_THE_WRITE: ReadonlySet<string> = new Set(
+  immutableSystemColumnNames("collection")
+);
+
+/**
+ * The update's patch without the stamps the write adds to it: `updatedAt`, and
+ * any other column the write sets, is never sent, so a validator is not shown
+ * it as sent.
  */
 function sentFields(
   updatePayload: Record<string, unknown>
 ): Record<string, unknown> {
-  const sent = { ...updatePayload };
-  delete sent.updatedAt;
-  return sent;
+  return Object.fromEntries(
+    Object.entries(updatePayload).filter(([key]) => !SET_BY_THE_WRITE.has(key))
+  );
 }
 
 /**

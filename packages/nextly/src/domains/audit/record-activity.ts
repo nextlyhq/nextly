@@ -19,6 +19,7 @@ import { container } from "../../di/container";
 import type { NextlyServiceConfig } from "../../di/register";
 import { eventLanguage } from "../../hooks/hook-language";
 import { entryHeading } from "../../lib/entry-heading";
+import { immutableSystemColumnNames } from "../../lib/system-columns";
 import type {
   RecordedActivityAction,
   ActivityLogService,
@@ -345,6 +346,22 @@ async function settleSystemWrite(
 }
 
 /**
+ * The columns a write of each kind of document sets by itself, in both
+ * spellings: the save time every save stamps, the creation time, the first
+ * publication, and the rest no request may write. A row naming one would say a
+ * person changed what no person can, so an update's changed fields leave them
+ * out. The projection a write strips from a request body
+ * (`immutableSystemColumnNames`), per kind, since a Single has no owner column
+ * and a Single's own `createdBy` field is a person's to edit.
+ */
+const SET_BY_THE_WRITE: Readonly<
+  Record<ContentActivityKind, ReadonlySet<string>>
+> = {
+  collection: new Set(immutableSystemColumnNames("collection")),
+  single: new Set(immutableSystemColumnNames("single")),
+};
+
+/**
  * What an update's row says about the write: which fields it touched, as
  * NAMES, and whether it published the document.
  *
@@ -358,6 +375,8 @@ async function settleSystemWrite(
  * the same things in the same shape.
  */
 function updateMetadata(input: {
+  /** The kind of document written, whose own stamps are left out. */
+  kind: ContentActivityKind;
   action: RecordedActivityAction;
   /** Absent when the write could not assemble its documents: no fields are named. */
   data?: Record<string, unknown>;
@@ -366,9 +385,14 @@ function updateMetadata(input: {
   publication?: PublicationFacts;
 }): Record<string, unknown> | undefined {
   if (input.action !== "update") return undefined;
+  const setByTheWrite = SET_BY_THE_WRITE[input.kind];
   const changed =
     input.previous && input.data
-      ? computeChangedFields(input.previous, input.data, input.componentRows)
+      ? computeChangedFields(
+          input.previous,
+          input.data,
+          input.componentRows
+        ).filter(name => !setByTheWrite.has(name))
       : [];
   const marks = publicationMarks(input.publication);
   if (changed.length === 0 && marks === undefined) return undefined;
@@ -456,7 +480,10 @@ export async function recordMutationActivity(
   const service = registeredActivityLogService();
   if (!service) return;
 
-  const metadata = contentRowFacts("collection", rowMetadata(input));
+  const metadata = contentRowFacts(
+    "collection",
+    rowMetadata({ ...input, kind: "collection" })
+  );
   // No name or email is passed: the write resolves both from the account under
   // the same lock that decides whether it still exists. The alternative — the
   // session's copy, carried down from the request — is a snapshot taken before
@@ -584,6 +611,7 @@ export async function recordSingleActivity(
   const metadata = contentRowFacts(
     "single",
     rowMetadata({
+      kind: "single",
       action: "update",
       data: input.data,
       previous: input.previous,
