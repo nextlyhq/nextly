@@ -295,6 +295,45 @@ describe("a spacing-box side", () => {
     expect(number.getAttribute("aria-invalid")).toBe("true");
   });
 
+  it("holds its presets' height while a refusal is said, so the number above it stays put", () => {
+    // A popover held to its room gives its presets' height up first; given
+    // up again to the refusal under the number, it would lift the number.
+    mount();
+    fireEvent.click(side("Padding top"));
+    const dialog = screen.getByRole("dialog", { name: "Padding top" });
+    const presets = dialog.querySelector<HTMLElement>(
+      ".nx-spacing-popover__presets"
+    );
+    if (presets === null) throw new Error("no presets");
+    // jsdom lays nothing out: the height the presets have as it is refused.
+    presets.getBoundingClientRect = () =>
+      ({ height: 84.5 }) as unknown as DOMRect;
+    expect(presets.style.blockSize).toBe("");
+    const number = screen.getByLabelText(
+      "Value for Padding top"
+    ) as HTMLInputElement;
+    number.focus();
+    fireEvent.change(number, { target: { value: "red" } });
+    fireEvent.keyDown(number, { key: "Enter" });
+    expect(within(dialog).getByRole("alert")).toBeTruthy();
+    expect(presets.style.blockSize).toBe("84.5px");
+    expect(presets.style.flexShrink).toBe("0");
+    // A value it takes clears the refusal, and the presets give way again.
+    fireEvent.click(side("Padding top"));
+    fireEvent.click(side("Padding top"));
+    const again = screen.getByRole("dialog", { name: "Padding top" });
+    const field = screen.getByLabelText(
+      "Value for Padding top"
+    ) as HTMLInputElement;
+    fireEvent.change(field, { target: { value: "12px" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(
+      again.querySelector<HTMLElement>(".nx-spacing-popover__presets")?.style
+        .blockSize ?? ""
+    ).toBe("");
+  });
+
   it("still closes on Escape over a refused value, back on its side", () => {
     mount();
     fireEvent.click(side("Padding top"));
