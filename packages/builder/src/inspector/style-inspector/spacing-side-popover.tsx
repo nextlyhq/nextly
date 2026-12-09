@@ -23,6 +23,7 @@ import { MoreHorizontal, X } from "lucide-react";
 import * as React from "react";
 
 import { isElement, isInput } from "../../canvas/dom-kind";
+import { boxInFrameViewport } from "../../canvas/geometry-dom";
 import { useCanvasTokenMode } from "../../canvas/prefers-dark";
 import { BuilderPopoverContent } from "../../popups/builder-popover";
 import type { StyleControl } from "../../styles/style-controls";
@@ -338,7 +339,7 @@ function useHeldPresets(refusal: string | null): {
   }, [refusal]);
   const after = (result: CommitOutcome): CommitOutcome => {
     if (result === "refused" && ref.current !== null) {
-      setHeld(ref.current.getBoundingClientRect().height);
+      setHeld(boxInFrameViewport(ref.current).height);
     }
     return result;
   };
