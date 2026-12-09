@@ -9,7 +9,7 @@
  * the setup token, the record of which plugins take part in keeping public addresses unique, and
  * the recheck of scheduled releases. A call is guarded when an `if` or `?:` around it, or the call
  * it is handed to, decides on the start's plan-only mode (`planOnly`, or the helpers that read it:
- * `migrateAtStart`, `followsWorkflowsAtStart`).
+ * `migrateAtStart`, `followsWorkflowsAtStart`, `unlessPlanOnly`, `stepsUnlessPlanOnly`).
  *
  * What separates a guarded start from a plausible broken one: one of these calls made whatever the
  * mode, which an end-to-end dry run meets only when its condition holds.
@@ -81,7 +81,7 @@ const WRITE_STEPS = [
 
 /** What a guard's condition or wrapping call names when it decides on the plan-only mode. */
 const DECIDES_ON_PLAN_ONLY =
-  /\bplanOnly\b|\bmigrateAtStart\b|\bfollowsWorkflowsAtStart\b/;
+  /\bplanOnly\b|\bmigrateAtStart\b|\bfollowsWorkflowsAtStart\b|\bunlessPlanOnly\b|\bstepsUnlessPlanOnly\b/;
 
 const within = (inner: Node, outer: Node): boolean =>
   inner.start >= outer.start && inner.end <= outer.end;
