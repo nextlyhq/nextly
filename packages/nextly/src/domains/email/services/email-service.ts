@@ -75,6 +75,9 @@ import {
 import { warnAboutLateQueuedEmail } from "../queued-email-warning";
 import { retryQueuedEmailAsPerson } from "../queued-retry";
 import {
+  emailQueueTableFor,
+  heldKeyMeets,
+  type HeldPageDb,
   holdQueuedEmail,
   type QueuedEmail,
   type QueuedEmailState,
@@ -2380,8 +2383,40 @@ export class EmailService extends BaseService {
       return undefined;
     }
     assertNoOpenTransaction(this.adapter, "email.send");
+    if (checks.idempotencyKey !== undefined) {
+      assertIdempotencyKey(checks.idempotencyKey);
+      const repeated = await this.heldRepeat(checks.idempotencyKey, message);
+      if (repeated) return repeated;
+    }
     await this.store(message, checks, undefined, "email.send", true);
     return { success: true, held: true };
+  }
+
+  /**
+   * A keyed send a held site already kept: the same message is a repeat,
+   * answered as one and stored once; another message under the key is
+   * refused, as a send's claim refuses it. Undefined where the key is new.
+   */
+  private async heldRepeat(
+    key: string,
+    message: QueuedMessage
+  ): Promise<EmailSendOutcome | undefined> {
+    const met = await heldKeyMeets(
+      this.adapter.getDrizzle<HeldPageDb>(),
+      emailQueueTableFor(this.dialect),
+      this.keyScope,
+      key,
+      message,
+      pluginSettingsSecrets(env)
+    );
+    if (met === "none") return undefined;
+    if (met === "repeat") return { success: true, held: true, repeat: true };
+    throw new NextlyError({
+      code: "CONFLICT",
+      publicMessage:
+        "This idempotency key was already used for a different message.",
+      logContext: { reason: "idempotency-key-reused" },
+    });
   }
 
   /**

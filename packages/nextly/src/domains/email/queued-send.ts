@@ -27,6 +27,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
@@ -1374,10 +1375,12 @@ async function handBackQueuedEmail(
 }
 
 /**
- * Hold every queued email still waiting for its attempt, as a held site on a
- * copy of a database does at start: the copy's emails are someone else's,
- * and nothing sends them. One being attempted now (`sending`) is held by its
- * attempt's own gate. Their jobs, when they run, find nothing to attempt.
+ * Hold every queued email still to be sent, as a held site on a copy of a
+ * database does at start: the copy's emails are someone else's, and nothing
+ * sends them. That includes one copied while an attempt had it (`sending`):
+ * the attempt ran against the database the copy came from, and none runs
+ * here. One whose message a cancel cleared is left to its attempt, which
+ * settles it cancelled. Their jobs, when they run, find nothing to attempt.
  *
  * @returns How many were held
  */
@@ -1387,7 +1390,10 @@ export async function holdWaitingQueuedEmails(
 ): Promise<number> {
   const table = emailQueueTableFor(adapter.getCapabilities().dialect);
   const db = adapter.getDrizzle<QueueDb>();
-  const waiting = eq(table.state, "waiting");
+  const waiting = and(
+    inArray(table.state, ATTEMPTABLE),
+    isNotNull(table.message)
+  );
   const before = await countQueuedIn(adapter, waiting);
   if (before === 0) return 0;
   await db
@@ -1416,11 +1422,38 @@ async function countQueuedIn(
 const HELD_KEY_BATCH = 500;
 
 /**
+ * Each held email of `scope` with a message, its message opened, until
+ * `visit` answers true: read in id-ordered pages, so every one is reached
+ * however many there are. Messages are kept only sealed, so each is opened
+ * here; one that cannot be opened is passed undefined.
+ */
+async function visitHeldMessages(
+  db: HeldPageDb,
+  queue: EmailQueueTables["queue"],
+  scope: string,
+  secrets: readonly string[],
+  visit: (id: string, message: QueuedMessage | undefined) => boolean
+): Promise<void> {
+  let after: string | undefined;
+  for (;;) {
+    const rows = await heldPage(db, queue, scope, after);
+    for (const row of rows) {
+      const opened =
+        row.message === null
+          ? undefined
+          : openQueuedMessage(row.message, row.id, secrets);
+      if (visit(row.id, opened)) return;
+    }
+    if (rows.length < HELD_KEY_BATCH) return;
+    after = rows[rows.length - 1].id;
+  }
+}
+
+/**
  * The held emails of `scope` sent with one of `keys`: what a send kept by a
  * held site became, found for a caller that forgets its sends by key, as it
  * would find their delivery records. Only held emails are read: a send made
- * while not held left delivery records, which the key reaches already. Each
- * message is opened to read its key, which is kept only sealed.
+ * while not held left delivery records, which the key reaches already.
  *
  * @experimental
  */
@@ -1433,14 +1466,41 @@ export async function heldQueuedIdsWithKeys(
 ): Promise<string[]> {
   if (keys.length === 0) return [];
   const wanted = new Set(keys);
-  const found: HeldMessageRow[] = [];
-  let after: string | undefined;
-  for (;;) {
-    const rows = await heldPage(db, queue, scope, after);
-    found.push(...rows.filter(row => keyedOneOf(row, wanted, secrets)));
-    if (rows.length < HELD_KEY_BATCH) return found.map(row => row.id);
-    after = rows[rows.length - 1].id;
-  }
+  const found: string[] = [];
+  await visitHeldMessages(db, queue, scope, secrets, (id, message) => {
+    const key = message ? callerKey(message) : undefined;
+    if (key !== undefined && wanted.has(key)) found.push(id);
+    return false;
+  });
+  return found;
+}
+
+/**
+ * What a held site's send with `key` meets among `scope`'s held emails:
+ * none with the key; one of the same message, which the send repeats; or one
+ * of another message, which the key may not name again. A send's key names
+ * one message, held or sent, as its claim does when the site is not held.
+ *
+ * @experimental
+ */
+export async function heldKeyMeets(
+  db: HeldPageDb,
+  queue: EmailQueueTables["queue"],
+  scope: string,
+  key: string,
+  message: QueuedMessage,
+  secrets: readonly string[]
+): Promise<"none" | "repeat" | "different-message"> {
+  // As the message is stored and read back, so key order and absent fields
+  // cannot tell two copies of one message apart.
+  const asStored = parsedMessage(messageText(message));
+  let met: "none" | "repeat" | "different-message" = "none";
+  await visitHeldMessages(db, queue, scope, secrets, (_, held) => {
+    if (held === undefined || callerKey(held) !== key) return false;
+    met = isDeepStrictEqual(held, asStored) ? "repeat" : "different-message";
+    return true;
+  });
+  return met;
 }
 
 /** A held email's id and sealed message. */
@@ -1485,18 +1545,6 @@ async function heldPage(
     )
     .orderBy(asc(queue.id))
     .limit(HELD_KEY_BATCH)) as HeldMessageRow[];
-}
-
-/** Whether the held email `row` was sent with one of `keys`, its message opened to read it. */
-function keyedOneOf(
-  row: HeldMessageRow,
-  keys: ReadonlySet<string>,
-  secrets: readonly string[]
-): boolean {
-  if (row.message === null) return false;
-  const opened = openQueuedMessage(row.message, row.id, secrets);
-  const key = opened ? callerKey(opened) : undefined;
-  return key !== undefined && keys.has(key);
 }
 
 /**
