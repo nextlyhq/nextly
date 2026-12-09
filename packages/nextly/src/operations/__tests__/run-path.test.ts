@@ -1757,6 +1757,68 @@ describe("the site's data as a boundary, not a default", () => {
     }
   );
 
+  it.each([
+    // Each inherits the exemption, so no own key of it shows it.
+    [
+      "an array",
+      () =>
+        Object.assign(
+          Object.setPrototypeOf(
+            [],
+            Object.create(Array.prototype, {
+              frameworkFilter: { value: true },
+            })
+          ) as object,
+          { collection: "posts", where: { secret: { equals: "guess" } } }
+        ),
+    ],
+    [
+      "a date",
+      () =>
+        Object.assign(
+          Object.setPrototypeOf(
+            new Date(0),
+            Object.create(Date.prototype, { frameworkFilter: { value: true } })
+          ) as object,
+          { collection: "posts", where: { secret: { equals: "guess" } } }
+        ),
+    ],
+    [
+      "bytes",
+      () =>
+        Object.assign(
+          Object.setPrototypeOf(
+            new Uint8Array(1),
+            Object.create(Uint8Array.prototype, {
+              frameworkFilter: { value: true },
+            })
+          ) as object,
+          { collection: "posts", where: { secret: { equals: "guess" } } }
+        ),
+    ],
+  ])(
+    "refuses %s as a call's options, whatever it carries",
+    async (_, options) => {
+      const fake = fakeNextly();
+      Object.assign(fake.nextly, {
+        count: (a: unknown) => {
+          fake.calls.push({
+            method: "count",
+            args: a as Record<string, unknown>,
+          });
+          return Promise.resolve(0);
+        },
+      });
+      const outcome = await runWith(
+        fake.nextly,
+        () => Promise.resolve(),
+        n => n.count(options() as never)
+      );
+      expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
+      expect(fake.calls).toEqual([]);
+    }
+  );
+
   it("lets a person's run filter by its own where, checked like any caller's (control)", async () => {
     const fake = fakeNextly();
     const outcome = await runWith(

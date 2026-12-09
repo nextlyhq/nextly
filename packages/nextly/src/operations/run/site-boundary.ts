@@ -483,9 +483,26 @@ function holdsFunction(
 
 /** Why a call with `args` is refused for their shape, or undefined. */
 function shapeRefusal(args: readonly unknown[]): string | undefined {
+  if (args.some(isUncopiedObject)) {
+    return "a call's options are one object of options: never a list, a date or bytes";
+  }
   return args.some(arg => holdsFunction(arg, true, new Set()))
     ? "a call's options are data: a function is never one"
     : undefined;
+}
+
+/**
+ * Whether a call's argument is an object `ownArgument` keeps as it is (a
+ * list, a date, bytes): one of those as the call's options would reach the
+ * service with whatever it inherits unchecked (`frameworkFilter` from its
+ * prototype), since only an object of options is copied to its own keys.
+ * Within the options, such values are data, and stay as given.
+ */
+function isUncopiedObject(arg: unknown): boolean {
+  return (
+    isRecord(arg) &&
+    (Array.isArray(arg) || ArrayBuffer.isView(arg) || arg instanceof Date)
+  );
 }
 
 /** Why the handle `ledger` keeps takes no call now, or undefined. */
