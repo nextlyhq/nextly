@@ -4,7 +4,7 @@
  * column is the retired one, the drop runs, and the delete's read of the
  * item's stored sizes then names a column that is gone. The drop runs only
  * once no item names a size file, so the delete has none to read: it must
- * finish, the row gone and its original and thumbnail removed, rather than
+ * finish, the row gone and its original and thumbnails removed, rather than
  * fail half-way.
  *
  * The drop is made to land exactly there by running it inside the
@@ -68,9 +68,18 @@ describeEachDialect("a media delete while sizes is dropped", dialect => {
     await t?.destroy();
   });
 
-  it("finishes, removing the row, the original and the thumbnail", async () => {
+  /** Every file the media storage lists, by its stored path. */
+  async function listed(): Promise<string[]> {
+    const adapter = getMediaStorage().getAdapterForCollection("media");
+    const paths: string[] = [];
+    for await (const entry of adapter.list!()) paths.push(entry.path);
+    return paths;
+  }
+
+  it("finishes, removing the row, the original and its three thumbnails", async () => {
     const q = dialect === "mysql" ? "`" : '"';
     await t.adapter.executeQuery(retiredSizesColumnDdl(dialect));
+    const before = new Set(await listed());
     const uploaded = await t.nextly.media.upload({
       file: {
         data: PNG_1X1,
@@ -84,16 +93,31 @@ describeEachDialect("a media delete while sizes is dropped", dialect => {
       mimeType: string;
       url: string;
       thumbnailUrl: string | null;
+      thumbnail96Url: string | null;
+      thumbnail320Url: string | null;
     }>("media", {
       where: { and: [{ column: "id", op: "=", value: uploaded.id }] },
     });
-    const files = storedFilesOf(row).paths;
-    // The original and the thumbnail an upload stores, both there. Resized
-    // copies are made when first asked for, so the upload stored none.
-    expect(files).toHaveLength(2);
-    for (const file of files) {
-      expect(await getMediaStorage().exists(file, "media")).toBe(true);
+    // What the upload stored, read from the storage's own listing rather than
+    // from the record, so a file the record forgets is still checked below.
+    const files = (await listed()).filter(file => !before.has(file));
+    // The original, its 480 px thumbnail and the two admin thumbnails, each
+    // by its stored name. Resized copies are made when first asked for, so
+    // the upload stored none.
+    for (const pattern of [
+      /-photo\.png$/,
+      /-thumb_photo\.png$/,
+      /-thumb_96_photo\.webp$/,
+      /-thumb_320_photo\.webp$/,
+    ]) {
+      expect(
+        files.filter(file => pattern.test(file)),
+        String(pattern)
+      ).toHaveLength(1);
     }
+    expect(files).toHaveLength(4);
+    // The record locates each of them, which is how the delete finds them.
+    expect(storedFilesOf(row).paths.sort()).toEqual([...files].sort());
     const copies = copyPathsOf(row);
     expect(copies.length).toBeGreaterThan(0);
     for (const copy of copies) {

@@ -65,7 +65,7 @@ import {
   scheduleTimeProblem,
   scheduleTimeProblemText,
   type ScheduleWay,
-} from "./schedule-publish";
+} from "./schedule-dialog";
 import { ScheduledWorkScheduleNote } from "./ScheduledWorkWarnings";
 import { ScheduleMomentField } from "./ScheduleMomentField";
 import { useMinuteClock } from "./useMinuteClock";
