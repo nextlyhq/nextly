@@ -363,6 +363,18 @@ export default defineConfig([
     // rebuild; every other chunk keeps the default name.
     outputOptions: {
       chunkFileNames: chunkFileName,
+      // The rules the editor's "Schedule…" and the scheduling dialog both
+      // read, in a chunk of their own. Left to the default, they land in a
+      // chunk of the editor's publish actions, so the dialog, loaded only
+      // once it is opened, counts the whole editor as its own code.
+      codeSplitting: {
+        groups: [
+          {
+            name: "release-scheduling",
+            test: /[\\/]src[\\/]components[\\/]features[\\/]releases[\\/](schedule-publish|useSchedulingInFlight)\.ts$/,
+          },
+        ],
+      },
       // No `@license` banners in the chunks: the bundled packages' licences
       // ship once, in `THIRD-PARTY-NOTICES` (`writeThirdPartyNotices`). The
       // `@__PURE__` annotations stay, so an application's bundler can still

@@ -341,18 +341,22 @@ describe("the editor's class values", () => {
   });
 
   it("follows an import inside the folder, and keeps one from outside apart", () => {
+    // Paths as `resolve` spells them on this system, as the reader resolves
+    // an import: on Windows `/editor` is `D:\editor`.
+    const editor = resolve("/editor");
     const files: Record<string, string> = {
-      "/editor/look.ts": 'export const INSIDE = "nx-pb-in flex";',
-      "/admin/shared.ts": 'export const OUTSIDE = "bg-destructive-700";',
+      [resolve(editor, "look.ts")]: 'export const INSIDE = "nx-pb-in flex";',
+      [resolve("/admin/shared.ts")]:
+        'export const OUTSIDE = "bg-destructive-700";',
     };
     const reading = readClasses(
-      "/editor/probe.tsx",
+      resolve(editor, "probe.tsx"),
       [
         'import { INSIDE } from "./look";',
         'import { OUTSIDE } from "../admin/shared";',
         "const A = () => <p className={`${INSIDE} ${OUTSIDE}`} />;",
       ].join("\n"),
-      "/editor",
+      editor,
       path => files[path] ?? null
     );
     expect(reading.classes).toEqual(["nx-pb-in", "flex"]);

@@ -13,7 +13,7 @@ import {
   type NamedClass,
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
-import { Toaster } from "@nextlyhq/ui";
+import { Toaster, toast } from "@nextlyhq/ui";
 import {
   act,
   cleanup,
@@ -24,7 +24,15 @@ import {
   within,
 } from "@testing-library/react";
 import * as React from "react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import type { EditClasses } from "../../styles/block-style-actions";
 import type { CatalogueFamilyView, FontCatalogue } from "./font-catalogue-view";
@@ -141,6 +149,17 @@ function WithFonts({
 
 afterEach(() => {
   cleanup();
+});
+
+// A toast closing when the file ends removes itself 200 ms later
+// (sonner's `TIME_BEFORE_UNMOUNT`), after the test environment is gone, and
+// React's state update then reads a `window` that no longer exists. Every
+// toast is dismissed and given that time while the environment is still here.
+afterAll(async () => {
+  act(() => {
+    toast.dismiss();
+  });
+  await act(() => new Promise(resolve => setTimeout(resolve, 250)));
 });
 
 beforeAll(() => {

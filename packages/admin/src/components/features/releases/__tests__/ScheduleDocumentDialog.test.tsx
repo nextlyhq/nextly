@@ -20,7 +20,7 @@ import { fireEvent, render, screen, waitFor } from "@admin/__tests__/utils";
 
 import { SCHEDULE_OUTCOME_ATTRIBUTE } from "../dialog-opener";
 import { instantFor, readerZone, wallTimeIn } from "../release-timezone";
-import { defaultScheduleWall } from "../schedule-publish";
+import { defaultScheduleWall } from "../schedule-dialog";
 import { quickChoiceWall } from "../schedule-quick-choices";
 import { ScheduleDocumentDialog } from "../ScheduleDocumentDialog";
 
