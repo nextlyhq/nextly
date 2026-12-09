@@ -44,7 +44,7 @@ async function toolsEvent(
     session.capture("command_run", {
       command: "schema pull",
       alias: false,
-      role: "none",
+      environment: "none",
       ...props,
     });
   }

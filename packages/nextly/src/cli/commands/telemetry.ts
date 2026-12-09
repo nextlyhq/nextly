@@ -1,20 +1,37 @@
 /**
- * `nextly telemetry` - manage CLI telemetry consent.
+ * `nextly telemetry`: whether this machine sends anonymous usage data, and why,
+ * and turning it on, off, or starting afresh.
  *
- * Sub-commands: status, enable, disable, reset.
+ * Sub-commands: status (with `--json`), enable, disable, reset. None of them
+ * sends anything: the program opens no usage data for them, and turning usage
+ * data off sends no last event.
  */
 
-import * as telemetry from "@nextlyhq/telemetry";
+import {
+  readMachineUsage,
+  resetMachineUsage,
+  resolveToolsUsage,
+  saveMachineUsageOff,
+  saveMachineUsageOn,
+  type ToolsOffReason,
+} from "@nextlyhq/telemetry";
 import type { Command } from "commander";
 
 import { createContext, type GlobalOptions } from "../context";
 import { reportDryRun } from "../dry-run";
-import { CLI_VERSION } from "../program";
+import { documentOf } from "../render/json-document";
+import { outputModeOf } from "../render/output-mode";
 
 /** The options of `enable`, `disable` and `reset`. */
 export interface TelemetryChangeOptions {
   /** Name the setting it would change; change nothing. @default false */
   dryRun?: boolean;
+}
+
+/** The options of `status`. */
+export interface TelemetryStatusOptions {
+  /** Print the answer as the one JSON document. @default false */
+  json?: boolean;
 }
 
 /**
@@ -29,17 +46,17 @@ interface SettingChange {
 
 const ENABLE: SettingChange = {
   sets: ["telemetry to enabled for this user"],
-  apply: () => telemetry.setEnabled(true),
+  apply: () => saveMachineUsageOn(),
   done: "Telemetry enabled. Thanks for helping improve Nextly.",
 };
 
 const DISABLE: SettingChange = {
   sets: ["telemetry to disabled for this user"],
-  apply: () => telemetry.setEnabled(false),
+  apply: () => saveMachineUsageOff(),
   done: "Telemetry disabled.",
 };
 
-// A reset replaces the whole stored consent with a fresh one, which is
+// A reset replaces the whole stored setting with a fresh one, which is
 // enabled and has not shown the notice: each of those is a change it makes.
 const RESET: SettingChange = {
   sets: [
@@ -47,55 +64,86 @@ const RESET: SettingChange = {
     "telemetry to enabled for this user",
     "the first-run telemetry notice to show again",
   ],
-  apply: () => telemetry.resetConsent(),
+  apply: () => resetMachineUsage(),
   done: "Telemetry consent reset. The first-run notice will show again.",
 };
 
-const REASONS: Record<string, string> = {
-  DO_NOT_TRACK: "DO_NOT_TRACK=1 is set",
-  "env-var": "NEXTLY_TELEMETRY_DISABLED=1 is set",
-  production: "NODE_ENV=production",
-  ci: "running in CI",
-  docker: "running in Docker",
-  "non-tty": "stdout is not a TTY",
-  config: "disabled in ~/.config/nextly/config.json",
+/** Each rule that turns usage data off, as `status` names it. */
+const BECAUSE: Readonly<Record<ToolsOffReason, string>> = {
+  DO_NOT_TRACK: "DO_NOT_TRACK is set",
+  NEXTLY_TELEMETRY_DISABLED: "NEXTLY_TELEMETRY_DISABLED is set",
+  "machine-setting":
+    "it is turned off on this machine (nextly telemetry enable turns it on)",
+  ci: "this run is in CI",
+  "deploy-build": "this run is a deploy build on a hosting platform",
 };
 
-async function withTelemetry(fn: () => void | Promise<void>): Promise<void> {
-  await telemetry.init({ cliName: "nextly", cliVersion: CLI_VERSION });
-  try {
-    await fn();
-  } finally {
-    await telemetry.shutdown();
-  }
+/** What `status` answers, in text and as the JSON document's result. */
+interface TelemetryStatus {
+  /** Whether a command run here now would send usage data. */
+  on: boolean;
+  /** The rule that turned it off; null while it is on. */
+  reason: ToolsOffReason | null;
+  /** That rule in words; null while it is on. */
+  because: string | null;
+}
+
+/**
+ * Whether usage data is on for a command run here now, and if not, which
+ * rule decided: the same guard and inputs a command's run reads, this
+ * process's environment (with the project's environment files read) and the
+ * machine's own setting.
+ */
+function telemetryStatus(
+  env: Readonly<Record<string, string | undefined>> = process.env
+): TelemetryStatus {
+  const decision = resolveToolsUsage({
+    env,
+    machineEnabled: readMachineUsage().enabled,
+  });
+  return decision.on
+    ? { on: true, reason: null, because: null }
+    : {
+        on: false,
+        reason: decision.reason,
+        because: BECAUSE[decision.reason],
+      };
+}
+
+/** The line `status` prints. */
+function telemetryStatusLine(status: TelemetryStatus): string {
+  return status.on
+    ? "Telemetry is on: no rule turns it off. What is sent: https://nextlyhq.com/docs/telemetry"
+    : `Telemetry is off: ${status.because ?? "unknown"}.`;
 }
 
 /** The action of `nextly telemetry status`, loaded when it runs. */
-export async function telemetryStatusAction(): Promise<void> {
-  await withTelemetry(() => {
-    const status = telemetry.getStatus();
-    if (!status.disabled) {
-      console.log(
-        "Telemetry is enabled. See https://nextlyhq.com/docs/telemetry"
-      );
-      return;
-    }
-    const reasonText = status.reason
-      ? (REASONS[status.reason] ?? status.reason)
-      : "unknown";
-    console.log(`Telemetry is disabled (${reasonText}).`);
-  });
+export function telemetryStatusAction(options: TelemetryStatusOptions): void {
+  const status = telemetryStatus();
+  if (outputModeOf({ json: options.json === true }, process.env) === "json") {
+    console.log(
+      JSON.stringify(
+        documentOf({
+          operation: { id: "telemetry.status", version: 1 },
+          command: ["telemetry", "status"],
+          outcome: { exitCode: 0, result: status },
+        })
+      )
+    );
+    return;
+  }
+  console.log(telemetryStatusLine(status));
 }
 
 /**
  * Makes `change`, or under `--dry-run` names it. A dry run does not open the
- * consent store: opening it writes the file when there is none yet.
+ * machine's store: opening it writes the file when there is none yet.
  */
-async function changeSetting(
+function changeSetting(
   change: SettingChange,
   options: TelemetryChangeOptions,
   cmd: Command
-): Promise<void> {
+): void {
   if (options.dryRun) {
     const globals: GlobalOptions = cmd.optsWithGlobals();
     reportDryRun(createContext(globals).logger, {
@@ -103,32 +151,30 @@ async function changeSetting(
     });
     return;
   }
-  await withTelemetry(() => {
-    change.apply();
-    console.log(change.done);
-  });
+  change.apply();
+  console.log(change.done);
 }
 
 /** The action of `nextly telemetry enable`, loaded when it runs. */
-export async function telemetryEnableAction(
+export function telemetryEnableAction(
   options: TelemetryChangeOptions,
   cmd: Command
-): Promise<void> {
-  await changeSetting(ENABLE, options, cmd);
+): void {
+  changeSetting(ENABLE, options, cmd);
 }
 
 /** The action of `nextly telemetry disable`, loaded when it runs. */
-export async function telemetryDisableAction(
+export function telemetryDisableAction(
   options: TelemetryChangeOptions,
   cmd: Command
-): Promise<void> {
-  await changeSetting(DISABLE, options, cmd);
+): void {
+  changeSetting(DISABLE, options, cmd);
 }
 
 /** The action of `nextly telemetry reset`, loaded when it runs. */
-export async function telemetryResetAction(
+export function telemetryResetAction(
   options: TelemetryChangeOptions,
   cmd: Command
-): Promise<void> {
-  await changeSetting(RESET, options, cmd);
+): void {
+  changeSetting(RESET, options, cmd);
 }
