@@ -13,7 +13,7 @@
  * Runs against whichever dialects the integration run configures; CI covers
  * SQLite, PostgreSQL and MySQL.
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { defineCollection, text } from "../../../config";
@@ -727,14 +727,23 @@ describe.each(getConfiguredTestDialects())("Inbox alerts (%s)", dialect => {
       subjectId: "s1",
       occurrence: "1",
     };
-    await notices.record({ ...input, data: { title: "Email" } });
-    fixedNow = new Set(["s1"]);
-    // The same occurrence reported again, changed, as the check asks.
-    duringCheck = async () => {
-      await notices.record({ ...input, data: { title: "Mail" } });
-    };
+    // The clock stands still, so both reports carry the same millisecond: the
+    // narrowest case, which a fast database otherwise meets only now and then.
+    // Only `Date` is faked; timers run, so the driver's own waits are as usual.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-06-01T10:00:00.000Z"));
+    try {
+      await notices.record({ ...input, data: { title: "Email" } });
+      fixedNow = new Set(["s1"]);
+      // The same occurrence reported again, changed, as the check asks.
+      duringCheck = async () => {
+        await notices.record({ ...input, data: { title: "Mail" } });
+      };
 
-    expect(await notices.counts(alice)).toMatchObject({ alerts: 1 });
+      expect(await notices.counts(alice)).toMatchObject({ alerts: 1 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps groups whose keys differ only in case apart, on every dialect", async () => {

@@ -37,13 +37,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** The paths of every request made so far, by either door. */
+/**
+ * The paths of every request made so far, by either door. The spies are typed
+ * for any method, so each call's arguments are read as unknown and narrowed.
+ */
 function requests(): string[] {
   return [
-    ...fetchSpy.mock.calls.map(([input]) =>
+    ...fetchSpy.mock.calls.map(([input]: unknown[]) =>
       input instanceof Request ? input.url : String(input)
     ),
-    ...xhrOpen.mock.calls.map(([, url]) => String(url)),
+    ...xhrOpen.mock.calls.map(([, url]: unknown[]) => String(url)),
   ];
 }
 

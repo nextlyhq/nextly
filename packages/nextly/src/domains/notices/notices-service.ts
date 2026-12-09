@@ -978,12 +978,25 @@ export class NoticesService {
       });
       if (current === undefined) return false;
       if (sameSnapshot(current.data, next.data)) return false;
+      // Always later than the write it replaces, even in the same
+      // millisecond: a close that read the old time and asks for it again
+      // must find the row changed, so a report written again while its
+      // check was asking stays open.
+      const updatedAt =
+        current.updatedAt === null
+          ? next.updatedAt
+          : new Date(
+              Math.max(
+                next.updatedAt.getTime(),
+                new Date(current.updatedAt).getTime() + 1
+              )
+            );
       const changed = await writer.updateCount(
         NOTICES_TABLE,
         {
           data: next.data,
           groupKey: next.groupKey,
-          updatedAt: next.updatedAt,
+          updatedAt,
           readAt: null,
           doneAt: null,
           resolvedAt: null,
