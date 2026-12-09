@@ -31,6 +31,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
   cp,
+  link,
   mkdir,
   mkdtemp,
   readdir,
@@ -1702,6 +1703,54 @@ async function unappliedFileChanges(
 }
 
 /**
+ * Puts each of `names` (every entry of `from` when none are given) into the
+ * empty folder `to`, as a hard link to the same file where the system allows
+ * one, else as a copy that keeps the file's change time.
+ *
+ * For a save's preview, which generates into a folder of its own holding the
+ * project's history. Copying every snapshot, each a copy of the whole schema,
+ * took most of a preview's time on a long history; a link is a name, not a
+ * copy. Safe because generating never writes into a file that exists: it
+ * creates new ones (`wx`, a rename over a temporary) and removes its own. The
+ * linked file is the same file, so the history's readers answer it from what
+ * they read of the folder itself (`readUnchanged`), as they do a copy that
+ * kept its change time.
+ */
+async function mirrorFiles(
+  from: string,
+  to: string,
+  names?: readonly string[]
+): Promise<void> {
+  const entries =
+    names === undefined
+      ? await readdir(from, { withFileTypes: true })
+      : names.map(name => ({ name, isDirectory: () => false }));
+  for (const entry of entries) {
+    const [source, target] = [join(from, entry.name), join(to, entry.name)];
+    if (entry.isDirectory()) {
+      await cp(source, target, { recursive: true, preserveTimestamps: true });
+      continue;
+    }
+    try {
+      await link(source, target);
+    } catch (error) {
+      // Another device (a temporary folder on its own file system) or a
+      // file system without hard links: a copy, keeping the change time.
+      if (!["EXDEV", "EPERM", "ENOTSUP", "EMLINK"].includes(errorCode(error))) {
+        throw error;
+      }
+      await cp(source, target, { preserveTimestamps: true });
+    }
+  }
+}
+
+/** The system error code `error` carries, or "" where it carries none. */
+function errorCode(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" ? code : "";
+}
+
+/**
  * What the save would write, generated as the save generates it into a
  * scratch folder holding the latest snapshots, with nothing written where the
  * app reads: the files, and each column the save also brings to the one
@@ -1716,13 +1765,16 @@ export async function previewCollectionSave(
   try {
     const meta = join(deps.migrationsDir, "meta");
     if (existsSync(meta)) {
-      await cp(meta, join(scratch, "meta"), { recursive: true });
+      await mkdir(join(scratch, "meta"));
+      await mirrorFiles(meta, join(scratch, "meta"));
       // And each snapshot's migration file beside it: a snapshot counts as
       // written only with its file there (`recordedSnapshotNames`), so
       // without them the preview would start from no snapshot at all.
-      for (const file of await sqlFiles(deps.migrationsDir)) {
-        await cp(join(deps.migrationsDir, file), join(scratch, file));
-      }
+      await mirrorFiles(
+        deps.migrationsDir,
+        scratch,
+        await sqlFiles(deps.migrationsDir)
+      );
     }
     const files = await writeFiles(
       { ...deps, migrationsDir: scratch },

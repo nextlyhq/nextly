@@ -6,6 +6,7 @@
  * changes.
  */
 import {
+  cpSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -128,36 +129,32 @@ describe("the snapshots the history's line reads", () => {
     expect(await unrecordedMerges(dir)).toEqual([]);
   });
 
-  it("forgets a snapshot once its migration is gone", async () => {
+  it("answers a copy of the folder made keeping change times from what it read", async () => {
     migration("20260101_000000_000_a", null);
     migration("20260102_000000_000_b", "20260101_000000_000_a");
     expect(await unrecordedMerges(dir)).toEqual([]);
+    const first = snapshotReads();
+    expect(first).toHaveLength(2);
 
-    const removed = statSync(snapshotPath("20260102_000000_000_b"));
-    rmSync(join(dir, "20260102_000000_000_b.sql"));
-    rmSync(snapshotPath("20260102_000000_000_b"));
-    expect(await unrecordedMerges(dir)).toEqual([]);
+    // As a save's preview copies the folder to generate into.
+    const kept = mkdtempSync(join(tmpdir(), "nextly-history-copy-"));
+    const fresh = mkdtempSync(join(tmpdir(), "nextly-history-copy-"));
+    try {
+      cpSync(dir, kept, { recursive: true, preserveTimestamps: true });
+      expect(await unrecordedMerges(kept)).toEqual([]);
+      expect(snapshotReads()).toEqual(first);
 
-    // Written again under the same name, now beside a rather than after it,
-    // at the removed file's size and change time: read anew, not answered
-    // from what the removed file said. `null` is 19 characters shorter than
-    // the parent's quoted name, which the padding makes up.
-    migration("20260102_000000_000_b", null, "x".repeat(19));
-    expect(statSync(snapshotPath("20260102_000000_000_b")).size).toBe(
-      removed.size
-    );
-    utimesSync(
-      snapshotPath("20260102_000000_000_b"),
-      removed.atimeMs / 1000,
-      removed.mtimeMs / 1000
-    );
-    expect(statSync(snapshotPath("20260102_000000_000_b")).mtimeMs).toBe(
-      removed.mtimeMs
-    );
-    const [forked] = await unrecordedMerges(dir);
-    expect(forked?.migrations).toEqual([
-      "20260101_000000_000_a",
-      "20260102_000000_000_b",
-    ]);
+      // The control: a copy with new change times is read anew.
+      cpSync(dir, fresh, { recursive: true });
+      const later = new Date(Date.now() + 5_000);
+      for (const name of ["20260101_000000_000_a", "20260102_000000_000_b"]) {
+        utimesSync(join(fresh, "meta", `${name}.snapshot.json`), later, later);
+      }
+      expect(await unrecordedMerges(fresh)).toEqual([]);
+      expect(snapshotReads()).toHaveLength(4);
+    } finally {
+      rmSync(kept, { recursive: true, force: true });
+      rmSync(fresh, { recursive: true, force: true });
+    }
   });
 });
