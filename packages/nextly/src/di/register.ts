@@ -435,6 +435,10 @@ import {
 import { registerConfigTablesQuietly } from "./register-config-tables";
 import { forgetRegisteredLocalization } from "./registered-localization";
 import {
+  publishRegistrationMode,
+  type RegistrationMode,
+} from "./registration-mode";
+import {
   registerAuthServices,
   registerCollectionServices,
   registerComponentServices,
@@ -930,6 +934,13 @@ export interface RegisterServicesOptions {
    * `NODE_ENV` says.
    */
   start?: boolean;
+  /**
+   * How the start goes (`RegistrationMode`): `full` unless given; `plan-only` for a dry run, which
+   * serves the schema as stored and makes no schema or review-state write of its own.
+   *
+   * @experimental
+   */
+  mode?: RegistrationMode;
 }
 
 export async function registerServices(
@@ -1158,6 +1169,8 @@ async function registerServicesOnce(
   }
 
   const structure = startStructureOf(config, options);
+  // Published before any plugin context is made, so each reads the mode it started in.
+  publishRegistrationMode(structure.planOnly ? "plan-only" : "full");
 
   // ----------------------------------------
   // Layer 1: Create and Connect Adapter
@@ -1239,7 +1252,8 @@ async function registerServicesOnce(
     adapterDrizzleDb,
     resolvedLogger,
     bootExtensionSchema,
-    "before the hold"
+    "before the hold",
+    structure.takesHold
   );
 
   // Migrations at start, where the app turns them on: `nextly migrate` run by
@@ -1251,16 +1265,19 @@ async function registerServicesOnce(
   // them: the start serves through it, and a plugin it leaves behind is
   // refused below (`assertBootPluginSchemaVersions`), naming the consent.
   let consentRefusal: ConsentRefusal | undefined;
-  const migratedAtBoot = await withStartRegistrationsSetAside(
-    async () =>
-      await runBootMigrations(config, transformedConfig, deferredExtends, {
-        adapter,
-        logger: resolvedLogger,
-        onDataLossRefusal: refusal => {
-          consentRefusal = refusal;
-        },
-      })
-  );
+  // A plan-only start migrates nothing, whatever the setting.
+  const migratedAtBoot =
+    !structure.planOnly &&
+    (await withStartRegistrationsSetAside(
+      async () =>
+        await runBootMigrations(config, transformedConfig, deferredExtends, {
+          adapter,
+          logger: resolvedLogger,
+          onDataLossRefusal: refusal => {
+            consentRefusal = refusal;
+          },
+        })
+    ));
   // After the migrations at start where they run, which record their
   // expiries through the ledger they lend themselves, on their own
   // transaction, as `nextly migrate` does.
@@ -1358,7 +1375,8 @@ async function registerServicesOnce(
         adapterDrizzleDb,
         resolvedLogger,
         bootExtensionSchema,
-        "inside the hold"
+        "inside the hold",
+        structure.takesHold
       );
 
       await publishStoredRecordingPolicies(adapter, transformedConfig);
@@ -1578,7 +1596,8 @@ async function registerServicesOnce(
       // so does a production start that applied its own migrations, as `nextly migrate` would
       // have. Any other production start reads nothing of the schema, so there `nextly migrate`,
       // the deploy step, does this instead (`followWorkflowsAfterMigrate`).
-      if (!isProductionRuntime() || migratedAtBoot) {
+      // A plan-only start changes no review state.
+      if (!structure.planOnly && (!isProductionRuntime() || migratedAtBoot)) {
         // Review state follows the workflows this boot registered, then approvals given under an
         // earlier definition are withdrawn (`followRegisteredWorkflows`). Not where a Builder
         // registry could not be read: the entities it holds are unknown, and following would remove
@@ -1618,7 +1637,9 @@ async function registerServicesOnce(
       );
 
       return registry;
-    }
+    },
+    // A plan-only start holds no lock: it writes no schema.
+    structure.takesHold
   );
 
   await checkForeignKeysToCodeFirstTables(adapter, bootExtensionSchema);
@@ -3551,9 +3572,11 @@ async function assertBootPluginInstallStates(
    * finished; before the hold otherwise, which is wherever the migrations at
    * start can run, so it judges before them.
    */
-  where: "before the hold" | "inside the hold"
+  where: "before the hold" | "inside the hold",
+  /** Whether this start takes the development hold (`StartStructure.takesHold`). */
+  takesHold: boolean
 ): Promise<void> {
-  if ((where === "inside the hold") !== takesDevelopmentStartHold()) return;
+  if ((where === "inside the hold") !== takesHold) return;
   const plugins = transformedConfig.plugins ?? [];
   if (plugins.length === 0) return;
   const [
@@ -4100,6 +4123,13 @@ interface StartStructure {
    * production one, and a production one only through the migrations at start.
    */
   mayDefine: boolean;
+  /**
+   * A plan-only start (`RegistrationMode`): served as a production start is,
+   * with no migrations at start and no schema or review-state write.
+   */
+  planOnly: boolean;
+  /** Whether this start holds the schema lock around its schema writes. */
+  takesHold: boolean;
 }
 
 /**
@@ -4112,8 +4142,12 @@ function startStructureOf(
   config: NextlyServiceConfig,
   options: RegisterServicesOptions
 ): StartStructure {
-  const productionStart = options.start === true && isProductionStart();
+  const planOnly = options.mode === "plan-only";
+  // A plan-only start serves the stored schema as a production start does.
+  const productionStart =
+    planOnly || (options.start === true && isProductionStart());
   const migratesAtStart =
+    !planOnly &&
     productionStart &&
     config.db?.runMigrationsOnBoot === true &&
     !isNextBuildPhase();
@@ -4121,6 +4155,8 @@ function startStructureOf(
     productionStart,
     migratesAtStart,
     mayDefine: !productionStart || migratesAtStart,
+    planOnly,
+    takesHold: !planOnly && takesDevelopmentStartHold(),
   };
 }
 

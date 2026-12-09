@@ -233,6 +233,7 @@ async function commandOutcome(
       const actor: DocumentActor = {
         person: gate.kind === "person" ? gate.person.name : null,
       };
+      const dryRun = command.opts<{ dryRun?: boolean }>().dryRun === true;
       const ask = () =>
         operations.run(
           {
@@ -240,7 +241,7 @@ async function commandOutcome(
             input,
             door,
             caller,
-            dryRun: command.opts<{ dryRun?: boolean }>().dryRun === true,
+            dryRun,
           },
           { approval: LOCAL_AND_DEPLOY_APPROVALS, site: LOCAL_SITE }
         );
@@ -248,7 +249,7 @@ async function commandOutcome(
         operation.permission.kind === "project"
           ? // Project work reaches no site data, so nothing is booted for it.
             await ask()
-          : await bootedFor(operation, loaded, adapter, globals, ask);
+          : await bootedFor(operation, loaded, adapter, globals, dryRun, ask);
       if (outcome.plan !== undefined) keepPlan(outcome.plan);
       return renderedOutcome(outcome, target(), actor);
     } finally {
@@ -269,13 +270,15 @@ async function commandOutcome(
 
 /**
  * `ask`, with the site booted on `adapter` as the app configures it, and torn down after, once
- * the event handlers the run set off have finished or had their time.
+ * the event handlers the run set off have finished or had their time. A dry run's start is
+ * plan-only: it serves the schema as stored and writes none of its own.
  */
 async function bootedFor(
   operation: OperationDefinition,
   loaded: Awaited<ReturnType<typeof loadConfig>>,
   adapter: DrizzleAdapter,
   globals: GlobalOptions,
+  dryRun: boolean,
   ask: () => Promise<OperationRunOutcome>
 ): Promise<OperationRunOutcome> {
   const cause = Symbol(operation.id);
@@ -286,6 +289,8 @@ async function bootedFor(
       adapter,
       logger: createContext(globals).logger,
       projectRoot: loaded.projectRoot,
+      // A dry run changes nothing, the start included: it serves the schema as stored.
+      mode: dryRun ? "plan-only" : "full",
       running: {
         name: `\`nextly ${operation.command.join(" ")}\``,
         logContext: { operation: operation.id },

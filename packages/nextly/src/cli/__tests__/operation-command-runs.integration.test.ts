@@ -8,9 +8,10 @@
  *
  * - a list, a create from field flags and from `--data`, and a change: each its one JSON
  *   document, on the local door, acting as the chosen person, and the database changed;
- * - a dry run of the change: its plan, the operation's `run` never called, no statement that
- *   writes from inside the run path, and none, from anywhere in the run, that writes the entry it
- *   plans on;
+ * - a dry run of the change: its plan, the operation's `run` never called, and not one statement
+ *   that writes, from the first connection to the last: the start is plan-only, so even with a
+ *   newly configured collection and a changed workflow it creates no table and withdraws no
+ *   approval; a full start in the same setup does both (the control);
  * - an editor lacking `update-settings`: refused, exit 2, the permission named, the operation's
  *   code never called and nothing changed; their own permission still runs (the control);
  * - input the schema refuses: exit 1, nothing called;
@@ -38,9 +39,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createScratchDatabase } from "../../__tests__/helpers/fresh-database";
 import { recordStatements } from "../../__tests__/helpers/record-statements";
 import { defineConfig } from "../../collections/config/define-config";
+import { defineCollection, text } from "../../config";
 import { createAdapter } from "../../database/factory";
 import {
   giveRole,
+  partOf,
+  person,
+  stateOf,
+  versionOf,
   role,
 } from "../../domains/workflows/__tests__/helpers/step-harness";
 import {
@@ -49,12 +55,16 @@ import {
   localFixtures,
   type LocalFixtures,
 } from "../../operations/__tests__/local-door-fixtures";
+import { reviewWorkflow } from "../../domains/workflows/preset";
+import { takeWorkflowStep } from "../../domains/workflows/steps";
+import type { Workflow } from "../../domains/workflows/types";
 import { spiesOf } from "../../operations/__tests__/run-fixtures";
 import type { OperationDefinition } from "../../operations/definition";
 import {
   createTestNextly,
   getConfiguredTestDialects,
   type TestDialect,
+  type TestNextly,
 } from "../../plugins/test-nextly";
 import { _resetEnvCache } from "../../shared/lib/env";
 import { loadCliEnvironment } from "../environment";
@@ -166,7 +176,17 @@ async function databaseFor(dialect: TestDialect): Promise<string> {
  */
 async function install(
   dialect: TestDialect,
-  { people = true }: { people?: boolean } = {}
+  {
+    people = true,
+    also = [],
+    seed,
+  }: {
+    people?: boolean;
+    /** Collections the site was set up with beside the fixtures'. */
+    also?: readonly ReturnType<typeof defineCollection>[];
+    /** More set up on the booted site, before it is shut down. */
+    seed?: (n: TestNextly) => Promise<void>;
+  } = {}
 ): Promise<{ postId: string }> {
   const url = await databaseFor(dialect);
   vi.stubEnv("DB_DIALECT", dialect);
@@ -178,7 +198,7 @@ async function install(
   );
   _resetEnvCache();
   const n = await createTestNextly({
-    collections: FIXTURE_COLLECTIONS,
+    collections: [...FIXTURE_COLLECTIONS, ...also],
     adapter: await createAdapter({ type: dialect, url } as Parameters<
       typeof createAdapter
     >[0]),
@@ -206,6 +226,7 @@ async function install(
       collection: FIXTURE_POSTS,
       data: { title: "Spring menu", state: "draft" },
     });
+    await seed?.(n);
     return { postId: String((post.item as { id: unknown }).id) };
   } finally {
     await n.destroy();
@@ -338,6 +359,82 @@ async function recorderFor(dialect: TestDialect) {
   }
 }
 
+/** A collection under review by `workflow`, this file's own table. */
+const reviewed = (workflow: Workflow) =>
+  defineCollection({
+    slug: "opc-reviewed",
+    dbName: "opc_reviewed",
+    status: true,
+    versions: { drafts: true },
+    workflow,
+    fields: [text({ name: "title" })],
+  });
+
+/** A collection the site was never set up with: the next full start creates its table. */
+const NOTES = defineCollection({
+  slug: "opc-notes",
+  dbName: "opc_notes",
+  fields: [text({ name: "title" })],
+});
+
+/** The workflows: `echo` has `desk`'s definition under another slug, which withdraws approvals. */
+const DESK = reviewWorkflow({ slug: "desk" });
+const ECHO = reviewWorkflow({ slug: "echo" });
+
+/** A draft of the reviewed collection, submitted and approved by Rita; its ID. */
+async function approvedDraft(n: TestNextly): Promise<string> {
+  const rita = await person(n, "rita", [["approve", "opc-reviewed"]]);
+  const created = await n.nextly.create({
+    collection: "opc-reviewed",
+    data: { title: "Draft" },
+    overrideAccess: true,
+  });
+  const id = String((created.item as { id: unknown }).id);
+  for (const [step, caller] of [
+    ["submit", { kind: "system" }],
+    ["approve", rita],
+  ] as const) {
+    const current = await stateOf(n, partOf("opc-reviewed", id, null));
+    await takeWorkflowStep(n.adapter, {
+      document: {
+        scopeKind: "collection",
+        scopeSlug: "opc-reviewed",
+        entryId: id,
+      },
+      step,
+      parts: [null],
+      seen: [
+        {
+          part: null,
+          revision: current?.revision ?? 0,
+          version: await versionOf(n, "opc-reviewed", id, null),
+        },
+      ],
+      caller,
+    });
+  }
+  return id;
+}
+
+/** The review state of the approved draft, and whether the new collection's table exists. */
+async function startEffects(
+  dialect: TestDialect,
+  id: string
+): Promise<{ approved: boolean; notesTable: boolean }> {
+  const adapter = await ownConnection(dialect);
+  try {
+    const states = await adapter.executeQuery<{ approved_by: unknown }>(
+      `SELECT approved_by FROM nextly_review_states WHERE scope_slug = 'opc-reviewed' AND entry_id = '${id}'`
+    );
+    return {
+      approved: states.length === 1 && states[0]?.approved_by !== null,
+      notesTable: await adapter.tableExists("dc_opc_notes"),
+    };
+  } finally {
+    await adapter.disconnect();
+  }
+}
+
 describe.each(getConfiguredTestDialects())(
   "a listed operation run as a command (%s)",
   (dialect: TestDialect) => {
@@ -406,7 +503,7 @@ describe.each(getConfiguredTestDialects())(
       ]);
     });
 
-    it("answers a dry run with the plan, the run path writing nothing and nothing it plans on written", async () => {
+    it("answers a dry run with the plan, writing nothing from its first connection to its last", async () => {
       const { postId } = await install(dialect);
       await choose("ada");
 
@@ -456,14 +553,84 @@ describe.each(getConfiguredTestDialects())(
           .filter(call => /opld_fixture_posts/.test(call.text))
           .map(call => call.text)
       ).toEqual([]);
-      // And nothing is written while the plan runs: it reads only. The boot before it may write
-      // its own bookkeeping, as every command that boots the site in development does.
-      expect(
-        writes.filter(call => call.context === true).map(call => call.text)
-      ).toEqual([]);
+      // And nothing is written at all: the plan reads only, and the start before it is
+      // plan-only, so it takes no lock and syncs nothing.
+      expect(writes.map(call => call.text)).toEqual([]);
       expect(await posts(dialect)).toEqual([
         { title: "Spring menu", state: "draft" },
       ]);
+    });
+
+    /**
+     * The site as it was set up, with a draft approved under `desk`; the configuration the
+     * commands load now attaches the reviewed collection to `echo`, which withdraws the approval
+     * at a full start, and adds a collection whose table a full start creates.
+     */
+    async function changedSince(): Promise<{
+      postId: string;
+      reviewedId: string;
+    }> {
+      let reviewedId = "";
+      const { postId } = await install(dialect, {
+        also: [reviewed(DESK)],
+        seed: async n => {
+          reviewedId = await approvedDraft(n);
+        },
+      });
+      await choose("ada");
+      state.config = defineConfig({
+        collections: [...FIXTURE_COLLECTIONS, reviewed(ECHO), NOTES],
+      });
+      expect(await startEffects(dialect, reviewedId)).toEqual({
+        approved: true,
+        notesTable: false,
+      });
+      return { postId, reviewedId };
+    }
+
+    it("starts a dry run plan-only: a new collection and a changed workflow, and not one write", async () => {
+      const { postId, reviewedId } = await changedSince();
+
+      const recorder = await recorderFor(dialect);
+      let dry: Ran;
+      try {
+        dry = await nextly(
+          ["fixture-posts", "feature", "--id", postId, "--dry-run", "--json"],
+          operations
+        );
+      } finally {
+        recorder.uninstall();
+      }
+
+      expect(dry.code, dry.out).toBe(0);
+      expect(dry.document).toMatchObject({
+        ok: true,
+        plan: { level: "change", steps: ['Feature "Spring menu"'] },
+      });
+      // The instrument saw the run: the start's reads and the plan's.
+      expect(
+        recorder.statements.some(text => /opld_fixture_posts/.test(text))
+      ).toBe(true);
+      expect(recorder.statements.filter(text => WRITES.test(text))).toEqual([]);
+      expect(await startEffects(dialect, reviewedId)).toEqual({
+        approved: true,
+        notesTable: false,
+      });
+    });
+
+    it("still syncs at a full start in the same setup (the control)", async () => {
+      const { reviewedId } = await changedSince();
+
+      const listed = await nextly(
+        ["fixture-posts", "list", "--json"],
+        operations
+      );
+
+      expect(listed.code, listed.out).toBe(0);
+      expect(await startEffects(dialect, reviewedId)).toEqual({
+        approved: false,
+        notesTable: true,
+      });
     });
 
     it("refuses an editor what they lack, exit 2, naming the permission, with nothing changed", async () => {

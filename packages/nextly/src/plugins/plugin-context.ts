@@ -26,6 +26,10 @@ import type { PluginAuthApi } from "../auth/plugin-auth-api";
 import { runAsPrincipal } from "../auth/principal-scope";
 import type { CollectionConfig } from "../collections/config/define-collection";
 import type { NextlyServiceConfig } from "../di/register";
+import {
+  registrationMode,
+  type RegistrationMode,
+} from "../di/registration-mode";
 import type { CollectionRegistryService } from "../domains/collections/services/collection-registry-service";
 import { collectionFields } from "../domains/collections/services/collection-utils";
 import type { StoredReads } from "../domains/collections/services/stored-field-read";
@@ -995,6 +999,13 @@ export interface PluginContext {
    * e.g. "0.0.2-alpha.21".
    */
   nextlyVersion: string;
+
+  /**
+   * @experimental How this start began (`RegistrationMode`): `plan-only` for a dry run, which
+   * must change nothing, so a plugin's `init` can skip writes of its own; `full` otherwise. Read
+   * only. Left out by a context made outside a start.
+   */
+  readonly startMode?: RegistrationMode;
 
   /**
    * @experimental Resolved names for this plugin's own entities. Read
@@ -3238,6 +3249,7 @@ export function createPluginContext(
     logger,
     events,
     nextlyVersion: getCoreVersion(),
+    startMode: registrationMode(),
     self,
     config: pluginConfigView(config),
     hooks: pluginHooks,
