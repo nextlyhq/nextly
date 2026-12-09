@@ -1349,9 +1349,10 @@ describe.each(getConfiguredTestDialects())(
         data: { title: "Held", status: "draft" } as never,
       })) as unknown as { item?: { id?: string }; id?: string };
       const entryId = String(created.item?.id ?? created.id);
-      const held: { release: string; member: string } = {
+      const held: { release: string; member: string; draft: string } = {
         release: "",
         member: "",
+        draft: "",
       };
       const later = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
       const jobs = (name: string, run: () => Promise<void>) => ({
@@ -1414,6 +1415,28 @@ describe.each(getConfiguredTestDialects())(
             ...as,
           });
         }),
+        releases("releases.update", async () => {
+          await site.t.nextly.releases.update({
+            id: held.release,
+            title: "Probed, renamed",
+            ...as,
+          });
+        }),
+        {
+          // The draft it deletes is made first, so the delete alone is
+          // judged.
+          ...releases("releases.delete", async () => {
+            await site.t.nextly.releases.delete({ id: held.draft, ...as });
+          }),
+          prepare: async () => {
+            held.draft = (
+              await site.t.nextly.releases.create({
+                title: "Probed, dropped",
+                ...as,
+              })
+            ).id;
+          },
+        },
         releases("releases.cancel", async () => {
           await site.t.nextly.releases.cancel({ id: held.release, ...as });
         }),

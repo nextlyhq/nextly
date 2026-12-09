@@ -917,23 +917,28 @@ async function recordChange(
 const RELEASE_ROWS_NAMESPACE: typeof RELEASE_ACTIVITY_COLLECTION =
   "content-releases";
 
+/** The activity row one person's change to a release writes. */
+interface ReleaseChangeRow {
+  action: "create" | "update" | "delete";
+  /** What a person did beyond a change of the release's own details. */
+  operation?: string;
+  /** For a change of its details: which moved, by name. */
+  changedFields?: readonly string[];
+}
+
 /**
  * What each release event a person's change records says in the activity
  * log: the row's action and the `operation` it names, or nothing for an
- * event recorded another way. A rename, a new description and a deletion are
- * recorded after their commit (`recordReleaseActivity`); a run started,
- * published or stopped by the drain is the release's run row
- * (`release-run-rows`).
+ * event recorded another way. A rename and a new description are one change
+ * of the release's details, recorded as one row by the change itself
+ * (`updateReleaseDetails`), not one per event; a run started, published or
+ * stopped by the drain is the release's run row (`release-run-rows`).
  */
 const CHANGE_ROWS: Readonly<
-  Partial<
-    Record<
-      ReleaseContentEventKind,
-      { action: "create" } | { action: "update"; operation: string }
-    >
-  >
+  Partial<Record<ReleaseContentEventKind, ReleaseChangeRow>>
 > = {
   created: { action: "create" },
+  deleted: { action: "delete" },
   scheduled: { action: "update", operation: "scheduled" },
   rescheduled: { action: "update", operation: "rescheduled" },
   publishNow: { action: "update", operation: "publish-now" },
@@ -977,8 +982,29 @@ async function recordReleaseChangeIn(
   event: ReleaseEventInput
 ): Promise<void> {
   const row = CHANGE_ROWS[event.kind];
-  const actor = requestActorOf(event.actor);
-  if (row === undefined || actor === null) return;
+  if (row === undefined) return;
+  await writeReleaseRowIn(tx, releaseId, event.actor, {
+    ...row,
+    ...memberOf(event),
+  });
+}
+
+/**
+ * Write, in `tx`, the activity row of a person's change to release
+ * `releaseId`, as `by`: named by the release's id and its title as the
+ * transaction reads it, with the state it is in (for a deletion, the one it
+ * was deleted in, read before the release's row goes). Nothing for the
+ * system, or for a release this transaction no longer holds. Through the
+ * strict path (`recordSettingsActivityIn`).
+ */
+async function writeReleaseRowIn(
+  tx: ReleasesTxApi,
+  releaseId: string,
+  by: ReleaseEventActor,
+  row: ReleaseChangeRow & { member?: Record<string, unknown> }
+): Promise<void> {
+  const actor = requestActorOf(by);
+  if (actor === null) return;
   const [release] = await tx.select<{ title: string; state: string }>(
     RELEASES,
     {
@@ -992,10 +1018,13 @@ async function recordReleaseChangeIn(
     collection: RELEASE_ROWS_NAMESPACE,
     entityId: releaseId,
     entityTitle: release.title,
+    ...(row.changedFields === undefined
+      ? {}
+      : { changedFields: row.changedFields }),
     metadata: {
       state: release.state,
-      ...("operation" in row ? { operation: row.operation } : {}),
-      ...memberOf(event),
+      ...(row.operation === undefined ? {} : { operation: row.operation }),
+      ...(row.member === undefined ? {} : { member: row.member }),
     },
     actor,
   });
@@ -2657,6 +2686,13 @@ export class ReleasesRepository {
         { current, next, changed },
         by
       );
+      // One row for the change, naming the details that moved, in its own
+      // transaction: a rename and a new description saved together are one
+      // change, though each records its own event.
+      await writeReleaseRowIn(tx, id, by, {
+        action: "update",
+        changedFields: changed,
+      });
       return { row: { ...next, revision: current.revision + 1 }, changed };
     });
   }

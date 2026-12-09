@@ -39,7 +39,6 @@ import {
 } from "../../../plugins/test-nextly";
 import { createDynamicHandlers } from "../../../routeHandler";
 import { ServiceContainer } from "../../../services/index";
-import type { ReleaseActivityEntry } from "../release-activity";
 import { ReleasesRepository, type ReleasesDbApi } from "../releases-repository";
 import { ReleasesService } from "../services/releases-service";
 
@@ -188,12 +187,12 @@ async function competingWrite(
  * A release service over the real database whose FIRST repository
  * transaction has another request's write land just before it opens and
  * just after it commits. Trusted, so the case is the interleaving and not
- * authority; the entries it records are kept for the case to read.
+ * authority; the rows its changes record are read from the activity log.
  */
 function interleavedService(
   t: TestNextly,
   around: { before?: () => Promise<void>; after?: () => Promise<void> }
-): { svc: ReleasesService; recorded: ReleaseActivityEntry[] } {
+): { svc: ReleasesService } {
   const base = t.adapter as unknown as ReleasesDbApi;
   let first = true;
   const db = new Proxy(base, {
@@ -212,7 +211,6 @@ function interleavedService(
       return typeof value === "function" ? value.bind(target) : value;
     },
   });
-  const recorded: ReleaseActivityEntry[] = [];
   const svc = new ReleasesService({
     repository: new ReleasesRepository(db),
     targets: {
@@ -228,11 +226,8 @@ function interleavedService(
       new Set(members.map(member => member.id)),
     // A rename asks no document check; the stub answers every one as ready.
     checks: READY_CHECKS,
-    recordActivity: async entry => {
-      recorded.push(entry);
-    },
   });
-  return { svc, recorded };
+  return { svc };
 }
 
 async function titleOf(t: TestNextly, id: string): Promise<string | null> {
@@ -312,6 +307,16 @@ async function releaseActivity(t: TestNextly): Promise<ActivityRow[]> {
       and: [{ column: "collection", op: "=", value: "content-releases" }],
     },
   });
+}
+
+/**
+ * A release's rows for a change of its details or its deletion: those that
+ * name no operation (`operation` marks every other change to it).
+ */
+async function detailRows(t: TestNextly, id: string): Promise<ActivityRow[]> {
+  return (await releaseActivity(t)).filter(
+    row => row.entryId === id && metadataOf(row).operation === undefined
+  );
 }
 
 function metadataOf(row: ActivityRow): Record<string, unknown> {
@@ -416,14 +421,14 @@ describe.each(getConfiguredTestDialects())(
       const release = await t.nextly.releases.create({ title: "Old" });
       // Another request sets the same title after this one could have read
       // the release, and before its transaction takes the lock.
-      const { svc, recorded } = interleavedService(t, {
+      const { svc } = interleavedService(t, {
         before: () => competingWrite(t, release.id, { title: "Launch" }),
       });
 
       const answered = await svc.update(
         release.id,
         { title: "Launch" },
-        { userId: null, overrideAccess: true }
+        { userId: founder!, overrideAccess: true }
       );
 
       expect(answered).toMatchObject({ title: "Launch", revision: 0 });
@@ -431,30 +436,32 @@ describe.each(getConfiguredTestDialects())(
       // on did not move, and nothing was recorded as its change.
       const stored = await t.nextly.releases.findByID({ id: release.id });
       expect(stored?.revision).toBe(0);
-      expect(recorded).toEqual([]);
+      expect(await detailRows(t, release.id)).toEqual([]);
     });
 
     it("answers and records the row a rename wrote, not a later one", async () => {
       const t = await boot(dialect);
       const release = await t.nextly.releases.create({ title: "Old" });
       // Another request renames it again the moment this one commits.
-      const { svc, recorded } = interleavedService(t, {
+      const { svc } = interleavedService(t, {
         after: () => competingWrite(t, release.id, { title: "Someone else's" }),
       });
 
       const answered = await svc.update(
         release.id,
         { title: "Launch" },
-        { userId: null, overrideAccess: true }
+        { userId: founder!, overrideAccess: true }
       );
 
       expect(answered).toMatchObject({ title: "Launch", revision: 1 });
-      expect(recorded).toHaveLength(1);
-      expect(recorded[0]).toMatchObject({
+      const rows = await detailRows(t, release.id);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
         action: "update",
-        release: { id: release.id, title: "Launch" },
-        changedFields: ["title"],
+        userId: founder,
+        entryTitle: "Launch",
       });
+      expect(metadataOf(rows[0])).toMatchObject({ changedFields: ["title"] });
       // The control: the later write did land, so the answer above is this
       // request's own row and not the stored one.
       expect(await titleOf(t, release.id)).toBe("Someone else's");
@@ -465,21 +472,24 @@ describe.each(getConfiguredTestDialects())(
       const release = await t.nextly.releases.create({ title: "Old" });
       // Another request renames it after this one could have read it, and
       // before its delete takes the lock: the deleted row carries that title.
-      const { svc, recorded } = interleavedService(t, {
+      const { svc } = interleavedService(t, {
         before: () => competingWrite(t, release.id, { title: "Renamed" }),
       });
 
       const deleted = await svc.delete(release.id, {
-        userId: null,
+        userId: founder!,
         overrideAccess: true,
       });
 
       expect(deleted).toMatchObject({ id: release.id, title: "Renamed" });
-      expect(recorded).toHaveLength(1);
-      expect(recorded[0]).toMatchObject({
+      const rows = await detailRows(t, release.id);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
         action: "delete",
-        release: { id: release.id, title: "Renamed", state: "draft" },
+        userId: founder,
+        entryTitle: "Renamed",
       });
+      expect(metadataOf(rows[0])).toMatchObject({ state: "draft" });
       expect(await t.nextly.releases.findByID({ id: release.id })).toBeNull();
     });
 

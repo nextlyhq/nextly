@@ -682,6 +682,96 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
+    it("records a rename and a deletion in their own transaction, a rename as one row naming the details that moved", async () => {
+      const { t, founder } = await boot(dialect);
+      const kept = await t.nextly.releases.create({
+        title: "Spring launch",
+        description: "Old notes",
+        ...person(founder),
+      });
+      const dropped = await t.nextly.releases.create({
+        title: "Dropped",
+        ...person(founder),
+      });
+
+      await t.nextly.releases.update({
+        id: kept.id,
+        title: "Summer launch",
+        description: "New notes",
+        ...person(founder),
+      });
+      // Saved again as it stands: nothing moved, no row.
+      await t.nextly.releases.update({
+        id: kept.id,
+        title: "Summer launch",
+        ...person(founder),
+      });
+      await t.nextly.releases.delete({ id: dropped.id, ...person(founder) });
+
+      const rows = await releaseRows(t);
+      const renamed = rows.filter(
+        row => row.entryId === kept.id && row.action === "update"
+      );
+      expect(renamed).toHaveLength(1);
+      expect(renamed[0]).toMatchObject({
+        userId: founder,
+        entryTitle: "Summer launch",
+      });
+      expect(factsOf(renamed[0])).toEqual({
+        state: "draft",
+        changedFields: ["title", "description"],
+      });
+      const deleted = rows.filter(row => row.action === "delete");
+      expect(deleted).toHaveLength(1);
+      expect(deleted[0]).toMatchObject({
+        userId: founder,
+        entryId: dropped.id,
+        entryTitle: "Dropped",
+      });
+      expect(factsOf(deleted[0])).toEqual({ state: "draft" });
+    });
+
+    it("refuses a rename and a deletion whose row the database refuses, and keeps both while the log is behind the code", async () => {
+      const { t, founder } = await boot(dialect);
+      const release = await t.nextly.releases.create({
+        title: "Spring launch",
+        ...person(founder),
+      });
+
+      await expect(
+        withLogUnwritable(t, () =>
+          t.nextly.releases.update({
+            id: release.id,
+            title: "Refused",
+            ...person(founder),
+          })
+        )
+      ).rejects.toThrow();
+      await expect(
+        withLogUnwritable(t, () =>
+          t.nextly.releases.delete({ id: release.id, ...person(founder) })
+        )
+      ).rejects.toThrow();
+      expect(
+        await t.nextly.releases.findByID({ id: release.id })
+      ).toMatchObject({ title: "Spring launch", revision: 0 });
+
+      await logBehindTheCode(t);
+      const warnings = captureWarnings();
+      await t.nextly.releases.update({
+        id: release.id,
+        title: "Renamed anyway",
+        ...person(founder),
+      });
+      await t.nextly.releases.delete({ id: release.id, ...person(founder) });
+      expect(await t.nextly.releases.findByID({ id: release.id })).toBeNull();
+      expect(
+        warnings
+          .filter(w => (w as { kind?: unknown }).kind === "activity-row-lost")
+          .map(w => (w as { action?: unknown }).action)
+      ).toEqual(["update", "delete"]);
+    });
+
     it("records a document scheduled on its own as the release made, the document added and the release scheduled", async () => {
       const { t, founder } = await boot(dialect);
       const post = await create(t, POSTS, "On its own");

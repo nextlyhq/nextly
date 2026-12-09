@@ -66,7 +66,6 @@ import { valueFingerprint } from "../../i18n/provenance/value-fingerprint";
 import { submitSuggestion } from "../../i18n/pipeline/suggestions";
 import { fieldUnit } from "../../i18n/pipeline/unit-address";
 import { announcePluginSettingsChange } from "../../plugins/settings-activity";
-import { recordReleaseActivity } from "../../releases/release-activity";
 import { recordSchemaSave } from "../../schema/builder-save/schema-activity";
 import type { WebhookEndpointService } from "../../webhooks/services/webhook-endpoint-service";
 import { buildAuditLogWriter, type AuditEvent } from "../audit-log-writer";
@@ -725,16 +724,11 @@ const SETTINGS_DRIVERS: Record<SettingsActivityNamespace, Driver> = {
       actor: adminActor(i),
     });
   },
-  // A rename recorded after its commit; and a release a person makes with a
-  // marked description, gives a page whose fields are marked, schedules and
-  // takes the page out of, each recorded in its own transaction.
+  // A release a person makes with a marked description, gives a page whose
+  // fields are marked, schedules, takes the page out of, gives a new marked
+  // description and renames, and a draft they delete, each recorded in its
+  // own transaction.
   "content-releases": async i => {
-    await recordReleaseActivity({
-      action: "update",
-      release: { id: "r1", title: "Spring launch", state: "draft" },
-      changedFields: ["title"],
-      actor: adminActor(i),
-    });
     const as = { userId: i.admin, overrideAccess: false as const };
     const release = await i.t.nextly.releases.create({
       title: "Autumn launch",
@@ -761,6 +755,18 @@ const SETTINGS_DRIVERS: Record<SettingsActivityNamespace, Driver> = {
       memberId: member.id,
       ...as,
     });
+    await i.t.nextly.releases.update({
+      id: release.id,
+      title: "Autumn launch, renamed",
+      description: `${VALUE} again`,
+      ...as,
+    });
+    const draft = await i.t.nextly.releases.create({
+      title: "Dropped",
+      description: VALUE,
+      ...as,
+    });
+    await i.t.nextly.releases.delete({ id: draft.id, ...as });
   },
   // An endpoint made with a marked address and header, changed, switched off
   // and its secret turned over, through the endpoint service.
