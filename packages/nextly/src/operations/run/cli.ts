@@ -343,6 +343,16 @@ function outcomeText(
 }
 
 /**
+ * Resolves once everything written to standard output so far has been handed on: writes are
+ * flushed in order, so an empty write's callback comes after every earlier one's.
+ */
+function standardOutputWritten(): Promise<void> {
+  return new Promise(resolve => {
+    process.stdout.write("", () => resolve());
+  });
+}
+
+/**
  * The runner for the commands built from `operations`: the list is assembled, and checked, on the
  * first run, never while the program is declared.
  *
@@ -370,6 +380,8 @@ export function operationCommandRunner(
         () => plan
       ),
     });
+    // Every line written, a piped one included, before the process ends.
+    await standardOutputWritten();
     // Ended here, as every command does: a booted site or an open pool can hold the process.
     process.exit(exitCode);
   };

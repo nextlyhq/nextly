@@ -90,7 +90,9 @@ function at(program: Command, words: readonly string[]): Command {
   return command;
 }
 
-const flagsOf = (command: Command) => command.options.map(o => o.long);
+/** The long flags `command` shows, but `--site`, which every built command takes. */
+const flagsOf = (command: Command) =>
+  command.options.map(o => o.long).filter(flag => flag !== "--site");
 
 describe("a built command's input flags", () => {
   it("are --data and a flag per field a flag can carry, never one another flag answers to", () => {

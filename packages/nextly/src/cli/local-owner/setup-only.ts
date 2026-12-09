@@ -134,6 +134,37 @@ export function kindOf(words: string): CommandKind {
   return Object.hasOwn(COMMAND_KINDS, words) ? COMMAND_KINDS[words] : "person";
 }
 
+/** The kind of each command built from the operation list, from its operation's declaration. */
+const builtKinds = new WeakMap<Command, CommandKind>();
+
+/**
+ * What a command built from an operation is, from the operation's declaration: project work and
+ * schema upkeep are setup, which runs as no one before any administrator exists; upkeep that
+ * removes or overwrites data needs a super-admin once one does; anything else works on the
+ * site's data, as a person. A declaration that says neither is taken to need a person.
+ */
+export function operationCommandKind(operation: {
+  permission?: { kind: string };
+  effects?: { destroys: boolean };
+}): CommandKind {
+  switch (operation.permission?.kind) {
+    case "project":
+      return "setup";
+    case "maintenance":
+      return operation.effects?.destroys === true ? "super-admin" : "setup";
+    default:
+      return "person";
+  }
+}
+
+/** Records what `command`, built from the operation list, is, for the run that runs it. */
+export function declareBuiltCommandKind(
+  command: Command,
+  kind: CommandKind
+): void {
+  builtKinds.set(command, kind);
+}
+
 /** The run, as the program began it. */
 interface LocalOwnerRun {
   command: string;
@@ -163,7 +194,8 @@ export function beginLocalOwnerRun(
   const words = commandWords(command);
   run = {
     command: words,
-    kind: kindOf(words),
+    // A built command's kind comes from its operation; the list above names the others.
+    kind: builtKinds.get(command) ?? kindOf(words),
     options: command.opts(),
     verbose: globals.verbose === true,
     noColor: globals.color === false,

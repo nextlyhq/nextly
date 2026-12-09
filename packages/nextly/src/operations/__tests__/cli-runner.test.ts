@@ -12,6 +12,11 @@
  * - input flags that can't be taken (`--data` that is not one JSON object, a field the input does
  *   not take, a field given twice): exit 1.
  *
+ * Beside the runner: the real program leaves `generate:widget` its own `--site`; each built
+ * command meets the local owner rule as its operation's declaration says (setup work before any
+ * administrator exists, a super-admin for upkeep that removes data, a person otherwise); and a run
+ * ends only once what it wrote to standard output has been handed on.
+ *
  * What separates a correct runner from a plausible broken one: a live database reached as if it
  * were on this machine (the configuration is loaded and the database opened), `--site` taken as
  * the local door, and bad input sent on to the database before the schema could refuse it.
@@ -21,6 +26,10 @@ import { z } from "zod";
 
 import { loadCliEnvironment } from "../../cli/environment";
 import { createProgram } from "../../cli/program";
+import {
+  beginLocalOwnerRun,
+  runToHold,
+} from "../../cli/local-owner/setup-only";
 import type { JsonDocument } from "../../cli/render/json-document";
 import { _resetEnvCache } from "../../shared/lib/env";
 import type { OperationDefinition } from "../definition";
@@ -269,5 +278,94 @@ describe("the runner's input", () => {
     ]);
     expect(code).toBe(1);
     expect(reached.config).toBe(1);
+  });
+});
+
+describe("the real program", () => {
+  it("leaves generate:widget its own --site: the program declares none", () => {
+    const program = createProgram({ operations: OPERATIONS });
+    expect(program.options.map(option => option.long)).not.toContain("--site");
+    const widget = program.commands.find(c => c.name() === "generate:widget");
+    const site = widget?.options.find(option => option.long === "--site");
+    expect(site?.required).toBe(false);
+    expect(site?.optional).toBe(false);
+  });
+});
+
+describe("a built command under the local owner rule", () => {
+  /** An operation of `kind`, removing data where `destroys`. */
+  const declared = (
+    id: string,
+    permission: OperationDefinition["permission"],
+    destroys = false
+  ) =>
+    readOperation({
+      id,
+      command: id.split("."),
+      permission,
+      effects: { destroys, idempotent: true, outside: false, spendsAi: false },
+    });
+
+  it.each([
+    [
+      "project work",
+      declared("schema.pull", { kind: "project", reason: "Writes files" }),
+      "setup",
+    ],
+    [
+      "schema upkeep",
+      declared("migrations.check", { kind: "maintenance", reason: "Reads" }),
+      "setup",
+    ],
+    [
+      "upkeep that removes data",
+      declared("db.reset", { kind: "maintenance", reason: "Resets" }, true),
+      "super-admin",
+    ],
+    ["work on the site's data", LIST, "person"],
+  ] as const)("holds %s as its declaration says", (_name, operation, kind) => {
+    const program = createProgram({ operations: [operation] });
+    let command = program as ReturnType<typeof createProgram> | undefined;
+    for (const word of operation.command) {
+      command = command?.commands.find(child => child.name() === word);
+    }
+    if (command === undefined) throw new Error("no command was built");
+    beginLocalOwnerRun(command, {});
+    expect(runToHold()?.kind).toBe(kind);
+  });
+});
+
+describe("a run's end", () => {
+  it("waits until what it wrote to standard output is handed on", async () => {
+    vi.stubEnv("DATABASE_URL", LIVE_DATABASE);
+    vi.stubEnv("DB_DIALECT", "postgresql");
+    _resetEnvCache();
+    const pending: (() => void)[] = [];
+    vi.spyOn(process.stdout, "write").mockImplementation(
+      (_chunk: unknown, ...rest: unknown[]) => {
+        const done = rest.find(each => typeof each === "function");
+        if (typeof done === "function") pending.push(done as () => void);
+        return true;
+      }
+    );
+    vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const exit = vi.spyOn(process, "exit").mockImplementation(code => {
+      throw new Exited(typeof code === "number" ? code : undefined);
+    });
+    const program = createProgram({
+      operations: OPERATIONS,
+      beforeAction: () => loadCliEnvironment(undefined, process.cwd()),
+    });
+    program.exitOverride();
+    // As text: the refusal of a live database, written without waiting.
+    const ran = program
+      .parseAsync(["node", "nextly", "widgets", "list"])
+      .catch((error: unknown) => error);
+    await vi.waitFor(() => expect(pending.length).toBeGreaterThan(0));
+    expect(exit).not.toHaveBeenCalled();
+    for (const done of pending.splice(0)) done();
+    expect(await ran).toBeInstanceOf(Exited);
+    expect(exit).toHaveBeenCalledWith(2);
   });
 });
