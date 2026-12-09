@@ -463,14 +463,21 @@ function personWords(actor: RowActor, names: ActorNames): string {
   return present(names.name) ?? DELETED_USER;
 }
 
-/** Who an agent acted for: the person, or the key's maker, or the key. */
+/**
+ * Who an agent acted for: the person, or the key's maker, or the key. With
+ * neither the maker nor the key left, the key is what is gone, so it reads
+ * "a deleted API key" rather than as a person deleted.
+ */
 function agentPrincipal(actor: RowActor, names: ActorNames): string {
   if (!actor.throughKey) return personWords(actor, names);
   const maker = present(names.forPerson);
   if (maker !== null) return maker;
   const key = present(names.name);
-  return key === null ? DELETED_USER : `API key ${key}`;
+  return key === null ? DELETED_KEY_FOR_AGENT : `API key ${key}`;
 }
+
+/** What an agent acted for through a key whose maker and key are both gone. */
+const DELETED_KEY_FOR_AGENT = "a deleted API key";
 
 /**
  * A row's actor in words, never blank: the person's name; "<agent>, for

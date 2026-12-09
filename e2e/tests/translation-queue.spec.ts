@@ -145,6 +145,53 @@ async function selectField(
   throw new Error(`the queue never listed ${field} of ${title}`);
 }
 
+/** A queue item as the list names it: its field and its document's title. */
+interface Listed {
+  field: string;
+  title: string;
+}
+
+/**
+ * The fields the queue lists, in its order, as each button names them
+ * ("Biography, missing, Queued author …, in Authors").
+ */
+async function listedFields(page: Page): Promise<Listed[]> {
+  const names = await page
+    .getByRole("list", { name: "Translation work" })
+    .getByRole("button", { name: /, in / })
+    .evaluateAll(buttons =>
+      buttons.map(button => button.getAttribute("aria-label") ?? "")
+    );
+  return names.flatMap(name => {
+    const parts = /^(.+?), [^,]+, (.+), in [^,]+$/.exec(name);
+    return parts === null
+      ? []
+      : [{ field: parts[1] ?? "", title: parts[2] ?? "" }];
+  });
+}
+
+/**
+ * The field the queue lists after `title`'s `field`: where Save and next
+ * moves the run. Read from the list rather than assumed, as the queue lists
+ * every document missing the language, the most recently updated first, and
+ * another spec's document updated between this file's own lands between them.
+ */
+async function listedAfter(
+  page: Page,
+  title: string,
+  field: string
+): Promise<Listed> {
+  const listed = await listedFields(page);
+  const at = listed.findIndex(
+    item => item.title === title && item.field === field
+  );
+  const next = listed[at + 1];
+  if (at === -1 || next === undefined) {
+    throw new Error(`[e2e] nothing is listed after ${field} of ${title}`);
+  }
+  return next;
+}
+
 test.describe("the translation queue", () => {
   ownSeat(1);
 
@@ -234,10 +281,12 @@ test.describe("the translation queue", () => {
     await selectField(page, run[0].title, "Biography");
 
     const words = ["Primera", "Segunda", "Tercera"];
+    // Whether the save before moved the run here by itself, which leaves the
+    // keyboard in the field; at the first step it was selected by hand.
+    let movedHere = false;
     for (const [index, author] of run.entries()) {
       // The item on screen is this author's Biography in Spanish, and the
-      // list marks it as the selected one: by hand at the first step, and
-      // after that because the save before moved the run here by itself.
+      // list marks it as the selected one.
       const item = page.getByRole("form", {
         name: `${author.title}, Spanish translation`,
       });
@@ -246,7 +295,11 @@ test.describe("the translation queue", () => {
         fieldButton(page, author.title, "Biography")
       ).toHaveAttribute("aria-pressed", "true");
       const box = item.getByRole("textbox", { name: "Biography" });
-      if (index > 0) await expect(box).toBeFocused();
+      if (movedHere) await expect(box).toBeFocused();
+      const next =
+        index < run.length - 1
+          ? await listedAfter(page, author.title, "Biography")
+          : undefined;
       await box.fill(`${words[index]} biografía`);
       await page.getByRole("button", { name: "Save and next" }).click();
       // The save took once its field has left the list.
@@ -254,6 +307,19 @@ test.describe("the translation queue", () => {
       // The save lands in the language alone, live at once (no drafts here).
       const stored = await storedIn(page, author.id, "es");
       expect(stored.bio).toBe(`${words[index]} biografía`);
+      if (next === undefined) continue;
+      // The run moved on to the field listed next. Another spec's document
+      // updated between two of this run's authors is listed between them:
+      // the run is shown to land there, and this run's next author is then
+      // chosen by hand, so nothing of another spec's is written.
+      await expect(
+        page.getByRole("form", { name: `${next.title}, Spanish translation` })
+      ).toBeVisible();
+      const ours = run[index + 1];
+      movedHere = next.title === ours?.title && next.field === "Biography";
+      if (!movedHere && ours !== undefined) {
+        await selectField(page, ours.title, "Biography");
+      }
     }
 
     // The run is done with what it loaded: the saved fields are off the list.
@@ -285,6 +351,8 @@ test.describe("the translation queue", () => {
       page.getByRole("form", { name: `${title}, Spanish translation` });
 
     await openQueue(page);
+    await queueLoaded(page);
+    const next = await listedAfter(page, newer.title, "Biography");
     // Into the newer author's field, then into its text.
     await fieldButton(page, newer.title, "Biography").focus();
     await page.keyboard.press("Enter");
@@ -294,12 +362,15 @@ test.describe("the translation queue", () => {
     await page.keyboard.press("Tab");
     await page.getByRole("button", { name: "Save and next" }).focus();
     await page.keyboard.press("Enter");
-    // The saved field leaves the list, and the keyboard lands in the older
-    // author's field, which the run moved on to.
+    // The saved field leaves the list, and the keyboard lands in the field
+    // listed after it, which the run moved on to: the older author's, unless
+    // another spec's document was updated between the two.
     await expect(fieldButton(page, newer.title, "Biography")).toHaveCount(0);
     await expect(
-      formOf(older.title).getByRole("textbox", { name: "Biography" })
+      formOf(next.title).getByRole("textbox", { name: next.field })
     ).toBeFocused();
+    // The control: the older author is still listed, the run's to reach.
+    await expect(fieldButton(page, older.title, "Biography")).toHaveCount(1);
     const stored = await storedIn(page, newer.id, "es");
     expect(stored.bio).toBe("Escrito a teclas");
   });

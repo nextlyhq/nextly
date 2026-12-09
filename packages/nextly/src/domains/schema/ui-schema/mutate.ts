@@ -26,8 +26,44 @@ import { restorePluginFieldOptions } from "./preserve-plugin-options";
 export type ManifestKind = "collections" | "singles" | "components";
 
 export type ManifestMutation =
-  | { type: "upsert"; kind: ManifestKind; entity: unknown }
+  | {
+      type: "upsert";
+      kind: ManifestKind;
+      entity: unknown;
+      /**
+       * Whether this write owns the entity's review workflow keys (`workflow`, `drafts`): only the
+       * Schema Builder's own save, which judges them before it writes. Every other write keeps the
+       * stored values of those keys whatever it sends (`withStoredWorkflowKeys`).
+       */
+      ownsWorkflowKeys?: boolean;
+    }
   | { type: "delete"; kind: ManifestKind; slug: string };
+
+/** The definition-file keys only the Schema Builder's own save writes. */
+const WORKFLOW_KEYS = ["workflow", "drafts"] as const;
+
+/**
+ * `entity` with the stored entity's review workflow keys in place of its own: set where the stored
+ * entry sets them, and absent where it does not, whatever `entity` sends. The workflow an entity
+ * names, and the drafts it keeps for it, are judged and written by the Schema Builder's own save
+ * alone; a write that merely mirrors the entity, such as the admin's copy of it after a save, can
+ * neither drop them nor change them.
+ */
+function withStoredWorkflowKeys(entity: unknown, stored: unknown): unknown {
+  if (entity === null || typeof entity !== "object" || Array.isArray(entity)) {
+    return entity;
+  }
+  const kept: Record<string, unknown> = { ...entity };
+  for (const key of WORKFLOW_KEYS) {
+    delete kept[key];
+    const value =
+      stored !== null && typeof stored === "object"
+        ? (stored as Record<string, unknown>)[key]
+        : undefined;
+    if (value !== undefined) kept[key] = value;
+  }
+  return kept;
+}
 
 const SIBLING_KIND: Record<ManifestKind, SiblingEntityKind> = {
   collections: "collection",
@@ -66,7 +102,9 @@ export function mutateManifest(
     // settings-to-manifest.ts) send a COMPLETE entity, so replacing lets a
     // user unset an optional flag (e.g. turn Draft/Published off). We do not
     // merge with the stored entity — a shallow merge would make unsetting
-    // impossible (an omitted key would silently retain the old value).
+    // impossible (an omitted key would silently retain the old value). The one
+    // exception is the review workflow keys, which only the Builder's own save
+    // writes (`ownsWorkflowKeys`); every other write keeps them as stored.
     // Structurally-partial entities (missing slug/fields) are already
     // rejected by the Zod re-validation below (NEXTLY_UI_SCHEMA_INVALID).
     // The manifest is this road's record of the entity, so a pair of sibling fields its stored
@@ -77,8 +115,15 @@ export function mutateManifest(
       (mutation.entity as { fields?: unknown }).fields ?? [],
       idx >= 0 ? ((list[idx] as { fields?: unknown }).fields ?? []) : null
     );
-    if (idx >= 0) list[idx] = mutation.entity;
-    else list.push(mutation.entity);
+    const entity =
+      mutation.ownsWorkflowKeys === true
+        ? mutation.entity
+        : withStoredWorkflowKeys(
+            mutation.entity,
+            idx >= 0 ? list[idx] : undefined
+          );
+    if (idx >= 0) list[idx] = entity;
+    else list.push(entity);
   } else {
     const filtered = list.filter(e => slugOf(e) !== mutation.slug);
     list.length = 0;

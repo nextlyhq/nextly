@@ -5,6 +5,13 @@ import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { AlertCircle, AlertTriangle } from "@admin/components/icons";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@admin/components/ui";
 import { cn } from "@admin/lib/utils";
 
 import {
@@ -12,10 +19,15 @@ import {
   ENTITY_LEADING_CLASS,
   type EntityRowProps,
 } from "../widgets/frame/entity-row";
+import {
+  CARD_FOOTER_LINK_CLASS,
+  CardFooterContent,
+} from "../widgets/frame/footer-slot";
 import { LIST_ROW_HEIGHT_CLASS } from "../widgets/frame/geometry";
 import { useCardTitleCount } from "../widgets/frame/title-count";
 import { useRevealedWhileViewed } from "../widgets/hidden-while-empty";
 
+import { useAttentionFit } from "./attention-fit";
 import { AttentionReleaseNames } from "./AttentionReleaseNames";
 import {
   attentionRows,
@@ -36,11 +48,13 @@ import {
  * something went unread. Nothing here dismisses an item: it leaves when the
  * work it counts is done.
  *
- * The card draws every item, as tall as they are: an item is one kind of
- * waiting work, not a document, so there are few of them and no list page to
- * send the rest to, and nothing is folded behind "Show N more". The title
- * carries how many items there are ("Needs your attention 2"). Its rows are
- * drawn at the default density.
+ * The card shows as many items as fit the height its row already has, most
+ * urgent first and the first always (`attention-fit`): an answer with more
+ * waiting work than that would otherwise grow the row on the reader's first
+ * visit and move every card under it. "View all (N)" in its footer opens every
+ * item in a dialog. Standing alone in its row, as on a phone, it draws every
+ * item. The title carries how many items there are ("Needs your attention 2").
+ * Its rows are drawn at the default density.
  *
  * A card that joins the dashboard while the reader is on it (hidden at first,
  * then found with something waiting) says how many items arrived, politely,
@@ -58,16 +72,109 @@ export const NeedsAttention: React.FC<DeclaredComponentProps> = ({
     useRevealedWhileViewed(placementId),
     rows.length
   );
+  const fit = useAttentionFit(rows.length);
+  const [allOpen, setAllOpen] = useState(false);
   return (
-    <div className="grid min-w-0 gap-2" data-testid="needs-attention">
-      {/* min-w-0 down the grid: a grid item is otherwise as wide as its unwrapped text, which
-          pushed the Review button out of a narrow card instead of cutting the reason line. */}
-      <ul className="grid min-w-0 divide-y divide-border">
-        {rows.map(row => (
+    <div
+      className="flex min-h-0 min-w-0 flex-1 flex-col gap-2"
+      data-testid="needs-attention"
+    >
+      {/* Held, the list stands out of the card's flow, so the row's other cards set its height,
+          and it keeps room for its first item, the most urgent, whatever they leave. */}
+      <div
+        ref={fit.frameRef}
+        data-testid="needs-attention-frame"
+        className={cn(
+          "min-w-0",
+          fit.held && "relative min-h-0 flex-1 overflow-hidden"
+        )}
+        style={fit.held ? { minHeight: fit.floor } : undefined}
+      >
+        <AttentionList
+          rows={rows}
+          shown={fit.shown}
+          listRef={fit.listRef}
+          className={cn(fit.held && "absolute inset-x-0 top-0")}
+          refreshing={refreshing}
+          retry={retry}
+        />
+      </div>
+      {fit.shown < rows.length && (
+        <CardFooterContent>
+          <button
+            type="button"
+            data-testid="needs-attention-view-all"
+            className={CARD_FOOTER_LINK_CLASS}
+            onClick={() => setAllOpen(true)}
+          >
+            <span aria-hidden="true">View all ({rows.length})</span>
+            <span className="sr-only">
+              View all, {rows.length} items need your attention
+            </span>
+          </button>
+        </CardFooterContent>
+      )}
+      <Dialog open={allOpen} onOpenChange={setAllOpen}>
+        <DialogContent
+          size="md"
+          data-testid="needs-attention-all"
+          className="flex max-h-[80vh] flex-col"
+        >
+          <DialogHeader>
+            <DialogTitle>Needs your attention</DialogTitle>
+            <DialogDescription>Most urgent first.</DialogDescription>
+          </DialogHeader>
+          <div className="min-h-0 overflow-y-auto">
+            <AttentionList
+              rows={rows}
+              shown={rows.length}
+              refreshing={refreshing}
+              retry={retry}
+            />
+          </div>
+        </DialogContent>
+      </Dialog>
+      <p className="sr-only" aria-live="polite">
+        {arrival}
+      </p>
+    </div>
+  );
+};
+
+/**
+ * The items, one row each, the first `shown` of them drawn. The rest stay in the list, unseen,
+ * out of reach and unread, so the list keeps measuring them as the room changes.
+ */
+function AttentionList({
+  rows,
+  shown,
+  listRef,
+  className,
+  refreshing,
+  retry,
+}: {
+  rows: readonly AttentionRow[];
+  shown: number;
+  listRef?: (element: HTMLUListElement | null) => void;
+  className?: string;
+  refreshing: boolean;
+  retry: () => void;
+}) {
+  return (
+    // min-w-0 down the grid: a grid item is otherwise as wide as its unwrapped text, which
+    // pushed the Review button out of a narrow card instead of cutting the reason line.
+    <ul
+      ref={listRef}
+      className={cn("grid min-w-0 divide-y divide-border", className)}
+    >
+      {rows.map((row, index) => {
+        const unseen = index >= shown;
+        return (
           <li
             key={row.id}
-            className="min-w-0"
+            className={cn("min-w-0", unseen && "invisible")}
             data-testid="needs-attention-item"
+            {...(unseen ? { "aria-hidden": true, inert: true } : {})}
           >
             <AttentionItem row={row} refreshing={refreshing} retry={retry} />
             {/* A stopped or overdue release row names those releases, so the
@@ -76,14 +183,11 @@ export const NeedsAttention: React.FC<DeclaredComponentProps> = ({
               <AttentionReleaseNames reason={row.releases} />
             )}
           </li>
-        ))}
-      </ul>
-      <p className="sr-only" aria-live="polite">
-        {arrival}
-      </p>
-    </div>
+        );
+      })}
+    </ul>
   );
-};
+}
 
 NeedsAttention.displayName = "NeedsAttention";
 

@@ -378,7 +378,11 @@ export function createPermissionsNamespace(
         resource,
         name,
         slug,
-        description
+        description,
+        undefined,
+        // Who the call names, for the permission's security row; none is
+        // trusted server code, recorded as core.
+        directApiSecurityActor(ctx.defaultConfig, args)
       );
 
       const fetched = await ctx.rbacPermissionService.getPermissionById(
@@ -399,7 +403,10 @@ export function createPermissionsNamespace(
         SYSTEM_WRITE_POLICY.permissions.delete
       );
       // PR 4: deletePermissionById returns void; throws on failure.
-      await ctx.rbacPermissionService.deletePermissionById(args.id);
+      await ctx.rbacPermissionService.deletePermissionById(
+        args.id,
+        directApiSecurityActor(ctx.defaultConfig, args)
+      );
       // envelope so callers can surface a server-authored toast.
       return {
         message: "Permission deleted.",

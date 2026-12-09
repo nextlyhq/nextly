@@ -106,11 +106,18 @@ export type NoticeEmailTiming = "immediate" | "ifUnread" | "hourly" | "daily";
 interface NoticeChannels {
   inApp?: boolean;
   /**
-   * Whether its email goes by default, or `"never"` for a kind that is never
+   * Whether its email goes by default, `"never"` for a kind that is never
    * emailed, such as one reporting that email itself is not sending: nobody
-   * can turn its email on.
+   * can turn its email on; or `"always"` for one whose email always goes,
+   * such as a disabled webhook's, whose missed events can expire: nobody
+   * can turn its email off.
    */
-  email?: boolean | "never";
+  email?: boolean | "never" | "always";
+  /**
+   * Why a kind whose email always goes cannot have it turned off, in a few
+   * words shown beside its locked Email switch. Only with `email: "always"`.
+   */
+  emailAlwaysReason?: string;
   emailTiming?: NoticeEmailTiming;
 }
 
@@ -251,6 +258,10 @@ export interface ActivityNoticeKind<TData = unknown>
   critical?: false;
   /** Only alerts are fixed. */
   resolve?: never;
+  /** Only alerts are critical, repeat quietly, or are checked on read. */
+  criticalWhen?: never;
+  quietRepeat?: never;
+  check?: never;
 }
 
 /**
@@ -266,6 +277,33 @@ export interface OperationalNoticeKind<TData = unknown>
    * its email goes at once, and a person cannot turn off both its channels.
    */
   critical?: boolean;
+  /**
+   * For a critical kind whose items are critical only some of the time:
+   * whether this item is, from its snapshot, such as scheduled work that is
+   * late (a warning) or has missed a release (critical). Omitted, every item
+   * of a critical kind is critical. The kind stays critical in a person's
+   * settings either way: it can become critical, so it always reaches them.
+   */
+  criticalWhen?: (data: TData) => boolean;
+  /**
+   * Whether a changed repeat of an open alert only updates what it says,
+   * such as a count that moved while the problem stays the same: the item's
+   * text is rewritten in place, and it keeps its read state and its place.
+   * Asked with the snapshot standing and the one reported. Omitted, or
+   * answering false, a changed repeat reports the problem anew: back on top,
+   * unread again.
+   */
+  quietRepeat?: (standing: TData, next: TData) => boolean;
+  /**
+   * Work out whether the kind's problem stands now and record or fix its
+   * alerts accordingly: asked before a person's alerts are read, for a
+   * problem that is only ever found by reading, such as a runner that has
+   * stopped and so cannot report itself. It records for the kind's whole
+   * audience, never only for the reader, and may answer from a recent check
+   * rather than read again. A check that throws is logged, and the read goes
+   * on with the alerts as they stand.
+   */
+  check?: () => Promise<void>;
   /**
    * Of these subjects with open alerts, the ones whose problem is over now,
    * a subject that no longer exists included: asked when a person's open
@@ -292,6 +330,19 @@ export type NoticeKind<TData = unknown> =
  */
 export function isCriticalKind<TData>(kind: NoticeKind<TData>): boolean {
   return kind.intent === "operational" && kind.critical === true;
+}
+
+/**
+ * Whether one item is critical: an item of a critical kind, unless the kind
+ * says this one is not ({@link OperationalNoticeKind.criticalWhen}). The one
+ * answer the stored notice's flag is written from.
+ */
+export function isCriticalItem<TData>(
+  kind: NoticeKind<TData>,
+  data: TData
+): boolean {
+  if (kind.intent !== "operational" || kind.critical !== true) return false;
+  return kind.criticalWhen === undefined || kind.criticalWhen(data);
 }
 
 /**
@@ -376,11 +427,50 @@ function declarationProblem<TData>(kind: NoticeKind<TData>): string | null {
   if (critical === true && kind.siteEmail !== undefined) {
     return "a critical alert always reaches people, so it has no site email switch.";
   }
+  return emailRuleProblem(kind) ?? alertOnlyProblem(kind, intent, critical);
+}
+
+/** What is wrong with a kind's email that always goes, or `null`. */
+function emailRuleProblem<TData>(kind: NoticeKind<TData>): string | null {
+  const always = kind.channels?.email === "always";
+  const reason = kind.channels?.emailAlwaysReason;
+  if (reason !== undefined && !always) {
+    return "only a kind whose email always goes says why it does.";
+  }
+  if (always && reason === undefined) {
+    return "a kind whose email always goes must say why, in emailAlwaysReason.";
+  }
+  return null;
+}
+
+/**
+ * What is wrong with the fields only an alert may have, or `null`: being
+ * critical, fixed, critical for some items, repeating quietly, or checked.
+ */
+function alertOnlyProblem<TData>(
+  kind: NoticeKind<TData>,
+  intent: unknown,
+  critical: unknown
+): string | null {
+  // Read as values: an activity kind's type has none of these.
+  const alertOnly: {
+    resolve?: unknown;
+    criticalWhen?: unknown;
+    quietRepeat?: unknown;
+    check?: unknown;
+  } = kind;
   if (intent !== "operational") {
     if (critical === true) return "only an alert can be critical.";
-    if ((kind as { resolve?: unknown }).resolve !== undefined) {
+    if (alertOnly.resolve !== undefined) {
       return "only an alert is fixed, so only an operational kind has resolve.";
     }
+    const field = (["criticalWhen", "quietRepeat", "check"] as const).find(
+      each => alertOnly[each] !== undefined
+    );
+    if (field !== undefined) return `only an alert has ${field}.`;
+  }
+  if (alertOnly.criticalWhen !== undefined && critical !== true) {
+    return "criticalWhen says which items of a critical kind are critical, so the kind must be critical.";
   }
   return null;
 }

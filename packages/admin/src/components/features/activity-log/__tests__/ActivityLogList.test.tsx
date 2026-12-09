@@ -21,6 +21,7 @@ import {
   anonymousFailure,
   automationRun,
   deployUpgrade,
+  item,
   keyUpdate,
   personSave,
   pluginStart,
@@ -139,7 +140,7 @@ describe("a row's sentence", () => {
     const lines = screen
       .getAllByRole("listitem")
       .map(row => row.textContent ?? "");
-    expect(lines[3]).toContain("from the command line");
+    expect(lines[3]).toContain("on their own machine");
     expect(lines[5]).toContain("for Ada Lovelace");
     expect(lines[5]).toContain("212 read · 3 created · 18 updated");
     expect(lines[5]).toContain("Finished");
@@ -354,5 +355,29 @@ describe("a row's controls", () => {
     unmount();
     renderList([agentPublish()], { session: "sess-1" });
     expect(screen.queryByRole("button", { name: "This session" })).toBeNull();
+  });
+});
+
+describe("a review of a translation", () => {
+  // A review that wrote no text names what it was, read from the row's
+  // `translation` fact, and never reads as a save of the entry.
+  it("says a suggestion was dismissed, or a translation kept as it is, by field and language", () => {
+    const review = (translation: string) =>
+      item({
+        what: { action: "update" },
+        locale: "es",
+        facts: { changedFields: ["title"], translation },
+      });
+    renderList([review("suggestion-dismissed"), review("kept-as-is")]);
+    const rows = screen.getAllByRole("listitem").map(row => row.textContent);
+    expect(rows[0]).toContain(
+      "Sara Malik dismissed a suggestion for title (ES) in “Spring menu launch”"
+    );
+    expect(rows[1]).toContain(
+      "Sara Malik kept title (ES) as it is in “Spring menu launch”"
+    );
+    for (const text of rows) {
+      expect(text).not.toMatch(/updated|saved/);
+    }
   });
 });

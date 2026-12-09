@@ -4254,7 +4254,8 @@ describe("reloadNextlyConfig", () => {
         new URL("../reload-config.ts", import.meta.url),
         "utf8"
       );
-      const commits = source.match(/^\s*commitReload\(/gm) ?? [];
+      // Awaited at each landing: it brings review state into line with the workflows it lands.
+      const commits = source.match(/^\s*(?:await\s+)?commitReload\(/gm) ?? [];
       // A start's reload with every entity unchanged since the last start,
       // empty targets, the no-DDL branch, and after a successful apply. Two
       // branches deliberately publish nothing: the post-apply localization

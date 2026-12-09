@@ -267,6 +267,40 @@ export interface WorkflowSummary {
   stageCounts: Record<string, number>;
   collections: string[];
   singles: string[];
+  /**
+   * Those of `collections` and `singles` whose workflow is chosen in the Schema Builder, so
+   * Settings tells them from the ones the code attaches.
+   */
+  setInBuilder: { collections: string[]; singles: string[] };
+  /** Whether it is the built-in "Review" rather than a workflow the site defines in code. */
+  builtIn: boolean;
+}
+
+/**
+ * A workflow a Schema Builder collection or Single may name, as `GET /workflows/candidates`
+ * lists it: every workflow the site's code defines, and the built-in "Review" unless the code
+ * defines its own under that slug. Its stages as every surface shows them.
+ */
+export interface WorkflowCandidate {
+  slug: string;
+  label: string;
+  builtIn: boolean;
+  stages: { name: string; shownLabel: string; colour: string | null }[];
+}
+
+/**
+ * A Schema Builder collection or Single whose workflow could not be used at this start, so it
+ * has none, as `GET /workflows/fallbacks` and its schema read (`workflowFallback`) name it: the
+ * workflow is not defined (`missing`), or the attachment is refused (`cannot-attach`), most often
+ * because it no longer keeps drafts. `why` says it in the server's words.
+ */
+export interface WorkflowFallback {
+  kind: "collection" | "single";
+  slug: string;
+  /** The slug its definition names. */
+  workflow: string;
+  reason: "missing" | "cannot-attach";
+  why: string;
 }
 
 /** Whether a person or role holds a step: `holds`, or why not. */

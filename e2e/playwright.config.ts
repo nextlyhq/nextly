@@ -210,6 +210,12 @@ const RUN_OUTPUT = DEV_SPECS_ONLY
  * production server does not, so the seed and the plugin install run first, as
  * the production suite's config does. `E2E_PRODUCTION_PREBUILT=1` skips the
  * build, for a caller that built once and runs the suite several times on it.
+ *
+ * `next start` closes a connection idle for five seconds, Node's default, and
+ * a spec's request context keeps its connections open to reuse them: a request
+ * sent on one the server was closing at that moment read ECONNRESET, as a spec
+ * that waits five seconds for a scheduled moment does. The server keeps idle
+ * connections for longer than any spec waits between requests.
  */
 const START = {
   dev: ["pnpm dev:app"],
@@ -219,7 +225,7 @@ const START = {
     ...(process.env.E2E_PRODUCTION_PREBUILT === "1"
       ? []
       : ["pnpm --filter playground exec next build"]),
-    "pnpm --filter playground exec next start",
+    "pnpm --filter playground exec next start --keepAliveTimeout 120000",
   ],
 }[SERVER];
 

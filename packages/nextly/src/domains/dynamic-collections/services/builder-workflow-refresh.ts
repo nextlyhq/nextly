@@ -1,0 +1,330 @@
+/**
+ * A Schema Builder save that changes a collection's or Single's workflow, or what it depends on,
+ * takes effect in the process that made it: the workflows are judged again with the Builder's
+ * rows as they now stand, as a start judges them, and published; the entity's step permissions
+ * are seeded; and review state follows, as a deploy's does (a workflow added or changed starts
+ * every unpublished part at its first stage, a removed one has its review state removed and
+ * recorded). A deploy reaches the same state through `nextly migrate` and the start after it.
+ *
+ * @module domains/dynamic-collections/services/builder-workflow-refresh
+ */
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+
+import type { PermissionSeedService } from "../../auth/services/permission-seed-service";
+import {
+  builderVersionsOnSave,
+  storedBuilderVersions,
+} from "../../versions/builder-versions";
+import type { ConfiguredComponent } from "../../workflows/registry";
+
+/**
+ * Whether a Builder save bears on a workflow: it names one or removes one, the entity names one
+ * as saved (`entity.workflow`, its row's, where the caller has it), or it named one before (attached
+ * from the Schema Builder, or fallen back from, as published). Any save of such an entity, whatever
+ * it changes, is refreshed: a row whose workflow no judgement has read yet, such as one a deploy
+ * wrote, takes effect at its next save.
+ */
+async function saveTouchesWorkflow(
+  body: unknown,
+  entity: { kind: "collection" | "single"; slug: string; workflow?: unknown }
+): Promise<boolean> {
+  if (sentWorkflow(body) !== undefined || namesWorkflow(entity.workflow)) {
+    return true;
+  }
+  const { workflowAttachedTo, workflowFallbackOf } = await import(
+    "../../workflows/registry"
+  );
+  const attached = workflowAttachedTo(entity.kind, entity.slug);
+  const setInBuilder =
+    entity.kind === "collection"
+      ? attached?.setInBuilder?.collections
+      : attached?.setInBuilder?.singles;
+  return (
+    setInBuilder?.includes(entity.slug) === true ||
+    workflowFallbackOf(entity.kind, entity.slug) !== null
+  );
+}
+
+/**
+ * Judge the workflows again with the Builder's rows, publish the judgement, seed `slug`'s
+ * permissions, bring review state into line, and, where the workflows changed, check the
+ * scheduled releases they cover again. Warns of each Builder entity that falls back.
+ * The configuration's own attachments were judged when it loaded, so they refuse nothing here.
+ */
+async function refreshBuilderWorkflows(
+  adapter: DrizzleAdapter,
+  entity: { kind: "collection" | "single"; slug: string },
+  logger: { warn: (message: string) => void }
+): Promise<void> {
+  const [
+    { container },
+    { judgeWorkflowsWithBuilderRows },
+    registry,
+    { followRegisteredWorkflows, registriesAlike },
+    { recheckReleasesInWorkflowScopes },
+  ] = await Promise.all([
+    import("../../../di/container"),
+    import("../../../di/load-dynamic-tables"),
+    import("../../workflows/registry"),
+    import("../../workflows/follow-registered"),
+    import("../../workflows/release-recheck-signal"),
+  ]);
+  if (!container.has("config")) return;
+  const config = container.get<
+    Parameters<typeof judgeWorkflowsWithBuilderRows>[1] & {
+      fieldGroups?: readonly ConfiguredComponent[];
+      db?: { uiSchemaFile?: string };
+    }
+  >("config");
+  // The configuration file the code's workflows were registered from, kept as the start found it:
+  // the published judgement's own, else the one an attached workflow shows.
+  const configPath =
+    registry.currentWorkflowJudgement().configPath ??
+    registry.registeredWorkflows().find(entry => entry.builtIn !== true)
+      ?.configPath ??
+    null;
+  const judgement = await judgeWorkflowsWithBuilderRows(
+    adapter,
+    config,
+    configPath,
+    { components: config.fieldGroups ?? [] }
+  );
+  for (const fallback of judgement.fallbacks) {
+    logger.warn(
+      registry.workflowFallbackWarning(
+        fallback,
+        config.db?.uiSchemaFile ?? "ui-schema.json"
+      )
+    );
+  }
+  const previous = registry.currentWorkflowJudgement().registered;
+  registry.publishWorkflowJudgement(judgement);
+  await seedEntityPermissions(container, entity);
+  await followRegisteredWorkflows(adapter, judgement.registered.values());
+  // A workflow attached, changed or switched turns the publish gate on, or withdraws approvals,
+  // for documents a scheduled release may already hold: those releases are checked again now, as
+  // a start checks them, so one that would publish an unapproved draft stops before its moment
+  // and its owner is told. Once the judgement is published and review state follows it, which is
+  // what the checks read; nothing where the save left every workflow and attachment as it was.
+  if (!registriesAlike(previous, judgement.registered)) {
+    await recheckReleasesInWorkflowScopes();
+  }
+}
+
+/**
+ * After a Builder save of an entity that names a workflow, before the save or after it
+ * (`saveTouchesWorkflow`), refresh the workflows with the services the save ran with. Nothing
+ * where the services are not registered.
+ */
+export async function refreshAfterBuilderSave(
+  body: unknown,
+  entity: {
+    kind: "collection" | "single";
+    slug: string;
+    /** The workflow the entity's row names as saved, where the caller has the row. */
+    workflow?: unknown;
+  }
+): Promise<void> {
+  if (entity.slug === "" || !(await saveTouchesWorkflow(body, entity))) return;
+  const { container } = await import("../../../di/container");
+  if (!container.has("adapter")) return;
+  const logger = container.has("logger")
+    ? container.get<{ warn?: (message: string) => void }>("logger")
+    : undefined;
+  const warn = (message: string) => logger?.warn?.(message);
+  try {
+    await refreshBuilderWorkflows(
+      container.get<DrizzleAdapter>("adapter"),
+      entity,
+      { warn }
+    );
+  } catch (error) {
+    // The save itself landed: saying it failed would be untrue. The workflows are judged again at
+    // the next start, as a deploy's are.
+    warn(
+      `The review workflow of \`${entity.slug}\` was saved, and takes effect at the next start: ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+}
+
+/** Seed `entity`'s permissions, its workflow's step permissions among them, where seeding runs. */
+async function seedEntityPermissions(
+  container: { has(name: string): boolean; get<T>(name: string): T },
+  entity: { kind: "collection" | "single"; slug: string }
+): Promise<void> {
+  if (!container.has("permissionSeedService")) return;
+  const seeder = container.get<PermissionSeedService>("permissionSeedService");
+  await (entity.kind === "collection"
+    ? seeder.seedCollectionPermissions(entity.slug)
+    : seeder.seedSinglePermissions(entity.slug));
+}
+
+/** What a schema save judges a workflow by: as stored, or as the save stores it. */
+export interface BuilderSaveSettings {
+  status?: boolean;
+  versions?: unknown;
+  localized?: boolean;
+  fields?: readonly unknown[];
+  workflow?: string | null;
+}
+
+/** What a schema save of a Builder collection or Single sends that its workflow depends on. */
+export interface BuilderSaveRequest {
+  /** The version-history switch. */
+  versions?: boolean;
+  /** The retention sent with the switch, as sent (`builderVersionsOnSave` coerces it). */
+  versionsMaxPerDoc?: unknown;
+  workflow?: string | null;
+  status?: boolean;
+  localized?: boolean;
+  fields?: readonly unknown[];
+}
+
+/**
+ * Settle a schema update of a Builder collection or Single, the one place every update settles
+ * its workflow (the Builder's collection and Single updates, and the standalone schema routes):
+ * the history it stores, from what it sends over `stored` (`builderVersionsOnSave`), and the save
+ * judged (`judgeBuilderSave`) before anything is written. `stored` is the row as read under the
+ * schema lock, inside the critical section the write happens in, so a save landing between a
+ * caller's first read and this one is what the settings and the judgement start from. Answers the
+ * history to store, `undefined` where the save leaves it as it is.
+ */
+export async function settleBuilderSave(
+  kind: "collection" | "single",
+  slug: string,
+  sent: BuilderSaveRequest,
+  stored: BuilderSaveSettings
+): Promise<ReturnType<typeof builderVersionsOnSave>> {
+  const versions = builderVersionsOnSave(sent, stored);
+  await judgeBuilderSave(kind, slug, stored, {
+    status: sent.status,
+    versions,
+    localized: sent.localized,
+    fields: sent.fields,
+    workflow: sent.workflow,
+  });
+  return versions;
+}
+
+/**
+ * Judge a schema save of a Builder collection or Single before it writes anything, the one judge
+ * every schema save goes through, a create's (`stored` null) as much as an update's. The entity is
+ * judged as it stands after the save, `changes` over `stored` (a key left `undefined` keeps the
+ * stored value; `null` clears it), beside the configuration in force and every other Builder
+ * collection and Single as the registry holds them (`assertBuilderWorkflowNamed`): refused where
+ * the workflow it names cannot be used, or where the save would take an attachment from any other
+ * entity. Every save is judged, whatever it changes, since a new slug can take another entity's
+ * attachment and what a workflow needs is not a list a save can be sorted by; only where the
+ * entity names none and no workflow is in force at all is there nothing to judge. The registry is
+ * read strictly where the entity names a workflow either side; for any other save a registry that
+ * cannot be read leaves it unjudged, as it was before workflows were named.
+ */
+export async function judgeBuilderSave(
+  kind: "collection" | "single",
+  slug: string,
+  stored: BuilderSaveSettings | null,
+  changes: BuilderSaveSettings
+): Promise<void> {
+  const after: BuilderSaveSettings = { ...stored };
+  for (const [key, value] of Object.entries(changes)) {
+    if (value !== undefined) Object.assign(after, { [key]: value });
+  }
+  const names =
+    namesWorkflow(stored?.workflow) || namesWorkflow(after.workflow);
+  const [{ container }, registry, { loadBuilderEntities, workflowSidesOf }] =
+    await Promise.all([
+      import("../../../di/container"),
+      import("../../workflows/registry"),
+      import("../../../di/load-dynamic-tables"),
+    ]);
+  // Where the entity names none and no workflow is in force anywhere (none attached, none fallen
+  // back from), no attachment exists for this save to take, and the registry is not read.
+  if (
+    !names &&
+    registry.registeredWorkflows().length === 0 &&
+    registry.workflowFallbacks().length === 0
+  ) {
+    return;
+  }
+  const config = container.has("config")
+    ? container.get<
+        Parameters<typeof registry.judgeWorkflowAttachments>[0] & {
+          fieldGroups?: readonly ConfiguredComponent[];
+        }
+      >("config")
+    : {};
+  const rows = container.has("adapter")
+    ? await loadBuilderEntities(
+        container.get<DrizzleAdapter>("adapter"),
+        undefined,
+        { strict: names }
+      )
+    : { collections: [], singles: [], components: [] };
+  if ((rows.unreadRegistries?.length ?? 0) > 0) return;
+  const sides = workflowSidesOf(config, rows);
+  const list = kind === "collection" ? "collections" : "singles";
+  await registry.assertBuilderWorkflowNamed(
+    {
+      slug,
+      status: after.status === true,
+      versions: storedBuilderVersions(after.versions),
+      localized: after.localized === true,
+      fields: after.fields ?? [],
+      workflow: after.workflow ?? null,
+    },
+    kind,
+    {
+      config: sides.config,
+      // A create judges the entities as they stand without it.
+      builder:
+        stored === null
+          ? {
+              ...sides.builder,
+              [list]: sides.builder[list].filter(each => each.slug !== slug),
+            }
+          : sides.builder,
+      source: { components: config.fieldGroups ?? [] },
+    }
+  );
+}
+
+/**
+ * A standalone schema route's save (`nextly/api/collections-schema-detail`,
+ * `nextly/api/singles-schema-detail`), settled as every update is (`settleBuilderSave`) from the
+ * row the route read under the schema lock, with the history it stores written into `updateData`.
+ * The routes take no workflow, so the stored one stays, with the drafts it needs.
+ */
+export async function settleSchemaRouteSave(
+  kind: "collection" | "single",
+  slug: string,
+  body: Record<string, unknown>,
+  stored: BuilderSaveSettings,
+  updateData: Record<string, unknown>
+): Promise<void> {
+  const versions = await settleBuilderSave(
+    kind,
+    slug,
+    {
+      versions:
+        body.versions === undefined ? undefined : body.versions === true,
+      versionsMaxPerDoc: body.versionsMaxPerDoc,
+      status: updateData.status as boolean | undefined,
+      localized: updateData.localized as boolean | undefined,
+      fields: updateData.fields as readonly unknown[] | undefined,
+    },
+    stored
+  );
+  if (versions !== undefined) updateData.versions = versions;
+}
+
+/** Whether a stored or sent workflow setting names one. */
+function namesWorkflow(workflow: unknown): boolean {
+  return typeof workflow === "string" && workflow !== "";
+}
+
+/** The workflow a request body sends, a slug or null to remove it; undefined where it sends none. */
+function sentWorkflow(body: unknown): unknown {
+  return body !== null && typeof body === "object"
+    ? (body as Record<string, unknown>).workflow
+    : undefined;
+}
