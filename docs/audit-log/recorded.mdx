@@ -208,7 +208,9 @@ label and the facts it keeps (see [`ctx.audit`](/docs/plugins/api-reference#ctxa
 records are read under the settings read. What a plugin's `init` and `onReady` write is recorded
 once per start, as the plugin's start-up run (see [System runs](#system-runs)). A person a plugin
 signs in, such as a shop's customer, appears in the security records, never as the actor of a
-content or settings change.
+content or settings change. A plugin's kind can't keep a fact named `values`, which Nextly keeps for
+the [before and after](#before-and-after) of its own settings: a kind that declares it starts
+without that key, and a warning names the plugin and the kind.
 
 ## Before and after
 
@@ -225,10 +227,13 @@ your configuration can't add to it.
 
 Text is kept up to 100 characters; a longer value is shortened and ends in "…". Every other field
 keeps its name only. A record is seen only by the people who see it today, who can already see the
-setting's current value on its own screen. The values stay for the log's retention like the rest
-of the record, so a site name that holds a person's name, such as "Jane Doe Photography", is kept
-for up to 90 days. A webhook the site switches off by itself keeps no before and after: its record
-says the site switched it off, and why.
+setting's current value on its own screen. The values stay as long as the rest of their record, for
+the log's [retention](/docs/audit-log#retention): a site name that holds a person's name, such as
+"Jane Doe Photography", is kept for 90 days by default, longer where
+`audit.retention.activityMaxAgeMs` sets a longer window, and indefinitely where it, or
+`audit.retention` as a whole, is `false`. A role's name follows the sign-ins and security window
+(180 days by default, `audit.retention.authMaxAgeMs`). A webhook the site switches off by itself
+keeps no before and after: its record says the site switched it off, and why.
 
 ## What is not recorded
 

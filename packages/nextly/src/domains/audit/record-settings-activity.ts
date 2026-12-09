@@ -40,7 +40,7 @@ import type {
   LogActivityInput,
 } from "../../services/dashboard/activity-log-service";
 
-import { keepDeclaredFacts } from "./activity-types";
+import { keepDeclaredFacts, reportDroppedFacts } from "./activity-types";
 import type { ActorAttribution } from "./attribution";
 import type { SafeValueChanges } from "./safe-values";
 import {
@@ -334,10 +334,21 @@ function settingsRowFacts(
   const facts = isSettingsActivityNamespace(input.collection)
     ? SETTINGS_ACTIVITY_KINDS[input.collection].facts
     : [];
+  // A pair comes only through `values`, built from a before read under the
+  // change's lock: one handed in `metadata` is dropped and said so, whatever
+  // it names.
+  const { values: unlocked, ...metadata } = input.metadata ?? {};
+  if (unlocked !== undefined) {
+    reportDroppedFacts(
+      { trail: "activity", kind: input.collection },
+      ["values"],
+      "undeclared"
+    );
+  }
   return (
     keepDeclaredFacts(
       {
-        ...input.metadata,
+        ...metadata,
         ...(input.values ? { values: input.values.pairs } : {}),
         ...(input.changedFields && input.changedFields.length > 0
           ? { changedFields: [...input.changedFields] }
