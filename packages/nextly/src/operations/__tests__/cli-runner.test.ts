@@ -60,6 +60,22 @@ vi.mock("../../cli/utils/adapter", async importOriginal => ({
   },
 }));
 
+// The site's handles: never reached here, where every run ends before the database opens, and
+// left out so the test loads none of the Direct API or the Activity log.
+vi.mock("../run/local-door", () => ({
+  LOCAL_SITE: {
+    forAccess: () => {
+      throw new Error("the site was reached");
+    },
+  },
+  localCaller: () => ({ kind: "unresolved" }),
+}));
+vi.mock("../run/activity", () => ({
+  SITE_ACTIVITY_LOG: {
+    record: () => Promise.reject(new Error("the activity log was reached")),
+  },
+}));
+
 vi.mock("@nextlyhq/telemetry/ci", () => ({
   detectIsCi: () => reached.deploy,
 }));
