@@ -14,7 +14,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { container } from "../../di/container";
 import type { NextlyContext } from "../namespaces/context";
@@ -145,18 +145,24 @@ describe("a namespace reading its caller off a call", () => {
 
 describe("the actor the releases namespace hands its service", () => {
   afterEach(() => {
-    container.clear();
+    vi.restoreAllMocks();
   });
 
-  /** The actor `findByID` hands the service for a call with `args`. */
+  /**
+   * The actor `findByID` hands the service for a call with `args`. The
+   * service is answered by spies on the shared container, restored after
+   * each case, so no registration of another test is touched.
+   */
   async function actorFor(args: object): Promise<Record<string, unknown>> {
     const handed: Record<string, unknown>[] = [];
-    container.register("releasesService", () => ({
+    const service = {
       findByID: (_id: string, actor: Record<string, unknown>) => {
         handed.push(actor);
         return Promise.resolve(null);
       },
-    }));
+    };
+    vi.spyOn(container, "has").mockReturnValue(true);
+    vi.spyOn(container, "get").mockReturnValue(service);
     const releases = createReleasesNamespace({
       defaultConfig: { overrideAccess: false },
     } as unknown as NextlyContext);
@@ -164,21 +170,31 @@ describe("the actor the releases namespace hands its service", () => {
     return handed[0] ?? {};
   }
 
-  it("takes trust and an identity from the call's own options", async () => {
-    const actor = await actorFor({
-      id: "r1",
-      overrideAccess: true,
-      userId: "ada",
-    });
-    expect(actor).toMatchObject({ overrideAccess: true, userId: "ada" });
+  /** Every option `actorOf` reads a caller from, with a value of its own. */
+  const CALLER = {
+    overrideAccess: true,
+    userId: "ada",
+    userRoles: ["editor"],
+    authenticatedScope: { kind: "api-key", permissions: ["read-posts"] },
+    apiKeyId: "key_1",
+  };
+
+  it("takes each caller option from the call's own options", async () => {
+    const actor = await actorFor({ id: "r1", ...CALLER });
+    expect(actor).toMatchObject(CALLER);
   });
 
-  it("takes neither from options the call inherits from a prototype", async () => {
-    const inherited = Object.assign(
-      Object.create({ overrideAccess: true, userId: "ada" }) as object,
-      { id: "r1" }
-    );
+  it("takes none from options the call inherits from a prototype", async () => {
+    const inherited = Object.assign(Object.create(CALLER) as object, {
+      id: "r1",
+    });
     const actor = await actorFor(inherited);
-    expect(actor).toMatchObject({ overrideAccess: false, userId: null });
+    expect(actor).toEqual({
+      userId: null,
+      overrideAccess: false,
+      authenticatedScope: undefined,
+      userRoles: undefined,
+      apiKeyId: undefined,
+    });
   });
 });

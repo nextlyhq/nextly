@@ -307,7 +307,10 @@ test("at the panel's narrowest a shadow fits without sideways scrolling, in ligh
         const scrolled = [element, ...element.querySelectorAll("*")].find(
           each =>
             each.scrollWidth > each.clientWidth + 1 &&
-            getComputedStyle(each).overflowX !== "visible"
+            getComputedStyle(each).overflowX !== "visible" &&
+            // Text only a screen reader reads sits in a 1px box that is never
+            // drawn, so nobody can scroll it; anything drawn is still checked.
+            !(each.clientWidth <= 1 && each.clientHeight <= 1)
         );
         return scrolled === undefined ? null : scrolled.className;
       });

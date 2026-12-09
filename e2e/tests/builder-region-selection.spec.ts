@@ -456,8 +456,14 @@ test("on an empty page, the footer's tag doesn't cover the header", async ({
 }) => {
   const { empty } = await seed(page);
   await openBuilder(page, empty);
+  // At full size: an empty page opens with Add beside it, and at the canvas's
+  // fitted zoom the one-line footer is shorter than its tag, which the canvas
+  // then leaves undrawn rather than lay over the page.
+  await page.getByRole("button", { name: /^Canvas zoom:/ }).click();
+  await page.getByRole("menuitemradio", { name: "100%", exact: true }).click();
   const header = await region(page, "header");
   const footer = await region(page, "footer");
+  await footer.scrollIntoViewIfNeeded();
   await footer.click();
   const tag = footer.locator(".nx-canvas-region__tag");
   await expect(tag).toHaveText("Site footer");

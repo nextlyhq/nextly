@@ -15,6 +15,8 @@
  */
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
+import type { RequestActor } from "../../auth/request-actor";
+import { getDialectTables } from "../../database/index";
 import { NextlyError } from "../../errors";
 import { getNextlyLogger } from "../../observability/logger";
 import { readRevalidateConfig } from "../../revalidation/intent-builders";
@@ -38,6 +40,7 @@ import type { VersionScopeKind } from "../../schemas/versions/types";
 import type { RowLockServer } from "../../shared/lib/row-lock";
 import { uuidV7 } from "../../utils/uuid-v7";
 import { rowLockServer } from "../audit/audit-log-writer";
+import { recordSettingsActivityIn } from "../audit/record-settings-activity";
 import type { OperationalNoticeKind } from "../notices/notice-kinds";
 import {
   NoticesService,
@@ -52,6 +55,7 @@ import type {
   VersionsWhereCondition,
 } from "../versions/db-api";
 
+import type { RELEASE_ACTIVITY_COLLECTION } from "./release-activity";
 import {
   tallyByDay,
   placedWithinCondition,
@@ -66,6 +70,7 @@ import {
   keptAsRecord,
   readOneUnderLock,
   recordReleaseEvent,
+  type ReleaseContentEventKind,
   runHistoryOf,
   SYSTEM_RELEASE_EVENT_ACTOR,
   type ReleaseEventActor,
@@ -886,6 +891,201 @@ export function draftReleaseRow(input: NewRelease): ReleaseRow {
 }
 
 /**
+ * Record `event`, a change to release `releaseId`, on `tx`, the change's own
+ * transaction: in the release's history, and, for a change a person or a key
+ * made, as its activity row (`recordReleaseChangeIn`), so the two are written
+ * together or not at all. Every event of a change made through this
+ * repository is recorded through here; the drain's start of a run, made in
+ * a content write's transaction, is the system's and writes its history
+ * alone.
+ */
+async function recordChange(
+  tx: ReleasesTxApi,
+  releaseId: string,
+  event: ReleaseEventInput,
+  server: RowLockServer
+): Promise<void> {
+  await recordReleaseEvent(tx, releaseId, event, server);
+  await recordReleaseChangeIn(tx, releaseId, event);
+}
+
+/**
+ * The namespace a release's activity rows are filed under
+ * (`RELEASE_ACTIVITY_COLLECTION`), spelled here so the repository loads no
+ * more modules for it; the type holds it to the writer's constant.
+ */
+const RELEASE_ROWS_NAMESPACE: typeof RELEASE_ACTIVITY_COLLECTION =
+  "content-releases";
+
+/** The activity row one person's change to a release writes. */
+interface ReleaseChangeRow {
+  action: "create" | "update" | "delete";
+  /** What a person did beyond a change of the release's own details. */
+  operation?: string;
+  /** For a change of its details: which moved, by name. */
+  changedFields?: readonly string[];
+}
+
+/**
+ * What each release event a person's change records says in the activity
+ * log: the row's action and the `operation` it names, or nothing for an
+ * event recorded another way. A rename and a new description are one change
+ * of the release's details, recorded as one row by the change itself
+ * (`updateReleaseDetails`), not one per event; a run started, published or
+ * stopped by the drain is the release's run row (`release-run-rows`).
+ */
+const CHANGE_ROWS: Readonly<
+  Partial<Record<ReleaseContentEventKind, ReleaseChangeRow>>
+> = {
+  created: { action: "create" },
+  deleted: { action: "delete" },
+  scheduled: { action: "update", operation: "scheduled" },
+  rescheduled: { action: "update", operation: "rescheduled" },
+  publishNow: { action: "update", operation: "publish-now" },
+  cancelled: { action: "update", operation: "cancelled" },
+  documentAdded: { action: "update", operation: "member-added" },
+  documentRemoved: { action: "update", operation: "member-removed" },
+  documentActionChanged: {
+    action: "update",
+    operation: "member-action-changed",
+  },
+};
+
+/** Who a release event's row names: a person, a key, or no one. */
+function requestActorOf(actor: ReleaseEventActor): RequestActor | null {
+  switch (actor.kind) {
+    case "person":
+      return { type: "user", id: actor.userId };
+    case "apiKey":
+      return { type: "apiKey", id: actor.keyId };
+    case "system":
+      return null;
+  }
+}
+
+/**
+ * Record, in `tx`, the activity row of the release event `event` about
+ * release `releaseId`, written in the same transaction just before. The row
+ * names the release by its id and its title as the transaction now reads it,
+ * the state it is in, and for a change to one of its documents that
+ * document, as the event names it: its collection or Single, its id, its
+ * language and the action it is set to, never anything it holds.
+ *
+ * Nothing for an event the system recorded (the drain, or trusted code that
+ * names no one), or one recorded another way ({@link CHANGE_ROWS}). A row the
+ * log refuses fails the change, unless the log is behind the code
+ * (`recordSettingsActivityIn`).
+ */
+async function recordReleaseChangeIn(
+  tx: ReleasesTxApi,
+  releaseId: string,
+  event: ReleaseEventInput
+): Promise<void> {
+  const row = CHANGE_ROWS[event.kind];
+  if (row === undefined) return;
+  await writeReleaseRowIn(tx, releaseId, event.actor, {
+    ...row,
+    ...memberOf(event),
+  });
+}
+
+/**
+ * Write, in `tx`, the activity row of a person's change to release
+ * `releaseId`, as `by`: named by the release's id and its title as the
+ * transaction reads it, with the state it is in (for a deletion, the one it
+ * was deleted in, read before the release's row goes). Nothing for the
+ * system, or for a release this transaction no longer holds. Through the
+ * strict path (`recordSettingsActivityIn`).
+ */
+async function writeReleaseRowIn(
+  tx: ReleasesTxApi,
+  releaseId: string,
+  by: ReleaseEventActor,
+  row: ReleaseChangeRow & { member?: Record<string, unknown> }
+): Promise<void> {
+  const actor = requestActorOf(by);
+  if (actor === null) return;
+  const [release] = await tx.select<{ title: string; state: string }>(
+    RELEASES,
+    {
+      columns: ["title", "state"],
+      where: { and: [{ column: "id", op: "=", value: releaseId }] },
+    }
+  );
+  if (release === undefined) return;
+  await recordSettingsActivityIn(tx, {
+    action: row.action,
+    collection: RELEASE_ROWS_NAMESPACE,
+    entityId: releaseId,
+    entityTitle: release.title,
+    ...(row.changedFields === undefined
+      ? {}
+      : { changedFields: row.changedFields }),
+    metadata: {
+      state: release.state,
+      ...(row.operation === undefined ? {} : { operation: row.operation }),
+      ...(row.member === undefined ? {} : { member: row.member }),
+    },
+    actor,
+  });
+}
+
+/** What a member's row keeps of the document an event names: who it is, never what it holds. */
+const MEMBER_KEYS = [
+  "scopeKind",
+  "scopeSlug",
+  "entryId",
+  "locale",
+  "action",
+  "from",
+] as const;
+
+/**
+ * The document a membership event names (`documentEventPayload`), by the
+ * keys {@link MEMBER_KEYS} lists and no other, so a key the event's payload
+ * gains later reaches no row unreviewed; nothing for an event about none.
+ */
+function memberOf(event: ReleaseEventInput): {
+  member?: Record<string, unknown>;
+} {
+  const payload = event.payload;
+  if (
+    payload === undefined ||
+    payload === null ||
+    typeof payload.entryId !== "string"
+  ) {
+    return {};
+  }
+  const member: Record<string, unknown> = {};
+  for (const key of MEMBER_KEYS) {
+    if (key in payload) member[key] = payload[key];
+  }
+  return { member };
+}
+
+/**
+ * Lock, on `tx` and before any row of its own, the account of the person
+ * `by` names: the first lock of every change a person makes to a release.
+ * Their history event and their activity row both check that account under
+ * its lock when they are written, after the release's own rows; taken first,
+ * a change holds the account before the rows it owns, as a deletion of the
+ * account does, so neither waits on the other. A key and the system lock no
+ * account. SQLite takes no row lock.
+ */
+async function lockActorFirst(
+  tx: ReleasesTxApi,
+  by: ReleaseEventActor,
+  server: RowLockServer
+): Promise<void> {
+  if (by.kind !== "person") return;
+  // The existence-check lock every write naming a person takes, as the
+  // event's own read of their name does (`readOneUnderLock`); a change
+  // names one person, so there is no order among accounts to keep.
+  const users = getDialectTables(server.dialect).users;
+  await readOneUnderLock(tx, server, users, by.userId, { id: users.id });
+}
+
+/**
  * Write a new release and its `release-created` event, by `by`, on `tx`.
  *
  * The id is generated before the insert and the insert asks for nothing
@@ -901,7 +1101,7 @@ async function insertRelease(
   server: RowLockServer
 ): Promise<void> {
   await tx.insert(RELEASES, { ...row }, { returning: [] });
-  await recordReleaseEvent(tx, row.id, { kind: "created", actor: by }, server);
+  await recordChange(tx, row.id, { kind: "created", actor: by }, server);
 }
 
 /**
@@ -941,7 +1141,7 @@ async function insertMember(
   };
   // Client-side id and no RETURNING, for the reason `insertRelease` gives.
   await tx.insert(MEMBERS, { ...member }, { returning: [] });
-  await recordReleaseEvent(
+  await recordChange(
     tx,
     input.releaseId,
     {
@@ -1328,13 +1528,21 @@ export class ReleasesRepository {
     return this.noticesSeen;
   }
 
-  /** Record a release event on `tx` with this database's row-lock facts. */
+  /**
+   * Record a release event on `tx` with this database's row-lock facts, and
+   * its activity row where a person or a key made the change (`recordChange`).
+   */
   private recordEvent(
     tx: ReleasesTxApi,
     releaseId: string,
     event: ReleaseEventInput
   ): Promise<void> {
-    return recordReleaseEvent(tx, releaseId, event, this.lockServer);
+    return recordChange(tx, releaseId, event, this.lockServer);
+  }
+
+  /** Lock the account of the person `by` names first, on `tx` (`lockActorFirst`). */
+  private lockActor(tx: ReleasesTxApi, by: ReleaseEventActor): Promise<void> {
+    return lockActorFirst(tx, by, this.lockServer);
   }
 
   /**
@@ -1388,9 +1596,10 @@ export class ReleasesRepository {
     by: ReleaseEventActor = SYSTEM_RELEASE_EVENT_ACTOR
   ): Promise<ReleaseRow> {
     const row = draftReleaseRow(input);
-    await this.db.transaction(tx =>
-      insertRelease(tx, row, by, this.lockServer)
-    );
+    await this.db.transaction(async tx => {
+      await this.lockActor(tx, by);
+      await insertRelease(tx, row, by, this.lockServer);
+    });
     return row;
   }
 
@@ -1437,9 +1646,19 @@ export class ReleasesRepository {
     // Before the transaction, for the reason `blockReleases` gives, so the
     // move can fix the alerts of a release it sorts (`scheduleOn`).
     await this.noticesReady();
-    const moved = await this.db.transaction(tx =>
-      this.scheduleOn(tx, id, at, timezone, from, expectedRevision, by, intent)
-    );
+    const moved = await this.db.transaction(async tx => {
+      await this.lockActor(tx, by);
+      return this.scheduleOn(
+        tx,
+        id,
+        at,
+        timezone,
+        from,
+        expectedRevision,
+        by,
+        intent
+      );
+    });
     if (!moved) return false;
     await this.revalidateMembersOf(id);
     return true;
@@ -1554,6 +1773,7 @@ export class ReleasesRepository {
     expectedRevision: number
   ): Promise<boolean> {
     return this.db.transaction(async tx => {
+      await this.lockActor(tx, by);
       await tx.lockRow(RELEASES, id);
       const [release] = await tx.select<Pick<ReleaseRow, "state" | "revision">>(
         RELEASES,
@@ -2372,6 +2592,7 @@ export class ReleasesRepository {
     // cancel can fix the release's alerts.
     await this.noticesReady();
     const moved = await this.db.transaction(async tx => {
+      await this.lockActor(tx, by);
       const advanced = await this.advanceRevision(
         tx,
         id,
@@ -2430,6 +2651,7 @@ export class ReleasesRepository {
     by: ReleaseEventActor = SYSTEM_RELEASE_EVENT_ACTOR
   ): Promise<ReleaseDetailsWrite | null> {
     return this.db.transaction(async tx => {
+      await this.lockActor(tx, by);
       await tx.lockRow(RELEASES, id);
       const [current] = await tx.select<ReleaseRow>(RELEASES, {
         where: { and: [{ column: "id", op: "=", value: id }] },
@@ -2464,6 +2686,13 @@ export class ReleasesRepository {
         { current, next, changed },
         by
       );
+      // One row for the change, naming the details that moved, in its own
+      // transaction: a rename and a new description saved together are one
+      // change, though each records its own event.
+      await writeReleaseRowIn(tx, id, by, {
+        action: "update",
+        changedFields: changed,
+      });
       return { row: { ...next, revision: current.revision + 1 }, changed };
     });
   }
@@ -2504,6 +2733,7 @@ export class ReleasesRepository {
       and: [{ column: "releaseId", op: "=", value: id }],
     };
     const removed = await this.db.transaction(async tx => {
+      await this.lockActor(tx, by);
       await tx.lockRow(RELEASES, id);
       const [release] = await tx.select<ReleaseRow>(RELEASES, {
         where: { and: [{ column: "id", op: "=", value: id }] },
@@ -3450,6 +3680,7 @@ export class ReleasesRepository {
     let row: ReleaseMemberRow;
     try {
       row = await this.db.transaction(async tx => {
+        await this.lockActor(tx, by);
         const release = await this.advanceRevision(
           tx,
           input.releaseId,
@@ -3522,6 +3753,7 @@ export class ReleasesRepository {
     let written: MembersWritten;
     try {
       written = await this.db.transaction(async tx => {
+        await this.lockActor(tx, by);
         if (write.create !== undefined) {
           await insertRelease(tx, write.create, by, this.lockServer);
         }
@@ -3620,6 +3852,7 @@ export class ReleasesRepository {
     let removed: ReleaseMemberRow | undefined;
     try {
       removed = await this.db.transaction(async tx => {
+        await this.lockActor(tx, by);
         if (
           (await this.advanceRevision(tx, member.releaseId, allowedStates)) ===
           null
@@ -3699,6 +3932,7 @@ export class ReleasesRepository {
     let outcome: { row: ReleaseMemberRow; wrote: boolean } | undefined;
     try {
       outcome = await this.db.transaction(async tx => {
+        await this.lockActor(tx, by);
         await tx.lockRow(RELEASES, member.releaseId);
         const [stored] = await tx.select<ReleaseMemberRow>(MEMBERS, {
           columns: [...MEMBER_COLUMNS],

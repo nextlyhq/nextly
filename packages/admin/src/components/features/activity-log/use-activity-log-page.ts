@@ -28,6 +28,7 @@ import {
 import { rowViewOf, type RowContext, type RowView } from "./activity-row-model";
 import type { TargetRef } from "./activity-sentences";
 import type { DetailState } from "./ActivityDetailPanel";
+import { usePermissionNames } from "./use-permission-names";
 
 /** What the page says when the read refused a filter the address held. */
 const REFUSED_NOTICE =
@@ -199,6 +200,11 @@ export interface OpenRow {
   returnFocus: () => void;
   /** Forget the entry opening added: a filter set from the panel replaces it. */
   release: () => void;
+  /**
+   * A permission's name as it reads now, by its id, once read: only while
+   * the open row is a role's permissions row.
+   */
+  permission: ((id: string) => string | undefined) | undefined;
 }
 
 /**
@@ -229,8 +235,11 @@ export function useOpenRow(
   } else if (openRow) {
     detail = read.isError ? { kind: "missing" } : { kind: "loading" };
   }
+  // The permissions' names, read only while a role's permissions row is open.
+  const permission = usePermissionNames(detail);
   return {
     detail,
+    permission,
     open: row => {
       opener.current = row.item.id;
       pushed.current = true;

@@ -36,7 +36,7 @@ export const OPERATION_CODES = defineCodes({
   },
   OPERATION_STOPPED_AT_CHANGED_TARGET: {
     cause:
-      "A run stopped at a write whose target had changed since the run's plan was made; writes the run made before that one were kept.",
+      "A run stopped at a write whose target had changed since the run's plan was made; writes the run made before that one, or had under way beside it, were kept.",
   },
   OPERATION_PLAN_CHANGED: {
     cause:
@@ -170,7 +170,7 @@ export function operationStoppedAtChangedTarget(
   command: readonly string[]
 ): CliError {
   return new CliError("OPERATION_STOPPED_AT_CHANGED_TARGET", {
-    what: `\`${commandLine(command)}\` stopped at a write whose target had changed since its plan was made. Writes it made before that one were kept.`,
+    what: `\`${commandLine(command)}\` stopped at a write whose target had changed since its plan was made. Writes it made before that one, and any it had under way beside it, were kept.`,
     why: "The service that owns the data checks, inside its own transaction, that what a write changes is still as the plan read it; someone changed it after the plan.",
     next: `Read the fresh plan where one is returned, or ask for one with \`${commandLine(command)} --dry-run\`, then check what the run already changed before asking for it again.`,
   });

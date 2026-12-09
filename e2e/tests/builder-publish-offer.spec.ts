@@ -410,7 +410,11 @@ test("makes a set the site default from the Header & footer list, asking first a
       name: "Site default header & footer",
     });
     await expect(line).toContainText(`Site default header & footer: Site ${s}`);
-    await expect(settings.getByRole("combobox")).toHaveCount(0);
+    // No header & footer choice of its own (its Homepage choice is the
+    // site's home page, not this).
+    await expect(
+      settings.getByRole("combobox", { name: /header|footer/i })
+    ).toHaveCount(0);
     // In the editor, the way to change it is the Pages panel, in this
     // window: Settings closes and the panel shows its Header & footer sets.
     await line

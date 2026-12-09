@@ -194,19 +194,23 @@ test.describe("the standard Style groups", () => {
     const box = await reveal.boundingBox();
     expect(box?.height ?? 0).toBeGreaterThanOrEqual(24);
     expect(box?.width ?? 0).toBeGreaterThanOrEqual(24);
-    // Nothing above it moves as it is pressed.
-    const above = await background
-      .locator('[data-property="backgroundColor"]')
-      .boundingBox();
+    // Nothing above it moves as it is pressed. Measured within the group:
+    // focus moving into the rows that take its place may scroll the panel,
+    // which moves the group and everything in it alike.
+    const colourInGroup = async () => {
+      const row = await background
+        .locator('[data-property="backgroundColor"]')
+        .boundingBox();
+      const group = await background.boundingBox();
+      if (row === null || group === null) return null;
+      return { ...row, x: row.x - group.x, y: row.y - group.y };
+    };
+    const above = await colourInGroup();
     await reveal.click();
     const image = background.locator('[data-property="background"]');
     await expect(image).toBeVisible();
     await expect(reveal).toHaveCount(0);
-    expect(
-      await background
-        .locator('[data-property="backgroundColor"]')
-        .boundingBox()
-    ).toEqual(above);
+    expect(await colourInGroup()).toEqual(above);
     // Focus is in the rows that took its place.
     expect(
       await image.evaluate(element =>

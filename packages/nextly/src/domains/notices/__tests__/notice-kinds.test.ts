@@ -15,9 +15,12 @@ import { WEBHOOK_DISABLED_NOTICE } from "../webhook-disabled-notice";
 import {
   clearNoticeKindsForTests,
   defineNoticeKind,
+  definePluginNoticeKind,
   isCriticalItem,
+  publishPluginNoticeKinds,
   registeredNoticeKind,
   registerNoticeKind,
+  stagePluginNoticeKinds,
   type NoticeKind,
 } from "../notice-kinds";
 
@@ -187,4 +190,68 @@ describe("a kind's declared intent", () => {
       expect(registered.label.length).toBeGreaterThan(0);
     }
   );
+});
+
+describe("plugins' kinds across a dev reload", () => {
+  const kindOf = (key: string) =>
+    definePluginNoticeKind({
+      key,
+      intent: "activity",
+      label: "A kind",
+      subjectType: "thing",
+      data: z.object({}),
+      render: () => ({ title: "A thing" }),
+      audience: { action: "update", resource: "settings" },
+    });
+  const OLD = kindOf("acme-billing.old");
+  const NEW = kindOf("acme-billing.new");
+
+  afterEach(() => clearNoticeKindsForTests());
+
+  it("holds what the reload reads until it commits", () => {
+    publishPluginNoticeKinds([{ plugin: "@acme/billing", kind: OLD }]);
+    const reload = stagePluginNoticeKinds();
+    publishPluginNoticeKinds([{ plugin: "@acme/billing", kind: NEW }]);
+    // Read while the reload runs: the kinds the running plugins have.
+    expect(registeredNoticeKind(OLD.key)).toBeDefined();
+    expect(registeredNoticeKind(NEW.key)).toBeUndefined();
+    reload.commit();
+    expect(registeredNoticeKind(OLD.key)).toBeUndefined();
+    expect(registeredNoticeKind(NEW.key)).toBeDefined();
+  });
+
+  it("refuses a reload that keeps a key and changes what it is about, keeping the old kind", () => {
+    publishPluginNoticeKinds([{ plugin: "@acme/billing", kind: OLD }]);
+    const reload = stagePluginNoticeKinds();
+    const moved = definePluginNoticeKind({
+      ...OLD,
+      subjectType: "payment",
+    });
+    expect(() =>
+      publishPluginNoticeKinds([{ plugin: "@acme/billing", kind: moved }])
+    ).toThrow(
+      expect.objectContaining({
+        logContext: expect.objectContaining({
+          reason: "notice-kind-key-taken",
+        }),
+      })
+    );
+    // The reload is abandoned, as a failed one is.
+    reload.abandon();
+    expect(registeredNoticeKind(OLD.key)?.subjectType).toBe("thing");
+  });
+
+  it("keeps the kinds as they were when the reload is refused", () => {
+    publishPluginNoticeKinds([{ plugin: "@acme/billing", kind: OLD }]);
+    const reload = stagePluginNoticeKinds();
+    publishPluginNoticeKinds([{ plugin: "@acme/billing", kind: NEW }]);
+    reload.abandon();
+    // Settled once: a commit after the abandon installs nothing.
+    reload.commit();
+    expect(registeredNoticeKind(OLD.key)).toBeDefined();
+    expect(registeredNoticeKind(NEW.key)).toBeUndefined();
+    // Published again outside a reload, it applies at once.
+    publishPluginNoticeKinds([{ plugin: "@acme/billing", kind: NEW }]);
+    expect(registeredNoticeKind(NEW.key)).toBeDefined();
+  });
 });

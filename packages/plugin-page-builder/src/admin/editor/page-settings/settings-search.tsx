@@ -17,7 +17,6 @@ import {
   TargetSlot,
   useDocumentIdentity,
   useDocumentLocale,
-  usePluginRoute,
 } from "@nextlyhq/plugin-sdk/admin";
 import type { ReactNode } from "react";
 
@@ -30,6 +29,7 @@ import {
   PAGE_BUILDER_SETTINGS_PLACE,
   type PageBuilderSettingsBlockProps,
 } from "../../../settings-place-contract";
+import { useBuilderRoute } from "../../builder-route-read";
 import { loopCollectionsOf } from "../../loop-collections-client";
 
 import type { SettingsPlace } from "./settings-place";
@@ -37,11 +37,14 @@ import type { SettingsPlace } from "./settings-place";
 /**
  * The page's content type, named for its pages ("Pages"), as the collections
  * the author may read are named; undefined until read, or where it is not
- * among them. The same read the builder opens with, so it asks nothing more.
+ * among them. The same read the builder opens with, so it asks nothing more:
+ * read through `useBuilderRoute`, which takes the builder's start-up answer
+ * while it holds one. A plain route read here asked `/loop-collections` a
+ * second time as the builder opened, beside the start-up read answering it.
  */
 function useTypePlural(collection: string | undefined): string | undefined {
   const locale = useDocumentLocale()?.code ?? undefined;
-  const listed = usePluginRoute<LoopCollectionsResponse>({
+  const listed = useBuilderRoute<LoopCollectionsResponse>({
     plugin: PAGE_BUILDER_PLUGIN_NAME,
     path: loopCollectionsPath(locale),
     enabled: collection !== undefined,

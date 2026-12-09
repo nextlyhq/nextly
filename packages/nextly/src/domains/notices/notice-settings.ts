@@ -31,9 +31,11 @@ import type { VersionsWhere, VersionsWhereCondition } from "../versions/db-api";
 
 import {
   isCriticalKind,
+  noticeKindSource,
   type NoticeEmailTiming,
   type NoticeKind,
   type NoticeSiteEmail,
+  type NoticeSource,
 } from "./notice-kinds";
 import { tabOfIntent, type NoticeTab } from "./notice-query";
 
@@ -83,6 +85,13 @@ export interface NoticeSetting {
   emailAlwaysReason: string | null;
   /** The site's own switch over its email, where the kind's area has one. */
   siteEmail: NoticeSiteEmail;
+  /**
+   * The plugin the kind comes from, which the section lists it under, or
+   * `null` for one of core's.
+   *
+   * @experimental
+   */
+  source: NoticeSource | null;
 }
 
 /**
@@ -220,6 +229,7 @@ async function settingOf(
         ? (kind.channels.emailAlwaysReason ?? null)
         : null,
     siteEmail: await siteEmailOf(kind),
+    source: await noticeKindSource(kind.key),
   };
 }
 

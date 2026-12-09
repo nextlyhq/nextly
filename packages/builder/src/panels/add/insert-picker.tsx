@@ -51,11 +51,19 @@ export function InsertPicker({
   const [said, setSaid] = React.useState("");
   const editText = React.useRef(onEditText);
   editText.current = onEditText;
+  // The request shown now, read when a closed picker's focus is settled.
+  const shown = React.useRef(request);
+  shown.current = request;
   const finish = (outcome: PickerOutcome): void => {
     const opener = request?.opener ?? null;
     onClose();
     // Once the picker has gone, and the canvas has drawn what was added.
     setTimeout(() => {
+      // Not where a picker opened again meanwhile: a key the browser takes
+      // ahead of this timer ("/" straight after Escape) opens the next one
+      // first, and moving focus to this one's opener then took focus out of
+      // the new picker, which closes on focus leaving it.
+      if (shown.current !== null) return;
       settleFocus(outcome, { opener, frame, editText: editText.current });
     }, 0);
   };

@@ -16,7 +16,16 @@ import { FileText, History, Lock, X } from "@admin/components/icons";
 import { Link } from "@admin/components/ui/link";
 import { humanizeFieldName } from "@admin/lib/field-label";
 
-import { browserWords, factLines } from "./activity-facts";
+import {
+  browserWords,
+  factLines,
+  permissionMovesOf,
+  settingFieldLabel,
+  valueChangeLines,
+  type PermissionMoves,
+  type ValueChangeLine,
+  type ValueText,
+} from "./activity-facts";
 import { fullWhen, type SiteClock } from "./activity-log-time";
 import type {
   ActivityLogActorKind,
@@ -75,6 +84,11 @@ export interface DetailContext {
   collection: (slug: string) => string;
   /** A role's name by its id, where the reader may list roles. */
   role?: (id: string) => string | undefined;
+  /**
+   * A permission's name as it reads now, by the id a row keeps, where the
+   * reader may list permissions; the id is shown where it isn't known.
+   */
+  permission?: (id: string) => string | undefined;
   /** An action's label, from the read's choices. */
   actionLabel: (id: string) => string | undefined;
   /** A Source's label, from the read's choices; undefined while it isn't offered. */
@@ -187,20 +201,25 @@ function factDetailLines(
   // A role is named as the sentence names it, by name where the reader may
   // list roles, rather than by the slug the row keeps.
   const role = roleWords(item.facts, context);
-  return factLines(item.facts, iso =>
-    fullWhen(new Date(iso), context.clock)
-  ).map(fact => ({
-    term: fact.label,
-    value: (
-      <span
-        className={`${fact.tone ? TONE_CLASS[fact.tone] : ""} ${
-          fact.code ? "font-mono text-xs" : ""
-        }`}
-      >
-        {fact.key === "role" && role ? role : fact.value}
-      </span>
-    ),
-  }));
+  // A role's permissions added and removed are drawn in a section of their
+  // own, so not again here.
+  const moved = permissionMovesOf(item) !== undefined;
+  return factLines(item.facts, iso => fullWhen(new Date(iso), context.clock))
+    .filter(
+      fact => !(moved && (fact.key === "added" || fact.key === "removed"))
+    )
+    .map(fact => ({
+      term: fact.label,
+      value: (
+        <span
+          className={`${fact.tone ? TONE_CLASS[fact.tone] : ""} ${
+            fact.code ? "font-mono text-xs" : ""
+          }`}
+        >
+          {fact.key === "role" && role ? role : fact.value}
+        </span>
+      ),
+    }));
 }
 
 /** The "What happened" lines. */
@@ -222,21 +241,136 @@ function whatLines(row: RowView, context: DetailContext): DetailLine[] {
   ];
 }
 
+/** One side of a before and after: none is said muted, as "Not set". */
+function ValueSide({
+  side,
+  emphasis,
+}: {
+  side: ValueText;
+  emphasis: boolean;
+}): JSX.Element {
+  return (
+    <span
+      className={
+        emphasis && !side.unset
+          ? "font-medium text-foreground"
+          : "text-muted-foreground"
+      }
+    >
+      {side.text}
+    </span>
+  );
+}
+
+/**
+ * A safe setting's before and after, "Editors → Content editors". A screen
+ * reader is read one sentence instead of the arrow.
+ */
+function valueChangeDetail(line: ValueChangeLine): DetailLine {
+  return {
+    term: line.label,
+    value: (
+      <>
+        <span aria-hidden="true">
+          <ValueSide side={line.before} emphasis={false} />
+          <span className="text-muted-foreground">{" → "}</span>
+          <ValueSide side={line.after} emphasis />
+        </span>
+        <span className="sr-only">
+          {`changed from ${line.before.text} to ${line.after.text}`}
+        </span>
+      </>
+    ),
+  };
+}
+
+/** One permission a save gave or took: its name where known, else its id. */
+function PermissionChip({
+  id,
+  added,
+  context,
+}: {
+  id: string;
+  added: boolean;
+  context: DetailContext;
+}): JSX.Element {
+  const name = context.permission?.(id);
+  return (
+    <li className="inline-flex min-h-6 items-center gap-1 rounded-[5px] border border-border bg-card px-2 text-[12.5px]">
+      <span
+        aria-hidden="true"
+        className={added ? "text-success-text" : "text-danger-text"}
+      >
+        {added ? "+" : "\u2212"}
+      </span>
+      <span className="sr-only">{added ? "added " : "removed "}</span>
+      {name ? (
+        <span>{name}</span>
+      ) : (
+        <span className="font-mono text-xs">{id}</span>
+      )}
+    </li>
+  );
+}
+
+/** What a role's save gave it and took from it, one chip a permission. */
+function PermissionMoveLists({
+  moves,
+  context,
+}: {
+  moves: PermissionMoves;
+  context: DetailContext;
+}): JSX.Element {
+  return (
+    <Section title="Permissions">
+      <div className="flex flex-wrap gap-1.5">
+        {moves.added.length > 0 && (
+          <ul className="flex flex-wrap gap-1.5" aria-label="Permissions added">
+            {moves.added.map(id => (
+              <PermissionChip key={id} id={id} added context={context} />
+            ))}
+          </ul>
+        )}
+        {moves.removed.length > 0 && (
+          <ul
+            className="flex flex-wrap gap-1.5"
+            aria-label="Permissions removed"
+          >
+            {moves.removed.map(id => (
+              <PermissionChip
+                key={id}
+                id={id}
+                added={false}
+                context={context}
+              />
+            ))}
+          </ul>
+        )}
+      </div>
+    </Section>
+  );
+}
+
 /**
  * The fields a change touched, by name, made readable as every admin
- * surface names a field by its key: never what they held. Its props are
- * an object so the before and after of an approved short list of settings can
- * join the names without changing its callers.
+ * surface names a field by its key: never what they held, except the short
+ * list of safe settings whose before and after the row keeps.
  */
 interface ChangedFieldsProps {
   fields: readonly string[];
+  /** A field's name in words, as the rest of the panel names it. */
+  labelOf: (field: string) => string;
   /** Whether the entry's own History holds the before and after. */
   historyHolds: boolean;
+  /** Whether the row keeps the before and after of a safe setting. */
+  keepsValues: boolean;
 }
 
 function ChangedFields({
   fields,
+  labelOf,
   historyHolds,
+  keepsValues,
 }: ChangedFieldsProps): JSX.Element {
   return (
     <Section title="Changed fields">
@@ -246,14 +380,16 @@ function ChangedFields({
             key={field}
             className="inline-flex min-h-6 items-center rounded-[5px] border border-border bg-card px-2 text-[12.5px]"
           >
-            {humanizeFieldName(field)}
+            {labelOf(field)}
           </li>
         ))}
       </ul>
       <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
         <Lock className="mt-0.5 size-3 shrink-0" aria-hidden />
         <span>
-          Only the fields’ names are kept here, never what they held.
+          {keepsValues
+            ? "Only the fields’ names are kept here, except old → new for a role’s name and permissions, a few on/off switches and the site name."
+            : "Only the fields’ names are kept here, never what they held."}
           {historyHolds
             ? " The before and after are in the entry’s History."
             : ""}
@@ -261,6 +397,17 @@ function ChangedFields({
       </p>
     </Section>
   );
+}
+
+/**
+ * A changed field's name in words: on a settings row, the name its screen
+ * gives it, the one the "Before and after" lines use; otherwise the field's
+ * key made readable, as every admin surface names a content field.
+ */
+function changedFieldLabel(item: ActivityLogItem, field: string): string {
+  const setting =
+    item.target?.kind === "settings" ? settingFieldLabel(field) : undefined;
+  return setting ?? humanizeFieldName(field);
 }
 
 /** What the panel shows: a row, a read in progress, or a row it can't show. */
@@ -297,6 +444,8 @@ function RowDetails({
   const ownerOnly =
     item.ipAddress !== undefined || item.userAgent !== undefined;
   const fields = item.changedFields ?? [];
+  const values = valueChangeLines(item.facts);
+  const moves = permissionMovesOf(item);
   return (
     <>
       <Section title="Who">
@@ -323,8 +472,19 @@ function RowDetails({
           </div>
         )}
       </Section>
+      {values.length > 0 && (
+        <Section title="Before and after">
+          <DetailList lines={values.map(valueChangeDetail)} />
+        </Section>
+      )}
+      {moves && <PermissionMoveLists moves={moves} context={context} />}
       {fields.length > 0 && (
-        <ChangedFields fields={fields} historyHolds={wayIn?.history === true} />
+        <ChangedFields
+          fields={fields}
+          labelOf={field => changedFieldLabel(item, field)}
+          historyHolds={wayIn?.history === true}
+          keepsValues={values.length > 0}
+        />
       )}
       {ownerOnly && (
         <Section title="Sign-in details" tag="owners only">
@@ -366,10 +526,12 @@ function signInLines(item: ActivityLogItem): DetailLine[] {
 
 /**
  * A row's details: who acted, in full, and whoever stood behind them; what
- * happened and to what, with a way into an entry's History; the names of
- * the fields it changed; and, for an owner, the sign-in's IP address and
- * browser. No value, content, file, prompt or secret is ever drawn: the read
- * sends none, and this draws only the facts it can name.
+ * happened and to what, with a way into an entry's History; the before and
+ * after of a safe setting (a role's name, an on/off switch, the site's
+ * name) and a role's permissions added and removed; the names of the fields
+ * it changed; and, for an owner, the sign-in's IP address and browser. No
+ * other value, content, file, prompt or secret is ever drawn: the read sends
+ * none, and this draws only the facts it can name.
  *
  * A modal panel: focus starts on its title, stays inside, and goes back to
  * the row's details button when it closes. Full width on a phone.

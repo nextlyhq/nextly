@@ -136,6 +136,9 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
     address.startsWith("/") && !address.startsWith("//")
       ? `/admin/api/media/file${address}`
       : address,
+  // Nobody signed in: the type's plural reads its route, as with no
+  // start-up read (`builder-route-read`).
+  useCurrentUserId: () => null,
   usePluginRoute: ({ path }: { path: string }) => {
     if (path === "/site/code") {
       return {

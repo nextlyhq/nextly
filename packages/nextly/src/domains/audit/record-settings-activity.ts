@@ -18,7 +18,9 @@
  * **Names, never values.** An entry says which fields a change touched and
  * carries no value from any of them. An audit row is read by more people than
  * the record it describes, and a trail that leaks what it audits is worse than
- * none.
+ * none. The one exception is a short fixed list of safe settings, an on/off
+ * switch or the site's name, whose before and after a row keeps
+ * (`safe-values.ts`).
  *
  * **An entry means something moved.** A form submits every field whether or not
  * the operator touched it, so an update that changed nothing still arrives here.
@@ -31,15 +33,23 @@
 import type { RequestActor, RequestActorType } from "../../auth/request-actor";
 import { container } from "../../di/container";
 import { NextlyError } from "../../errors";
+import { getNextlyLogger } from "../../observability/logger";
 import type {
   RecordedActivityAction,
   ActivityLogService,
   ActivityWriteDb,
   LogActivityInput,
 } from "../../services/dashboard/activity-log-service";
+import {
+  strictRowRefusesChange,
+  writeInContextSavepoint,
+  type SavepointHolder,
+} from "../../shared/lib/under-savepoint";
+import { isWriteIntegrityFailure } from "../../shared/write-integrity";
 
-import { keepDeclaredFacts } from "./activity-types";
+import { keepDeclaredFacts, reportDroppedFacts } from "./activity-types";
 import type { ActorAttribution } from "./attribution";
+import type { SafeValueChanges } from "./safe-values";
 import {
   isSettingsActivityNamespace,
   SETTINGS_ACTIVITY_KINDS,
@@ -48,6 +58,7 @@ import {
 import {
   countRunWrite,
   currentSystemRun,
+  failureCode,
   isSystemActor,
   recordSystemWriteOnce,
   type RunWriteVerb,
@@ -131,6 +142,13 @@ export interface SettingsActivityInput {
   changedFields?: ReadonlyArray<string>;
   /** Resource-specific facts worth reading later. Never a secret. */
   metadata?: Record<string, unknown>;
+  /**
+   * The before and after of the fields on the short list of safe settings
+   * that this change moved, built from a before read under the change's lock
+   * (`safeValueChanges`). A field the list does not name here is dropped
+   * when the row is written.
+   */
+  values?: SafeValueChanges;
   actor?: RequestActor | null;
   /**
    * The site itself made the change, on its own, as no person: a webhook it
@@ -219,20 +237,7 @@ export async function recordSettingsActivity(
   const service = activityLogServiceFor(input);
   if (service === undefined) return;
 
-  const row: LogActivityInput = {
-    actorType: actor.type,
-    userId: actor.id,
-    attribution: "attribution" in actor ? actor.attribution : undefined,
-    action: input.action,
-    collection: input.collection,
-    entryId: input.entityId,
-    // Stated rather than left to the registry: an upgraded install may hold a
-    // real collection under this same namespace, and the feed must not treat a
-    // credential rotation as a document in it.
-    subjectKind: "settings",
-    entryTitle: input.entityTitle,
-    metadata: settingsRowFacts(input),
-  };
+  const row = settingsActivityRow(input, actor);
   // In the change's transaction: never caught, so a row that cannot be
   // written rolls the change back with it.
   if (options.tx !== undefined) {
@@ -248,6 +253,93 @@ export async function recordSettingsActivity(
     ? service.logActivityOrThrow.bind(service)
     : service.logActivity.bind(service);
   await write(row);
+}
+
+/** The row one settings change writes, as `actor`. */
+function settingsActivityRow(
+  input: SettingsActivityInput,
+  actor: NonNullable<ReturnType<typeof recordableActor>> | typeof SITE_ACTOR
+): LogActivityInput {
+  return {
+    actorType: actor.type,
+    userId: actor.id,
+    attribution: "attribution" in actor ? actor.attribution : undefined,
+    action: input.action,
+    collection: input.collection,
+    entryId: input.entityId,
+    // Stated rather than left to the registry: an upgraded install may hold a
+    // real collection under this same namespace, and the feed must not treat a
+    // credential rotation as a document in it.
+    subjectKind: "settings",
+    entryTitle: input.entityTitle,
+    metadata: settingsRowFacts(input),
+  };
+}
+
+/**
+ * The transaction a person's change runs in, as {@link recordSettingsActivityIn}
+ * writes its row: the adapter's transaction context, with its own Drizzle
+ * handle and its savepoints where the server takes them.
+ */
+export type SettingsActivityTransaction = SavepointHolder & {
+  getDrizzle(): unknown;
+};
+
+/**
+ * Record a person's change in the activity log inside the change's own
+ * transaction `tx`, so the change commits with its row or not at all.
+ *
+ * The row is written under a savepoint of `tx`, never in a nested
+ * transaction, through the path every strict row takes
+ * (`writeInContextSavepoint`), and its failure decides the change by their
+ * one rule (`strictRowRefusesChange`):
+ * - a log behind the code (`activity_log` lacking a column this code writes,
+ *   because `nextly migrate` has not run yet, told by `isMissingColumnError`)
+ *   keeps the change and loses the row, with a warning naming it, so an
+ *   upgrade never stops people working;
+ * - any other failure refuses the change: it is thrown, and `tx` rolls back.
+ *
+ * Writes nothing for an actor the log names no one by (trusted server code,
+ * the system), for a change that moved nothing, or where the host has no
+ * activity log. Inside a system run the change is counted into the run's
+ * row, as every settings change made there is.
+ */
+export async function recordSettingsActivityIn(
+  tx: SettingsActivityTransaction,
+  input: Omit<SettingsActivityInput, "required" | "bySite">
+): Promise<void> {
+  if (currentSystemRun() !== undefined) {
+    await recordSettingsActivity(input, { tx: tx.getDrizzle() });
+    return;
+  }
+  const actor = recordableActor(input.actor);
+  if (!actor || !worthRecording(input)) return;
+  const service = activityLogServiceFor({});
+  if (service === undefined) return;
+  const row = settingsActivityRow(input, actor);
+  try {
+    await writeInContextSavepoint(
+      tx,
+      () => service.logActivityInTx(tx.getDrizzle() as ActivityWriteDb, row),
+      "nextly_activity_row"
+    );
+  } catch (error) {
+    // A savepoint that could not be rolled back took the transaction with
+    // it: nothing of the change can be kept, whatever the cause. Otherwise
+    // the strict rows' one rule decides (`strictRowRefusesChange`).
+    if (isWriteIntegrityFailure(error) || strictRowRefusesChange(error)) {
+      throw error;
+    }
+    getNextlyLogger().warn({
+      kind: "activity-row-lost",
+      message:
+        "The activity log is behind the code (run `nextly migrate`), so a change was kept without its row.",
+      collection: input.collection,
+      action: input.action,
+      entityId: input.entityId,
+      code: failureCode(error),
+    });
+  }
 }
 
 /**
@@ -315,7 +407,8 @@ async function settleSystemSettingsWrite(
  * (`SETTINGS_ACTIVITY_KINDS`), the changed field names among them, and
  * nothing else. A fact the namespace does not declare is dropped and the drop
  * reported, naming the namespace; the row is still written. A namespace that
- * declares nothing keeps no facts.
+ * declares nothing keeps no facts. The before and after of a safe setting
+ * join them under `values`, where the list decides what stays.
  */
 function settingsRowFacts(
   input: SettingsActivityInput
@@ -323,10 +416,22 @@ function settingsRowFacts(
   const facts = isSettingsActivityNamespace(input.collection)
     ? SETTINGS_ACTIVITY_KINDS[input.collection].facts
     : [];
+  // A pair comes only through `values`, built from a before read under the
+  // change's lock: one handed in `metadata` is dropped and said so, whatever
+  // it names.
+  const { values: unlocked, ...metadata } = input.metadata ?? {};
+  if (unlocked !== undefined) {
+    reportDroppedFacts(
+      { trail: "activity", kind: input.collection },
+      ["values"],
+      "undeclared"
+    );
+  }
   return (
     keepDeclaredFacts(
       {
-        ...input.metadata,
+        ...metadata,
+        ...(input.values ? { values: input.values.pairs } : {}),
         ...(input.changedFields && input.changedFields.length > 0
           ? { changedFields: [...input.changedFields] }
           : {}),

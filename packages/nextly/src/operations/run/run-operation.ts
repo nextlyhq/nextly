@@ -564,11 +564,8 @@ async function stoppedAtChangedTarget(
     { door: context.door, access: access.access, site: context.site },
     input
   );
-  return changedPlanRefusal(
-    op,
-    request,
-    "plan" in fresh ? fresh.plan : null,
-    stopped,
-    dependencies
-  );
+  // No fresh plan to show: the stopped run's own refusal, the rules asked
+  // nothing about a plan that could not be made.
+  if (!("plan" in fresh)) return ended("refused", { error: stopped });
+  return changedPlanRefusal(op, request, fresh.plan, stopped, dependencies);
 }

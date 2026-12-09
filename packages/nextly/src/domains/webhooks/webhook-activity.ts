@@ -12,7 +12,8 @@
  *
  * **Names, never values.** A row names the endpoint and the fields that moved.
  * Never its address, which can carry a token, a header's value, a secret, or
- * an error's text, which can name a host.
+ * an error's text, which can name a host. A person switching it off or on is
+ * the one value kept, its before and after (the short list of safe settings).
  *
  * @module domains/webhooks/webhook-activity
  */
@@ -21,6 +22,7 @@ import type { RequestActor } from "../../auth/request-actor";
 import type { RecordedActivityAction } from "../../services/dashboard/activity-log-service";
 import { drizzleHandleOf } from "../../shared/lib/drizzle-handle-of";
 import { recordSettingsActivity } from "../audit/record-settings-activity";
+import type { SafeValueChanges } from "../audit/safe-values";
 
 /**
  * The activity-log `collection` these rows are filed under: the resource the
@@ -53,6 +55,8 @@ export interface WebhookActivityInput {
   status?: number;
   /** For a resend: how many missed events were queued again. */
   resent?: number;
+  /** A person's switch off or on: `enabled` before and after. */
+  values?: SafeValueChanges;
   /** Who made the change; absent for the site's own switch-off. */
   actor?: RequestActor | null;
   /** The site switched the endpoint off by itself. */
@@ -80,6 +84,7 @@ export async function recordWebhookChange(
       entityTitle: input.name,
       ...(input.changedFields ? { changedFields: input.changedFields } : {}),
       metadata,
+      ...(input.values ? { values: input.values } : {}),
       actor: input.actor,
       ...(input.bySite ? { bySite: true as const } : {}),
     },
