@@ -910,6 +910,7 @@ export const nextlyTables: TableDefinition[] = [
       { name: "webhooks", type: "jsonb" },
       { name: "admin", type: "jsonb" },
       { name: "hooks", type: "jsonb" },
+      { name: "workflow", type: "text" },
       { name: "source", type: "varchar(50)", nullable: false, default: "ui" },
       { name: "locked", type: "boolean", nullable: false, default: false },
       { name: "config_path", type: "text" },

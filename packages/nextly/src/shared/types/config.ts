@@ -48,6 +48,7 @@ import type {
   WebhookRetentionConfig,
 } from "../../domains/webhooks/retention-config";
 import type { AdminDashboardConfig } from "../../domains/widgets/declaration/dashboard";
+import type { Workflow } from "../../domains/workflows/types";
 import { NextlyError } from "../../errors/nextly-error";
 import type { FieldGroupConfig } from "../../field-groups/config/types";
 import type { CorsConfig } from "../../middleware/cors";
@@ -943,6 +944,15 @@ export interface NextlyConfig {
   /** Array of collection configurations. */
   collections?: CollectionConfig[];
 
+  /**
+   * Review workflows the site defines, from `defineWorkflow` or `reviewWorkflow`, that a
+   * collection or Single made in the Schema Builder may choose. A workflow attached to a
+   * collection or Single in code is offered too, so list one here only when no code entity
+   * attaches it. The same workflow listed and attached counts once; two different workflows
+   * may not share a slug. A workflow named `review` takes the place of the built-in one.
+   */
+  workflows?: Workflow[];
+
   /** Array of Single configurations. */
   singles?: SingleConfig[];
 
@@ -1193,6 +1203,9 @@ export interface SanitizedNextlyConfig {
 
   /** Plugins to extend Nextly functionality (empty array if none configured). */
   plugins: PluginDefinition[];
+
+  /** The review workflows the site defines for the Schema Builder to offer (`NextlyConfig.workflows`). */
+  workflows: Workflow[];
 
   /**
    * @experimental Background job types the application declared, carried through
@@ -1684,6 +1697,7 @@ export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
     // added to the type and not to this literal is accepted by the compiler and
     // dropped at runtime — the option would validate and do nothing.
     jobs: config.jobs ?? [],
+    workflows: config.workflows ?? [],
     permissions: config.permissions,
     presetGrants: config.presetGrants,
     security: config.security,

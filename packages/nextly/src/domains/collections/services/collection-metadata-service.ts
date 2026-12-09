@@ -460,6 +460,8 @@ export class CollectionMetadataService extends BaseService {
      */
     hooks?: StoredHookConfig[];
     createdBy?: string;
+    /** The review workflow the collection names, by slug; absent means none. */
+    workflow?: string;
   }): Promise<MetadataServiceResult> {
     // Every collection create reaches this point (the Builder, the root-exported
     // CollectionService and plugins' ctx.services), so the address is judged here, before any
@@ -472,7 +474,7 @@ export class CollectionMetadataService extends BaseService {
     // rename the tables this create is checked against and built beside. Refused at once, and
     // thrown rather than returned as a result, so every caller answers it as the same
     // SERVICE_UNAVAILABLE with the editor's message.
-    return withSchemaChangeExcluded(
+    const result = await withSchemaChangeExcluded(
       {
         adapter: this.adapter,
         logger: this.logger,
@@ -482,8 +484,16 @@ export class CollectionMetadataService extends BaseService {
         // registry row, and must not create the lock table on a role without DDL rights.
         issuesDdl: this.isDevelopment(),
       },
-      () => this.createCollectionExcluded(data)
+      // The workflow it names takes effect in this process, for every caller of this service, in
+      // the same critical section as the write: refreshes serialize with saves, so an older one
+      // never publishes over a newer save's.
+      async () => {
+        const created = await this.createCollectionExcluded(data);
+        await workflowsFollowSave(created, data, data.name.toLowerCase());
+        return created;
+      }
     );
+    return result;
   }
 
   /**
@@ -1298,11 +1308,13 @@ export class CollectionMetadataService extends BaseService {
        * off every entry.
        */
       hooks?: StoredHookConfig[];
+      /** The review workflow it names, by slug; null removes it, undefined leaves it. */
+      workflow?: string | null;
     }
   ): Promise<MetadataServiceResult> {
     // The whole update holds the schema lock, from the registry read the update is generated from
     // to the registry write, so a storage migration cannot move the table between them.
-    return withSchemaChangeExcluded(
+    const result = await withSchemaChangeExcluded(
       {
         adapter: this.adapter,
         logger: this.logger,
@@ -1312,8 +1324,16 @@ export class CollectionMetadataService extends BaseService {
         // option change writes the registry row alone.
         issuesDdl: collectionSaveIssuesDdl(body, this.isDevelopment()),
       },
-      () => this.updateCollectionExcluded(params, body)
+      // A change to its workflow, or to what the workflow needs, takes effect in this process, for
+      // every caller of this service, in the same critical section as the write: refreshes
+      // serialize with saves, so an older one never publishes over a newer save's.
+      async () => {
+        const updated = await this.updateCollectionExcluded(params, body);
+        await workflowsFollowSave(updated, body, params.collectionName);
+        return updated;
+      }
     );
+    return result;
   }
 
   /** The save, once the schema lock is held. */
@@ -2449,5 +2469,30 @@ function noticingDdl<A extends object>(adapter: A, onDdl: () => void): A {
         return Reflect.apply(value, target, [statement, ...rest]);
       };
     },
+  });
+}
+
+/**
+ * After a collection save this service made, its workflow takes effect in this process
+ * (`refreshAfterBuilderSave`): the one place every collection create and update reaches, the
+ * Builder's, the exported services' and plugins' alike, so none has to ask for it and none asks
+ * twice. Called holding the save's schema lock. Nothing where the save was refused.
+ */
+async function workflowsFollowSave(
+  result: MetadataServiceResult,
+  body: { workflow?: string | null },
+  slug: string
+): Promise<void> {
+  if (!result.success) return;
+  const saved = result.data;
+  await (
+    await import("../../dynamic-collections/services/builder-workflow-refresh")
+  ).refreshAfterBuilderSave(body, {
+    kind: "collection",
+    slug,
+    workflow:
+      saved !== null && !Array.isArray(saved)
+        ? (saved as { workflow?: unknown }).workflow
+        : undefined,
   });
 }

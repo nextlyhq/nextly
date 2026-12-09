@@ -501,6 +501,36 @@ describe("the content route", () => {
     ).rejects.toMatchObject(NOT_FOUND);
   });
 
+  it("says which title the document's own SEO states, apart from a heading its blocks offer", async () => {
+    // A route that names a page by its own title rather than by a heading
+    // reads `documentTitle`, so a template's own title still reaches it.
+    const seen: { title?: string; documentTitle?: string }[] = [];
+    const options = config();
+    const route = createContentPage({
+      ...options,
+      pages: {
+        ...options.pages,
+        metadata: (_entry, _context, derived) => {
+          seen.push({
+            title: derived.title,
+            documentTitle: derived.documentTitle,
+          });
+          return {};
+        },
+      },
+    });
+    await route.generateMetadata({ params: { slug: ["blog", "hello"] } });
+    await route.generateMetadata({ params: { slug: ["about"] } });
+    // The template states its own title: both read it.
+    expect(seen[0]).toEqual({
+      title: "Hello world | Blog",
+      documentTitle: "Hello world | Blog",
+    });
+    // The page states none, so none is stated, whatever its blocks offer.
+    expect(seen).toHaveLength(2);
+    expect(seen[1]?.documentTitle).toBeUndefined();
+  });
+
   it("asks for an entry's head through the runtime, at the address it was served", async () => {
     // So a plugin that provides page metadata answers an entry served here
     // exactly as it answers a page the pages route serves.

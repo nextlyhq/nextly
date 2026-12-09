@@ -247,6 +247,9 @@ async function writeFixture(f: Fixture): Promise<void> {
       actorType: "user",
       userId: f.admin,
       userName: f.admin,
+      // A provider's name is a person's to choose: one that would be a
+      // formula in a spreadsheet.
+      entryTitle: "=SUM(1) SMTP",
       collection: "email-providers",
       subjectKind: "settings",
       metadata: { changedFields: ["host"] },
@@ -452,7 +455,13 @@ async function exportRows(t: TestNextly): Promise<Record<string, unknown>[]> {
     where: {
       and: [{ column: "kind", op: "=", value: "activity-log-exported" }],
     },
-    orderBy: [{ column: "createdAt", direction: "asc" }],
+    // The log's own order, oldest first: by when, then by id, as the read
+    // breaks a tie. MySQL keeps whole seconds, so rows written in one second
+    // tie on their time and would otherwise come back in any order.
+    orderBy: [
+      { column: "createdAt", direction: "asc" },
+      { column: "id", direction: "asc" },
+    ],
   });
   return rows.map(row => ({
     ...row,
@@ -573,6 +582,17 @@ describe.each(getConfiguredTestDialects())(
       // An entry's title that would be a formula is written guarded.
       expect(csv).toContain(`"'=HYPERLINK(""https://example.test"")"`);
       expect(csv).not.toMatch(/(^|,)"=HYPERLINK/m);
+      // A settings row names what it is about by the name its row stored,
+      // whole in the JSON and guarded in the CSV.
+      expect(
+        file.rows.find(row => row.id === "activity:a-settings")?.target
+      ).toEqual({
+        kind: "settings",
+        slug: "email-providers",
+        label: "=SUM(1) SMTP",
+      });
+      expect(csv).toContain(`"'=SUM(1) SMTP"`);
+      expect(csv).not.toMatch(/(^|,)"=SUM/m);
     });
 
     it("never writes a stored key the row's kind does not declare, in either format", async () => {
@@ -680,6 +700,15 @@ describe.each(getConfiguredTestDialects())(
       expect(await exportRows(f.t)).toHaveLength(1);
       await fileOf(finished);
       const [row] = await exportRows(f.t);
+      // Each export's row, by the id it added: rows written in one second
+      // tie on their time, so their order says nothing of which came first.
+      const ids = [String(row.id)];
+      const addedRow = (rows: Record<string, unknown>[]) => {
+        const added = rows.filter(each => !ids.includes(String(each.id)));
+        expect(added).toHaveLength(1);
+        ids.push(String(added[0].id));
+        return added[0];
+      };
       expect(row).toMatchObject({
         kind: "activity-log-exported",
         actorKind: "staff",
@@ -706,7 +735,7 @@ describe.each(getConfiguredTestDialects())(
       reads.failOn = 3;
       const failed = await exportAs(f.owner, { format: "json" });
       expect(failed.status).toBe(200);
-      expect(await exportRows(f.t)).toHaveLength(2);
+      addedRow(await exportRows(f.t));
       const failedReader = (
         failed.body as ReadableStream<Uint8Array>
       ).getReader();
@@ -736,12 +765,19 @@ describe.each(getConfiguredTestDialects())(
       await stoppedReader.cancel();
       await new Promise(resolve => setTimeout(resolve, 20));
       expect(reads.count).toBeLessThanOrEqual(2);
-      // One row per export, in any order: MySQL keeps the log's time to the
-      // second, so three exports made within one second tie on it.
       const rows = await exportRows(f.t);
+      addedRow(rows);
+      // The three rows in the order the exports were made.
       expect(
-        rows.map(r => (r.metadata as { format: string }).format).sort()
-      ).toEqual(["csv", "csv", "json"]);
+        ids.map(
+          id =>
+            (
+              rows.find(each => String(each.id) === id)?.metadata as {
+                format: string;
+              }
+            ).format
+        )
+      ).toEqual(["csv", "json", "csv"]);
       expect(await logSize(f.t)).toBe(sizeBefore + 3);
     });
 

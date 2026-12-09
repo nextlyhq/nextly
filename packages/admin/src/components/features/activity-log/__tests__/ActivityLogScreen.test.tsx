@@ -221,6 +221,17 @@ describe("the page's states", () => {
     expect(count.closest("[role=status]")).toBeTruthy();
   });
 
+  it("says exactly what rows keep: names, and old → new only for the short list", async () => {
+    api.listActivityLog.mockResolvedValue(page([personSave()]));
+    renderScreen();
+    const note = await screen.findByText(
+      /Rows keep the names of changed fields/
+    );
+    expect(note.textContent?.replace(/\s+/g, " ")).toBe(
+      "Rows keep the names of changed fields, not their values, content or secrets, except old → new for a role’s name and permissions, a few on/off switches and the site name. An entry’s own History holds its versions."
+    );
+  });
+
   it("says rows may be missing when a check couldn't be answered, keeping the rows", async () => {
     api.listActivityLog.mockResolvedValue(
       page([personSave()], { incomplete: true })

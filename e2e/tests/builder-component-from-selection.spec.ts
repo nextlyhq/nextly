@@ -111,7 +111,12 @@ test.describe("making a component from a selection", () => {
     await openBuilder(page, pageId);
 
     await clickBlock(page, "hero-title");
-    await page.getByRole("button", { name: "More actions" }).click();
+    // The block toolbar's, on the canvas: the top bar has a "More actions"
+    // of its own, for the editor, which opens a different menu.
+    await page
+      .getByTestId("canvas")
+      .getByRole("button", { name: "More actions" })
+      .click();
     // One item for both ways; the dialog opens on replacing the blocks.
     await expect(
       page.getByRole("menuitem", { name: /^(Save as|Convert to) component/ })

@@ -294,6 +294,8 @@ Only the caller who started the upload may confirm it. Nextly reads the stored b
 | `400` `FILE_NOT_UPLOADED` | Nothing has arrived yet. The upload stays pending: send the bytes and confirm again.                                                                                                                            |
 | `404`                     | No such upload, or not the caller's.                                                                                                                                                                            |
 
+Confirms of one upload are settled one at a time. The first to settle it keeps its copy of the bytes and marks the entry; a confirm made at the same moment waits for it, then is answered as that one was, `ready` or rejected, and keeps nothing of its own. A confirm that fails removes only the copy it kept itself, never the one the file is read from.
+
 ## Downloading
 
 `GET /admin/api/files/:slug/:id/download`

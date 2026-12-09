@@ -40,6 +40,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { runWithRequestCaller } from "../auth/caller-scope";
+import { defineCollection, text } from "../config";
+import { container } from "../di/container";
 import { appPasswordDigester } from "../di/password-digester";
 import { ServiceDispatcher } from "../dispatcher";
 import { DISPATCHED_SERVICES } from "../dispatcher/dispatcher";
@@ -52,6 +54,8 @@ import { dispatchPluginSettings } from "../dispatcher/handlers/plugin-settings-d
 import { USER_METHOD_NAMES } from "../dispatcher/handlers/user-dispatcher";
 import { USER_FIELDS_METHOD_NAMES } from "../dispatcher/handlers/user-field-dispatcher";
 import { recordSettingsActivity } from "../domains/audit/record-settings-activity";
+import { defineJob, type JobRegistry } from "../domains/jobs/job-registry";
+import { JobsRepository } from "../domains/jobs/jobs-repository";
 import type { MetaService } from "../domains/meta/services/meta-service";
 import { recordUsageSwitchChange } from "../domains/usage-data/activity";
 import {
@@ -62,6 +66,8 @@ import type { WebhookEndpointService } from "../domains/webhooks/services/webhoo
 import { CORE_OPERATIONS } from "../operations/core";
 import type { OperationDefinition, RiskLevel } from "../operations/definition";
 import { levelRank } from "../operations/levels";
+import { MemoryPrivateStorage } from "../domains/files/__tests__/memory-private-storage";
+import type { UserFieldDefinitionService } from "../domains/users/services/user-field-definition-service";
 import { definePlugin } from "../plugins/plugin-context";
 import {
   createTestNextly,
@@ -73,6 +79,10 @@ import {
   createDynamicHandlers,
   DIRECT_DISPATCH_SERVICES,
 } from "../routeHandler";
+import {
+  EXTERNAL_IDENTITIES_TABLE,
+  externalIdentityKeyDigest,
+} from "../schemas/external-identities";
 import { ServiceContainer } from "../services";
 import type { GeneralSettingsService } from "../services/general-settings/general-settings-service";
 import type { ServiceType } from "../dispatcher/types";
@@ -108,7 +118,18 @@ interface Site {
   otherRole: string;
   read: string;
   update: string;
+  /** A permission no role holds, which a runner deletes by id. */
+  spare: string;
+  /** An identity at a login provider, linked to `person`, which a runner unlinks. */
+  identity: string;
+  /** Three user fields: one a runner changes, one it deletes, one it moves. */
+  fields: { changed: string; doomed: string; moved: string };
+  /** The private files the files collection keeps. */
+  storage: MemoryPrivateStorage;
 }
+
+/** A collection whose entries are private files. */
+const FILES = "contracts";
 
 /**
  * Why an operation is not run by this check:
@@ -131,7 +152,11 @@ type ExemptCategory = (typeof EXEMPT_CATEGORIES)[number];
 
 /** What one operation does, as this check holds it to. */
 type Entry =
-  | (Declared & { readonly run: (site: Site) => Promise<void> })
+  | (Declared & {
+      readonly run: (site: Site) => Promise<void>;
+      /** Made ready before the tables are read, so the run alone is judged. */
+      readonly prepare?: (site: Site) => Promise<void>;
+    })
   | {
       readonly exempt: {
         readonly category: ExemptCategory;
@@ -202,9 +227,52 @@ const records = (
   run: site => dispatch(site, service, method, params(site), body?.(site)),
 });
 
-/** What every pending entry follows. */
-const FOLLOW_UP =
-  "the follow-up change that brings the job Retry and Cancel rows";
+/** One REST call as the admin's session sends it, refused unless it answers `status`. */
+async function adminRest(
+  site: Site,
+  method: "GET" | "POST",
+  path: string[],
+  body?: unknown,
+  status = 200,
+  query = ""
+): Promise<Response> {
+  const handlers = createDynamicHandlers();
+  const response = await handlers[method](
+    new Request(`http://localhost/api/${path.join("/")}${query}`, {
+      method,
+      headers: {
+        cookie: await sessionCookie(site.admin),
+        origin: "http://localhost",
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    }),
+    { params: Promise.resolve({ params: path }) }
+  );
+  if (response.status !== status) {
+    throw new Error(
+      `${method} /${path.join("/")} answered ${response.status}: ${await response.text()}`
+    );
+  }
+  return response;
+}
+
+/** A small file that is a PDF by its bytes. */
+const PDF = Buffer.from(
+  "%PDF-1.4\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n"
+);
+
+/** The upload the files entry's preparation started, which its run confirms. */
+let startedUpload = "";
+
+/**
+ * `entry`, held to rows that keep `facts` as well: the area a settings row is
+ * about, which the namespace alone does not say.
+ */
+const keeping = (facts: Record<string, unknown>, entry: Entry): Entry => ({
+  ...entry,
+  withFacts: facts,
+});
 
 /** No transport reaches the auth method map: no REST route, Direct API call or operation names its service. */
 const NO_DOOR =
@@ -368,21 +436,37 @@ const LEDGER: Record<string, Entry> = {
   "rbac.deleteRole": records(["role-deleted"], "rbac", "deleteRole", s => ({
     roleId: s.otherRole,
   })),
-  "rbac.ensurePermission": pending(
-    FOLLOW_UP,
-    "A permission's own definition made through the API is not recorded yet; permissions are declared in code and seeded, and these doors get a kind of their own."
+  "rbac.ensurePermission": records(
+    ["permission-created"],
+    "rbac",
+    "ensurePermission",
+    () => ({}),
+    () => ({
+      action: "delete",
+      resource: "widgets",
+      name: "Delete widgets",
+      slug: "delete-widgets",
+    })
   ),
-  "rbac.updatePermission": pending(
-    FOLLOW_UP,
-    "As `rbac.ensurePermission`: a permission's definition edited."
+  "rbac.updatePermission": records(
+    ["permission-updated"],
+    "rbac",
+    "updatePermission",
+    s => ({ permissionId: s.read }),
+    () => ({ description: "Reads widgets" })
   ),
-  "rbac.deletePermission": pending(
-    FOLLOW_UP,
-    "As `rbac.ensurePermission`: a permission's definition deleted."
+  // The permission the ensure above made, deleted by its action and resource.
+  "rbac.deletePermission": records(
+    ["permission-deleted"],
+    "rbac",
+    "deletePermission",
+    () => ({ action: "delete", resource: "widgets" })
   ),
-  "rbac.deletePermissionById": pending(
-    FOLLOW_UP,
-    "As `rbac.ensurePermission`: a permission's definition deleted."
+  "rbac.deletePermissionById": records(
+    ["permission-deleted"],
+    "rbac",
+    "deletePermissionById",
+    s => ({ permissionId: s.spare })
   ),
 
   // A person's external identities.
@@ -391,9 +475,11 @@ const LEDGER: Record<string, Entry> = {
     "listUserIdentities",
     s => ({ userId: s.person })
   ),
-  "identities.unlinkUserIdentity": pending(
-    FOLLOW_UP,
-    "An external identity unlinked from an account is not recorded yet."
+  "identities.unlinkUserIdentity": records(
+    ["identity-unlinked"],
+    "identities",
+    "unlinkUserIdentity",
+    s => ({ userId: s.person, identityId: s.identity })
   ),
 
   // The auth method map, which no door reaches.
@@ -409,15 +495,41 @@ const LEDGER: Record<string, Entry> = {
   // The user fields, a settings area of their own.
   "userFields.listUserFields": exempt("read-only", "Lists the user fields."),
   "userFields.getField": exempt("read-only", "Reads one user field."),
-  "userFields.createField": pending(
-    FOLLOW_UP,
-    "User fields are a settings area whose doors do not pass the actor yet."
+  "userFields.createField": keeping(
+    { area: "user-fields" },
+    records(
+      ["settings"],
+      "userFields",
+      "createField",
+      () => ({}),
+      () => ({ name: "deskPhone", label: "Desk phone", type: "text" })
+    )
   ),
-  "userFields.updateField": pending(FOLLOW_UP, "As `userFields.createField`."),
-  "userFields.deleteField": pending(FOLLOW_UP, "As `userFields.createField`."),
-  "userFields.reorderFields": pending(
-    FOLLOW_UP,
-    "As `userFields.createField`."
+  "userFields.updateField": keeping(
+    { area: "user-fields" },
+    records(
+      ["settings"],
+      "userFields",
+      "updateField",
+      s => ({ fieldId: s.fields.changed }),
+      () => ({ label: "Office" })
+    )
+  ),
+  "userFields.deleteField": keeping(
+    { area: "user-fields" },
+    records(["settings"], "userFields", "deleteField", s => ({
+      fieldId: s.fields.doomed,
+    }))
+  ),
+  "userFields.reorderFields": keeping(
+    { area: "user-fields" },
+    records(
+      ["settings"],
+      "userFields",
+      "reorderFields",
+      () => ({}),
+      s => ({ fieldIds: [s.fields.moved, s.fields.changed] })
+    )
   ),
 
   // A plugin's settings, saved by a person through the plugin settings route.
@@ -555,26 +667,95 @@ const LEDGER: Record<string, Entry> = {
     "A workflow's settings saved are recorded under `settings`.",
     "src/domains/workflows/__tests__/workflow-settings-api.integration.test.ts"
   ),
-  "jobs.*": pending(
-    FOLLOW_UP,
-    "A person's Retry or Cancel of a background job is recorded once the jobs change that adds them lands, in the same transaction as the attempt that succeeds."
-  ),
-  "languages.*": pending(
-    FOLLOW_UP,
-    "The site's languages saved are not recorded yet: their door does not pass the actor."
-  ),
-  "releases.*": pending(
-    FOLLOW_UP,
-    "A release renamed or deleted is recorded; one made, scheduled or given a member is not yet."
-  ),
-  "translations.*": pending(
-    FOLLOW_UP,
-    "A translation's suggestions kept or dismissed are not yet run by this check."
-  ),
-  "files.*": pending(
-    FOLLOW_UP,
-    "A private file's upload is not yet run by this check."
-  ),
+  // A person's Retry of a failed job, through the Direct API as REST calls
+  // it; the Cancel is probed on its own below.
+  "jobs.*": {
+    records: ["background-jobs"],
+    run: async site => {
+      const id = await failedJob(site);
+      await site.t.nextly.jobs.retry({ id, ...checkedAs(site.admin) });
+    },
+  },
+  "languages.*": {
+    records: ["settings"],
+    withFacts: { area: "languages" },
+    run: async site => {
+      await adminRest(site, "POST", ["languages"], {
+        kind: "add",
+        code: "de",
+        label: "Deutsch",
+      });
+    },
+  },
+  // A release made by a person; every other change to one is probed on its
+  // own below.
+  "releases.*": {
+    records: ["content-releases"],
+    run: async site => {
+      await site.t.nextly.releases.create({
+        title: "Ledger launch",
+        userId: site.admin,
+        overrideAccess: false,
+      });
+    },
+  },
+  // The translation worklist, one of the two reads this service serves, in
+  // the language the languages entry above added.
+  // A suggestion dismissed and a translation kept as it is are reached
+  // through an entry's or a Single's routes, and run by this probe in their
+  // own suite.
+  "translations.*": {
+    reads: true,
+    run: async site => {
+      await adminRest(
+        site,
+        "GET",
+        ["translations"],
+        undefined,
+        200,
+        "?locale=de"
+      );
+    },
+  },
+  // A private file's upload confirmed, as the uploader confirms it: the
+  // start and the bytes sent to storage are made ready first, so the confirm
+  // alone is judged. A files collection is hidden in the admin, so its
+  // entry's writes have no activity row; the confirm writes its security row.
+  "files.*": {
+    records: ["file.uploaded"],
+    prepare: async site => {
+      const response = await adminRest(
+        site,
+        "POST",
+        ["files", FILES, "uploads"],
+        { filename: "note.pdf", mimeType: "application/pdf", size: PDF.length },
+        201
+      );
+      const { item } = (await response.json()) as {
+        item: {
+          id: string;
+          upload: {
+            url: string;
+            method: string;
+            headers: Record<string, string>;
+          };
+        };
+      };
+      startedUpload = item.id;
+      if (!site.storage.browserPut(item.upload as never, PDF).ok) {
+        throw new Error("the upload's bytes were refused");
+      }
+    },
+    run: async site => {
+      await adminRest(site, "POST", [
+        "files",
+        FILES,
+        "uploads",
+        startedUpload,
+        "complete",
+      ]);
+    },
+  },
   "notices.*": exempt(
     "personal",
     "A notice read or dismissed is the reader's own; no one else sees it."
@@ -648,6 +829,51 @@ const LEDGER: Record<string, Entry> = {
     "src/domains/audit/__tests__/no-values-in-rows.integration.test.ts"
   ),
 };
+
+/** A collection with a publish lifecycle, whose entries a release can hold. */
+const LEDGER_POSTS = "ledger-posts";
+
+/** A job type of the check's own, which does nothing. */
+const LEDGER_JOB = "test:ledger-job";
+
+/** Checked as the person `userId` is, through the Direct API. */
+const checkedAs = (userId: string) => ({
+  user: { id: userId },
+  overrideAccess: false as const,
+});
+
+/** A job of the check's own type, queued, as `state` leaves it. */
+async function queuedJob(
+  site: Site,
+  state: "pending" | "failed",
+  runAt: Date | null = null
+): Promise<string> {
+  const registry = container.get<JobRegistry>("jobRegistry");
+  if (registry.get(LEDGER_JOB) === undefined) {
+    registry.register(defineJob({ slug: LEDGER_JOB, handler: async () => {} }));
+  }
+  const { id } = await new JobsRepository(site.t.adapter).enqueue({
+    slug: LEDGER_JOB,
+    input: {},
+    runAt,
+    runAsUserId: null,
+    dedupeKey: null,
+    now: new Date(),
+  });
+  if (state === "failed") {
+    // Failed as a run leaves it, without running it: a run writes the job's
+    // own row, which would read as the person's.
+    await site.t.adapter.update(
+      "nextly_jobs",
+      { state: "failed", attempt_count: 1, last_error: "refused" },
+      { and: [{ column: "id", op: "=", value: id }] }
+    );
+  }
+  return id;
+}
+
+/** A job that failed for good, for a person to retry. */
+const failedJob = (site: Site) => queuedJob(site, "failed");
 
 /** A plugin with settings, for the plugin settings route to save. */
 const settingsPlugin = definePlugin({
@@ -788,21 +1014,69 @@ function runnable(
 ): ProbedOperation[] {
   return Object.entries(ledger).flatMap(([name, entry]) =>
     "run" in entry
-      ? [{ name, declared: entry, run: () => entry.run(site) }]
+      ? [
+          {
+            name,
+            declared: entry,
+            run: () => entry.run(site),
+            ...(entry.prepare === undefined
+              ? {}
+              : { prepare: () => entry.prepare!(site) }),
+          },
+        ]
       : []
   );
 }
 
 async function boot(dialect: TestDialect): Promise<Site> {
+  const storage = new MemoryPrivateStorage();
+  const options = {
+    plugins: [settingsPlugin],
+    storagePlugins: [storage.plugin([FILES])],
+    collections: [
+      defineCollection({
+        slug: LEDGER_POSTS,
+        status: true,
+        fields: [text({ name: "title" })],
+      }),
+      defineCollection({
+        slug: FILES,
+        files: {
+          visibility: "private" as const,
+          accept: ["application/pdf"],
+          maxSize: 64 * 1024,
+        },
+        fields: [text({ name: "note" })],
+      }),
+    ],
+  };
   const t = await createTestNextly(
-    dialect === "sqlite"
-      ? { plugins: [settingsPlugin] }
-      : { dialect, plugins: [settingsPlugin] }
+    dialect === "sqlite" ? options : { dialect, ...options }
   );
   handle = t;
   const admin = await makeUser(t, "admin@example.com");
   const person = await makeUser(t, "person@example.com");
   const doomed = await makeUser(t, "doomed@example.com");
+  const identity = randomUUID();
+  await t.adapter.insert(EXTERNAL_IDENTITIES_TABLE, {
+    id: identity,
+    providerKey: "acme-sso",
+    issuer: "https://sso.example.com",
+    subject: "person-1",
+    keyDigest: externalIdentityKeyDigest(
+      "acme-sso",
+      "https://sso.example.com",
+      "person-1"
+    ),
+    userId: person,
+    createdAt: new Date("2020-01-01T00:00:00Z"),
+  });
+  const userFields = t.getService(
+    "userFieldDefinitionService"
+  ) as unknown as UserFieldDefinitionService;
+  const field = async (name: string) =>
+    (await userFields.createField({ name, label: name, type: "text" } as never))
+      .id;
   const permission = async (action: string) => {
     const id = randomUUID();
     await t.adapter.insert("permissions", {
@@ -823,6 +1097,14 @@ async function boot(dialect: TestDialect): Promise<Site> {
     otherRole: await makeRole(t, "desk-reviewer"),
     read: await permission("read"),
     update: await permission("update"),
+    spare: await permission("publish"),
+    identity,
+    fields: {
+      changed: await field("office"),
+      doomed: await field("pager"),
+      moved: await field("extension"),
+    },
+    storage,
   };
 }
 
@@ -932,6 +1214,25 @@ describe.each(getConfiguredTestDialects())(
           declared: { records: ["role-updated"] },
           run: async () => {},
         },
+        // A row of the right namespace about another area is no record of
+        // this operation's.
+        {
+          name: "planted.other-area",
+          declared: { records: ["settings"], withFacts: { area: "languages" } },
+          run: async () => {
+            await rename("Other area")();
+            await recordSettingsActivity({
+              action: "update",
+              collection: "settings",
+              entityId: "planted-area",
+              entityTitle: "Planted area",
+              changedFields: ["name"],
+              metadata: { area: "general" },
+              actor: { type: "user", id: site.admin },
+              required: true,
+            });
+          },
+        },
         {
           name: "planted.read-that-writes",
           declared: { reads: true },
@@ -963,6 +1264,7 @@ describe.each(getConfiguredTestDialects())(
         "planted.silent",
         "planted.recorded",
         "planted.nothing",
+        "planted.other-area",
         "planted.read-that-writes",
         "planted.read-unrecorded",
         "planted.read-recorded",
@@ -970,6 +1272,7 @@ describe.each(getConfiguredTestDialects())(
       expect(findings.map(f => [f.name, f.verdict, f.changedTables])).toEqual([
         ["planted.silent", "unrecorded", ["roles"]],
         ["planted.nothing", "inert", []],
+        ["planted.other-area", "unrecorded", ["roles"]],
         ["planted.read-that-writes", "wrote", ["roles"]],
         ["planted.read-unrecorded", "unrecorded", []],
       ]);
@@ -1038,10 +1341,109 @@ describe.each(getConfiguredTestDialects())(
       expect(findings).toEqual([]);
     });
 
-    // Recorded once the jobs change lands, beside the job's own record of
-    // the person's action, in the transaction of the attempt that succeeds.
-    it.todo(
-      "records a person's Retry or Cancel of a background job here, as well as on the job"
-    );
+    it("records each person's Retry and Cancel of a job, and each change to a release, one by one", async () => {
+      const site = await boot(dialect);
+      const as = { userId: site.admin, overrideAccess: false as const };
+      const created = (await site.t.nextly.create({
+        collection: LEDGER_POSTS as never,
+        data: { title: "Held", status: "draft" } as never,
+      })) as unknown as { item?: { id?: string }; id?: string };
+      const entryId = String(created.item?.id ?? created.id);
+      const held: { release: string; member: string; draft: string } = {
+        release: "",
+        member: "",
+        draft: "",
+      };
+      const later = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+      const jobs = (name: string, run: () => Promise<void>) => ({
+        name,
+        declared: { records: ["background-jobs"] },
+        run,
+      });
+      const releases = (name: string, run: () => Promise<void>) => ({
+        name,
+        declared: { records: ["content-releases"] },
+        run,
+      });
+      const ops: ProbedOperation[] = [
+        jobs("jobs.retry", async () => {
+          const id = await failedJob(site);
+          await site.t.nextly.jobs.retry({ id, ...checkedAs(site.admin) });
+        }),
+        jobs("jobs.cancel", async () => {
+          const id = await queuedJob(site, "pending", later);
+          await site.t.nextly.jobs.cancel({ id, ...checkedAs(site.admin) });
+        }),
+        releases("releases.create", async () => {
+          held.release = (
+            await site.t.nextly.releases.create({ title: "Probed", ...as })
+          ).id;
+        }),
+        releases("releases.addMember", async () => {
+          held.member = (
+            await site.t.nextly.releases.addMember({
+              releaseId: held.release,
+              scopeKind: "collection",
+              scopeSlug: LEDGER_POSTS,
+              entryId,
+              locale: null,
+              action: "publish",
+              ...as,
+            })
+          ).id;
+        }),
+        releases("releases.changeMemberAction", async () => {
+          await site.t.nextly.releases.changeMemberAction({
+            releaseId: held.release,
+            memberId: held.member,
+            action: "unpublish",
+            ...as,
+          });
+        }),
+        releases("releases.schedule", async () => {
+          await site.t.nextly.releases.schedule({
+            id: held.release,
+            at: later,
+            timezone: "UTC",
+            ...as,
+          });
+        }),
+        releases("releases.removeMember", async () => {
+          await site.t.nextly.releases.removeMember({
+            releaseId: held.release,
+            memberId: held.member,
+            ...as,
+          });
+        }),
+        releases("releases.update", async () => {
+          await site.t.nextly.releases.update({
+            id: held.release,
+            title: "Probed, renamed",
+            ...as,
+          });
+        }),
+        {
+          // The draft it deletes is made first, so the delete alone is
+          // judged.
+          ...releases("releases.delete", async () => {
+            await site.t.nextly.releases.delete({ id: held.draft, ...as });
+          }),
+          prepare: async () => {
+            held.draft = (
+              await site.t.nextly.releases.create({
+                title: "Probed, dropped",
+                ...as,
+              })
+            ).id;
+          },
+        },
+        releases("releases.cancel", async () => {
+          await site.t.nextly.releases.cancel({ id: held.release, ...as });
+        }),
+      ];
+      const { observations, findings } = await probeOperations(site.t, ops);
+      expect(observations.map(o => o.name)).toEqual(ops.map(op => op.name));
+      expect(findings).toEqual([]);
+    });
   }
 );

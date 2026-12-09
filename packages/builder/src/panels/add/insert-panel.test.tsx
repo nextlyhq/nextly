@@ -1902,11 +1902,11 @@ describe("InsertPanel and the pattern tier", () => {
 
     // Blocks open first, with no pattern among them.
     expect(tile("Text")).toBeTruthy();
-    expect(screen.queryByRole("option", { name: "Hero" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "Hero, Copy" })).toBeNull();
 
     // Sections holds the patterns, and only them.
     openTab("Saved sections");
-    expect(tile("Hero")).toBeTruthy();
+    expect(tile("Hero, Copy")).toBeTruthy();
     expect(screen.queryByRole("option", { name: "Text" })).toBeNull();
   });
 
@@ -1926,9 +1926,11 @@ describe("InsertPanel and the pattern tier", () => {
     );
 
     openTab("Saved sections");
-    const hero = tile("Hero");
+    const hero = tile("Hero, Copy");
     expect(hero.querySelector(".nx-reuse-mark")?.textContent).toBe("Copy");
-    expect(describedBy(hero).endsWith("Copy")).toBe(true);
+    // Said in its name, which holds the words it draws, not again after.
+    expect(hero.getAttribute("aria-label")).toBe("Hero, Copy");
+    expect(describedBy(hero).endsWith("Copy")).toBe(false);
     // Each group of saved sections says its family once.
     const marks = [
       ...document.querySelectorAll("[cmdk-group-heading] .nx-reuse-mark"),
@@ -1957,7 +1959,7 @@ describe("InsertPanel and the pattern tier", () => {
     );
 
     openTab("Saved sections");
-    fireEvent.click(tile("Hero"));
+    fireEvent.click(tile("Hero, Copy"));
 
     // `applyAll` and not `apply`: a pattern is a forest, and placing it as
     // several edits would undo one root at a time.
@@ -1999,7 +2001,7 @@ describe("InsertPanel and the pattern tier", () => {
     );
 
     openTab("Saved sections");
-    expect(tile("Hero")).toBeTruthy();
+    expect(tile("Hero, Copy")).toBeTruthy();
     expect(screen.queryByRole("option", { name: "Broken" })).toBeNull();
   });
 });
@@ -2075,7 +2077,7 @@ describe("the component tier", () => {
     );
 
     openTab("Saved sections");
-    const wrapped = tile("Wrapped column");
+    const wrapped = tile("Wrapped column, Copy");
     expect(wrapped.getAttribute("data-refused")).toBe("true");
     expect(describedBy(wrapped)).toContain("A Column has to go inside");
   });
@@ -2206,10 +2208,14 @@ describe("the component tier", () => {
     });
     expect(groups).toEqual([
       { heading: "Layout", mark: undefined, options: ["Box"] },
-      { heading: "Your components", mark: "Linked", options: ["Header"] },
+      {
+        heading: "Your components",
+        mark: "Linked",
+        options: ["Header, Linked"],
+      },
       { heading: "More blocks", mark: undefined, options: ["Text"] },
     ]);
-    const header = tile("Header");
+    const header = tile("Header, Linked");
     expect(header.querySelector(".nx-block-icon svg")).not.toBeNull();
     expect(header.querySelector(".nx-insert-panel__tier")).toBeNull();
     // Marked as a component, which the stylesheet draws in the component
@@ -2217,7 +2223,7 @@ describe("the component tier", () => {
     expect(header.getAttribute("data-kind")).toBe("component");
     expect(tile("Box").getAttribute("data-kind")).toBe("block");
     expect(describedBy(header)).toBe(
-      "Goes at the end of the page. The site header. Linked"
+      "Goes at the end of the page. The site header."
     );
   });
 
@@ -2256,14 +2262,14 @@ describe("the component tier", () => {
       />
     );
 
-    const header = tile("Header");
+    const header = tile("Header, Linked");
     const mark = header.querySelector(
       ".nx-insert-panel__named > .nx-reuse-mark"
     );
     expect(mark?.textContent).toBe("Linked");
     expect(mark?.getAttribute("data-family")).toBe("linked");
-    // Its name is still the tile's name alone.
-    expect(header.getAttribute("aria-label")).toBe("Header");
+    // Its name holds every word it draws, the mark's too (label in name).
+    expect(header.getAttribute("aria-label")).toBe("Header, Linked");
     // A block carries no mark.
     expect(tile("Text").querySelector(".nx-reuse-mark")).toBeNull();
 
@@ -2288,7 +2294,7 @@ describe("the component tier", () => {
         componentDefinitions={lookupFor(headerComponent())}
       />
     );
-    fireEvent.pointerMove(tile("Header"));
+    fireEvent.pointerMove(tile("Header, Linked"));
     expect(
       popover()?.querySelector(".nx-insert-popover__family")
     ).not.toBeNull();
@@ -2312,7 +2318,7 @@ describe("the component tier", () => {
       target: { value: "Head" },
     });
 
-    expect(tile("Header")).toBeTruthy();
+    expect(tile("Header, Linked")).toBeTruthy();
     expect(screen.queryByRole("option", { name: "Text" })).toBeNull();
   });
 
@@ -2381,8 +2387,8 @@ describe("the component tier", () => {
       />
     );
 
-    expect(tile("Header").getAttribute("data-refused")).toBeNull();
-    const card = tile("Column card");
+    expect(tile("Header, Linked").getAttribute("data-refused")).toBeNull();
+    const card = tile("Column card, Linked");
     expect(card.getAttribute("data-refused")).toBe("true");
     // A component is not dragged, so the instruction offers only selecting.
     expect(describedBy(card)).toContain(

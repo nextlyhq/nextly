@@ -99,6 +99,11 @@ export const dynamicSinglesMysql = mysqlTable(
     id: varchar("id", { length: 36 })
       .primaryKey()
       .$defaultFn(() => crypto.randomUUID()),
+    /**
+     * Slug of the review workflow the Single's Builder definition chooses, or null. Judged at
+     * start-up by the workflows registry; a Single defined in code attaches its workflow in code.
+     */
+    workflow: varchar("workflow", { length: 100 }),
 
     // --------------------------------------------------------
     // Single Identity

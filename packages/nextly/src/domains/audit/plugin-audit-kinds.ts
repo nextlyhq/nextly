@@ -22,6 +22,7 @@ import {
 } from "./activity-types";
 import { holdsControlCharacter, holdsKnownCredential } from "./attribution";
 import { CORE_DOTTED_AUDIT_KINDS } from "./core-dotted-kinds";
+import { SAFE_VALUES_FACT } from "./safe-values";
 
 /** What every kind a plugin declares says: its name and the keys it may carry. */
 interface PluginAuditKindBase {
@@ -164,12 +165,40 @@ export function collectPluginAuditKinds(
         { plugin: pluginName, auditKind: entry.kind }
       );
     }
+    reportReservedFact(entry, pluginName);
     // A plugin that gives any kind a Type gives every kind one: checked
     // after the name, so a refusal names a kind that is otherwise valid.
     if (declaresTypes) assertTypeAndLabel(entry, pluginName);
-    kinds.set(entry.kind, new Set(entry.metadataKeys ?? []));
+    kinds.set(entry.kind, new Set(pluginKindFacts(entry)));
   }
   return kinds;
+}
+
+/**
+ * A kind's declared metadata keys, less `values`: core's own key for the
+ * before and after of a short fixed list of safe settings. No plugin kind is
+ * on that list, so the key could hold nothing; a plugin that declared it
+ * before it was reserved still starts, without it
+ * ({@link reportReservedFact}).
+ */
+function pluginKindFacts(entry: PluginAuditKind): string[] {
+  return (entry.metadataKeys ?? []).filter(key => key !== SAFE_VALUES_FACT);
+}
+
+/**
+ * Say, naming the plugin and the kind, that a kind declared `values` and the
+ * key was dropped from it ({@link pluginKindFacts}). A warning, not a
+ * refusal: a plugin that declared it before the key was reserved would
+ * otherwise stop the app from starting on an upgrade.
+ */
+function reportReservedFact(entry: PluginAuditKind, pluginName: string): void {
+  if (!entry.metadataKeys?.includes(SAFE_VALUES_FACT)) return;
+  getNextlyLogger().warn({
+    kind: "plugin-audit-fact-reserved",
+    plugin: pluginName,
+    auditKind: entry.kind,
+    metadataKey: SAFE_VALUES_FACT,
+  });
 }
 
 /**
@@ -305,7 +334,7 @@ export function pluginAuditKindsPublished(
   const kinds = new Map<string, PublishedPluginAuditKind>();
   for (const entry of declared) {
     const reading = readings.get(entry.kind);
-    const facts = [...(entry.metadataKeys ?? [])];
+    const facts = pluginKindFacts(entry);
     kinds.set(entry.kind, reading ? { reading, facts } : { facts });
   }
   return kinds;

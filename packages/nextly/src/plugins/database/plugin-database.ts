@@ -1379,8 +1379,12 @@ export function bindPluginDatabase<T>(
     afterCommit: effect => tx.afterCommit(effect),
   });
   if (tx.adapterTx) {
-    linkPluginTransaction(scoped, tx.adapterTx, scope, effect =>
-      tx.afterCommit(effect)
+    linkPluginTransaction(
+      scoped,
+      tx.adapterTx,
+      scope,
+      effect => tx.afterCommit(effect),
+      options.readOnly === true
     );
   }
   // Marked as the flow's transaction, so a core write that opens its

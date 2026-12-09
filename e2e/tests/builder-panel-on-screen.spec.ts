@@ -310,7 +310,8 @@ test("Add CSS property's results stay above the panel's bottom edge", async ({
   const add = inspector.getByRole("button", { name: "+ Add CSS property" });
   await placeNear(add, "bottom");
   await add.click();
-  await page.keyboard.type("letter");
+  // A property added from here: letter spacing is up front in Text now.
+  await page.keyboard.type("word");
   const results = inspector.getByRole("listbox", { name: "CSS properties" });
   await expect(results.getByRole("option").first()).toBeVisible();
   const bottom = await inspector.evaluate(element => {

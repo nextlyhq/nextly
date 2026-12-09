@@ -45,7 +45,10 @@ const transformRole = (
   name: apiRole.name,
   slug: apiRole.slug,
   subtitle: apiRole.isSystem ? "System role" : "Custom role",
-  description: apiRole.description || `Role with level ${apiRole.level}`,
+  // The stored value, empty when the role has none: the role form edits this
+  // and saves it back, so a stand-in label here would be saved as the
+  // description. Where a list shows one, it supplies its own label.
+  description: apiRole.description ?? "",
   type: apiRole.isSystem ? "System" : "Custom",
   assignable: apiRole.assignable !== false,
   ...(apiRole.builtIn ? { builtIn: apiRole.builtIn } : {}),

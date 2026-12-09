@@ -535,12 +535,29 @@
                     "properties": {
                       "kind": {
                         "type": "string",
-                        "enum": [
-                          "collection",
-                          "settings"
-                        ]
+                        "const": "collection"
                       },
                       "slug": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "slug"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "settings"
+                      },
+                      "slug": {
+                        "type": "string"
+                      },
+                      "label": {
                         "type": "string"
                       }
                     },

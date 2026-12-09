@@ -96,6 +96,11 @@ const SECURITY_TARGETS: Record<string, readonly (ActivityLogTarget | null)[]> =
     ],
     "audit-retention-changed": [null],
     "activity-log-exported": [null],
+    "permission-created": [null],
+    "permission-updated": [null],
+    "permission-deleted": [null],
+    "identity-unlinked": [PERSON],
+    "file.uploaded": [COLLECTION, ENTRY],
   };
 
 const names = {
@@ -167,6 +172,42 @@ describe("a phrase for every kind core declares", () => {
     }
     expect(said(sentenceOf(agentRead(), names))).toBe(
       "read entries in menu-items"
+    );
+  });
+
+  it("says the first start's setup of permissions apart from sample content loaded", () => {
+    const run = (kind: string) =>
+      sentenceOf(
+        item({
+          type: { id: "data", label: "Data and system" },
+          kind: { id: "system-runs", label: "System runs" },
+          what: { action: "run" },
+          target: { kind: "settings", slug: "system-runs" },
+          facts: { run: kind, outcome: "finished" },
+        }),
+        names
+      );
+    expect(said(run("site-setup"))).toBe("set up the site’s permissions");
+    expect(said(run("seed"))).toBe("loaded sample content");
+  });
+
+  it("says a background job's run and a scheduled release's run under their own areas", () => {
+    const runIn = (area: string, label: string, kind: string) =>
+      sentenceOf(
+        item({
+          type: { id: "data", label: "Data and system" },
+          kind: { id: area, label },
+          what: { action: "run" },
+          target: { kind: "settings", slug: area },
+          facts: { run: kind, outcome: "finished" },
+        }),
+        names
+      );
+    expect(said(runIn("background-jobs", "Background jobs", "job"))).toBe(
+      "ran a background job"
+    );
+    expect(said(runIn("content-releases", "Releases", "scheduled-run"))).toBe(
+      "ran a scheduled release"
     );
   });
 
@@ -417,6 +458,241 @@ describe("a change to a webhook", () => {
       })
     ).toBe("changed a webhook: URL");
   });
+
+  describe("named by the name its row stored", () => {
+    const NAMED = {
+      target: { kind: "settings", slug: "webhooks", label: "Order sync" },
+    } as const;
+    const saidNamed = (
+      action: string,
+      extra: Partial<Parameters<typeof item>[0]> = {}
+    ) => saidHook(action, { ...NAMED, ...extra });
+    const byNamed = (operation: string, facts: Record<string, unknown> = {}) =>
+      saidNamed("update", { facts: { operation, ...facts } });
+
+    it("names the endpoint it added, changed or deleted", () => {
+      expect(saidNamed("create")).toBe("added the webhook Order sync");
+      expect(saidNamed("delete")).toBe("deleted the webhook Order sync");
+      expect(saidNamed("update", { changedFields: ["url", "headers"] })).toBe(
+        "changed the webhook Order sync: URL, headers"
+      );
+      expect(saidNamed("update")).toBe("changed the webhook Order sync");
+    });
+
+    it("names the endpoint in each operation", () => {
+      expect(byNamed("switched-off")).toBe(
+        "switched off the webhook Order sync"
+      );
+      expect(byNamed("switched-off", { failures: 5 })).toBe(
+        "switched off the webhook Order sync after 5 failed deliveries in a row"
+      );
+      expect(byNamed("switched-on")).toBe("switched on the webhook Order sync");
+      expect(byNamed("missed-resent", { resent: 12 })).toBe(
+        "resent 12 missed events to the webhook Order sync"
+      );
+      expect(byNamed("missed-resent")).toBe(
+        "resent the missed events of the webhook Order sync"
+      );
+      expect(byNamed("missed-declined")).toBe(
+        "declined to resend the missed events of the webhook Order sync"
+      );
+      expect(byNamed("secret-rotated")).toBe(
+        "rotated the signing secret of the webhook Order sync"
+      );
+      expect(byNamed("old-secrets-expired")).toBe(
+        "expired the old signing secrets of the webhook Order sync"
+      );
+      expect(
+        saidNamed("update", {
+          changedFields: ["enabled", "url"],
+          facts: { operation: "switched-on" },
+        })
+      ).toBe("switched on the webhook Order sync and changed its URL");
+    });
+
+    it("draws the name as the sentence's target, plain, never linked and never gone", () => {
+      const sentence = sentenceOf(webhookRow("delete", NAMED), names);
+      expect(sentence).toEqual({
+        kind: "phrase",
+        verb: "deleted the webhook",
+        target: { text: "Order sync", quoted: false, gone: false },
+      });
+    });
+
+    it("says a webhook where the row stored no name, or an empty one", () => {
+      expect(
+        saidHook("create", {
+          target: { kind: "settings", slug: "webhooks", label: "" },
+        })
+      ).toBe("added a webhook");
+    });
+  });
+});
+
+describe("a person's Retry or Cancel of a background job", () => {
+  const saidJob = (facts: Record<string, unknown>) =>
+    said(
+      sentenceOf(
+        item({
+          type: { id: "data", label: "Data and system" },
+          kind: { id: "background-jobs", label: "Background jobs" },
+          what: { action: "update" },
+          target: { kind: "settings", slug: "background-jobs" },
+          facts,
+        }),
+        names
+      )
+    );
+
+  it("says each action, with the attempts the job had made", () => {
+    expect(saidJob({ operation: "retried", attempts: 3 })).toBe(
+      "retried a background job after 3 attempts"
+    );
+    expect(saidJob({ operation: "cancelled", attempts: 1 })).toBe(
+      "cancelled a background job after 1 attempt"
+    );
+    expect(saidJob({ operation: "cancelled", attempts: 0 })).toBe(
+      "cancelled a background job"
+    );
+    expect(saidJob({ operation: "cancel-requested", attempts: 1 })).toBe(
+      "asked a running background job to stop after this attempt"
+    );
+  });
+
+  it("reads an operation this build does not know as a change", () => {
+    expect(saidJob({ operation: "paused" })).toBe("changed Background jobs");
+  });
+
+  it("names the job by the type its row stored", () => {
+    const named = (facts: Record<string, unknown>) =>
+      said(
+        sentenceOf(
+          item({
+            type: { id: "data", label: "Data and system" },
+            kind: { id: "background-jobs", label: "Background jobs" },
+            what: { action: "update" },
+            target: {
+              kind: "settings",
+              slug: "background-jobs",
+              label: "test:import",
+            },
+            facts,
+          }),
+          names
+        )
+      );
+    expect(named({ operation: "retried", attempts: 3 })).toBe(
+      "retried the background job test:import after 3 attempts"
+    );
+    expect(named({ operation: "cancel-requested", attempts: 1 })).toBe(
+      "asked the running background job test:import to stop after this attempt"
+    );
+  });
+});
+
+describe("a person's change to a release", () => {
+  const saidRelease = (action: string, facts?: Record<string, unknown>) =>
+    said(
+      sentenceOf(
+        item({
+          kind: { id: "content-releases", label: "Releases" },
+          what: { action },
+          target: { kind: "settings", slug: "content-releases" },
+          ...(facts ? { facts } : {}),
+        }),
+        names
+      )
+    );
+  const member = (
+    scopeKind: string,
+    scopeSlug: string,
+    action = "publish"
+  ) => ({
+    scopeKind,
+    scopeSlug,
+    entryId: "p-1",
+    locale: null,
+    action,
+  });
+
+  it("says each change in words, naming an entry by its collection, never its title", () => {
+    expect(saidRelease("create", { state: "draft" })).toBe("created a release");
+    expect(saidRelease("update", { operation: "scheduled" })).toBe(
+      "scheduled a release"
+    );
+    expect(saidRelease("update", { operation: "rescheduled" })).toBe(
+      "rescheduled a release"
+    );
+    expect(saidRelease("update", { operation: "publish-now" })).toBe(
+      "asked for a release to publish now"
+    );
+    expect(saidRelease("update", { operation: "cancelled" })).toBe(
+      "cancelled a release"
+    );
+    expect(
+      saidRelease("update", {
+        operation: "member-added",
+        member: member("collection", "posts"),
+      })
+    ).toBe("added an entry in Blog posts to a release");
+    expect(
+      saidRelease("update", {
+        operation: "member-removed",
+        member: member("single", "home"),
+      })
+    ).toBe("took home out of a release");
+    expect(
+      saidRelease("update", {
+        operation: "member-action-changed",
+        member: {
+          ...member("collection", "posts", "unpublish"),
+          from: "publish",
+        },
+      })
+    ).toBe("set an entry in Blog posts to be unpublished by a release");
+    expect(
+      saidRelease("update", {
+        operation: "member-action-changed",
+        member: { ...member("collection", "posts"), from: "unpublish" },
+      })
+    ).toBe("set an entry in Blog posts to be published by a release");
+  });
+
+  it("names the release by the title its row stored", () => {
+    const named = (action: string, facts?: Record<string, unknown>) =>
+      said(
+        sentenceOf(
+          item({
+            kind: { id: "content-releases", label: "Releases" },
+            what: { action },
+            target: {
+              kind: "settings",
+              slug: "content-releases",
+              label: "Spring launch",
+            },
+            ...(facts ? { facts } : {}),
+          }),
+          names
+        )
+      );
+    expect(named("create", { state: "draft" })).toBe(
+      "created the release Spring launch"
+    );
+    expect(named("update", { operation: "publish-now" })).toBe(
+      "asked for the release Spring launch to publish now"
+    );
+    expect(
+      named("update", {
+        operation: "member-added",
+        member: member("collection", "posts"),
+      })
+    ).toBe("added an entry in Blog posts to the release Spring launch");
+  });
+
+  it("keeps the words a rename and a deletion had", () => {
+    expect(saidRelease("update")).toBe("changed Releases");
+    expect(saidRelease("delete")).toBe("removed from Releases");
+  });
 });
 
 describe("a Schema Builder save", () => {
@@ -484,6 +760,35 @@ describe("a Schema Builder save", () => {
         facts: { kind: "collection" },
       })
     ).toBe("changed the settings of a collection: versions max per doc");
+  });
+
+  it("names the type by the name its row stored", () => {
+    const named = (label: string) => ({
+      target: { kind: "settings", slug: "schema", label } as const,
+    });
+    expect(
+      saidSave("create", { ...named("Posts"), facts: { kind: "collection" } })
+    ).toBe("created the collection Posts");
+    expect(
+      saidSave("delete", { ...named("Hero"), facts: { kind: "component" } })
+    ).toBe("deleted the component Hero");
+    expect(saidSave("delete", named("Legacy"))).toBe(
+      "deleted the content type Legacy"
+    );
+    expect(
+      saidSave("update", {
+        ...named("Posts"),
+        changedFields: ["fields", "status"],
+        facts: { kind: "collection", fieldsAdded: ["summary"] },
+      })
+    ).toBe("changed the collection Posts: 1 field added; settings: status");
+    expect(
+      saidSave("update", {
+        ...named("Home page"),
+        changedFields: ["status"],
+        facts: { kind: "single" },
+      })
+    ).toBe("changed the settings of the Single Home page: status");
   });
 });
 
@@ -606,5 +911,72 @@ describe("what a sentence names", () => {
       gone: false,
       ref: { kind: "entry", slug: "posts", id: "post-1" },
     });
+  });
+});
+
+describe("the changes a person makes to access, files and the site's settings", () => {
+  it("names a permission's definition by slug, a sign-in provider unlinked, and an upload's outcome", () => {
+    const security = (
+      kind: string,
+      facts: Record<string, unknown>,
+      target: ActivityLogTarget | null = null
+    ) =>
+      said(
+        sentenceOf(
+          signIn({
+            kind: { id: kind, label: kind },
+            what: { action: kind },
+            target,
+            facts,
+          }),
+          names
+        )
+      );
+    expect(
+      security("permission-created", { permission: "delete-widgets" })
+    ).toBe("created the permission delete-widgets");
+    expect(security("permission-updated", {})).toBe("changed a permission");
+    expect(
+      security("identity-unlinked", { provider: "acme-sso" }, PERSON)
+    ).toBe("unlinked the sign-in provider acme-sso from Omar Haddad");
+    expect(security("file.uploaded", { outcome: "ready" }, COLLECTION)).toBe(
+      "uploaded a private file to Blog posts"
+    );
+    expect(security("file.uploaded", { outcome: "rejected" }, COLLECTION)).toBe(
+      "had a private file rejected in Blog posts"
+    );
+  });
+
+  it("names the user fields and the languages by what changed, not as the site's settings", () => {
+    const setting = (action: string, facts: Record<string, unknown>) =>
+      said(
+        sentenceOf(
+          item({
+            kind: { id: "settings", label: "Settings" },
+            what: { action },
+            target: { kind: "settings", slug: "settings" },
+            facts,
+          }),
+          names
+        )
+      );
+    expect(setting("create", { area: "user-fields" })).toBe(
+      "added a user field"
+    );
+    expect(setting("delete", { area: "user-fields" })).toBe(
+      "removed a user field"
+    );
+    expect(
+      setting("update", {
+        area: "languages",
+        operation: "add",
+        languages: ["de", "en"],
+      })
+    ).toBe("added a language (de, en)");
+    expect(
+      setting("update", { area: "languages", operation: "setDefault" })
+    ).toBe("changed the default language");
+    // The site's general settings keep their own wording.
+    expect(setting("update", { area: "general" })).toBe("changed Settings");
   });
 });

@@ -155,6 +155,7 @@
     "operation-needs-person",
     "operation-not-trusted",
     "operation-plan-changed",
+    "operation-stopped-at-changed-target",
     "ownership-takeover-refused",
     "owner-record-unreadable",
     "package-install-failed",

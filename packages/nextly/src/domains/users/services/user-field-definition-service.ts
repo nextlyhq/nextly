@@ -19,6 +19,7 @@ import { randomUUID } from "crypto";
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { eq, and, desc, asc, inArray } from "drizzle-orm";
 
+import type { RequestActor } from "../../../auth/request-actor";
 import { loadedDialect } from "../../../database/dialect-tables";
 import { toDbError } from "../../../database/errors";
 // PR 4 of unified-error-system migration: ServiceError → NextlyError.
@@ -32,6 +33,12 @@ import type {
 } from "../../../schemas/user-field-definitions/types";
 import { BaseService } from "../../../services/base-service";
 import type { Logger } from "../../../services/shared";
+import { LockedBaseline } from "../../../shared/lib/locked-baseline";
+import type { LockableRead } from "../../../shared/lib/row-lock";
+import {
+  sameStoredValue,
+  type StoredAs,
+} from "../../../shared/lib/same-stored-value";
 import { isUniqueViolation } from "../../../shared/lib/unique-violation";
 import { carriedUserFieldOptions } from "../../../shared/lib/user-field-plugin-options";
 import type { UserFieldConfig } from "../../../users";
@@ -40,6 +47,14 @@ import {
   checkUserFieldType,
   userFieldColumnName,
 } from "../../../users/config/validate-user-config";
+import { lockActivityActor } from "../../audit/activity-actor-lock";
+import { rowLockServer } from "../../audit/audit-log-writer";
+import { recordSettingsActivity } from "../../audit/record-settings-activity";
+import {
+  safeValueChanges,
+  type SafeValueChanges,
+} from "../../audit/safe-values";
+import { PLUGIN_SETTINGS_ACTIVITY_COLLECTION as SETTINGS_ACTIVITY_COLLECTION } from "../../plugins/settings-activity";
 
 // ============================================================
 // Drizzle Transaction Type
@@ -57,7 +72,47 @@ interface DrizzleTransactionLike {
     set(data: unknown): { where(condition: unknown): Promise<unknown> };
   };
   delete(table: unknown): { where(condition: unknown): Promise<unknown> };
+  select(fields?: unknown): {
+    from(table: unknown): {
+      where(condition: unknown): LockableRead<Record<string, unknown>[]> & {
+        limit(count: number): LockableRead<Record<string, unknown>[]>;
+      };
+    } & LockableRead<Record<string, unknown>[]>;
+  };
 }
+
+/**
+ * How each detail an update may set is stored, which decides what counts as
+ * the same value when a row names the details that moved (`sameStoredValue`).
+ */
+const UPDATABLE_FIELDS: Readonly<
+  Record<keyof Omit<UpdateUserFieldDefinitionInput, "hasMany">, StoredAs>
+> = {
+  name: "text",
+  label: "text",
+  type: "text",
+  required: "flag",
+  defaultValue: "text",
+  options: "json",
+  minLength: "number",
+  maxLength: "number",
+  minValue: "number",
+  maxValue: "number",
+  placeholder: "text",
+  description: "text",
+  sortOrder: "number",
+  isActive: "flag",
+};
+
+/** Which of the site's settings a user field's row is about. */
+const USER_FIELDS_AREA = "user-fields";
+
+/**
+ * A definition's switches whose before and after its row keeps (the short
+ * list of safe settings): whether a field is required, and whether it is in
+ * use. Every other detail, a label or a placeholder among them, by name only.
+ */
+const SWITCHES = ["required", "isActive"] as const;
 
 // ============================================================
 // Input Types
@@ -271,7 +326,9 @@ export class UserFieldDefinitionService extends BaseService {
    * @throws NextlyError(DUPLICATE) on unique constraint violation (duplicate name)
    */
   async createField(
-    data: CreateUserFieldDefinitionInput
+    data: CreateUserFieldDefinitionInput,
+    /** Who made it, named by its activity row; none writes no row. */
+    actor?: RequestActor | null
   ): Promise<UserFieldDefinitionRecord> {
     this.assertUsableName(data.name);
     this.assertUsableType(data.type);
@@ -309,14 +366,80 @@ export class UserFieldDefinitionService extends BaseService {
     };
 
     try {
-      await this.db.insert(this.userFieldDefinitions).values(values);
+      // The definition and its activity row in one transaction, the person
+      // making it locked first (`lockActivityActor`).
+      await this.withTransaction(async tx => {
+        await lockActivityActor(tx, actor, this.adapter, this.dialect);
+        await (tx as DrizzleTransactionLike)
+          .insert(this.userFieldDefinitions)
+          .values(values);
+        await this.recordFieldChange(tx, actor, {
+          action: "create",
+          id,
+          name: data.name,
+        });
+      });
     } catch (error) {
+      if (NextlyError.is(error)) throw error;
       // Normalise raw driver errors so unique-violation / fk-violation are
       // mapped to the right kind instead of collapsing to INTERNAL_ERROR.
       throw NextlyError.fromDatabaseError(toDbError(this.dialect, error));
     }
 
     return this.getField(id);
+  }
+
+  /**
+   * The settings row a user field's change records, in `tx`: under the site
+   * settings' namespace, as the user fields screen is read with the
+   * settings' permission. Names the field by its name and what moved by the
+   * names of its details, never a value.
+   */
+  private async recordFieldChange(
+    tx: unknown,
+    actor: RequestActor | null | undefined,
+    change: {
+      action: "create" | "update" | "delete";
+      id: string;
+      name: string;
+      changedFields?: readonly string[];
+      values?: SafeValueChanges;
+    }
+  ): Promise<void> {
+    await recordSettingsActivity(
+      {
+        action: change.action,
+        collection: SETTINGS_ACTIVITY_COLLECTION,
+        entityId: change.id,
+        entityTitle: change.name,
+        ...(change.changedFields === undefined
+          ? {}
+          : { changedFields: change.changedFields }),
+        metadata: { area: USER_FIELDS_AREA },
+        ...(change.values ? { values: change.values } : {}),
+        actor,
+      },
+      { tx }
+    );
+  }
+
+  /**
+   * The definition `id` as it stands, read in `tx` under the exclusive lock
+   * the change holds on its row until it commits; null when there is none.
+   */
+  private async fieldUnderLock(
+    tx: unknown,
+    id: string
+  ): Promise<LockedBaseline<Record<string, unknown> | null>> {
+    const read = await LockedBaseline.read(
+      (tx as DrizzleTransactionLike)
+        .select()
+        .from(this.userFieldDefinitions)
+        .where(eq(this.userFieldDefinitions.id, id))
+        .limit(1),
+      rowLockServer(this.adapter, this.dialect)
+    );
+    return LockedBaseline.derive(read, rows => rows[0] ?? null);
   }
 
   /**
@@ -371,7 +494,9 @@ export class UserFieldDefinitionService extends BaseService {
    */
   async updateField(
     id: string,
-    data: UpdateUserFieldDefinitionInput
+    data: UpdateUserFieldDefinitionInput,
+    /** Who changed it, named by its activity row; none writes no row. */
+    actor?: RequestActor | null
   ): Promise<UserFieldDefinitionRecord> {
     const existing = await this.getField(id);
 
@@ -411,11 +536,58 @@ export class UserFieldDefinitionService extends BaseService {
     if (data.isActive !== undefined) updateData.isActive = data.isActive;
 
     try {
-      await this.db
-        .update(this.userFieldDefinitions)
-        .set(updateData)
-        .where(eq(this.userFieldDefinitions.id, id));
+      await this.withTransaction(async tx => {
+        // The person first, then the definition as it stands, read under
+        // the lock this update holds until it commits: what moved is
+        // compared with that, each detail as its column holds it.
+        await lockActivityActor(tx, actor, this.adapter, this.dialect);
+        const before = await this.fieldUnderLock(tx, id);
+        if (before.value === null) {
+          throw NextlyError.notFound({
+            logContext: { entity: "user_field_definition", id },
+          });
+        }
+        const stored = before.value;
+        await (tx as DrizzleTransactionLike)
+          .update(this.userFieldDefinitions)
+          .set(updateData)
+          .where(eq(this.userFieldDefinitions.id, id));
+        const changedFields = (
+          Object.keys(UPDATABLE_FIELDS) as Array<keyof typeof UPDATABLE_FIELDS>
+        ).filter(
+          field =>
+            data[field] !== undefined &&
+            !sameStoredValue(
+              stored[field],
+              data[field],
+              UPDATABLE_FIELDS[field]
+            )
+        );
+        // Each switch that moved, its before read under this update's lock.
+        const values = safeValueChanges(
+          {
+            trail: "activity",
+            kind: SETTINGS_ACTIVITY_COLLECTION,
+            area: USER_FIELDS_AREA,
+          },
+          SWITCHES.filter(field => changedFields.includes(field)).map(
+            field => ({
+              field,
+              before: LockedBaseline.derive(before, row => row?.[field]),
+              after: data[field],
+            })
+          )
+        );
+        await this.recordFieldChange(tx, actor, {
+          action: "update",
+          id,
+          name: String(stored.name),
+          changedFields,
+          ...(values ? { values } : {}),
+        });
+      });
     } catch (error) {
+      if (NextlyError.is(error)) throw error;
       // Normalise raw driver errors so the kind is preserved.
       throw NextlyError.fromDatabaseError(toDbError(this.dialect, error));
     }
@@ -432,7 +604,11 @@ export class UserFieldDefinitionService extends BaseService {
    * @throws NextlyError(NOT_FOUND) if field definition doesn't exist
    * @throws NextlyError(BUSINESS_RULE_VIOLATION) if field is code-sourced
    */
-  async deleteField(id: string): Promise<void> {
+  async deleteField(
+    id: string,
+    /** Who deleted it, named by its activity row; none writes no row. */
+    actor?: RequestActor | null
+  ): Promise<void> {
     const existing = await this.getField(id);
 
     if (existing.source === "code") {
@@ -446,9 +622,21 @@ export class UserFieldDefinitionService extends BaseService {
       });
     }
 
-    await this.db
-      .delete(this.userFieldDefinitions)
-      .where(eq(this.userFieldDefinitions.id, id));
+    await this.withTransaction(async tx => {
+      // The person first, then the definition, still there under its lock:
+      // of two deletions at once only the one that removed it records it.
+      await lockActivityActor(tx, actor, this.adapter, this.dialect);
+      const live = await this.fieldUnderLock(tx, id);
+      if (live.value === null) return;
+      await (tx as DrizzleTransactionLike)
+        .delete(this.userFieldDefinitions)
+        .where(eq(this.userFieldDefinitions.id, id));
+      await this.recordFieldChange(tx, actor, {
+        action: "delete",
+        id,
+        name: String(live.value.name),
+      });
+    });
   }
 
   /**
@@ -462,19 +650,49 @@ export class UserFieldDefinitionService extends BaseService {
    * @returns Updated list of all field definitions
    */
   async reorderFields(
-    fieldIds: string[]
+    fieldIds: string[],
+    /** Who reordered them, named by the activity row; none writes no row. */
+    actor?: RequestActor | null
   ): Promise<UserFieldDefinitionRecord[]> {
     const now = new Date();
 
     await this.withTransaction(async tx => {
       // tx is unknown from BaseService.withTransaction — cast to access Drizzle fluent API
       const txDb = tx as DrizzleTransactionLike;
+      // The person first, then every definition's place as it stands, read
+      // under the lock this reorder holds until it commits.
+      await lockActivityActor(tx, actor, this.adapter, this.dialect);
+      const before = await LockedBaseline.read(
+        txDb
+          .select({
+            id: this.userFieldDefinitions.id,
+            name: this.userFieldDefinitions.name,
+            sortOrder: this.userFieldDefinitions.sortOrder,
+          })
+          .from(this.userFieldDefinitions),
+        rowLockServer(this.adapter, this.dialect)
+      );
       for (let i = 0; i < fieldIds.length; i++) {
         await txDb
           .update(this.userFieldDefinitions)
           .set({ sortOrder: i, updatedAt: now })
           .where(eq(this.userFieldDefinitions.id, fieldIds[i]));
       }
+      // The fields whose place moved, by name: a reorder that leaves every
+      // field where it was moves nothing and writes no row.
+      const moved = before.value
+        .filter(row => {
+          const place = fieldIds.indexOf(String(row.id));
+          return place >= 0 && !sameStoredValue(row.sortOrder, place, "number");
+        })
+        .map(row => String(row.name))
+        .sort();
+      await this.recordFieldChange(tx, actor, {
+        action: "update",
+        id: USER_FIELDS_AREA,
+        name: "User fields",
+        changedFields: moved,
+      });
     });
 
     return this.listFields();

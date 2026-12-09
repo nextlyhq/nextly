@@ -65,6 +65,9 @@ async function seed(
       title: `${mark} reads ${String(inner)}`,
       slug: `read-budget-${mark.toLowerCase()}-${String(inner)}`,
       status: "draft",
+      // Drawn without the site's header and footer, whose reads share the
+      // page's allowance: the count is then the page's own lists alone.
+      noHeaderFooter: true,
       content: {
         formatVersion: 1,
         kind: "page",
@@ -98,6 +101,8 @@ async function seedPublished(
       title: `${mark} published`,
       slug: `read-budget-${mark.toLowerCase()}-published`,
       status: "published",
+      // Without the site's header and footer, as `seed` makes its pages.
+      noHeaderFooter: true,
       content: {
         formatVersion: 1,
         kind: "page",

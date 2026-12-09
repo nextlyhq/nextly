@@ -42,6 +42,8 @@ import {
 let current: TestNextly | undefined;
 
 afterEach(async () => {
+  // A test that held the clock still gives it back, even when it failed.
+  vi.useRealTimers();
   await current?.destroy();
   current = undefined;
   clearNoticeKindsForTests();
@@ -132,6 +134,17 @@ const postsStuck = defineNoticeKind({
   resolve: async ids => new Set(ids.filter(id => fixedNow.has(id))),
 });
 
+/** An alert whose count moving is the same problem, rewritten in place. */
+const late = defineNoticeKind({
+  key: "test.late",
+  intent: "operational",
+  label: "Late",
+  subjectType: "work",
+  data: z.object({ level: z.string(), missed: z.number() }),
+  render: data => ({ title: `${data.missed} missed` }),
+  quietRepeat: (standing, next) => standing.level === next.level,
+});
+
 /** What a person did, grouped by its title, which no reader may see. */
 const secret = defineNoticeKind({
   key: "test.secret",
@@ -154,6 +167,7 @@ beforeEach(() => {
   registerNoticeKind(unreachable);
   registerNoticeKind(postsStuck);
   registerNoticeKind(secret);
+  registerNoticeKind(late);
 });
 
 /** A notice's row as stored, read past every filter. */
@@ -358,7 +372,10 @@ describe.each(getConfiguredTestDialects())("Inbox alerts (%s)", dialect => {
   });
 
   it("fixes an alert as its person reads, though they turned every kind off in the app", async () => {
-    const { notices, people } = await boot(dialect, ["alice"]);
+    // Alice is not the super admin made first: a kind that is critical and
+    // never emailed (the site's email not sending) stays in the app for
+    // whoever receives it, so she must receive none for every kind to be off.
+    const { notices, people } = await boot(dialect, ["admin", "alice"]);
     const alice = people.alice!;
     const alert = await notices.record({
       kind: broken,
@@ -727,23 +744,17 @@ describe.each(getConfiguredTestDialects())("Inbox alerts (%s)", dialect => {
       subjectId: "s1",
       occurrence: "1",
     };
-    // The clock stands still, so both reports carry the same millisecond: the
-    // narrowest case, which a fast database otherwise meets only now and then.
-    // Only `Date` is faked; timers run, so the driver's own waits are as usual.
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date("2026-06-01T10:00:00.000Z"));
-    try {
-      await notices.record({ ...input, data: { title: "Email" } });
-      fixedNow = new Set(["s1"]);
-      // The same occurrence reported again, changed, as the check asks.
-      duringCheck = async () => {
-        await notices.record({ ...input, data: { title: "Mail" } });
-      };
+    // The clock held still, so the report and its repeat share one
+    // millisecond, the finest time the clock that stamps them gives.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date() });
+    await notices.record({ ...input, data: { title: "Email" } });
+    fixedNow = new Set(["s1"]);
+    // The same occurrence reported again, changed, as the check asks.
+    duringCheck = async () => {
+      await notices.record({ ...input, data: { title: "Mail" } });
+    };
 
-      expect(await notices.counts(alice)).toMatchObject({ alerts: 1 });
-    } finally {
-      vi.useRealTimers();
-    }
+    expect(await notices.counts(alice)).toMatchObject({ alerts: 1 });
   });
 
   it("keeps groups whose keys differ only in case apart, on every dialect", async () => {
@@ -1027,6 +1038,38 @@ describe.each(getConfiguredTestDialects())("Inbox alerts (%s)", dialect => {
     });
     expect(again).toEqual({ created: false, id: first.id });
     expect((await stored(first.id!)).readAt).not.toBeNull();
+  });
+
+  it("opens again an alert closed between a quiet repeat's read and its write", async () => {
+    const { notices, people } = await boot(dialect);
+    const alice = people.alice!;
+    const input = {
+      kind: late,
+      userId: alice,
+      subjectId: "queue",
+      occurrence: "1",
+    };
+    const first = await notices.record({
+      ...input,
+      data: { level: "late", missed: 1 },
+    });
+    // The repeat reads the alert open, the same problem with a new count;
+    // its problem is closed, for real, before the quiet rewrite lands.
+    let closed = false;
+    const racing = writingAfter(async data => {
+      if (closed || !("data" in data)) return;
+      closed = true;
+      expect(await notices.resolve({ kind: late, subjectId: "queue" })).toBe(1);
+    });
+
+    await racing.record({ ...input, data: { level: "late", missed: 2 } });
+    // The control: the close did land between the read and the write.
+    expect(closed).toBe(true);
+    const row = await stored(first.id!);
+    // Reported while it was being closed: it stands open, saying the new
+    // count, as a report anew.
+    expect(row.resolvedAt).toBeNull();
+    expect(JSON.stringify(row.data)).toContain('"missed":2');
   });
 
   it("gives no group for a row its person may not read", async () => {

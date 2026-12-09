@@ -133,6 +133,118 @@ one is never stuck. An edit to approved content sends it back to In review, and 
 published its next draft starts at Drafting. Its slug is `review` and its label "Review" unless
 you pass `reviewWorkflow({ slug, label })`.
 
+## Collections made in the Schema Builder
+
+A collection or Single made in the [Schema Builder](/docs/schema-builder) can use a workflow too.
+It names one by its slug; the stages and steps stay where they are defined. It may name:
+
+- the built-in **Review** (`review`): the [preset](#the-preset), always offered, even on a site
+  that defines no workflow;
+- any workflow your code attaches to a collection or Single;
+- any workflow listed under `workflows` in `nextly.config.ts`, for one that no code entity
+  attaches:
+
+```ts
+import { defineConfig, defineWorkflow } from "nextly/config";
+
+const legal = defineWorkflow({
+  slug: "legal",
+  label: "Legal check",
+  stages: [
+    { name: "draft", label: "Draft" },
+    { name: "cleared", label: "Cleared", allowsPublish: true },
+  ],
+  steps: [
+    {
+      name: "clear",
+      label: "Clear",
+      kind: "approve",
+      from: "draft",
+      to: "cleared",
+    },
+  ],
+});
+
+export default defineConfig({
+  workflows: [legal],
+});
+```
+
+A workflow of your own named `review` takes the built-in one's place, and is offered once. The
+same workflow listed and attached counts once; two different workflows may not share a slug.
+
+**Where the choice is kept.** The Schema Builder writes it to the collection's entry in its
+definition file (`db.uiSchemaFile`, `./ui-schema.json` by default), beside `status` and
+`versions`:
+
+```json
+{
+  "slug": "news",
+  "status": true,
+  "workflow": "review",
+  "drafts": true,
+  "fields": [],
+  "versions": true
+}
+```
+
+The definition file is committed with your code, so the choice reaches production the way the
+collection does: a change to it alone is a change `nextly migrate:create` writes a migration for,
+and the deploy's `nextly migrate` applies it. Changing the workflow on a live site needs a deploy,
+as every schema change does.
+
+**What it needs.** A workflow keeps drafts beside the live version, so the collection needs
+Status (Draft / Published) and version history on. Naming a workflow turns on drafts within that
+history, and the definition file records it (`"drafts": true`). A save naming a workflow the site
+does not define, or on a collection without them, is refused and says why, as is turning version
+history off while a workflow is chosen. So is any save that would take another collection's or
+Single's workflow from it, such as a new collection named `without-review-posts`, whose publish
+permission would be the one Review gives `posts`.
+
+**Nothing is chosen for you.** Every collection starts with no workflow, and nothing attaches
+one by itself: not on creation, and not on an upgrade.
+
+**Changing or removing it.** A collection that gets a workflow, or changes to another, keeps its
+published entries live, and every unpublished part starts at the new workflow's first stage, even
+where the old workflow had a stage of the same name: a change of workflow starts the review cycle
+again. The approvals given under the old one are withdrawn and recorded in each document's
+history, even where the two define the same stages and steps; this holds for a workflow attached
+in code too. A change to the definition of the same workflow is different: there a part keeps
+any stage the new definition still has, and only one in
+[a stage the workflow no longer has](#when-a-stage-is-removed) reads as the first stage. Removing the workflow
+removes the collection's review state, all of it or none, and records that in each document's
+history, so held drafts are free to publish. The drafts the workflow turned on stay on, so an edit
+held as a draft is still there and publishing it promotes it; turning version history off is what
+stops keeping drafts.
+
+Once attached, a Schema Builder collection is like any other: its step permissions are seeded,
+the publish gate holds every way of publishing, and it shows in Settings › Workflows, in "Waiting
+for my review" and in the APIs.
+
+### When the workflow can no longer be used
+
+If a collection names a workflow your code no longer defines, or no longer keeps drafts, the site
+still starts. The collection has no workflow until you fix it: its review state is removed and
+recorded, and its drafts can be published without review. A warning names the collection, the
+definition file and the workflow, in the start-up log, in `nextly build`, in `nextly
+migrate:check` (as a warning: the check still passes) and in the admin: on the collection's
+settings in the Schema Builder, and in Settings › Workflows.
+
+<Callout type="warn">
+  After you delete or rename a workflow in code, run `nextly migrate:check`
+  locally, before you deploy. It warns of every Schema Builder collection and
+  Single that still names the old workflow; choose another workflow for each in
+  the Schema Builder, then deploy.
+</Callout>
+
+A workflow attached in `nextly.config.ts` is different: there the code names both sides, and a
+start refuses one that cannot be used, as before (see
+[workflow-cannot-attach](/docs/cli/errors/workflow-cannot-attach)).
+
+**Upgrading.** The registry keeps the choice in a new `workflow` column. An existing site gets it
+from `nextly migrate`, as every core table change; until then, start-up reads every Schema
+Builder collection as naming none.
+
 ## Parts: the shared fields, and each language
 
 A workflow holds a document part by part. A document that is not translated has one part. A

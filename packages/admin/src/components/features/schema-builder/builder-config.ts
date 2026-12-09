@@ -51,6 +51,8 @@ export type BasicsField =
 export type AdvancedField =
   | "category"
   | "status"
+  /** The review workflow a collection or Single names, drawn right after Status. */
+  | "workflow"
   | "i18n"
   | "versions"
   | "revalidate"

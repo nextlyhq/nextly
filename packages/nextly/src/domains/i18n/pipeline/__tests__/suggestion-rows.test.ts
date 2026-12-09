@@ -301,6 +301,54 @@ describe("a removed row's suggestions", () => {
     expect(db.rows.map(each => each.id)).toEqual(["held"]);
   });
 
+  /** A single component's text, whose address names no row. */
+  const inComponent = (field: string): UnitAddress => [
+    { field },
+    { field: "caption" },
+  ];
+  /** The write that cleared the component `field` names, instance and all. */
+  const clearedComponent = (field: string) => [
+    { field, structure: null, clearedRemoves: true },
+  ];
+
+  it.each<[string, unknown]>([
+    ["whole", { meta: { caption: "drafted" } }],
+    ["as JSON text", JSON.stringify({ meta: { caption: "drafted" } })],
+  ])(
+    "stay with a cleared component a held draft holds, %s",
+    async (_how, snapshot) => {
+      const db = memory(row("held", inComponent("meta")));
+      const drafts = async () => [{ snapshot: {} }, { snapshot }];
+
+      await forgetRemovedRowsSuggestions(
+        db,
+        DOCUMENT,
+        clearedComponent("meta"),
+        drafts
+      );
+
+      expect(db.rows.map(each => each.id)).toEqual(["held"]);
+    }
+  );
+
+  it("go with a cleared component no held draft holds, one that changes the title alone included", async () => {
+    const db = memory(row("gone", inComponent("meta")));
+    const drafts = async () => [
+      // A draft of the title alone, and one that cleared the component too.
+      { snapshot: { title: "A new title" } },
+      { snapshot: { meta: null } },
+    ];
+
+    await forgetRemovedRowsSuggestions(
+      db,
+      DOCUMENT,
+      clearedComponent("meta"),
+      drafts
+    );
+
+    expect(db.rows).toEqual([]);
+  });
+
   it("ask for no held draft where no row went", async () => {
     const db = memory(row("kept", inRow("r1")));
     const drafts = vi.fn(async () => []);

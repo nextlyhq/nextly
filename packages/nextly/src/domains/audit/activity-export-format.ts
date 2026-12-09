@@ -102,7 +102,15 @@ const targetSchema = z.union([
       label: maybeText.optional(),
     })
     .strict(),
-  z.object({ kind: z.enum(["collection", "settings"]), slug: text }).strict(),
+  z.object({ kind: z.literal("collection"), slug: text }).strict(),
+  // A settings area, with the name its row stored for what it is about.
+  z
+    .object({
+      kind: z.literal("settings"),
+      slug: text,
+      label: text.optional(),
+    })
+    .strict(),
   z
     .object({
       kind: z.enum(["user", "key"]),

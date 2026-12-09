@@ -186,6 +186,29 @@ describe("csvHeader and csvRecord", () => {
     });
   });
 
+  it("keeps a safe setting's before and after inside the Details JSON, never as a formula", () => {
+    // A role renamed to a formula: the pair is part of the facts, so the
+    // cell is the facts' JSON, which starts with a brace, and a spreadsheet
+    // reads it as text.
+    const renamed: ActivityLogItem = {
+      ...ITEM,
+      kind: { id: "role-updated", label: "Role changed" },
+      what: { action: "role-updated" },
+      facts: {
+        role: "editors",
+        values: { name: { before: "Editors", after: '=HYPERLINK("x")' } },
+      },
+    };
+    const header = cellsOf(csvHeader(true));
+    const cells = cellsOf(csvRecord(renamed, true));
+    const details = cells[header.indexOf("Details")];
+    expect(details.startsWith("{")).toBe(true);
+    expect(JSON.parse(details)).toEqual(renamed.facts);
+    expect(csvRecord(renamed, true)).toContain(
+      '"{""role"":""editors"",""values"":{""name"":{""before"":""Editors"",""after"":""=HYPERLINK(\\""x\\"")""}}}"'
+    );
+  });
+
   it("leaves both owners' cells out of anyone else's record", () => {
     const cells = cellsOf(csvRecord(ITEM, false));
     expect(cells).toHaveLength(cellsOf(csvHeader(false)).length);
@@ -300,6 +323,19 @@ describe("csvHeader and csvRecord", () => {
       { kind: "settings", slug: "email-providers" },
       false,
       "email-providers",
+    ],
+    [
+      "a settings area by the name its row stored",
+      { kind: "settings", slug: "webhooks", label: "Order sync" },
+      false,
+      "Order sync",
+    ],
+    [
+      // A webhook's name is a person's to choose: guarded.
+      "a settings area's stored name that reads as a formula, guarded",
+      { kind: "settings", slug: "webhooks", label: "=HYPERLINK(1)" },
+      false,
+      "'=HYPERLINK(1)",
     ],
     [
       "a key that is gone",

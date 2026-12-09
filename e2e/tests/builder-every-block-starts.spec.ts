@@ -145,10 +145,16 @@ async function blockTiles(page: Page): Promise<string[]> {
     .first()
     .getByRole("option")
     .evaluateAll(options =>
-      // A tile's first line is its name, as the panel draws it.
-      options.map(
-        option => (option as HTMLElement).innerText.split("\n")[0]?.trim() ?? ""
-      )
+      options
+        // Blocks only: a published component (the site's header, say) has a
+        // tile in the panel too, named with its Linked or Copy mark, which
+        // is no core block and whose first line is not its whole name.
+        .filter(option => option.getAttribute("data-kind") === "block")
+        // A tile's first line is its name, as the panel draws it.
+        .map(
+          option =>
+            (option as HTMLElement).innerText.split("\n")[0]?.trim() ?? ""
+        )
     );
   // The suite's own fixture blocks, which only a test setup registers, are
   // not core blocks.

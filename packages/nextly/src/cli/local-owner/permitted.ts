@@ -43,6 +43,7 @@ import {
   type RuleContextConfig,
 } from "../../init/code-rule-context";
 import { permissionSlug } from "../../schemas/_zod/rbac";
+import type { AccessOperation } from "../../services/access/types";
 import { hasPermission } from "../../services/lib/permissions";
 import type { Logger } from "../../services/shared";
 
@@ -107,7 +108,8 @@ export function withAccessContext<T>(
 }
 
 /**
- * Whether `person` may take `action` on `entity`, as the entity's gate judges it, its rules told
+ * Whether `person` may take `action` (any the entity's gate judges) on `entity`, as that gate
+ * judges it, its rules told
  * `languages` (one language a command writes, kept under its own name: a restore writes archived
  * values under the language they were archived in, so one the site no longer configures is
  * judged as every language, never as the default it would resolve to), or every language where
@@ -116,7 +118,7 @@ export function withAccessContext<T>(
 async function mayAct(
   adapter: DrizzleAdapter,
   person: Pick<ResolvedPerson, "userId">,
-  action: "read" | "update",
+  action: AccessOperation,
   entity: EntityRef,
   rules: EntityRules,
   languages?: string | readonly string[]

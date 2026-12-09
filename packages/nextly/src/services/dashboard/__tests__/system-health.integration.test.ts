@@ -768,12 +768,15 @@ describe.each(getConfiguredTestDialects())(
       it("reads it once for a batch that answers both System health and Needs attention", async () => {
         const { t, admin } = await boot();
         await lateJob(t);
-        // The loader asks the job queue once per read, for any job: unlike
-        // the email check, which also asks it, for its own job's slug.
-        const findDue = vi.spyOn(JobsRepository.prototype, "findDue");
-        const scheduledWorkReads = () =>
-          findDue.mock.calls.filter(([input]) => input.slug === undefined)
-            .length;
+        // The loader asks the job queue once per read. Its Inbox alert asks
+        // the queue its own question, how many emails wait, by their slug:
+        // only the loader's reads, which name no slug, are counted here.
+        const spied = vi.spyOn(JobsRepository.prototype, "findDue");
+        const findDue = {
+          calls: () =>
+            spied.mock.calls.filter(([options]) => options.slug === undefined)
+              .length,
+        };
         const scope = createBatchScope().forOwner("core");
         expect((await healthFor(admin, scope)).scheduledWork?.level).toBe(
           "late"
@@ -781,11 +784,11 @@ describe.each(getConfiguredTestDialects())(
         expect((await systemItemsFor(admin, scope)).map(i => i.id)).toEqual([
           lateItem.id,
         ]);
-        expect(scheduledWorkReads()).toBe(1);
+        expect(findDue.calls()).toBe(1);
         // The control: two batches read it twice, so the count above is the
         // shared read, not a spy that missed the second.
         await healthFor(admin);
-        expect(scheduledWorkReads()).toBe(2);
+        expect(findDue.calls()).toBe(2);
       });
     });
   }

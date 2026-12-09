@@ -136,9 +136,11 @@ export function InboxPage(): JSX.Element {
     <div className="flex flex-col gap-4">
       <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
         <span>{INBOX_RULES}</span>
+        {/* Underlined in the text's own colour, as the admin's links are:
+            a site's primary colour need not read at AA as small text. */}
         <Link
           href={NOTIFICATION_SETTINGS_HREF}
-          className="rounded-sm text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          className="rounded-sm font-medium text-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
           Notification settings
         </Link>
