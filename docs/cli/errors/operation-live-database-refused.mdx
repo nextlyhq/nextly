@@ -11,7 +11,7 @@ On this machine, a command from the operation list acts as the project's local o
 
 ## Fix
 
-- To work on the live site, run the command with `--site <name>` where its operation runs through the site's command door.
+- To work on the live site: this version of Nextly can't reach a saved site's command door yet, so `--site <name>` ends with [`OPERATION_DOOR_NOT_AVAILABLE`](/docs/cli/errors/operation-door-not-available). Work on a copy on this machine meanwhile.
 - To work on your own copy, point `DATABASE_URL` at a database on this machine and run the command again.
 
 ## Example
@@ -19,6 +19,6 @@ On this machine, a command from the operation list acts as the project's local o
 ```text
 ✗ `nextly media orphans` would work on db.example.com:5432/shop · PostgreSQL, which is not on this machine. Nothing was read or changed.
   Why:  On this machine a command acts as its local owner, on a database on this machine; a live site is reached only through its command door, as the person signed in there, or from its deploy pipeline.
-  Next: Run `nextly media orphans --site <name>` to reach the site through its command door, or point DATABASE_URL at a database on this machine.
+  Next: Point DATABASE_URL at a database on this machine, then run `nextly media orphans` again. Reaching the live site with `--site <name>` needs its command door, which this version of Nextly does not have yet.
   Docs: https://nextlyhq.com/docs/cli/errors/operation-live-database-refused  (OPERATION_LIVE_DATABASE_REFUSED)
 ```

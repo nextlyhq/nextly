@@ -11,6 +11,7 @@ import {
   operationDoorNotAvailable,
   operationDoorRefused,
   operationLiveDatabaseRefused,
+  operationOutsideProject,
   operationNeedsPerson,
   operationNotTrusted,
   operationPlanChanged,
@@ -38,4 +39,10 @@ export const OPERATION_CASES = {
     ),
   OPERATION_DOOR_NOT_AVAILABLE: () =>
     operationDoorNotAvailable(["media", "orphans"], "site"),
+  OPERATION_OUTSIDE_PROJECT: () =>
+    operationOutsideProject(
+      ["media", "orphans"],
+      "/srv/projects/shop",
+      "/srv/projects/blog"
+    ),
 } satisfies ErrorCases;

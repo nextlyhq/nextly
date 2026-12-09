@@ -46,6 +46,10 @@ export const OPERATION_CODES = defineCodes({
     cause:
       "A command from the operation list was asked to work on a database that is not on this machine, outside a deploy pipeline and without `--site`, so it was refused before anything was read or changed.",
   },
+  OPERATION_OUTSIDE_PROJECT: {
+    cause:
+      "A command from the operation list was given --cwd naming another folder than the one it was run in, whose environment named its database, so nothing was read or changed.",
+  },
   OPERATION_DOOR_NOT_AVAILABLE: {
     cause:
       "The operation runs through a door this version of Nextly can't reach from the command line yet, so nothing was read or changed.",
@@ -191,7 +195,7 @@ export function operationLiveDatabaseRefused(
     what: `\`${line}\` would work on ${database}, which is not on this machine. Nothing was read or changed.`,
     why: "On this machine a command acts as its local owner, on a database on this machine; a live site is reached only through its command door, as the person signed in there, or from its deploy pipeline.",
     next: onSiteDoor
-      ? `Run \`${line} --site <name>\` to reach the site through its command door, or point DATABASE_URL at a database on this machine.`
+      ? `Point DATABASE_URL at a database on this machine, then run \`${line}\` again. Reaching the live site with \`--site <name>\` needs its command door, which this version of Nextly does not have yet.`
       : `It runs only on this machine: point DATABASE_URL at a database on this machine, then run \`${line}\` again.`,
     context: { database, onSiteDoor },
   });
@@ -217,5 +221,24 @@ export function operationDoorNotAvailable(
         ? `Where \`${line}\` also runs on this machine, run it there without --site; otherwise wait for a version of Nextly that reaches saved sites.`
         : `Where \`${line}\` also runs on this machine, run it against a database there; otherwise wait for a version of Nextly that runs it in a deploy pipeline.`,
     context: { door },
+  });
+}
+
+/**
+ * `command` was given `--cwd` naming `project`, another folder than `ranIn`, whose environment
+ * files named the run's database: the project's configuration would be read with another
+ * folder's database.
+ */
+export function operationOutsideProject(
+  command: readonly string[],
+  project: string,
+  ranIn: string
+): CliError {
+  const line = commandLine(command);
+  return new CliError("OPERATION_OUTSIDE_PROJECT", {
+    what: `\`${line}\` was asked to work on the project in ${project} from ${ranIn}. Nothing was read or changed.`,
+    why: "The run's database settings were read from the folder it was run in, so with --cwd naming another project it would read that project's configuration and work on this folder's database.",
+    next: `Run \`${line}\` from ${project}, without --cwd.`,
+    context: { project, ranIn },
   });
 }

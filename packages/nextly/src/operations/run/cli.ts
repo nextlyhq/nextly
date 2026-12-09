@@ -25,6 +25,9 @@
  * @module operations/run/cli
  * @experimental
  */
+import { realpathSync } from "node:fs";
+import { resolve } from "node:path";
+
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { detectIsCi } from "@nextlyhq/telemetry/ci";
 import type { Command } from "commander";
@@ -37,6 +40,7 @@ import {
   operationDoorNotAvailable,
   operationDoorRefused,
   operationLiveDatabaseRefused,
+  operationOutsideProject,
 } from "../../cli/errors/areas/operations";
 import { reportCliError } from "../../cli/errors/report";
 import {
@@ -159,6 +163,36 @@ function doorOf(
   return { door: "local" };
 }
 
+/** `folder` as the file system names it, through any link; as given where it can't be read. */
+function realFolder(folder: string): string {
+  try {
+    return realpathSync(folder);
+  } catch {
+    return resolve(folder);
+  }
+}
+
+/**
+ * The refusal of a run given `--cwd` naming another folder than the one it was run in, before
+ * anything is read: the database settings were read in the folder it was run in, so the
+ * project's configuration would be read with another folder's database.
+ */
+function outsideProject(
+  operation: OperationDefinition,
+  cwd: string | undefined
+): RunOutcome<unknown> | undefined {
+  if (cwd === undefined) return undefined;
+  const ranIn = realFolder(process.cwd());
+  const project = realFolder(cwd);
+  if (project === ranIn) return undefined;
+  return {
+    exitCode: RUN_EXIT_CODES.invalid,
+    result: null,
+    errors: [operationOutsideProject(operation.command, project, ranIn)],
+    target: documentTargetOf("local", undefined),
+  };
+}
+
 /** A plan as the JSON document carries it. */
 function documentPlanOf(plan: OperationPlan): DocumentPlan {
   return {
@@ -203,6 +237,8 @@ async function commandOutcome(
   keepPlan: (plan: OperationPlan) => void
 ): Promise<RunOutcome<unknown>> {
   const globals = command.optsWithGlobals<GlobalOptions & { site?: string }>();
+  const outside = outsideProject(operation, globals.cwd);
+  if (outside !== undefined) return outside;
   const found = doorOf(operation, globals.site);
   if ("outcome" in found) return found.outcome;
   const { door } = found;

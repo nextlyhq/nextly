@@ -75,7 +75,7 @@ function built(operations: BuiltOperation[]) {
   const given: Record<string, unknown>[] = [];
   addOperationCommands(program, operations, () =>
     Promise.resolve((_operation: BuiltOperation, command: Command) => {
-      given.push(commandInput(command));
+      given.push(commandInput(command) as Record<string, unknown>);
     })
   );
   return { program, given };
@@ -182,6 +182,14 @@ describe("the input a run was given", () => {
       })
     ).rejects.toMatchObject({ code: "commander.invalidArgument" });
     expect(given).toEqual([]);
+  });
+
+  it("takes --data that is not an object as the input itself, where the schema publishes no object", async () => {
+    const { program, given } = built([IMPORT]);
+    await program.parseAsync(["widgets", "import", "--data", '"hello"'], {
+      from: "user",
+    });
+    expect(given).toEqual(["hello"]);
   });
 
   it("takes --data's keys unchecked where the schema publishes no shape", async () => {

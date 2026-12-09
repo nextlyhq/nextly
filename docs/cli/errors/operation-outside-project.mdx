@@ -1,0 +1,23 @@
+---
+title: OPERATION_OUTSIDE_PROJECT
+description: "A command from the operation list was given --cwd naming another folder than the one it was run in, whose environment named its database, so nothing was read or changed."
+---
+
+## Cause
+
+A command from the operation list was given --cwd naming another folder than the one it was run in, whose environment named its database, so nothing was read or changed.
+
+The command line reads its environment files, and so `DATABASE_URL`, from the folder it is run in. With `--cwd` naming another project, a command from the operation list would read that project's configuration and work on this folder's database, so it is stopped before anything is read. The run ends with exit code 1.
+
+## Fix
+
+- Change into the project's folder and run the command there, without `--cwd`.
+
+## Example
+
+```text
+✗ `nextly media orphans` was asked to work on the project in /srv/projects/shop from /srv/projects/blog. Nothing was read or changed.
+  Why:  The run's database settings were read from the folder it was run in, so with --cwd naming another project it would read that project's configuration and work on this folder's database.
+  Next: Run `nextly media orphans` from /srv/projects/shop, without --cwd.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-outside-project  (OPERATION_OUTSIDE_PROJECT)
+```

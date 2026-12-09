@@ -9,8 +9,9 @@
  *   and one on it can't be reached yet, exit 1;
  * - a command whose operation does not run on this machine, typed without `--site`: refused
  *   naming its doors, exit 2;
- * - input flags that can't be taken (`--data` that is not one JSON object, a field the input does
- *   not take, a field given twice): exit 1.
+ * - `--cwd` naming another folder than the run's, whose environment named the database: exit 1;
+ * - input flags that can't be taken (`--data` that is not JSON, not an object where the input is
+ *   one, a field the input does not take, a field given twice): exit 1.
  *
  * Beside the runner: the real program leaves `generate:widget` its own `--site`; each built
  * command meets the local owner rule as its operation's declaration says (setup work before any
@@ -204,7 +205,7 @@ describe("the runner's door", () => {
     expect(code).toBe(2);
     expect(firstError(document)).toMatchObject({
       code: "OPERATION_LIVE_DATABASE_REFUSED",
-      next: expect.stringContaining("nextly widgets list --site <name>"),
+      next: expect.stringContaining("DATABASE_URL"),
     });
     // The database as its line names it, never the password.
     expect(JSON.stringify(document)).not.toContain("hunter2");
@@ -253,9 +254,28 @@ describe("the runner's door", () => {
   });
 });
 
+describe("the runner's project", () => {
+  it("refuses --cwd naming another folder than the run's, before anything is read: exit 1", async () => {
+    const { code, document } = await nextly(["widgets", "list", "--cwd", "/"]);
+    expect(code).toBe(1);
+    expect(firstError(document)).toMatchObject({
+      code: "OPERATION_OUTSIDE_PROJECT",
+      next: expect.stringContaining("without --cwd"),
+    });
+    readNothing();
+  });
+
+  it("takes --cwd naming the folder it runs in (the control)", async () => {
+    const { code } = await nextly(["widgets", "list", "--cwd", process.cwd()]);
+    expect(code).toBe(1);
+    expect(reached.config).toBe(1);
+  });
+});
+
 describe("the runner's input", () => {
   it.each([
     [["--data", "{title"], "not valid JSON"],
+    [["--data", '"Lamp"'], "one JSON object"],
     [["--data", '["Lamp"]'], "one JSON object"],
     [["--data", '{"titel":"Lamp"}'], '"titel"'],
     [["--data", '{"title":"Lamp"}', "--title", "Desk"], '"title"'],

@@ -26,7 +26,7 @@ import type { OperationDefinition } from "../../operations/definition";
 
 /** The help line of `--data`, and of each field flag, by its field. */
 export const INPUT_FLAG_HELP = Object.freeze({
-  data: "The input, as one JSON object",
+  data: "The input, as JSON: an object of its fields",
   field: (name: string): string => `Set "${name}" in the input`,
 });
 
@@ -244,23 +244,23 @@ function inputRefused(
 }
 
 /** `--data`'s value, read as the JSON object it must be. */
-function dataOf(command: Command, text: string): Record<string, unknown> {
-  let parsed: unknown;
+function dataOf(command: Command, text: string): unknown {
   try {
-    parsed = JSON.parse(text);
+    return JSON.parse(text) as unknown;
   } catch {
     throw inputRefused(
       command,
-      `--data is not valid JSON. Give it one JSON object, such as '{"title":"Spring"}'.`
+      `--data is not valid JSON. Give it one JSON value, such as '{"title":"Spring"}'.`
     );
   }
-  if (!isRecord(parsed)) {
-    throw inputRefused(
-      command,
-      `--data must be one JSON object, such as '{"title":"Spring"}'.`
-    );
-  }
-  return parsed;
+}
+
+/** The refusal of `--data` that is not a JSON object where the input must be one. */
+function notAnObject(command: Command): NextlyError {
+  return inputRefused(
+    command,
+    `--data must be one JSON object here, such as '{"title":"Spring"}'.`
+  );
 }
 
 /** The value of `command`'s option `attribute`, where it was typed on the command line. */
@@ -291,34 +291,27 @@ function sharedInput(command: Command): Record<string, unknown> {
 
 /**
  * The raw input a run of the built command `command` was given: `--data`, each field flag and each
- * shared input flag typed, for the operation's schema to parse. Refused, as bad input, where
- * `--data` is not one JSON object, names a field the input does not take, or a field is given
- * twice.
+ * shared input flag typed, for the operation's schema to parse. `--data` that is not an object
+ * (a string, a list) is the input as it is, for an operation whose schema takes one, where no
+ * other input flag is typed. Refused, as bad input, where `--data` is not JSON, is not an object
+ * where the input is one or other flags are typed, names a field the input does not take, or a
+ * field is given twice.
  *
  * @throws NextlyError (`INVALID_INPUT`) naming what to change.
  */
-export function commandInput(command: Command): Record<string, unknown> {
+export function commandInput(command: Command): unknown {
   const recorded = inputOfCommand.get(command);
   const dataText = typed(command, "data");
   const data =
     typeof dataText === "string" ? dataOf(command, dataText) : undefined;
-  const shape = recorded?.shape;
-  if (data !== undefined && shape?.kind === "object" && !shape.open) {
-    const unknown = Object.keys(data).filter(key => !shape.fields.has(key));
-    if (unknown.length > 0) {
-      const takes = [...shape.fields.keys()];
-      throw inputRefused(
-        command,
-        `--data names ${unknown.map(key => `"${key}"`).join(", ")}, which this command does not take. It takes: ${takes.length > 0 ? takes.join(", ") : "nothing"}.`,
-        { unknown }
-      );
+  const flagged = flaggedInput(command, recorded);
+  if (data !== undefined && !isRecord(data)) {
+    if (recorded?.shape.kind === "object" || Object.keys(flagged).length > 0) {
+      throw notAnObject(command);
     }
+    return data;
   }
-  const flagged: Record<string, unknown> = sharedInput(command);
-  for (const [field, attribute] of recorded?.fieldFlags ?? []) {
-    const value = typed(command, attribute);
-    if (value !== undefined) flagged[field] = value;
-  }
+  if (data !== undefined) refuseUntakenFields(command, data, recorded?.shape);
   const twice = Object.keys(flagged).filter(
     key => data !== undefined && Object.hasOwn(data, key)
   );
@@ -330,4 +323,39 @@ export function commandInput(command: Command): Record<string, unknown> {
     );
   }
   return { ...data, ...flagged };
+}
+
+/** Each shared input flag and field flag typed, by the input field it sets. */
+function flaggedInput(
+  command: Command,
+  recorded: CommandInput | undefined
+): Record<string, unknown> {
+  const flagged: Record<string, unknown> = sharedInput(command);
+  for (const [field, attribute] of recorded?.fieldFlags ?? []) {
+    const value = typed(command, attribute);
+    if (value !== undefined) flagged[field] = value;
+  }
+  return flagged;
+}
+
+/**
+ * Refuses `data` naming a field an input that takes named fields alone does not take. An input
+ * whose schema publishes no `additionalProperties` is held to its named fields here: a schema that
+ * drops other keys silently (Zod's `z.object`) would otherwise take a mistyped field and ignore it.
+ * One that takes other keys says so with `additionalProperties`, as Zod's `z.looseObject` does.
+ */
+function refuseUntakenFields(
+  command: Command,
+  data: Record<string, unknown>,
+  shape: InputShape | undefined
+): void {
+  if (shape?.kind !== "object" || shape.open) return;
+  const unknown = Object.keys(data).filter(key => !shape.fields.has(key));
+  if (unknown.length === 0) return;
+  const takes = [...shape.fields.keys()];
+  throw inputRefused(
+    command,
+    `--data names ${unknown.map(key => `"${key}"`).join(", ")}, which this command does not take. It takes: ${takes.length > 0 ? takes.join(", ") : "nothing"}.`,
+    { unknown }
+  );
 }

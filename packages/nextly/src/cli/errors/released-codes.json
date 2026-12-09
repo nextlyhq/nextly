@@ -155,6 +155,7 @@
   "OPERATION_LIVE_DATABASE_REFUSED": "A command from the operation list was asked to work on a database that is not on this machine, outside a deploy pipeline and without `--site`, so it was refused before anything was read or changed.",
   "OPERATION_NEEDS_PERSON": "The operation reads or changes the site's data and was asked for with no person to act as, so it was refused before anything was read or changed.",
   "OPERATION_NOT_TRUSTED": "The operation declares that it runs without access checks, and it is not one of Nextly's own schema upkeep or project operations, so it was refused before anything was read or changed.",
+  "OPERATION_OUTSIDE_PROJECT": "A command from the operation list was given --cwd naming another folder than the one it was run in, whose environment named its database, so nothing was read or changed.",
   "OPERATION_PLAN_CHANGED": "What a run bound to a plan would change, or set off, has changed since the plan was made, so nothing was changed.",
   "OPERATION_STOPPED_AT_CHANGED_TARGET": "A run stopped at a write whose target had changed since the run's plan was made; writes the run made before that one, or had under way beside it, were kept.",
   "OWNERSHIP_TAKEOVER_REFUSED": "A table or element recorded as one owner's would pass to another, so the change was refused.",

@@ -648,13 +648,23 @@ describe.each(getConfiguredTestDialects())(
     it("still syncs at a full start in the same setup (the control)", async () => {
       const { reviewedId } = await changedSince();
 
-      const listed = await nextly(
-        ["fixture-posts", "list", "--json"],
-        operations
-      );
+      const recorder = await recorderFor(dialect);
+      let listed: Ran;
+      try {
+        listed = await nextly(["fixture-posts", "list", "--json"], operations);
+      } finally {
+        recorder.uninstall();
+      }
 
       expect(listed.code, listed.out).toBe(0);
       expect(listed.out).toMatch(/\(development;/);
+      // The same instrument the dry run is judged by sees this start's writes: the new table,
+      // and the review state the changed workflow withdraws.
+      const writes = recorder.statements.filter(text => WRITES.test(text));
+      expect(writes.some(text => /^\s*create\b.*opc_notes/is.test(text))).toBe(
+        true
+      );
+      expect(writes.some(text => /nextly_review_states/.test(text))).toBe(true);
       expect(await startEffects(dialect, reviewedId)).toEqual({
         approved: false,
         notesTable: true,
