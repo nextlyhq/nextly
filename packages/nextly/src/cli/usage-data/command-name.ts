@@ -131,3 +131,11 @@ export function runNameOf(command: Command, reached: Reached): RunName {
   }
   return { command: registeredWords(command).join(" "), alias: byAlias };
 }
+
+/** Whether `command` is `nextly telemetry` or one under it: those send nothing. */
+export function isTelemetryCommand(command: Command): boolean {
+  for (let at: Command | null = command; at !== null; at = at.parent) {
+    if (at.name() === "telemetry" && at.parent?.parent === null) return true;
+  }
+  return false;
+}

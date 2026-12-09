@@ -30,6 +30,7 @@ import { loadProgramEnvironment } from "../environment";
 import {
   UNKNOWN_RUN,
   commandReached,
+  isTelemetryCommand,
   runNameOf,
   type RunName,
 } from "./command-name";
@@ -44,9 +45,17 @@ import {
 
 /** A run's usage data, open. */
 export interface OpenRun {
+  /** Settles once a command that runs until stopped has sent its event; at once otherwise. */
+  started: Promise<void>;
   /** Sends the closing event with `exitCode`, once, and waits for it (at most 2 seconds). */
   close(exitCode: number): Promise<void>;
 }
+
+/** A run that sends nothing. */
+const SILENT_RUN: OpenRun = {
+  started: Promise.resolve(),
+  close: () => Promise.resolve(),
+};
 
 /** The exit codes `command_run` takes. */
 type ExitCode = (typeof EXIT_CODES)[number];
@@ -142,15 +151,9 @@ interface RunInput {
 /** Opens the usage data of a run whose command is about to run, or was refused. */
 export function openCommandRun(input: RunInput): OpenRun {
   const session = openSession();
-  if (!session.decision.on) return { close: () => Promise.resolve() };
+  if (!session.decision.on) return SILENT_RUN;
 
   let sent = false;
-  /** A command that runs until stopped: its start's send, while it is still going. */
-  let starting: Promise<void> | undefined;
-  let startEvent:
-    | { command: string; alias: boolean; environment: CommandEnvironment }
-    | undefined;
-  const abandonStart = new AbortController();
   const elapsed = () =>
     Math.max(0, Math.round(performance.now() - input.startedAt));
 
@@ -163,7 +166,6 @@ export function openCommandRun(input: RunInput): OpenRun {
       environment: environmentNow(),
     };
     if (exitCode === undefined) {
-      startEvent = base;
       session.capture("command_run", base);
       return;
     }
@@ -178,26 +180,11 @@ export function openCommandRun(input: RunInput): OpenRun {
     });
   };
 
-  // A process that ends while its start is still being sent (stopped at once,
-  // or a slow connection) would lose it: the request is abandoned and the
-  // event handed to the synchronous send instead, within what is left of the
-  // run's 2 seconds.
-  const handOffStart = (): void => {
-    if (starting === undefined || startEvent === undefined) return;
-    abandonStart.abort();
-    starting = undefined;
-    session.capture("command_run", startEvent);
-    session.flushBeforeExit();
-  };
-
   // An end no `close` saw: a command's own `process.exit`, or Ctrl+C. Nothing
   // can be awaited there, so the event is sent synchronously, within what is
   // left of the run's 2 seconds.
   const onExit = (code: number): void => {
-    if (sent) {
-      handOffStart();
-      return;
-    }
+    if (sent) return;
     capture(code);
     session.flushBeforeExit();
   };
@@ -213,25 +200,20 @@ export function openCommandRun(input: RunInput): OpenRun {
     process.off("SIGINT", onInterrupt);
   };
 
+  // A command that runs until stopped sends its one event as it starts, and
+  // the command waits for it (within the run's 2 seconds) before it runs, so
+  // no send is left half done when it is stopped: a stop during that wait
+  // loses the event rather than sending it twice.
+  let started = Promise.resolve();
   if (input.action !== undefined && runsUntilStopped(input.action)) {
     capture(undefined);
-    // Sent as it starts, without holding the command up: its own wait, which
-    // leaves the run's 2 seconds alone, and which the run's end takes over
-    // while it is still going.
-    starting = session
-      .flush({ timeoutMs: 2000, until: abandonStart.signal })
-      .then(() => {
-        starting = undefined;
-      });
+    started = session.flush();
   }
 
   return {
+    started,
     async close(exitCode) {
-      if (sent) {
-        // A start still being sent is waited for, within its own 2 seconds.
-        await starting;
-        return;
-      }
+      if (sent) return;
       capture(exitCode);
       await session.flush();
       stopListening();
@@ -272,12 +254,16 @@ export function openRefusedRun(input: {
   failure: unknown;
   startedAt: number;
 }): OpenRun {
-  if (!projectOptOutsRead(input.program)) {
-    return { close: () => Promise.resolve() };
+  const reached = commandReached(input.program, input.words);
+  // `nextly telemetry …` sends nothing, refused or not.
+  if (
+    isTelemetryCommand(reached.command) ||
+    !projectOptOutsRead(input.program)
+  ) {
+    return SILENT_RUN;
   }
   const commander =
     input.failure instanceof CommanderError ? input.failure : undefined;
-  const reached = commandReached(input.program, input.words);
   const name =
     commander?.code === "commander.unknownCommand"
       ? UNKNOWN_RUN

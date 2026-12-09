@@ -387,8 +387,10 @@ export function announceStart(line: string): void {
  */
 export function announceMode(): void {
   if (runSettingsRefusal() !== undefined) return;
-  if (modeLinePrinted || !writeModeLine) return;
+  // The run's database is decided here whether or not its line is printed, so a `--quiet` run
+  // reaches the same one answer, which its usage data reports.
   const line = modeLine();
+  if (modeLinePrinted || !writeModeLine) return;
   if (line === undefined) return;
   modeLinePrinted = true;
   const place = decided?.kind === "none" ? undefined : decided?.place;

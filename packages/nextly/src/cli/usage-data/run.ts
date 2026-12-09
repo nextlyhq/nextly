@@ -32,14 +32,6 @@ const ANSWERS: ReadonlySet<string> = new Set([
   "commander.version",
 ]);
 
-/** Whether `command` is `nextly telemetry` or one under it: those send nothing. */
-function isTelemetryCommand(command: Command): boolean {
-  for (let at: Command | null = command; at !== null; at = at.parent) {
-    if (at.name() === "telemetry" && at.parent?.parent === null) return true;
-  }
-  return false;
-}
-
 /** The usage data of one run of the CLI. */
 export class CommandRunUsage {
   private readonly startedAt = performance.now();
@@ -83,21 +75,24 @@ export class CommandRunUsage {
   /**
    * Opens the run's usage data as `action` is about to run, once the
    * environment files are read: decides whether it is on, shows the notice
-   * where owed, and for a command that runs until stopped sends its event now.
+   * where owed, and for a command that runs until stopped sends its event now
+   * and waits for it (within the run's 2 seconds) before the command runs.
    */
   async actionStarting(program: Command, action: Command): Promise<void> {
     this.program = program;
     this.actionStarted = true;
+    const [{ openCommandRun, nameOfAction }, { isTelemetryCommand }] =
+      await Promise.all([import("./open-run"), import("./command-name")]);
     if (isTelemetryCommand(action)) {
       this.silent = true;
       return;
     }
-    const { openCommandRun, nameOfAction } = await import("./open-run");
     this.opened = openCommandRun({
       name: nameOfAction(program, action, this.words),
       startedAt: this.startedAt,
       action,
     });
+    await this.opened.started;
   }
 
   /**

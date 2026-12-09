@@ -120,6 +120,8 @@ interface Run {
   stderr: string;
   /** When the process was gone (`Date.now()`). */
   closedAt: number;
+  /** When standard error said the line Ctrl+C waited for, where one did. */
+  interruptedAt?: number;
 }
 
 /**
@@ -152,21 +154,21 @@ function run(
     );
     let stdout = "";
     let stderr = "";
-    let interrupted = false;
+    let interruptedAt: number | undefined;
     child.stdout.setEncoding("utf8").on("data", chunk => (stdout += chunk));
     child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
       stderr += chunk;
       if (
         options.interruptOn &&
-        !interrupted &&
+        interruptedAt === undefined &&
         stderr.includes(options.interruptOn)
       ) {
-        interrupted = true;
+        interruptedAt = Date.now();
         child.kill("SIGINT");
       }
     });
     child.on("close", status =>
-      settle({ status, stdout, stderr, closedAt: Date.now() })
+      settle({ status, stdout, stderr, closedAt: Date.now(), interruptedAt })
     );
   });
 }
@@ -519,6 +521,38 @@ describe("the environment of the command's target", () => {
   );
 });
 
+describe("a run that prints only its errors", () => {
+  it(
+    "reports the environment of the database it used",
+    async () => {
+      const { event } = await debugRun(
+        ["--quiet", "migrate:status"],
+        { DATABASE_URL: "file:./data/nextly.db" },
+        { entry: NEXTLY }
+      );
+      expect(event.environment).toBe("local");
+    },
+    NEXTLY_RUN_TIMEOUT
+  );
+
+  it(
+    "reports it for a watcher's start too",
+    async () => {
+      const { event } = await debugRun(
+        ["--quiet", "db:sync", "--watch"],
+        { DATABASE_URL: "file:./data/nextly.db" },
+        { entry: NEXTLY }
+      );
+      expect(event).toMatchObject({
+        command: "db:sync",
+        environment: "local",
+      });
+      expect(event).not.toHaveProperty("exit_code");
+    },
+    NEXTLY_RUN_TIMEOUT
+  );
+});
+
 describe("a command that runs until it is stopped", () => {
   it(
     "sends its event when it starts, without an exit code, and nothing when stopped",
@@ -604,16 +638,16 @@ describe("every ending sends before the process is gone", () => {
   );
 });
 
-describe("what a run started but not finished sending", () => {
+describe("a command that runs until it is stopped, sending", () => {
   let receiver: Receiver;
   afterEach(async () => {
     await receiver.close();
   });
 
   it(
-    "a start still being sent when the command is stopped is sent before the process is gone",
+    "has sent its event before it runs, so stopping it leaves no send half done",
     async () => {
-      receiver = await startReceiver(false, true);
+      receiver = await startReceiver();
       noticeAlreadySeen();
       const result = await run(
         ["serve"],
@@ -625,7 +659,23 @@ describe("what a run started but not finished sending", () => {
       expect(events).toHaveLength(1);
       expect(events[0]?.properties).toMatchObject({ command: "serve" });
       expect(events[0]?.properties).not.toHaveProperty("exit_code");
-      expect(events[0]?.at).toBeLessThanOrEqual(result.closedAt);
+      expect(events[0]?.at).toBeLessThanOrEqual(result.interruptedAt ?? 0);
+    },
+    NEXTLY_RUN_TIMEOUT
+  );
+
+  it(
+    "still runs when its event cannot get through, and never sends it twice",
+    async () => {
+      receiver = await startReceiver(false, true);
+      noticeAlreadySeen();
+      const result = await run(
+        ["serve"],
+        { NEXTLY_TEST_USAGE_RECEIVER: receiver.endpoint },
+        { interruptOn: "fixture: running" }
+      );
+      expect(result.status).toBe(130);
+      expect(receiver.events()).toEqual([]);
     },
     NEXTLY_RUN_TIMEOUT
   );
@@ -701,19 +751,24 @@ describe("off means no connection at all", () => {
   );
 
   it(
-    "never from `nextly telemetry`, whose enable, disable and reset send no last event",
+    "never from `nextly telemetry`, whose enable, disable and reset send no last event, refused or not",
     async () => {
-      for (const words of [
-        ["telemetry", "status"],
-        ["telemetry", "status", "--json"],
-        ["telemetry", "enable"],
-        ["telemetry", "reset"],
-        ["telemetry", "disable"],
-      ]) {
-        const result = await run(words, {
+      // On for every run here until the last, `disable`; the refused runs
+      // come while it is still on, so only their being silent keeps them quiet.
+      for (const [words, code] of [
+        [["telemetry", "status"], 0],
+        [["telemetry", "status", "--json"], 0],
+        [["telemetry", "enable"], 0],
+        [["telemetry", "reset"], 0],
+        // Refused by Commander before any action.
+        [["telemetry", "disable", "--json"], 1],
+        [["telemetry", "enabel"], 1],
+        [["telemetry", "disable"], 0],
+      ] as const) {
+        const result = await run([...words], {
           NEXTLY_TEST_USAGE_RECEIVER: receiver.endpoint,
         });
-        expect(result.status, result.stderr).toBe(0);
+        expect(result.status, result.stderr).toBe(code);
       }
       expect(receiver.connections()).toBe(0);
     },
