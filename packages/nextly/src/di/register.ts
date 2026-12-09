@@ -1266,9 +1266,8 @@ async function registerServicesOnce(
   // refused below (`assertBootPluginSchemaVersions`), naming the consent.
   let consentRefusal: ConsentRefusal | undefined;
   // A plan-only start migrates nothing, whatever the setting.
-  const migratedAtBoot =
-    !structure.planOnly &&
-    (await withStartRegistrationsSetAside(
+  const migratedAtBoot = await migrateAtStart(structure, () =>
+    withStartRegistrationsSetAside(
       async () =>
         await runBootMigrations(config, transformedConfig, deferredExtends, {
           adapter,
@@ -1277,7 +1276,8 @@ async function registerServicesOnce(
             consentRefusal = refusal;
           },
         })
-    ));
+    )
+  );
   // After the migrations at start where they run, which record their
   // expiries through the ledger they lend themselves, on their own
   // transaction, as `nextly migrate` does.
@@ -1596,8 +1596,7 @@ async function registerServicesOnce(
       // so does a production start that applied its own migrations, as `nextly migrate` would
       // have. Any other production start reads nothing of the schema, so there `nextly migrate`,
       // the deploy step, does this instead (`followWorkflowsAfterMigrate`).
-      // A plan-only start changes no review state.
-      if (!structure.planOnly && (!isProductionRuntime() || migratedAtBoot)) {
+      if (followsWorkflowsAtStart(structure, migratedAtBoot)) {
         // Review state follows the workflows this boot registered, then approvals given under an
         // earlier definition are withdrawn (`followRegisteredWorkflows`). Not where a Builder
         // registry could not be read: the entities it holds are unknown, and following would remove
@@ -1630,14 +1629,12 @@ async function registerServicesOnce(
         },
       ]);
 
-      // A plan-only start creates no table, a plugin's extension tables included.
-      if (!structure.planOnly) {
-        await prepareExtensionTablesForInit(
-          adapter,
-          resolvedLogger,
-          bootExtensionSchema
-        );
-      }
+      await prepareExtensionTablesForInit(
+        adapter,
+        resolvedLogger,
+        bootExtensionSchema,
+        structure
+      );
 
       return registry;
     },
@@ -3641,9 +3638,11 @@ async function assertBootPluginInstallStates(
 async function prepareExtensionTablesForInit(
   adapter: DrizzleAdapter,
   logger: Logger,
-  bootExtensionSchema: ExtensionSchema | undefined
+  bootExtensionSchema: ExtensionSchema | undefined,
+  structure: Pick<StartStructure, "planOnly">
 ): Promise<void> {
-  if (!bootApplyEnabled()) return;
+  // A plan-only start creates no table, a plugin's extension tables included.
+  if (structure.planOnly || !bootApplyEnabled()) return;
   const { isLifecycleCommandBoot } = await import(
     "../domains/schema/ownership/plugin-lifecycle-state"
   );
@@ -4109,6 +4108,30 @@ async function resolveAdapter(
     `  - Full-text search: ${capabilities.supportsFts ? "✓" : "✗"}`
   );
   return adapter;
+}
+
+/**
+ * The migrations at start, `run`, unless the start is plan-only, which migrates nothing whatever
+ * the setting. Answers whether they applied.
+ */
+async function migrateAtStart(
+  structure: Pick<StartStructure, "planOnly">,
+  run: () => Promise<boolean>
+): Promise<boolean> {
+  return structure.planOnly ? false : run();
+}
+
+/**
+ * Whether this start brings review state into line with the workflows it registered: a
+ * development start, and a production one that applied its own migrations, as `nextly migrate`
+ * would have; never a plan-only start, which changes no review state.
+ */
+function followsWorkflowsAtStart(
+  structure: Pick<StartStructure, "planOnly">,
+  migratedAtBoot: boolean
+): boolean {
+  if (structure.planOnly) return false;
+  return !isProductionRuntime() || migratedAtBoot;
 }
 
 /** What a start may do to the database's structure. */
