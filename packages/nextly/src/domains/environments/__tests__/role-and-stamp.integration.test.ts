@@ -544,9 +544,9 @@ describe.each(getConfiguredTestDialects())(
       try {
         const decide = (
           adapter: DrizzleAdapter,
-          role: "staging" | "preview"
+          role: "staging" | "preview",
+          meta: MetaService = new MetaService(adapter, consoleLogger)
         ) => {
-          const meta = new MetaService(adapter, consoleLogger);
           return decideSiteRole({
             meta,
             env: { NEXTLY_SITE_ROLE: role },
@@ -580,6 +580,40 @@ describe.each(getConfiguredTestDialects())(
             heldReason: { kind: "differs-from-stamp" },
           });
         }
+
+        // The interleaving the rounds above leave to timing, made certain: a
+        // second start that read no stamp, until it wrote, just before the
+        // first start's stamp landed. Its write leaves the first one's.
+        await cleaner.delete(KEY);
+        const first = await decide(a, "staging");
+        const late = new MetaService(b, consoleLogger);
+        let stale = true;
+        const read = late.getEntry.bind(late);
+        late.getEntry = async (key, executor, options) =>
+          key === KEY && stale
+            ? { present: false }
+            : read(key, executor, options);
+        for (const write of [
+          "insertIfAbsent",
+          "compareAndSet",
+          "upsert",
+          "set",
+        ] as const) {
+          const original = late[write].bind(late) as (
+            ...args: unknown[]
+          ) => Promise<unknown>;
+          Object.assign(late, {
+            [write]: async (...args: unknown[]) => {
+              const done = await original(...args);
+              stale = false;
+              return done;
+            },
+          });
+        }
+        const second = await decide(b, "preview", late);
+        expect(first.stampedNow).toBe(true);
+        expect(second).toMatchObject({ stampedNow: false, held: true });
+        expect(await stampIn(db.url)).toEqual(first.stamp);
       } finally {
         await a.disconnect().catch(() => undefined);
         await b.disconnect().catch(() => undefined);
