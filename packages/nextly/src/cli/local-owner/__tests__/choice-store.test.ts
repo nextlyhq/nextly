@@ -38,6 +38,14 @@ import {
 } from "../choice-store";
 
 const posix = process.platform !== "win32";
+
+/**
+ * A folder's real path as the key names it: the operating system's own answer, which
+ * `realpathSync.native` and `fs/promises` `realpath` give. Plain `realpathSync` resolves links
+ * component by component and keeps a Windows short name (`C:\Users\RUNNER~1`) as written, so
+ * it spells the temporary folder differently from the key there; elsewhere the two agree.
+ */
+const realFolder = (path: string): string => realpathSync.native(path);
 const SQLITE = { target: "/srv/app/data/nextly.db", dialect: "SQLite" };
 const POSTGRES = { target: "localhost:5432/shop", dialect: "PostgreSQL" };
 
@@ -103,7 +111,7 @@ describe("the key across schemas and links", () => {
     mkdirSync(project);
     const plain = await ownerKey(project, POSTGRES);
     expect(plain).toBe(
-      `${realpathSync(project)} · localhost:5432/shop · PostgreSQL`
+      `${realFolder(project)} · localhost:5432/shop · PostgreSQL`
     );
     setActivePostgresSchema("cms_a");
     const a = await ownerKey(project, POSTGRES);
@@ -112,7 +120,7 @@ describe("the key across schemas and links", () => {
     expect(new Set([plain, a, b]).size).toBe(3);
     // SQLite has no schema: the setting is a PostgreSQL one.
     expect(await ownerKey(project, SQLITE)).toBe(
-      `${realpathSync(project)} · /srv/app/data/nextly.db · SQLite`
+      `${realFolder(project)} · /srv/app/data/nextly.db · SQLite`
     );
   });
 
@@ -145,8 +153,8 @@ describe("the key of a SQLite file the run's line does not print", () => {
     const one = await keyFor("file:./one@local.db");
     const two = await keyFor("file:./two@local.db");
 
-    expect(one).toContain(join(realpathSync(project), "one@local.db"));
-    expect(two).toContain(join(realpathSync(project), "two@local.db"));
+    expect(one).toContain(join(realFolder(project), "one@local.db"));
+    expect(two).toContain(join(realFolder(project), "two@local.db"));
     await writeOwnerChoice(folder, one, {
       userId: "u1",
       email: "one@example.com",
@@ -171,7 +179,7 @@ describe("the key of a SQLite file the run's line does not print", () => {
     vi.stubEnv("DB_DIALECT", "sqlite");
     vi.stubEnv("DATABASE_URL", "file:./data/site.db");
     expect(await ownerKey(project, databaseIn(project))).toBe(
-      `${realpathSync(project)} · ${join(realpathSync(project), "data", "site.db")} · SQLite`
+      `${realFolder(project)} · ${join(realFolder(project), "data", "site.db")} · SQLite`
     );
   });
 });
