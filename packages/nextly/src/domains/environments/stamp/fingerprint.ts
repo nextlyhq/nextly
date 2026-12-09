@@ -42,14 +42,16 @@ async function serverIdentity(
 ): Promise<string | null> {
   if (adapter.dialect === "sqlite") return null;
   const { sql } = await import("drizzle-orm");
+  // The driver's handle, typed here by the one call made on it.
+  const db = adapter.getDrizzle() as {
+    execute: (query: unknown) => Promise<unknown>;
+  };
   try {
-    const raw: unknown = await adapter
-      .getDrizzle()
-      .execute(
-        adapter.dialect === "postgresql"
-          ? sql`SELECT system_identifier::text AS id FROM pg_control_system()`
-          : sql`SELECT @@server_uuid AS id`
-      );
+    const raw = await db.execute(
+      adapter.dialect === "postgresql"
+        ? sql`SELECT system_identifier::text AS id FROM pg_control_system()`
+        : sql`SELECT @@server_uuid AS id`
+    );
     // node-postgres answers `{ rows }`; mysql2 answers `[rows, fields]`.
     const rows: unknown = Array.isArray(raw)
       ? raw[0]

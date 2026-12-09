@@ -1019,7 +1019,7 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "ServiceOpts (type)",
   "SettingEditorProps (type)",
   "SingleFieldRewriteRequest (type)",
-  "SiteRole (type)",
+  "SiteEnvironment (type)",
   "SiteRootProvider (type)",
   "StoreFileInput (type)",
   "StoredFileContent (type)",
