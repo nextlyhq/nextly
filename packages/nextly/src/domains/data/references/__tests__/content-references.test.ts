@@ -843,3 +843,41 @@ describe("review cases, round four", () => {
     ).toBe("https://cdn.example/f.jpg");
   });
 });
+
+describe("review cases, round five", () => {
+  const fields = [f({ type: "json", name: "layout" })];
+  const node = {
+    id: "n1",
+    type: "button",
+    props: { entryCollection: "posts", entryId: A },
+  };
+
+  it("lists a block node's link to an entry in the collection it names", () => {
+    expect(
+      listContentReferences(fields, {
+        layout: { formatVersion: 1, assets: { mediaIds: [] }, nodes: [node] },
+      })
+    ).toEqual([
+      { kind: "link", fieldPath: "layout", collection: "posts", id: A },
+    ]);
+    // With no media list, the entry's id is still the entry's, not a media item's.
+    expect(
+      listContentReferences(fields, {
+        layout: { formatVersion: 1, nodes: [node] },
+      })
+    ).toEqual([
+      { kind: "link", fieldPath: "layout", collection: "posts", id: A },
+    ]);
+  });
+
+  it("rewrites a block node's link to an entry by its collection's map", () => {
+    const next = rewriteContentReferences(
+      fields,
+      { layout: { formatVersion: 1, assets: { mediaIds: [] }, nodes: [node] } },
+      mapOf(["posts"])
+    );
+    expect(
+      (next.layout as { nodes: (typeof node)[] }).nodes[0]?.props.entryId
+    ).toBe(NEW_A);
+  });
+});

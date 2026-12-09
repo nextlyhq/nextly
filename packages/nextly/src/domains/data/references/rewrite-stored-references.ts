@@ -17,8 +17,9 @@
  *   - each field group's table: an instance's own fields, and `_parent_id`
  *     when the instance belongs to a collection's entry the map moves;
  *   - `nextly_versions`: a collection's or Single's snapshot, walked as the
- *     document it is, and a collection version's `entry_id`, with the
- *     working-draft key made from it. A snapshot keeps the fields its
+ *     document it is, a collection version's `entry_id`, with the
+ *     working-draft key made from it, and its author (`created_by`), which an
+ *     autosave is found by. A snapshot keeps the fields its
  *     document had when it was saved, so a key the schema no longer names
  *     (a field since removed or renamed, or a collection since deleted) is
  *     read without its field: an id-shaped string the map moves, in whichever
@@ -409,7 +410,15 @@ async function rewriteVersions(pass: Pass): Promise<void> {
   const pages = pagesOf(
     pass,
     VERSIONS_TABLE,
-    ["scopeKind", "scopeSlug", "entryId", "locale", "draftKey", "snapshot"],
+    [
+      "scopeKind",
+      "scopeSlug",
+      "entryId",
+      "locale",
+      "draftKey",
+      "createdBy",
+      "snapshot",
+    ],
     ["id"],
     {
       where: {
@@ -470,16 +479,27 @@ function versionChanges(pass: Pass, fieldsOf: VersionFields, row: Row): Row {
       : { from: String(row.entryId), to: entryId }
   );
   if (walked !== row.snapshot) changes.snapshot = walked;
-  if (entryId === undefined) return changes;
-  changes.entryId = entryId;
-  if (row.draftKey !== null && row.draftKey !== undefined) {
-    const locale = typeof row.locale === "string" ? row.locale : null;
-    changes.draftKey = workingDraftKey(
-      { scopeKind, scopeSlug, entryId },
+  const author = movedAuthor(pass, row);
+  if (author !== undefined) changes.createdBy = author;
+  return entryId === undefined
+    ? changes
+    : { ...changes, ...movedEntry(row, scopeSlug, entryId) };
+}
+
+/**
+ * A collection version's entry id once its entry moved, and on a working
+ * draft the draft key made from it.
+ */
+function movedEntry(row: Row, scopeSlug: string, entryId: string): Row {
+  if (row.draftKey === null || row.draftKey === undefined) return { entryId };
+  const locale = typeof row.locale === "string" ? row.locale : null;
+  return {
+    entryId,
+    draftKey: workingDraftKey(
+      { scopeKind: "collection", scopeSlug, entryId },
       locale
-    );
-  }
-  return changes;
+    ),
+  };
 }
 
 /**
@@ -549,6 +569,16 @@ function rewriteSnapshotDocument(
     unnamedKeys,
     translationOverlay: overlay,
   });
+}
+
+/**
+ * A version's author's new id, when the map moves that user: an autosave is
+ * found by its document and its author, so the author moves with the user.
+ */
+function movedAuthor(pass: Pass, row: Row): string | undefined {
+  return typeof row.createdBy === "string"
+    ? mappedId(pass.map, USERS_COLLECTION, row.createdBy)
+    : undefined;
 }
 
 /**

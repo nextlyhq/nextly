@@ -402,11 +402,31 @@ function walkBlockNodes(
   if (!isRecord(value)) return value;
   const isNode = typeof value.type === "string" && "props" in value;
   const isBinding = "$bind" in value;
-  return mapEntries(value, (childKey, child) =>
-    isBinding && childKey === "fallback"
-      ? walkBindingFallback(child, ids, fieldPath, walk)
-      : walkBlockNodes(child, childKey, isNode, ids, fieldPath, walk)
-  );
+  const entryCollection = entryCollectionOf(value);
+  return mapEntries(value, (childKey, child) => {
+    if (isBinding && childKey === "fallback") {
+      return walkBindingFallback(child, ids, fieldPath, walk);
+    }
+    // A link to an entry names its collection beside it, so its id is the
+    // entry's, never a media item's.
+    if (entryCollection !== undefined && childKey === "entryId") {
+      return visitLinkId(child as string, entryCollection, fieldPath, walk);
+    }
+    return walkBlockNodes(child, childKey, isNode, ids, fieldPath, walk);
+  });
+}
+
+/**
+ * The collection a block's link to an entry names (`entryCollection` beside
+ * an `entryId`), or `undefined` where the value holds no such link.
+ */
+function entryCollectionOf(value: Record<string, unknown>): string | undefined {
+  const { entryCollection, entryId } = value;
+  return typeof entryCollection === "string" &&
+    entryCollection !== "" &&
+    typeof entryId === "string"
+    ? entryCollection
+    : undefined;
 }
 
 /**

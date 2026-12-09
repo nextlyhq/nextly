@@ -490,4 +490,30 @@ describe("rewriteStoredReferences", () => {
       },
     });
   });
+
+  // An autosave is found by its document and its author, so the author moves
+  // with the user the import moves.
+  it("moves a version's author with the user the map moves", async () => {
+    const { db, updates } = servingDb({
+      [VERSIONS_TABLE]: [
+        {
+          id: "v3",
+          scopeKind: "collection",
+          scopeSlug: "posts",
+          entryId: ENTRY,
+          locale: null,
+          draftKey: null,
+          createdBy: A,
+          snapshot: JSON.stringify({ id: ENTRY }),
+        },
+      ],
+    });
+    await rewriteStoredReferences(
+      { db, site: noSite, maxParamsPerQuery: 100 },
+      { ids: new Map([["users", new Map([[A, NEW_A]])]]) }
+    );
+    expect(updates.find(u => u.table === VERSIONS_TABLE)?.changes).toEqual({
+      createdBy: NEW_A,
+    });
+  });
 });
