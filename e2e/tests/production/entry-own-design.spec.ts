@@ -444,8 +444,9 @@ test.describe("an entry's own design", () => {
       await expect(confirm).toBeEnabled({ timeout: 30_000 });
       await confirm.click();
       await expect(dialog).toBeHidden();
-      // With no template either, the post is drawn with nothing.
-      await expect(section).toContainText("No template");
+      // With no template either, the post is drawn with nothing: the card
+      // says the collection has no design yet.
+      await expect(section).toContainText("Design: none yet");
 
       expect((await designs(api, redesignedId)).items).toEqual([]);
       await servedAt(
