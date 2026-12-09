@@ -558,6 +558,16 @@ describe.each(getConfiguredTestDialects())(
           },
         },
       });
+      // As a copy recorded before a source's value was fingerprinted: French keeps no record, and
+      // Spanish's records name French but no version of it, so only the stamps can judge them.
+      await t!.adapter.delete("nextly_translation_provenance", {
+        and: [{ column: "locale", op: "=", value: "fr" }],
+      });
+      await t!.adapter.updateCount(
+        "nextly_translation_provenance",
+        { sourceFingerprint: null },
+        { and: [{ column: "locale", op: "=", value: "es" }] }
+      );
       await new Promise(resolve => setTimeout(resolve, 1100));
       await save(id, "en", { title: "Hello" });
 
