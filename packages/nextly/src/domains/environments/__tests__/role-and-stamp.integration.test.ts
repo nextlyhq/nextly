@@ -641,6 +641,27 @@ describe.each(getConfiguredTestDialects())(
       180_000
     );
 
+    it("a development mark on an unstamped database is kept by its first start's stamp", async () => {
+      const db = await newSite("rst_marked");
+      const mark = { by: "sara@example.com", at: "2026-12-09T10:00:00.000Z" };
+      const writer = await adapterFor(db.url);
+      try {
+        expect(
+          await setDevelopmentMark(new MetaService(writer, consoleLogger), mark)
+        ).toEqual({ kind: "set" });
+      } finally {
+        await writer.disconnect().catch(() => undefined);
+      }
+      // The stamp lands beside the mark, by a conditional move of the row the
+      // mark made: the comparison each dialect's JSON column has to make.
+      const state = await start("next dev");
+      expect(state).toMatchObject({ role: "local", stampedNow: true });
+      expect(await stored(db.url)).toMatchObject({
+        kind: "present",
+        record: { stamp: { role: "local" }, developmentMark: mark },
+      });
+    }, 180_000);
+
     it("the previous release's database is stamped by its first decision on this release, and not held", async () => {
       const db = await database("rst_upgrade");
       await restoreBaseline(dialect, db.url);
