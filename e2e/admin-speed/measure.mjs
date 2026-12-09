@@ -338,6 +338,12 @@ function watch(page) {
     const { pathname } = new URL(request.url());
     if (!pathname.startsWith("/admin/api/") || pathname.endsWith("/dev-reload"))
       return;
+    // A picture is not an API request, even when the admin draws it through
+    // its own media route (`/admin/api/media/file/...`): Media's pictures are
+    // counted, and pinned, as pictures (`watchPictures`). Each one's address
+    // carries its upload's own name, so as a request kind it would differ on
+    // every run and could never be pinned.
+    if (request.resourceType() === "image") return;
     const entry = {
       method: request.method(),
       path: pathname,
