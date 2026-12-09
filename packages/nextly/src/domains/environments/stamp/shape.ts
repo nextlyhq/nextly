@@ -1,6 +1,6 @@
 /**
  * The shape of the site's record in its own database: the stamp, which says
- * what role the database belongs to, and the development mark.
+ * what environment the database belongs to, and the development mark.
  *
  * One `nextly_meta` row holds both, beside the site ID's own row, so a dump
  * and restore of the database carries them with it, which is the point: a
@@ -23,7 +23,7 @@
 
 import { z } from "zod";
 
-import { SITE_ROLES } from "../role/roles";
+import { SITE_ENVIRONMENTS } from "../environments";
 
 const hostProjectSchema = z.object({
   host: z.literal("vercel"),
@@ -32,8 +32,8 @@ const hostProjectSchema = z.object({
 
 /** The stamp's own fields, without the record of an earlier one. */
 const stampFieldsSchema = z.object({
-  role: z.enum(SITE_ROLES),
-  roleSource: z.enum(["config", "host", "database-location"]),
+  environment: z.enum(SITE_ENVIRONMENTS),
+  environmentSource: z.enum(["config", "host", "database-location"]),
   /** The site ID beside it when it was written, or null where none was made. */
   siteId: z.string().nullable(),
   /** When, as an ISO 8601 time. */
@@ -47,6 +47,13 @@ const stampFieldsSchema = z.object({
    * or null where it could not be read.
    */
   storageFingerprint: z.string().nullable(),
+  /**
+   * A fingerprint of the database the stamp was written in (`fingerprint`),
+   * never its address, or null where it could not be told. A copy of the
+   * database has another, so adopting can tell a copy from the stamped
+   * database itself.
+   */
+  databaseFingerprint: z.string().nullable(),
 });
 
 const stampSchema = stampFieldsSchema.extend({

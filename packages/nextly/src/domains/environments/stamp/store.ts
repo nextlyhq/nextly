@@ -9,7 +9,8 @@
  *   changes one that is there: two first starts together leave the first
  *   one's stamp, which both then read.
  * - `adoptStamp` replaces a stamp, keeping the one it replaced as
- *   `adoptedFrom`: the one way a stamp's role changes.
+ *   `adoptedFrom`: the one way a stamp's environment changes. It refuses the
+ *   database the stamp was written in, which only a copy of can be adopted.
  * - `setDevelopmentMark` sets or removes the development mark beside the
  *   stamp, and refuses to set it on a `staging` or `production` stamp,
  *   changing nothing.
@@ -123,13 +124,25 @@ export type AdoptResult =
       /** The stamp is not the one the caller expected: someone changed it first. */
       kind: "stamp-moved";
       found: StoredSiteRecord;
+    }
+  | {
+      /**
+       * Refused: this is the very database the stamp was written in, not a
+       * copy of it (a preview pointed at production's database). Such a site
+       * needs a database of its own, which can then be adopted. Nothing
+       * changed.
+       */
+      kind: "same-database";
+      stamp: SiteStamp;
     };
 
 /**
  * Replace the stamp `expected` with one made of `next`, keeping `expected`'s
  * own fields as `adoptedFrom`. Only where the database still holds
  * `expected`, so a person adopting from a page that has since gone stale
- * changes nothing.
+ * changes nothing; and never where `next`, the stamp of the database being
+ * adopted, has the database fingerprint `expected` recorded: that database is
+ * the one the stamp belongs to, still in use under it, not a copy.
  *
  * @experimental
  */
@@ -139,6 +152,14 @@ export async function adoptStamp(
   next: SiteStampFields,
   adoptedAt: Date
 ): Promise<AdoptResult> {
+  // Refused before anything is read or written: no state of the row can make
+  // adopting the stamped database itself right.
+  if (
+    next.databaseFingerprint !== null &&
+    next.databaseFingerprint === expected.databaseFingerprint
+  ) {
+    return { kind: "same-database", stamp: expected };
+  }
   // Only the replaced stamp's own fields: an adoption keeps the stamp it
   // replaced, not that stamp's own history.
   const stamp: SiteStamp = {
@@ -178,9 +199,11 @@ export type DevelopmentMarkResult =
       kind: "contended";
     };
 
-/** Whether a stamp's role refuses the development mark. */
+/** Whether a stamp's environment refuses the development mark. */
 export function refusesDevelopmentMark(stamp: SiteStamp | null): boolean {
-  return stamp?.role === "staging" || stamp?.role === "production";
+  return (
+    stamp?.environment === "staging" || stamp?.environment === "production"
+  );
 }
 
 /**

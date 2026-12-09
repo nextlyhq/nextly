@@ -7,7 +7,7 @@
  *   the row.
  * - The development mark is refused on a `staging` or `production` stamp,
  *   naming the stamp and leaving the row byte for byte as it was; it is set
- *   on `local` and `preview` stamps and on a database with no stamp, and the
+ *   on a `local` stamp and on a database with no stamp, and the
  *   first stamp keeps a mark already there.
  * - Adopting keeps the stamp it replaced as `adoptedFrom`, and changes
  *   nothing where the stamp moved since the caller read it.
@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { fakeMeta } from "../../usage-data/__tests__/fake-meta";
-import type { SiteRole } from "../role/roles";
+import type { SiteEnvironment } from "../environments";
 import type { SiteStamp } from "../stamp/shape";
 import * as store from "../stamp/store";
 import {
@@ -32,23 +32,32 @@ import {
 
 const KEY = "site.stamp";
 
-function stamp(role: SiteRole, at = "2026-12-09T10:00:00.000Z"): SiteStamp {
+function stamp(
+  environment: SiteEnvironment,
+  at = "2026-12-09T10:00:00.000Z"
+): SiteStamp {
   return {
-    role,
-    roleSource: "config",
+    environment,
+    environmentSource: "config",
     siteId: "0123456789abcdef0123456789abcdef",
     stampedAt: at,
     stampedBy: "start",
     hostProject: null,
     storageFingerprint: "sha256:00",
+    databaseFingerprint: "sha256:db-live",
     adoptedFrom: null,
   };
 }
 
-function stamped(role: SiteRole) {
+function stamped(environment: SiteEnvironment) {
   return fakeMeta({
-    [KEY]: { v: 1, stamp: stamp(role), developmentMark: null },
+    [KEY]: { v: 1, stamp: stamp(environment), developmentMark: null },
   });
+}
+
+/** `s` as the stamp of a copy of the stamped database: its own fingerprint. */
+function ofACopy(s: SiteStamp): SiteStamp {
+  return { ...s, databaseFingerprint: "sha256:db-copy" };
 }
 
 const MARK = { by: "sara@example.com", at: "2026-12-09T11:00:00.000Z" };
@@ -78,7 +87,7 @@ describe("the stamp's writers", () => {
     expect(meta.rows.get(KEY)).toBe(before);
     expect(found).toMatchObject({
       kind: "present",
-      record: { stamp: { role: "production" } },
+      record: { stamp: { environment: "production" } },
     });
     expect(meta.compareAndSet).not.toHaveBeenCalled();
     expect(meta.insertIfAbsent).not.toHaveBeenCalled();
@@ -119,31 +128,31 @@ describe("the stamp's writers", () => {
 describe("the development mark", () => {
   it.each(["staging", "production"] as const)(
     "is refused on a %s stamp, naming it, and changes nothing",
-    async role => {
-      const meta = stamped(role);
+    async environment => {
+      const meta = stamped(environment);
       const before = meta.rows.get(KEY);
       const result = await setDevelopmentMark(meta, MARK);
-      expect(result).toEqual({ kind: "refused", stamp: stamp(role) });
+      expect(result).toEqual({ kind: "refused", stamp: stamp(environment) });
       expect(meta.rows.get(KEY)).toBe(before);
       expect(meta.compareAndSet).not.toHaveBeenCalled();
       expect(meta.insertIfAbsent).not.toHaveBeenCalled();
     }
   );
 
-  it.each(["local", "preview"] as const)(
+  it.each(["local"] as const)(
     "is set beside a %s stamp, which stays as it was",
-    async role => {
-      const meta = stamped(role);
+    async environment => {
+      const meta = stamped(environment);
       expect(await setDevelopmentMark(meta, MARK)).toEqual({ kind: "set" });
       const found = await readSiteRecord(meta);
       expect(found).toMatchObject({
         kind: "present",
-        record: { stamp: stamp(role), developmentMark: MARK },
+        record: { stamp: stamp(environment), developmentMark: MARK },
       });
       // And taken away again.
       expect(await setDevelopmentMark(meta, null)).toEqual({ kind: "set" });
       expect(await readSiteRecord(meta)).toMatchObject({
-        record: { stamp: stamp(role), developmentMark: null },
+        record: { stamp: stamp(environment), developmentMark: null },
       });
     }
   );
@@ -164,7 +173,10 @@ describe("the development mark", () => {
 describe("adopting", () => {
   it("replaces the stamp, keeping the one it replaced as adoptedFrom", async () => {
     const meta = stamped("production");
-    const next = { ...stamp("staging"), stampedAt: "2026-12-10T00:00:00.000Z" };
+    const next = ofACopy({
+      ...stamp("staging"),
+      stampedAt: "2026-12-10T00:00:00.000Z",
+    });
     const result = await adoptStamp(
       meta,
       stamp("production"),
@@ -183,8 +195,33 @@ describe("adopting", () => {
       },
     });
     expect(await readSiteRecord(meta)).toMatchObject({
-      record: { stamp: { role: "staging", adoptedFrom: { stamp: replaced } } },
+      record: {
+        stamp: { environment: "staging", adoptedFrom: { stamp: replaced } },
+      },
     });
+  });
+
+  it("is refused on the database the stamp was written in, changing nothing; a copy of it adopts", async () => {
+    const meta = stamped("production");
+    const before = meta.rows.get(KEY);
+    // A preview on production's database itself: the same database fingerprint.
+    const onItself = {
+      ...stamp("staging"),
+      databaseFingerprint: "sha256:db-live",
+    };
+    expect(
+      await adoptStamp(meta, stamp("production"), onItself, new Date())
+    ).toEqual({ kind: "same-database", stamp: stamp("production") });
+    expect(meta.rows.get(KEY)).toBe(before);
+    expect(meta.compareAndSet).not.toHaveBeenCalled();
+    // The control: a copy of the database has a fingerprint of its own.
+    const onACopy = {
+      ...stamp("staging"),
+      databaseFingerprint: "sha256:db-copy",
+    };
+    expect(
+      (await adoptStamp(meta, stamp("production"), onACopy, new Date())).kind
+    ).toBe("adopted");
   });
 
   it("changes nothing where the stamp is not the one expected", async () => {
@@ -193,7 +230,7 @@ describe("adopting", () => {
     const result = await adoptStamp(
       meta,
       stamp("staging"),
-      stamp("preview"),
+      ofACopy(stamp("local")),
       new Date()
     );
     expect(result.kind).toBe("stamp-moved");
@@ -213,8 +250,14 @@ describe("a row this release can't read", () => {
       kind: "unreadable",
     });
     expect(
-      (await adoptStamp(meta, stamp("local"), stamp("staging"), new Date()))
-        .kind
+      (
+        await adoptStamp(
+          meta,
+          stamp("local"),
+          ofACopy(stamp("staging")),
+          new Date()
+        )
+      ).kind
     ).toBe("stamp-moved");
     expect(meta.rows.get(KEY)).toBe(before);
   });

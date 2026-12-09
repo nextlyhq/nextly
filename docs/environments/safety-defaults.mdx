@@ -1,23 +1,22 @@
 ---
 title: Safety defaults
-description: What each site role does by default with email, webhooks and search.
+description: What each environment does by default with email, webhooks and search.
 ---
 
 <Callout type="info">
-  Site roles are `@experimental`. Each row below is applied by its feature as
-  that feature learns the role; until a row says it is applied, the feature
-  behaves as it did before.
+  Environments are `@experimental`. Each row below is applied by its feature as
+  that feature learns the environment; until a row says it is applied, the
+  feature behaves as it did before.
 </Callout>
 
-Each [role](/docs/environments) comes with defaults for what the site sends, so a copy of a site
-can't email real customers, call production's webhooks or appear in search by accident.
+Each [environment](/docs/environments) comes with defaults for what the site sends, so a copy of a
+site can't email real customers, call production's webhooks or appear in search by accident.
 
-| Role         | Email                         | Webhooks                          | Search                |
-| ------------ | ----------------------------- | --------------------------------- | --------------------- |
-| `local`      | Written to the log            | Off                               | `noindex`             |
-| `preview`    | Written to the log            | Off                               | `noindex`, no sitemap |
-| `staging`    | Sent to one catch-all address | Off until switched on, one by one | `noindex`, no sitemap |
-| `production` | Sent as addressed             | Sent                              | Indexed as normal     |
+| Environment  | Email                                                            | Webhooks                          | Search                |
+| ------------ | ---------------------------------------------------------------- | --------------------------------- | --------------------- |
+| `local`      | Written to the log                                               | Off                               | `noindex`             |
+| `staging`    | Sent to the test inbox (the catch-all address), staff's included | Off until switched on, one by one | `noindex`, no sitemap |
+| `production` | Sent as addressed                                                | Sent                              | Indexed as normal     |
 
 ## Where each row stands
 
@@ -27,5 +26,5 @@ can't email real customers, call production's webhooks or appear in search by ac
 | Webhooks | Not applied yet: webhooks are sent as before |
 | Search   | Not applied yet: search is as before         |
 
-A [held](/docs/environments#held) site will keep its sends waiting whatever its role, once held
-mode holds them.
+A [held](/docs/environments#held) site will keep its sends waiting whatever its environment, once
+held mode holds them.

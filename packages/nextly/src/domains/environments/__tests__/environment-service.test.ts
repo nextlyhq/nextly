@@ -1,14 +1,14 @@
 /**
- * The role service's decision over a database's stamp, with the database
+ * The environment service's decision over a database's stamp, with the database
  * stood in by a `nextly_meta` fake:
  *
- * - a first start stamps an unstamped database with its role, the site ID,
+ * - a first start stamps an unstamped database with its environment, the site ID,
  *   the time, the host's project identity and a fingerprint of the storage
  *   location (never the location), and isn't held;
- * - a start whose role differs from the stamp is held and leaves the stamp as
+ * - a start whose environment differs from the stamp is held and leaves the stamp as
  *   it was; one that agrees is not held;
- * - a `NEXTLY_SITE_ROLE` that is no role is held, stamps nothing, and is
- *   named with the four roles in the start-up log;
+ * - a `NEXTLY_ENV` that is no environment is held, stamps nothing, and is
+ *   named with the three environments in the start-up log;
  * - both production under another project of the same host is held; under
  *   the same project, or with no project on either side, it is not;
  * - a stamp this release can't read is held and left alone;
@@ -18,12 +18,12 @@ import { describe, expect, it, vi } from "vitest";
 
 import { fakeMeta } from "../../usage-data/__tests__/fake-meta";
 import {
-  decideSiteRole,
-  logSiteRole,
-  type SiteRoleInputs,
-} from "../role/service";
+  decideSiteEnvironment,
+  logSiteEnvironment,
+  type SiteEnvironmentInputs,
+} from "../service";
 import { readSiteRecord } from "../stamp/store";
-import type { SiteRole } from "../role/roles";
+import type { SiteEnvironment } from "../environments";
 import type { SiteStamp } from "../stamp/shape";
 
 const KEY = "site.stamp";
@@ -34,8 +34,8 @@ const NOW = new Date("2026-12-09T10:00:00.000Z");
 function inputs(
   meta: ReturnType<typeof fakeMeta>,
   env: Record<string, string> = {},
-  overrides: Partial<SiteRoleInputs> = {}
-): SiteRoleInputs {
+  overrides: Partial<SiteEnvironmentInputs> = {}
+): SiteEnvironmentInputs {
   return {
     meta,
     env,
@@ -45,23 +45,25 @@ function inputs(
     stampedBy: "start",
     siteId: async () => SITE_ID,
     storageLocation: () => LOCATION,
+    databaseFingerprint: async () => "sha256:this-database",
     now: () => NOW,
     ...overrides,
   };
 }
 
 function stampOf(
-  role: SiteRole,
+  environment: SiteEnvironment,
   hostProject: SiteStamp["hostProject"] = null
 ): SiteStamp {
   return {
-    role,
-    roleSource: "database-location",
+    environment,
+    environmentSource: "database-location",
     siteId: SITE_ID,
     stampedAt: "2026-11-01T00:00:00.000Z",
     stampedBy: "start",
     hostProject,
     storageFingerprint: null,
+    databaseFingerprint: "sha256:this-database",
     adoptedFrom: null,
   };
 }
@@ -70,14 +72,14 @@ function stampedMeta(stamp: SiteStamp) {
   return fakeMeta({ [KEY]: { v: 1, stamp, developmentMark: null } });
 }
 
-describe("the role service on an unstamped database", () => {
+describe("the environment service on an unstamped database", () => {
   it("a first start stamps it with everything the stamp records", async () => {
     const meta = fakeMeta();
-    const state = await decideSiteRole(
+    const state = await decideSiteEnvironment(
       inputs(meta, { VERCEL_ENV: "preview", VERCEL_PROJECT_ID: "prj_harbor" })
     );
     expect(state).toMatchObject({
-      role: "preview",
+      environment: "staging",
       source: "host",
       held: false,
       heldReason: null,
@@ -87,13 +89,14 @@ describe("the role service on an unstamped database", () => {
     const found = await readSiteRecord(meta);
     if (found.kind !== "present") throw new Error("no stamp was written");
     expect(found.record.stamp).toEqual({
-      role: "preview",
-      roleSource: "host",
+      environment: "staging",
+      environmentSource: "host",
       siteId: SITE_ID,
       stampedAt: NOW.toISOString(),
       stampedBy: "start",
       hostProject: { host: "vercel", id: "prj_harbor" },
       storageFingerprint: expect.stringMatching(/^sha256:[0-9a-f]{32}$/),
+      databaseFingerprint: "sha256:this-database",
       adoptedFrom: null,
     });
     // A fingerprint, never the place: nothing of the location is stored.
@@ -102,9 +105,9 @@ describe("the role service on an unstamped database", () => {
     expect(row).not.toContain("amazonaws");
     // The same place gives the same fingerprint; another gives another.
     const again = fakeMeta();
-    await decideSiteRole(inputs(again));
+    await decideSiteEnvironment(inputs(again));
     const other = fakeMeta();
-    await decideSiteRole(
+    await decideSiteEnvironment(
       inputs(other, {}, { storageLocation: () => `${LOCATION}x` })
     );
     const fingerprint = (m: ReturnType<typeof fakeMeta>) =>
@@ -119,28 +122,36 @@ describe("the role service on an unstamped database", () => {
     [true, "production"],
   ] as const)(
     "on this machine with nothing set, production start %s stamps %s",
-    async (productionStart, role) => {
+    async (productionStart, environment) => {
       const meta = fakeMeta();
-      const state = await decideSiteRole(inputs(meta, {}, { productionStart }));
-      expect(state).toMatchObject({ role, held: false, stampedNow: true });
+      const state = await decideSiteEnvironment(
+        inputs(meta, {}, { productionStart })
+      );
+      expect(state).toMatchObject({
+        environment,
+        held: false,
+        stampedNow: true,
+      });
       expect(await readSiteRecord(meta)).toMatchObject({
-        record: { stamp: { role, roleSource: "database-location" } },
+        record: {
+          stamp: { environment, environmentSource: "database-location" },
+        },
       });
     }
   );
 
-  it("an unknown NEXTLY_SITE_ROLE is held and stamps nothing", async () => {
+  it("an unknown NEXTLY_ENV is held and stamps nothing", async () => {
     const meta = fakeMeta();
-    const state = await decideSiteRole(
-      inputs(meta, { NEXTLY_SITE_ROLE: "prod" })
+    const state = await decideSiteEnvironment(
+      inputs(meta, { NEXTLY_ENV: "prod" })
     );
     expect(state).toMatchObject({
-      role: "local",
+      environment: "local",
       held: true,
       heldReason: {
-        kind: "unknown-role-value",
+        kind: "unknown-environment-value",
         value: "prod",
-        allowed: ["local", "preview", "staging", "production"],
+        allowed: ["local", "staging", "production"],
       },
       stamp: null,
       stampedNow: false,
@@ -149,45 +160,51 @@ describe("the role service on an unstamped database", () => {
   });
 
   it("its answer can't be changed by a reader", async () => {
-    const state = await decideSiteRole(
+    const state = await decideSiteEnvironment(
       inputs(fakeMeta(), { VERCEL_ENV: "preview", VERCEL_PROJECT_ID: "prj" })
     );
     expect(() => {
-      (state as { role: string }).role = "production";
+      (state as { environment: string }).environment = "production";
     }).toThrow(TypeError);
     expect(() => {
-      (state.stamp as { role: string }).role = "production";
+      (state.stamp as { environment: string }).environment = "production";
     }).toThrow(TypeError);
     expect(() => {
       (state.hostProject as { id: string }).id = "other";
     }).toThrow(TypeError);
-    expect(state.role).toBe("preview");
+    expect(state.environment).toBe("staging");
   });
 
   it("a decision that may not stamp writes nothing", async () => {
     const meta = fakeMeta();
-    const state = await decideSiteRole(
+    const state = await decideSiteEnvironment(
       inputs(meta, {}, { mayStamp: () => false })
     );
-    expect(state).toMatchObject({ role: "local", held: false, stamp: null });
+    expect(state).toMatchObject({
+      environment: "local",
+      held: false,
+      stamp: null,
+    });
     expect(meta.rows.has(KEY)).toBe(false);
   });
 });
 
-describe("the role service on a stamped database", () => {
+describe("the environment service on a stamped database", () => {
   it.each([
     ["production", false, "local"],
     ["local", true, "production"],
   ] as const)(
     "a %s stamp started with productionStart %s (%s) is held, the stamp unchanged",
-    async (stamped, productionStart, role) => {
+    async (stamped, productionStart, environment) => {
       const meta = stampedMeta(stampOf(stamped));
       const before = meta.rows.get(KEY);
-      const state = await decideSiteRole(inputs(meta, {}, { productionStart }));
+      const state = await decideSiteEnvironment(
+        inputs(meta, {}, { productionStart })
+      );
       expect(state).toMatchObject({
-        role,
+        environment,
         held: true,
-        heldReason: { kind: "differs-from-stamp", stamped, role },
+        heldReason: { kind: "differs-from-stamp", stamped, environment },
         stamp: stampOf(stamped),
         stampedNow: false,
       });
@@ -195,13 +212,32 @@ describe("the role service on a stamped database", () => {
     }
   );
 
-  it("a start that agrees with the stamp is not held", async () => {
+  it("a Vercel preview pointed at a production-stamped database is held as staging, the stamp unchanged", async () => {
     const meta = stampedMeta(stampOf("production"));
-    const state = await decideSiteRole(
-      inputs(meta, { NEXTLY_SITE_ROLE: "production" })
+    const before = meta.rows.get(KEY);
+    const state = await decideSiteEnvironment(
+      inputs(meta, { VERCEL_ENV: "preview" }, { productionStart: true })
     );
     expect(state).toMatchObject({
-      role: "production",
+      environment: "staging",
+      source: "host",
+      held: true,
+      heldReason: {
+        kind: "differs-from-stamp",
+        stamped: "production",
+        environment: "staging",
+      },
+    });
+    expect(meta.rows.get(KEY)).toBe(before);
+  });
+
+  it("a start that agrees with the stamp is not held", async () => {
+    const meta = stampedMeta(stampOf("production"));
+    const state = await decideSiteEnvironment(
+      inputs(meta, { NEXTLY_ENV: "production" })
+    );
+    expect(state).toMatchObject({
+      environment: "production",
       source: "config",
       held: false,
       stampedNow: false,
@@ -211,7 +247,7 @@ describe("the role service on a stamped database", () => {
   it("both production under another project of the same host is held", async () => {
     const stamped = stampOf("production", { host: "vercel", id: "prj_live" });
     const env = { VERCEL_ENV: "production" };
-    const other = await decideSiteRole(
+    const other = await decideSiteEnvironment(
       inputs(stampedMeta(stamped), { ...env, VERCEL_PROJECT_ID: "prj_copy" })
     );
     expect(other).toMatchObject({
@@ -223,18 +259,18 @@ describe("the role service on a stamped database", () => {
       },
     });
     // The controls: the same project, and a deploy that names none.
-    const same = await decideSiteRole(
+    const same = await decideSiteEnvironment(
       inputs(stampedMeta(stamped), { ...env, VERCEL_PROJECT_ID: "prj_live" })
     );
     expect(same.held).toBe(false);
-    const none = await decideSiteRole(inputs(stampedMeta(stamped), env));
+    const none = await decideSiteEnvironment(inputs(stampedMeta(stamped), env));
     expect(none.held).toBe(false);
   });
 
   it("a stamp this release can't read is held and left alone", async () => {
     const meta = fakeMeta({ [KEY]: { v: 9 } });
     const before = meta.rows.get(KEY);
-    const state = await decideSiteRole(inputs(meta));
+    const state = await decideSiteEnvironment(inputs(meta));
     expect(state).toMatchObject({
       held: true,
       heldReason: { kind: "stamp-unreadable" },
@@ -244,28 +280,28 @@ describe("the role service on a stamped database", () => {
 });
 
 describe("the start-up log", () => {
-  it("names the role and its source, and for an unknown value the value and the four roles", async () => {
+  it("names the environment and its source, and for an unknown value the value and the three environments", async () => {
     const logger = { info: vi.fn(), warn: vi.fn() };
-    logSiteRole(await decideSiteRole(inputs(fakeMeta())), logger);
+    logSiteEnvironment(await decideSiteEnvironment(inputs(fakeMeta())), logger);
     expect(logger.info).toHaveBeenCalledWith(
-      "Site role: local, from where the database is (the database is on this machine, under next dev); this start stamped the database with it."
+      "Site environment: local, from where the database is (the database is on this machine, under next dev); this start stamped the database with it."
     );
     expect(logger.warn).not.toHaveBeenCalled();
 
     const held = { info: vi.fn(), warn: vi.fn() };
-    logSiteRole(
-      await decideSiteRole(inputs(fakeMeta(), { NEXTLY_SITE_ROLE: "prod" })),
+    logSiteEnvironment(
+      await decideSiteEnvironment(inputs(fakeMeta(), { NEXTLY_ENV: "prod" })),
       held
     );
     expect(held.warn).toHaveBeenCalledWith(
-      'NEXTLY_SITE_ROLE is "prod", which isn\'t a role. The roles are local, preview, staging, production. The site started held.'
+      'NEXTLY_ENV is "prod", which isn\'t an environment. The environments are local, staging, production. The site started held.'
     );
   });
 
-  it("names the stamp and this start's role when they differ", async () => {
+  it("names the stamp and this start's environment when they differ", async () => {
     const logger = { info: vi.fn(), warn: vi.fn() };
-    logSiteRole(
-      await decideSiteRole(inputs(stampedMeta(stampOf("production")))),
+    logSiteEnvironment(
+      await decideSiteEnvironment(inputs(stampedMeta(stampOf("production")))),
       logger
     );
     expect(logger.warn).toHaveBeenCalledWith(

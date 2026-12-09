@@ -1,11 +1,11 @@
 /**
- * A site's role and its database's stamp, through the real start and the real
+ * A site's environment and its database's stamp, through the real start and the real
  * `nextly migrate`, on every configured dialect. The test databases are on
  * this machine (a SQLite file, PostgreSQL and MySQL on loopback), as a
  * developer's and a single server's are.
  *
- * - A start with each `NEXTLY_SITE_ROLE` has that role and stamps it; a
- *   Vercel preview deploy stamps `preview` and its project's identity.
+ * - A start with each `NEXTLY_ENV` has that environment and stamps it; a
+ *   Vercel preview deploy stamps `staging` and its project's identity.
  * - A first `next dev` on an unstamped database stamps `local`, a first
  *   `next start` stamps `production`: a single server's site keeps
  *   production's defaults, so it keeps sending email after the upgrade.
@@ -13,12 +13,12 @@
  *   `local` started under `next start`, start held, the stamp unchanged.
  * - A database stamped `production` started as staging, or as production under
  *   another Vercel project, starts held, the stamp unchanged.
- * - `NEXTLY_SITE_ROLE=prod` starts held, names the value and the four roles in
+ * - `NEXTLY_ENV=prod` starts held, names the value and the three environments in
  *   the start-up log, and stamps nothing.
- * - A staging site in production mode keeps the Schema Builder off: the role
+ * - A staging site in production mode keeps the Schema Builder off: the environment
  *   never changes what the run mode decides.
  * - A deploy's first `nextly migrate` stamps the database, and the start after
- *   it reads that one stamp; a `migrate` the deploy names no role for leaves
+ *   it reads that one stamp; a `migrate` the deploy names no environment for leaves
  *   the stamp to the first start.
  * - Two first starts together leave one stamp, the first one's, which both
  *   read.
@@ -64,15 +64,19 @@ import { consoleLogger } from "../../../shared/types";
 import { sanitizeConfig } from "../../../shared/types/config";
 import { setNonInteractive } from "../../schema/migrate/can-prompt";
 import { MetaService } from "../../meta/services/meta-service";
+import { databaseIdentity } from "../../schema/builder-save/saved-database";
 import { USAGE_META_KEYS } from "../../usage-data/keys";
 import { ensureSiteId } from "../../usage-data/site-id";
-import { currentSiteRole } from "../role/current";
-import { SITE_ROLES } from "../role/roles";
-import { decideSiteRole, type SiteRoleState } from "../role/service";
+import { currentSiteEnvironment } from "../current";
+import { SITE_ENVIRONMENTS } from "../environments";
+import { decideSiteEnvironment, type SiteEnvironmentState } from "../service";
 import type { SiteStamp } from "../stamp/shape";
+import { databaseFingerprint } from "../stamp/fingerprint";
 import {
+  adoptStamp,
   readSiteRecord,
   setDevelopmentMark,
+  writeFirstStamp,
   type StoredSiteRecord,
 } from "../stamp/store";
 
@@ -118,15 +122,15 @@ const CONFIG = () =>
 const KEY = "site.stamp";
 const HEX_128 = /^[0-9a-f]{32}$/;
 
-/** Every variable the role is read from, unset unless a case sets it. */
-const ROLE_VARIABLES = [
-  "NEXTLY_SITE_ROLE",
+/** Every variable the environment is read from, unset unless a case sets it. */
+const ENVIRONMENT_VARIABLES = [
+  "NEXTLY_ENV",
   "VERCEL_ENV",
   "VERCEL_TARGET_ENV",
   "VERCEL_PROJECT_ID",
 ] as const;
 
-type RoleEnv = Partial<Record<(typeof ROLE_VARIABLES)[number], string>>;
+type EnvVars = Partial<Record<(typeof ENVIRONMENT_VARIABLES)[number], string>>;
 
 /** A database of the test's own, and how to remove it. */
 interface OwnDatabase {
@@ -135,7 +139,7 @@ interface OwnDatabase {
 }
 
 describe.each(getConfiguredTestDialects())(
-  "a site's role and its database's stamp (%s)",
+  "a site's environment and its database's stamp (%s)",
   (dialect: TestDialect) => {
     let own: OwnDatabase[] = [];
 
@@ -199,19 +203,19 @@ describe.each(getConfiguredTestDialects())(
     }
 
     /**
-     * One start begun as `next dev` or `next start` with `env` its role
-     * variables, through `getNextly`, settled, its role read, and shut down.
+     * One start begun as `next dev` or `next start` with `env` its environment
+     * variables, through `getNextly`, settled, its environment read, and shut down.
      */
     async function start(
       mode: "next dev" | "next start",
-      env: RoleEnv = {}
-    ): Promise<SiteRoleState & { storedAtStart: StoredSiteRecord }> {
+      env: EnvVars = {}
+    ): Promise<SiteEnvironmentState & { storedAtStart: StoredSiteRecord }> {
       vi.stubEnv(
         "NODE_ENV",
         mode === "next dev" ? "development" : "production"
       );
       vi.stubEnv("NEXTLY_DISABLE_HMR", "1");
-      for (const name of ROLE_VARIABLES) vi.stubEnv(name, env[name]);
+      for (const name of ENVIRONMENT_VARIABLES) vi.stubEnv(name, env[name]);
       _resetEnvCache();
       try {
         await getNextly({
@@ -219,10 +223,10 @@ describe.each(getConfiguredTestDialects())(
         });
         await startSettled();
         // What the start itself left in the database, read before this test
-        // asks the role, since an ask would decide (and stamp) on its own.
+        // asks the environment, since an ask would decide (and stamp) on its own.
         const storedAtStart = await stored(String(process.env.DATABASE_URL));
         // The answer the start decided, which every later ask reads.
-        return { ...(await currentSiteRole()), storedAtStart };
+        return { ...(await currentSiteEnvironment()), storedAtStart };
       } finally {
         await shutdownNextly();
         await shutdownServices();
@@ -262,19 +266,22 @@ describe.each(getConfiguredTestDialects())(
       }
     }
 
-    it.each(SITE_ROLES)(
-      "a start with NEXTLY_SITE_ROLE=%s has that role, from config, and stamps it once",
-      async role => {
+    it.each(SITE_ENVIRONMENTS)(
+      "a start with NEXTLY_ENV=%s has that environment, from config, and stamps it once",
+      async environment => {
         const db = await newSite("rst_value");
         expect(await stored(db.url)).toEqual({ kind: "absent" });
 
-        const first = await start("next start", { NEXTLY_SITE_ROLE: role });
+        const first = await start("next start", { NEXTLY_ENV: environment });
         expect(first).toMatchObject({
-          role,
+          environment,
           source: "config",
           held: false,
           stampedNow: true,
-          storedAtStart: { kind: "present", record: { stamp: { role } } },
+          storedAtStart: {
+            kind: "present",
+            record: { stamp: { environment } },
+          },
         });
         const stamp = await stampIn(db.url);
         const reader = await adapterFor(db.url);
@@ -283,33 +290,38 @@ describe.each(getConfiguredTestDialects())(
           .finally(() => reader.disconnect().catch(() => undefined));
         expect(siteId).toMatch(HEX_128);
         expect(stamp).toEqual({
-          role,
-          roleSource: "config",
+          environment,
+          environmentSource: "config",
           siteId,
           stampedAt: expect.any(String),
           stampedBy: "start",
           hostProject: null,
           storageFingerprint: expect.stringMatching(/^sha256:[0-9a-f]{32}$/),
+          databaseFingerprint: expect.stringMatching(/^sha256:[0-9a-f]{32}$/),
           adoptedFrom: null,
         });
 
-        const again = await start("next start", { NEXTLY_SITE_ROLE: role });
-        expect(again).toMatchObject({ role, held: false, stampedNow: false });
+        const again = await start("next start", { NEXTLY_ENV: environment });
+        expect(again).toMatchObject({
+          environment,
+          held: false,
+          stampedNow: false,
+        });
         expect(await stampIn(db.url)).toEqual(stamp);
       },
       180_000
     );
 
-    it("a Vercel preview deploy stamps preview, from the host, with its project's identity", async () => {
+    it("a Vercel preview deploy stamps staging, from the host, with its project's identity", async () => {
       const db = await newSite("rst_host");
       const state = await start("next start", {
         VERCEL_ENV: "preview",
         VERCEL_PROJECT_ID: "prj_harbor",
       });
-      expect(state).toMatchObject({ role: "preview", source: "host" });
+      expect(state).toMatchObject({ environment: "staging", source: "host" });
       expect(await stampIn(db.url)).toMatchObject({
-        role: "preview",
-        roleSource: "host",
+        environment: "staging",
+        environmentSource: "host",
         hostProject: { host: "vercel", id: "prj_harbor" },
       });
     }, 180_000);
@@ -319,27 +331,29 @@ describe.each(getConfiguredTestDialects())(
       ["next start", "production"],
     ] as const)(
       "a first %s on a database on this machine, with nothing set, stamps %s",
-      async (mode, role) => {
+      async (mode, environment) => {
         const db = await newSite("rst_first");
         const state = await start(mode);
         expect(state).toMatchObject({
-          role,
+          environment,
           source: "database-location",
           held: false,
           stampedNow: true,
           // Production's defaults on a single server: its email is sent.
           defaults: {
-            email: role === "production" ? "normal" : "log",
+            email: environment === "production" ? "normal" : "log",
           },
           // Written by the start itself.
           storedAtStart: {
             kind: "present",
-            record: { stamp: { role, roleSource: "database-location" } },
+            record: {
+              stamp: { environment, environmentSource: "database-location" },
+            },
           },
         });
         expect(await stampIn(db.url)).toMatchObject({
-          role,
-          roleSource: "database-location",
+          environment,
+          environmentSource: "database-location",
         });
       },
       180_000
@@ -350,17 +364,17 @@ describe.each(getConfiguredTestDialects())(
       ["local", "next dev", "next start", "production"],
     ] as const)(
       "a database stamped %s (by its first %s) started under %s is held as %s, the stamp unchanged",
-      async (stamped, firstMode, laterMode, role) => {
+      async (stamped, firstMode, laterMode, environment) => {
         const db = await newSite("rst_differs");
         await start(firstMode);
         const before = await rawRow(db.url);
-        expect((await stampIn(db.url)).role).toBe(stamped);
+        expect((await stampIn(db.url)).environment).toBe(stamped);
 
         const later = await start(laterMode);
         expect(later).toMatchObject({
-          role,
+          environment,
           held: true,
-          heldReason: { kind: "differs-from-stamp", stamped, role },
+          heldReason: { kind: "differs-from-stamp", stamped, environment },
           stampedNow: false,
         });
         expect(await rawRow(db.url)).toEqual(before);
@@ -372,25 +386,39 @@ describe.each(getConfiguredTestDialects())(
       const db = await newSite("rst_copied");
       const live = { VERCEL_ENV: "production", VERCEL_PROJECT_ID: "prj_live" };
       expect(await start("next start", live)).toMatchObject({
-        role: "production",
+        environment: "production",
         held: false,
       });
       const before = await rawRow(db.url);
 
       expect(
         await start("next start", {
-          NEXTLY_SITE_ROLE: "staging",
+          NEXTLY_ENV: "staging",
           VERCEL_PROJECT_ID: "prj_staging",
         })
       ).toMatchObject({
-        role: "staging",
+        environment: "staging",
         held: true,
         heldReason: { kind: "differs-from-stamp", stamped: "production" },
+      });
+      // A Vercel preview of the same project, pointed at production's
+      // database: staging, so held.
+      expect(
+        await start("next start", { ...live, VERCEL_ENV: "preview" })
+      ).toMatchObject({
+        environment: "staging",
+        source: "host",
+        held: true,
+        heldReason: {
+          kind: "differs-from-stamp",
+          stamped: "production",
+          environment: "staging",
+        },
       });
       expect(
         await start("next start", { ...live, VERCEL_PROJECT_ID: "prj_copy" })
       ).toMatchObject({
-        role: "production",
+        environment: "production",
         held: true,
         heldReason: {
           kind: "another-host-project",
@@ -403,31 +431,37 @@ describe.each(getConfiguredTestDialects())(
       expect((await start("next start", live)).held).toBe(false);
     }, 240_000);
 
-    it("NEXTLY_SITE_ROLE=prod starts held, names the value and the four roles, and stamps nothing", async () => {
-      const db = await newSite("rst_typo");
-      const warn = vi.spyOn(consoleLogger, "warn");
-      const state = await start("next start", { NEXTLY_SITE_ROLE: "prod" });
-      expect(state).toMatchObject({
-        held: true,
-        heldReason: { kind: "unknown-role-value", value: "prod" },
-        stamp: null,
-      });
-      expect(warn.mock.calls.map(call => String(call[0]))).toContain(
-        'NEXTLY_SITE_ROLE is "prod", which isn\'t a role. The roles are local, preview, staging, production. The site started held.'
-      );
-      expect(await stored(db.url)).toEqual({ kind: "absent" });
-    }, 180_000);
+    it.each(["prod", "preview"])(
+      "NEXTLY_ENV=%s starts held, names the value and the three environments, and stamps nothing",
+      async value => {
+        const db = await newSite("rst_typo");
+        const warn = vi.spyOn(consoleLogger, "warn");
+        const state = await start("next start", { NEXTLY_ENV: value });
+        expect(state).toMatchObject({
+          held: true,
+          heldReason: { kind: "unknown-environment-value", value },
+          stamp: null,
+        });
+        expect(warn.mock.calls.map(call => String(call[0]))).toContain(
+          `NEXTLY_ENV is "${value}", which isn't an environment. The environments are local, staging, production. The site started held.`
+        );
+        expect(await stored(db.url)).toEqual({ kind: "absent" });
+      },
+      180_000
+    );
 
-    it("a staging site in production mode keeps the Schema Builder off, as production mode does for every role", async () => {
+    it("a staging site in production mode keeps the Schema Builder off, as production mode does for every environment", async () => {
       await newSite("rst_mode");
-      for (const role of ["staging", "local"] as const) {
+      for (const environment of ["staging", "local"] as const) {
         vi.stubEnv("NODE_ENV", "production");
-        vi.stubEnv("NEXTLY_SITE_ROLE", role);
+        vi.stubEnv("NEXTLY_ENV", environment);
         _resetEnvCache();
         try {
           await getNextly({ config: sanitizeConfig(CONFIG()) as never });
           await startSettled();
-          expect((await currentSiteRole()).role).toBe(role);
+          expect((await currentSiteEnvironment()).environment).toBe(
+            environment
+          );
           expect(builderRefusal("create-collection")?.code).toBe(
             "BUILDER_DISABLED"
           );
@@ -484,13 +518,13 @@ describe.each(getConfiguredTestDialects())(
       }
 
       /** `nextly migrate:create` then `nextly migrate` on a new database, with `env` set. */
-      async function deployMigrate(env: RoleEnv): Promise<OwnDatabase> {
-        state.dir = mkdtempSync(join(tmpdir(), "nextly-role-migrate-"));
+      async function deployMigrate(env: EnvVars): Promise<OwnDatabase> {
+        state.dir = mkdtempSync(join(tmpdir(), "nextly-env-migrate-"));
         mkdirSync(join(state.dir, "migrations"));
         state.config = CONFIG();
         const db = await database("rst_migrate");
         vi.stubEnv("NODE_ENV", "test");
-        for (const name of ROLE_VARIABLES) vi.stubEnv(name, env[name]);
+        for (const name of ENVIRONMENT_VARIABLES) vi.stubEnv(name, env[name]);
         _resetEnvCache();
         const created = command();
         setNonInteractive(true);
@@ -507,19 +541,19 @@ describe.each(getConfiguredTestDialects())(
       }
 
       it("a deploy's first migrate stamps the database, and the start after it reads that one stamp", async () => {
-        const env = { NEXTLY_SITE_ROLE: "staging" };
+        const env = { NEXTLY_ENV: "staging" };
         const db = await deployMigrate(env);
         const stamp = await stampIn(db.url);
         expect(stamp).toMatchObject({
-          role: "staging",
-          roleSource: "config",
+          environment: "staging",
+          environmentSource: "config",
           stampedBy: "migrate",
         });
         expect(stamp.siteId).toMatch(HEX_128);
 
         const started = await start("next start", env);
         expect(started).toMatchObject({
-          role: "staging",
+          environment: "staging",
           held: false,
           stampedNow: false,
           stamp,
@@ -527,12 +561,12 @@ describe.each(getConfiguredTestDialects())(
         expect(await stampIn(db.url)).toEqual(stamp);
       }, 240_000);
 
-      it("a migrate the deploy names no role for stamps nothing; the first start stamps", async () => {
+      it("a migrate the deploy names no environment for stamps nothing; the first start stamps", async () => {
         const db = await deployMigrate({});
         expect(await stored(db.url)).toEqual({ kind: "absent" });
         await start("next start");
         expect(await stampIn(db.url)).toMatchObject({
-          role: "production",
+          environment: "production",
           stampedBy: "start",
         });
       }, 240_000);
@@ -544,18 +578,19 @@ describe.each(getConfiguredTestDialects())(
       try {
         const decide = (
           adapter: DrizzleAdapter,
-          role: "staging" | "preview",
+          environment: "staging" | "production",
           meta: MetaService = new MetaService(adapter, consoleLogger)
         ) => {
-          return decideSiteRole({
+          return decideSiteEnvironment({
             meta,
-            env: { NEXTLY_SITE_ROLE: role },
+            env: { NEXTLY_ENV: environment },
             database: { url: db.url, dialect },
             productionStart: true,
             mayStamp: () => true,
             stampedBy: "start",
             siteId: () => ensureSiteId(meta),
             storageLocation: () => null,
+            databaseFingerprint: async () => null,
             now: () => new Date(),
           });
         };
@@ -564,7 +599,7 @@ describe.each(getConfiguredTestDialects())(
           await cleaner.delete(KEY);
           const [fromA, fromB] = await Promise.all([
             decide(a, "staging"),
-            decide(b, "preview"),
+            decide(b, "production"),
           ]);
           // One stamp, read by both; exactly one of them wrote it.
           expect(fromA.stamp).toEqual(fromB.stamp);
@@ -573,7 +608,7 @@ describe.each(getConfiguredTestDialects())(
             false,
             true,
           ]);
-          // The one that lost is held: its role is not the stamp's.
+          // The one that lost is held: its environment is not the stamp's.
           const loser = fromA.stampedNow ? fromB : fromA;
           expect(loser).toMatchObject({
             held: true,
@@ -610,7 +645,7 @@ describe.each(getConfiguredTestDialects())(
             },
           });
         }
-        const second = await decide(b, "preview", late);
+        const second = await decide(b, "production", late);
         expect(first.stampedNow).toBe(true);
         expect(second).toMatchObject({ stampedNow: false, held: true });
         expect(await stampIn(db.url)).toEqual(first.stamp);
@@ -622,9 +657,9 @@ describe.each(getConfiguredTestDialects())(
 
     it.each(["staging", "production"] as const)(
       "the development mark is refused on a %s stamp, the row as it was",
-      async role => {
+      async environment => {
         const db = await newSite("rst_mark");
-        await start("next start", { NEXTLY_SITE_ROLE: role });
+        await start("next start", { NEXTLY_ENV: environment });
         const before = await rawRow(db.url);
         const writer = await adapterFor(db.url);
         try {
@@ -632,7 +667,10 @@ describe.each(getConfiguredTestDialects())(
             new MetaService(writer, consoleLogger),
             { by: "sara@example.com", at: new Date().toISOString() }
           );
-          expect(result).toMatchObject({ kind: "refused", stamp: { role } });
+          expect(result).toMatchObject({
+            kind: "refused",
+            stamp: { environment },
+          });
         } finally {
           await writer.disconnect().catch(() => undefined);
         }
@@ -655,11 +693,80 @@ describe.each(getConfiguredTestDialects())(
       // The stamp lands beside the mark, by a conditional move of the row the
       // mark made: the comparison each dialect's JSON column has to make.
       const state = await start("next dev");
-      expect(state).toMatchObject({ role: "local", stampedNow: true });
+      expect(state).toMatchObject({ environment: "local", stampedNow: true });
       expect(await stored(db.url)).toMatchObject({
         kind: "present",
-        record: { stamp: { role: "local" }, developmentMark: mark },
+        record: { stamp: { environment: "local" }, developmentMark: mark },
       });
+    }, 180_000);
+
+    it("adopting is refused on the stamped database itself; a copy of it, a database of its own, adopts", async () => {
+      const live = await newSite("rst_adopt");
+      await start("next start", { NEXTLY_ENV: "production" });
+      const stamp = await stampIn(live.url);
+      // The fingerprint of a database, as the start computes its own.
+      const fingerprintOf = async (
+        adapter: DrizzleAdapter,
+        url: string
+      ): Promise<string | null> =>
+        databaseFingerprint(adapter, databaseIdentity(url));
+
+      const onItself = await adapterFor(live.url);
+      try {
+        const own = await fingerprintOf(onItself, live.url);
+        // The control: the start recorded this database's own fingerprint.
+        expect(own).toBe(stamp.databaseFingerprint);
+        const before = await rawRow(live.url);
+        // A preview on production's database: staging, the database itself.
+        const result = await adoptStamp(
+          new MetaService(onItself, consoleLogger),
+          stamp,
+          {
+            ...stamp,
+            environment: "staging",
+            environmentSource: "host",
+            stampedAt: new Date().toISOString(),
+            databaseFingerprint: own,
+          },
+          new Date()
+        );
+        expect(result).toEqual({ kind: "same-database", stamp });
+        expect(await rawRow(live.url)).toEqual(before);
+      } finally {
+        await onItself.disconnect().catch(() => undefined);
+      }
+
+      // A copy: another database holding the same stamp, as a dump and
+      // restore leaves it.
+      const copy = await newSite("rst_adopt_copy");
+      const onCopy = await adapterFor(copy.url);
+      try {
+        const meta = new MetaService(onCopy, consoleLogger);
+        await writeFirstStamp(meta, stamp);
+        const own = await fingerprintOf(onCopy, copy.url);
+        expect(own).not.toBe(stamp.databaseFingerprint);
+        const result = await adoptStamp(
+          meta,
+          stamp,
+          {
+            ...stamp,
+            environment: "staging",
+            environmentSource: "config",
+            stampedAt: new Date().toISOString(),
+            databaseFingerprint: own,
+          },
+          new Date()
+        );
+        expect(result).toMatchObject({
+          kind: "adopted",
+          stamp: {
+            environment: "staging",
+            adoptedFrom: { stamp: { environment: "production" } },
+          },
+        });
+      } finally {
+        await onCopy.disconnect().catch(() => undefined);
+      }
     }, 180_000);
 
     it("the previous release's database is stamped by its first decision on this release, and not held", async () => {
@@ -675,7 +782,7 @@ describe.each(getConfiguredTestDialects())(
           readFileSync(join(BASELINE, "meta.json"), "utf8")
         ) as { release: string };
         expect(await meta.get("preset_grants_release")).toEqual({ release });
-        const state = await decideSiteRole({
+        const state = await decideSiteEnvironment({
           meta,
           env: {},
           database: { url: db.url, dialect },
@@ -685,10 +792,11 @@ describe.each(getConfiguredTestDialects())(
           stampedBy: "start",
           siteId: () => ensureSiteId(meta),
           storageLocation: () => null,
+          databaseFingerprint: async () => null,
           now: () => new Date(),
         });
         expect(state).toMatchObject({
-          role: "production",
+          environment: "production",
           held: false,
           heldReason: null,
           stampedNow: true,
@@ -696,7 +804,7 @@ describe.each(getConfiguredTestDialects())(
       } finally {
         await adapter.disconnect().catch(() => undefined);
       }
-      expect((await stampIn(db.url)).role).toBe("production");
+      expect((await stampIn(db.url)).environment).toBe("production");
     }, 180_000);
   }
 );

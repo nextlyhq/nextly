@@ -11,7 +11,7 @@
  * reconciliation, on SQLite the one-time timestamp repair, on its first
  * start the site's first-start time and its random site ID in `nextly_meta`
  * (with the install ID the environment names, once), the stamp of the site's
- * role there where the database has none, and the retention
+ * environment there where the database has none, and the retention
  * windows it starts with, there too, with a security row when they differ
  * from the ones last recorded, the activity row of a system run an earlier
  * process left unfinished, recorded as stopped (`domains/audit/system-run`),
