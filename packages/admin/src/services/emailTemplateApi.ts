@@ -531,6 +531,8 @@ export interface SendTestEmailResult {
   success: boolean;
   messageId?: string;
   delivery?: TestDelivery;
+  /** The site is held, so the test was kept, unsent. */
+  held?: true;
 }
 
 /**

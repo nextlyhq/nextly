@@ -54,6 +54,10 @@ import { sanitizeConfig } from "../../../shared/types/config";
 import { rowLockServer } from "../../audit/audit-log-writer";
 import { deliveriesTableFor } from "../../email/deliveries-table";
 import {
+  forgetPluginSends,
+  type ForgettingAdapter,
+} from "../../email/plugin-send-forgetting";
+import {
   countHeldQueuedEmails,
   queuedEmailState,
   storeQueuedEmail,
@@ -476,6 +480,28 @@ describe.each(getConfiguredTestDialects())(
           html: "<p>Reset</p>",
         })
       ).toEqual({ success: true, held: true });
+      // A plugin's keyed send, kept held, is still forgotten by its key.
+      const plugin = email.scopedTo("plugin:hm-forms");
+      expect(
+        await plugin.send({
+          to: "visitor@example.com",
+          subject: "Your submission",
+          html: "<p>Thanks</p>",
+          idempotencyKey: "submission-1",
+        })
+      ).toEqual({ success: true, held: true });
+      expect(await countHeldQueuedEmails(adapter)).toBe(3);
+      await forgetPluginSends(
+        "plugin:hm-forms",
+        { idempotencyKeys: ["submission-1"] },
+        {
+          adapter: container.get<ForgettingAdapter>("adapter"),
+          secrets: pluginSettingsSecrets({
+            NEXTLY_SECRET: process.env.NEXTLY_SECRET,
+          }),
+        }
+      );
+      expect(await countHeldQueuedEmails(adapter)).toBe(2);
       const queued = await email.queue({
         to: "someone@example.com",
         subject: "Welcome",
@@ -627,10 +653,26 @@ describe.each(getConfiguredTestDialects())(
       ]);
       // Its jobs pass hands the live email back, with a job of its own for
       // the live site to run, rather than sending or holding it.
+      // The live site had tried it twice already; those attempts stay
+      // counted, and the held run, which sent nothing, does not.
       const before = await jobOf(adapter, liveEmail);
+      await adapter.update(
+        "nextly_jobs",
+        { attempt_count: 2 },
+        { and: [{ column: "id", op: "=", value: String(before) }] }
+      );
       await jobsPass();
       expect(await queuedEmailState(adapter, liveEmail)).toBe("waiting");
-      expect(await jobOf(adapter, liveEmail)).not.toBe(before);
+      const after = await jobOf(adapter, liveEmail);
+      expect(after).not.toBe(before);
+      const [job] = await adapter.select<{ attemptCount: number }>(
+        "nextly_jobs",
+        {
+          columns: ["attemptCount"],
+          where: { and: [{ column: "id", op: "=", value: String(after) }] },
+        }
+      );
+      expect(Number(job?.attemptCount)).toBe(2);
       expect(await emailDeliveries(adapter)).toBe(0);
       // What it sends itself is held.
       const email = getService("emailService") as EmailService;

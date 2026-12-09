@@ -39,8 +39,13 @@ it brought with it belong to the site it was copied from, which sends them itsel
 Where the held site runs on the **stamped database itself**, such as a Vercel preview pointed at
 production's database, what was already waiting is production's, and production may be sending it
 right now. The held site leaves it alone and never sends it: its webhook drain doesn't run, and an
-email job it picks up is handed back for production to run. What the held site sends itself is
-held.
+email job it picks up is handed back for production to run. Email the held site sends or queues
+itself is held.
+
+A content change made through such a site is a change to production's own content, in production's
+database, so its webhook event is recorded there as production's, and production's drain delivers
+it: the receivers stay in step with the data they follow. Give the site a database of its own (a
+copy) to keep its changes, and their webhooks, apart from production.
 
 ## What you see
 

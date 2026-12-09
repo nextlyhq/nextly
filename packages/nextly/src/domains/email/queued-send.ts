@@ -67,6 +67,7 @@ import {
   type JobDefinition,
 } from "../jobs/job-registry";
 import { enqueueInTransaction } from "../jobs/jobs-repository";
+import { JOBS_TABLE } from "../jobs/jobs-table";
 import { openSetting, sealSetting } from "../plugins/settings-crypto";
 
 import { deliveriesTableFor } from "./deliveries-table";
@@ -78,7 +79,7 @@ import {
   QUEUED_EMAIL_MAX_ATTEMPTS,
   QUEUED_EMAIL_PRUNE_JOB,
 } from "./queued-email-job";
-import type { QueuedErasureDb } from "./queued-erasure";
+import type { EmailQueueTables, QueuedErasureDb } from "./queued-erasure";
 import {
   changeRecipients,
   changesObserved,
@@ -1186,7 +1187,7 @@ export async function attemptQueuedEmail(
   if (!row || !ATTEMPTABLE.includes(row.state)) return;
 
   // Before anything is opened or sent: a held site attempts nothing.
-  if (await keptByHeldSite(deps, row.id, context.now)) return;
+  if (await keptByHeldSite(deps, row.id, context)) return;
 
   const facts: AttemptFacts = {
     queuedId: row.id,
@@ -1297,13 +1298,13 @@ const HAND_BACK_DELAY_MS = 5 * 60_000;
 async function keptByHeldSite(
   deps: QueuedAttemptDeps,
   id: string,
-  at: Date
+  context: Pick<JobContext, "attempt" | "now">
 ): Promise<boolean> {
   const mode = await deps.held?.now();
   if (mode?.held !== true) return false;
   await (mode.holdsWaiting
-    ? holdQueuedEmail(deps.adapter, id, at)
-    : handBackQueuedEmail(deps.adapter, id, at));
+    ? holdQueuedEmail(deps.adapter, id, context.now)
+    : handBackQueuedEmail(deps.adapter, id, context));
   return true;
 }
 
@@ -1329,15 +1330,18 @@ async function holdQueuedEmail(
 /**
  * Hand the queued email `id` back to the site that stamped the database: a
  * new job, due after `HAND_BACK_DELAY_MS`, takes the place of the one a held
- * site ran, so the email is attempted by a site that is not held, and none of
- * its attempts is spent. Its row is otherwise left as it was.
+ * site ran, so the email is attempted by a site that is not held. The new job
+ * carries the attempts made before this run, and not this run, which sent
+ * nothing: the retry limit and the attempts a reader sees stay true. Its row
+ * is otherwise left as it was.
  */
 async function handBackQueuedEmail(
   adapter: DrizzleAdapter,
   id: string,
-  at: Date
+  context: Pick<JobContext, "attempt" | "now">
 ): Promise<void> {
   const table = emailQueueTableFor(adapter.getCapabilities().dialect);
+  const at = context.now;
   await runAdapterTransaction<void, TransactionContext>(
     run => adapter.transaction(ctx => run(ctx)),
     async tx => {
@@ -1348,6 +1352,11 @@ async function handBackQueuedEmail(
         runAsUserId: null,
         now: at,
       });
+      await tx.update(
+        JOBS_TABLE,
+        { attempt_count: Math.max(0, context.attempt - 1) },
+        { and: [{ column: "id", op: "=", value: jobId }] }
+      );
       await tx
         .getDrizzle<QueueDb>()
         .update(table)
@@ -1394,6 +1403,76 @@ async function countQueuedIn(
     .where(where)
     .limit(1)) as Array<{ count: number | string }>;
   return Number(row?.count ?? 0);
+}
+
+/** Held emails read per statement when matching keys. */
+const HELD_KEY_BATCH = 500;
+
+/**
+ * The held emails of `scope` sent with one of `keys`: what a send kept by a
+ * held site became, found for a caller that forgets its sends by key, as it
+ * would find their delivery records. Only held emails are read: a send made
+ * while not held left delivery records, which the key reaches already. Each
+ * message is opened to read its key, which is kept only sealed.
+ *
+ * @experimental
+ */
+export async function heldQueuedIdsWithKeys(
+  db: QueuedErasureDb,
+  queue: EmailQueueTables["queue"],
+  scope: string,
+  keys: readonly string[],
+  secrets: readonly string[]
+): Promise<string[]> {
+  if (keys.length === 0) return [];
+  const wanted = new Set(keys);
+  const found: HeldMessageRow[] = [];
+  let after: string | undefined;
+  for (;;) {
+    const rows = await heldPage(db, queue, scope, after);
+    found.push(...rows.filter(row => keyedOneOf(row, wanted, secrets)));
+    if (rows.length < HELD_KEY_BATCH) return found.map(row => row.id);
+    after = rows[rows.length - 1].id;
+  }
+}
+
+/** A held email's id and sealed message. */
+interface HeldMessageRow {
+  id: string;
+  message: string | null;
+}
+
+/** One page of `scope`'s held emails with a message, in id order after `after`. */
+async function heldPage(
+  db: QueuedErasureDb,
+  queue: EmailQueueTables["queue"],
+  scope: string,
+  after: string | undefined
+): Promise<HeldMessageRow[]> {
+  return (await db
+    .select({ id: queue.id, message: queue.message })
+    .from(queue)
+    .where(
+      and(
+        eq(queue.scope, scope),
+        eq(queue.state, HELD_STATE),
+        isNotNull(queue.message),
+        after === undefined ? undefined : gt(queue.id, after)
+      )
+    )
+    .limit(HELD_KEY_BATCH)) as HeldMessageRow[];
+}
+
+/** Whether the held email `row` was sent with one of `keys`, its message opened to read it. */
+function keyedOneOf(
+  row: HeldMessageRow,
+  keys: ReadonlySet<string>,
+  secrets: readonly string[]
+): boolean {
+  if (row.message === null) return false;
+  const opened = openQueuedMessage(row.message, row.id, secrets);
+  const key = opened ? callerKey(opened) : undefined;
+  return key !== undefined && keys.has(key);
 }
 
 /**
