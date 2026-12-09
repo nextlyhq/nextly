@@ -12,11 +12,15 @@
  * - a page whose body breaks off after its headers has no copy, rather
  *   than an error the caller would have to catch;
  * - each page with no copy says why, in the words the problem list shows:
- *   its status, a time-out, its size, or no main content.
+ *   its status, a time-out, its size, or no main content;
+ * - a firewall's bot check answered with 200 and HTML in the page's place
+ *   has no copy and is not kept, whether a header names it (Cloudflare's,
+ *   Vercel's) or only its opening words do; a page that quotes those words
+ *   further down, or carries no such header, is still copied.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { renderedCopyAt } from "../rendered-fetch";
+import { BOT_CHECK, isBotCheck, renderedCopyAt } from "../rendered-fetch";
 
 const PAGE = "https://acme.example/pricing";
 
@@ -129,5 +133,76 @@ describe("the rendered page a copy is made from", () => {
     expect(await renderedCopyAt({}, PAGE, PAGE)).toEqual({
       failed: "no main content (<main>)",
     });
+  });
+});
+
+describe("a firewall's bot check in the page's place", () => {
+  // Each check answers 200 with HTML and words a copy would be made from,
+  // so only telling it apart from the page keeps it out of the copy.
+  const checkPage =
+    "<html><head><title>Security Checkpoint</title></head><body><main><p>We are verifying your browser.</p></main></body></html>";
+  const splash =
+    "<html><head><title>Verifying</title></head><body><h1>Please wait while your request is being verified...</h1><form id='wsidchk-form'></form></body></html>";
+
+  it.each([
+    ["Cloudflare's cf-mitigated", { "cf-mitigated": "challenge" }, checkPage],
+    [
+      "Vercel's x-vercel-mitigated",
+      { "x-vercel-mitigated": "challenge" },
+      checkPage,
+    ],
+    ["no header, only its opening words", {}, splash],
+  ])(
+    "has no copy where %s names it, and is not kept",
+    async (_named, headers, page) => {
+      let answer: Response = new Response(page, {
+        headers: { "content-type": "text/html", ...headers },
+      });
+      const fetch = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(async () => answer);
+      const owner = {};
+      expect(await renderedCopyAt(owner, PAGE, PAGE)).toEqual({
+        failed: BOT_CHECK,
+      });
+      // Once the firewall lets the request through, the page itself is
+      // copied: nothing of the check was kept in its place.
+      answer = new Response(html, {
+        headers: { "content-type": "text/html" },
+      });
+      const rendered = await renderedCopyAt(owner, PAGE, PAGE);
+      expect("copy" in rendered ? rendered.copy.body : rendered).toBe("Words.");
+      expect(fetch).toHaveBeenCalledTimes(2);
+    }
+  );
+
+  it("still copies a page that quotes the check's words further down", async () => {
+    const quoting =
+      "<html><body><main><h1>Help</h1><p>If you see Please wait while your request is being verified, reload.</p></main></body></html>";
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () =>
+        new Response(quoting, { headers: { "content-type": "text/html" } })
+    );
+    const rendered = await renderedCopyAt({}, PAGE, PAGE);
+    expect("copy" in rendered ? rendered.copy.body : rendered).toContain(
+      "If you see Please wait while your request is being verified, reload."
+    );
+  });
+
+  it("is told by the header's value, in any case, and by the copy's first words only", () => {
+    const none = new Headers();
+    expect(isBotCheck(new Headers({ "cf-mitigated": "Challenge" }), "x")).toBe(
+      true
+    );
+    expect(
+      isBotCheck(new Headers({ "x-vercel-mitigated": "challenge" }), "x")
+    ).toBe(true);
+    expect(
+      isBotCheck(none, "# Please wait while your request is being verified…")
+    ).toBe(true);
+    expect(isBotCheck(none, "# Pricing\n\nWords.")).toBe(false);
+    expect(
+      isBotCheck(none, "Help: Please wait while your request is being verified")
+    ).toBe(false);
   });
 });
