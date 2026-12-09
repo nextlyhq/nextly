@@ -2048,7 +2048,11 @@ describe("the site's data as a boundary, not a default", () => {
         door: "local",
         caller: personCaller(world, ALL_PERMISSIONS),
       },
-      { approval: rules, site: { forAccess: () => ({ nextly: fake.nextly }) } }
+      {
+        activity: NO_ROWS,
+        approval: rules,
+        site: { forAccess: () => ({ nextly: fake.nextly }) },
+      }
     );
     expect(outcome).toMatchObject({ status: "refused", exitCode: 2 });
     expect(codeOf(outcome)).toBe("OPERATION_STOPPED_AT_CHANGED_TARGET");
