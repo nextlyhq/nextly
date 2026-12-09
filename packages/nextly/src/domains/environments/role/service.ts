@@ -196,7 +196,9 @@ export async function decideSiteRole(
       found.kind === "present" && isDeepStrictEqual(found.record.stamp, stamp);
   }
   const heldReason = heldReasonOf(decision, found, hostProject);
-  return {
+  // Frozen through and through: every reader shares this one answer, so none
+  // may change what another reads.
+  return deepFrozen({
     role: decision.role,
     source: decision.source,
     because: decision.because,
@@ -206,7 +208,16 @@ export async function decideSiteRole(
     hostProject,
     defaults: safetyDefaultsFor(decision.role),
     stampedNow,
-  };
+  });
+}
+
+/** `value` with it and every object inside it frozen. */
+function deepFrozen<T>(value: T): T {
+  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
+    for (const inner of Object.values(value)) deepFrozen(inner);
+    Object.freeze(value);
+  }
+  return value;
 }
 
 /** Where a role came from, as a log line says it. */

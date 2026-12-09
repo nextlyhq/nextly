@@ -148,6 +148,22 @@ describe("the role service on an unstamped database", () => {
     expect(meta.rows.has(KEY)).toBe(false);
   });
 
+  it("its answer can't be changed by a reader", async () => {
+    const state = await decideSiteRole(
+      inputs(fakeMeta(), { VERCEL_ENV: "preview", VERCEL_PROJECT_ID: "prj" })
+    );
+    expect(() => {
+      (state as { role: string }).role = "production";
+    }).toThrow(TypeError);
+    expect(() => {
+      (state.stamp as { role: string }).role = "production";
+    }).toThrow(TypeError);
+    expect(() => {
+      (state.hostProject as { id: string }).id = "other";
+    }).toThrow(TypeError);
+    expect(state.role).toBe("preview");
+  });
+
   it("a decision that may not stamp writes nothing", async () => {
     const meta = fakeMeta();
     const state = await decideSiteRole(
