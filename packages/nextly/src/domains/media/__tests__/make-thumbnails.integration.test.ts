@@ -3,8 +3,9 @@
  * dialect: an image uploaded before admin thumbnails existed is given both,
  * and its main color, named and stored as an upload stores them; an item
  * lacking one is given only that one; an item replaced or deleted while its
- * thumbnails are made keeps nothing of the run; an item whose original is
- * gone is named and left, and the run goes on.
+ * thumbnails are made keeps nothing of the run; an item whose record's
+ * commit landed although its answer was lost keeps the files the row names;
+ * an item whose original is gone is named and left, and the run goes on.
  *
  * An older item is made by uploading one and then taking its admin
  * thumbnails away, files and fields, so it is what an upgraded library holds.
@@ -144,7 +145,13 @@ describe.each(getConfiguredTestDialects())(
 
       // Run again: nothing lacks them, so nothing is touched.
       const again = await makeThumbnails(deps());
-      expect(again).toEqual({ made: 0, failed: [], skipped: [], changed: 0 });
+      expect(again).toEqual({
+        made: 0,
+        failed: [],
+        skipped: [],
+        changed: 0,
+        stopped: false,
+      });
     });
 
     it("gives an item lacking one thumbnail only that one, keeping the other's file and address", async () => {
@@ -253,6 +260,34 @@ describe.each(getConfiguredTestDialects())(
         }
       }
     );
+
+    it("keeps the files the row names when the commit landed but its answer was lost", async () => {
+      const id = await uploadImage("lost.png", "#8a2ac4");
+      await makeOlder(id);
+      const before = new Set(await listed());
+      // The transaction commits on the real database, and then the error a
+      // dropped connection gives arrives instead of its answer.
+      const lostAnswer: MakeThumbnailsDeps["adapter"] = {
+        select: (table, options) => t.adapter.select(table, options),
+        transaction: async (work, options) => {
+          await t.adapter.transaction(work, options);
+          throw new Error("Connection lost: The server closed the connection.");
+        },
+      };
+
+      const report = await makeThumbnails({ ...deps(), adapter: lostAnswer });
+
+      expect(report.failed).toEqual([]);
+      expect(report.made).toBe(1);
+      const now = (await row(id))!;
+      expect(now.thumbnail96Url).toMatch(/thumb_96_lost\.webp$/);
+      expect(now.thumbnail320Url).toMatch(/thumb_320_lost\.webp$/);
+      // Both files the row names are still stored, and located by it.
+      const added = (await listed()).filter(path => !before.has(path));
+      expect(added).toHaveLength(2);
+      const located = storedFilesOf(now as unknown as MediaFilesRecord).paths;
+      for (const path of added) expect(located).toContain(path);
+    });
 
     it("names an item whose original is gone, leaves it, and does the rest", async () => {
       const gone = await uploadImage("gone.png", "#222222");

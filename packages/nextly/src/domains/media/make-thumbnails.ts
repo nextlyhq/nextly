@@ -15,9 +15,12 @@
  * and still lacks them, in a transaction holding the item's row; otherwise
  * what it stored is removed again, so an item deleted or replaced meanwhile
  * keeps no file of this run. An item that cannot be done is left as it is and
- * named, with why, and the run goes on with the next; one in a format the
- * image library cannot read is named apart, as skipped, since nothing the
- * operator does to it would let a later run make it.
+ * named, with why, and the run goes on with the next. One whose file the
+ * image library cannot read, cannot decode, or is past the pixel limit is
+ * named apart, as skipped: the same file would stop every later run the same
+ * way, so it does not fail the run. A run whose storage reads keep failing
+ * stops early rather than trying every item against a storage that answers
+ * none.
  *
  * Run again, it finds only the items still lacking them, so a stopped run
  * picks up where it left off and an item already done is never touched.
@@ -50,10 +53,44 @@ import { errorForLog } from "./remove-stored-files";
 
 /**
  * The most pixels an original may have to be made into thumbnails here: the
- * resized copies' limit itself, so one huge image cannot hold hundreds of
- * megabytes while it is decoded, and the two never disagree.
+ * resized copies' limit, so one huge image cannot hold hundreds of megabytes
+ * of a CLI process while it is decoded. An upload makes its thumbnails under
+ * the image library's own, higher default (about 268 megapixels), so an
+ * image between the two has thumbnails when uploaded now but is skipped
+ * here, named with this limit as its reason.
  */
 export const MAKE_THUMBNAILS_PIXEL_LIMIT = COPY_PIXEL_LIMIT;
+
+/**
+ * Storage reads that may fail in a row before the run stops: past this many,
+ * the storage itself is the likelier cause (a wrong bucket, credentials or
+ * address), and every further item would only fail the same way.
+ */
+export const MAKE_THUMBNAILS_STORAGE_FAILURES_TO_STOP = 20;
+
+/** The most items each list of the report prints, the rest counted. */
+export const MAKE_THUMBNAILS_LISTED = 50;
+
+/**
+ * Why an item was skipped, as the summary line counts it: its file has no
+ * header the image library can read, is past the pixel limit, or could not be
+ * decoded into thumbnails. Each is a fact of the file itself, so the same file
+ * would be skipped by every later run.
+ */
+export type SkipKind = "can't read" | "over the pixel limit" | "can't decode";
+
+/** The reason each kind of skip gives, in the list of skipped items. */
+const SKIP_REASONS: Record<SkipKind, string> = {
+  "can't read": "its file is not an image the image library can read",
+  "over the pixel limit": `it is over the ${MAKE_THUMBNAILS_PIXEL_LIMIT / 1_000_000} MP limit for thumbnails`,
+  "can't decode": "its file could not be decoded",
+};
+
+/**
+ * How the image library refuses a header past its own pixel limit: such an
+ * image is over this run's limit too, not unreadable.
+ */
+const PAST_THE_LIBRARYS_LIMIT = /exceeds pixel limit/i;
 
 /** How this run's warnings name it, and what became of an item. */
 const WORDING: DerivedFileWording = {
@@ -99,6 +136,11 @@ export interface UnfilledItem {
   reason: string;
 }
 
+/** An item skipped for a fact of its file, and which. */
+export interface SkippedItem extends UnfilledItem {
+  kind: SkipKind;
+}
+
 /** What a run did. */
 export interface MakeThumbnailsReport {
   /** Items given their admin thumbnails. */
@@ -106,12 +148,17 @@ export interface MakeThumbnailsReport {
   /** Items left as they were, each with why. */
   failed: UnfilledItem[];
   /**
-   * Items in a format the image library cannot read, left as they were: not
-   * failures, since no change to them lets a later run make them.
+   * Items whose file stops them (`SkipKind`), left as they were: not
+   * failures, since the same file would stop every later run.
    */
-  skipped: UnfilledItem[];
+  skipped: SkippedItem[];
   /** Items deleted or replaced while their thumbnails were made: nothing recorded. */
   changed: number;
+  /**
+   * Whether the run stopped early, after
+   * `MAKE_THUMBNAILS_STORAGE_FAILURES_TO_STOP` storage reads failed in a row.
+   */
+  stopped: boolean;
 }
 
 /** The condition naming an image item that lacks an admin thumbnail. */
@@ -211,9 +258,25 @@ function missingBoxes(item: ItemToFill): AdminThumbnailBox[] {
   );
 }
 
-/** The item's name in a report: the name it was uploaded under. */
+/**
+ * Whether `code` is a C0 or C1 control character, or DEL: printed, each acts
+ * on the terminal (an escape sequence, a carriage return) rather than showing.
+ */
+function isControlCharacter(code: number): boolean {
+  return code < 0x20 || (code >= 0x7f && code <= 0x9f);
+}
+
+/**
+ * The item's name in a report: the name it was uploaded under, with any
+ * control character left out. The name is whatever the uploader's file was
+ * called, so it is never let act on the operator's terminal.
+ */
 function nameOf(item: ItemToFill): string {
-  return item.originalFilename || item.filename.split("/").pop() || item.id;
+  const name =
+    item.originalFilename || item.filename.split("/").pop() || item.id;
+  return Array.from(name)
+    .filter(character => !isControlCharacter(character.codePointAt(0) ?? 0))
+    .join("");
 }
 
 /** What making from an original came to: what was made, or why not. */
@@ -224,16 +287,20 @@ type Made =
         Awaited<ReturnType<ImageProcessor["uploadDerivatives"]>>
       >;
     }
-  | { ok: false; reason: string; skip?: true };
+  | { ok: false; skip: SkipKind }
+  | { ok: false; skip?: undefined; reason: string; storageRead?: true };
+
+/** Skipped, for a fact of the file itself. */
+const skippedFor = (kind: SkipKind): Made => ({ ok: false, skip: kind });
 
 /**
- * Read the item's original, check it is within the pixel limit, and make it as
- * an upload makes it; or why it could not be.
+ * The item's original, read back from storage under the bound the resized
+ * copies read under; or why it could not be.
  */
-async function madeFromOriginal(
+async function readOriginal(
   deps: MakeThumbnailsDeps,
   item: ItemToFill
-): Promise<Made> {
+): Promise<Buffer | Made> {
   let bytes: Buffer | null;
   try {
     bytes = await readStoredMediaBytes(
@@ -248,27 +315,53 @@ async function madeFromOriginal(
       `[media make-thumbnails] Could not read the file of media item ${item.id}`,
       { mediaId: item.id, error: errorForLog(error) }
     );
-    return { ok: false, reason: "its file could not be read from storage" };
-  }
-  if (bytes === null) {
-    return { ok: false, reason: "its file is missing from storage" };
-  }
-  const metadata = await deps.images.getMetadata(bytes).catch(() => null);
-  if (!metadata || !metadata.width || !metadata.height) {
     return {
       ok: false,
-      reason: "its file is not an image the image library can read",
-      skip: true,
+      reason: "its file could not be read from storage",
+      storageRead: true,
     };
   }
-  if (metadata.width * metadata.height > MAKE_THUMBNAILS_PIXEL_LIMIT) {
-    return {
-      ok: false,
-      reason: `it is past the image library's limit of ${MAKE_THUMBNAILS_PIXEL_LIMIT} pixels`,
-    };
+  return bytes ?? { ok: false, reason: "its file is missing from storage" };
+}
+
+/**
+ * Why the original's header stops it, read before anything is decoded: no
+ * header the image library can read, or more pixels than the limit. Null when
+ * it may be made.
+ */
+async function headerSkip(
+  deps: MakeThumbnailsDeps,
+  bytes: Buffer
+): Promise<SkipKind | null> {
+  let metadata: Awaited<ReturnType<ImageProcessor["getMetadata"]>>;
+  try {
+    metadata = await deps.images.getMetadata(bytes);
+  } catch (error) {
+    return PAST_THE_LIBRARYS_LIMIT.test(errorForLog(error))
+      ? "over the pixel limit"
+      : "can't read";
   }
-  // Caught as the upload catches it: a decode can still throw past a header
-  // that read cleanly, and that is this item's failure, not the run's.
+  if (!metadata || !metadata.width || !metadata.height) return "can't read";
+  return metadata.width * metadata.height > MAKE_THUMBNAILS_PIXEL_LIMIT
+    ? "over the pixel limit"
+    : null;
+}
+
+/**
+ * Read the item's original, check its header is readable and within the pixel
+ * limit, and make it as an upload makes it; or why it could not be.
+ */
+async function madeFromOriginal(
+  deps: MakeThumbnailsDeps,
+  item: ItemToFill
+): Promise<Made> {
+  const bytes = await readOriginal(deps, item);
+  if (!Buffer.isBuffer(bytes)) return bytes;
+  const skip = await headerSkip(deps, bytes);
+  if (skip) return skippedFor(skip);
+  // A decode can still fail past a header that read cleanly (a truncated or
+  // corrupt file): the upload's maker leaves out every part it could not
+  // make, and is caught here should it throw. Either way it is the file's.
   let made: Awaited<ReturnType<ImageProcessor["uploadDerivatives"]>>;
   try {
     made = await deps.images.uploadDerivatives(bytes);
@@ -277,10 +370,13 @@ async function madeFromOriginal(
       `[media make-thumbnails] Could not make thumbnails for media item ${item.id}`,
       { mediaId: item.id, error: errorForLog(error) }
     );
-    return { ok: false, reason: "its file could not be made into thumbnails" };
+    return skippedFor("can't decode");
   }
   if (made === null) {
     return { ok: false, reason: "there is no image processing" };
+  }
+  if (missingBoxes(item).some(box => !made.adminThumbnails[box])) {
+    return skippedFor("can't decode");
   }
   return { ok: true, made };
 }
@@ -334,13 +430,62 @@ function fieldsToFill(
   return { changes, kept };
 }
 
+/** The condition naming the one media item `id`. */
+const itemWithId = (id: string) => ({
+  and: [{ column: "id", op: "=" as const, value: id }],
+});
+
+/** What recording came to, and the files this run stored that no row names. */
+interface RecordOutcome {
+  recorded: Recorded;
+  unused: readonly UploadResult[];
+}
+
+/**
+ * What a failed record transaction came to, read back from the row itself.
+ * An error can arrive after the commit reached the database (a connection
+ * dropped while its answer was on the way), so the row may name this run's
+ * files although the transaction reported failure. It is read again, outside
+ * the transaction, and only the files it does not name are unused. A row that
+ * cannot be read keeps every file: a file no row names costs storage, while
+ * one removed that a row names breaks the item's thumbnail for good, since an
+ * item with both is never selected again.
+ */
+async function afterFailedRecord(
+  deps: MakeThumbnailsDeps,
+  item: ItemToFill,
+  stored: readonly UploadResult[]
+): Promise<RecordOutcome> {
+  let now: ItemToFill | undefined;
+  try {
+    [now] = await deps.adapter.select<ItemToFill>("media", {
+      columns: COLUMNS,
+      where: itemWithId(item.id),
+    });
+  } catch (error) {
+    deps.logger.warn(
+      `[media make-thumbnails] Could not read media item ${item.id} back after its record failed; kept the thumbnails made for it`,
+      { mediaId: item.id, error: errorForLog(error) }
+    );
+    return { recorded: "failed", unused: [] };
+  }
+  const named = new Set([now?.thumbnail96Url, now?.thumbnail320Url]);
+  const unused = stored.filter(file => !named.has(file.url));
+  // The update writes every thumbnail it records at once, so one named
+  // means the commit landed.
+  return {
+    recorded: unused.length < stored.length ? "recorded" : "failed",
+    unused,
+  };
+}
+
 /**
  * Record the stored thumbnails and the color on the item, in a transaction
  * holding its row, only while it still holds the file they were made from
  * and still lacks each one. A thumbnail it gained meanwhile is kept, and this
  * run's copy of it removed. When the item is gone or its file was replaced,
- * or the transaction fails, nothing is recorded and every file stored is
- * removed.
+ * nothing is recorded and every file stored is removed; when the transaction
+ * fails, the row is read back (`afterFailedRecord`) to know which to remove.
  */
 async function recordIfStillCurrent(
   deps: MakeThumbnailsDeps,
@@ -349,8 +494,8 @@ async function recordIfStillCurrent(
   stored: readonly UploadResult[],
   mainColor: string | null
 ): Promise<Recorded> {
-  const where = { and: [{ column: "id", op: "=" as const, value: item.id }] };
-  let outcome: { recorded: Recorded; unused: readonly UploadResult[] };
+  const where = itemWithId(item.id);
+  let outcome: RecordOutcome;
   try {
     outcome = await deps.adapter.transaction(async tx => {
       await tx.lockRow("media", item.id);
@@ -369,12 +514,12 @@ async function recordIfStillCurrent(
     });
   } catch (error) {
     // A lock wait, a deadlock or a dropped connection fails this item, not
-    // the run; what was stored for it is removed, as no row names it.
+    // the run; the row says which of its files to remove.
     deps.logger.warn(
       `[media make-thumbnails] Could not record the thumbnails of media item ${item.id}`,
       { mediaId: item.id, error: errorForLog(error) }
     );
-    outcome = { recorded: "failed", unused: stored };
+    outcome = await afterFailedRecord(deps, item, stored);
   }
   await removeStored(deps, item, outcome.unused);
   return outcome.recorded;
@@ -382,62 +527,69 @@ async function recordIfStillCurrent(
 
 /**
  * Give one item its missing admin thumbnails, adding to `report` what came
- * of it.
+ * of it. Answers whether its file could not be read from storage, which the
+ * run counts toward stopping early.
  */
 async function fillOne(
   deps: MakeThumbnailsDeps,
   item: ItemToFill,
   report: MakeThumbnailsReport
-): Promise<void> {
+): Promise<boolean> {
+  const name = nameOf(item);
   const fail = (reason: string) =>
-    report.failed.push({ id: item.id, name: nameOf(item), reason });
-  const boxes = missingBoxes(item);
+    void report.failed.push({ id: item.id, name, reason });
   const result = await madeFromOriginal(deps, item);
   if (!result.ok) {
     if (result.skip) {
+      const { skip: kind } = result;
       report.skipped.push({
         id: item.id,
-        name: nameOf(item),
-        reason: result.reason,
+        name,
+        reason: SKIP_REASONS[kind],
+        kind,
       });
-      return;
+      return false;
     }
-    return void fail(result.reason);
+    fail(result.reason);
+    return result.storageRead === true;
   }
-  if (boxes.some(box => !result.made.adminThumbnails[box])) {
-    return void fail("its file could not be made into thumbnails");
-  }
+  const boxes = missingBoxes(item);
   const { urls, stored } = await storeAdminThumbnails(
     deps,
     result.made,
-    nameOf(item),
+    name,
     item.id,
     { boxes, wording: WORDING }
   );
   if (boxes.some(box => !urls[box])) {
     await removeStored(deps, item, stored);
-    return void fail("its thumbnails could not be stored");
+    fail("its thumbnails could not be stored");
+    return false;
   }
   switch (
     await recordIfStillCurrent(deps, item, urls, stored, result.made.mainColor)
   ) {
     case "recorded":
       report.made += 1;
-      return;
+      break;
     case "changed":
       report.changed += 1;
-      return;
+      break;
     case "failed":
-      return void fail("its thumbnails could not be recorded in the database");
+      fail("its thumbnails could not be recorded in the database");
+      break;
     case "had them":
       // Another run gave it them meanwhile: nothing of this one is kept.
-      return;
+      break;
   }
+  return false;
 }
 
 /**
  * Give every image item lacking an admin thumbnail its thumbnails and main
- * color, one item at a time, reading a page of items at a time.
+ * color, one item at a time, reading a page of items at a time. Stops early,
+ * with `stopped` set, once `MAKE_THUMBNAILS_STORAGE_FAILURES_TO_STOP` storage
+ * reads have failed in a row.
  */
 export async function makeThumbnails(
   deps: MakeThumbnailsDeps,
@@ -448,26 +600,72 @@ export async function makeThumbnails(
     failed: [],
     skipped: [],
     changed: 0,
+    stopped: false,
   };
+  let readsFailedInARow = 0;
   for await (const page of pagesOf<ItemToFill>(
     deps.adapter,
     options.pageSize ?? MAKE_THUMBNAILS_PAGE,
     COLUMNS
   )) {
-    for (const item of page) await fillOne(deps, item, report);
+    for (const item of page) {
+      const readFailed = await fillOne(deps, item, report);
+      readsFailedInARow = readFailed ? readsFailedInARow + 1 : 0;
+      if (readsFailedInARow >= MAKE_THUMBNAILS_STORAGE_FAILURES_TO_STOP) {
+        report.stopped = true;
+        return report;
+      }
+    }
   }
   return report;
 }
 
 /**
- * `nextly media make-thumbnails`: refuse without image processing; with
- * `dryRun`, say how many items would be given thumbnails and change nothing;
- * else give them and say what came of it. Each line goes to `say`, and none
- * holds a URL or a credential: items are named by their name and id. Answers
- * the exit code, as `nextly media remove-sizes` does: 1 when there is no image
- * processing or any item could not be done, else 0. An item in a format the
- * library cannot read is named as skipped and does not make it 1: no change to
- * it would let a run make it, so it would otherwise fail every run.
+ * The summary line's count of skips: by kind, in `SKIP_REASONS` order, the
+ * kind alone when there is one (`1 skipped (can't read)`).
+ */
+function skipsSaid(skipped: readonly SkippedItem[]): string {
+  if (skipped.length === 0) return "";
+  const kinds = (Object.keys(SKIP_REASONS) as SkipKind[])
+    .map(kind => ({
+      kind,
+      n: skipped.filter(item => item.kind === kind).length,
+    }))
+    .filter(each => each.n > 0);
+  const said =
+    kinds.length === 1
+      ? kinds[0].kind
+      : kinds.map(each => `${each.n} ${each.kind}`).join(", ");
+  return `; ${skipped.length} skipped (${said})`;
+}
+
+/**
+ * Say each item of a list, the first `MAKE_THUMBNAILS_LISTED` of them, and how
+ * many more there are: a library can hold thousands, and a terminal shows a
+ * screen.
+ */
+function sayListed(
+  say: (line: string) => void,
+  items: readonly UnfilledItem[]
+): void {
+  for (const item of items.slice(0, MAKE_THUMBNAILS_LISTED)) {
+    say(`  ${item.name} (${item.id}): ${item.reason}`);
+  }
+  if (items.length > MAKE_THUMBNAILS_LISTED) {
+    say(`  and ${items.length - MAKE_THUMBNAILS_LISTED} more`);
+  }
+}
+
+/**
+ * `nextly media make-thumbnails`: with `dryRun`, say how many items would be
+ * given thumbnails and change nothing, saying too when a real run would need
+ * the image library first; else refuse without image processing, or give them
+ * and say what came of it. Each line goes to `say`, and none holds a URL or a
+ * credential: items are named by their name and id. Answers the exit code, as
+ * `nextly media remove-sizes` does: 1 when a real run has no image processing,
+ * any item could not be done, or the run stopped early; else 0. A skipped item
+ * does not make it 1: the same file would stop every run, which would
+ * otherwise all fail.
  */
 export async function runMakeThumbnails(
   deps: MakeThumbnailsDeps,
@@ -478,12 +676,7 @@ export async function runMakeThumbnails(
   }
 ): Promise<number> {
   const { say } = options;
-  if (!(await deps.images.canProcess())) {
-    say(
-      `Thumbnails need the image library, which this install does not have. Add it with \`${SHARP_INSTALL_COMMAND}\`, then run this again. Nothing was changed.`
-    );
-    return 1;
-  }
+  const addTheLibrary = `Add it with \`${SHARP_INSTALL_COMMAND}\``;
   if (options.dryRun) {
     const count = await countItemsLackingThumbnails(
       deps.adapter,
@@ -494,16 +687,31 @@ export async function runMakeThumbnails(
         ? "Every image item has its admin thumbnails. Nothing was changed."
         : `${count} image item(s) lack admin thumbnails and would be given them. Nothing was changed. Run again without --dry-run to make them.`
     );
+    // Counting needs no image library; making them does, so say so now.
+    if (count > 0 && !(await deps.images.canProcess())) {
+      say(
+        `Making them needs the image library, which this install does not have. ${addTheLibrary} first.`
+      );
+    }
     return 0;
+  }
+  if (!(await deps.images.canProcess())) {
+    say(
+      `Thumbnails need the image library, which this install does not have. ${addTheLibrary}, then run this again. Nothing was changed.`
+    );
+    return 1;
   }
   const report = await makeThumbnails(deps, { pageSize: options.pageSize });
   // The one line an operator reads first counts the skips too, so an image
   // left without thumbnails is never only in the list below it.
-  const skips =
-    report.skipped.length > 0
-      ? `; ${report.skipped.length} skipped (can't read)`
-      : "";
-  say(`Gave ${report.made} image item(s) their admin thumbnails${skips}.`);
+  say(
+    `Gave ${report.made} image item(s) their admin thumbnails${skipsSaid(report.skipped)}.`
+  );
+  if (report.stopped) {
+    say(
+      `Stopped early: the last ${MAKE_THUMBNAILS_STORAGE_FAILURES_TO_STOP} files could not be read from storage, so the storage looks misconfigured. Check its settings (bucket, address, credentials), then run this again.`
+    );
+  }
   if (report.changed > 0) {
     say(
       `${report.changed} item(s) were deleted or had their file replaced while their thumbnails were made; nothing was recorded for them, and the files made for them were removed.`
@@ -511,15 +719,13 @@ export async function runMakeThumbnails(
   }
   if (report.skipped.length > 0) {
     say(
-      `${report.skipped.length} item(s) are in a format the image library cannot read, and were skipped:`
+      `${report.skipped.length} item(s) were skipped and left as they were; their files would stop any run the same way:`
     );
-    for (const item of report.skipped) say(`  ${item.name} (${item.id})`);
+    sayListed(say, report.skipped);
   }
-  if (report.failed.length === 0) return 0;
+  if (report.failed.length === 0) return report.stopped ? 1 : 0;
   say(`${report.failed.length} item(s) could not be given thumbnails:`);
-  for (const item of report.failed) {
-    say(`  ${item.name} (${item.id}): ${item.reason}`);
-  }
+  sayListed(say, report.failed);
   say(
     "They are left as they were. Fix what each line says and run this again."
   );

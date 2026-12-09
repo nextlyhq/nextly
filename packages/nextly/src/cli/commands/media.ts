@@ -597,7 +597,7 @@ export async function mediaRemoveSizesAction(
  * The action of `nextly media make-thumbnails`, loaded when it runs: gives
  * image items uploaded before admin thumbnails existed their thumbnails and
  * main color. A real run writes files and rows, so it refuses from outside
- * the project; `--dry-run` only reads.
+ * the project; `--dry-run` only reads, over a read-only connection.
  */
 export async function mediaMakeThumbnailsAction(
   cmdOptions: { dryRun?: boolean },
@@ -624,7 +624,8 @@ export async function mediaMakeThumbnailsAction(
         },
         { dryRun, say: line => console.log(line) }
       );
-    }
+    },
+    { readOnly: dryRun }
   );
 }
 
@@ -768,11 +769,15 @@ interface MediaCommandRun {
  * (with a `guard`, refusing from outside it, since the database settings may
  * then be another project's), connects to its database, sets up its media
  * storage, and exits with the status `body` answers, disconnecting either way.
+ * With `readOnly`, the database is opened as a dry run opens it
+ * (`openCommandAdapter`): nothing is made, and one that is not there is
+ * reported as the real run's refusal, with exit 0.
  */
 async function runMediaCommand(
   cmd: Command,
   guard: ProjectGuard | null,
-  body: (run: MediaCommandRun) => Promise<number>
+  body: (run: MediaCommandRun) => Promise<number>,
+  options: { readOnly?: boolean } = {}
 ): Promise<void> {
   const context = createContext(cmd.optsWithGlobals());
   let adapter: CLIDatabaseAdapter | null = null;
@@ -787,12 +792,22 @@ async function runMediaCommand(
       context.logger
     );
     const db = databaseEnvOrThrow();
-    // A failure here already carries its code: `createCliAdapter` gives it one.
-    adapter = await createCliAdapter({
+    const connection = {
       dialect: db.dialect,
       databaseUrl: db.databaseUrl,
       logger: context.options.verbose ? context.logger : undefined,
-    });
+    };
+    if (options.readOnly === true) {
+      const opened = await openCommandAdapter(
+        { ...connection, dryRun: true },
+        context.logger
+      );
+      if (opened === undefined) process.exit(0);
+      adapter = opened;
+    } else {
+      // A failure here already carries its code: `createCliAdapter` gives it one.
+      adapter = await createCliAdapter(connection);
+    }
     const drizzle = adapter as unknown as DrizzleAdapter;
     installRegistryResolver(drizzle);
     // Local disk is where the app keeps it, `.nextly/uploads` in the

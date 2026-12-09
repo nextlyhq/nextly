@@ -448,14 +448,23 @@ remade. An image replaced or deleted while
 it runs keeps nothing of the run.
 
 An image it cannot do is named in its output with why (its original is missing
-from storage or cannot be read, it is past the 50-megapixel limit, or its
-thumbnails could not be made, stored or recorded), left as it was, and the run
-goes on; the command then ends with exit code 1. An image in a format `sharp`
-cannot read, such as an icon or HEIC file, is listed apart as skipped and does
-not change the exit code, since nothing done to it would let a later run make
-it. Running it again does only the images still lacking them, so
-it is safe to stop and run again. Without `sharp` it refuses to start and says
-how to add it.
+from storage or cannot be read, or its thumbnails could not be stored or
+recorded), left as it was, and the run goes on; the command then ends with exit
+code 1. An image whose file itself stops it is listed apart as skipped, and
+does not change the exit code, since the same file would stop every later run:
+one `sharp` cannot read (such as an icon, or a HEIC file without HEIC support),
+one over the 50-megapixel limit for thumbnails, and one that cannot be decoded
+(a truncated or corrupt file). The first line counts the skips of each kind.
+An upload makes thumbnails for images up to `sharp`'s own limit of about 268
+megapixels, so an image between the two has them if uploaded again, but this
+command, holding one decoded image at a time in the CLI, skips it.
+
+If 20 files in a row cannot be read from storage, it stops and says the storage
+looks misconfigured: check its bucket, address and credentials, then run it
+again. Each list prints its first 50 images and counts the rest. Running it
+again does only the images still lacking them, so it is safe to stop and run
+again. Without `sharp` it refuses to start and says how to add it; `--dry-run`
+still counts, and says a real run needs `sharp` first.
 
 ### What image processing gives the library
 
