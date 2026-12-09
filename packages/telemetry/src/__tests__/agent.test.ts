@@ -33,6 +33,35 @@ describe("agent detection", () => {
     });
   });
 
+  // The value Claude Code 2.1 sets, read on 2026-12-09.
+  it("reads Claude Code's versioned AI_AGENT as claude", () => {
+    expect(
+      detectAgent({ AI_AGENT: "claude-code_2-1-337_agent" }, noFiles)
+    ).toEqual({ run_by: "agent", agent: "claude" });
+  });
+
+  it("reads a listed name before the first underscore", () => {
+    expect(detectAgent({ AI_AGENT: "codex_0-98_cli" }, noFiles)).toEqual({
+      run_by: "agent",
+      agent: "codex",
+    });
+  });
+
+  it("reads Cowork's AI_AGENT with its marker as cowork", () => {
+    expect(
+      detectAgent(
+        { AI_AGENT: "claude-code_2-1-337_agent", CLAUDE_CODE_IS_COWORK: "1" },
+        noFiles
+      )
+    ).toEqual({ run_by: "agent", agent: "cowork" });
+  });
+
+  it("falls back to the markers when AI_AGENT names no listed agent", () => {
+    expect(
+      detectAgent({ AI_AGENT: "acme-internal-bot", GEMINI_CLI: "1" }, noFiles)
+    ).toEqual({ run_by: "agent", agent: "gemini" });
+  });
+
   it("maps github-copilot-cli to github-copilot", () => {
     expect(detectAgent({ AI_AGENT: "github-copilot-cli" }, noFiles)).toEqual({
       run_by: "agent",
