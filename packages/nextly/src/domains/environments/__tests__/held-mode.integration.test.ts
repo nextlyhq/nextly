@@ -413,6 +413,8 @@ describe.each(getConfiguredTestDialects())(
       await seedWebhook(adapter);
       await seedEvent(adapter, "evt_waiting");
       await fanOut();
+      // And one event recorded after the last fan-out: no delivery yet.
+      await seedEvent(adapter, "evt_unfanned");
       const waiting = await seedQueuedEmail(adapter);
       // One an attempt had when the database was copied.
       const sending = await seedQueuedEmail(adapter);
@@ -499,11 +501,13 @@ describe.each(getConfiguredTestDialects())(
       await start(copy, { NEXTLY_ENV: "staging" });
       const adapter = getService("adapter");
       // Held at start, before any pass could reach them: the one an attempt
-      // had on the database the copy came from as well.
+      // had on the database the copy came from as well, and the delivery of
+      // the event not yet fanned out, made held.
       const copiedEmail = copied.waiting;
       expect(await queuedEmailState(adapter, copiedEmail)).toBe("held");
       expect(await queuedEmailState(adapter, copied.sending)).toBe("held");
       expect(await deliveries(adapter)).toEqual([
+        { status: "held", lastError: "held" },
         { status: "held", lastError: "held" },
       ]);
 
@@ -546,6 +550,47 @@ describe.each(getConfiguredTestDialects())(
         })
       ).rejects.toMatchObject({ code: "CONFLICT" });
       expect(await countHeldQueuedEmails(adapter)).toBe(4);
+      // A template send repeated is a repeat too, compared as it is kept.
+      const reset = { url: "https://example.com/reset" };
+      expect(
+        await plugin.sendWithTemplate(
+          "password-reset",
+          "visitor@example.com",
+          reset,
+          {
+            idempotencyKey: "reset-1",
+          }
+        )
+      ).toEqual({ success: true, held: true });
+      expect(
+        await plugin.sendWithTemplate(
+          "password-reset",
+          "visitor@example.com",
+          reset,
+          {
+            idempotencyKey: "reset-1",
+          }
+        )
+      ).toMatchObject({ success: true, held: true, repeat: true });
+      // Another plugin's key is its own, even where the two names differ
+      // only by an accent.
+      const accented = email.scopedTo("plugin:hm-café");
+      const plain = email.scopedTo("plugin:hm-cafe");
+      await accented.send({
+        to: "a@example.com",
+        subject: "One",
+        html: "<p>One</p>",
+        idempotencyKey: "shared-key",
+      });
+      expect(
+        await plain.send({
+          to: "b@example.com",
+          subject: "Two",
+          html: "<p>Two</p>",
+          idempotencyKey: "shared-key",
+        })
+      ).toEqual({ success: true, held: true });
+      expect(await countHeldQueuedEmails(adapter)).toBe(7);
       await forgetPluginSends(
         "plugin:hm-forms",
         { idempotencyKeys: ["submission-1"] },
@@ -556,7 +601,7 @@ describe.each(getConfiguredTestDialects())(
           }),
         }
       );
-      expect(await countHeldQueuedEmails(adapter)).toBe(3);
+      expect(await countHeldQueuedEmails(adapter)).toBe(6);
       const queued = await email.queue({
         to: "someone@example.com",
         subject: "Welcome",
@@ -571,12 +616,13 @@ describe.each(getConfiguredTestDialects())(
       expect(await deliveries(adapter)).toEqual([
         { status: "held", lastError: "held" },
         { status: "held", lastError: "held" },
+        { status: "held", lastError: "held" },
       ]);
-      expect(await countHeldQueuedEmails(adapter)).toBe(4);
+      expect(await countHeldQueuedEmails(adapter)).toBe(7);
       expect(await emailDeliveries(adapter)).toBe(0);
       expect(await countHeldWaiting(adapter)).toEqual([
-        { kind: "email", count: 4 },
-        { kind: "webhook-delivery", count: 2 },
+        { kind: "email", count: 7 },
+        { kind: "webhook-delivery", count: 3 },
       ]);
 
       // An email stored waiting while held, as one queued inside a
@@ -656,7 +702,7 @@ describe.each(getConfiguredTestDialects())(
       const again = recordingTransport();
       await drain(again.transport);
       expect(again.calls).toEqual([]);
-      expect(await countHeldQueuedEmails(getService("adapter"))).toBe(5);
+      expect(await countHeldQueuedEmails(getService("adapter"))).toBe(8);
 
       // The deploy that agrees with the stamp ends held mode, and sends none
       // of what was held: that waits for a person's choice.
@@ -675,13 +721,14 @@ describe.each(getConfiguredTestDialects())(
       const live = recordingTransport();
       await drain(live.transport);
       expect(live.calls).toEqual([]);
-      // The copied delivery, the change's, and the scheduled publish's.
+      // The copied delivery, the copied event's, the change's, and the publish's.
       expect(await deliveries(released)).toEqual([
         { status: "held", lastError: "held" },
         { status: "held", lastError: "held" },
         { status: "held", lastError: "held" },
+        { status: "held", lastError: "held" },
       ]);
-      expect(await countHeldQueuedEmails(released)).toBe(5);
+      expect(await countHeldQueuedEmails(released)).toBe(8);
       expect(await emailDeliveries(released)).toBe(0);
     }, 300_000);
 
@@ -806,7 +853,11 @@ describe.each(getConfiguredTestDialects())(
       await start(live, LIVE);
       const sent = recordingTransport();
       await drain(sent.transport);
-      expect(sent.calls).toEqual(["https://receiver.example.com/hook"]);
+      // Its two events' deliveries, the one fanned out before and the one not.
+      expect(sent.calls).toEqual([
+        "https://receiver.example.com/hook",
+        "https://receiver.example.com/hook",
+      ]);
       expect(await countHeldQueuedEmails(getService("adapter"))).toBe(2);
     }, 300_000);
   }

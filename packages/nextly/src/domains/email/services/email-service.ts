@@ -2404,9 +2404,11 @@ export class EmailService extends BaseService {
     const met = await heldKeyMeets(
       this.adapter.getDrizzle<HeldPageDb>(),
       emailQueueTableFor(this.dialect),
-      this.keyScope,
+      { scope: this.keyScope, dialect: this.dialect },
       key,
-      message,
+      // As it would be stored: a template's copies taken, so a retry of the
+      // same send compares equal to the one kept.
+      await this.sealed(message),
       pluginSettingsSecrets(env)
     );
     if (met === "none") return undefined;

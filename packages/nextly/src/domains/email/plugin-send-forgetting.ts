@@ -198,7 +198,7 @@ export async function forgetPluginSends(
     const heldByKey = await heldQueuedIdsWithKeys(
       db,
       tables.emailQueue,
-      scope,
+      { scope, dialect },
       keys,
       secrets
     );

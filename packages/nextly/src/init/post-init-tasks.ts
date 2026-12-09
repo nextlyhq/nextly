@@ -33,6 +33,8 @@ import { ownershipFromConfig } from "../domains/email/template-ownership";
 import { recordSiteFirstStarted } from "../domains/health/scheduled-work-times";
 import { provisionUserFieldStorage } from "../domains/users/services/provision-user-field-storage";
 import type { DeliverDatabase } from "../domains/webhooks/deliver";
+import type { WebhookDrainDatabase } from "../domains/webhooks/drain-runner";
+import type { WebhookEndpointRegistry } from "../domains/webhooks/endpoint-registry";
 
 import { isProductionStart } from "./production-start";
 
@@ -201,6 +203,17 @@ async function decideSiteEnvironmentAtStart(): Promise<void> {
       adapter: getService("adapter"),
       // The same adapter, as the webhook drain reads it.
       deliveries: container.get<DeliverDatabase>("adapter"),
+      drainHeld: async () => {
+        const { runWebhookDrain } = await import(
+          "../domains/webhooks/drain-runner"
+        );
+        const result = await runWebhookDrain(
+          container.get<WebhookDrainDatabase>("adapter"),
+          container.get<WebhookEndpointRegistry>("webhookEndpointRegistry"),
+          { held: siteHeldGate }
+        );
+        return result.eventsProcessed;
+      },
       logger: getService("logger"),
       now: new Date(),
     });

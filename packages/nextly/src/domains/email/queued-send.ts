@@ -40,6 +40,7 @@ import {
   gt,
   inArray,
   isNotNull,
+  sql,
   type SQL,
 } from "drizzle-orm";
 
@@ -1430,13 +1431,13 @@ const HELD_KEY_BATCH = 500;
 async function visitHeldMessages(
   db: HeldPageDb,
   queue: EmailQueueTables["queue"],
-  scope: string,
+  owner: { scope: string; dialect: string },
   secrets: readonly string[],
   visit: (id: string, message: QueuedMessage | undefined) => boolean
 ): Promise<void> {
   let after: string | undefined;
   for (;;) {
-    const rows = await heldPage(db, queue, scope, after);
+    const rows = await heldPage(db, queue, owner, after);
     for (const row of rows) {
       const opened =
         row.message === null
@@ -1460,14 +1461,14 @@ async function visitHeldMessages(
 export async function heldQueuedIdsWithKeys(
   db: HeldPageDb,
   queue: EmailQueueTables["queue"],
-  scope: string,
+  owner: { scope: string; dialect: string },
   keys: readonly string[],
   secrets: readonly string[]
 ): Promise<string[]> {
   if (keys.length === 0) return [];
   const wanted = new Set(keys);
   const found: string[] = [];
-  await visitHeldMessages(db, queue, scope, secrets, (id, message) => {
+  await visitHeldMessages(db, queue, owner, secrets, (id, message) => {
     const key = message ? callerKey(message) : undefined;
     if (key !== undefined && wanted.has(key)) found.push(id);
     return false;
@@ -1486,7 +1487,7 @@ export async function heldQueuedIdsWithKeys(
 export async function heldKeyMeets(
   db: HeldPageDb,
   queue: EmailQueueTables["queue"],
-  scope: string,
+  owner: { scope: string; dialect: string },
   key: string,
   message: QueuedMessage,
   secrets: readonly string[]
@@ -1495,7 +1496,7 @@ export async function heldKeyMeets(
   // cannot tell two copies of one message apart.
   const asStored = parsedMessage(messageText(message));
   let met: "none" | "repeat" | "different-message" = "none";
-  await visitHeldMessages(db, queue, scope, secrets, (_, held) => {
+  await visitHeldMessages(db, queue, owner, secrets, (_, held) => {
     if (held === undefined || callerKey(held) !== key) return false;
     met = isDeepStrictEqual(held, asStored) ? "repeat" : "different-message";
     return true;
@@ -1523,13 +1524,16 @@ export interface HeldPageDb {
 }
 
 /**
- * One page of `scope`'s held emails with a message, in id order after
- * `after`: ordered, so the page's last id is where the next one starts.
+ * One page of the caller's held emails with a message, in id order after
+ * `after`: ordered, so the page's last id is where the next one starts. The
+ * scope is matched byte for byte, as every read of a caller's own emails is:
+ * MySQL's default collation would match another caller's whose name differs
+ * only by an accent or a case.
  */
 async function heldPage(
   db: HeldPageDb,
   queue: EmailQueueTables["queue"],
-  scope: string,
+  owner: { scope: string; dialect: string },
   after: string | undefined
 ): Promise<HeldMessageRow[]> {
   return (await db
@@ -1537,7 +1541,10 @@ async function heldPage(
     .from(queue)
     .where(
       and(
-        eq(queue.scope, scope),
+        eq(queue.scope, owner.scope),
+        owner.dialect === "mysql"
+          ? sql`CAST(${queue.scope} AS BINARY) = CAST(${owner.scope} AS BINARY)`
+          : undefined,
         eq(queue.state, HELD_STATE),
         isNotNull(queue.message),
         after === undefined ? undefined : gt(queue.id, after)
