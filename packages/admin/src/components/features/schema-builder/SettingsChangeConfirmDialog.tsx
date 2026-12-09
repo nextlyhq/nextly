@@ -52,9 +52,14 @@ export function SettingsChangeConfirmDialog({
 }: SettingsChangeConfirmDialogProps): JSX.Element {
   // A save that changes no setting and only creates the field groups its fields use.
   const onlyCreates = settingChanges.length === 0;
+  // A workflow change moves review state, which the review says below the settings.
+  const changesWorkflow = settingChanges.some(
+    change => change.key === "workflow"
+  );
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent className="max-w-md">
+      {/* Held within the viewport: a tall review scrolls between its header and its buttons. */}
+      <AlertDialogContent className="max-h-[90dvh] max-w-md grid-rows-[auto_minmax(0,1fr)_auto]">
         <AlertDialogHeader>
           <AlertDialogTitle>
             Save {onlyCreates ? "the" : "the settings of the"}{" "}
@@ -64,11 +69,15 @@ export function SettingsChangeConfirmDialog({
           <AlertDialogDescription>
             {onlyCreates
               ? "Only these field groups are created. No stored value changes."
-              : "Only these settings change. No field or stored value does."}
+              : changesWorkflow
+                ? "Only these settings change. No field does; review state changes as below."
+                : "Only these settings change. No field or stored value does."}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <FieldGroupCreatesList groups={fieldGroupCreates} />
-        <SettingChangesList changes={settingChanges} />
+        <div className="min-h-0 space-y-4 overflow-y-auto">
+          <FieldGroupCreatesList groups={fieldGroupCreates} />
+          <SettingChangesList changes={settingChanges} />
+        </div>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={isApplying}>Cancel</AlertDialogCancel>
           <AlertDialogAction onClick={onConfirm} disabled={isApplying}>

@@ -1458,7 +1458,8 @@ describe.each(getConfiguredTestDialects())(
             locale: "es",
             translationStatus: true,
           });
-        const overview = (read.data as Record<string, unknown>)._translations as
+        const overview = (read.data as Record<string, unknown>)
+          ._translations as
           | Record<
               string,
               {
@@ -1502,9 +1503,7 @@ describe.each(getConfiguredTestDialects())(
           t!.adapter as unknown as {
             executeQuery(statement: string): Promise<unknown>;
           }
-        ).executeQuery(
-          'ALTER TABLE dc_alerts_locales DROP COLUMN _updated_at'
-        );
+        ).executeQuery("ALTER TABLE dc_alerts_locales DROP COLUMN _updated_at");
         expireCompanionReadiness(t!.adapter as never);
 
         expect(await saveAlert("es", { status: "draft" })).toMatchObject({
@@ -1514,7 +1513,12 @@ describe.each(getConfiguredTestDialects())(
         const row = await t!.adapter.selectOne<{
           _status: string;
         }>("dc_alerts_locales", {
-          where: { _parent: id, _locale: "es" },
+          where: {
+            and: [
+              { column: "_parent", op: "=", value: id },
+              { column: "_locale", op: "=", value: "es" },
+            ],
+          },
         });
         expect(row?._status).toBe("draft");
         // Nothing was recorded: no stamp said the language is behind.
@@ -1557,7 +1561,7 @@ describe.each(getConfiguredTestDialects())(
             executeQuery(statement: string): Promise<unknown>;
           }
         ).executeQuery(
-          'ALTER TABLE single_notice_locales DROP COLUMN _updated_at'
+          "ALTER TABLE single_notice_locales DROP COLUMN _updated_at"
         );
         expireCompanionReadiness(t!.adapter as never);
 
@@ -1568,7 +1572,12 @@ describe.each(getConfiguredTestDialects())(
         const row = await t!.adapter.selectOne<{
           _status: string;
         }>("single_notice_locales", {
-          where: { _parent: id, _locale: "es" },
+          where: {
+            and: [
+              { column: "_parent", op: "=", value: id },
+              { column: "_locale", op: "=", value: "es" },
+            ],
+          },
         });
         expect(row?._status).toBe("draft");
         // Nothing was recorded: no stamp said the language is behind.

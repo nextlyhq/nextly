@@ -28,7 +28,7 @@ import {
   takeFormEntries,
   type ReceiverDeps,
 } from "./receiver";
-import { FORM_SEND_LIMITS } from "./route";
+import { formSendLimits } from "./route";
 
 /** A simple form node, as a published page stores it. */
 function simpleForm(overrides: Partial<BlockNode> = {}): BlockNode {
@@ -50,10 +50,10 @@ function simpleForm(overrides: Partial<BlockNode> = {}): BlockNode {
 
 /**
  * A limiter that counts as the declared rule does: a window of
- * `FORM_SEND_LIMITS[FORM_SEND_RULE]` per key, on a clock the test holds.
+ * `formSendLimits()[FORM_SEND_RULE]` per key, on a clock the test holds.
  */
 function windowLimiter(clientKey: string | null = "203.0.113.9") {
-  const rule = FORM_SEND_LIMITS[FORM_SEND_RULE];
+  const rule = formSendLimits()[FORM_SEND_RULE];
   if (rule?.type !== "window") throw new Error("the send rule is a window");
   const [{ max, perMs }] = rule.windows;
   const counted = new Map<string, number[]>();
@@ -546,7 +546,7 @@ describe("what is refused before anything is read", () => {
 describe("sends per visitor address", () => {
   it("are declared as ten a minute", () => {
     expect(FORM_SENDS_PER_MINUTE).toBe(10);
-    expect(FORM_SEND_LIMITS[FORM_SEND_RULE]).toEqual({
+    expect(formSendLimits()[FORM_SEND_RULE]).toEqual({
       type: "window",
       windows: [{ max: 10, perMs: 60_000 }],
     });
