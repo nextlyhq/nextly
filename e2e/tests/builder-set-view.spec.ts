@@ -183,7 +183,7 @@ async function region(page: Page, area: "header" | "footer"): Promise<Locator> {
 }
 
 function settings(page: Page): Locator {
-  return page.getByRole("region", { name: "Header & footer set" });
+  return page.getByRole("region", { name: "Header & footer" });
 }
 
 async function openPagesPanel(page: Page): Promise<void> {
@@ -202,8 +202,8 @@ test("opens from its row in the Pages panel, its header and footer around the pl
   await openPageBuilder(page, await pageFor(page, "from-row"));
   await openPagesPanel(page);
   await page
-    .getByRole("list", { name: "Header & footer sets" })
-    .getByRole("link", { name: new RegExp(`^${SET}`) })
+    .getByRole("list", { name: "Headers & footers" })
+    .getByRole("link", { name: new RegExp(`^Header & footer: ${SET}`) })
     .click();
   await expectSetView(page);
   await expect(await region(page, "header")).toContainText(HEADER_TEXT);
@@ -341,7 +341,10 @@ test("the header is selected and edited in place, as on a page", async ({
   await expect(card).toContainText("To use a different header in this set");
   await card.getByRole("button", { name: "Edit header" }).click();
   const bar = page.locator(".nx-region-bar");
-  await expect(bar).toContainText(/^Editing the site header · changes show on/);
+  // Named for its set, which is not the site default.
+  await expect(bar).toContainText(
+    new RegExp(`^Editing the ${SET} header · changes show on`)
+  );
   await bar.getByRole("button", { name: "Done" }).click();
   await expect(bar).toHaveCount(0);
   // "its settings" goes back to the set's settings.
@@ -357,8 +360,8 @@ test("Back returns to the page it was opened from, asking first about unsaved ch
   await openPageBuilder(page, from);
   await openPagesPanel(page);
   await page
-    .getByRole("list", { name: "Header & footer sets" })
-    .getByRole("link", { name: new RegExp(`^${SET}`) })
+    .getByRole("list", { name: "Headers & footers" })
+    .getByRole("link", { name: new RegExp(`^Header & footer: ${SET}`) })
     .click();
   await expectSetView(page);
   await settings(page)

@@ -79,6 +79,10 @@ import {
   newExternalIdentityRow,
   type ExternalIdentityFacts,
 } from "../../../schemas/external-identities";
+import {
+  NOTICE_SETTINGS_TABLE,
+  noticeSettingsTables,
+} from "../../../schemas/notice-settings";
 import { NOTICES_TABLE, noticesTables } from "../../../schemas/notices";
 import { PLUGIN_SETTINGS_TABLE } from "../../../schemas/plugin-settings/table-name";
 import {
@@ -97,17 +101,28 @@ import type { EmailService } from "../../../services/email/email-service";
 import { serviceContainerFor } from "../../../services/service-container-for";
 import type { Logger } from "../../../services/shared";
 import { affectedRowCount } from "../../../shared/lib/affected-row-count";
+import { LockedBaseline } from "../../../shared/lib/locked-baseline";
 import { storageTypeToken } from "../../../shared/lib/plugin-storage";
 import { requireFilterValue } from "../../../shared/lib/require-filter-value";
+import {
+  sameStoredValue,
+  type StoredAs,
+} from "../../../shared/lib/same-stored-value";
 import { isUniqueViolation } from "../../../shared/lib/unique-violation";
 import type { UserConfig, UserFieldConfig } from "../../../users/config/types";
+import { rowLockServer } from "../../audit/audit-log-writer";
 import { eraseActorPersonalData } from "../../audit/erase-actor-personal-data";
 import { beginStaffUserDeletion } from "../../audit/erase-principal";
 import {
   buildAcceptInviteLink,
   generateInviteTokenValue,
 } from "../../auth/lib/invite-token";
+import {
+  lockSecurityActor,
+  type SecurityActor,
+} from "../../auth/services/api-key-service";
 import { refuseLinkingPublicRole } from "../../auth/services/public-role";
+import { lockAccountsInOrder } from "../../auth/services/security-actor";
 import {
   refuseGrantingSuperAdmin,
   rolesConferSuperAdmin,
@@ -119,6 +134,10 @@ import {
   type TokenTable,
 } from "../../auth/services/token-account-binding";
 import {
+  securityActorFor,
+  recordUserDeleted,
+} from "../../auth/services/user-role-service";
+import {
   entryStillReferenced,
   referrersHolding,
 } from "../../collections/services/entry-still-referenced";
@@ -127,6 +146,7 @@ import {
   eraseRecipientDeliveries,
   eraseUnnamedRecipientDeliveries,
 } from "../../email/erase-recipient";
+import { erasePersonFromJobActions } from "../../jobs/erase-person-from-job-actions";
 import { revalidateMedia } from "../../media/revalidate-media";
 import { pluginSettingsSecrets } from "../../plugins/settings-service";
 import { stopReleasesHolding } from "../../releases/early-stop";
@@ -147,6 +167,13 @@ import {
 } from "./last-super-admin";
 import { passwordColumns, updateUserEndingSessions } from "./password-write";
 import { activationChanges } from "./user-activation";
+import {
+  accountUnderLock,
+  creationVia,
+  creatorOf,
+  recordUserCreated,
+  recordUserUpdate,
+} from "./user-change-rows";
 import type { UserExtSchemaService } from "./user-ext-schema-service";
 
 /**
@@ -749,6 +776,28 @@ export class UserMutationService extends BaseService {
   }
 
   /**
+   * Whether the jobs table keeps who retried or cancelled each job, so a
+   * deletion erases the person from it. Asked of the catalogue through `tx`,
+   * the deletion's own transaction: catalogue reads cannot fail for a missing
+   * table or column, so asking inside it is safe, and it never opens another
+   * connection while the deletion holds one. A table without the column (a
+   * database not migrated since it arrived) has no such entries to erase, and
+   * a missing table reads the same way.
+   */
+  private async jobPersonActionsStored(tx: unknown): Promise<boolean> {
+    const marker = "nextly_jobs.person_actions";
+    if (this.erasableTables.has(marker)) return true;
+    const snapshot = await introspectLiveSnapshot(tx, this.dialect, [
+      "nextly_jobs",
+    ]);
+    const present = (
+      snapshot.tables.find(t => t.name === "nextly_jobs")?.columns ?? []
+    ).some(c => c.name === "person_actions");
+    if (present) this.erasableTables.add(marker);
+    return present;
+  }
+
+  /**
    * Check if cached ext data is stale (merged fields changed since last cache).
    * If stale, clear caches so they are regenerated on next access.
    */
@@ -853,14 +902,7 @@ export class UserMutationService extends BaseService {
    * value would be dropped rather than refused.
    */
   private customFieldShaper(): (fieldName: string, raw: unknown) => unknown {
-    const byName = new Map(
-      this.getEffectiveFields()
-        .filter(
-          (field): field is typeof field & { name: string } =>
-            "name" in field && typeof field.name === "string"
-        )
-        .map(field => [field.name, field])
-    );
+    const byName = this.customFieldsByName();
     return (fieldName, raw) => {
       const field = byName.get(fieldName);
       return field
@@ -870,6 +912,32 @@ export class UserMutationService extends BaseService {
             this.userExtSchemaService?.textColumnLength(field)
           )
         : raw;
+    };
+  }
+
+  /** The custom fields that have a name, by it. */
+  private customFieldsByName(): Map<string, UserFieldConfig> {
+    return new Map(
+      this.getEffectiveFields()
+        .filter(
+          (field): field is typeof field & { name: string } =>
+            "name" in field && typeof field.name === "string"
+        )
+        .map(field => [field.name, field])
+    );
+  }
+
+  /**
+   * How each custom field's `user_ext` column holds its value, by field
+   * name, for deciding whether a value written is the one already there:
+   * read from the column the field is stored in. A field whose column is not
+   * known compares as text, verbatim, so a value that differs at all moved.
+   */
+  private customFieldStoredAs(): (fieldName: string) => StoredAs {
+    const byName = this.customFieldsByName();
+    return fieldName => {
+      const field = byName.get(fieldName);
+      return (field && this.userExtSchemaService?.storedAs(field)) ?? "text";
     };
   }
 
@@ -888,6 +956,27 @@ export class UserMutationService extends BaseService {
   // gate is never held up by a large backlog; the scheduled drain owns bulk
   // pruning. Matches the collection/single write-path bound.
   private static readonly WRITE_PATH_PRUNE_BATCHES = 2;
+
+  /**
+   * The person an invite sent by `actor` comes from: a person themselves, and
+   * for an API key the account that made it, as the key acts for its maker.
+   * Null for the app's own code, a plugin's person, and a key no longer
+   * found: nobody to tell.
+   */
+  private async inviterOf(actor?: RequestActor): Promise<string | null> {
+    if (actor?.id === undefined) return null;
+    if (actor.type === "user") return actor.id;
+    if (actor.type !== "apiKey") return null;
+    // A key request whose key id was not resolved carries its maker's user id
+    // instead (`actorFromAuthContext`); no key has that id, so it keeps no
+    // sender, and nobody is told rather than someone guessed.
+    const [key] = await this.adapter.select<{ userId: unknown }>("api_keys", {
+      columns: ["userId"],
+      where: { and: [{ column: "id", op: "=", value: actor.id }] },
+      limit: 1,
+    });
+    return typeof key?.userId === "string" ? key.userId : null;
+  }
 
   /**
    * Record `user.created` in the SAME transaction that inserts the account.
@@ -1115,6 +1204,19 @@ export class UserMutationService extends BaseService {
       await this.withTransaction(async tx => {
         const txDb = tx as DrizzleTransactionLike;
 
+        // Who made the account, for its security row: the request's person
+        // or key, locked first as every change to people locks its actor;
+        // with none, the person arriving through the provider made it.
+        const creator = await creatorOf(txDb, "external", _context, newUserId);
+        if (!creator.madeThemselves) {
+          await lockSecurityActor(
+            txDb,
+            rowLockServer(this.adapter, this.dialect),
+            this.tables.users,
+            creator.by
+          );
+        }
+
         // Re-checked HERE, holding whatever account it finds: the check above
         // is a read, and the last remaining user could be deleted between it
         // and this insert.
@@ -1228,6 +1330,10 @@ export class UserMutationService extends BaseService {
           email,
           name: input.name,
           actor: _context ?? null,
+        });
+        await recordUserCreated(txDb, creator.by, newUserId, {
+          invited: false,
+          via: "external",
         });
       });
     } catch (err) {
@@ -1498,6 +1604,9 @@ export class UserMutationService extends BaseService {
       // hash, atomically with the user, guarantees the two never diverge:
       // either the user and their live link both exist, or neither does.
       const inviteValue = isInvite ? generateInviteTokenValue() : null;
+      // Who sends the invite, kept with it so they can be told when it is
+      // accepted. Read before the transaction opens.
+      const invitedBy = inviteValue ? await this.inviterOf(actor) : null;
 
       // Extract custom field values before the transaction
       const hasExt = this.hasCustomFields();
@@ -1516,6 +1625,7 @@ export class UserMutationService extends BaseService {
           userId: newUserId,
           tokenHash: inviteValue.tokenHash,
           expires: inviteValue.expiresAt,
+          invitedBy,
         });
       };
 
@@ -1523,6 +1633,8 @@ export class UserMutationService extends BaseService {
       // also uses — the two had drifted, and only one of them told anybody a
       // user existed.
       let userCreatedRecorded = false;
+      // How the account came to be, and who made it, for its security row.
+      const via = creationVia(caller, actor);
       const recordCreatedEvent = async (txDb: DrizzleTransactionLike) => {
         userCreatedRecorded = await this.recordUserCreatedInTx(txDb, {
           userId: newUserId,
@@ -1530,6 +1642,26 @@ export class UserMutationService extends BaseService {
           name: userData.name ?? null,
           actor: actor ?? null,
         });
+        await recordUserCreated(txDb, createdBy, newUserId, {
+          invited: isInvite,
+          via,
+        });
+      };
+      // Who made the account, read and locked in its transaction before the
+      // account's own rows, as every change to people locks its actor first.
+      let createdBy: SecurityActor | undefined;
+      const lockCreator = async (txDb: DrizzleTransactionLike) => {
+        const creator = await creatorOf(txDb, via, actor, newUserId);
+        createdBy = creator.by;
+        // The new account is not there to lock until it is inserted.
+        if (!creator.madeThemselves) {
+          await lockSecurityActor(
+            txDb,
+            rowLockServer(this.adapter, this.dialect),
+            this.tables.users,
+            createdBy
+          );
+        }
       };
 
       // A plugin's create holds an existing account for the length of the
@@ -1674,6 +1806,7 @@ export class UserMutationService extends BaseService {
       const insertAccount = async (txDb: DrizzleTransactionLike) => {
         const superAdminRoleId = await lockForBootstrap(txDb);
         await judgeRequestedRoles(txDb);
+        await lockCreator(txDb);
         await requireExistingAccount(txDb);
         await txDb.insert(users).values(values);
         // Before the first-administrator grant, which then finds an account
@@ -1871,11 +2004,14 @@ export class UserMutationService extends BaseService {
    * @throws NextlyError on DB errors via fromDatabaseError.
    *
    * @param caller - Who the write is made for; see {@link UserWriteCaller}.
+   * @param by - Who is making the change, named by the security rows of the
+   *   roles it gives or takes; none for trusted server code.
    */
   async updateUser(
     userId: number | string,
     changes: UpdateUserData,
-    caller: UserWriteCaller = "app"
+    caller: UserWriteCaller = "app",
+    by?: SecurityActor
   ): Promise<UserMutationResponse> {
     try {
       // The person's own to set, through their profile: refused here, first,
@@ -2148,21 +2284,42 @@ export class UserMutationService extends BaseService {
         ? this.getUserExtTable()
         : null;
       let userExtWriteFailed = false;
+      // The custom fields whose stored value the write moved, by name, for
+      // the update's security row. A form resends every field, so a field
+      // sent as it stands is not among them.
+      let customFieldsMoved: LockedBaseline<readonly string[]> | undefined;
+      const storedAs = this.customFieldStoredAs();
       const writeCustomFields = async (txDb: DrizzleTransactionLike) => {
         if (!customFieldTable) return;
         try {
           const now = new Date();
           // Required by Drizzle ORM — runtime-generated tables need untyped db access
           const db = txDb as unknown as DrizzleChain;
-          // Check if user_ext row exists. DrizzleChain await resolves
-          // to Record<string, unknown>[] already.
-          const existingExt = await db
-            .select({ id: customFieldTable.id })
-            .from(customFieldTable)
-            .where(eq(customFieldTable.user_id as Column, currentUser.id))
-            .limit(1);
+          // Check if user_ext row exists. The whole row, so what the update
+          // moves can be told from what it resends: read under the lock on
+          // the account's row this transaction already holds, and as a
+          // locking read of the row itself, so on MySQL it reads what is
+          // committed now rather than an earlier snapshot.
+          const existingExt = await LockedBaseline.read(
+            txDb
+              .select()
+              .from(customFieldTable)
+              .where(eq(customFieldTable.user_id as Column, currentUser.id)),
+            rowLockServer(this.adapter, this.dialect)
+          );
+          customFieldsMoved = LockedBaseline.derive(existingExt, rows => {
+            const stored = rows[0] ?? {};
+            return Object.keys(customFieldUpdates).filter(
+              name =>
+                !sameStoredValue(
+                  stored[name],
+                  customFieldUpdates[name],
+                  storedAs(name)
+                )
+            );
+          });
 
-          if (existingExt.length > 0) {
+          if (existingExt.value.length > 0) {
             // UPDATE existing row with changed fields only
             await db
               .update(customFieldTable)
@@ -2271,6 +2428,31 @@ export class UserMutationService extends BaseService {
                 txDb
               );
             }
+            // Who is making the change and the account changed, both locked
+            // before the account's row is written, in ascending id order
+            // (`lockAccountsInOrder`): the account changed exclusive, as the
+            // write below holds it; who is making it shared, unless it is
+            // the same account.
+            await lockAccountsInOrder(
+              txDb,
+              rowLockServer(this.adapter, this.dialect),
+              this.tables.users,
+              [
+                { userId: by?.userId },
+                { userId: String(currentUser.id), exclusive: true },
+              ]
+            );
+            // What the account holds, read under the exclusive lock on its
+            // row that the write below then holds, for the security rows: the
+            // account read before the transaction plans the write, and a
+            // change another request committed since would be counted as
+            // this one's, or a value this one sets back missed.
+            const accountBefore = await accountUnderLock(
+              txDb,
+              users,
+              rowLockServer(this.adapter, this.dialect),
+              String(currentUser.id)
+            );
             if (hasFieldUpdates && endsSessions) {
               await updateUserEndingSessions(txDb, this.tables, this.dialect, {
                 userId: currentUser.id,
@@ -2307,10 +2489,19 @@ export class UserMutationService extends BaseService {
               hasRoleUpdates = await services.userRoles.replaceUserRoles(
                 String(currentUser.id),
                 requestedRoleIds,
-                tx
+                tx,
+                by
               );
             }
             if (withCustomFields) await writeCustomFields(txDb);
+            // Last, in the same transaction: what the update moved, named.
+            await recordUserUpdate(txDb, by, String(currentUser.id), {
+              before: accountBefore,
+              written: hasFieldUpdates ? updateData : {},
+              ...(withCustomFields && customFieldsMoved
+                ? { customFieldsMoved }
+                : {}),
+            });
           });
         try {
           await writeAccount(customFieldTable !== null);
@@ -2925,13 +3116,17 @@ export class UserMutationService extends BaseService {
    * the public message stays generic. The id flows only through logContext.
    *
    * @param actor - Who initiated the delete, recorded for event attribution.
+   * @param by - Who the deletion's security row names, when the caller knows
+   *   better than `actor` can say: a Direct API call scoped to a key, whose
+   *   maker is the call's user. Omitted, it is found from `actor`.
    * @throws NextlyError(NOT_FOUND) when the user does not exist.
    * @throws NextlyError on DB errors via fromDatabaseError.
    */
   async deleteUser(
     userId: number | string,
     actor?: RequestActor,
-    caller: UserWriteCaller = "app"
+    caller: UserWriteCaller = "app",
+    by?: SecurityActor
   ): Promise<void> {
     const { users, userRoles, media } = this.tables;
     // A plugin may not remove an account that reaches super-admin. Checked
@@ -3066,6 +3261,9 @@ export class UserMutationService extends BaseService {
     // not run `nextly migrate` has no notices table, and a delete against it
     // would abort the transaction and the deletion with it.
     const noticesExist = await this.tablePresent(NOTICES_TABLE);
+    // Their notification settings, theirs alone: probed out here for the
+    // reason notices are.
+    const noticeSettingsExist = await this.tablePresent(NOTICE_SETTINGS_TABLE);
 
     // Which version of each document the person last looked at: theirs alone,
     // keyed by their id, so it goes with the account. Probed out here for the
@@ -3168,6 +3366,24 @@ export class UserMutationService extends BaseService {
           { kind: "delete", userId }
         );
 
+        // Who is deleting, and their account locked now: after the
+        // super-admin lock and before the account this removes, the order
+        // every change to people and their access locks in. Taken last,
+        // inside the deletion's security row, it would wait behind locks this
+        // deletion already holds.
+        // The account removed is locked with it, exclusive, in ascending id
+        // order (`lockAccountsInOrder`), and read again under that lock below.
+        const deletedBy = by ?? (await securityActorFor(txDb, actor));
+        await lockAccountsInOrder(
+          txDb,
+          rowLockServer(this.adapter, this.dialect),
+          users,
+          [
+            { userId: deletedBy?.userId },
+            { userId: String(userId), exclusive: true },
+          ]
+        );
+
         // Read the removed account's identity INSIDE the transaction, right
         // before the delete, so the event reports the row actually being
         // removed. Email and name are read (external systems key on email, not
@@ -3254,6 +3470,12 @@ export class UserMutationService extends BaseService {
         );
         await this.eraseOwnedRows(
           txDb,
+          noticeSettingsTables(this.dialect).nextlyNoticeSettings,
+          String(userId),
+          noticeSettingsExist
+        );
+        await this.eraseOwnedRows(
+          txDb,
           versionViewsTables(this.dialect).nextlyVersionViews,
           String(userId),
           versionViewsExist
@@ -3289,6 +3511,18 @@ export class UserMutationService extends BaseService {
             String(userId),
             new Date(),
             unstampedAuditTables
+          );
+        }
+        // The background jobs they retried or cancelled keep the action and
+        // when, without saying it was them. In the transaction for the same
+        // reason. By the id as stored, read from the locked preimage: an action
+        // records that spelling, and MySQL's usual collation finds an account
+        // by any letter case of it.
+        if (await this.jobPersonActionsStored(txDb)) {
+          await erasePersonFromJobActions(
+            txDb,
+            String(preimage.id),
+            this.dialect
           );
         }
 
@@ -3460,6 +3694,12 @@ export class UserMutationService extends BaseService {
               actor: actor ?? null,
             }
           );
+          // The security log's row for the deletion, last in its
+          // transaction: after every erasure above, so it is written once
+          // the person is gone and names them only by the account's id. On
+          // a database whose log is missing or behind the code the insert
+          // fails and is undone alone, and the deletion still commits.
+          await recordUserDeleted(txDb, actor, deletedBy, String(preimage.id));
         }
       });
     } catch (err) {

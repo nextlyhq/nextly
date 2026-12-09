@@ -69,7 +69,6 @@ import {
   NextlyError,
   resolvedCollectionView,
   respondMutation,
-  type PluginCollectionTransaction,
   type PluginRouteContext,
 } from "@nextlyhq/plugin-sdk";
 import { z } from "nextly/zod";
@@ -104,11 +103,7 @@ import {
   newBindingIssues,
   type BindingJudging,
 } from "./fields/binding-judgement";
-import {
-  JUDGEMENT_CONTEXT,
-  judgeInTransaction,
-  storedFingerprint,
-} from "./judged-writes";
+import { judgeUpdate, storedFingerprint } from "./judged-writes";
 import { readingAsUser, type ComponentStore } from "./library-route";
 import { readEntryBlocksFields } from "./templates/entry-content-fields";
 import {
@@ -283,14 +278,14 @@ export async function runPageAction(
   // Before the transaction opens: a save inside one does not read the schema
   // its bindings are judged against, so the dry run below can't see them.
   const unbindable = await bindingRefusals(ctx, page, field, data, read, setup);
-  const judged = await judgeInTransaction(
-    run => collections.withTransaction(run),
-    (tx: PluginCollectionTransaction) =>
-      collections.updateEntryInTransaction(tx, page.collection, page.id, data, {
-        ...options,
-        context: { [JUDGEMENT_CONTEXT]: true },
-      })
-  );
+  // The real update as a dry run, so a publish is judged on the working draft
+  // it promotes, in the language the page is written in.
+  const judged = await judgeUpdate(collections, {
+    collection: page.collection,
+    id: page.id,
+    data,
+    opts: options,
+  });
   const result = (
     dryRun: boolean,
     written: unknown,
@@ -331,7 +326,7 @@ export async function runPageAction(
   if (body.dryRun === true) {
     return {
       message: "Nothing was written: this is what the action would do.",
-      item: result(true, judged.written, []),
+      item: result(true, judged.written.item, []),
     };
   }
   // The answer is the committed write's: a hook may store something other
@@ -983,7 +978,7 @@ function planLayout(
   // field has no such fields to write.
   if (collection !== (ctx.self.collections[PAGES_SLUG] ?? PAGES_SLUG)) {
     throw refusedAction([
-      "Only the page builder's own pages choose a header & footer set.",
+      "Only the page builder's own pages choose a header & footer.",
     ]);
   }
   const layout = {

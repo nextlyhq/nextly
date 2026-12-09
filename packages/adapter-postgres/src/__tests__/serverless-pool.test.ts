@@ -78,6 +78,9 @@ beforeEach(() => {
     )
   );
   vi.stubEnv("DB_PROVIDER", "");
+  // Outside `next build` unless a case says otherwise, whatever the shell
+  // running the suite has set.
+  vi.stubEnv("NEXT_PHASE", "");
 });
 
 afterEach(() => {
@@ -108,6 +111,7 @@ describe("PostgreSQL pool outside Vercel", () => {
       max: 10,
       min: 0,
       idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 15000,
     });
     expect(attachDatabasePool).not.toHaveBeenCalled();
   });
@@ -118,13 +122,14 @@ describe("PostgreSQL pool on Vercel", () => {
     vi.stubEnv("VERCEL", "1");
   });
 
-  it("defaults to three connections, none kept open, idle ones closed after 5 s", async () => {
+  it("defaults to three connections, none kept open, idle ones closed after 5 s, a 5 s wait for one", async () => {
     await connected({ url: standardUrl });
 
     expect(lastPoolConfig()).toMatchObject({
       max: 3,
       min: 0,
       idleTimeoutMillis: 5000,
+      connectionTimeoutMillis: 5000,
     });
   });
 
@@ -148,6 +153,13 @@ describe("PostgreSQL pool on Vercel", () => {
       max: 3,
       min: 1,
       idleTimeoutMillis: 5000,
+    });
+
+    await connected({ url: standardUrl, pool: { connectionTimeoutMs: 12000 } });
+    expect(lastPoolConfig()).toMatchObject({
+      max: 3,
+      idleTimeoutMillis: 5000,
+      connectionTimeoutMillis: 12000,
     });
   });
 
@@ -175,7 +187,7 @@ describe("PostgreSQL pool on Vercel", () => {
       max: 3,
       min: 0,
       idleTimeoutMillis: 5000,
-      connectionTimeoutMillis: 15000,
+      connectionTimeoutMillis: 5000,
       statement_timeout: 15000,
       ssl: { rejectUnauthorized: true },
     });
@@ -202,6 +214,91 @@ describe("PostgreSQL pool on Vercel", () => {
     expect(adapter.isConnected()).toBe(true);
     expect(logger.warn).toHaveBeenCalledTimes(1);
     expect(logger.warn.mock.calls[0]?.[0]).toContain("@vercel/functions");
+  });
+});
+
+/** Whether a wait for a connection is a build's: 30 s or more, under Next.js's 60 s page limit. */
+function expectBuildWait(waitMs: unknown): void {
+  expect(waitMs).toBeGreaterThanOrEqual(30_000);
+  expect(waitMs).toBeLessThan(60_000);
+}
+
+describe("PostgreSQL pool inside next build on Vercel", () => {
+  beforeEach(() => {
+    vi.stubEnv("VERCEL", "1");
+    vi.stubEnv("NEXT_PHASE", "phase-production-build");
+  });
+
+  it("keeps the Vercel pool of three and waits for a connection as long as a build may", async () => {
+    await connected({ url: standardUrl });
+
+    const pool = lastPoolConfig();
+    expect(pool).toMatchObject({ max: 3, min: 0, idleTimeoutMillis: 5000 });
+    expectBuildWait(pool.connectionTimeoutMillis);
+  });
+
+  it("gives a Neon database the build's wait too, longer than its own 20 s", async () => {
+    await connected({
+      url: "postgres://user:pass@ep-quiet-sky-123.us-east-2.aws.neon.tech/app",
+    });
+
+    const pool = lastPoolConfig();
+    expect(pool).toMatchObject({
+      max: 3,
+      min: 0,
+      idleTimeoutMillis: 5000,
+      statement_timeout: 30000,
+      ssl: { rejectUnauthorized: true },
+    });
+    expectBuildWait(pool.connectionTimeoutMillis);
+  });
+
+  it("gives a Supabase database the build's wait too", async () => {
+    await connected({
+      url: "postgres://postgres.ref:pass@aws-0-us-east-1.pooler.supabase.com:6543/postgres",
+    });
+
+    const pool = lastPoolConfig();
+    expect(pool).toMatchObject({ max: 3, min: 0, idleTimeoutMillis: 5000 });
+    expectBuildWait(pool.connectionTimeoutMillis);
+  });
+
+  it("lets each pool setting the app gives replace only its own field", async () => {
+    await connected({ url: standardUrl, pool: { connectionTimeoutMs: 12000 } });
+    expect(lastPoolConfig()).toMatchObject({
+      max: 3,
+      min: 0,
+      idleTimeoutMillis: 5000,
+      connectionTimeoutMillis: 12000,
+    });
+
+    await connected({ url: standardUrl, pool: { max: 8 } });
+    expect(lastPoolConfig()).toMatchObject({ max: 8, idleTimeoutMillis: 5000 });
+    expectBuildWait(lastPoolConfig().connectionTimeoutMillis);
+
+    await connected({ url: standardUrl, pool: { min: 1 } });
+    expect(lastPoolConfig()).toMatchObject({ max: 3, min: 1 });
+    expectBuildWait(lastPoolConfig().connectionTimeoutMillis);
+
+    await connected({ url: standardUrl, pool: { idleTimeoutMs: 15000 } });
+    expect(lastPoolConfig()).toMatchObject({
+      max: 3,
+      idleTimeoutMillis: 15000,
+    });
+    expectBuildWait(lastPoolConfig().connectionTimeoutMillis);
+  });
+});
+
+describe("PostgreSQL pool inside next build off Vercel", () => {
+  it("keeps the server's pool and waits for a connection as long as a build may", async () => {
+    vi.stubEnv("VERCEL", "");
+    vi.stubEnv("NEXT_PHASE", "phase-production-build");
+
+    await connected({ url: standardUrl });
+
+    const pool = lastPoolConfig();
+    expect(pool).toMatchObject({ max: 10, min: 0, idleTimeoutMillis: 30000 });
+    expectBuildWait(pool.connectionTimeoutMillis);
   });
 });
 

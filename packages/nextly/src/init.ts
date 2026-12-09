@@ -264,12 +264,17 @@ function buildNextlyInstance(
     // stops at the class is absent from the documented `await getNextly()`
     // path, which is the one the REST handlers use.
     releases: directAPI.releases,
+    // The webhook endpoints, read only, forwarded for the same reason.
+    webhooks: directAPI.webhooks,
     // A subject's content events, forwarded for the same reason.
     contentEvents: directAPI.contentEvents,
     // A collection's private files, the checked download, for the same reason.
     files: directAPI.files,
     // A person's own notices, forwarded for the same reason.
     notices: directAPI.notices,
+    // AI: run, stream, embed, status and the usage hook, forwarded for the
+    // same reason.
+    ai: directAPI.ai,
 
     // A translated field and its source, forwarded for the same reason.
     translations: directAPI.translations,

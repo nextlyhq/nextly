@@ -491,7 +491,7 @@ function UpdatePatternForm({
   return (
     <ActionDialog
       title="Update a saved section"
-      description={`${subject} replaces the saved section's content. Pages that inserted it earlier keep their own copies.`}
+      description={`${subject} replaces the saved section's content. Pages that added it earlier keep their own copies.`}
       busy={busy}
       onClose={onClose}
       returnFocusTo={returnFocusTo}

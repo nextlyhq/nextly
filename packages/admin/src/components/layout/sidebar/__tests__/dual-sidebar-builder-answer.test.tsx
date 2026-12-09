@@ -43,6 +43,8 @@ vi.mock("@nextlyhq/ui", () => ({
   TooltipContent: () => null,
   // The rail's neutral shapes for entries not decided yet.
   Skeleton: () => <span data-testid="skeleton" />,
+  // Read by the rail's Search entry to name its shortcut (⌘K or Ctrl K).
+  detectApplePlatform: () => false,
 }));
 vi.mock("@admin/components/shared/ThemeAwareLogo", () => ({
   ThemeAwareLogo: () => null,
@@ -105,6 +107,19 @@ vi.mock("@admin/hooks/queries/useCollections", () => ({
     data: answers.contentLoading
       ? undefined
       : { items: [{ name: "posts", admin: {} }] },
+    isLoading: answers.contentLoading,
+    isError: false,
+  }),
+}));
+// The Content menu's read, which decides the rail's Content entry: the same one collection.
+vi.mock("@admin/hooks/queries/useContentMenu", () => ({
+  useContentMenuCollections: () => ({
+    data: answers.contentLoading ? undefined : [{ name: "posts", admin: {} }],
+    isLoading: answers.contentLoading,
+    isError: false,
+  }),
+  useContentMenuSingles: () => ({
+    data: answers.contentLoading ? undefined : [],
     isLoading: answers.contentLoading,
     isError: false,
   }),

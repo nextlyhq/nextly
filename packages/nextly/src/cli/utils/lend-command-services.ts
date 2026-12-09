@@ -14,6 +14,10 @@
  *   through the hand-off revalidator; the scopes are read from the registry
  *   services; and the expiry is queued ahead of the change as a job, so one that
  *   cannot be recorded is still owed to the app's next jobs run.
+ * The command's own logger is lent too, as the `logger` every service built
+ * on the container logs through: without it they fall back to the console
+ * logger, which prints every debug line on standard output, where a command's
+ * result is read, whatever `--verbose` says.
  * Lent for the command's write, and taken back after.
  *
  * @module cli/utils/lend-command-services
@@ -35,7 +39,7 @@ import { FieldGroupRegistryService } from "../../services/field-groups";
 import type { Logger } from "../../services/shared";
 
 /**
- * Runs `run` with `adapter` lent to the service container, with the services
+ * Runs `run` with `adapter` and `logger` lent to the service container, with the services
  * built on it that a grants change and the workflows' judgement read, and the
  * tag expiry ledger on it installed; takes all of it back after, whether `run`
  * resolved or threw. A process that already registered any of these (a server,
@@ -68,6 +72,7 @@ export async function withCommandServicesLent<T>(
   const lent = container.restore(
     lending
       .register("adapter", () => adapter)
+      .register("logger", () => logger)
       .registerSingleton("cacheRevalidator", () => createDefaultRevalidator())
       .registerSingleton(
         "collectionRegistryService",

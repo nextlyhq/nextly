@@ -116,7 +116,9 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   // Columns picker's is: never a header & footer set.
   "canvas/collection-list-picker.tsx": ["{…} · choose a starting layout"],
   // The Style tab's Layout section, where a container's Content width is.
-  "core-block-placement.fixture.ts": ["Layout"],
+  "inspector/core-block-placement.fixture.ts": ["Layout"],
+  // The Style tab's Layout section, which the standard groups list.
+  "inspector/standard-style-groups.fixture.ts": ["Layout"],
   // A Gallery's Layout section, the one its block places "When clicked" in,
   // holding how its pictures sit: Columns and On mobile.
   "inspector/content/gallery-fields.tsx": ["Layout"],
@@ -125,6 +127,14 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   "panels/add/inserter-palette.ts": ["Layout"],
   // The Style tab's Layout section.
   "inspector/inspector-sections.ts": ["Layout"],
+  // The spacing steps and corners a new site's Design starts with, which a
+  // site may add or drop: values, never a design copied once.
+  "glossary/editor-words.ts": [
+    "Add the starter spacing and radius",
+    "Remove the starter spacing steps and corners",
+    "The file brings its own spacing and radius. The starter 2XS … 3XL steps and Small … Round corners are unchanged and unused.",
+    "Starter values",
+  ],
   // A header or footer the site's own code draws around the canvas.
   "canvas/site-chrome-cues.tsx": [
     "Part of your site’s layout",
@@ -152,7 +162,7 @@ describe("the editor's words", () => {
   it("reads the files it claims to", () => {
     expect(files.map(file => fromSrc(file))).toEqual(
       expect.arrayContaining([
-        "editor-words.ts",
+        "glossary/editor-words.ts",
         "shell/builder-commands.ts",
         "canvas/toolbar-actions.ts",
         "panels/add/insert-panel.tsx",

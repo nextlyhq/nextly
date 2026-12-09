@@ -1,17 +1,12 @@
 /**
  * Serve files stored by the local disk adapter, at the URLs it hands out.
  *
- * The local adapter writes into `public/uploads` and gives each file a URL
- * under `/uploads`, which Next.js serves as a static file. But `next start`
- * reads `public/` ONCE, when it starts, and serves only the files that were
- * there: a file uploaded afterwards answers 404 until the server restarts.
- * `next dev` reads the folder on every request, which is why the gap shows
- * only in production.
- *
- * Mounted at the adapter's URL as a catch-all route, this answers exactly the
- * requests Next.js has no static file for, since Next.js checks `public/`
- * before any dynamic route. So a file present at start is still served by
- * Next.js, and one uploaded since is served here, at the same URL.
+ * The local adapter writes into `.nextly/uploads`, outside `public/`, and
+ * gives each file a URL under `/uploads`. Next.js has no static file there,
+ * so every request for one reaches this route, mounted at the adapter's URL
+ * as a catch-all. A site whose files are still in `public/uploads` (not yet
+ * moved by `nextly media move-uploads`) has those served by Next.js as
+ * static files, which it checks before any route, and the rest here.
  *
  * ```typescript
  * // src/app/uploads/[...path]/route.ts
@@ -30,30 +25,41 @@
  * media, every request here is 404: those files have their own URLs on their
  * own hosts and never pass through this route.
  *
- * Uploaded media is public, as it is when Next.js serves it, so this asks for
- * no session. It is mounted outside `/admin` on purpose: the admin's session
- * cookie is scoped to `/admin`, and public assets should neither carry it nor
- * share the admin API's rate limits.
+ * A file is served to whoever may read the media library, asked as the media
+ * route asks it for an item's own file (`/api/media/<id>/raw`):
+ * - while the Public role reads media, to anyone, kept by any cache as long
+ *   as its key allows;
+ * - otherwise to a caller whose credential (an API key, or a session where
+ *   one reaches this path) may read media, kept by nobody (`private,
+ *   no-store`), so a shared cache never hands a gated file to someone this
+ *   route would refuse;
+ * - otherwise not at all: 404, the answer for a file that is not there.
+ * It is mounted outside `/admin` on purpose: the admin's session cookie is
+ * scoped to `/admin`, and public assets should neither carry it nor share
+ * the admin API's rate limits.
  *
  * @module api/uploads
  */
+import {
+  isErrorResponse,
+  requireCollectionAccess,
+  requirePermission,
+} from "../auth/middleware";
+import { visitorReadsSystemResource } from "../auth/resource-readable";
 import type { SanitizedNextlyConfig } from "../collections/config/define-config";
-import { genericPublicMessage } from "../errors/error-codes";
+import { SYSTEM_READ_POLICY } from "../domains/auth/system-write-policy";
 import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly, getNextly } from "../init";
-import { acceptedMimeFromFilename } from "../services/upload-validation/mime";
-import { isGeneratedStorageKey } from "../storage/adapters/base-adapter";
 import {
   asLocalStorageAdapter,
   markLocalUploadsRouteLoaded,
   type LocalStorageAdapter,
-  type OpenedStoredFile,
 } from "../storage/adapters/local-adapter";
-import { getMediaStorage } from "../storage/storage";
-import { getSvgSecurityHeaders, isSvgMimeType } from "../storage/svg-security";
+import { getMediaStorage, type MediaStorage } from "../storage/storage";
 
 import { buildErrorResponse } from "./error-response";
 import { readOrGenerateRequestId } from "./request-id";
+import { answerWithStoredFile } from "./stored-file-response";
 import { withErrorHandler } from "./with-error-handler";
 
 // ============================================================
@@ -70,210 +76,138 @@ export interface UploadsHandlerOptions {
 }
 
 // ============================================================
-// Content type
-// ============================================================
-
-/** How a stored file is labelled: its type, and whether it downloads rather than displays. */
-interface ServedType {
-  contentType: string;
-  attachment: boolean;
-}
-
-/**
- * The type a stored file is served as, by its name, as Next.js serves a
- * static file. The name is resolved by `acceptedMimeFromFilename`, the same
- * resolver an upload is validated with, so a file is served as the type it
- * was accepted as. A file of a type the default formats do not name (an
- * install can accept more) is sent as a download of unknown type, so a
- * browser never renders bytes this route cannot vouch for.
- *
- * @param storedPath - The stored path, whose file name decides
- */
-function servedTypeFor(storedPath: string): ServedType {
-  const name = storedPath.slice(storedPath.lastIndexOf("/") + 1);
-  const known = acceptedMimeFromFilename(name);
-  return known
-    ? { contentType: known, attachment: false }
-    : { contentType: "application/octet-stream", attachment: true };
-}
-
-// ============================================================
-// Caching
-// ============================================================
-
-/**
- * A generated key names bytes written once (see `isGeneratedStorageKey`),
- * so a year and `immutable` is true of it. Anything else in the folder can
- * change under the same name, so it is revalidated on every use.
- */
-const IMMUTABLE = "public, max-age=31536000, immutable";
-const REVALIDATE = "public, max-age=0, must-revalidate";
-
-/**
- * A validator from the descriptor's own size and modification time, as
- * Next.js's static serving builds one. Strong rather than weak, because a
- * range request may only be resumed against a strong validator.
- */
-function entityTag(file: OpenedStoredFile): string {
-  return `"${file.size.toString(16)}-${Math.floor(file.modified.getTime()).toString(16)}"`;
-}
-
-/** Whether an `If-None-Match` list names this tag (or is `*`). */
-function noneMatchHits(header: string, tag: string): boolean {
-  return header
-    .split(",")
-    .map(part => part.trim().replace(/^W\//, ""))
-    .some(part => part === "*" || part === tag);
-}
-
-/**
- * Whether the client's copy is current, by `If-None-Match` when it sent one
- * and by `If-Modified-Since` only when it did not, as HTTP orders them.
- */
-function notModified(request: Request, tag: string, modified: Date): boolean {
-  const noneMatch = request.headers.get("if-none-match");
-  if (noneMatch !== null) return noneMatchHits(noneMatch, tag);
-  const since = Date.parse(request.headers.get("if-modified-since") ?? "");
-  if (Number.isNaN(since)) return false;
-  // HTTP dates carry whole seconds, so the file's time is compared at that grain.
-  return Math.floor(modified.getTime() / 1000) <= Math.floor(since / 1000);
-}
-
-// ============================================================
-// Ranges
-// ============================================================
-
-/** The answer to a `Range` header: a span to send, a span that cannot be sent, or the whole file. */
-type RangeAnswer =
-  | { kind: "whole" }
-  | { kind: "partial"; start: number; end: number }
-  | { kind: "unsatisfiable" };
-
-/**
- * Read a `Range` header against a file of `size` bytes.
- *
- * One span is honoured, in any of its three spellings: `bytes=0-99`,
- * `bytes=100-` and the suffix `bytes=-100`. Media players ask for one span at
- * a time. A header asking for several, or one that does not parse, is
- * answered with the whole file, which HTTP permits for any range request.
- * A span starting past the end is the one refusal, 416.
- */
-function readRange(header: string | null, size: number): RangeAnswer {
-  if (header === null) return { kind: "whole" };
-  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
-  if (!match) return { kind: "whole" };
-  const [, from, to] = match;
-  if (from === "" && to === "") return { kind: "whole" };
-
-  if (from === "") {
-    const suffix = Number(to);
-    if (suffix === 0) return { kind: "unsatisfiable" };
-    if (size === 0) return { kind: "unsatisfiable" };
-    return {
-      kind: "partial",
-      start: Math.max(0, size - suffix),
-      end: size - 1,
-    };
-  }
-
-  const start = Number(from);
-  if (start >= size) return { kind: "unsatisfiable" };
-  const end = to === "" ? size - 1 : Math.min(Number(to), size - 1);
-  if (end < start) return { kind: "whole" };
-  return { kind: "partial", start, end };
-}
-
-/**
- * Whether a range request may be answered with a range: always without
- * `If-Range`, and with it only while the client's validator still names
- * this file, so a resumed download never splices two versions together.
- */
-function rangeStillApplies(
-  request: Request,
-  tag: string,
-  modified: Date
-): boolean {
-  const ifRange = request.headers.get("if-range");
-  if (ifRange === null) return true;
-  if (ifRange.startsWith('"')) return ifRange === tag;
-  const date = Date.parse(ifRange);
-  return (
-    !Number.isNaN(date) &&
-    Math.floor(modified.getTime() / 1000) === Math.floor(date / 1000)
-  );
-}
-
-// ============================================================
 // Responses
 // ============================================================
 
-/** The one answer for every file this route will not send. */
-function notFound(request: Request): Response {
-  return buildErrorResponse(NextlyError.notFound(), {
+/**
+ * The one answer for every stored file not sent, here and at the admin's
+ * file route: 404, as if absent, and kept by nobody, since a refusal can
+ * turn into a file once the caller may read it.
+ *
+ * @experimental
+ */
+export function storedFileRefusal(request: Request): Response {
+  const response = buildErrorResponse(NextlyError.notFound(), {
     requestId: readOrGenerateRequestId(request),
   });
+  response.headers.set("Cache-Control", "no-store");
+  return response;
 }
 
+/** How a file is kept by those it is sent to: by any cache, or by none. */
+const KEPT_BY_NOBODY = "private, no-store";
+
+/** Who may be sent a file: anyone, the request's caller alone, or nobody. */
+type Reader = "anyone" | "caller" | null;
+
 /**
- * The headers every answer about a found file carries, 304 included.
- * `nosniff` on all of them, so a browser takes the stated type rather than
- * guessing one from the bytes; and an SVG, which a browser runs scripts in
- * when it is opened directly, gets the policy that forbids them.
+ * Who may read one collection's files: `"anyone"` while a visitor may read
+ * it, a caller whose credential may (`"caller"`), or nobody (`null`). The
+ * media library is asked as the media route asks it for an item's own file;
+ * any other collection by its own gate, as its entry routes ask it. The
+ * visitor is asked first, so a public file's answer is the same for everyone
+ * and any cache may keep it.
  */
-function fileHeaders(
-  storedPath: string,
-  file: OpenedStoredFile,
-  tag: string
-): Headers {
-  const type = servedTypeFor(storedPath);
-  const headers = new Headers({
-    "Content-Type": type.contentType,
-    "X-Content-Type-Options": "nosniff",
-    "Accept-Ranges": "bytes",
-    ETag: tag,
-    "Last-Modified": file.modified.toUTCString(),
-    "Cache-Control": isGeneratedStorageKey(storedPath) ? IMMUTABLE : REVALIDATE,
-  });
-  if (isSvgMimeType(type.contentType)) {
-    for (const [name, value] of Object.entries(getSvgSecurityHeaders())) {
-      headers.set(name, value);
-    }
+async function readerOfCollection(
+  request: Request,
+  slug: string
+): Promise<Reader> {
+  if (slug === SYSTEM_READ_POLICY.media.read.resource) {
+    if (await visitorReadsSystemResource(slug)) return "anyone";
+    const auth = await requirePermission(request, "read", slug);
+    return isErrorResponse(auth) ? null : "caller";
   }
-  if (type.attachment) headers.set("Content-Disposition", "attachment");
-  return headers;
+  // The same gate asked of a request carrying no credential: the visitor's
+  // answer, `null` when the Public role (and the collection's rule) admit it.
+  const asVisitor = await requireCollectionAccess(
+    new Request(request.url),
+    "read",
+    slug,
+    { method: "GET", params: {}, admitsVisitor: true }
+  );
+  if (asVisitor === null) return "anyone";
+  const auth = await requireCollectionAccess(request, "read", slug);
+  return isErrorResponse(auth) ? null : "caller";
 }
 
 /**
- * The bytes from `start` to `end` inclusive, read from the open descriptor
- * as the client takes them, and the descriptor closed when the last one is
- * sent or the client goes away. Memory holds one chunk at a time, whatever
- * the file's size.
+ * Who may be sent a file that can belong to any of `collections`: whoever
+ * may read every one of them, so an address is never answered wider than its
+ * narrowest grant. None is nobody.
+ *
+ * @experimental
  */
-function bodyStream(
-  file: OpenedStoredFile,
-  start: number,
-  end: number
-): ReadableStream<Uint8Array> {
-  const stream = file.handle.createReadStream({ start, end, autoClose: true });
-  return new ReadableStream<Uint8Array>({
-    start(controller) {
-      stream.on("data", (chunk: Buffer | string) => {
-        const bytes = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
-        controller.enqueue(new Uint8Array(bytes));
-        // Paused until the client asks for more, so a slow reader is not
-        // fed the file faster than it can take it.
-        if ((controller.desiredSize ?? 0) <= 0) stream.pause();
-      });
-      stream.once("end", () => controller.close());
-      stream.once("error", error => controller.error(error));
-    },
-    pull() {
-      stream.resume();
-    },
-    cancel() {
-      stream.destroy();
-    },
+export async function readerOfCollections(
+  request: Request,
+  collections: readonly string[]
+): Promise<Reader> {
+  if (collections.length === 0) return null;
+  let reader: Reader = "anyone";
+  for (const slug of collections) {
+    const one = await readerOfCollection(request, slug);
+    if (one === null) return null;
+    if (one === "caller") reader = "caller";
+  }
+  return reader;
+}
+
+/** A collection's configured prefix as a folder (`docs/`), or "" for none. */
+function prefixFolder(storage: MediaStorage, slug: string): string {
+  const prefix = storage.getCollectionConfig(slug)?.prefix?.replace(/^\/+/, "");
+  return prefix ? prefix.replace(/\/*$/, "/") : "";
+}
+
+/**
+ * The collections whose files `adapter` keeps that `storedPath` can belong
+ * to. Asked of the storage's routing alone, never of the database:
+ * - every collection routed to `adapter` (the media library when it is the
+ *   one media is stored in);
+ * - narrowed to those whose `prefix` is the longest one `storedPath` starts
+ *   with, or, when none does, to those without a prefix;
+ * - all of them when that leaves none, so a reader must read each.
+ */
+function collectionsHolding(
+  storage: MediaStorage,
+  adapter: LocalStorageAdapter,
+  storedPath: string
+): string[] {
+  const slugs = new Set<string>([SYSTEM_READ_POLICY.media.read.resource]);
+  for (const plugin of storage.getPlugins()) {
+    for (const slug of Object.keys(plugin.collections)) slugs.add(slug);
+  }
+  const routed = [...slugs].filter(
+    slug => asLocalStorageAdapter(storage.getAdapterOrNull(slug)) === adapter
+  );
+  const prefixed = routed.filter(slug => {
+    const folder = prefixFolder(storage, slug);
+    return folder !== "" && storedPath.startsWith(folder);
   });
+  if (prefixed.length > 0) {
+    const longest = Math.max(
+      ...prefixed.map(slug => prefixFolder(storage, slug).length)
+    );
+    return prefixed.filter(
+      slug => prefixFolder(storage, slug).length === longest
+    );
+  }
+  const unprefixed = routed.filter(slug => prefixFolder(storage, slug) === "");
+  return unprefixed.length > 0 ? unprefixed : routed;
+}
+
+/**
+ * The collections a stored address can belong to, or null when no local
+ * storage gives out addresses like it (a public image of the site's own).
+ * The ONE answer to that question, for the uploads route and the admin's
+ * file route alike: a reader must read each collection it names.
+ *
+ * @param urlPath - The address, percent-encoded as a URL path
+ * @experimental
+ */
+export function collectionsOfAddress(urlPath: string): string[] | null {
+  const found = findStoredPath(urlPath);
+  return found === null
+    ? null
+    : collectionsHolding(getMediaStorage(), found.adapter, found.storedPath);
 }
 
 /**
@@ -302,7 +236,12 @@ function findStoredPath(
   let best: { adapter: LocalStorageAdapter; storedPath: string } | null = null;
   for (const candidate of candidates) {
     const adapter = asLocalStorageAdapter(candidate);
-    const storedPath = adapter?.storedPathForUrl(urlPath) ?? null;
+    // Judged and opened by the one canonical key the address names, so a
+    // path spelled to look like another folder's is judged as the file it
+    // opens.
+    const decoded = adapter?.storedPathForUrl(urlPath) ?? null;
+    const storedPath =
+      decoded === null ? null : (adapter?.canonicalKey(decoded) ?? null);
     if (!adapter || storedPath === null) continue;
     if (
       best === null ||
@@ -312,88 +251,6 @@ function findStoredPath(
     }
   }
   return best;
-}
-
-/** The span a range answer sends, the whole file when it names none. */
-function spanOf(
-  range: RangeAnswer,
-  size: number
-): { start: number; end: number; partial: boolean } {
-  return range.kind === "partial"
-    ? { start: range.start, end: range.end, partial: true }
-    : { start: 0, end: size - 1, partial: false };
-}
-
-/** Close the file and answer with headers only. */
-async function headersOnly(
-  file: OpenedStoredFile,
-  status: number,
-  headers: Headers
-): Promise<Response> {
-  await file.handle.close();
-  return new Response(null, { status, headers });
-}
-
-/**
- * The refusal of a span past the end of the file: the canonical error, with
- * the `Content-Range` HTTP requires, which states the file's size so the
- * client can ask again for a span that exists. The file opened to learn that
- * size is closed first, since nothing is read from it.
- */
-async function rangeNotSatisfiable(
-  request: Request,
-  file: OpenedStoredFile
-): Promise<Response> {
-  await file.handle.close();
-  const response = buildErrorResponse(
-    new NextlyError({
-      code: "RANGE_NOT_SATISFIABLE",
-      publicMessage: genericPublicMessage("RANGE_NOT_SATISFIABLE"),
-    }),
-    { requestId: readOrGenerateRequestId(request) }
-  );
-  response.headers.set("Content-Range", `bytes */${file.size}`);
-  response.headers.set("Accept-Ranges", "bytes");
-  return response;
-}
-
-/**
- * Answer a request for an opened file: 304 for a current copy, 416 for a
- * span past its end, otherwise the file or the asked-for span of it.
- *
- * @param withBody - False for HEAD, which states the headers and sends nothing
- */
-async function answerWithFile(
-  request: Request,
-  storedPath: string,
-  file: OpenedStoredFile,
-  withBody: boolean
-): Promise<Response> {
-  const tag = entityTag(file);
-  const headers = fileHeaders(storedPath, file, tag);
-
-  if (notModified(request, tag, file.modified)) {
-    headers.delete("Content-Type");
-    return headersOnly(file, 304, headers);
-  }
-
-  const range: RangeAnswer = rangeStillApplies(request, tag, file.modified)
-    ? readRange(request.headers.get("range"), file.size)
-    : { kind: "whole" };
-  if (range.kind === "unsatisfiable") {
-    return rangeNotSatisfiable(request, file);
-  }
-
-  const { start, end, partial } = spanOf(range, file.size);
-  headers.set("Content-Length", String(Math.max(0, end - start + 1)));
-  if (partial) {
-    headers.set("Content-Range", `bytes ${start}-${end}/${file.size}`);
-  }
-  const status = partial ? 206 : 200;
-
-  // An empty file, or a HEAD request: the headers say everything.
-  if (!withBody || file.size === 0) return headersOnly(file, status, headers);
-  return new Response(bodyStream(file, start, end), { status, headers });
 }
 
 /**
@@ -406,11 +263,39 @@ async function serveStoredFile(
   request: Request,
   withBody: boolean
 ): Promise<Response> {
-  const found = findStoredPath(new URL(request.url).pathname);
-  if (found === null) return notFound(request);
+  const urlPath = new URL(request.url).pathname;
+  const collections = collectionsOfAddress(urlPath);
+  if (collections === null) return storedFileRefusal(request);
+  // Asked before the file is opened: who may read it decides whether it is
+  // looked for at all.
+  const reader = await readerOfCollections(request, collections);
+  if (reader === null) return storedFileRefusal(request);
+  const answer = await answerForStoredAddress(request, urlPath, {
+    withBody,
+    ...(reader === "caller" ? { cacheControl: KEPT_BY_NOBODY } : {}),
+  });
+  return answer ?? storedFileRefusal(request);
+}
+
+/**
+ * Answer with the local file a stored address names (`/uploads/<key>`), or
+ * null when no local storage holds a file there. The one way a stored local
+ * file is found and sent, for the uploads route and for any route that has
+ * already decided the caller may read it (the admin's gated mount).
+ *
+ * @param urlPath - The address the file was given, percent-encoded as a URL path
+ * @experimental
+ */
+export async function answerForStoredAddress(
+  request: Request,
+  urlPath: string,
+  options: { withBody: boolean; cacheControl?: string }
+): Promise<Response | null> {
+  const found = findStoredPath(urlPath);
+  if (found === null) return null;
   const file = await found.adapter.openForServing(found.storedPath);
-  if (file === null) return notFound(request);
-  return answerWithFile(request, found.storedPath, file, withBody);
+  if (file === null) return null;
+  return answerWithStoredFile(request, found.storedPath, file, options);
 }
 
 // ============================================================

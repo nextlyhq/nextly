@@ -131,8 +131,8 @@
 }
 
 /*
- * "Show built-in colours", the last thing in the Colours tab: a checkbox on
- * a 24px line and its hint under the label.
+ * "Show built-in colours", at the Colours tab's foot: a switch on a 24px
+ * line and its hint under the label.
  */
 .nx-built-in-colours {
   display: flex;
@@ -153,10 +153,10 @@
   font-weight: 400;
 }
 
-/* Under the label, past the checkbox and the gap beside it. */
+/* Under the label, past the switch (2rem wide) and the gap beside it. */
 .nx-built-in-colours__hint {
   margin: 0;
-  padding-inline-start: calc(1rem + 0.4375rem);
+  padding-inline-start: calc(2rem + 0.4375rem);
   color: var(--nx-muted-foreground);
   font-size: var(--text-xs);
   line-height: 1.4;

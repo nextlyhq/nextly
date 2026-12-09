@@ -20,7 +20,9 @@ import type { PreviewViewportsDeclaration } from "nextly/config";
 import { DELETE_COMPONENT_REPLACEMENT_COMPONENT } from "../builder-view";
 import { COMPONENTS_SLUG } from "../collections/components";
 import type { PagesCollectionOptions } from "../collections/pages";
+import { pagesAddress } from "../collections/pages-address";
 import { withRegisteredLooks } from "../core-looks";
+import type { SiteHomePage } from "../home-page/option";
 import { DEFAULT_COMPONENT_STORE, type ComponentStore } from "../library-route";
 import { MOST_PAGE_READS } from "../page-allowance";
 import { previewViewportsFromSiteStyle } from "../preview-viewports";
@@ -54,8 +56,20 @@ export function pagesOptions(
     ...(opts.pagePreviewPath === undefined
       ? {}
       : { previewPath: opts.pagePreviewPath }),
+    ...pagesPublicAddress(opts),
     ...(pagePreviewBreakpoints(opts, configStyle) ?? {}),
   };
+}
+
+/**
+ * The pages' public address, where the host's `pagePreviewPath` can be one
+ * (`pagesAddress` says when it can't, and the start warns).
+ */
+function pagesPublicAddress(
+  opts: PageBuilderOptions
+): Pick<PagesCollectionOptions, "publicAddress"> {
+  const answer = pagesAddress(opts.pagePreviewPath);
+  return "address" in answer ? { publicAddress: answer.address } : {};
 }
 
 /**
@@ -96,7 +110,12 @@ function pagePreviewBreakpoints(
       reader: async () => {
         const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
         const nextly = await getCachedNextly();
-        return { findSingle: args => nextly.findSingle(args) };
+        // Trusted unless the call says otherwise: the preview's sizes come
+        // from the site style for whoever is editing.
+        return {
+          findSingle: args =>
+            nextly.findSingle({ overrideAccess: true, ...args }),
+        };
       },
       // The code tier, which always holds the core blocks' looks.
       defaults: configStyle,
@@ -243,6 +262,17 @@ export interface PageBuilderOptions {
    * @experimental Settles with the editor's page data meter.
    */
   maxQueries?: number;
+  /**
+   * How many forms one visitor address may send a minute through the page
+   * builder's form receiver, with or without JavaScript. Past it, a send is
+   * turned away and the visitor is told to try again. Counted in the
+   * deployment's shared limit store (`rateLimit.store`); where the address
+   * cannot be read (`security.trustProxy` is off), every visitor shares one
+   * allowance. A whole number from 1 to 10,000. Defaults to 10.
+   *
+   * @experimental Settles with the form receiver.
+   */
+  formSendsPerMinute?: number;
   /**
    * The site's named queries: a collection list's custom sources, made with
    * `defineNamedQuery` from `@nextlyhq/plugin-sdk/blocks`. Registered on each
@@ -454,6 +484,23 @@ export interface PageBuilderOptions {
   siteHeaderFooter?: SiteHeaderFooter;
 
   /**
+   * Who decides what the site serves at `/`.
+   *
+   * - `"pages"` (the default): an author chooses one of the site's pages as
+   *   its home page, and the site's content route (`createContentPage` or
+   *   `createPublicContentPage` over `pageBuilderContent()`, in an optional
+   *   catch-all `[[...slug]]` at the site's root) serves it at `/`.
+   * - `"code"`: the site's own route file for `/`. Set this on a site whose
+   *   `/` is a page of its own code, so authors are not offered a choice the
+   *   site never serves.
+   *
+   * Read once at boot. Any other value is refused then, naming the option.
+   *
+   * @experimental Settles with the home page.
+   */
+  siteHomePage?: SiteHomePage;
+
+  /**
    * The viewport widths the pages preview offers.
    *
    * Defaults to **this site's own breakpoints**, read from the `site-style`
@@ -589,6 +636,12 @@ export function adminClientConfig(
     ...(opts.siteHeaderFooter === undefined
       ? {}
       : { siteHeaderFooter: opts.siteHeaderFooter }),
+    // Who decides what `/` serves, so the admin offers the home page choice
+    // only where the site serves it. Written as the host stated it, after
+    // `pageBuilder` refused anything else; absent is the default.
+    ...(opts.siteHomePage === undefined
+      ? {}
+      : { siteHomePage: opts.siteHomePage }),
     // The RESOLVED defaults tier rather than the raw option, so the canvas and
     // the validator read one answer. Plain data: tokens, fonts, classes and
     // breakpoints all serialize, and none of it is secret — a published page

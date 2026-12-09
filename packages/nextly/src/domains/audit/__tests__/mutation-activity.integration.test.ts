@@ -22,10 +22,13 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import type { ActivityLogService } from "../../../services/dashboard/activity-log-service";
+import { forgetRecordedSystemWrites } from "../system-run";
 
 let current: TestNextly | undefined;
 
 afterEach(async () => {
+  // A new start's places: each test's system write is recorded afresh.
+  forgetRecordedSystemWrites();
   await current?.destroy();
   current = undefined;
 });
@@ -54,6 +57,13 @@ const ACTOR = {
 
 async function activity(handle: TestNextly): Promise<ActivityRow[]> {
   return handle.adapter.select<ActivityRow>("activity_log");
+}
+
+/** The site's own rows: the system writes recorded per place, never as a person. */
+function siteOwnRows(rows: ActivityRow[]): ActivityRow[] {
+  return rows.filter(
+    row => row.actorType === "system" && row.collection === "system-runs"
+  );
 }
 
 /** The stored metadata, which is written as a JSON string. */
@@ -224,12 +234,12 @@ describe.each(getConfiguredTestDialects())(
       expect(second).not.toContain("title");
     });
 
-    it("leaves no entry for a write carrying the system context", async () => {
+    it("files a write carrying the system context as the site's own, never as a person", async () => {
       // `SYSTEM_CONTEXT` is a RequestContext whose user has the reserved id
       // `system`, so an internal caller passing it resolves to a USER actor
-      // rather than a system one. No account owns that id, so the entry would be
-      // stored as an already-erased identity — an internal write attributed to a
-      // person who does not exist.
+      // rather than a system one. No account owns that id, so it is never
+      // filed as a person: it is the site's own write, one System row for the
+      // place it is made from this start.
       current = await withActor(dialect);
       const handler = current.getService("collectionsHandler");
 
@@ -242,7 +252,13 @@ describe.each(getConfiguredTestDialects())(
         { title: "seeded" }
       );
 
-      expect(await activity(current)).toHaveLength(0);
+      expect(siteOwnRows(await activity(current))).toEqual([
+        expect.objectContaining({
+          actorType: "system",
+          userId: "system",
+          action: "run",
+        }),
+      ]);
     });
 
     it("records a bulk write, and attributes it to whoever performed it", async () => {
@@ -424,19 +440,23 @@ describe.each(getConfiguredTestDialects())(
       expect(await activity(current)).toHaveLength(0);
     });
 
-    it("leaves no entry for a write no account performed", async () => {
-      // Seeds, migrations and internal maintenance carry no person to attribute
-      // to, and the trail's actor column is a user reference: filing one of these
-      // under an id no account owns would read as an already-erased identity.
+    it("files a write no account performed as the site's own, never as a person", async () => {
+      // Seeds, migrations and internal maintenance carry no person to
+      // attribute to. Outside a run, such a write is the one System row its
+      // place gets this start; a second write from the place adds none.
       current = await withActor(dialect);
       const handler = current.getService("collectionsHandler");
 
-      await handler.createEntry(
-        { collectionName: "posts", overrideAccess: true },
-        { title: "by the system" }
-      );
+      for (const title of ["by the system", "and again"]) {
+        await handler.createEntry(
+          { collectionName: "posts", overrideAccess: true },
+          { title }
+        );
+      }
 
-      expect(await activity(current)).toHaveLength(0);
+      const rows = await activity(current);
+      expect(siteOwnRows(rows)).toHaveLength(1);
+      expect(rows).toHaveLength(1);
     });
 
     it("leaves no entry for a collection hidden from the admin", async () => {

@@ -40,6 +40,15 @@ const { containerGet, containerHas } = vi.hoisted(() => ({
 // reporting an empty candidate list as though the install had no collections.
 vi.mock("../di", () => ({
   container: { get: containerGet, has: containerHas },
+  // What the dashboard's kept-off rule asks before it reads the configuration
+  // (`declaredInternal` in `kept-off-dashboard`): no services are registered
+  // here, so it reads none and leaves nothing out by it, as before a boot.
+  // Left out of the mock, the import fails inside the registry read and the
+  // read reports itself incomplete.
+  isServicesRegistered: () => false,
+  getService: () => {
+    throw new Error("no services are registered in this test");
+  },
 }));
 vi.mock("../di/container", () => ({
   container: { get: containerGet, has: containerHas },
@@ -73,6 +82,28 @@ vi.mock("../auth/entity-read-access", async importOriginal => ({
   ...(await importOriginal<typeof import("../auth/entity-read-access")>()),
   readableEntities,
 }));
+// The settings namespaces are decided apart from the content (each by the
+// permission it states), by `readableSettingsAreas`. Stubbed through the same
+// verdict, so a test that states what the access layer admits states it for
+// the namespaces too; `dashboard-read-scope.test.ts` drives the real one.
+vi.mock("../domains/audit/settings-area-readers", async () => {
+  const { SETTINGS_ACTIVITY_NAMESPACES } = await import(
+    "../domains/audit/settings-activity-namespaces"
+  );
+  return {
+    readableSettingsAreas: async (access: unknown) => {
+      const admitted = (await readableEntities(
+        [...SETTINGS_ACTIVITY_NAMESPACES],
+        access
+      )) as Set<string>;
+      return new Set(
+        SETTINGS_ACTIVITY_NAMESPACES.filter(namespace =>
+          admitted.has(namespace)
+        )
+      );
+    },
+  };
+});
 
 import {
   authorizeCaller,
@@ -125,9 +156,14 @@ const CANDIDATES = [
  */
 let serviceStub: unknown = {};
 
-/** The slugs offered for a read decision, in the order they were offered. */
+/**
+ * The slugs offered for a read decision: the content's, then the settings
+ * namespaces', each offered once.
+ */
 function offeredSlugs(): string[] {
-  return [...((readableEntities.mock.calls[0]?.[0] as string[]) ?? [])].sort();
+  return readableEntities.mock.calls
+    .flatMap(call => call[0] as string[])
+    .sort();
 }
 
 /** The identity the read decisions were taken under. */
@@ -319,6 +355,111 @@ describe("getDashboardActivity", () => {
     // Nothing of the position under any name: not its id, and not its instant.
     expect(body).not.toContain(hidden);
     expect(body).not.toContain("2026-10-22T12:00:00");
+  });
+
+  it("narrows the feed to one agent, or one agent session, when asked", async () => {
+    const getRecentActivity = vi
+      .fn()
+      .mockResolvedValue({ activities: [], hasMore: false });
+    serviceStub = { getRecentActivity };
+
+    await getDashboardActivity(
+      makeReq(
+        "http://x/api/dashboard/activity?agent=Claude%20Code&session=2f4e6a8c-0b1d-4e3f-9a5b-7c9d1e3f5a7b"
+      )
+    );
+    expect(getRecentActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agentName: "Claude Code",
+        agentSessionId: "2f4e6a8c-0b1d-4e3f-9a5b-7c9d1e3f5a7b",
+      })
+    );
+
+    // A session is matched in the one spelling it is stored in, so every
+    // database answers the same rows.
+    getRecentActivity.mockClear();
+    await getDashboardActivity(
+      makeReq("http://x/api/dashboard/activity?session=Run-A")
+    );
+    expect(getRecentActivity).toHaveBeenCalledWith(
+      expect.objectContaining({ agentSessionId: "run-a" })
+    );
+
+    // Neither asked: the feed is not narrowed by an empty filter.
+    getRecentActivity.mockClear();
+    await getDashboardActivity(makeReq("http://x/api/dashboard/activity"));
+    const [options] = getRecentActivity.mock.calls[0] as [
+      Record<string, unknown>,
+    ];
+    expect(options).not.toHaveProperty("agentName");
+    expect(options).not.toHaveProperty("agentSessionId");
+  });
+
+  it("narrows the feed to agents only, to one person's agents, or to one door", async () => {
+    const getRecentActivity = vi
+      .fn()
+      .mockResolvedValue({ activities: [], hasMore: false });
+    serviceStub = { getRecentActivity };
+
+    await getDashboardActivity(
+      makeReq(
+        "http://x/api/dashboard/activity?agents=only&for=5a1c7e0e-0b7a-4c55-9d3e-6f1e2a3b4c5d&door=chat-app"
+      )
+    );
+    expect(getRecentActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agentsOnly: true,
+        // A user's id is stored as it was given, so it is matched as given,
+        // as the feed's own user filter matches it.
+        agentsFor: "5a1c7e0e-0b7a-4c55-9d3e-6f1e2a3b4c5d",
+        door: "chat-app",
+      })
+    );
+  });
+
+  it.each([
+    "Imported-User-7",
+    // An id from another sign-in system: an underscore, and past 32 characters.
+    "auth_user_0123456789abcdefghijklmnopqrstuvwxyz",
+    // Longer than MySQL's 191: PostgreSQL and SQLite keep any length.
+    `opaque-${"x".repeat(250)}`,
+  ])("hands a person's id %s on as given, never respelled", async id => {
+    const getRecentActivity = vi
+      .fn()
+      .mockResolvedValue({ activities: [], hasMore: false });
+    serviceStub = { getRecentActivity };
+    const res = await getDashboardActivity(
+      makeReq(`http://x/api/dashboard/activity?for=${id}`)
+    );
+    expect(res.status).toBe(200);
+    expect(getRecentActivity).toHaveBeenCalledWith(
+      expect.objectContaining({ agentsFor: id })
+    );
+  });
+
+  it.each([
+    ["an agents value other than only", "agents=all"],
+    ["an empty person", "for="],
+    ["a person's id holding a NUL", "for=u1%00"],
+    ["a door there is none of", "door=fax"],
+    ["an empty agent", "agent="],
+    ["an agent name too long to be stored", `agent=${"x".repeat(192)}`],
+    ["a session that is not an id", "session=nx_live_abc_def"],
+    [
+      "a session shaped like a short credential",
+      "session=glpat-AbCdEfGhIjKlMnOpQrSt",
+    ],
+    ["an agent name holding a NUL", "agent=%00"],
+  ])("refuses %s rather than answering everything", async (_, query) => {
+    const getRecentActivity = vi.fn();
+    serviceStub = { getRecentActivity };
+
+    const res = await getDashboardActivity(
+      makeReq(`http://x/api/dashboard/activity?${query}`)
+    );
+
+    expect(res.status).toBe(400);
+    expect(getRecentActivity).not.toHaveBeenCalled();
   });
 });
 

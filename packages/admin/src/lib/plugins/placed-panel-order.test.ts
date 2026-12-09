@@ -55,6 +55,55 @@ describe("the document panel's order from the page's place", () => {
     ).toEqual(["acme-a.status", "acme-a.notes", "publishing"]);
   });
 
+  it("ends on Details, a section anchored after it drawn directly above it", () => {
+    // The server's order, with the SEO plugin's two lines placed after
+    // Details and the Page Builder's Design card after Publishing.
+    const contributions = {
+      "collection.edit": {
+        sidebarSection: [
+          { builtIn: "status" },
+          { builtIn: "publishing" },
+          section("acme-a.design"),
+          { builtIn: "language" },
+          { builtIn: "details" },
+          section("acme-a.seo"),
+          section("acme-a.seo-display"),
+        ],
+      },
+    } as AdminContributionsMeta;
+    expect(
+      names(
+        placedPanelOrder(contributions, "collection.edit", { context: POSTS })
+      )
+    ).toEqual([
+      "status",
+      "publishing",
+      "acme-a.design",
+      "language",
+      "acme-a.seo",
+      "acme-a.seo-display",
+      "details",
+    ]);
+  });
+
+  it("leaves a section that replaces Details in Details' place", () => {
+    const contributions = {
+      "single.edit": {
+        sidebarSection: [
+          section("acme-a.details", { replaces: "details" }),
+          section("acme-a.after"),
+        ],
+      },
+    } as AdminContributionsMeta;
+    expect(
+      names(
+        placedPanelOrder(contributions, "single.edit", {
+          context: { userId: "u1", single: "contact" },
+        })
+      )
+    ).toEqual(["acme-a.details", "acme-a.after"]);
+  });
+
   it("orders a Single's page from its own place, not a collection entry's", () => {
     const contributions = {
       "collection.edit": { sidebarSection: [section("acme-a.posts-only")] },

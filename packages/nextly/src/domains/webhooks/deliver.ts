@@ -18,19 +18,39 @@
  * @module domains/webhooks/deliver
  */
 
-import type { SelectOptions } from "@nextlyhq/adapter-drizzle/types";
+import type {
+  SelectOptions,
+  TransactionContext,
+} from "@nextlyhq/adapter-drizzle/types";
 
 import {
   ExternalUrlError,
   SafeFetchError,
   safeFetch,
 } from "../../utils/validate-external-url";
+import { errorForLog } from "../media/remove-stored-files";
+import { webhookDisabledAlerts } from "../notices/webhook-disabled-notice";
 
+import {
+  deliveryFailureAlerts,
+  stillDelivering,
+  type DeliveryFailureAlerts,
+  type DeliveryProblem,
+  type FailedDelivery,
+} from "./delivery-failed-notice";
 import {
   classifyResponse,
   decideDelivery,
+  ENDPOINT_OFF_ERROR,
   type AttemptOutcome,
 } from "./delivery-policy";
+import {
+  connectionProblem,
+  endFailureRun,
+  recordFailureForGood,
+  type ConnectionProblem,
+  type FinalFailure,
+} from "./failure-run";
 import { liveSecretEntries, normalizeSecretEntries } from "./secret-entries";
 import { buildSignatureHeaders } from "./signing";
 
@@ -99,8 +119,13 @@ interface AttemptLogEntry {
   error?: string;
 }
 
-/** The transaction surface the lease claim needs (subset of the adapter tx). */
-export interface DeliverTx {
+/**
+ * The transaction surface delivery needs (subset of the adapter tx): the lease
+ * claim and finalization, the switch-off's email job queued beside it, and
+ * the Drizzle handle the switch-off's activity row is written through.
+ */
+export interface DeliverTx
+  extends Pick<TransactionContext, "insert" | "getDrizzle"> {
   select<T = unknown>(table: string, options?: SelectOptions): Promise<T[]>;
   update<T = unknown>(
     table: string,
@@ -172,6 +197,12 @@ export interface DeliverDeps {
   /** Unique id for this drain runner, recorded as the lease owner. */
   runnerId?: string;
   logger?: DeliverLogger;
+  /**
+   * Told of a delivery that failed for good on its own account and of one
+   * that succeeded, after the write recording it landed: the failure alert's
+   * writer and closer. Defaults to the installed notices service's.
+   */
+  failureAlerts?: DeliveryFailureAlerts;
 }
 
 export interface DeliverResult {
@@ -241,17 +272,30 @@ function appendAttempt(
 function classifyTransportError(err: unknown): {
   outcome: AttemptOutcome;
   message: string;
+  connection: ConnectionProblem;
 } {
   if (err instanceof ExternalUrlError) {
-    return { outcome: "failed", message: `blocked url: ${err.message}` };
+    return {
+      outcome: "failed",
+      message: `blocked url: ${err.message}`,
+      connection: "other",
+    };
   }
   if (err instanceof SafeFetchError) {
     // timeout / response-too-large / decode-failed are all transient from the
     // producer's side (the receiver may recover), so retry.
-    return { outcome: "retry", message: `transport: ${err.reason}` };
+    return {
+      outcome: "retry",
+      message: `transport: ${err.reason}`,
+      connection: err.reason === "timeout" ? "timeout" : "other",
+    };
   }
   const message = err instanceof Error ? err.message : String(err);
-  return { outcome: "retry", message: `transport: ${message}` };
+  return {
+    outcome: "retry",
+    message: `transport: ${message}`,
+    connection: connectionProblem(err),
+  };
 }
 
 /**
@@ -326,7 +370,42 @@ async function finalizeDelivery(
   now: Date,
   update: Record<string, unknown>
 ): Promise<boolean> {
+  return (
+    await finalizeDeliveryWith(deps, row, now, update, () =>
+      Promise.resolve(undefined)
+    )
+  ).landed;
+}
+
+/**
+ * {@link finalizeDelivery}, with `alsoInTx` run in the same transaction once
+ * the delivery's write is in, and its answer returned when the write landed.
+ * What the outcome means for the endpoint (its failure run, a switch-off) is
+ * written there, so it commits or rolls back with the delivery it follows.
+ */
+async function finalizeDeliveryWith<T>(
+  deps: DeliverDeps,
+  row: DeliveryRow,
+  now: Date,
+  update: Record<string, unknown>,
+  alsoInTx: (tx: DeliverTx) => Promise<T>,
+  /**
+   * Lock the delivery's webhook row before the delivery's own, where
+   * `alsoInTx` writes the webhook. Deleting a webhook locks its row and then
+   * its deliveries; taking the two in the same order here means the two can
+   * never wait on each other.
+   */
+  lockWebhookFirst = false
+): Promise<{ landed: false } | { landed: true; result: T }> {
   return deps.db.transaction(async tx => {
+    if (lockWebhookFirst) {
+      await tx.select("nextly_webhooks", {
+        columns: ["id"],
+        where: { and: [{ column: "id", op: "=", value: row.webhookId }] },
+        limit: 1,
+        forUpdate: true,
+      });
+    }
     const rows = await tx.select<{ lockedBy: string | null }>(
       "nextly_webhook_deliveries",
       {
@@ -338,13 +417,15 @@ async function finalizeDelivery(
     const current = rows[0];
     // The lease was handed off (re-arm cleared it, or another worker reclaimed
     // the expired lease): drop this outcome rather than overwrite the new owner.
-    if (!current || current.lockedBy !== row.lockedBy) return false;
+    if (!current || current.lockedBy !== row.lockedBy) {
+      return { landed: false as const };
+    }
     await tx.update(
       "nextly_webhook_deliveries",
       { ...update, locked_by: null, locked_until: null, updated_at: now },
       { and: [{ column: "id", op: "=", value: row.id }] }
     );
-    return true;
+    return { landed: true as const, result: await alsoInTx(tx) };
   });
 }
 
@@ -406,7 +487,7 @@ async function attemptDelivery(
     const reason = !webhook
       ? "webhook deleted"
       : disabled
-        ? "webhook disabled"
+        ? ENDPOINT_OFF_ERROR
         : "event missing";
     deps.logger?.warn(
       `webhook delivery ${row.id} undeliverable (${reason}); marking failed`
@@ -469,9 +550,11 @@ async function attemptDelivery(
     deps.logger?.warn(
       `webhook delivery ${row.id} undeliverable (webhook has no signing secret); marking failed`
     );
-    return finalized(
-      await finalizeDelivery(deps, row, now(), {
-        status: "failed",
+    return finalizeFailedForGood(
+      deps,
+      row,
+      now(),
+      {
         attempt_count: attemptCount,
         next_attempt_at: null,
         last_error: "no signing secret",
@@ -480,8 +563,9 @@ async function attemptDelivery(
           outcome: "failed",
           error: "no signing secret",
         }),
-      }),
-      "failed"
+      },
+      { url: webhook.url, problem: "no-signing-secret" },
+      { problem: "no-signing-secret" }
     );
   }
 
@@ -498,9 +582,11 @@ async function attemptDelivery(
       `webhook delivery ${row.id} could not decrypt signing secret; marking failed`,
       err
     );
-    return finalized(
-      await finalizeDelivery(deps, row, now(), {
-        status: "failed",
+    return finalizeFailedForGood(
+      deps,
+      row,
+      now(),
+      {
         attempt_count: attemptCount,
         next_attempt_at: null,
         last_error: `secret decrypt failed: ${message}`,
@@ -509,8 +595,9 @@ async function attemptDelivery(
           outcome: "failed",
           error: "secret decrypt failed",
         }),
-      }),
-      "failed"
+      },
+      { url: webhook.url, problem: "unreadable-signing-secret" },
+      { problem: "unreadable-signing-secret" }
     );
   }
 
@@ -533,6 +620,7 @@ async function attemptDelivery(
   let latencyMs: number | undefined;
   let responseSnippet: string | undefined;
   let errorMessage: string | undefined;
+  let connection: ConnectionProblem | undefined;
 
   const sentAt = now();
   try {
@@ -561,6 +649,7 @@ async function attemptDelivery(
     const classified = classifyTransportError(err);
     outcome = classified.outcome;
     errorMessage = classified.message;
+    connection = classified.connection;
   }
 
   const decision = decideDelivery({
@@ -585,14 +674,7 @@ async function attemptDelivery(
   };
 
   if (decision.status === "delivered") {
-    return finalized(
-      await finalizeDelivery(deps, row, now(), {
-        ...common,
-        status: "delivered",
-        next_attempt_at: null,
-      }),
-      "delivered"
-    );
+    return finalizeDelivered(deps, row, now(), common);
   }
   if (decision.status === "retrying") {
     return finalized(
@@ -604,15 +686,121 @@ async function attemptDelivery(
       "retried"
     );
   }
-  return finalized(
-    await finalizeDelivery(deps, row, now(), {
-      ...common,
-      status: "failed",
-      next_attempt_at: null,
-      last_error: decision.reason,
-    }),
-    "failed"
+  return finalizeFailedForGood(
+    deps,
+    row,
+    now(),
+    { ...common, next_attempt_at: null, last_error: decision.reason },
+    { url: webhook.url, ...finalProblem(outcome, statusCode) },
+    // The switch-off's reason names the last answer, or the transport's
+    // error when there was none.
+    { ...finalProblem(outcome, statusCode), status: statusCode, connection }
   );
+}
+
+/**
+ * Record a delivery that failed for good on its webhook's account, adding it
+ * to the webhook's failure run in the same transaction, and once that landed,
+ * raise its alert. A write the fence refused is not reported: the row is
+ * another runner's now, and it reports what it records.
+ *
+ * When this failure switched the webhook off, no alert is raised for it, and
+ * the webhook's open failure alerts are closed, as when a person turns a
+ * webhook off: the alert counts a webhook that is off as fixed. The one email
+ * about the switch-off was queued in the same transaction instead.
+ */
+async function finalizeFailedForGood(
+  deps: DeliverDeps,
+  row: DeliveryRow,
+  at: Date,
+  update: Record<string, unknown>,
+  failure: Pick<FailedDelivery, "url" | "problem" | "status">,
+  reason: FinalFailure
+): Promise<OutcomeBucket> {
+  // Asked before the transaction opens, on the pool: a failure here may
+  // switch the webhook off, which fixes its open "delivery failed" alerts in
+  // that transaction, and inside it the notices table is only taken as
+  // present once a probe found it. Without this, the first switch-off after
+  // a restart would leave them to the fixing done after the commit.
+  await webhookDisabledAlerts().ready();
+  const outcome = await finalizeDeliveryWith(
+    deps,
+    row,
+    at,
+    { ...update, status: "failed" },
+    tx => recordFailureForGood(tx, row.webhookId, at, reason),
+    true
+  );
+  if (!outcome.landed) return "abandoned";
+  if (outcome.result !== null) {
+    await alertsOf(deps).fixed(row.webhookId);
+  } else {
+    await alertsOf(deps).failed({
+      id: row.id,
+      webhookId: row.webhookId,
+      ...failure,
+      failedAt: at,
+    });
+  }
+  return "failed";
+}
+
+/**
+ * Record a delivery that arrived and, once that write landed, fix its
+ * webhook's earlier failures: the webhook works again.
+ */
+async function finalizeDelivered(
+  deps: DeliverDeps,
+  row: DeliveryRow,
+  at: Date,
+  update: Record<string, unknown>
+): Promise<OutcomeBucket> {
+  // Most deliveries arrive at a webhook with no failure run, and leave its
+  // row alone; only one with a run to end takes the webhook's lock.
+  const [webhook] = await deps.db.select<{ failureCount: unknown }>(
+    "nextly_webhooks",
+    {
+      columns: ["failureCount"],
+      where: { and: [{ column: "id", op: "=", value: row.webhookId }] },
+      limit: 1,
+    }
+  );
+  const hasRun =
+    webhook?.failureCount !== null && webhook?.failureCount !== undefined;
+  const { landed } = await finalizeDeliveryWith(
+    deps,
+    row,
+    at,
+    { ...update, status: "delivered", next_attempt_at: null },
+    // A delivery that arrived ends the webhook's failure run, with it; with
+    // no run there is nothing to end, and the webhook's row is not touched.
+    tx => (hasRun ? endFailureRun(tx, row.webhookId) : Promise.resolve()),
+    hasRun
+  );
+  // Only failures recorded by this delivery's time are fixed: one another
+  // delivery recorded after it is a failure the webhook still has.
+  if (landed) await alertsOf(deps).fixed(row.webhookId, at);
+  return finalized(landed, "delivered");
+}
+
+/**
+ * Why an attempt that failed for good did, as the alert says it: the address
+ * answered with a status that is never retried, or transport refused the
+ * address before sending; any other failure for good ran out of retries.
+ */
+function finalProblem(
+  outcome: AttemptOutcome,
+  statusCode: number | undefined
+): { problem: DeliveryProblem; status?: number } {
+  if (outcome !== "failed") return { problem: "exhausted" };
+  return statusCode === undefined
+    ? { problem: "blocked-address" }
+    : { problem: "rejected", status: statusCode };
+}
+
+/** The failure alert this drain tells: the one it was given, or the installed one. */
+function alertsOf(deps: DeliverDeps): DeliveryFailureAlerts {
+  return deps.failureAlerts ?? deliveryFailureAlerts(deps.logger);
 }
 
 /**
@@ -672,7 +860,51 @@ async function recoverUnexpectedFailure(
   // A dropped or failed write is not a committed outcome: count it as abandoned
   // so the recovery is never reported as a retry/failure that never landed.
   if (!landed) return "abandoned";
-  return decision.status === "retrying" ? "retried" : "failed";
+  if (decision.status === "retrying") return "retried";
+  await alertExhausted(deps, row, at);
+  return "failed";
+}
+
+/**
+ * Raise the alert for a delivery whose unexpected failures used every retry.
+ * Its webhook's address is read here, since the attempt that threw may not
+ * have reached it; a webhook deleted since, or turned off, is not alerted,
+ * as delivery does not alert for one. A failed read is logged and dropped.
+ */
+async function alertExhausted(
+  deps: DeliverDeps,
+  row: DeliveryRow,
+  failedAt: Date
+): Promise<void> {
+  type Webhook = Pick<WebhookRow, "url" | "enabled"> & { deletedAt: unknown };
+  let webhook: Webhook | undefined;
+  try {
+    webhook = (
+      await deps.db.select<Webhook>("nextly_webhooks", {
+        columns: ["url", "enabled", "deletedAt"],
+        where: { and: [{ column: "id", op: "=", value: row.webhookId }] },
+        limit: 1,
+      })
+    )[0];
+  } catch (err) {
+    // Through the log redaction every alert path uses: a driver's error can
+    // carry its connection address, credentials included.
+    deps.logger?.warn(
+      `webhook delivery ${row.id} failed for good; its alert could not read the webhook`,
+      { webhookId: row.webhookId, error: errorForLog(err) }
+    );
+    return;
+  }
+  // A webhook turned off or deleted is not failing on its own account; the
+  // same answer the alert's own check gives.
+  if (webhook === undefined || !stillDelivering(webhook)) return;
+  await alertsOf(deps).failed({
+    id: row.id,
+    webhookId: row.webhookId,
+    url: webhook.url,
+    problem: "exhausted",
+    failedAt,
+  });
 }
 
 /**

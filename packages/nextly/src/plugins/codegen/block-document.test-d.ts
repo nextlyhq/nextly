@@ -171,10 +171,11 @@ expectTypeOf<DocumentKind>().toEqualTypeOf<
   "page" | "pattern" | "component" | "template"
 >();
 
-// A fifth state would need an emission rule in the compiler before it could
-// mean anything, so the set is frozen with the format rather than beside it.
+// The set is frozen with the format rather than beside it: a new state needs
+// an emission rule in the compiler before it can mean anything. `disabled`
+// was added that way (`:disabled, [aria-disabled="true"]`), additively.
 expectTypeOf<StyleState>().toEqualTypeOf<
-  "base" | "hover" | "focus" | "active"
+  "base" | "hover" | "focus" | "active" | "disabled"
 >();
 
 // The binding vocabulary. Both lists exist as runtime values on the engine and

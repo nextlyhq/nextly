@@ -31,7 +31,7 @@ function mockCollections() {
 const SYSTEM_CTX = { user: undefined, overrideAccess: true };
 
 describe("wrapCollectionsForPlugin (D35, Unit C)", () => {
-  it("no opts → system context (overrideAccess:true)", async () => {
+  it("no opts → checked as a visitor (overrideAccess:false, no user)", async () => {
     const m = mockCollections();
     await wrapCollectionsForPlugin(m as never).createEntry("vault", {
       title: "a",
@@ -39,8 +39,9 @@ describe("wrapCollectionsForPlugin (D35, Unit C)", () => {
     expect(m.createEntry).toHaveBeenCalledWith(
       "vault",
       { title: "a" },
-      SYSTEM_CTX
+      expect.objectContaining({ overrideAccess: false })
     );
+    expect(m.createEntry.mock.calls[0][2]).not.toHaveProperty("user");
   });
 
   it("as:'system' → overrideAccess:true", async () => {
@@ -862,9 +863,11 @@ describe("listEntriesInTransaction", () => {
     const facade = wrapCollectionsForPlugin(m as never);
 
     const inside = await facade.withTransaction(tx =>
-      facade.listEntriesInTransaction(tx, "events", options)
+      facade.listEntriesInTransaction(tx, "events", options, { as: "system" })
     );
-    const pooled = await facade.listEntries("events", options);
+    const pooled = await facade.listEntries("events", options, {
+      as: "system",
+    });
 
     expect(inside).toEqual(pooled);
     expect(inside).toEqual(PAGE);
@@ -973,7 +976,7 @@ describe("a plugin's field rewrite", () => {
   it("takes a Single's to the Singles service, naming the plugin from its identity", async () => {
     const { collections, singles, facade } = services();
     await expect(
-      facade.rewriteField({ single: "site", ...rewrite })
+      facade.rewriteField({ single: "site", ...rewrite }, { as: "system" })
     ).resolves.toEqual(done);
     expect(singles.rewriteField).toHaveBeenCalledWith({
       request: { single: "site", ...rewrite },
@@ -987,7 +990,10 @@ describe("a plugin's field rewrite", () => {
 
   it("takes an entry's to the collection service", async () => {
     const { collections, singles, facade } = services();
-    await facade.rewriteField({ collection: "pages", id: "p1", ...rewrite });
+    await facade.rewriteField(
+      { collection: "pages", id: "p1", ...rewrite },
+      { as: "system" }
+    );
     expect(collections.rewriteField).toHaveBeenCalledWith(
       { collection: "pages", id: "p1", ...rewrite },
       SYSTEM_CTX,
@@ -1007,5 +1013,98 @@ describe("a plugin's field rewrite", () => {
     await expect(
       facade.rewriteField({ single: "site", ...rewrite })
     ).rejects.toMatchObject({ code: "STALE_VERSION" });
+  });
+});
+
+describe("an update's dry run", () => {
+  // The adapter's transaction the update's dry run runs in.
+  const TX = { adapterTransaction: true, getDrizzle: () => ({}) };
+
+  it("reaches the update beside the caller, and is answered as a dry run", async () => {
+    const m = mockCollections();
+    const answer = await wrapCollectionsForPlugin(m as never).updateEntry(
+      "vault",
+      "1",
+      { status: "published" },
+      { as: "system", dryRun: true }
+    );
+    expect(m.updateEntry).toHaveBeenCalledWith(
+      "vault",
+      "1",
+      { status: "published" },
+      { ...SYSTEM_CTX, dryRun: true }
+    );
+    expect(answer).toMatchObject({ item: { id: "1" }, dryRun: true });
+    expect(answer.message).toMatch(/not updated/);
+    expect(Object.hasOwn(answer, "judged")).toBe(false);
+  });
+
+  it("hands `within` a token for the update's transaction, and answers what it read", async () => {
+    const m = {
+      ...mockCollections(),
+      updateEntryInTransaction: vi.fn().mockResolvedValue({ id: "2" }),
+      updateEntry: vi.fn(
+        async (
+          _slug: string,
+          _id: string,
+          _data: unknown,
+          ctx: {
+            dryRun: {
+              within: (tx: unknown, written: unknown) => Promise<unknown>;
+            };
+          }
+        ) => {
+          await ctx.dryRun.within(TX, { id: "1", title: "as written" });
+          return { id: "1" };
+        }
+      ),
+    };
+    const facade = wrapCollectionsForPlugin(m as never);
+    const answer = await facade.updateEntry(
+      "vault",
+      "1",
+      {},
+      {
+        as: "system",
+        dryRun: {
+          within: async (tx, written) => {
+            // The token reaches the update's own transaction.
+            await facade.updateEntryInTransaction(tx, "notes", "2", {}, {});
+            return written.title;
+          },
+        },
+      }
+    );
+    expect(m.updateEntryInTransaction.mock.calls[0]?.[0]).toBe(TX);
+    expect(answer).toMatchObject({ dryRun: true, judged: "as written" });
+  });
+
+  it("is refused on any other method, before delegating", async () => {
+    // Dropped instead, the write it was asked only to try would be made.
+    const m = mockCollections();
+    await expect(
+      wrapCollectionsForPlugin(m as never).createEntry(
+        "vault",
+        {},
+        { as: "system", dryRun: true }
+      )
+    ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    expect(m.createEntry).not.toHaveBeenCalled();
+    await expect(
+      resolveServiceOpts({ as: "system", dryRun: true })
+    ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+  });
+
+  it("is refused when it is no dry run, before delegating", async () => {
+    const m = mockCollections();
+    await expect(
+      wrapCollectionsForPlugin(m as never).updateEntry(
+        "vault",
+        "1",
+        {},
+        { as: "system", dryRun: { within: "not work" } as never }
+      )
+    ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    expect(m.updateEntry).not.toHaveBeenCalled();
   });
 });

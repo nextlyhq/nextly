@@ -8,8 +8,10 @@ import type {
   UserRoleInsertData,
 } from "@nextly/types/rbac-operations";
 
+import type { RequestActor } from "../../../auth/request-actor";
 import { getDialectTables } from "../../../database";
 import { toDbError } from "../../../database/errors";
+import { getService } from "../../../di";
 import { NextlyError } from "../../../errors";
 import { BaseService } from "../../../services/base-service";
 import { invalidatePermissionCache } from "../../../services/lib/permissions";
@@ -21,14 +23,25 @@ import type { Logger } from "../../../services/shared";
 import { affectedRowCount } from "../../../shared/lib/affected-row-count";
 import { requireFilterValue } from "../../../shared/lib/require-filter-value";
 import { isUniqueViolation } from "../../../shared/lib/unique-violation";
+import {
+  buildAuditLogWriter,
+  rowLockServer,
+  type AuditEvent,
+} from "../../audit/audit-log-writer";
 import { stopReleasesHolding } from "../../releases/early-stop";
 import {
   refuseRemovingLastSuperAdmin,
   type LastSuperAdminTx,
 } from "../../users/services/last-super-admin";
 
-import { invalidateApiKeyPermissionsCache } from "./api-key-service";
+import {
+  invalidateApiKeyPermissionsCache,
+  securityActorColumns,
+  type SecurityActor,
+} from "./api-key-service";
+import { recordPeopleChange } from "./people-change-row";
 import { refuseLinkingPublicRole } from "./public-role";
+import { lockAccountsInOrder } from "./security-actor";
 import { refuseGrantingSuperAdmin } from "./super-admin-grant";
 
 /**
@@ -55,6 +68,94 @@ function getApiKeysTable() {
   return _apiKeysTable;
 }
 
+/** A role as its security rows name it: its id and its slug. */
+interface RoleNamed {
+  id: string;
+  slug: string;
+}
+
+/**
+ * The security row for a role given to or taken from `userId`, in the
+ * change's transaction `tx`. Never fails the change: the writer absorbs its
+ * own failures.
+ *
+ * Names the role by id and slug and the expiry where one is set. A key is
+ * named by its maker, as the security log names every key's action, with the
+ * key itself in the metadata.
+ */
+async function recordRoleChange(
+  tx: unknown,
+  kind: "role-assigned" | "role-revoked",
+  by: SecurityActor | undefined,
+  userId: string,
+  role: RoleNamed,
+  expiresAt?: Date | string | null
+): Promise<void> {
+  const metadata: Record<string, unknown> = {
+    roleId: role.id,
+    role: role.slug,
+  };
+  const ends = expiresAt == null ? undefined : new Date(expiresAt);
+  // An expiry that is not a moment is not recorded as one.
+  if (ends && !Number.isNaN(ends.getTime())) {
+    metadata.expiresAt = ends.toISOString();
+  }
+  await recordPeopleChange(tx, kind, by, { targetUserId: userId, metadata });
+}
+
+/**
+ * The security row for an account deleted, in the deletion's transaction
+ * `tx`, written by the deletion once it has erased the person: it names who
+ * deleted them and the deleted account's id, and nothing that identifies the
+ * person. A key that deleted it is named by its maker, with the key's id in
+ * the metadata; `by` is that actor, as {@link securityActorFor} read it. A row
+ * that cannot be stored never fails the deletion.
+ */
+export async function recordUserDeleted(
+  tx: unknown,
+  actor: RequestActor | undefined,
+  by: SecurityActor | undefined,
+  deletedUserId: string
+): Promise<void> {
+  const metadata: Record<string, unknown> = {};
+  const event: AuditEvent = {
+    kind: "user-deleted",
+    targetUserId: deletedUserId,
+    ...securityActorColumns(by, metadata),
+  };
+  // A key no row names any more is still recorded as a key, with neither a
+  // maker nor an id: the id it carried may be its maker's own, which an
+  // actor built without a key id falls back to.
+  if (!by && actor?.type === "apiKey") event.actorKind = "apiKey";
+  if (Object.keys(metadata).length > 0) event.metadata = metadata;
+  await buildAuditLogWriter(getService as (name: string) => unknown).write(
+    event,
+    { tx }
+  );
+}
+
+/**
+ * Who made a change to people or their access, as its security row names
+ * them: a person, or a key with its maker's account; none for trusted server
+ * code. Read in `tx` before the change locks the rows it writes, so the
+ * change can lock this account first, as every such change does.
+ */
+export async function securityActorFor(
+  tx: unknown,
+  actor: RequestActor | undefined
+): Promise<SecurityActor | undefined> {
+  if (actor?.id === undefined) return undefined;
+  if (actor.type === "user") return { userId: actor.id, actor };
+  if (actor.type !== "apiKey") return undefined;
+  const apiKeys = getApiKeysTable();
+  const [key] = (await (tx as LastSuperAdminTx)
+    .select({ userId: apiKeys.userId })
+    .from(apiKeys)
+    .where(eq(apiKeys.id, actor.id))
+    .limit(1)) as Array<{ userId: unknown }>;
+  return key ? { userId: String(key.userId), actor } : undefined;
+}
+
 export class UserRoleService extends BaseService {
   constructor(adapter: DrizzleAdapter, logger: Logger) {
     super(adapter, logger);
@@ -65,13 +166,14 @@ export class UserRoleService extends BaseService {
    *
    * @param userId - User ID to assign role to
    * @param roleId - Role ID to assign
-   * @param opts - Optional expiration date
+   * @param opts - Optional expiration date, and who is making the change,
+   *   which the change's security row names
    * @returns Success/failure status
    */
   async assignRoleToUser(
     userId: string,
     roleId: string,
-    opts?: { expiresAt?: Date | string }
+    opts?: { expiresAt?: Date | string; by?: SecurityActor }
   ): Promise<{ success: boolean; statusCode: number; message: string }> {
     try {
       const { roles } = this.tables;
@@ -132,6 +234,8 @@ export class UserRoleService extends BaseService {
           [storedRoleId],
           { userId: storedUserId, roleId: storedRoleId }
         );
+        // After the super-admin lock, before the assignment's own rows.
+        await this.lockActor(tx, opts?.by, storedUserId);
         // One moment for the check and the replacement below, so the row this
         // request found lapsed is the row it replaces. Taken once the lock is
         // held: a role that lapsed while this request waited for it grants
@@ -188,7 +292,18 @@ export class UserRoleService extends BaseService {
           if (!isUniqueViolation(error)) throw error;
           written = 0;
         }
-        return written === 0;
+        if (written === 0) return true;
+        // In the grant's transaction, so the row commits with it and a grant
+        // rolled back leaves none.
+        await recordRoleChange(
+          tx,
+          "role-assigned",
+          opts?.by,
+          storedUserId,
+          { id: storedRoleId, slug: String(roleRow[0].slug) },
+          opts?.expiresAt
+        );
+        return false;
       });
 
       if (alreadyHeld) {
@@ -223,11 +338,13 @@ export class UserRoleService extends BaseService {
    *
    * @param userId - User ID to remove role from
    * @param roleId - Role ID to remove
+   * @param by - Who is making the change, which its security row names
    * @returns Success/failure status
    */
   async unassignRoleFromUser(
     userId: string,
-    roleId: string
+    roleId: string,
+    by?: SecurityActor
   ): Promise<{ success: boolean; statusCode: number; message: string }> {
     try {
       // In a transaction of its own, which on SQLite goes through the adapter:
@@ -244,8 +361,17 @@ export class UserRoleService extends BaseService {
           this.dialect,
           { kind: "unassignRole", userId, roleId }
         );
+        // After the super-admin lock, before the assignment's own rows.
+        await this.lockActor(tx, by, userId);
+        // The ids as the assignment row spells them, for its security row:
+        // MySQL matches ids case-insensitively, so the request's spelling
+        // can differ from the stored one.
         const existing = await (tx as LastSuperAdminTx)
-          .select({ id: this.tables.userRoles.id })
+          .select({
+            id: this.tables.userRoles.id,
+            userId: this.tables.userRoles.userId,
+            roleId: this.tables.userRoles.roleId,
+          })
           .from(this.tables.userRoles)
           .where(
             and(
@@ -255,6 +381,16 @@ export class UserRoleService extends BaseService {
           )
           .limit(1);
         if (existing.length === 0) return false;
+        const removed = existing[0] as { userId: unknown; roleId: unknown };
+        const storedRoleId = String(removed.roleId);
+        // Taken only from someone who held it: an assignment that had
+        // lapsed granted nothing, so removing it takes nothing away, as a
+        // replaced role set counts only the roles in force.
+        const wasHeld = await this.heldInForce(
+          tx,
+          String(removed.userId),
+          storedRoleId
+        );
         await (tx as RBACDatabaseInstance)
           .delete(this.tables.userRoles)
           .where(
@@ -263,6 +399,14 @@ export class UserRoleService extends BaseService {
               eq(this.tables.userRoles.roleId, roleId)
             )
           );
+        if (!wasHeld) return true;
+        await recordRoleChange(
+          tx,
+          "role-revoked",
+          by,
+          String(removed.userId),
+          await this.roleNamed(tx, storedRoleId)
+        );
         return true;
       });
 
@@ -301,15 +445,23 @@ export class UserRoleService extends BaseService {
    * the caller, which flushes them with {@link invalidateRoleCaches} once the
    * transaction has committed.
    *
+   * Writes one security row in `tx` for each role the user gains
+   * (`role-assigned`) and each role in force they lose (`role-revoked`),
+   * naming `by` as who made the change. An unchanged set writes none.
+   *
    * @returns Whether the user's roles changed.
    */
   async replaceUserRoles(
     userId: string,
     roleIds: readonly string[],
-    tx: unknown
+    tx: unknown,
+    by?: SecurityActor
   ): Promise<boolean> {
     const db = tx as typeof this.db;
     const { roles, userRoles } = this.tables;
+    // Before this method's own rows; the update calling it took the
+    // super-admin lock first.
+    await this.lockActor(tx, by, userId);
     // The Public role is what visitors hold, never anyone's role.
     await refuseLinkingPublicRole(
       tx as LastSuperAdminTx,
@@ -338,10 +490,11 @@ export class UserRoleService extends BaseService {
     const existing =
       requested.size > 0
         ? ((await db
-            .select({ id: roles.id })
+            .select({ id: roles.id, slug: roles.slug })
             .from(roles)
             .where(inArray(roles.id, [...requested]))) as Array<{
             id: unknown;
+            slug: unknown;
           }>)
         : [];
     await db.delete(userRoles).where(eq(userRoles.userId, userId));
@@ -354,7 +507,81 @@ export class UserRoleService extends BaseService {
       }));
       await (db as RBACDatabaseInstance).insert(userRoles).values(rows);
     }
+    // Compared as the rows spell the ids, the roles held now against the
+    // roles written: a role kept is neither given nor taken.
+    const written = new Set(existing.map(role => String(role.id)));
+    for (const role of existing) {
+      const id = String(role.id);
+      if (held.has(id)) continue;
+      await recordRoleChange(tx, "role-assigned", by, userId, {
+        id,
+        slug: String(role.slug),
+      });
+    }
+    for (const id of held) {
+      if (written.has(id)) continue;
+      await recordRoleChange(
+        tx,
+        "role-revoked",
+        by,
+        userId,
+        await this.roleNamed(tx, id)
+      );
+    }
     return true;
+  }
+
+  /**
+   * Lock the account of who is making a role change and the account whose
+   * roles change, shared, in ascending id order (`lockAccountsInOrder`): the
+   * change's security row checks both, and a change made the other way
+   * round at the same moment takes them in the same order.
+   */
+  private lockActor(
+    tx: unknown,
+    by: SecurityActor | undefined,
+    holderId: string
+  ): Promise<void> {
+    return lockAccountsInOrder(
+      tx,
+      rowLockServer(this.adapter, this.dialect),
+      this.tables.users,
+      [{ userId: by?.userId }, { userId: holderId }]
+    );
+  }
+
+  /** Whether `userId` holds `roleId` in force now, read in `tx`. */
+  private async heldInForce(
+    tx: unknown,
+    userId: string,
+    roleId: string
+  ): Promise<boolean> {
+    const { userRoles } = this.tables;
+    const rows = await (tx as LastSuperAdminTx)
+      .select({ id: userRoles.id })
+      .from(userRoles)
+      .where(
+        and(
+          userRoleAssignmentsInForce(userRoles, userId, new Date()),
+          eq(userRoles.roleId, roleId)
+        )
+      )
+      .limit(1);
+    return rows.length > 0;
+  }
+
+  /**
+   * The role `roleId` as its security rows name it, read in `tx`. A role
+   * whose row cannot be found keeps its id, with an empty slug.
+   */
+  private async roleNamed(tx: unknown, roleId: string): Promise<RoleNamed> {
+    const { roles } = this.tables;
+    const [row] = (await (tx as LastSuperAdminTx)
+      .select({ slug: roles.slug })
+      .from(roles)
+      .where(eq(roles.id, roleId))
+      .limit(1)) as Array<{ slug: unknown }>;
+    return { id: roleId, slug: row ? String(row.slug) : "" };
   }
 
   /**

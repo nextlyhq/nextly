@@ -29,7 +29,7 @@ import {
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { applyOps, type BuilderOp } from "../../ops";
 import { StyleInspectorPanel } from "./style-inspector-panel";
 
@@ -114,10 +114,11 @@ const field = (property: string) =>
 
 /** Pick a type size in the font size field. */
 function pickTypeSize(name: RegExp): void {
-  // The field's menu, which lists the variables first: named for the unit
-  // where the field holds one, else for the variables alone.
+  // The field's saved-values button, "◇ n" beside it.
   fireEvent.click(
-    screen.getByRole("combobox", { name: /^(Unit|Variables) for Font size$/ })
+    field("fontSize").getByRole("button", {
+      name: /^Saved type sizes: \d+$/,
+    })
   );
   fireEvent.click(screen.getByRole("option", { name }));
 }

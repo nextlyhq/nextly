@@ -172,7 +172,7 @@ describe.each(getConfiguredTestDialects())(
           }),
         ],
       } as never);
-      trusted = new Nextly();
+      trusted = new Nextly({ overrideAccess: true });
       checked = new Nextly({ overrideAccess: false });
       const writer = (
         await trusted.users.create({

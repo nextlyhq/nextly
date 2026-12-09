@@ -14,6 +14,7 @@ import type { ReactNode } from "react";
 
 import { Check, File, Image, X } from "@admin/components/icons";
 import { formatDateTime } from "@admin/lib/dates/format";
+import { adminMediaSrc } from "@admin/lib/media-utils";
 
 // ============================================================================
 // Types
@@ -277,7 +278,7 @@ function UploadCell({ value }: { value: unknown }) {
         // Avatar is reused here as a media thumbnail, not an identity: the
         // circular default would crop the image, so it takes a --radius step.
         <Avatar size="md" className="rounded-md">
-          <AvatarImage src={thumbnailUrl} alt={filename} />
+          <AvatarImage src={adminMediaSrc(thumbnailUrl)} alt={filename} />
           <AvatarFallback className="rounded-md">
             <Image className="h-4 w-4" />
           </AvatarFallback>

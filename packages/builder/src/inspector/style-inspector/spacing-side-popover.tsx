@@ -23,11 +23,13 @@ import { MoreHorizontal, X } from "lucide-react";
 import * as React from "react";
 
 import { isElement, isInput } from "../../canvas/dom-kind";
+import { boxInFrameViewport } from "../../canvas/geometry-dom";
 import { useCanvasTokenMode } from "../../canvas/prefers-dark";
 import { BuilderPopoverContent } from "../../popups/builder-popover";
 import type { StyleControl } from "../../styles/style-controls";
 import { SegmentChoices } from "../segment-choices";
 
+import { InheritedValue } from "./inherited-value";
 import { CompactSides } from "./spacing-box";
 import {
   identityOfKey,
@@ -35,6 +37,7 @@ import {
   offeredPreset,
   presetKey,
   presetLabels,
+  presetSummaries,
   spacingPresets,
 } from "./spacing-presets";
 import type { ApplyTo } from "./spacing-side";
@@ -79,6 +82,11 @@ export interface SpacingSidePopoverProps {
   readonly control: StyleControl;
   readonly stored: StyleValue | undefined;
   readonly tokens: SiteTokenSet | undefined;
+  /**
+   * The value in force on the side while it holds none of its own, as its
+   * number shows it: a site variable by its value, never its CSS.
+   */
+  readonly inherited: string | undefined;
   /** The digit it opened typing, for quick entry. */
   readonly seed: string | undefined;
   readonly applyTo: ApplyTo;
@@ -109,9 +117,10 @@ export function SpacingSidePopover(
   // What the number's last commit came to: a refused one keeps the popover
   // open with the draft, so the author can correct it.
   const outcome = React.useRef<CommitOutcome | undefined>(undefined);
+  const heldPresets = useHeldPresets(props.refusal);
   const record = (result: CommitOutcome): CommitOutcome => {
     outcome.current = result;
-    return result;
+    return heldPresets.after(result);
   };
   /*
    * The write just made, for the rest of the event that made it. Closing
@@ -227,7 +236,11 @@ export function SpacingSidePopover(
           <X size={14} aria-hidden="true" />
         </button>
       </div>
-      <div className="nx-spacing-popover__presets">
+      <div
+        ref={heldPresets.ref}
+        className="nx-spacing-popover__presets"
+        style={heldPresets.style}
+      >
         <span id={`${id}-presets`} className="nx-spacing-popover__label">
           Presets
         </span>
@@ -235,6 +248,7 @@ export function SpacingSidePopover(
           options={[NONE, ...presets.map(preset => presetKey(preset.identity))]}
           on={offeredPreset(stored, presets)}
           labels={presetLabels(presets)}
+          summaries={presetSummaries(presets)}
           labelId={`${id}-presets`}
           onChoose={choice => {
             const identity = identityOfKey(choice);
@@ -247,6 +261,7 @@ export function SpacingSidePopover(
       </label>
       {/* With its unit menu, which the box's own sides have no room for. */}
       <CompactSides.Provider value={false}>
+        <InheritedValue.Provider value={props.inherited}>
         <NumericField
           id={`${id}-number`}
           control={control}
@@ -260,6 +275,7 @@ export function SpacingSidePopover(
             value === null ? record(props.onCommit(null)) : write(value)
           }
         />
+        </InheritedValue.Provider>
       </CompactSides.Provider>
       {props.refusal === null ? null : (
         <p
@@ -286,12 +302,52 @@ export function SpacingSidePopover(
           props.onApplyTo(next);
           // The side's value goes to the sides now included, at once.
           if (stored !== undefined && next !== "side") {
-            props.onCommitSides(props.pathsFor(next), stored);
+            heldPresets.after(props.onCommitSides(props.pathsFor(next), stored));
           }
         }}
       />
     </BuilderPopoverContent>
   );
+}
+
+/**
+ * The presets' height, held while a refusal is said under the number.
+ *
+ * Opened where it has little room, the popover gives its presets' height up
+ * first, so its title, number and "Apply to" stay in view (`spacing-popover.css`).
+ * Given up again to a refusal appearing under the number, that height would
+ * lift the number the author just typed in, and everything below the
+ * presets, by the refusal's height: the popup holds its place while its
+ * content changes (`popups/builder-popover`), and so must the controls
+ * above a change in it. So the presets keep the height they had as the write
+ * was refused, measured in that event, before the refusal is drawn, and the
+ * popover scrolls as a whole instead, the refusal and "Apply to" below the
+ * number. Let go as the refusal goes, when the presets give their height up
+ * to the room again.
+ */
+function useHeldPresets(refusal: string | null): {
+  readonly ref: React.RefObject<HTMLDivElement | null>;
+  readonly style: React.CSSProperties | undefined;
+  /** Notes a write's outcome, measuring the presets when it was refused. */
+  readonly after: (result: CommitOutcome) => CommitOutcome;
+} {
+  const ref = React.useRef<HTMLDivElement>(null);
+  const [held, setHeld] = React.useState<number | undefined>(undefined);
+  // Gone with the refusal, so a later refusal is never held to an old height.
+  React.useEffect(() => {
+    if (refusal === null) setHeld(undefined);
+  }, [refusal]);
+  const after = (result: CommitOutcome): CommitOutcome => {
+    if (result === "refused" && ref.current !== null) {
+      setHeld(boxInFrameViewport(ref.current).height);
+    }
+    return result;
+  };
+  const style =
+    refusal === null || held === undefined
+      ? undefined
+      : { flexShrink: 0, blockSize: `${held}px` };
+  return { ref, style, after };
 }
 
 /**

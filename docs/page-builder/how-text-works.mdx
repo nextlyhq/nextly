@@ -1,18 +1,18 @@
 ---
 title: How text works
-description: How the Type tab sets your site's text, from the Body and Headings fonts and Site text to type sizes, fluid sizes and text styles, and where fonts are kept.
+description: How the Text tab sets your site's text, from the Body and Headings fonts and Default text to type sizes, fluid sizes and text styles, and where fonts are kept.
 ---
 
-Your site's text is set in **Design → Type**, in two steps. **Site text** gives every
+Your site's text is set in **Design → Text**, in two steps. **Default text** gives every
 page's body text, headings, links, buttons and captions their look. **Text styles** are
 named looks of text that any block can wear. Both are built from the same parts: the
 site's type sizes and its fonts.
 
-From the top, the Type tab holds:
+From the top, the Text tab holds:
 
 - a **Fonts** header with **Manage fonts…** at its end, over **Body font** and **Headings font**;
 - **How text works**, which opens this page;
-- **Site text**;
+- **Default text**;
 - the fluid range, **Smallest screen** and **Largest screen**;
 - **Type scale**, the site's type sizes;
 - **Fonts and weights**, the site's font and weight variables;
@@ -31,9 +31,9 @@ working until you choose one.
 Both sit under the **Fonts** header. **Manage fonts…**, at the end of that header, opens
 the Fonts screen, where you add fonts and choose their weights.
 
-## Site text
+## Default text
 
-**Site text** has one row each for **Body**, **Heading 1** to **Heading 6**, **Links**,
+**Default text** has one row each for **Body**, **Heading 1** to **Heading 6**, **Links**,
 **Buttons** and **Captions**. A row shows sample text in its look, beside its size and
 line height, "28 / 1.2" for example. Choose a row to change it, in a popup beside the
 panel. Under **Type size**, pick one of:
@@ -45,17 +45,17 @@ panel. Under **Type size**, pick one of:
   has a unit menu and **Fluid…** (see [Fluid sizes](#fluid-sizes));
 - **Text style:** and a text style's name, which gives the row that style's whole look.
 
-The **Links** row also has a **Colour**, a **Colour on hover**, and an **Underline**:
+The **Links** row also has a **Color**, a **Color on hover**, and an **Underline**:
 **Always**, **On hover** or **Never**.
 
 On a new site, the heading rows use the built-in type sizes H1 to H6. **Body**,
 **Links**, **Buttons** and **Captions** start as **Your site's own** and write no CSS,
 so your site's own CSS for text keeps working inside the builder's pages.
 
-Site text sets the look of text only. It never adds space around a block: the space
+Default text sets the look of text only. It never adds space around a block: the space
 between blocks comes from the container holding them (see
 [Spacing](/docs/page-builder/editor#spacing)). A value you set on a block itself, in
-**Style → Text**, wins over Site text.
+**Style → Text**, wins over Default text.
 
 ## Type sizes
 
@@ -64,7 +64,7 @@ with it, so a row reads like "28 / 1.2". The built-in sizes are H1 to H6 and Sma
 are in `rem`, so they grow with the text size a reader sets in their browser.
 
 Choose a row to change its **Size** and **Line height**. Everything that uses it
-follows: a Site text row, a text style or a block. **+ Add type size** adds a size of
+follows: a Default text row, a text style or a block. **+ Add type size** adds a size of
 your own.
 
 A type size something still uses can't be removed until those uses change, and the
@@ -75,7 +75,7 @@ editor says where they are.
 A fluid size grows with the screen, from one size on small screens to another on large
 ones, with nothing to set per device.
 
-1. In a type size's **Size**, or a Site text row's **Custom size**, choose **Fluid…**.
+1. In a type size's **Size**, or a Default text row's **Custom size**, choose **Fluid…**.
 2. Type the size **On small screens** and **On large screens**, in px. The line under
    them says what you'll get: "16px at 360px, growing to 20px at 1280px".
 3. Choose **Make fluid**.
@@ -84,7 +84,7 @@ A fluid type size says so in its row: "Fluid · 16–20px".
 
 The widths a fluid size grows across are one setting for the whole site, the fluid
 range: **Smallest screen** and **Largest screen**, 360px and 1280px to start with. Change
-them under **Site text**, or from **Change range** inside **Fluid…**. Changing the range
+them under **Default text**, or from **Change range** inside **Fluid…**. Changing the range
 remakes every size made with **Fluid…**, as one step that a single undo takes back. A
 size you typed yourself, a `clamp()` for example, is left as it is.
 
@@ -94,7 +94,7 @@ A text style is a named look of text: its font, its size on each device, line he
 weight, letter spacing and case. Any block can wear one, whatever it is, so a heading
 can look like "Display" and a paragraph like "Eyebrow". A new site has none.
 
-**+ Add text style**, at the end of the Type tab, makes one: type its name and press
+**+ Add text style**, at the end of the Text tab, makes one: type its name and press
 Enter. Choose a text style's row to set its parts in a popup beside the panel:
 
 - **Font**: **Body font**, **Headings font**, or one of the fonts on this site;
@@ -106,7 +106,7 @@ Enter. Choose a text style's row to set its parts in a popup beside the panel:
 
 A part left **Not set** keeps whatever the block would have without the style. A row's
 **⋯** menu holds **Rename**, **Duplicate**, **Lock** (or **Unlock**) and **Remove**. A
-text style a block or a Site text row uses can't be removed, and the editor says where
+text style a block or a Default text row uses can't be removed, and the editor says where
 it is used.
 
 To use one, select a block and open **Style → Text**: **Text style** is at the top.
@@ -118,7 +118,7 @@ do it.
 
 Fonts are stored on your site. Visitors' browsers never contact Google.
 
-**Manage fonts…** in the Type tab opens the **Fonts** screen, the site's fonts with
+**Manage fonts…** in the Text tab opens the **Fonts** screen, the site's fonts with
 where each is used. The same screen is in the admin, as **Fonts** under **Design** in
 the Page Builder's panel, for those allowed to change the site's design. Add a font from
 **+**:
@@ -145,5 +145,5 @@ The catalogue's hosts, and what one add may download, are set in your site's cod
 
 - [The Design panel](/docs/page-builder/design-panel): the Colours, Type, Spacing and
   Styles tabs
-- [Using the editor](/docs/page-builder/editor): the inspector's **Style** tab, where a
+- [Using the editor](/docs/page-builder/editor): the right panel's **Style** tab, where a
   block's own text is set

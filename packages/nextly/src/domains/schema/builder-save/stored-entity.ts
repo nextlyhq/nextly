@@ -33,6 +33,7 @@ export interface StoredSingle extends StoredFieldGroup {
   versions?: unknown;
   revalidate?: unknown;
   webhooks?: unknown;
+  workflow?: unknown;
 }
 
 /** A field group as the definition file records it. */
@@ -75,6 +76,12 @@ export function singleEntity(stored: StoredSingle): UiSchemaEntity {
     ...(builderSwitchOff(stored.webhooks, "record", false)
       ? { webhooks: false }
       : {}),
+    // Drafts kept within its history (a workflow turned them on); said only where they are.
+    ...(draftsKept(stored.versions) ? { drafts: true } : {}),
+    // The review workflow it names; said only where it names one.
+    ...(typeof stored.workflow === "string" && stored.workflow !== ""
+      ? { workflow: stored.workflow }
+      : {}),
   };
 }
 
@@ -93,5 +100,14 @@ function builderSwitchOff(
     stored !== null &&
     typeof stored === "object" &&
     (stored as Record<string, unknown>)[key] === offWhen
+  );
+}
+
+/** Whether a stored history setting keeps drafts beside the live version. */
+function draftsKept(stored: unknown): boolean {
+  return (
+    stored !== null &&
+    typeof stored === "object" &&
+    (stored as { drafts?: { enabled?: unknown } }).drafts?.enabled === true
   );
 }

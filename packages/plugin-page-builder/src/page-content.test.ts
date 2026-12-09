@@ -1,7 +1,8 @@
 /**
  * The content route's provider: the addresses it pre-renders are those under
  * the route's mount, counted toward the limit only once filtered, so paths
- * elsewhere in the store never crowd out the ones the route serves.
+ * elsewhere in the store never crowd out the ones the route serves; and its
+ * batch of entry addresses names the one-entry resolver it answers as.
  */
 import { describe, expect, it } from "vitest";
 
@@ -188,5 +189,22 @@ describe("the design an entry is drawn with", () => {
     expect(
       await content.templates.readFor("posts", "p 1", undefined)
     ).toBeNull();
+  });
+});
+
+describe("the batch of entry addresses", () => {
+  it("names the provider's own entryPath as the one it answers as", () => {
+    const content = pageBuilderContent({ nextly: instance() });
+    expect(content.entryPaths.batchOf).toBe(content.entryPath);
+  });
+
+  it("still names the store's entryPath once a site spreads its own in", () => {
+    // As a site that keeps the store's batch but links some collections
+    // elsewhere: the batch names the store's resolver, not the site's, so
+    // the route asks each link of the site's own.
+    const content = pageBuilderContent({ nextly: instance() });
+    const config = { ...content, entryPath: async () => null };
+    expect(config.entryPaths.batchOf).toBe(content.entryPath);
+    expect(config.entryPaths.batchOf).not.toBe(config.entryPath);
   });
 });

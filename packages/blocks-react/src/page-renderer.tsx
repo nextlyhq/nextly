@@ -6,6 +6,8 @@ import {
   ownLooksRead,
   PAGE_ROOT_CLASS,
   resolveSiteTokens,
+  styleIconsKey,
+  styleIconsOf,
   type BindingRun,
   type BlockDocument,
   type CustomCssPolicy,
@@ -35,6 +37,7 @@ import {
   type PageIssue,
 } from "./context";
 import {
+  contextWith,
   pageOutline,
   withOutline,
   type OutlineArea,
@@ -794,6 +797,12 @@ export function PageRenderer({
   // tree that renders — which reads those states rather than recomputing them.
   // One pass for the whole render, shared by the page's bindings and every
   // list item's, so each formatter is built once.
+  // Every site-level input BOTH compiles read, resolved once. See
+  // `sharedStyleInputs` for why one resolution rather than one per consumer.
+  // Before the read: a component copy wears the block style its style
+  // property names from the same styles the page is compiled with.
+  const siteInput = siteStyles === false ? undefined : siteStyles;
+  const shared = sharedStyleInputs(styleContext, siteInput);
   const { bindingRun, stages } = rendererReading(
     {
       document,
@@ -805,6 +814,7 @@ export function PageRenderer({
       prepared,
       itemHiddenAs,
       entryJudged,
+      namedClasses: shared.namedClasses ?? undefined,
     },
     pageContext,
     resolver
@@ -989,10 +999,6 @@ export function PageRenderer({
   // the scope lives on the artifact, the caps come from this prop, and a
   // caller's own fetch predicate needs an identity before a stored sheet can be
   // judged against it.
-  const siteInput = siteStyles === false ? undefined : siteStyles;
-  // Every site-level input BOTH compiles read, resolved once. See
-  // `sharedStyleInputs` for why one resolution rather than one per consumer.
-  const shared = sharedStyleInputs(styleContext, siteInput);
   const pageStyleContext = withCustomCss(
     pageCompileContext(styleContext, siteInput, shared),
     customCss
@@ -1050,7 +1056,13 @@ export function PageRenderer({
   // The blocks draw with the page's outline on their context: the one the
   // host set for a page drawn in parts, else this document's own, read off
   // the tree this render draws (after its bindings, without placeholders).
-  const blockContext = blockContextOf(pageContext, scope, mayFetchUrl);
+  // And with the icon each block's styles give it, read from the same
+  // reconciled styles the page is compiled with, so a Button draws the icon
+  // of the style whose values it shows.
+  const blockContext = withStyleIcon(
+    blockContextOf(pageContext, scope, mayFetchUrl),
+    shared.namedClasses
+  );
   const drawnContext =
     pageContext.outline === undefined
       ? withOutline(
@@ -1235,6 +1247,37 @@ function blockContextOf(
   };
 }
 
+/**
+ * Each host context's view with the icon its blocks' styles give them, kept
+ * while those icons are the same: an editor keeps its async blocks' outputs
+ * per context, so a new view on every draw would draw every image again.
+ */
+const STYLE_ICON_VIEWS = new WeakMap<
+  PageContext,
+  { readonly key: string; readonly view: PageContext }
+>();
+
+/**
+ * The context with the icon each block's styles give it, where any style of
+ * the site's carries one; the context itself where none does, so a site
+ * without style icons draws exactly as before. Added as `withOutline` adds
+ * the outline (`contextWith`), so a host's own class instance keeps its
+ * methods.
+ */
+function withStyleIcon(
+  context: PageContext,
+  library: readonly NamedClass[] | null | undefined
+): PageContext {
+  const styleIcon = styleIconsOf(library);
+  if (styleIcon === undefined) return context;
+  const key = styleIconsKey(library);
+  const kept = STYLE_ICON_VIEWS.get(context);
+  if (kept !== undefined && kept.key === key) return kept.view;
+  const view = contextWith(context, "styleIcon", styleIcon);
+  STYLE_ICON_VIEWS.set(context, { key, view });
+  return view;
+}
+
 /** The props a renderer reads its document by. */
 type ReadingProps = Pick<
   PageRendererProps,
@@ -1247,7 +1290,10 @@ type ReadingProps = Pick<
   | "prepared"
   | "itemHiddenAs"
   | "entryJudged"
->;
+> & {
+  /** The site's styles the page is drawn with, for a copy's block style. */
+  readonly namedClasses?: readonly NamedClass[] | undefined;
+};
 
 /**
  * What a renderer reads its document into: its binding pass and the read
@@ -1276,6 +1322,9 @@ function rendererReading(
       resolver,
       limits: props.limits,
       styleContext: props.styleContext,
+      ...(props.namedClasses === undefined
+        ? {}
+        : { namedClasses: props.namedClasses }),
       definitions: props.definitions,
       ...(bindingRun === undefined ? {} : { bindings: bindingRun }),
       // An editor drawing a list item's hidden block keeps such blocks for

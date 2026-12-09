@@ -24,6 +24,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { TooltipProvider } from "@nextlyhq/ui";
 import * as React from "react";
@@ -241,7 +242,7 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
 
 // What the Settings dialog is told about the breakpoints is what its manager
 // is: recorded from the dialog, which the shell renders on every pass.
-vi.mock("./editor/settings-dialog", () => ({
+vi.mock("./editor/page-settings/settings-dialog", () => ({
   SettingsDialog: (props: { breakpoints: Record<string, unknown> }): null => {
     seen.breakpoints = props.breakpoints;
     return null;
@@ -304,6 +305,10 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   // No document around the field: the state every case here was written
   // against, and the one that offers every component.
   useDocumentIdentity: () => documentIdentity,
+  // The template's live address, read by the publish question: none here.
+  useDocumentValues: () => null,
+  useDocumentFieldsOfType: () => null,
+  usePublishPartsSection: () => undefined,
   navigateTo: vi.fn(),
   // Nor a language the field could know: the component read asks for the
   // app default.
@@ -1203,7 +1208,16 @@ describe("what the Shared styles tab says a style declares", () => {
     // Drawn without the routes: what a style declares is read from the
     // library alone.
     render(<RealSharedStylesPanel {...props} access={undefined} />);
-    fireEvent.click(screen.getByRole("button", { name: /^hero, \.nx-c-hero/ }));
+    // The details open from the row's ⋯ menu; a click on the row itself
+    // opens the style editor.
+    fireEvent.pointerDown(
+      screen.getByRole("button", { name: "More actions for hero" }),
+      { button: 0, pointerType: "mouse" }
+    );
+    const menu = await screen.findByRole("menu");
+    fireEvent.click(
+      within(menu).getByRole("menuitem", { name: /^Where it’s used/ })
+    );
     const details = await screen.findByRole("dialog", { name: "hero" });
     return (
       details.querySelector(".nx-shared-styles__declares")?.parentElement

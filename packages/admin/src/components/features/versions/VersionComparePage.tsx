@@ -92,11 +92,23 @@ export interface VersionComparePageProps {
    */
   listCrumb?: { label: string; href: string };
   /**
+   * Whether the trail's names are final. Until they are, the trail's row is
+   * held empty at its own height and drawn once whole: a stand-in name
+   * replaced by the real one changes width and moves every crumb after it.
+   */
+  trailKnown?: boolean;
+  /**
    * Whether the collection or Single is translated, from its schema: the
    * Languages choice is offered by this, never by the versions loaded, since
    * a page of shared-field saves holds no language to tell it by.
    */
   entityLocalized?: boolean;
+  /**
+   * The fields written in each language by itself. A version of a language
+   * other than the default is restored where that language is written, which
+   * takes back these alone. Absent until the schema says.
+   */
+  writtenPerLanguage?: ReadonlySet<string> | undefined;
   /**
    * The pair from the URL. Either may be absent on a link that names none;
    * `from` may name the version before `to` in its language (`previous`).
@@ -218,6 +230,24 @@ function baselineRefusalOf(error: unknown): string | undefined {
 }
 
 /** What fills the comparison side: a failure, a reason there is no pair, or one. */
+/**
+ * Whether the page that restores a version can take one of its fields back:
+ * the editor takes every field of a version in no language or the default one,
+ * and a language's own page takes back only the fields it writes.
+ */
+function takesBackField(
+  name: string,
+  target: {
+    locale: string | null | undefined;
+    defaultLocale: string;
+    written: ReadonlySet<string> | undefined;
+  }
+): boolean {
+  const { locale, defaultLocale, written } = target;
+  if (written === undefined || locale == null) return true;
+  return locale === defaultLocale || written.has(name);
+}
+
 function ComparisonPane({
   scope,
   pair,
@@ -377,13 +407,16 @@ export function VersionComparePage({
   readOnlyHref,
   documentTitle,
   listCrumb,
+  trailKnown = true,
   entityLocalized = false,
+  writtenPerLanguage,
   from,
   to,
   locale,
   view,
 }: VersionComparePageProps): JSX.Element {
   const list = useVersions({ scope, locale });
+  const { locales, defaultLocale } = useLocalization();
   // `useCan` answers false while permissions load, which is the right default
   // here: the read-only destination is reachable by everyone who can reach this
   // page, so an unresolved permission costs a less specific target rather than
@@ -605,7 +638,6 @@ export function VersionComparePage({
   }, [shown, scope, locale, view]);
 
   // The language the versions are listed in, as the history panel's filter.
-  const { locales } = useLocalization();
   const chooseLocale = useCallback(
     (code: string) =>
       navigateTo(versionsHref(scope, undefined, code || undefined, view)),
@@ -686,11 +718,21 @@ export function VersionComparePage({
     [restoreTarget, documentHref]
   );
   const mayRestore = canEditDocument && restoreTarget !== null;
+  // Whether the page that restores the version can take the field back.
+  const takesBack = useCallback(
+    (name: string) =>
+      takesBackField(name, {
+        locale: restoreTarget?.locale,
+        defaultLocale,
+        written: writtenPerLanguage,
+      }),
+    [writtenPerLanguage, restoreTarget, defaultLocale]
+  );
   // "Restore this field" on each field the version changed that the form
   // still has; the editor's list judges whether the person may restore it.
   const fieldAction = useCallback(
     (node: FieldDiff) =>
-      isFieldChange(node) && "label" in node ? (
+      isFieldChange(node) && "label" in node && takesBack(node.name) ? (
         <Button
           type="button"
           variant="link"
@@ -703,7 +745,7 @@ export function VersionComparePage({
           Restore this field
         </Button>
       ) : null,
-    [handToEditor]
+    [handToEditor, takesBack]
   );
 
   const trail: BreadcrumbItem[] = [
@@ -742,7 +784,15 @@ export function VersionComparePage({
   return (
     <div className={HISTORY_FRAME}>
       <div className={HISTORY_COLUMN}>
-        <Breadcrumbs items={trail} placement="inline" />
+        {trailKnown ? (
+          <Breadcrumbs items={trail} placement="inline" />
+        ) : (
+          // The trail's own markup with one blank crumb, so the row is
+          // exactly as tall as the trail that replaces it.
+          <div aria-hidden="true" className="invisible">
+            <Breadcrumbs items={[{ label: "\u00a0" }]} placement="inline" />
+          </div>
+        )}
         <div
           data-frame-part="history-head"
           className="flex flex-wrap items-center gap-3"

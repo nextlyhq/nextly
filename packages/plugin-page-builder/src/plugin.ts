@@ -25,6 +25,7 @@ import {
   runningBlocks,
 } from "./blocks/registration-service";
 import { collectionReach } from "./collection-reach";
+import { ensureCompositionGraphRow } from "./composition-graph-lock";
 import {
   SITE_CSS_SERVICE,
   siteCssReader,
@@ -38,12 +39,13 @@ import {
 import { embedThumbnailRoute } from "./embed-thumbnail/route";
 import { blocksFieldType } from "./fields/blocksField";
 import { editorFormsRoutes } from "./forms/editor-forms-route";
+import { placementReadsOf } from "./forms/placement-reads";
 import {
   createFormProviders,
   FORM_SERVICE,
   startFormProviders,
 } from "./forms/providers";
-import { FORM_SEND_LIMITS, formReceiverRoute } from "./forms/route";
+import { formReceiverRoute, formSendLimits } from "./forms/route";
 import { SITE_FORMS_SERVICE_NAME, siteForms } from "./forms/site-forms";
 import { PAGE_BUILDER_PLUGIN_NAME } from "./library-contract";
 import { registerNamedQueriesAtBoot } from "./named-queries";
@@ -103,6 +105,7 @@ import { pluginJobs, pluginServices } from "./plugin-definition/services";
 import { routesForSiteCode } from "./plugin-definition/site-code";
 import {
   installSiteStyleLocks,
+  judgeDesignStarter,
   routesForSiteStyle,
 } from "./plugin-definition/site-style";
 import {
@@ -182,6 +185,7 @@ export const pageBuilder = (
   const pageForms = siteForms({
     providers: formProviders,
     componentStore: componentStoreOf(opts),
+    ...(opts.limits === undefined ? {} : { limits: opts.limits }),
   });
   const { state, templateAddresses, configStyle, configClassIds, fonts } = def;
   // The site's CSS as this page builder's routes read it, once its boot has
@@ -323,7 +327,7 @@ export const pageBuilder = (
       startFormProviders(ctx.services);
       // And this boot's page check providers, the same way.
       startPageCheckProviders(ctx.services);
-      pageForms.start(ctx.self);
+      pageForms.start(ctx.self, ctx);
       // The site's named queries and the ones plugins declare, into a
       // registry emptied for this boot.
       state.namedQueries = registerNamedQueriesAtBoot(ctx, opts.namedQueries);
@@ -425,7 +429,12 @@ export const pageBuilder = (
     // Seed the default Layout once the system is assembled, so a fresh site
     // has one before its first page is drawn. Deliberately not awaited:
     // `seedDefaultLayoutAtStart` says why, and catches every failure itself.
-    onReady: async () => {
+    onReady: async ctx => {
+      // The graph lock's row, where no data migration put it, in place before
+      // the site serves a write and before the seed below writes, so the
+      // first writes made at once take turns at it.
+      await ensureCompositionGraphRow(ctx.db, ctx.dialect);
+      await judgeDesignStarter(ctx, def);
       await startAddressClaims(state);
       const setup = state.defaultLayoutSetup;
       if (setup !== null) void seedDefaultLayoutAtStart(setup);
@@ -479,7 +488,8 @@ export const pageBuilder = (
       // And `forms`, the channel a plugin adds a form provider through.
       services: {
         ...pluginServices(def, { removalService, readRetiredFor }),
-        [FORM_SERVICE]: () => formProviders.start(),
+        [FORM_SERVICE]: ctx =>
+          formProviders.start(placementReadsOf(ctx, def.requireInstalled)),
         // And `pageChecks`, the channel a plugin adds page checks through.
         [PAGE_CHECKS_SERVICE]: () => pageCheckProviders.start(),
         [SITE_FORMS_SERVICE_NAME]: () => pageForms.service(),
@@ -487,8 +497,9 @@ export const pageBuilder = (
         // started (`pageBuilderCustomCss({ plugin })`).
         [SITE_CSS_SERVICE]: ctx => siteCssService(ctx.db),
       },
-      // The form receiver's send limit per visitor address.
-      limits: FORM_SEND_LIMITS,
+      // The form receiver's send limit per visitor address, as the site
+      // sets it or the default.
+      limits: formSendLimits(opts.formSendsPerMinute),
       // The backfill sweep. Contributed unconditionally beside the index it
       // fills: the work is owed from the moment this plugin meets existing
       // content, and no request or hook ever becomes the moment to enqueue it.
@@ -507,7 +518,7 @@ export const pageBuilder = (
       // formats, and only this one is a format anything else understands.
       // Built against the configured breakpoints, so a document write is
       // validated against the same set the canvas draws with. With none
-      // configured this is the empty set, which the engine treats permissively.
+      // configured this is the built-in screen sizes, as on the canvas.
       fieldTypes: [
         blocksFieldType(
           siteBreakpoints(configStyle),
@@ -585,6 +596,7 @@ export const pageBuilder = (
         pages.pageAddress,
         pages.addressWaiting,
         ...pages.pagesWrite,
+        ...pages.homePage,
         // The starter pages an empty page offers.
         starterPages.starterPages,
         layouts.makeDefault,
@@ -637,7 +649,7 @@ export const pageBuilder = (
           resource: "page-builder-site",
           label: "Manage page builder site settings",
           description:
-            "Change the site's breakpoints, and choose its default header & footer set.",
+            "Change the site's screen sizes, and choose its default header & footer.",
         },
         // Locking a shared style is its own grant, distinct from changing
         // Design (`update-site-style`), so a lock protects a style from every

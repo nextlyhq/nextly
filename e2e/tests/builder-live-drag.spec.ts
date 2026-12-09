@@ -204,8 +204,8 @@ test("the colour picker's colour follows the pointer on the canvas, as one undo 
   await openNewPage(page);
   const inspector = await headingText(page);
   await expect(undoButton(page)).toBeDisabled();
-  await inspector.getByRole("button", { name: /^Colour for Colou?r/ }).click();
-  const custom = page.getByRole("button", { name: "Custom colour" });
+  await inspector.getByRole("button", { name: /^Color for Color/ }).click();
+  const custom = page.getByRole("button", { name: "Custom color…" });
   if ((await custom.getAttribute("aria-expanded")) === "false") {
     await custom.click();
   }
@@ -269,16 +269,27 @@ test("the opacity slider moves the canvas while it moves, as one undo step", asy
   await thumb.scrollIntoViewIfNeeded();
   await expect(thumb).toBeInViewport();
   const start = await centreOf(thumb);
+  // Steps of a quarter of the track: a fixed distance can carry the thumb
+  // the whole way along a narrow track in one step.
+  const track = await thumb.evaluate(element => {
+    // The slider the thumb runs along: its root, or the thumb's wrapper's.
+    const host =
+      element.closest<HTMLElement>('[data-slot="slider"]') ??
+      element.parentElement?.parentElement ??
+      element;
+    return host.getBoundingClientRect().width;
+  });
+  const step = Math.max(Math.floor(track / 4), 4);
 
   await page.mouse.move(start.x, start.y);
   await page.mouse.down();
-  await page.mouse.move(start.x - 40, start.y, { steps: 5 });
+  await page.mouse.move(start.x - step, start.y, { steps: 5 });
   // Still held down: the canvas already draws the section fainter.
   await expect
     .poll(async () => Number(await drawn(page, SECTION, "opacity")))
     .toBeLessThan(1);
   const first = await drawn(page, SECTION, "opacity");
-  await page.mouse.move(start.x - 80, start.y, { steps: 5 });
+  await page.mouse.move(start.x - 2 * step, start.y, { steps: 5 });
   await expect
     .poll(async () => Number(await drawn(page, SECTION, "opacity")))
     .toBeLessThan(Number(first));

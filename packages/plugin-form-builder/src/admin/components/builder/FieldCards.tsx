@@ -3,11 +3,15 @@
 /**
  * Field Cards
  *
- * The form builder's fields as one outline: a row per field showing its
- * label, type and name, with badges for what it would otherwise take opening
- * it to see (required, width, a condition, a default). Selecting a row opens
- * the shared settings panel (`FieldInspector`): docked at the window's edge
- * where the window is wide enough, and under the row where it is not.
+ * The form builder's fields as one outline: a row per field drawn as every
+ * field list draws one (`FieldListRow` from `@nextlyhq/plugin-sdk/admin`), so a
+ * person who knows the Schema Builder's list knows this one. Each row shows the
+ * type box, the label, the type and name, and Forms' own badges for what it
+ * would otherwise take opening it to see (required, width, a condition, a
+ * default), worked out from the field as it stands, so a width changed in
+ * the settings shows on its row at once. Selecting a row opens
+ * the shared settings panel (`FieldInspector`), which places it by the window:
+ * docked at its edge, over the list, or as a full-screen sheet on a phone.
  *
  * A field is added through the shared field picker, from the toolbar, from
  * between two rows, or with "/" on a row, which adds below it.
@@ -39,6 +43,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import {
   describeFieldTypes,
+  FieldListRow,
   FieldPicker,
   type FieldPickerChoice,
   type FieldPickerConfig,
@@ -77,7 +82,7 @@ import {
 } from "../../context/FormBuilderContext";
 
 import { fieldBadges, type FieldBadge } from "./field-badges";
-import { DOCKED_PANEL_ID, useDocked, useFieldPanel } from "./FieldInspector";
+import { DOCKED_PANEL_ID, useFieldPanel } from "./FieldInspector";
 import { formFieldName } from "./forms-field-surface";
 
 // ---------------------------------------------------------------------------
@@ -89,47 +94,9 @@ const CATALOG_BY_TYPE = new Map<
   FieldTypeCatalogEntry<FormFieldCatalogType>
 >(FORM_FIELD_TYPE_CATALOG.map(entry => [entry.type, entry]));
 
-/** Resolve a catalog icon name against lucide; unknown names fall back. */
-function CatalogIcon({
-  name,
-  className,
-}: {
-  name: string | undefined;
-  className?: string;
-}) {
-  const icons = Lucide as unknown as Record<string, React.ElementType>;
-  const Icon = (name && icons[name]) || Lucide.Type;
-  return <Icon className={className} aria-hidden="true" />;
-}
-
 // ---------------------------------------------------------------------------
 // One row
 // ---------------------------------------------------------------------------
-
-/** A row's badges, quiet chips; Required reads in the foreground colour. */
-function Badges({ badges }: { badges: readonly FieldBadge[] }) {
-  if (badges.length === 0) return null;
-  return (
-    <span className="hidden shrink-0 flex-wrap justify-end gap-1 sm:flex">
-      {badges.map(badge => (
-        <span
-          key={badge.kind}
-          title={badge.title}
-          className={`inline-flex h-5 items-center gap-1 whitespace-nowrap rounded border border-border bg-card px-1.5 text-[11px] font-medium ${
-            badge.kind === "required"
-              ? "text-foreground"
-              : "text-muted-foreground"
-          }`}
-        >
-          {badge.kind === "condition" ? (
-            <Lucide.GitBranch className="h-3 w-3" aria-hidden="true" />
-          ) : null}
-          {badge.label}
-        </span>
-      ))}
-    </span>
-  );
-}
 
 interface FieldActionsProps {
   label: string;
@@ -207,7 +174,8 @@ function FieldActions({
         ) : (
           <DropdownMenuItem
             onClick={onDelete}
-            className="gap-2 text-destructive focus:text-destructive"
+            variant="destructive"
+            className="gap-2"
           >
             <Lucide.Trash2 className="h-4 w-4" />
             Delete
@@ -249,14 +217,8 @@ function AddHere({
 
 interface OutlineRowProps extends Omit<FieldActionsProps, "label"> {
   field: AnyFormField;
-  /** Its key while edited: React's, and the inline panel's id. */
-  rowKey: string;
   badges: readonly FieldBadge[];
   selected: boolean;
-  /** The panel under the row, where the window is too narrow to dock it. */
-  settings: ReactNode;
-  /** Where a selected row's settings open, for `aria-controls`. */
-  settingsId: string | undefined;
   onSelect: () => void;
   /** "/" on the row: add a field below it. */
   onAddBelow: () => void;
@@ -267,11 +229,8 @@ interface OutlineRowProps extends Omit<FieldActionsProps, "label"> {
 
 function OutlineRow({
   field,
-  rowKey,
   badges,
   selected,
-  settings,
-  settingsId,
   onSelect,
   onAddBelow,
   onAddAbove,
@@ -300,64 +259,53 @@ function OutlineRow({
     <li
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={`group/row relative border-b border-border last:border-b-0 ${
-        isDragging ? "z-10 bg-card opacity-80" : ""
-      }`}
+      className={`group/row relative ${isDragging ? "z-10 opacity-80" : ""}`}
     >
       {readOnly ? null : <AddHere label={label} onAdd={onAddAbove} />}
-      <div
-        className={`relative flex min-h-[52px] items-center gap-2 pl-1.5 pr-2.5 ${
-          selected
-            ? "bg-accent shadow-[inset_0_0_0_1.5px_var(--nx-foreground)]"
-            : "hover:bg-muted"
-        }`}
-      >
-        <button
-          type="button"
-          ref={setActivatorNodeRef}
-          {...attributes}
-          {...listeners}
-          className="flex h-8 w-6 shrink-0 cursor-grab items-center justify-center text-muted-foreground active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          aria-label={`Reorder ${label}. Press Space to lift, arrow keys to move, Space to drop.`}
-        >
-          <Lucide.GripVertical className="h-4 w-4" aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          onClick={onSelect}
-          onKeyDown={onKeyDown}
-          aria-expanded={selected}
-          aria-controls={selected ? settingsId : undefined}
-          aria-keyshortcuts="/"
-          className="flex min-w-0 flex-1 items-center gap-2.5 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <span className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-md border border-border bg-background text-foreground">
-            <CatalogIcon name={entry?.icon} className="h-4 w-4" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-medium text-foreground">
-              {label}
-            </span>
-            <span className="block truncate text-xs text-muted-foreground">
-              {entry?.label ?? field.type}
-              <span className="mx-1.5">·</span>
-              <code className="font-mono text-[11.5px]">{field.name}</code>
-            </span>
-          </span>
-          <Badges badges={badges} />
-        </button>
-        <FieldActions label={label} {...actions} />
-      </div>
-      {selected && settings ? (
-        <div
-          id={`field-settings-${rowKey}`}
-          role="region"
-          aria-label={`${label} settings`}
-          className="border-t border-border"
-        >
-          {settings}
-        </div>
-      ) : null}
+      {/* The row every field list draws: the type box, the label, the type
+          and name, and the badges as pills; Forms' own badges and actions. */}
+      <FieldListRow
+        type={field.type}
+        label={label}
+        typeName={entry?.label ?? field.type}
+        name={field.name}
+        badges={badges}
+        selected={selected}
+        // Lifted while dragged, solid so the rows it passes stay behind it.
+        frameClassName={isDragging ? "bg-card" : undefined}
+        leading={
+          <button
+            type="button"
+            ref={setActivatorNodeRef}
+            {...attributes}
+            {...listeners}
+            className="flex h-8 w-6 shrink-0 cursor-grab items-center justify-center text-muted-foreground active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label={`Reorder ${label}. Press Space to lift, arrow keys to move, Space to drop.`}
+          >
+            <Lucide.GripVertical className="h-4 w-4" aria-hidden="true" />
+          </button>
+        }
+        renderItem={(content, itemClassName) => (
+          <button
+            type="button"
+            onClick={onSelect}
+            onKeyDown={onKeyDown}
+            aria-expanded={selected}
+            // The one settings panel, wherever `FieldInspector` places it.
+            aria-controls={selected ? DOCKED_PANEL_ID : undefined}
+            aria-keyshortcuts="/"
+            // Tinted under the pointer as the Schema Builder's rows are; on a
+            // phone the badges (the row text's last part) stay in the
+            // settings, as they always did here, rather than crowd the row.
+            className={`${itemClassName} text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:[&>span:last-child]:hidden ${
+              selected ? "" : "hover:bg-accent/50"
+            }`}
+          >
+            {content}
+          </button>
+        )}
+        trailing={<FieldActions label={label} {...actions} />}
+      />
     </li>
   );
 }
@@ -393,10 +341,9 @@ export interface FieldCardsProps {
     index?: number
   ) => void;
   /**
-   * Where the selected field's settings dock from 1024px: `"beside"` the list
-   * (the default, for a list drawn on its own), or by the `"host"` page,
-   * which draws `FieldInspector` against the window's edge itself. Below
-   * 1024px they open under the row either way.
+   * Where the selected field's settings are drawn: `"beside"` the list (the
+   * default, for a list drawn on its own), or by the `"host"` page, which
+   * draws `FieldInspector` and lets it place the panel by the window.
    */
   dockedSettings?: "beside" | "host";
 }
@@ -414,12 +361,14 @@ function BesideSettings({
 }): JSX.Element {
   if (panel === null) return list;
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_minmax(20rem,26rem)] items-start gap-4">
+    // Side by side from 1024px; on a narrower window the settings stack under
+    // the list, so a phone never squeezes the list beside a 20rem column.
+    <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,26rem)]">
       {list}
       <aside
         id={DOCKED_PANEL_ID}
         aria-label="Field settings"
-        className="sticky top-4 flex max-h-[calc(100vh-8rem)] flex-col overflow-hidden rounded-md border border-border bg-card"
+        className="flex flex-col overflow-hidden rounded-md border border-border bg-card lg:sticky lg:top-4 lg:max-h-[calc(100vh-8rem)]"
       >
         {panel}
       </aside>
@@ -457,8 +406,6 @@ export function FieldCards({
 
   // Where the picker adds, while it is open: an index, or the end.
   const [addAt, setAddAt] = useState<number | "end" | null>(null);
-  const docked = useDocked();
-  const inlinePanel = useFieldPanel(false);
   const besidePanel = useFieldPanel(true);
 
   const sensors = useSensors(
@@ -574,7 +521,6 @@ export function FieldCards({
                 return (
                   <OutlineRow
                     key={key}
-                    rowKey={key}
                     field={field}
                     index={index}
                     total={fields.length}
@@ -583,10 +529,6 @@ export function FieldCards({
                       name => labels.get(name) ?? name
                     )}
                     selected={selected}
-                    settings={!docked && selected ? inlinePanel : null}
-                    settingsId={
-                      docked ? DOCKED_PANEL_ID : `field-settings-${key}`
-                    }
                     onSelect={() => selectField(selected ? null : field.name)}
                     onAddBelow={() => canAdd && setAddAt(index + 1)}
                     onAddAbove={
@@ -634,7 +576,7 @@ export function FieldCards({
       )}
     </div>
   );
-  return docked && dockedSettings === "beside" ? (
+  return dockedSettings === "beside" ? (
     <BesideSettings list={list} panel={besidePanel} />
   ) : (
     list

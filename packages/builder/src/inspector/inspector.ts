@@ -37,15 +37,15 @@ import {
 
 import { COLUMNS_ROW } from "../canvas/columns-layout";
 import type { RefusalWording } from "../canvas/drag-refusal";
-import type { EditorState } from "../editor-state";
-import { lockRefusalWording } from "../lock-refusal";
-import { isLocked, lockBlockingEdit, lockedAncestorOf } from "../locking";
-import { refusalAnnouncement } from "../move-refusal";
 import type { BuilderOp, NodePatch } from "../op-vocabulary";
 import { blockLabel, insertionPropSets } from "../panels/add/inserter";
 import { layerLabel } from "../panels/layers/layers";
+import type { EditorState } from "../store/editor-state";
+import { lockRefusalWording } from "../store/lock-refusal";
+import { isLocked, lockBlockingEdit, lockedAncestorOf } from "../store/locking";
+import { refusalAnnouncement } from "../store/move-refusal";
 
-import { ACCORDION_BLOCK } from "./content/accordion-icon";
+import { offersFoldIcon } from "./content/accordion-icon";
 import {
   CONTENT_CONTROL_TYPES,
   hasContentControl,
@@ -672,15 +672,21 @@ export function inspectorTabsOf(
 const BUILDER_CONTENT_SECTIONS: Readonly<Record<string, readonly string[]>> = {
   [COLUMNS_ROW]: ["Columns"],
   [GALLERY_BLOCK]: ["Pictures", "Layout"],
-  // Which icon the questions show, a style value chosen as content.
-  [ACCORDION_BLOCK]: ["Icon"],
 };
+
+/**
+ * The Icon section of a block whose supports offer the fold icon (an
+ * Accordion, a Table of contents): which icon its folding titles show, a
+ * style value chosen as content.
+ */
+const FOLD_ICON_SECTIONS: readonly string[] = ["Icon"];
 
 /** The Content sections the builder draws for a block, none for most. */
 export function builderContentSectionsOf(blockName: string): readonly string[] {
-  return Object.hasOwn(BUILDER_CONTENT_SECTIONS, blockName)
-    ? (BUILDER_CONTENT_SECTIONS[blockName] ?? [])
-    : [];
+  if (Object.hasOwn(BUILDER_CONTENT_SECTIONS, blockName)) {
+    return BUILDER_CONTENT_SECTIONS[blockName] ?? [];
+  }
+  return offersFoldIcon(blockName) ? FOLD_ICON_SECTIONS : [];
 }
 
 /** What a Style section is called, by its key, as the Style tab names it. */

@@ -36,9 +36,10 @@ import { Input } from "@nextlyhq/ui";
 import { CornerDownRight, PencilLine } from "lucide-react";
 import * as React from "react";
 
-import { BlockIconMark } from "../../block-icon";
-import type { EditorState } from "../../editor-state";
-import { EDITOR_WORDS } from "../../editor-words";
+import { EDITOR_WORDS } from "../../glossary/editor-words";
+import { REUSE_FAMILY_WORDS } from "../../glossary/words";
+import { BlockIconMark, ReuseMark } from "../../shared/block-icon";
+import type { EditorState } from "../../store/editor-state";
 import {
   beginEntryDrag,
   InsertAnnouncement,
@@ -50,6 +51,7 @@ import {
   type InsertPanelProps,
   type LibraryTierState,
 } from "../add/insert-panel";
+import { componentReach } from "../add/insert-panel-tiles";
 import {
   filterEntries,
   unplaceableComponentEntries,
@@ -200,9 +202,21 @@ export function ComponentsPanel({
   const listRef = React.useRef<HTMLUListElement | null>(null);
 
   // The heading, the placement line and the notes are drawn with Add's own
-  // classes, so the two panels on one rail read as one design.
+  // classes, so the two panels on one rail read as one design. The heading
+  // says the family once, and the line under it what that means.
   const header = (
-    <h2 className="nx-insert-panel__title">{EDITOR_WORDS.components}</h2>
+    <>
+      <h2 className="nx-insert-panel__title nx-components-panel__title">
+        {EDITOR_WORDS.components}
+        {/* The line under it says the family, so the heading's name stays. */}
+        <span aria-hidden="true" className="flex">
+          <ReuseMark family="linked" />
+        </span>
+      </h2>
+      <p className="nx-components-panel__family">
+        {REUSE_FAMILY_WORDS.componentsLine}
+      </p>
+    </>
   );
   const firstPlace = rest;
   if (firstPlace === undefined) {
@@ -409,13 +423,13 @@ function ComponentRow({
   // Every entry the catalogue holds has an offer; one without is a component
   // with nothing to place.
   const placeable = offer !== undefined;
-  const aside = placeable ? tileAside(offer, document) : NOTHING_TO_PLACE;
-  const described = [
-    aside === undefined ? undefined : `${id}-where`,
-    entry.description === "" ? undefined : `${id}-what`,
-  ]
-    .filter(part => part !== undefined)
-    .join(" ");
+  const words = rowWords(
+    id,
+    placeable ? tileAside(offer, document) : NOTHING_TO_PLACE,
+    entry
+  );
+  // Each line it draws under its name, then its family, in that order.
+  const described = [...words.map(word => word.id), `${id}-family`].join(" ");
   return (
     <li
       className="nx-components-panel__row"
@@ -428,7 +442,7 @@ function ComponentRow({
         type="button"
         className="nx-components-panel__place"
         data-component-row-place=""
-        aria-describedby={described === "" ? undefined : described}
+        aria-describedby={described}
         onClick={onPlace}
         onKeyDown={event => {
           if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
@@ -443,24 +457,20 @@ function ComponentRow({
           {/* Named by the name it draws, not a label over the row, which
               would have to hold these words too; they describe it instead,
               so they are hidden from its name. */}
-          {aside === undefined ? null : (
+          {words.map(word => (
             <span
-              id={`${id}-where`}
-              className="nx-components-panel__aside"
+              key={word.id}
+              id={word.id}
+              className={word.className}
               aria-hidden="true"
             >
-              {aside}
+              {word.text}
             </span>
-          )}
-          {entry.description === "" ? null : (
-            <span
-              id={`${id}-what`}
-              className="nx-components-panel__description"
-              aria-hidden="true"
-            >
-              {entry.description}
-            </span>
-          )}
+          ))}
+        </span>
+        {/* Described by, not part of, the row's name, as its other words. */}
+        <span aria-hidden="true" className="nx-components-panel__mark">
+          <ReuseMark family="linked" id={`${id}-family`} />
         </span>
       </button>
       {onEdit === undefined ? null : (
@@ -475,6 +485,36 @@ function ComponentRow({
         </button>
       )}
     </li>
+  );
+}
+
+/**
+ * The lines a component row draws under its name, each with the id its
+ * place button is described by: where it goes (or why it cannot), what it
+ * is, and its reach. A line with nothing to say is left out.
+ */
+function rowWords(
+  id: string,
+  aside: string | undefined,
+  entry: ComponentInsertEntry
+): { id: string; className: string; text: string }[] {
+  const lines = [
+    { id: `${id}-where`, className: "nx-components-panel__aside", text: aside },
+    {
+      id: `${id}-what`,
+      className: "nx-components-panel__description",
+      text: entry.description,
+    },
+    {
+      id: `${id}-reach`,
+      className: "nx-components-panel__description",
+      text: componentReach(entry),
+    },
+  ];
+  return lines.flatMap(line =>
+    line.text === undefined || line.text === ""
+      ? []
+      : [{ ...line, text: line.text }]
   );
 }
 

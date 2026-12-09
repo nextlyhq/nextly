@@ -2,9 +2,9 @@
 
 /**
  * The line under a document's title that says where it stands in its
- * workflow: "Published · Changes in review · waiting for Editors". While the
- * page is live and its changes wait for approval, a strip under it says what
- * readers see meanwhile.
+ * workflow: "Published · Changes in review · waiting for Editors", the stage
+ * drawn with the shape of its kind. While the page is live and its changes
+ * wait for approval, a strip under it says what readers see meanwhile.
  *
  * Draws nothing where no workflow holds the part on screen, so a document
  * without one keeps the title block it has always had.
@@ -14,11 +14,11 @@
 
 import type { JSX } from "react";
 
-import { StageDot } from "@admin/components/features/settings/workflows/StagePill";
 import { cn } from "@admin/lib/utils";
 import type { PartReview } from "@admin/types/workflows";
 
 import { waitingForWords } from "./review-words";
+import { StageShape, stageShapeOf } from "./StageShape";
 
 export interface ReviewStatusLineProps {
   /** The status in the language being edited. */
@@ -75,6 +75,13 @@ function changesAskedOf(
   });
 }
 
+/**
+ * Marks the line of a document's stage, the foot of the editor's header: a
+ * held Publish's "Ready to publish?" opens under it on a wide screen, so the
+ * title and the line stay in view.
+ */
+export const STATUS_LINE_ATTRIBUTE = "data-document-status-line";
+
 /** A note under the title: a framed line of small text. */
 const NOTE =
   "rounded-md border border-border bg-muted px-3 py-2 text-xs text-foreground";
@@ -119,6 +126,30 @@ export function ReviewStatusLine({
   );
 }
 
+/**
+ * The stage's words on the line, and what follows them. A part left in a removed stage names it
+ * and the stage it is treated as, as the design words it: "Stage “Fact check” no longer exists ·
+ * treated as Drafting". Otherwise the stage ("Changes in review" on a live page), then whom it
+ * waits for, until its stage allows publishing and what is left is the publish itself.
+ */
+function stageLineWords(
+  part: PartReview & { stage: string },
+  live: boolean
+): { stage: string; after: string | null } {
+  const label = part.stageLabel ?? part.stage;
+  if (part.removedStage !== null) {
+    return {
+      stage: `Stage “${part.removedStage.label}” no longer exists`,
+      after: `treated as ${label}`,
+    };
+  }
+  const waiting = part.publishable ? null : waitingForWords(part.waitingFor);
+  return {
+    stage: live ? changesIn(label) : label,
+    after: waiting === null ? null : `waiting for ${waiting}`,
+  };
+}
+
 /** The stage line, and the live strip while a live page's changes wait. */
 function StageWords({
   status,
@@ -129,27 +160,35 @@ function StageWords({
   hasWorkingDraft: boolean;
   part: PartReview & { stage: string };
 }): JSX.Element {
-  const label = part.stageLabel ?? part.stage;
   const live = status === "published";
-  // Once its stage allows publishing nobody is waited for: what is left is
-  // the publish itself.
-  const waiting = part.publishable ? null : waitingForWords(part.waitingFor);
-  const words = [
-    live ? "Published" : "Draft",
-    live ? changesIn(label) : label,
-    ...(waiting === null ? [] : [`waiting for ${waiting}`]),
-  ];
+  const { stage, after } = stageLineWords(part, live);
+  // The stage is words with a shape beside them, so it never rests on colour,
+  // and plain text, never a control.
+  const shape = stageShapeOf(part);
   return (
     <>
+      {/* A line of running text, so a long "waiting for" wraps as words do;
+          the stage's shape sits inline in it. */}
       <p
-        className="flex items-center gap-1.5 text-xs text-muted-foreground"
+        className="text-xs text-muted-foreground"
         data-testid="review-status-line"
+        {...{ [STATUS_LINE_ATTRIBUTE]: "" }}
       >
-        {/* The stage's colour as Settings saved it; a stage with none gets no mark. */}
-        {part.stageColour === null ? null : (
-          <StageDot colour={part.stageColour} />
+        {live ? "Published" : "Draft"}
+        {" · "}
+        {/* The shape is drawn in the stage's colour as Settings saved it; a
+            removed stage's square is red whatever it is given. */}
+        {shape === null ? (
+          stage
+        ) : (
+          <StageShape
+            shape={shape}
+            label={stage}
+            colour={part.stageColour}
+            className="align-middle"
+          />
         )}
-        <span>{words.join(" · ")}</span>
+        {after === null ? null : ` · ${after}`}
       </p>
       {live && hasWorkingDraft && !part.publishable ? (
         <p role="note" className={NOTE}>

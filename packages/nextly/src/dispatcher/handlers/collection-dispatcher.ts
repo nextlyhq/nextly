@@ -116,6 +116,7 @@ import {
   applyPluginAdminViews,
   type CollectionWithAdmin,
 } from "../../plugins/admin-views";
+import { getHandlerConfig } from "../../route-handler/handler-config";
 import { bumpSchemaVersion } from "../../route-handler/schema-version";
 import type {
   DynamicCollectionRecord,
@@ -151,6 +152,7 @@ import {
   dialogConfirmations,
   readConfirmedDeletions,
 } from "../helpers/confirmed-deletions";
+import { withContentMenuGroups } from "../helpers/content-menu-groups";
 import { refuseChangeDefinedInCode } from "../helpers/defined-in-code";
 import { buildFullDesiredSchema } from "../helpers/desired-schema";
 import {
@@ -204,6 +206,11 @@ import {
   respondKeepCurrent,
   respondSourceChange,
 } from "./source-review-handlers";
+import {
+  respondAcceptSuggestion,
+  respondDismissSuggestion,
+  respondTranslationUnits,
+} from "./translation-units-handlers";
 import {
   discardWorkingDraftForDocument,
   takeLiveSharedValuesForDocument,
@@ -836,7 +843,7 @@ const COLLECTIONS_METHODS: Record<
       );
       // The site's own collections or the plugins', as conditions on the
       // same query: the plugins' list only narrows what the reader may read.
-      const slugLists = await slugListsForOwner(owner, "collections", readable);
+      const slugLists = slugListsForOwner(owner, "collections", readable);
 
       const result = await svc.listCollections({
         page: toNumber(p.page),
@@ -887,7 +894,12 @@ const COLLECTIONS_METHODS: Record<
         "../helpers/removed-from-code-marks"
       );
       return respondList(
-        await withRemovedFromCodeMarks("collection", items),
+        await withRemovedFromCodeMarks(
+          "collection",
+          // Each collection's `admin.group` answered as the one Content menu
+          // group it is listed under, so the admin never reads `sidebarGroup`.
+          await withContentMenuGroups(items)
+        ),
         toPaginationMeta(baseMeta)
       );
     },
@@ -904,13 +916,9 @@ const COLLECTIONS_METHODS: Record<
       });
       // Fold plugin view overrides (contributes.admin.views, D23) onto the
       // collection so the list page's injection slots resolve. Collection slots
-      // win; plugin fills empties (see applyPluginAdminViews). The route
-      // handler's config store is loaded here, not imported at the top: it
-      // reaches the auth routes and every plugin's context, several hundred
-      // modules the other collection operations never need.
-      const { getHandlerConfig } = await import(
-        "../../route-handler/auth-handler"
-      );
+      // win; plugin fills empties (see applyPluginAdminViews). The plugins
+      // come from the route handler's config store, imported on its own so
+      // this dispatcher does not load the auth routes or the request path.
       const config = getHandlerConfig();
       const [collectionWithViews] = applyPluginAdminViews(
         [collection as CollectionWithAdmin],
@@ -1379,6 +1387,25 @@ const COLLECTIONS_METHODS: Record<
           if (!wasLocalized && isLocalized) {
             assertLocalizationConfigured("collection", p.collectionName);
           }
+          // The workflow it names, judged with the fields and localization this apply stores, as
+          // every schema save is (`judgeBuilderSave`): under this apply's lock and before its
+          // first write, so a field the workflow's drafts cannot hold is refused, not applied.
+          await (
+            await import(
+              "../../domains/dynamic-collections/services/builder-workflow-refresh"
+            )
+          ).judgeBuilderSave(
+            "collection",
+            p.collectionName,
+            {
+              status: collection.status === true,
+              versions: collection.versions,
+              localized: wasLocalized,
+              fields: collection.fields ?? [],
+              workflow: (collection as { workflow?: string | null }).workflow,
+            },
+            { fields, localized: isLocalized }
+          );
 
           const adapter = getAdapterFromDI();
           if (!adapter) {
@@ -1782,6 +1809,22 @@ const COLLECTIONS_METHODS: Record<
           }
 
           refreshRuntime(storedFields);
+          // The workflow the collection names is judged again with the fields this apply stored,
+          // and the judgement published, as after every schema save (`refreshAfterBuilderSave`): a
+          // field change can make a workflow that fell back attachable again, or the reverse.
+          // Under this apply's lock, so no later save's judgement is published under this one's.
+          await (
+            await import(
+              "../../domains/dynamic-collections/services/builder-workflow-refresh"
+            )
+          ).refreshAfterBuilderSave(
+            {},
+            {
+              kind: "collection",
+              slug: p.collectionName,
+              workflow: (collection as { workflow?: string | null }).workflow,
+            }
+          );
 
           // The dispatcher fires bumpSchemaVersion directly after a
           // successful pipeline apply. The bump only matters for UI-first
@@ -2127,6 +2170,18 @@ const COLLECTIONS_METHODS: Record<
   keepEntryTranslation: {
     execute: async (_svc, p, body, request) =>
       respondKeepCurrent(entryOf(p), body, request),
+  },
+  getEntryTranslationUnits: {
+    execute: async (_svc, p, _body, request) =>
+      respondTranslationUnits(entryOf(p), p, request),
+  },
+  acceptEntrySuggestion: {
+    execute: async (_svc, p, body, request) =>
+      respondAcceptSuggestion(entryOf(p), p, body, request),
+  },
+  dismissEntrySuggestion: {
+    execute: async (_svc, p, body, request) =>
+      respondDismissSuggestion(entryOf(p), p, body, request),
   },
 
   previewPublishAllLocales: {

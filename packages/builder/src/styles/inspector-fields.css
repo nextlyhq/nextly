@@ -131,6 +131,16 @@
 }
 
 /*
+ * A placement row's notes (a copy's Style saying the style it holds is not
+ * worn), in the note room a colour's notes keep, under the row across its
+ * whole width.
+ */
+.nx-inspector__field--exposed > .nx-style-inspector__colour-notes {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+/*
  * Where a row's value came from, as a quiet line under the field ("From the
  * component", "Set on this page") in sentence case at the panel's small size,
  * where a 10px capitalised tag read as an internal term. Muted for the
@@ -630,24 +640,25 @@
 
 /*
  * The banner over a component's own view: Webflow's banner over a main
- * component, a band tinted with the component's hue, so the author reads the
- * whole view as "this is the shared thing". A band rather than a toast,
- * because it holds for the whole view. It carries the builder's token class,
- * so the hue resolves here above the shell.
+ * component, a band tinted with the warning amber, as every bar for an edit
+ * that reaches many pages is, so the author reads the whole view as "this
+ * changes everywhere it is used". A band rather than a toast, because it
+ * holds for the whole view. It carries the builder's token class, so the hue
+ * resolves here above the shell.
  *
- * The tint is stronger on the dark ground: 8% of the purple over a near-black
+ * The tint is stronger on the dark ground: 8% of the amber over a near-black
  * page is barely there, so dark takes 16% over the card surface, as the
  * accepted proposal draws it.
  */
 .nx-component-banner {
   --nx-component-banner-wash: color-mix(
     in oklch,
-    var(--nx-builder-component) 8%,
+    var(--nx-builder-warning) 8%,
     var(--nx-background)
   );
   --nx-component-banner-line: color-mix(
     in oklch,
-    var(--nx-builder-component) 35%,
+    var(--nx-builder-warning) 35%,
     var(--nx-background)
   );
   display: flex;
@@ -665,12 +676,12 @@
 .nx-component-banner.dark {
   --nx-component-banner-wash: color-mix(
     in oklch,
-    var(--nx-builder-component) 16%,
+    var(--nx-builder-warning) 16%,
     var(--nx-card)
   );
   --nx-component-banner-line: color-mix(
     in oklch,
-    var(--nx-builder-component) 45%,
+    var(--nx-builder-warning) 45%,
     var(--nx-background)
   );
 }
@@ -908,8 +919,8 @@
 }
 
 /*
- * The tabs and, at the row's end, the panel's options menu, over the one
- * line the tab list drew alone. It stays at the top of the panel while a tab
+ * The tab bar, which draws its own edge, so the row adds no line under it.
+ * It stays at the top of the panel while a tab
  * scrolls (the block card scrolls away), so the tabs and the panel's options
  * stay in reach and the Style tab's editing bar can stay in view under it.
  * Sticky offsets count from inside the panel's 12px padding, so -0.75rem
@@ -923,14 +934,12 @@
   align-items: stretch;
   gap: 0.25rem;
   min-width: 0;
-  border-block-end: 1px solid var(--nx-builder-border);
   background: var(--nx-builder-surface, var(--nx-background));
 }
 
 .nx-inspector__tabrow > .nx-inspector__tablist {
   flex: 1;
   min-width: 0;
-  border-block-end: 0;
 }
 
 .nx-inspector__options {
@@ -1043,8 +1052,9 @@
 }
 
 /*
- * The 3×3 Align: nine named points, the chosen one filled. Small enough to sit
- * beside its label at the panel's narrowest width.
+ * The 3×3 Align: nine named points, the chosen one filled, each 24 by 24 so
+ * it can be hit. Small enough to sit beside its label at the panel's
+ * narrowest width.
  */
 .nx-align-grid__wrap {
   display: flex;
@@ -1060,8 +1070,8 @@
 
 .nx-align-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1.25rem);
-  grid-template-rows: repeat(3, 1.25rem);
+  grid-template-columns: repeat(3, 1.5rem);
+  grid-template-rows: repeat(3, 1.5rem);
   gap: 2px;
   padding: 2px;
   border: 1px solid var(--nx-border);
@@ -1097,6 +1107,18 @@
 
 .nx-align-grid__point[aria-checked="true"]::after {
   background: var(--nx-background);
+}
+
+/* A point whose place along the axis Spread holds is not used while Spread
+   is on: drawn as a ring, not a dot, and still chosen by a press. */
+.nx-align-grid__point[data-not-in-use]::after {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--nx-muted-foreground);
+}
+
+/* Chosen as well: the ring in the chosen point's inverted color. */
+.nx-align-grid__point[aria-checked="true"][data-not-in-use]::after {
+  box-shadow: inset 0 0 0 1px var(--nx-background);
 }
 
 .nx-align-grid__point:focus-visible {
@@ -1332,4 +1354,70 @@
   font-size: var(--text-xs);
   line-height: 1.4;
   overflow-wrap: anywhere;
+}
+
+/*
+ * A size in rem or em read out in px after its unit ("2.25 rem ▾ · 36 px"),
+ * inside the field's one box: muted as the unit is, kept on one line, and
+ * never shrunk past its words, so the number and the unit keep their room.
+ */
+.nx-style-inspector__px-reading {
+  flex: 0 0 auto;
+  padding-inline-end: 0.5rem;
+  white-space: nowrap;
+  font-size: var(--nx-builder-font-size);
+  color: var(--nx-builder-text-muted);
+}
+
+/*
+ * The saved-values button beside a size field: a ◇ and how many saved values
+ * fit it ("◇ 4"). As wide as its words need, never narrower than the 24px
+ * square WCAG 2.2 asks of a target, and held to one line so the field beside
+ * it never moves.
+ */
+/*
+ * The ◇ before the count, drawn here so the button's text is the count its
+ * name holds ("Saved spacing: 4"). Its alternative text is empty: a mark,
+ * not a word to read.
+ */
+.nx-variable-menu.nx-saved-values::before {
+  content: "◇";
+  content: "◇" / "";
+  margin-inline-end: 0.25em;
+}
+
+.nx-variable-menu.nx-saved-values {
+  inline-size: auto;
+  min-inline-size: 1.5rem;
+  padding-inline: 0.25rem;
+  white-space: nowrap;
+  font-size: var(--nx-builder-font-size);
+  font-variant-numeric: tabular-nums;
+}
+
+/*
+ * The saved values' last row, the way to where they are kept: "Manage in
+ * Design › Spacing", set apart from the values above it by a line.
+ */
+.nx-saved-values__manage {
+  display: flex;
+  inline-size: 100%;
+  min-block-size: 1.5rem;
+  align-items: center;
+  margin-block-start: 0.25rem;
+  padding: 0.375rem 0.5rem;
+  border-block-start: 1px solid var(--nx-border);
+  font-size: var(--nx-builder-font-size);
+  color: var(--nx-foreground);
+  text-align: start;
+  cursor: pointer;
+}
+
+.nx-saved-values__manage:hover {
+  background: var(--nx-muted);
+}
+
+.nx-saved-values__manage:focus-visible {
+  outline: 2px solid var(--nx-accent);
+  outline-offset: -2px;
 }

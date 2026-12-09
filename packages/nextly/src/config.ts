@@ -52,7 +52,7 @@ export {
   type SinglePreviewConfig,
 } from "./singles/config/define-single";
 
-// Editorial workflows (@experimental): a workflow defined in code, attached
+// Editorial workflows: a workflow defined in code, attached
 // to collections and Singles with their `workflow` option. Only modules that
 // reach no Node built-in are exported here, so a collection file can import
 // them beside `defineCollection`; the definition hash is computed at boot.
@@ -331,11 +331,19 @@ export type {
   // The document-action overrides a plugin publishes, which the admin draws.
   OverridableDocumentAction,
   PluginDocumentActionOverride,
+  // An entry's hold on a built-in action, as a plugin's route answers it.
+  PluginActionHold,
+  PluginActionHoldsAnswer,
 } from "./plugins/admin-contributions";
 // And the list those actions are, a value: the admin holds every one of them
 // while it cannot yet tell whether a plugin overrides it. The module imports
-// types only, so this adds the list and nothing behind it.
-export { OVERRIDABLE_DOCUMENT_ACTIONS } from "./plugins/admin-contributions";
+// types only, so this adds the list and nothing behind it. With it, the query
+// parameter an action holds read names its ids in, one spelling for the
+// admin that asks and the plugin that answers.
+export {
+  ACTION_HOLDS_IDS_PARAM,
+  OVERRIDABLE_DOCUMENT_ACTIONS,
+} from "./plugins/admin-contributions";
 //
 // Taken from the leaf modules rather than from `domains/widgets/index.ts`: that
 // barrel also carries `executeWidgetQuery`, and through it the Direct API, which
@@ -450,6 +458,11 @@ export {
   entryTitleField,
   readableTitleText,
 } from "./domains/collections/entry-title";
+// Which of a Single's `title` and `slug` are its author's own fields rather
+// than the ones Nextly keeps beside every Single, read from its definition as
+// the admin's editor and the save path read it, so a plugin naming a Single's
+// page tells the two apart by the same rule rather than a second one.
+export { ownIdentityFieldNames } from "./collections/config/declared-config";
 // A VALUE, and the only one in this block. The admin batches a dashboard's
 // widgets into requests `POST /api/dashboard/query` will accept, so it needs the
 // number that endpoint refuses above -- and a second copy of it on the client

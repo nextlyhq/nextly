@@ -31,8 +31,14 @@ import { z } from "zod";
 
 import { isErrorResponse, requireAnyPermission } from "../auth/middleware";
 import { toNextlyAuthError } from "../auth/middleware/to-nextly-error";
+import { actorFromAuthContext, type RequestActor } from "../auth/request-actor";
 import { container } from "../di";
 import { offsetPaginationToMeta } from "../dispatcher/helpers/service-envelope";
+import {
+  SYSTEM_READ_POLICY,
+  WEBHOOK_DRAIN_GRANT,
+  webhookGrant,
+} from "../domains/auth/system-write-policy";
 import type { WebhookFastDrainScheduler } from "../domains/webhooks/after-drain";
 import { DRAIN_REQUEST_TIMEOUT_MS } from "../domains/webhooks/deliver";
 import {
@@ -114,18 +120,22 @@ const ListDeliveriesQuerySchema = z.object({
 });
 
 /**
- * `update` is accepted for every action, matching how `api-keys` treats its
- * update permission as the de-facto umbrella now that the explicit `manage-*`
- * entry has been removed.
+ * The grant a webhook action asks (`webhookGrant`): its own permission, or
+ * `update-webhooks`, which every webhook action accepts.
  */
 async function requireWebhookPermission(
   req: Request,
   action: "create" | "read" | "update" | "delete"
 ) {
-  return requireAnyPermission(req, [
-    { action, resource: "webhooks" },
-    { action: "update", resource: "webhooks" },
-  ]);
+  return requireAnyPermission(req, [...webhookGrant(action).anyOf]);
+}
+
+/**
+ * The grant reading endpoints asks, the one `nextly.webhooks.*` asks too, so a
+ * caller gets one answer through either door.
+ */
+function requireWebhookRead(req: Request) {
+  return requireAnyPermission(req, [...SYSTEM_READ_POLICY.webhooks.read.anyOf]);
 }
 
 /**
@@ -144,6 +154,8 @@ function denySessionOnly(
     | "redeliver"
     | "rotate"
     | "expire-secrets"
+    | "resend-missed"
+    | "decline-missed"
 ): never {
   throw NextlyError.personOnly({
     doing: "manage webhooks",
@@ -178,7 +190,8 @@ function denySessionOnly(
  */
 async function authorizeDrain(request: Request): Promise<void> {
   await authorizeTrigger(request, {
-    requirePermission: req => requireWebhookPermission(req, "update"),
+    requirePermission: req =>
+      requireAnyPermission(req, [...WEBHOOK_DRAIN_GRANT.anyOf]),
     reason: "drain",
   });
 }
@@ -245,7 +258,7 @@ export const drainWebhooks = withErrorHandler(
  */
 export const listWebhooks = withErrorHandler(
   async (req: Request): Promise<Response> => {
-    const authResult = await requireWebhookPermission(req, "read");
+    const authResult = await requireWebhookRead(req);
     if (isErrorResponse(authResult)) throw toNextlyAuthError(authResult);
 
     const service = await getWebhookService();
@@ -309,7 +322,7 @@ export const listWebhookEventTypes = withErrorHandler(
  */
 export function getWebhookById(req: Request, id: string): Promise<Response> {
   return withErrorHandler(async (request: Request) => {
-    const authResult = await requireWebhookPermission(request, "read");
+    const authResult = await requireWebhookRead(request);
     if (isErrorResponse(authResult)) throw toNextlyAuthError(authResult);
 
     const service = await getWebhookService();
@@ -497,6 +510,71 @@ export function redeliverWebhookDelivery(
 }
 
 /**
+ * @experimental Resend the events an endpoint missed while the site had it
+ * switched off after a day of failing, once, as new deliveries; offered after
+ * a person turned it back on, and ended by this answer.
+ *
+ * Auth: **session only** + `update-webhooks`.
+ *
+ * Response: `{ message, item: { resent } }` via `respondMutation`, where
+ * `resent` is how many deliveries were queued.
+ */
+export function resendMissedWebhookEvents(
+  req: Request,
+  id: string
+): Promise<Response> {
+  return answerMissedEvents(req, "resend-missed", async person => {
+    const result = await (
+      await getWebhookService()
+    ).resendMissedEvents(id, person);
+    // Offer the post-response fast drain so the new deliveries go out
+    // promptly; the scheduled drain is the backstop.
+    if (result.resent > 0 && container.has("webhookFastDrainScheduler")) {
+      container
+        .get<WebhookFastDrainScheduler>("webhookFastDrainScheduler")
+        .offer();
+    }
+    return respondMutation("Missed events queued.", result);
+  });
+}
+
+/**
+ * @experimental Decline to resend an endpoint's missed events: the offer made
+ * after it was turned back on ends, and nothing is sent.
+ *
+ * Auth: **session only** + `update-webhooks`.
+ *
+ * Response: `{ message, id }` via `respondAction`.
+ */
+export function declineMissedWebhookEvents(
+  req: Request,
+  id: string
+): Promise<Response> {
+  return answerMissedEvents(req, "decline-missed", async person => {
+    await (await getWebhookService()).declineMissedEvents(id, person);
+    return respondAction("Missed events will not be resent.", { id });
+  });
+}
+
+/**
+ * The one gate both answers to the missed-events offer pass: a signed-in
+ * person who may manage webhooks, then `answer`, told who answered, as the
+ * request's authentication names them.
+ */
+function answerMissedEvents(
+  req: Request,
+  action: "resend-missed" | "decline-missed",
+  answer: (person: RequestActor) => Promise<Response>
+): Promise<Response> {
+  return withErrorHandler(async (request: Request) => {
+    const authResult = await requireWebhookPermission(request, "update");
+    if (isErrorResponse(authResult)) throw toNextlyAuthError(authResult);
+    if (authResult.authMethod !== "session") denySessionOnly(action);
+    return answer(actorFromAuthContext(authResult));
+  })(req);
+}
+
+/**
  * Register a webhook endpoint.
  *
  * The URL is resolved and checked by the service before it is stored, so a
@@ -536,7 +614,8 @@ export const createWebhook = withErrorHandler(
     const service = await getWebhookService();
     const { endpoint, secret } = await service.createEndpoint(
       validated,
-      authResult.userId
+      authResult.userId,
+      actorFromAuthContext(authResult)
     );
 
     return respondMutation(
@@ -581,7 +660,11 @@ export function updateWebhook(req: Request, id: string): Promise<Response> {
     }
 
     const service = await getWebhookService();
-    const updated = await service.updateEndpoint(id, validated);
+    const updated = await service.updateEndpoint(
+      id,
+      validated,
+      actorFromAuthContext(authResult)
+    );
 
     return respondMutation("Webhook endpoint updated.", updated);
   })(req);
@@ -607,7 +690,7 @@ export function deleteWebhook(req: Request, id: string): Promise<Response> {
     if (authResult.authMethod !== "session") denySessionOnly("delete");
 
     const service = await getWebhookService();
-    await service.deleteEndpoint(id);
+    await service.deleteEndpoint(id, actorFromAuthContext(authResult));
 
     return respondAction("Webhook endpoint deleted.", { id });
   })(req);
@@ -702,7 +785,11 @@ export function rotateWebhookSecret(
     }
 
     const service = await getWebhookService();
-    const { endpoint, secret } = await service.rotateSecret(id, validated);
+    const { endpoint, secret } = await service.rotateSecret(
+      id,
+      validated,
+      actorFromAuthContext(authResult)
+    );
 
     return respondMutation("Webhook signing secret rotated.", {
       doc: endpoint,
@@ -731,7 +818,10 @@ export function expireWebhookOldSecrets(
     if (authResult.authMethod !== "session") denySessionOnly("expire-secrets");
 
     const service = await getWebhookService();
-    const updated = await service.expireOldSecrets(id);
+    const updated = await service.expireOldSecrets(
+      id,
+      actorFromAuthContext(authResult)
+    );
 
     return respondMutation("Old signing secrets expired.", updated);
   })(req);

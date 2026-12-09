@@ -8,7 +8,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render } from "@admin/__tests__/utils";
 
 const { useVersionDocumentTitle, comparePageProps } = vi.hoisted(() => ({
-  useVersionDocumentTitle: vi.fn(() => "Homepage"),
+  useVersionDocumentTitle: vi.fn(() => ({ title: "Homepage", known: true })),
   comparePageProps: vi.fn(),
 }));
 

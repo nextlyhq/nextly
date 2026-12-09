@@ -43,6 +43,7 @@ import type { EmailProviderRecord } from "../../schemas/email-providers/types";
 import type { EmailTemplateRecord } from "../../schemas/email-templates/types";
 import type { UserFieldDefinitionRecord } from "../../schemas/user-field-definitions/types";
 import type { UpdateEmailTemplateInput } from "../../services/email/email-template-service";
+import { refuseSchemaChangeInProduction } from "../../shared/builder-refusal";
 import type {
   ApplyEmailTemplateUpdateArgs,
   CompareEmailTemplateArgs,
@@ -906,29 +907,39 @@ export function createUserFieldsNamespace(
     async create(
       args: CreateUserFieldArgs
     ): Promise<MutationResult<UserFieldDefinitionRecord>> {
+      // A user field's definition is schema, which reaches production only
+      // through migrations: refused there before anything else, as the
+      // builder's own changes are, whoever the caller is.
+      refuseSchemaChangeInProduction("userFields.create");
       await checkWrite(
         ctx.defaultConfig,
         args,
         SYSTEM_WRITE_POLICY.userFields.create
       );
-      const item = await ctx.userFieldDefinitionService.createField({
-        name: args.data.name,
-        label: args.data.label,
-        type: args.data.type,
-        required: args.data.required,
-        defaultValue: args.data.defaultValue,
-        options: args.data.options,
-        placeholder: args.data.placeholder,
-        description: args.data.description,
-        sortOrder: args.data.sortOrder,
-        source: "ui",
-      });
+      const item = await ctx.userFieldDefinitionService.createField(
+        {
+          name: args.data.name,
+          label: args.data.label,
+          type: args.data.type,
+          required: args.data.required,
+          defaultValue: args.data.defaultValue,
+          options: args.data.options,
+          placeholder: args.data.placeholder,
+          description: args.data.description,
+          sortOrder: args.data.sortOrder,
+          source: "ui",
+        },
+        // Who the call names, for the field's activity row; none writes none.
+        directApiActor(ctx.defaultConfig, args)
+      );
       return { message: "User field created.", item };
     },
 
     async update(
       args: UpdateUserFieldArgs
     ): Promise<MutationResult<UserFieldDefinitionRecord>> {
+      // Refused in production, as `create` is.
+      refuseSchemaChangeInProduction("userFields.update");
       await checkWrite(
         ctx.defaultConfig,
         args,
@@ -936,7 +947,8 @@ export function createUserFieldsNamespace(
       );
       const item = await ctx.userFieldDefinitionService.updateField(
         args.id,
-        args.data
+        args.data,
+        directApiActor(ctx.defaultConfig, args)
       );
       return { message: "User field updated.", item };
     },
@@ -944,12 +956,17 @@ export function createUserFieldsNamespace(
     async delete(
       args: DeleteUserFieldArgs
     ): Promise<MutationResult<{ id: string }>> {
+      // Refused in production, as `create` is.
+      refuseSchemaChangeInProduction("userFields.delete");
       await checkWrite(
         ctx.defaultConfig,
         args,
         SYSTEM_WRITE_POLICY.userFields.delete
       );
-      await ctx.userFieldDefinitionService.deleteField(args.id);
+      await ctx.userFieldDefinitionService.deleteField(
+        args.id,
+        directApiActor(ctx.defaultConfig, args)
+      );
       return {
         message: "User field deleted.",
         item: { id: args.id },
@@ -959,13 +976,17 @@ export function createUserFieldsNamespace(
     async reorder(
       args: ReorderUserFieldsArgs
     ): Promise<UserFieldDefinitionRecord[]> {
+      // Refused in production, as `create` is: the order is part of the
+      // definitions.
+      refuseSchemaChangeInProduction("userFields.reorder");
       await checkWrite(
         ctx.defaultConfig,
         args,
         SYSTEM_WRITE_POLICY.userFields.update
       );
       return await ctx.userFieldDefinitionService.reorderFields(
-        args.orderedIds
+        args.orderedIds,
+        directApiActor(ctx.defaultConfig, args)
       );
     },
   };

@@ -274,9 +274,15 @@ export function PreviewPane({
             narrow, which is when the scaling matters. */}
         <div ref={viewport} className="h-full w-full">
           <iframe
-            // Remount on format/theme change so the sandboxed srcDoc always
-            // re-renders (some browsers don't reload srcDoc in place).
-            key={`${format}-${theme}`}
+            // A new frame for each document, never a new document in the same
+            // frame. A frame whose srcDoc changes after it has loaded
+            // navigates, and that navigation is an entry in the tab's
+            // history: Back then steps the preview back instead of leaving
+            // the editor. A frame's first document adds none. Keyed by the
+            // document itself, which carries the format and the theme, so
+            // those still re-render it too (some browsers don't reload srcDoc
+            // in place).
+            key={srcDoc}
             title="Email preview"
             sandbox=""
             srcDoc={srcDoc}

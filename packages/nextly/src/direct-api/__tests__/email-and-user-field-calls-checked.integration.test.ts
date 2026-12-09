@@ -314,7 +314,7 @@ describe.each(getConfiguredTestDialects())(
 
     beforeAll(async () => {
       t = await createTestNextly(dialect === "sqlite" ? {} : { dialect });
-      trusted = new Nextly();
+      trusted = new Nextly({ overrideAccess: true });
       await seedPermissions(t);
 
       // The install's first account holds super-admin, which answers every

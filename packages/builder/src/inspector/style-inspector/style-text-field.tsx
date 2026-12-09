@@ -20,8 +20,12 @@ import * as React from "react";
 
 import { isElement } from "../../canvas/dom-kind";
 import { useCanvasTokenMode } from "../../canvas/prefers-dark";
-import { typedStyleText, useLiveDraft, type LiveDraft } from "../../live-draft";
-import { fieldStep, scrubModifiersOf } from "../../scrub-gesture";
+import { fieldStep, scrubModifiersOf } from "../../shared/scrub-gesture";
+import {
+  typedStyleText,
+  useLiveDraft,
+  type LiveDraft,
+} from "../../store/live-draft";
 import type {
   StyleControl,
   StyleControlKind,
@@ -843,30 +847,25 @@ const FIXED_PLACEHOLDER: Partial<Record<StyleLeaf["kind"], string>> = {
 };
 
 /**
- * A length's hint, which depends on what the catalog lets this one hold.
- *
- * The form alone, never the keyword list: a field shows about twenty
- * characters, and a hint cut off mid-word ("16px or 50%, or xx-sm…") says
- * less than a short one. The keywords stay valid to type.
+ * A number's hint, which names its bounds when the catalog gives it both, in
+ * full as people write them ("0 to 10,000"), in the unit the field shows
+ * beside it.
  */
-function dimensionHint(
-  leaf: Extract<StyleLeaf, { kind: "dimension" }>
-): string {
-  // A line's width as a line is usually drawn: "16px" read as a heavy frame.
-  if (/^(border|outline)(-.+)?-width$/.test(leaf.cssProperty)) return "1px";
-  return leaf.allowPercentage === true ? "16px or 50%" : "16px";
-}
-
-/** A number's hint, which names its bounds when the catalog gives it both. */
 function numberHint(leaf: Extract<StyleLeaf, { kind: "number" }>): string {
   if (leaf.min === undefined || leaf.max === undefined) return "a number";
-  return `${leaf.min} to ${leaf.max}`;
+  return `${BOUND.format(leaf.min)} to ${BOUND.format(leaf.max)}`;
 }
 
+/** A bound in a number's hint, grouped by thousands as US English writes it. */
+const BOUND = new Intl.NumberFormat("en-US");
+
 /** A hint at the form this leaf takes, from the catalog rather than a list here. */
-export function placeholderFor(control: StyleControl): string {
+function placeholderFor(control: StyleControl): string {
   const { leaf } = control;
-  if (leaf.kind === "dimension") return dimensionHint(leaf);
+  // None for a length: an empty one shows nothing, or the value in force
+  // where one reaches it, never an example number, which reads as a value
+  // the field holds.
+  if (leaf.kind === "dimension") return "";
   if (leaf.kind === "number") return numberHint(leaf);
   return FIXED_PLACEHOLDER[leaf.kind] ?? "Not set";
 }

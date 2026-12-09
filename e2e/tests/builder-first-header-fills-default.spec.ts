@@ -5,12 +5,13 @@
  * footer", which opens the Pages panel at its Header & footer sets. A second
  * header published later changes nothing and says nothing.
  *
- * The browser tests start on a fresh database, so the site default is the
- * boot's own seed, holding the untouched starter. This spec holds the site
- * default's lock, and puts the starter back in Main when it is done, so the
- * starter's own spec still finds it there. The fill happens once per site,
- * so no later publish in the run fills Main again; and only someone's publish
- * fills, so the playground's own seeded header never does.
+ * It runs by itself, on a fresh database whose fill is still to come (every
+ * other run spends the fill as it starts, `support/claim-first-fill`), so the
+ * site default is the boot's own seed, holding the untouched starter. This
+ * spec holds the site default's lock, and puts the starter back in Main when
+ * it is done. The fill happens once per site, so no later publish in the run
+ * fills Main again; and only someone's publish fills, so the playground's own
+ * seeded header never does.
  *
  * Black box like the rest of `e2e/`: no product code is imported.
  *
@@ -193,7 +194,7 @@ test("the first header published in the builder takes the starter's place in Mai
       .getByRole("button", { name: "Pages" })
   ).toHaveAttribute("aria-pressed", "true");
   await expect(
-    page.getByRole("list", { name: "Header & footer sets" })
+    page.getByRole("list", { name: "Headers & footers" })
   ).toBeVisible();
 });
 

@@ -33,7 +33,9 @@ import {
   isOneParagraphProp,
   ITEM_SCHEMA_MAX_DEPTH,
   optionLabel,
+  NO_ICON,
   type PropSchema,
+  takesLineBreaks,
 } from "@nextlyhq/blocks-engine";
 import {
   Button,
@@ -51,8 +53,9 @@ import {
 import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
 import * as React from "react";
 
-import { typedNumber, useLiveDraft } from "../../live-draft";
-import { radioGroupStep } from "../../roving-radios";
+import { NO_ICON_WORDS } from "../../glossary/editor-words";
+import { radioGroupStep } from "../../shared/roving-radios";
+import { typedNumber, useLiveDraft } from "../../store/live-draft";
 import {
   fitsSideBySide,
   type SideBySideRoom,
@@ -62,6 +65,7 @@ import { commitOnEnter } from "../commit-on-enter";
 import { CssHint } from "../css-hint";
 import { propLabel, type EditableProp } from "../inspector";
 
+import { BlockStyleIconContext } from "./block-style-icon";
 import { CollectionControl, SortControl } from "./collection-loop-controls";
 import {
   CONTENT_CONTROL_TYPES,
@@ -72,6 +76,8 @@ import type { ContentControl, ContentControlProps } from "./content-services";
 import { EntryFieldControl } from "./entry-field-control";
 import { loadLucideIcons } from "./lucide-icon-source";
 import { MediaControl } from "./media-controls";
+import { MenuLinksControl } from "./menu-links-control";
+import { MenuPhoneMenuOnControl } from "./menu-phone-control";
 import { useRecentIcons } from "./recent-icons";
 import { RelationControl } from "./relation-control";
 import { RichTextControl } from "./rich-text-control";
@@ -196,6 +202,17 @@ function TextishControl({
       <Label htmlFor={id}>{label ?? propLabel(prop.name, prop.schema)}</Label>
       {prop.schema.type === "textarea" ? (
         <Textarea {...shared} rows={3} />
+      ) : takesLineBreaks(prop.schema) ? (
+        // A line that takes breaks (a heading's text): a box, so a break
+        // typed with Shift+Enter is kept and shown, where Enter alone still
+        // ends the edit, as it does in a one-line field.
+        <Textarea
+          {...shared}
+          rows={2}
+          onKeyDown={event => {
+            if (!event.shiftKey) commitOnEnter(event, send);
+          }}
+        />
       ) : (
         <Input
           {...shared}
@@ -246,6 +263,10 @@ function CheckboxControl({
   onCommit,
   label,
 }: ContentControlProps): React.JSX.Element {
+  // A block's words for what "on" means beyond the label (a Button's
+  // Disabled: "Visitors can't press it."), under the row and read as the
+  // switch's description, as a typed field's hint is.
+  const hint = propHint(prop);
   return (
     // As every other row is: the label in the label column, the switch in the
     // control column, where a switch drawn before its label broke the column.
@@ -256,7 +277,13 @@ function CheckboxControl({
         disabled={disabled}
         checked={(prop.value ?? prop.defaultValue) === true}
         onCheckedChange={checked => onCommit(prop.name, checked)}
+        {...(hint === undefined ? {} : { "aria-describedby": `${id}-hint` })}
       />
+      {hint === undefined ? null : (
+        <p className="nx-inspector__note" id={`${id}-hint`}>
+          {hint}
+        </p>
+      )}
     </div>
   );
 }
@@ -342,6 +369,19 @@ function SelectControl({
   onCommit,
   label,
 }: ContentControlProps): React.JSX.Element {
+  // A Menu's "Show ☰ menu on", which its block asks to offer the site's
+  // own screen sizes.
+  if (prop.schema.display === "menu-phone-on") {
+    return (
+      <MenuPhoneMenuOnControl
+        id={id}
+        prop={prop}
+        disabled={disabled}
+        onCommit={onCommit}
+        Segmented={SegmentedChoice}
+      />
+    );
+  }
   const name = label ?? propLabel(prop.name, prop.schema);
   const labels = prop.options.map(option => optionLabel(prop.schema, option));
   // The stored choice, or the block's default while none is stored.
@@ -494,8 +534,12 @@ export function SegmentedChoice({
   );
 }
 
-/** An item field as a control sees it: a prop of its own, read from one record. */
-function itemProp(
+/**
+ * An item field as a control sees it: a prop of its own, read from one
+ * record. A style editor's own settings (a button style's Icon and Place)
+ * are read the same way, from the style.
+ */
+export function itemProp(
   name: string,
   schema: EditableProp["schema"],
   value: unknown
@@ -559,6 +603,18 @@ function ArrayControl({
   // Items past the engine's bound are not drawn, so nothing is offered that
   // the readers bounded the same way (a relation search) would refuse.
   if (depth >= ITEM_SCHEMA_MAX_DEPTH) return <UnsupportedField prop={prop} />;
+  // A Menu's links, which its block asks to be drawn as its rows.
+  if (prop.schema.display === "menu-links") {
+    return (
+      <MenuLinksControl
+        id={id}
+        prop={prop}
+        disabled={disabled}
+        onCommit={onCommit}
+        services={services}
+      />
+    );
+  }
   return (
     <ArrayItems
       id={id}
@@ -786,17 +842,17 @@ function IconControl({
   // One list per store, which every Icon control on screen draws: a choice
   // made in another is here too, at once.
   const [recent, remember] = useRecentIcons(store);
+  // A Button wearing a style with an icon draws it until it sets its own;
+  // "No icon" removes it from this block alone.
+  const styleIcon = React.useContext(BlockStyleIconContext);
+  const none = prop.value === NO_ICON;
   return (
     <div className="nx-inspector__field" data-content-control="icon">
       <Label htmlFor={id}>{name}</Label>
       <IconField
         id={id}
         label={name}
-        value={
-          typeof prop.value === "string" && prop.value !== ""
-            ? prop.value
-            : null
-        }
+        value={iconFieldValue(prop.value)}
         disabled={disabled}
         loadIcons={loadLucideIcons}
         {...(store === undefined ? {} : { recentIcons: recent })}
@@ -805,6 +861,65 @@ function IconControl({
           onCommit(prop.name, next ?? undefined);
         }}
       />
+      {!offersNoIcon(prop.name, styleIcon, none) ? null : (
+        <NoIconSwitch
+          id={`${id}-none`}
+          on={none}
+          disabled={disabled}
+          onChange={on => onCommit(prop.name, on ? NO_ICON : undefined)}
+        />
+      )}
+    </div>
+  );
+}
+
+/** The icon the field shows: a stored id, or none for nothing or "No icon". */
+function iconFieldValue(value: unknown): string | null {
+  return typeof value === "string" && value !== "" && value !== NO_ICON
+    ? value
+    : null;
+}
+
+/**
+ * Whether a block's Icon offers "No icon": its own icon, while the styles it
+ * wears give it one, or while it is set to none already.
+ */
+function offersNoIcon(
+  name: string,
+  styleIcon: unknown,
+  none: boolean
+): boolean {
+  return name === "icon" && (styleIcon !== undefined || none);
+}
+
+/**
+ * "No icon": on, the block draws no icon, not even its style's; off, its
+ * style's icon shows again. Under the Icon field, as a switch row.
+ */
+function NoIconSwitch({
+  id,
+  on,
+  disabled,
+  onChange,
+}: {
+  readonly id: string;
+  readonly on: boolean;
+  readonly disabled: boolean;
+  readonly onChange: (on: boolean) => void;
+}): React.JSX.Element {
+  return (
+    <div className="nx-inspector__field" data-content-control="no-icon">
+      <Label htmlFor={id}>{NO_ICON_WORDS.label}</Label>
+      <Switch
+        id={id}
+        disabled={disabled}
+        checked={on}
+        onCheckedChange={onChange}
+        aria-describedby={`${id}-hint`}
+      />
+      <p className="nx-inspector__note" id={`${id}-hint`}>
+        {on ? NO_ICON_WORDS.on : NO_ICON_WORDS.off}
+      </p>
     </div>
   );
 }

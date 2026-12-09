@@ -16,6 +16,10 @@ import { readFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import { parseEntityHeaders } from "../../schema/migrate-create/format-file";
+import {
+  parseSnapshotFile,
+  recordedSnapshotNames,
+} from "../../schema/migrate-create/snapshot-io";
 
 import {
   type LocalizationMigrationIntent,
@@ -81,15 +85,29 @@ export async function readCompanionColumnHistory(
  * rather than guessed at, and the entities it may be about are no longer described by the replay
  * (`describes`).
  *
+ * A companion the files leave in place is gone all the same once a later migration dropped its
+ * entity: deleting a collection, Single or field group writes a migration that drops its main
+ * table and its companion, and that file carries no localization record. For each companion
+ * `recheck` names by its main table, the snapshots written after its last companion file are read
+ * (`droppedWithTheirTables`): one that no longer holds the main table says the entity was dropped,
+ * and the companion with it, as a `disable` says. Without that, an entity deleted and made again
+ * under the same slug and table would be planned against the companion its earlier self had.
+ * Asked only where the caller cannot tell from the latest snapshot, since it reads snapshots.
+ *
  * Read only: the files are this generator's own, and their SQL is never run or parsed here.
  */
 export async function readCompanionHistory(
-  migrationsDir: string
+  migrationsDir: string,
+  options: {
+    /** Whether to check that the companion beside `mainTable` was not dropped with its entity. */
+    recheck?: (mainTable: string) => boolean;
+  } = {}
 ): Promise<CompanionHistory> {
   const replay: Replay = {
     columns: new Map(),
     present: new Set(),
     founded: new Set(),
+    last: new Map(),
     unread: [],
   };
   let names: string[];
@@ -105,12 +123,80 @@ export async function readCompanionHistory(
   }
   for (const name of names.sort()) {
     const reading = await readFileIntent(migrationsDir, name);
-    if (reading.kind === "intent") replayIntent(replay, reading.intent);
+    if (reading.kind === "intent") replayIntent(replay, reading.intent, name);
     if (reading.kind === "unread") {
       replay.unread.push({ name, slugs: namedSlugs(reading.content) });
     }
   }
+  if (options.recheck !== undefined) {
+    await droppedWithTheirTables(replay, migrationsDir, options.recheck);
+  }
   return historyOf(replay);
+}
+
+/**
+ * Each companion the replay leaves in place that `recheck` names, dropped as a `disable` drops it
+ * where a snapshot written after its last companion file no longer holds its main table: the
+ * migration of that snapshot dropped the entity, its companion with it. Snapshots run in the order
+ * their files run, by name, as the companion files do. A snapshot that cannot be read says nothing
+ * about the tables, so the companion is left as the files leave it.
+ */
+async function droppedWithTheirTables(
+  replay: Replay,
+  migrationsDir: string,
+  recheck: (mainTable: string) => boolean
+): Promise<void> {
+  const checked = [...replay.present].flatMap(key => {
+    const last = replay.last.get(key);
+    return last !== undefined && recheck(last.mainTable)
+      ? [{ key, ...last }]
+      : [];
+  });
+  if (checked.length === 0) return;
+  const metaDir = resolve(migrationsDir, "meta");
+  const snapshots = await recordedSnapshotNames(metaDir);
+  // Read once each, however many companions ask about it.
+  const tablesOf = new Map<string, Promise<ReadonlySet<string> | null>>();
+  const tablesIn = (snapshot: string) => {
+    let tables = tablesOf.get(snapshot);
+    if (tables === undefined) {
+      tables = snapshotTables(metaDir, snapshot);
+      tablesOf.set(snapshot, tables);
+    }
+    return tables;
+  };
+  for (const { key, file, mainTable } of checked) {
+    const after = snapshots.filter(
+      snapshot => snapshot.slice(0, -SNAPSHOT_SUFFIX.length) > file
+    );
+    for (const snapshot of after) {
+      const tables = await tablesIn(snapshot);
+      if (tables === null) break;
+      if (!tables.has(mainTable)) {
+        // As a `disable` leaves it: no columns, and no table.
+        replay.columns.get(key)?.clear();
+        replay.present.delete(key);
+        break;
+      }
+    }
+  }
+}
+
+const SNAPSHOT_SUFFIX = ".snapshot.json";
+
+/** The tables snapshot `name` records, or null where it cannot be read. */
+async function snapshotTables(
+  metaDir: string,
+  name: string
+): Promise<ReadonlySet<string> | null> {
+  try {
+    const content = await readFile(resolve(metaDir, name), "utf-8");
+    return new Set(
+      parseSnapshotFile(content, name).snapshot.tables.map(table => table.name)
+    );
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -122,6 +208,8 @@ interface Replay {
   columns: Map<string, Map<string, LocalizedColumnSpec>>;
   present: Set<string>;
   founded: Set<string>;
+  /** Each companion's last file, by name without its `.sql`, and its entity's main table. */
+  last: Map<string, { file: string; mainTable: string }>;
   unread: { name: string; slugs: readonly string[] }[];
 }
 
@@ -158,7 +246,8 @@ async function readFileIntent(
 /** Applies one file's intent, in the order the files run. */
 function replayIntent(
   replay: Replay,
-  intent: LocalizationMigrationIntent
+  intent: LocalizationMigrationIntent,
+  name: string
 ): void {
   const key = companionHistoryKey(
     intent.entity,
@@ -177,6 +266,10 @@ function replayIntent(
   if (companion === "dropped") replay.present.delete(key);
   else replay.present.add(key);
   replay.columns.set(key, columns);
+  replay.last.set(key, {
+    file: name.replace(/\.sql$/, ""),
+    mainTable: intent.spec.mainTable,
+  });
 }
 
 /** The kinds of file that make a companion, which an entity's history has to begin with. */

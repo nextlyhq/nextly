@@ -26,10 +26,12 @@ import type {
 import type { ClassUsageIndexStore } from "./class-usage-maintenance";
 import { classUsageIndex } from "./class-usage-reconcile";
 import { componentUsageIndex } from "./component-usage";
+import { formUsageIndex } from "./form-usage";
 import { lastIdOf } from "./paged-walk";
 import {
   classUsageRows,
   componentUsageRows,
+  formUsageRows,
   SCHEMA_PREFIX,
   tokenUsageRows,
 } from "./schema/tables";
@@ -166,11 +168,23 @@ const TOKEN_TABLE: UsageTable = usageTable(
   data => ({ ...subjectOf(data), tokenId: text(data, "tokenId") })
 );
 
+/** The form index's table. */
+const FORM_TABLE: UsageTable = usageTable(
+  formUsageRows,
+  db => db.table(formUsageRows),
+  data => ({
+    ...subjectOf(data),
+    kind: text(data, "kind"),
+    formRef: text(data, "formRef"),
+  })
+);
+
 /** Which table holds each index's rows. */
 const TABLES: ReadonlyMap<unknown, UsageTable> = new Map<unknown, UsageTable>([
   [classUsageIndex, CLASS_TABLE],
   [componentUsageIndex, COMPONENT_TABLE],
   [tokenUsageIndex, TOKEN_TABLE],
+  [formUsageIndex, FORM_TABLE],
 ]);
 
 /**
@@ -313,6 +327,7 @@ export interface UsageIndexStores {
   classIndex: ClassUsageIndexStore;
   componentIndex: ClassUsageIndexStore;
   tokenIndex: ClassUsageIndexStore;
+  formIndex: ClassUsageIndexStore;
 }
 
 /** Every usage index's store, over its table in `db`. */
@@ -321,6 +336,7 @@ export function usageIndexStores(db: UsageDb): UsageIndexStores {
     classIndex: usageTableStore(db, usageTableOf(classUsageIndex)),
     componentIndex: usageTableStore(db, usageTableOf(componentUsageIndex)),
     tokenIndex: usageTableStore(db, usageTableOf(tokenUsageIndex)),
+    formIndex: usageTableStore(db, usageTableOf(formUsageIndex)),
   };
 }
 

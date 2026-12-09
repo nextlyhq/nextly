@@ -122,7 +122,7 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
 
 // The dialog stands in as what it is handed: the document it is for and the
 // field the builder edits, beside which it asks for the entry's own fields.
-vi.mock("./editor/settings-dialog", () => ({
+vi.mock("./editor/page-settings/settings-dialog", () => ({
   SettingsDialog: ({
     kind,
     fieldName,
@@ -187,6 +187,10 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
   // No document around the field: the state every case here was written
   // against, and the one that offers every component.
   useDocumentIdentity: () => null,
+  // The template's live address, read by the publish question: none here.
+  useDocumentValues: () => null,
+  useDocumentFieldsOfType: () => null,
+  usePublishPartsSection: () => undefined,
   navigateTo: vi.fn(),
   // Nor a language the field could know: the component read asks for the
   // app default.
@@ -250,7 +254,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
  */
 const unsavedWorkTold: boolean[] = [];
 
-vi.mock("./editor/pages-panel", () => ({
+vi.mock("./editor/panels/pages-panel", () => ({
   usePagesPanel: () => ({
     currentPage: null,
     settingsRequest: undefined,

@@ -180,6 +180,45 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * collection's code, the settling of a left Builder save at migrate, and the
  * CLI's first line. CI and a local run both measured 109 and 1,508; the tail
  * mean's pin holds.
+ * The heavy files' pin came down to 103 when six imports stopped loading what
+ * their files never run, after features had taken the suite to 127 heavy files
+ * and a tail mean of 1,558, over both pins. The readers of the route's stored
+ * configuration (the builder's availability, the list and Single dispatchers,
+ * the dashboard's readers, and the service registry publishing the plugins it
+ * booted) take it from the route handler's config store
+ * (`route-handler/handler-config`), not the route handler and its auth routes;
+ * the list dispatchers take a plugin's entity slugs from a module of their own
+ * (`plugins/plugin-entity-slugs`), not the admin metadata builder; a schema
+ * read that shows a workflow takes its steps' actions from
+ * `workflows/step-actions`, not the step-taking; the drop guard, an
+ * extension's publish and the migrate commands take the core table names from
+ * `schemas/core-table-names`, not every table's definition; the collection
+ * metadata service loads the schema pipeline where a create or an update
+ * applies a change; and the migrate commands lend their services where a write
+ * runs. The widget declarations' tests and the list, Single and collection
+ * dispatchers' went back under the heavy line: 100 and 1,503 measured. The
+ * tail mean's pin holds at 1,520, its measurement within the margin.
+ * The pins rose to 107 and 1,564 when CI measured 104 and 1,529 with no new
+ * edge. Four files joined the heavy list. The AI tasks' refusal before
+ * connecting boots the service registry on purpose, since what it proves is
+ * that a boot refuses before any connection opens. The other three, the data
+ * loss judgement's and the never-waits-for-input CLI tests and the Single
+ * dispatcher's response shapes, hold the chains they held at the last pin:
+ * through the migrate commands (`migrate`, `migrate-down`, `prune`, the zoned
+ * dates' conversion and the Single metadata service's save) to the registry,
+ * and through `schema-version` and `create-admin`'s database entry to the
+ * dialects' tables. They crossed the line on modules those chains gained,
+ * none of them an import of their own: each now loads 1,263 to 1,367.
+ * The pins rose to 128 and 1,605 when CI measured 125 and 1,570 after about a
+ * hundred merges, with no new edge. Twenty-one files joined the heavy list:
+ * widget declarations, the list and collection dispatchers, the CLI's manifest
+ * dry run, column repair and plugin rollback, the plugin context and the
+ * notice kinds' route. None reaches the registry by a value import; each
+ * reaches 21 to 41 more of the package's files than on main (893 to 914 for
+ * the note declaration's test), and what entered is spread over a dozen
+ * features' modules on chains the files already held: the audit log's kinds,
+ * the translation pipeline and suggestions, notices and their settings, jobs,
+ * releases, health, and media's hash backfill.
  * Each
  * pin is the higher measurement plus its margin, at
  * most the lower measurement plus it, so it holds on both. A run that
@@ -187,7 +226,7 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * the list is refreshed with them. The pins are edited by hand so that a
  * change to one is a line a reviewer reads; only the list has a command.
  */
-export const BUDGET = { heavyFiles: 112, tailMeanModules: 1_520 };
+export const BUDGET = { heavyFiles: 128, tailMeanModules: 1_605 };
 const MARGIN = { heavyFiles: 3, tailMeanModules: 35 };
 const PINNED_HEAVY_FILES = new URL(
   "./module-budget-heavy-files.json",

@@ -38,6 +38,7 @@ import {
 import { actorFromAuthContext } from "@nextly/auth/request-actor";
 import type { DispatchRequest } from "@nextly/services/dispatcher";
 
+import { getAIStatus } from "./api/ai-status";
 import {
   listApiKeys,
   getApiKeyById,
@@ -48,6 +49,7 @@ import {
 } from "./api/api-keys";
 import { readAccessCaller, readCaller } from "./api/authenticated-read";
 import { handleContentEventsRequest } from "./api/content-events";
+import { getContentMenu } from "./api/content-menu";
 import {
   getDashboardStats,
   getDashboardContent,
@@ -83,7 +85,18 @@ import { listJobsRoute } from "./api/jobs-list-route";
 import { runJobsRoute } from "./api/jobs-run-route";
 import { withLanguageCodeDeprecation } from "./api/language-code-deprecation";
 import { changeLanguages, getLanguages } from "./api/languages";
-import { getNoticeCount, getNotices, markNoticesRead } from "./api/notices";
+import {
+  getNoticeCount,
+  getNoticeKinds,
+  getNoticeSettings,
+  getNotices,
+  markNoticesRead,
+  markNoticesUnread,
+  markNoticesDone,
+  markNoticesUndone,
+  resetNoticeSettings,
+  updateNoticeSetting,
+} from "./api/notices";
 import { getPluginPanelNumbers } from "./api/plugin-panel-numbers";
 import {
   listPreviewLinks,
@@ -104,8 +117,16 @@ import {
   respondMutation,
 } from "./api/response-shapes";
 import { getRolesScreen, setClosedToSuperAdmin } from "./api/roles-screen";
+import { handleScheduledWorkRequest } from "./api/scheduled-work";
 import { getSchemaJournal } from "./api/schema-journal";
+import { getTranslationQueue } from "./api/translation-queue";
 import { getTranslationWorklist } from "./api/translations";
+import {
+  dismissUsageNotice,
+  getUsageData,
+  getUsageNotice,
+  updateUsageData,
+} from "./api/usage-data";
 import {
   deleteWidgetLayout,
   getWidgetLayout,
@@ -123,7 +144,7 @@ import {
 } from "./auth/caller-scope";
 import { COLLECTION_DEFINITION_PERMISSIONS } from "./auth/collection-definition-policy";
 import { readAccessTokenCookie } from "./auth/cookies/access-token-cookie";
-import { isUnsafeMethod, validateOrigin } from "./auth/csrf/validate";
+import { crossSiteSessionWrite } from "./auth/csrf/cross-site-session-write";
 import { hasAuthRateLimit } from "./auth/handlers/router";
 import { LIST_READ_GATES, requireListRead } from "./auth/list-read-gates";
 import type { SanitizedNextlyConfig } from "./collections/config/define-config";
@@ -178,7 +199,6 @@ import {
   SKIP_TIMEZONE_FORMAT_HEADER,
   withTimezoneFormatting,
 } from "./lib/date-formatting";
-import { env } from "./lib/env";
 import { writeGateFor } from "./lib/immutable-system-fields";
 import { createCorsMiddleware } from "./middleware/cors";
 import { defaultRestCallerReaders } from "./middleware/rest-callers";
@@ -206,6 +226,7 @@ import {
   switchedOffExtensions,
   withheldFieldsOf,
 } from "./plugins/extension-switch";
+import { rewrittenRequest } from "./plugins/proxy/rewritten-request";
 import { assertNoRemovedWidgetKeys } from "./plugins/removed-widget-keys";
 import {
   pluginRouteAuthRequired,
@@ -432,16 +453,20 @@ async function handleApiKeyRequest(
  * Services whose handlers own their auth and body parsing and therefore return
  * before the shared dispatcher path. Kept beside those branches: a service
  * added there without being added here silently loses cold-boot initialisation.
+ * Exported, read-only, for a check over every operation a request reaches.
  */
-const DIRECT_DISPATCH_SERVICES = new Set<string>([
+export const DIRECT_DISPATCH_SERVICES: ReadonlySet<string> = new Set<string>([
   "apiKeys",
   "files",
   "webhooks",
   "releases",
   "workflows",
   "notices",
+  "ai",
   "jobs",
   "generalSettings",
+  // The usage-data switch (`/api/usage-data`).
+  "usageData",
   "languages",
   "previewLinks",
   "previewUrl",
@@ -450,6 +475,8 @@ const DIRECT_DISPATCH_SERVICES = new Set<string>([
   "translations",
   "schema",
   "contentEvents",
+  "scheduledWork",
+  "activityLogRead",
   "rolesScreen",
   // The Email hub's Activity reads (`/api/email-deliveries`).
   "email",
@@ -509,6 +536,37 @@ async function handleGeneralSettingsRequest(
         status: 405,
         headers: { "Content-Type": "application/json" },
       });
+  }
+}
+
+/**
+ * Delegate a usage-data request to its handler, which manages its own auth
+ * and body (`/api/usage-data` and its notice, @experimental). The notice's
+ * two paths are told apart by the parsed method, then each takes one verb;
+ * the bare path keeps the switch's two.
+ */
+async function handleUsageDataRequest(
+  req: Request,
+  httpMethod: string,
+  method: string | undefined
+): Promise<Response> {
+  if (method === "getUsageNotice") {
+    return httpMethod === "GET"
+      ? getUsageNotice(req)
+      : methodNotAllowed(req, ["GET"]);
+  }
+  if (method === "dismissUsageNotice") {
+    return httpMethod === "POST"
+      ? dismissUsageNotice(req)
+      : methodNotAllowed(req, ["POST"]);
+  }
+  switch (httpMethod) {
+    case "GET":
+      return getUsageData(req);
+    case "PATCH":
+      return updateUsageData(req);
+    default:
+      return methodNotAllowed(req, ["GET", "PATCH"]);
   }
 }
 
@@ -603,6 +661,27 @@ async function handleDocumentLockRequest(
 }
 
 // ============================================================================
+// AI Direct Dispatch
+// ============================================================================
+
+/** The AI routes. */
+async function handleAIRequest(
+  req: Request,
+  method: string
+): Promise<Response> {
+  switch (method) {
+    case "getAIStatus":
+      return getAIStatus(req);
+    default:
+      // Thrown, so the shared handler supplies the canonical envelope.
+      throw NextlyError.notFound({
+        message: `Unknown AI operation: ${method}`,
+        logContext: { reason: "unknown-ai-operation", method },
+      });
+  }
+}
+
+// ============================================================================
 // Notices Direct Dispatch
 // ============================================================================
 
@@ -616,8 +695,22 @@ async function handleNoticesRequest(
       return getNotices(req);
     case "getNoticeCount":
       return getNoticeCount(req);
+    case "getNoticeKinds":
+      return getNoticeKinds(req);
+    case "getNoticeSettings":
+      return getNoticeSettings(req);
+    case "updateNoticeSetting":
+      return updateNoticeSetting(req);
+    case "resetNoticeSettings":
+      return resetNoticeSettings(req);
     case "markNoticesRead":
       return markNoticesRead(req);
+    case "markNoticesUnread":
+      return markNoticesUnread(req);
+    case "markNoticesDone":
+      return markNoticesDone(req);
+    case "markNoticesUndone":
+      return markNoticesUndone(req);
     default:
       // Thrown, not answered by hand, so the shared handler supplies the
       // canonical envelope, request id and status, as for the jobs routes.
@@ -646,6 +739,8 @@ async function handleTranslationsRequest(
   switch (method) {
     case "getTranslationWorklist":
       return getTranslationWorklist(req);
+    case "getTranslationQueue":
+      return getTranslationQueue(req);
     default:
       return new Response(
         JSON.stringify({ error: "Unknown translations operation" }),
@@ -706,6 +801,7 @@ const FILTERED_READ_METHODS: ReadonlySet<string> = new Set([
   "countEntries",
   "getEntry",
   "getEntrySourceChange",
+  "getEntryTranslationUnits",
 ]);
 
 /**
@@ -722,6 +818,8 @@ const FILTERED_WRITE_METHODS: ReadonlySet<string> = new Set([
   "takeLiveSharedValues",
   "autosaveEntry",
   "keepEntryTranslation",
+  "acceptEntrySuggestion",
+  "dismissEntrySuggestion",
   "bulkUpdateEntries",
   "bulkDeleteEntries",
   "bulkUpdateByQuery",
@@ -790,6 +888,12 @@ export const COLLECTION_ENTRY_METHODS = new Set([
   // content; keeping its translation is authorized as an update of it.
   "getEntrySourceChange",
   "keepEntryTranslation",
+  // The entry's translatable texts are a read of it; accepting a suggestion
+  // writes one of them, and dismissing one decides about it, so each is
+  // authorized as an update.
+  "getEntryTranslationUnits",
+  "acceptEntrySuggestion",
+  "dismissEntrySuggestion",
 ]);
 
 /**
@@ -841,6 +945,10 @@ export const SINGLE_DOCUMENT_METHODS = new Set([
   // A read, named in the read branch below; keeping a translation is an update.
   "getSingleSourceChange",
   "keepSingleTranslation",
+  // The same for its translatable texts, and for a suggestion for one.
+  "getSingleTranslationUnits",
+  "acceptSingleSuggestion",
+  "dismissSingleSuggestion",
 ]);
 
 /**
@@ -890,9 +998,12 @@ const ROLE_AWARE_READ_METHODS = new Set([
   // A document's events run the same document gate, which reads roles.
   "listEntryEvents",
   "listSingleEvents",
-  // What changed in a field's source is read through the document's own read.
+  // What changed in a field's source is read through the document's own read,
+  // and so are its translatable texts.
   "getEntrySourceChange",
   "getSingleSourceChange",
+  "getEntryTranslationUnits",
+  "getSingleTranslationUnits",
   // Where a field group is used, and the field-group list's use counts, name
   // only the collections and Singles the reader may read, by the read
   // decision that reads roles: without them a role-admitted owner is left out
@@ -1153,6 +1264,7 @@ async function resolveAuthorization(
         method === "getSingleVersionDiff" ||
         method === "getSingleAutosave" ||
         method === "getSingleSourceChange" ||
+        method === "getSingleTranslationUnits" ||
         method === "markSingleVersionSeen"
           ? "read"
           : "update";
@@ -1735,6 +1847,23 @@ async function serveServiceRequest(
     return handleContentEventsRequest(req);
   }
 
+  // ==================== SCHEDULED WORK ====================
+  // Whether scheduled work is running, answered by who asks. The handler
+  // owns its authorization.
+  if (service === "scheduledWork") {
+    return handleScheduledWorkRequest(req);
+  }
+
+  // ==================== ACTIVITY LOG ====================
+  // The Activity log's list, one row and its filters. The handler owns its
+  // authorization and dispatches on the parsed method. Loaded when the log is
+  // read, not with this module: every route would otherwise load the log's
+  // access rules and readers at boot.
+  if (service === "activityLogRead") {
+    const { handleActivityLogRequest } = await import("./api/activity-log");
+    return handleActivityLogRequest(req, method ?? "", routeParams ?? {});
+  }
+
   // ==================== JOBS DIRECT DISPATCH ====================
   // Beside the webhook drain and for the same reason: the handler owns its own
   // authorization, and it must stay above the shared body read below.
@@ -1748,6 +1877,13 @@ async function serveServiceRequest(
     // dangerous operation must never be what an unrecognised name falls into.
     if (method === "listJobs") return listJobsRoute(req);
     if (method === "runJobs") return runJobsRoute(req);
+    // A person's Retry or Cancel on one job, named by the path. Imported when
+    // asked for: the rule brings the access decision's graph, which no other
+    // jobs route needs.
+    if (method === "retryJob" || method === "cancelJob") {
+      const { jobActionRoute } = await import("./api/jobs-action-route");
+      return jobActionRoute(method, routeParams?.jobId ?? "")(req);
+    }
     throw NextlyError.notFound({
       message: `Unknown jobs operation: ${method}`,
       logContext: { service: "jobs", method },
@@ -1797,6 +1933,11 @@ async function serveServiceRequest(
     return handleGeneralSettingsRequest(req, httpMethod);
   }
 
+  // ==================== USAGE DATA DIRECT DISPATCH ====================
+  if (service === "usageData") {
+    return handleUsageDataRequest(req, httpMethod, method);
+  }
+
   // ==================== DASHBOARD DIRECT DISPATCH ====================
   // Dashboard handlers own their auth (requireAuthentication). Intercepting
   // here keeps the pattern consistent with API keys and general settings; the
@@ -1833,6 +1974,13 @@ async function serveServiceRequest(
   // body, so it intercepts before `req.text()` for the reason dashboard does.
   if (service === "notices") {
     return handleNoticesRequest(req, method);
+  }
+
+  // ==================== AI DIRECT DISPATCH ====================
+  // Owns its auth (requireAuthentication) and is read-only, so it intercepts
+  // before `req.text()`, as notices does.
+  if (service === "ai") {
+    return handleAIRequest(req, method);
   }
 
   // ==================== SCHEMA DIRECT DISPATCH (F10 PR 4) ====================
@@ -2511,14 +2659,10 @@ async function refuseKeyWithoutIdentityGrant(
 }
 
 /**
- * The cross-site check an identity's unlink takes: a write the session
- * cookie authenticated is refused unless it came from the app's own origin,
- * or one the app allows — the origin half of the check the plugin route
- * dispatcher gives an authenticated route's cookie writes. A `SameSite=Lax`
- * cookie already stays off a cross-site write from another site; this holds
- * where the cookie does travel, from a sibling subdomain or a browser that
- * ignores the attribute. An API key carries no ambient cookie and sends no
- * browser origin, so it is exempt, as everywhere else.
+ * The cross-site check an identity's unlink takes: the origin half of the
+ * check the plugin route dispatcher gives an authenticated route's cookie
+ * writes, held in `auth/csrf/cross-site-session-write` with every other route
+ * that takes it.
  */
 function refuseCrossSiteIdentityWrite(
   req: Request,
@@ -2526,20 +2670,16 @@ function refuseCrossSiteIdentityWrite(
   httpMethod: string,
   caller: AuthContext | undefined
 ): Response | null {
-  if (
-    service !== "identities" ||
-    !isUnsafeMethod(httpMethod) ||
-    caller?.authMethod !== "session" ||
-    validateOrigin(req, env.NEXTLY_ALLOWED_ORIGINS_PARSED ?? [])
-  ) {
-    return null;
-  }
-  return buildErrorResponse(
-    NextlyError.csrfFailed({
-      logContext: { reason: "identity-write-cross-site", httpMethod },
-    }),
-    { requestId: readOrGenerateRequestId(req) }
+  if (service !== "identities") return null;
+  const refusal = crossSiteSessionWrite(
+    req,
+    httpMethod,
+    caller,
+    "identity-write-cross-site"
   );
+  return refusal === null
+    ? null
+    : buildErrorResponse(refusal, { requestId: readOrGenerateRequestId(req) });
 }
 
 function refuseRequest(
@@ -2590,9 +2730,12 @@ const SESSION_PRIVATE_METHODS = new Set([
   // the list nor the refusal is shared between callers.
   "listEntryEvents",
   "listSingleEvents",
-  // Which fields a caller may read decides what they are told of a source.
+  // Which fields a caller may read decides what they are told of a source,
+  // and which texts they are listed.
   "getEntrySourceChange",
   "getSingleSourceChange",
+  "getEntryTranslationUnits",
+  "getSingleTranslationUnits",
   // What a publish of every language would do is told only to a caller who
   // may publish, naming only the fields they may read.
   "previewPublishAllSingleLocales",
@@ -2787,7 +2930,10 @@ async function handleAdminMetaSidebarGroups(req: Request): Promise<Response> {
       );
     }
     const svc = container.get<GeneralSettingsService>("generalSettingsService");
-    const updated = await svc.updateCustomSidebarGroups(validated);
+    const updated = await svc.updateCustomSidebarGroups(
+      validated,
+      actorFromAuthContext(authResult)
+    );
 
     // respondMutation. The updated groups array is the
     // mutation `item` and the toast message is server-authored.
@@ -2825,6 +2971,15 @@ async function handleGet(req: Request, params: string[]): Promise<Response> {
     params[1] === "plugin-panel-numbers"
   ) {
     return withinBuiltInLimit(() => getPluginPanelNumbers(req));
+  }
+  // The signed-in reader's content types, internal ones left out: matched here
+  // for the same reason, before the public payload's branch.
+  if (
+    params.length === 2 &&
+    params[0] === "admin-meta" &&
+    params[1] === "content-menu"
+  ) {
+    return withinBuiltInLimit(() => getContentMenu(req));
   }
   if (params[0] === "admin-meta") {
     return withinBuiltInLimit(() => handleAdminMetaRequest());
@@ -3167,11 +3322,15 @@ export function createDynamicHandlers(options?: {
   }
 
   const GET = async (
-    req: Request,
+    incoming: Request,
     ctx: { params: Promise<{ params?: string[] }> }
   ): Promise<Response> => {
     const resolvedParams = await ctx.params;
     const paramsList = resolvedParams.params || [];
+    // A request the Nextly Proxy rewrote here reaches this route with the
+    // visitor's own address; every verb serves it as the address the rewrite
+    // named, query included, so a route reads what the rewrite put there.
+    const req = rewrittenRequest(incoming, paramsList);
     // The admin's startup request: several of its own GETs answered at once,
     // each sent through this whole GET (security, limits, its own route and
     // checks, date formatting), exactly as the admin sending it would be.
@@ -3199,11 +3358,12 @@ export function createDynamicHandlers(options?: {
   return {
     GET,
     POST: async (
-      req: Request,
+      incoming: Request,
       ctx: { params: Promise<{ params?: string[] }> }
     ) => {
       const resolvedParams = await ctx.params;
       const paramsList = resolvedParams.params || [];
+      const req = rewrittenRequest(incoming, paramsList);
       return withSecurity(
         req,
         limitBeforeRouting(paramsList, "POST", true),
@@ -3215,11 +3375,12 @@ export function createDynamicHandlers(options?: {
       );
     },
     PUT: async (
-      req: Request,
+      incoming: Request,
       ctx: { params: Promise<{ params?: string[] }> }
     ) => {
       const resolvedParams = await ctx.params;
       const paramsList = resolvedParams.params || [];
+      const req = rewrittenRequest(incoming, paramsList);
       return withSecurity(
         req,
         limitBeforeRouting(paramsList, "PUT", false),
@@ -3229,11 +3390,12 @@ export function createDynamicHandlers(options?: {
       );
     },
     PATCH: async (
-      req: Request,
+      incoming: Request,
       ctx: { params: Promise<{ params?: string[] }> }
     ) => {
       const resolvedParams = await ctx.params;
       const paramsList = resolvedParams.params || [];
+      const req = rewrittenRequest(incoming, paramsList);
       return withSecurity(
         req,
         limitBeforeRouting(paramsList, "PATCH", true),
@@ -3245,11 +3407,12 @@ export function createDynamicHandlers(options?: {
       );
     },
     DELETE: async (
-      req: Request,
+      incoming: Request,
       ctx: { params: Promise<{ params?: string[] }> }
     ) => {
       const resolvedParams = await ctx.params;
       const paramsList = resolvedParams.params || [];
+      const req = rewrittenRequest(incoming, paramsList);
       return withSecurity(
         req,
         limitBeforeRouting(paramsList, "DELETE", false),

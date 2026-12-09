@@ -33,10 +33,9 @@ import { buildClaims, signAccessToken } from "nextly/auth";
 import { createDynamicHandlers } from "nextly/runtime";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { pageBuilder } from "../plugin";
-
 import { startupSettled } from "./entry-page-claims-harness";
 import { naming, openStatementLog } from "./statement-log";
+import { withSweepsHeld } from "./sweeps-held";
 
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
@@ -105,11 +104,17 @@ type Route = "direct" | "rest";
  * keeps the record of where it came from: the save sends the title and slug
  * unchanged, so their records are read and not written again. Measured
  * without the hold as two fewer too, on SQLite and PostgreSQL (85 and 91).
+ *
+ * One more on each route and dialect (from 79/86, 85/93 and 89/96) since a
+ * form shows the pages it is placed on: a publish reads the page's form usage
+ * (`page_builder__form_usage`) beside its class, component and token usage,
+ * to record which forms it places. Measured on each dialect, with the
+ * "System writes" activity row taken by a warm-up publish first.
  */
 const PINS: Readonly<Record<TestDialect, Readonly<Record<Route, number>>>> = {
-  sqlite: { direct: 79, rest: 86 },
-  postgresql: { direct: 85, rest: 93 },
-  mysql: { direct: 89, rest: 96 },
+  sqlite: { direct: 80, rest: 87 },
+  postgresql: { direct: 86, rest: 94 },
+  mysql: { direct: 90, rest: 97 },
 };
 
 /**
@@ -166,48 +171,6 @@ function pageDocument(text: string, placed: readonly string[][]) {
         ids.map((id, use) => placing(`c${String(at)}-${String(use)}`, id))
       ),
     ],
-  };
-}
-
-/** The jobs service as the plugin's own context hands it over. */
-type JobsService = { runSweepNow(...args: unknown[]): Promise<unknown> };
-
-/**
- * The page builder, with each sweep it starts held until `release`: a sweep
- * is the jobs pass's work, started by a write at most once a second, so a
- * count it may or may not land in is a count no two runs agree on.
- */
-function withSweepsHeld(): {
-  plugin: ReturnType<typeof pageBuilder>;
-  release: () => Promise<void>;
-} {
-  const plugin = pageBuilder();
-  const held: (() => Promise<unknown>)[] = [];
-  const init = plugin.init;
-  if (init === undefined) throw new Error("the page builder has no init");
-  plugin.init = ctx => {
-    const services = ctx.services as unknown as { jobs: JobsService };
-    const own = Object.getOwnPropertyDescriptor(services, "jobs");
-    Object.defineProperty(services, "jobs", {
-      configurable: true,
-      get: () => {
-        const jobs = (own?.get?.call(services) ?? own?.value) as JobsService;
-        return {
-          ...jobs,
-          runSweepNow: (...args: unknown[]) => {
-            held.push(() => jobs.runSweepNow(...args));
-            return Promise.resolve({ claimed: 0 });
-          },
-        };
-      },
-    });
-    return init(ctx);
-  };
-  return {
-    plugin,
-    release: async () => {
-      while (held.length > 0) await held.shift()?.();
-    },
   };
 }
 
@@ -316,6 +279,32 @@ describe.each(getConfiguredTestDialects())(
             overrideAccess: true,
           })
         );
+        // The site's own first publish of a page in a process writes one
+        // "System writes" activity row, and none after it. A throwaway page
+        // published first takes that row, so neither fixture's counted
+        // publish pays it, whichever of them runs first.
+        const warmUpId = idOf(
+          await t.nextly.create({
+            collection: "pages",
+            data: {
+              title: "Warm-up page",
+              slug: "warm-up-page",
+              content: pageDocument("Warm-up", []),
+              status: "published",
+            },
+            overrideAccess: true,
+          })
+        );
+        await t.nextly.update({
+          collection: "pages",
+          id: warmUpId,
+          data: {
+            content: pageDocument("Warmed up", []),
+            status: "published",
+            _overwrite: true,
+          },
+          overrideAccess: true,
+        });
         const cookie = await ownerCookie(t);
         const entry = ["collections", "pages", "entries", pageId];
 

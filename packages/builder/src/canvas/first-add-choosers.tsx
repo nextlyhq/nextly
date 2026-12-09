@@ -21,10 +21,11 @@
 import { COLLECTION_LIST_TYPE, findNode } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
-import type { EditorState } from "../editor-state";
 import type { Rect } from "../geometry";
 import { CANVAS_ROOT_CLASS } from "../shell-state";
+import type { EditorState } from "../store/editor-state";
 
+import { sameRect, shownRectOf } from "./block-shown-rect";
 import { nodeElement } from "./canvas-addressing";
 import { CHROME_ATTRIBUTE } from "./canvas-chrome";
 import { returnFocusToCanvas } from "./canvas-escape";
@@ -37,12 +38,13 @@ import {
 import { ColumnsLayoutPicker } from "./columns-layout-picker";
 import { isHTMLElement } from "./dom-kind";
 import type { FirstAdd } from "./first-add";
+import { layoutFragments, overlaySpaceOf, renderSkips } from "./geometry-dom";
+import { MenuCanvasEditing } from "./menu-canvas-editing";
+import { MenuEmptyStates } from "./menu-empty-states";
 import {
-  layoutFragments,
-  overlaySpaceOf,
-  renderSkips,
-  visiblePartOf,
-} from "./geometry-dom";
+  MenuPagesPicker,
+  type MenuPagesPickerServices,
+} from "./menu-pages-picker";
 import { revealNode } from "./reveal-node";
 
 export interface FirstAddChoosersProps {
@@ -54,11 +56,13 @@ export interface FirstAddChoosersProps {
    */
   readonly hidden?: boolean;
   /**
-   * The host's collections, for a Collection list's first step. Absent, the
-   * step says the collections couldn't be listed, and Skip still leaves a
-   * blank list.
+   * The host's collections, for a Collection list's first step, and its
+   * pages, for a Menu's. Absent, the step says they couldn't be listed, and
+   * Skip (or Start empty) still leaves the block blank.
    */
-  readonly services?: CollectionPickerServices | undefined;
+  readonly services?:
+    | (CollectionPickerServices & MenuPagesPickerServices)
+    | undefined;
 }
 
 /**
@@ -117,22 +121,6 @@ interface Reserved {
   readonly before: string;
 }
 
-/** Where the chooser is drawn: its block's shown part, in overlay space. */
-function shownRectOf(
-  layer: HTMLElement,
-  nodeId: string
-): { rect: Rect; element: Element; scale: number } | null {
-  const space = overlaySpaceOf(layer, CANVAS_ROOT_CLASS);
-  if (space === null) return null;
-  const element = nodeElement(space.root, nodeId);
-  // A block the canvas lays out nowhere has no place for a chooser.
-  if (element === null || layoutFragments(element) === 0) return null;
-  if (renderSkips(element)) return null;
-  const visible = visiblePartOf(element, space.root);
-  if (visible === null || visible === "hidden") return null;
-  return { rect: space.place(visible), element, scale: space.scale };
-}
-
 /** Where the chooser goes, when there is a layer and a block to draw it for. */
 function shownFor(
   layer: HTMLElement | null,
@@ -162,14 +150,6 @@ function unhide(
   unhiddenFor.current = nodeId;
   revealNode(element.ownerDocument, nodeId, { instant: true });
   return shownRectOf(layer, nodeId);
-}
-
-/** Two rectangles at the same place and size. */
-function sameRect(a: Rect | null, b: Rect | null): boolean {
-  if (a === null || b === null) return a === b;
-  return (
-    a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
-  );
 }
 
 /** Put back the minimum height a block carried before its chooser showed. */
@@ -361,6 +341,16 @@ export function FirstAddChoosers({
 
   return (
     <div ref={layer} className="nx-first-add" {...{ [CHROME_ATTRIBUTE]: "" }}>
+      {/* A Menu with no links says so where it stands, except the one
+          asking its first question. */}
+      <MenuEmptyStates
+        editor={editor}
+        hidden={hidden}
+        asking={firstAdd?.nodeId}
+      />
+      {/* A link clicked opens its row; the open row's dropdown and the
+          phone menu's preview show on the canvas. */}
+      <MenuCanvasEditing editor={editor} />
       {firstAdd === undefined ? null : (
         <div
           className="nx-first-add__plate"
@@ -406,7 +396,7 @@ function Chooser({
 }: {
   editor: EditorState;
   firstAdd: FirstAdd;
-  services: CollectionPickerServices | undefined;
+  services: FirstAddChoosersProps["services"];
   onDone: () => void;
 }): React.JSX.Element | null {
   switch (firstAdd.chooser) {
@@ -415,6 +405,16 @@ function Chooser({
         <CollectionListPicker
           // One picker per list: a step taken for one list never carries to
           // another selected after it.
+          key={firstAdd.nodeId}
+          firstAdd={firstAdd}
+          document={editor.document}
+          services={services}
+          onDone={onDone}
+        />
+      );
+    case "menu-pages":
+      return (
+        <MenuPagesPicker
           key={firstAdd.nodeId}
           firstAdd={firstAdd}
           document={editor.document}

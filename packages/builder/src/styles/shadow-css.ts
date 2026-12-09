@@ -12,8 +12,10 @@
  */
 import {
   resolveTokenPrefix,
+  shadowColourOpacity,
   shadowLayerParts,
   tokenCustomProperty,
+  writeShadowColourOpacity,
   type ShadowPart,
   type SiteTokenSet,
   type StyleLeaf,
@@ -26,11 +28,16 @@ import { variableFor, variablesFor } from "./style-colour";
 
 /**
  * A layer's colour: one of the site's colour variables, by the identity a
- * rename never changes, or a colour written as itself.
+ * rename never changes, or a colour written as itself; either drawn at an
+ * opacity, in percent, where one is set (absent, it is drawn whole).
  */
-export type ShadowColour =
+export type ShadowColour = (
   | { readonly kind: "variable"; readonly identity: string }
-  | { readonly kind: "raw"; readonly value: string };
+  | { readonly kind: "raw"; readonly value: string }
+) & {
+  /** From 0 to 100; absent, 100. */
+  readonly opacity?: number;
+};
 
 /** One shadow layer, as its fields show it. Sizes are CSS lengths. */
 export interface ShadowLayer {
@@ -62,7 +69,7 @@ export const SHADOW_COLOUR_LEAF: Extract<StyleLeaf, { kind: "color" }> = {
 };
 
 /** A reference to one custom property, with no fallback. */
-const PLAIN_REFERENCE = /^var\(\s*(--[A-Za-z0-9_-]+)\s*\)$/;
+const PLAIN_REFERENCE = /^var\(\s*(--[A-Za-z0-9_-]+)\s*\)$/i;
 
 /**
  * The layers a shadow shows as, or `css` where any part cannot be a field:
@@ -131,11 +138,36 @@ function layerColourOf(
   return colour === undefined ? undefined : { colour };
 }
 
-/** A part as a layer's colour, or `undefined` where it is none of the site's. */
+/**
+ * A part as a layer's colour, or `undefined` where it is none of the site's.
+ * A colour at an opacity, as the engine writes one, reads as that colour
+ * with its opacity, so "Edit as CSS" gives it back to the fields.
+ */
 function colourOf(
   part: ShadowPart,
   tokens: SiteTokenSet | undefined
 ): ShadowColour | undefined {
+  const atOpacity =
+    part.kind === "colour" ? shadowColourOpacity(part.text) : undefined;
+  if (atOpacity !== undefined) {
+    const colour = plainColourOf(atOpacity.colour, tokens);
+    return colour === undefined
+      ? undefined
+      : { ...colour, opacity: atOpacity.opacity };
+  }
+  return plainColourOf(part.text, tokens, part.kind);
+}
+
+/**
+ * A colour written whole as a layer's colour: one of the site's colour
+ * variables by its plain `var()`, or a colour as itself.
+ */
+function plainColourOf(
+  text: string,
+  tokens: SiteTokenSet | undefined,
+  kind: ShadowPart["kind"] = PLAIN_REFERENCE.test(text) ? "reference" : "colour"
+): ShadowColour | undefined {
+  const part = { kind, text };
   if (part.kind === "colour") return { kind: "raw", value: part.text };
   if (part.kind !== "reference") return undefined;
   const property = PLAIN_REFERENCE.exec(part.text)?.[1];
@@ -174,10 +206,22 @@ export function writeShadow(
   tokens: SiteTokenSet | undefined
 ): string {
   return written(layers, colour =>
-    colour.kind === "raw"
-      ? colour.value
-      : `var(${propertyOf(colour.identity, tokens)})`
+    atItsOpacity(
+      colour,
+      colour.kind === "raw"
+        ? colour.value
+        : `var(${propertyOf(colour.identity, tokens)})`
+    )
   );
+}
+
+/**
+ * A colour's CSS at the opacity the layer sets: whole at 100% or none set,
+ * else the engine's one form for a colour at an opacity, which a variable's
+ * dark value still flows through.
+ */
+function atItsOpacity(colour: ShadowColour, text: string): string {
+  return writeShadowColourOpacity(text, colour.opacity ?? 100);
 }
 
 /**
@@ -191,9 +235,12 @@ export function shadowPreview(
   mode: TokenMode
 ): string {
   return written(layers, colour =>
-    colour.kind === "raw"
-      ? colour.value
-      : (variableFor(colour.identity, tokens, mode)?.swatch ?? "transparent")
+    atItsOpacity(
+      colour,
+      colour.kind === "raw"
+        ? colour.value
+        : (variableFor(colour.identity, tokens, mode)?.swatch ?? "transparent")
+    )
   );
 }
 

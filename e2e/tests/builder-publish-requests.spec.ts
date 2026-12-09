@@ -152,32 +152,61 @@ function settling(page: Page): (since?: number) => Promise<void> {
 }
 
 /**
- * How many times the engine's whole-document survey ran since the last ask,
- * read from the browser's own call counts. Asking resets them. The survey
- * keeps its name only in a development build, which is where this suite runs.
+ * How many times a function of `name` ran since the last ask, read from the
+ * browser's own call counts. Asking resets every count. A function keeps its
+ * name only in a development build, which is where this suite runs.
  */
-async function surveysSince(cdp: CDPSession): Promise<number> {
+async function callsSince(cdp: CDPSession, name: string): Promise<number> {
   const { result } = (await cdp.send("Profiler.takePreciseCoverage")) as {
     result: {
       functions: { functionName: string; ranges: { count: number }[] }[];
     }[];
   };
-  let count = 0;
+  let calls = 0;
   for (const script of result) {
     for (const fn of script.functions) {
-      if (fn.functionName === "surveyDocument") {
-        count += fn.ranges[0]?.count ?? 0;
-      }
+      if (fn.functionName === name) calls += fn.ranges[0]?.count ?? 0;
     }
   }
-  return count;
+  return calls;
+}
+
+/** The engine's whole-document survey, since the last ask. */
+const surveysSince = (cdp: CDPSession): Promise<number> =>
+  callsSince(cdp, "surveyDocument");
+
+/**
+ * Whether the engine's code the browser loaded declares a function of
+ * `name`, read from its sources: a function that never ran has no call count
+ * to be listed by, so a count of none means something only where this holds.
+ */
+async function engineDeclares(cdp: CDPSession, name: string): Promise<boolean> {
+  const scripts: string[] = [];
+  const parsed = (event: { scriptId: string; url: string }) => {
+    if (event.url.includes("blocks-engine")) scripts.push(event.scriptId);
+  };
+  cdp.on("Debugger.scriptParsed", parsed);
+  try {
+    // Enabling reports every script already loaded, before it answers.
+    await cdp.send("Debugger.enable");
+    for (const scriptId of scripts) {
+      const { scriptSource } = await cdp.send("Debugger.getScriptSource", {
+        scriptId,
+      });
+      if (scriptSource.includes(`function ${name}(`)) return true;
+    }
+    return false;
+  } finally {
+    cdp.off("Debugger.scriptParsed", parsed);
+    await cdp.send("Debugger.disable");
+  }
 }
 
 /** Change the lead's text through the sidebar, and leave the field. */
 async function editLead(page: Page, text: string): Promise<void> {
   await canvasBlock(page, LEAD).click();
   const field = page
-    .getByRole("complementary", { name: "Inspector" })
+    .getByRole("complementary", { name: "Right panel" })
     .getByRole("textbox", { name: "Text" });
   await field.fill(text);
   await page.keyboard.press("Tab");
@@ -312,11 +341,19 @@ for (const status of ["published", "draft"] as const) {
     // judged each edit as it was made, and the save route judges what enters.
     expect(beforeSending, "the write was seen leaving").toBeDefined();
     expect(beforeSending, "whole-document surveys before sending").toBe(0);
-    // The control: the counter sees the survey the save's own move of the
-    // stored copy runs, so a count of none is not a counter seeing nothing.
-    expect(await surveysSince(cdp), "surveys after the write").toBeGreaterThan(
-      0
-    );
+    // The controls. The counter sees the repair plan the editor makes for
+    // the saved copy it moves to, so it counts calls as they happen; that
+    // plan surveys nothing here, since a page no repair rule touches is
+    // planned without one. And the survey is in the engine's code under its
+    // name, so a count of none above is not a name the counter can't see.
+    expect(
+      await callsSince(cdp, "planRepair"),
+      "repair plans after the write"
+    ).toBeGreaterThan(0);
+    expect(
+      await engineDeclares(cdp, "surveyDocument"),
+      "the survey is in the engine's code by its name"
+    ).toBe(true);
     // The read matches what is shown: the canvas keeps its drawn blocks.
     expect(await changes(), "canvas elements replaced").toBe(0);
   });

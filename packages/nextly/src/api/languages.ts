@@ -12,8 +12,13 @@
  */
 import { z } from "zod";
 
-import { isErrorResponse, requireAnyPermission } from "../auth/middleware";
+import {
+  type AuthContext,
+  isErrorResponse,
+  requireAnyPermission,
+} from "../auth/middleware";
 import { toNextlyAuthError } from "../auth/middleware/to-nextly-error";
+import { actorFromAuthContext } from "../auth/request-actor";
 import { container } from "../di";
 import { MAX_ACTIVE_LANGUAGES } from "../domains/i18n/language-changes";
 import type { LanguageSettingsService } from "../domains/i18n/services/language-settings-service";
@@ -65,15 +70,19 @@ const changeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("setDefault"), code, confirmed: z.literal(true) }),
 ]);
 
-/** Refuses a caller without `action` on settings, as the rest of Settings does. */
+/**
+ * Refuses a caller without `action` on settings, as the rest of Settings does, and answers who
+ * the caller is.
+ */
 async function requireSettings(
   req: Request,
   action: "read" | "update"
-): Promise<void> {
+): Promise<AuthContext> {
   const authResult = await requireAnyPermission(req, [
     { action, resource: "settings" },
   ]);
   if (isErrorResponse(authResult)) throw toNextlyAuthError(authResult);
+  return authResult;
 }
 
 export const getLanguages = withErrorHandler(async (req: Request) => {
@@ -101,9 +110,12 @@ export const getLanguages = withErrorHandler(async (req: Request) => {
 });
 
 export const changeLanguages = withErrorHandler(async (req: Request) => {
-  await requireSettings(req, "update");
+  const auth = await requireSettings(req, "update");
   const parsed = changeSchema.safeParse(await readJsonBody(req));
   if (!parsed.success) throw nextlyValidationFromZod(parsed.error);
-  const list = await (await languageSettings()).change(parsed.data);
+  // Who saved, for the change's activity row.
+  const list = await (
+    await languageSettings()
+  ).change(parsed.data, actorFromAuthContext(auth));
   return respondMutation("Languages saved.", { ...list });
 });

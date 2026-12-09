@@ -207,6 +207,63 @@ describe("collectMediaReferences", () => {
     ]);
   });
 
+  it("reads the ids a JSON field declares it uses, beside its addresses", () => {
+    // A form's choices, each naming its picture by the media item's id: a
+    // bare id that only the field's own declaration can say is one.
+    const choices = [
+      {
+        type: "radio",
+        options: [
+          { value: "red", image: ID_1 },
+          { value: "blue", image: { url: "/uploads/2026/10/blue.png" } },
+        ],
+      },
+    ];
+    const fields = [
+      f({ type: "json", name: "fields" }),
+      f({ type: "json", name: "other" }),
+    ];
+    const declared = (name: string) =>
+      name === "fields"
+        ? (value: unknown) =>
+            (value as typeof choices).flatMap(field =>
+              field.options.flatMap(option =>
+                typeof option.image === "string"
+                  ? [{ path: "options.image", mediaId: option.image }]
+                  : []
+              )
+            )
+        : undefined;
+
+    expect(
+      collectMediaReferences(
+        fields,
+        { fields: JSON.stringify(choices), other: [{ image: ID_2 }] },
+        new Map(),
+        declared
+      )
+    ).toEqual([
+      { fieldPath: "fields.options.image", mediaId: ID_1 },
+      // Its addresses are read as any JSON value's are.
+      { fieldPath: "fields", url: "/uploads/2026/10/blue.png" },
+      // A field declaring nothing keeps reading addresses only: no bare id.
+    ]);
+  });
+
+  it("reads nothing from a declaration that throws or answers nonsense", () => {
+    const fields = [f({ type: "json", name: "fields" })];
+    const throwing = () => () => {
+      throw new Error("broken");
+    };
+    const nonsense = () => () =>
+      [{ path: "x", mediaId: "" }, null, { mediaId: 42 }] as never;
+    for (const declared of [throwing, nonsense]) {
+      expect(
+        collectMediaReferences(fields, { fields: [] }, new Map(), declared)
+      ).toEqual([]);
+    }
+  });
+
   it("names a nested field by its containers, without positions", () => {
     const fields = [
       f({

@@ -1004,11 +1004,9 @@ async function restoreShippedNames(
  *
  * Resolution order:
  * 1. Explicit localTemplatePath (--local-template flag, for development)
- * 2. Bundled templates in the package (fallback for blank template)
+ * 2. Bundled templates in the package
  *
- * For content templates (blog, etc.), the CLI downloads templates from
- * GitHub Codeload at runtime. This function is used for bundled/local
- * template resolution only.
+ * Every template a run can start from is bundled; nothing is downloaded.
  *
  * @param localTemplatePath - Optional explicit path (from --local-template flag)
  */
@@ -1447,9 +1445,17 @@ export async function generatePackageJson(
       // And `|| true` turned a failed index build into a successful one. The
       // search page then ships pointing at an index that was never written,
       // which fails in the browser rather than in CI.
+      //
+      // Every CLI step runs with `--mode production`. A deploy often builds
+      // with NODE_ENV unset, and without a mode the CLI picks its environment
+      // files from NODE_ENV, so it would read `.env.development` and migrate
+      // the development database while the `next build` after it reads
+      // `.env.production`. `nextly plugins add` copies the migrate step's
+      // mode onto each install step it adds.
       build: [
-        "nextly migrate",
-        ...pluginInstalls,
+        ...["nextly migrate", ...pluginInstalls].map(
+          step => `${step} --mode production`
+        ),
         "next build",
         ...(shipsSearchIndex ? ["node scripts/build-search-index.mjs"] : []),
       ].join(" && "),
@@ -1640,6 +1646,19 @@ async function generatePluginPackageJson(
     },
     peerDependencies,
     devDependencies,
+    // What the plugin needs, read by `nextly plugins add` before any of its
+    // code runs. It says what `src/plugin.ts` does: the same Nextly range
+    // (the `nextly` peer, which `{{nextlyRange}}` is resolved to as well),
+    // its `myPlugin()` factory and its one collection. The template's
+    // `declaration.test.ts` checks the two agree, so an author who changes
+    // one and not the other sees the suite fail.
+    nextly: {
+      format: 1,
+      core: peerDependencies.nextly,
+      databases: ["postgresql", "mysql", "sqlite"],
+      plugin: { export: "myPlugin", call: true },
+      collections: ["examples"],
+    },
     // Native build-script allowlist is NOT emitted here: pnpm 11 ignores the
     // package.json `pnpm` field. It lives in pnpm-workspace.yaml instead (written
     // by copyPluginTemplate via generatePnpmWorkspaceYaml).
@@ -1865,7 +1884,7 @@ export interface CopyTemplateOptions {
   useYalc?: boolean;
   /** Schema approach for content templates (code-first, visual) */
   approach?: ProjectApproach;
-  /** Explicit paths to base and template directories (from download or --local-template) */
+  /** Explicit paths to base and template directories (from --local-template) */
   templateSource?: { basePath: string; templatePath: string };
   /**
    * The package manager the project will be installed with, which decides
@@ -2209,13 +2228,10 @@ async function copyPluginTemplate(opts: {
     );
   }
 
-  // Copy the whole template tree, minus skip-files and the manifest.
+  // Copy the whole template tree, minus skip-files.
   await fs.copy(typeDir, targetDir, {
     overwrite: true,
-    filter: src => {
-      const basename = path.basename(src);
-      return !SKIP_FILES.has(basename) && basename !== "template.json";
-    },
+    filter: src => !SKIP_FILES.has(path.basename(src)),
   });
 
   const packageJsonContent = await generatePluginPackageJson(

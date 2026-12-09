@@ -56,6 +56,10 @@ import { NextlyError } from "@nextlyhq/plugin-sdk";
 
 import type { ClassUsageDirectApi } from "./class-usage-runtime";
 import {
+  readLayoutSettings,
+  type DefaultLayoutDirectApi,
+} from "./default-layout/store";
+import {
   registerLayoutAreaGuard,
   type LayoutAreaGuardContext,
 } from "./layout-area-guard";
@@ -109,6 +113,12 @@ export function registerLayoutComponentGuard(args: {
   componentsCollection: string;
   /** The RESOLVED layouts slug, for the same reason. */
   layoutsCollection: string;
+  /**
+   * The RESOLVED settings Single naming the site default, so a refusal calls
+   * the default "the site default" rather than by its stored name. Absent,
+   * every header & footer is named by its title.
+   */
+  settingsSingle?: string;
 }): void {
   args.ctx.hooks.on("beforeDelete", args.componentsCollection, context =>
     refuseWhileALayoutNamesIt(args, context, DELETING)
@@ -180,7 +190,7 @@ async function refuseWhileALayoutNamesIt(
   if (isInsideACallerTransaction(context)) {
     throw refusal(
       `This component cannot be ${removal.done} in a bulk operation, because ` +
-        `whether a header & footer set still uses it cannot be checked safely there. ` +
+        `whether a header & footer still uses it cannot be checked safely there. ` +
         `${removal.alone} on its own and the check will run.`
     );
   }
@@ -206,21 +216,21 @@ async function refuseWhileALayoutNamesIt(
   // direction is not.
   if (!usage.complete) {
     throw refusal(
-      `This component cannot be ${removal.done}: there are too many header & footer sets ` +
+      `This component cannot be ${removal.done}: there are too many headers & footers ` +
         `to check, so whether one still uses it could not be established.`
     );
   }
 
   if (usage.references.length === 0) return;
 
-  const named = layoutsNamed(usage.references);
+  // Read only now, when the write is refused: an allowed write pays nothing.
+  const siteDefault = await siteDefaultOf(nextly, args);
+  const named = layoutsNamed(usage.references, siteDefault);
   throw refusal(
     `This component cannot be ${removal.done} because ${describeLayouts(named)}. ` +
-      `A header & footer set appears on every page assigned to it, so ${removal.doing} a ` +
+      `A header & footer appears on every page assigned to it, so ${removal.doing} a ` +
       `component it uses would leave a gap on all of them. Remove it from ${
-        named.length === 1
-          ? "that header & footer set"
-          : "those header & footer sets"
+        named.length === 1 ? "that header & footer" : "those headers & footers"
       } first.`
   );
 }
@@ -305,7 +315,8 @@ function isInsideACallerTransaction(context: unknown): boolean {
  * edit several.
  */
 function layoutsNamed(
-  references: readonly LayoutComponentReference[]
+  references: readonly LayoutComponentReference[],
+  siteDefault: string | null
 ): string[] {
   const byLayout = new Map<string, LayoutComponentReference>();
   for (const reference of references) {
@@ -314,16 +325,62 @@ function layoutsNamed(
     }
   }
   return [...byLayout.values()].map(reference => {
+    const draft = reference.variant === "draft" ? " (draft)" : "";
+    // The site default is never named by its stored name ("Main").
+    if (reference.layoutId === siteDefault) return `${SITE_DEFAULT}${draft}`;
     const title = reference.title === "" ? reference.layoutId : reference.title;
-    return reference.variant === "draft" ? `${title} (draft)` : title;
+    return `"${title}${draft}"`;
   });
 }
 
-/** How those Layouts read in the refusal, so an author knows where to go. */
+/** What a refusal calls the site default. */
+const SITE_DEFAULT = "the site default";
+
+/**
+ * How those Layouts read in the refusal, so an author knows where to go: each
+ * already quoted by name, or the site default as that.
+ */
 function describeLayouts(named: readonly string[]): string {
-  return named.length === 1
-    ? `the header & footer set "${named[0]}" uses it`
-    : `${String(named.length)} header & footer sets use it: ${named.map(n => `"${n}"`).join(", ")}`;
+  if (named.length !== 1) {
+    return `${String(named.length)} headers & footers use it: ${named.join(", ")}`;
+  }
+  const [only = ""] = named;
+  return only.startsWith(SITE_DEFAULT)
+    ? `${only} uses it`
+    : `the header & footer ${only} uses it`;
+}
+
+/**
+ * The site default's id, read from the settings Single for the refusal's
+ * words, or null where it cannot be read: the refusal then names each header
+ * & footer by its title, and still refuses.
+ */
+async function siteDefaultOf(
+  nextly: unknown,
+  args: { layoutsCollection: string; settingsSingle?: string }
+): Promise<string | null> {
+  if (args.settingsSingle === undefined || !readsSingles(nextly)) return null;
+  try {
+    const settings = await readLayoutSettings(nextly, {
+      layouts: args.layoutsCollection,
+      settings: args.settingsSingle,
+    });
+    return settings.defaultLayout;
+  } catch {
+    // Words only: a settings read that fails leaves the titles as they are.
+    return null;
+  }
+}
+
+/** Whether the Direct API handed to the hook can read a Single. */
+function readsSingles(
+  nextly: unknown
+): nextly is Pick<DefaultLayoutDirectApi, "findSingle"> {
+  return (
+    typeof nextly === "object" &&
+    nextly !== null &&
+    typeof (nextly as { findSingle?: unknown }).findSingle === "function"
+  );
 }
 
 /**

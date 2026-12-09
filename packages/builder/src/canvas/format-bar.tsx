@@ -32,7 +32,8 @@
  *
  * Placed in the overlay's coordinates over the selected words, above them,
  * or below them where there is no room above on screen or the block bar is
- * there, so the two bars never cover each other.
+ * there, or past the block bar where it takes both, so the format bar never
+ * covers the block bar or the selected words.
  *
  * @module format-bar
  */
@@ -45,7 +46,6 @@ import { BlockActionsContext } from "../shell/block-actions-context";
 import { CANVAS_ROOT_CLASS, CHROME_ATTRIBUTE } from "./canvas";
 import { BLOCK_TOOLBAR_CLASS } from "./canvas-chrome";
 import { watchCanvasFor } from "./canvas-geometry-watch";
-import { overlaps } from "./canvas-tab-places";
 import { isElement, isHTMLElement } from "./dom-kind";
 import {
   BLOCK_BUTTON_FACES,
@@ -55,6 +55,7 @@ import {
 } from "./format-actions";
 import {
   formatBar,
+  formatBarPlace,
   formatBarShown,
   isBlockAction,
   type FormatAction,
@@ -102,23 +103,22 @@ function blockBarBox(
 }
 
 /**
- * Where the bar goes for the words in `target`: above them, or below where
- * the space above is off screen or under the block bar. `null` when the
- * passage is not in this overlay's canvas.
+ * Where the bar goes for the words in `target`, clear of the block bar and
+ * of the words (`formatBarPlace`). `null` when the passage is not in this
+ * overlay's canvas.
  */
 function placeBar(bar: HTMLElement, target: FormatTarget): Placed | null {
   const space = overlaySpaceOf(bar, CANVAS_ROOT_CLASS);
   if (space === null || !space.root.contains(target.element)) return null;
   const words = space.place(selectedWordsRect(target.element, space.root));
-  const size = space.sizeOf(bar);
   const width = space.place(canvasContentRect(space.root, space.root)).width;
-  const x = Math.max(0, Math.min(words.x, width - size.width));
-  const above = { x, y: words.y - size.height - GAP_PX };
-  const below = { x, y: words.y + words.height + GAP_PX };
-  const blockBar = blockBarBox(bar, space.sizeOf);
-  const blocked =
-    blockBar !== undefined && overlaps({ ...above, ...size }, blockBar);
-  return above.y < 0 || blocked ? below : above;
+  return formatBarPlace(
+    words,
+    space.sizeOf(bar),
+    width,
+    blockBarBox(bar, space.sizeOf),
+    GAP_PX
+  );
 }
 
 /** "Turn into" for the passage the bar serves: its choices, and the turn. */

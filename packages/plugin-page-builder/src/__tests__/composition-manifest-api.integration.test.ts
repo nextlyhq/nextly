@@ -872,7 +872,14 @@ describe.each(getConfiguredTestDialects())(
       expect(manifest.collections.templates).toBe(RENAMED_TEMPLATES);
 
       const made = await call("POST", cookie, ["templates", "actions"], {
-        body: { action: { kind: "create-template", collection: NOTICES } },
+        // Blank, so the one Entry content block placed below is the first.
+        body: {
+          action: {
+            kind: "create-template",
+            collection: NOTICES,
+            start: "blank",
+          },
+        },
       });
       expect(made.status, JSON.stringify(made.body)).toBe(200);
       const id = (made.body.item as TemplateActionResult).template?.id ?? "";

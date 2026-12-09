@@ -33,9 +33,11 @@ export function registerWorkflowStrandedCommands(program: Command): void {
       "Move documents in a workflow stage that no longer exists to a named stage, recording each move"
     )
     .requiredOption("--to <stage>", "The stage to move them to")
-    .requiredOption(
+    // On a database on this machine each move is recorded as the person the command line acts
+    // as (`nextly whoami`), which `--as` may only repeat; elsewhere it names that person.
+    .option(
       "--as <email>",
-      "The email of the person each move is recorded as"
+      "The email of the person each move is recorded as (default on this machine: the person `nextly whoami` names)"
     )
     .requiredOption(
       "--comment <why>",

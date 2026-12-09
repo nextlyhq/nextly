@@ -1,7 +1,7 @@
 // Auto-detects PostgreSQL provider from DATABASE_URL pattern
 // and returns appropriate connection defaults.
 // Standard pg driver works with all providers - only config changes.
-import { SERVERLESS_POOL_DEFAULTS } from "@nextlyhq/adapter-drizzle/serverless";
+import { poolDefaultsFor } from "@nextlyhq/adapter-drizzle/serverless";
 
 export type PostgresProvider = "standard" | "neon" | "supabase";
 
@@ -50,25 +50,47 @@ export interface ProviderDefaultsOptions {
    * instances keep their open connections: the pool size and idle timeout
    * come from `SERVERLESS_POOL_DEFAULTS` instead of the provider's, whatever
    * the provider, since a suspended instance holds a Neon or Supabase
-   * connection as surely as any other. The provider keeps every other
-   * setting: SSL, the connection and statement timeouts, the connect retries.
+   * connection as surely as any other. So does the wait for a connection,
+   * except on Neon: pg bounds opening a connection with the same setting, and
+   * a Neon compute waking from suspend needs longer than the serverless wait
+   * to accept one. The provider keeps every other setting: SSL, the statement
+   * timeout, the connect retries.
    */
   serverless?: boolean;
+  /**
+   * The pool runs inside `next build`: it waits for a connection as long as a
+   * build may (`BUILD_POOL_CONNECTION_TIMEOUT_MS`), on Neon too, and keeps
+   * the size and idle timeout of where the build runs.
+   */
+  build?: boolean;
 }
 
 // Get connection defaults for a provider, for a pool that runs where
-// `options` says.
+// `options` says. Which pool settings apply where is the shared adapter
+// package's answer (`poolDefaultsFor`), so PostgreSQL and MySQL agree; the
+// provider adds its own defaults for a long-running server and, on Neon, the
+// longer wait a waking compute needs to accept a connection.
 export function getProviderDefaults(
   provider: PostgresProvider,
   options: ProviderDefaultsOptions = {}
 ): ProviderDefaults {
   const defaults = providerOwnDefaults(provider);
-  if (!options.serverless) return defaults;
+  const pool = poolDefaultsFor(
+    {
+      max: defaults.poolMax,
+      min: defaults.poolMin,
+      idleTimeoutMs: defaults.idleTimeoutMs,
+      connectionTimeoutMs: defaults.connectionTimeoutMs,
+    },
+    { vercel: options.serverless === true, build: options.build === true },
+    provider === "neon" ? defaults.connectionTimeoutMs : 0
+  );
   return {
     ...defaults,
-    poolMax: SERVERLESS_POOL_DEFAULTS.max,
-    poolMin: SERVERLESS_POOL_DEFAULTS.min,
-    idleTimeoutMs: SERVERLESS_POOL_DEFAULTS.idleTimeoutMs,
+    poolMax: pool.max,
+    poolMin: pool.min,
+    idleTimeoutMs: pool.idleTimeoutMs,
+    connectionTimeoutMs: pool.connectionTimeoutMs,
   };
 }
 

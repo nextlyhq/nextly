@@ -1,5 +1,14 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
+import {
+  failureCode,
+  finishSystemRun,
+  openSystemRun,
+  runInSystemRun,
+  systemRunTargetFor,
+} from "../../domains/audit/system-run";
+import { loadDialectTables } from "../dialect-tables";
+
 import { seedPermissions, type SeederResult } from "./permissions";
 import { seederLog } from "./seeder-log";
 import { seedSuperAdmin } from "./super-admin";
@@ -32,6 +41,19 @@ export {
   type SampleStart,
 } from "./sample-content";
 
+/** What {@link seedAll} is told. */
+export interface SeedAllOptions {
+  silent?: boolean;
+  /** Super admin email (required unless skipSuperAdmin is true; no default) */
+  superAdminEmail?: string;
+  /** Super admin password (required unless skipSuperAdmin is true; no default) */
+  superAdminPassword?: string;
+  /** Super admin name (default: Super Admin) */
+  superAdminName?: string;
+  /** Skip super admin seeding (default: false) */
+  skipSuperAdmin?: boolean;
+}
+
 /**
  * Run the system bootstrap seeders: permissions and (optionally) the
  * discovers or runs a user-provided `nextly.seed.ts` — that path is
@@ -47,17 +69,50 @@ export {
  */
 export async function seedAll(
   adapter: DrizzleAdapter | AdapterWithDrizzle,
-  options?: {
-    silent?: boolean;
-    /** Super admin email (required unless skipSuperAdmin is true; no default) */
-    superAdminEmail?: string;
-    /** Super admin password (required unless skipSuperAdmin is true; no default) */
-    superAdminPassword?: string;
-    /** Super admin name (default: Super Admin) */
-    superAdminName?: string;
-    /** Skip super admin seeding (default: false) */
-    skipSuperAdmin?: boolean;
+  options?: SeedAllOptions
+): Promise<SeederResult> {
+  // One seed run: one row for the whole of it, with what it created, and
+  // none when it created nothing, as on every start after the first. An
+  // adapter that cannot hold a transaction cannot hold the row either, and
+  // seeds unrecorded.
+  const target = systemRunTargetFor(adapter);
+  if (target === undefined) return seedAllUnrecorded(adapter, options);
+  // Its dialect's tables loaded before the run opens: an adapter built
+  // directly from an adapter package, rather than by createAdapter, has none
+  // loaded yet, and the run's marker is written through them.
+  await loadDialectTables(target.adapter.getCapabilities().dialect);
+  const run = await openSystemRun(
+    {
+      // Its own kind, apart from sample content: it loads none, and its row
+      // reads as the site's setup rather than as content loaded.
+      kind: "site-setup",
+      title: "Permissions and first account",
+      actor: { kind: "system" },
+    },
+    target
+  );
+  let result: SeederResult;
+  try {
+    result = await runInSystemRun(run, () =>
+      seedAllUnrecorded(adapter, options)
+    );
+  } catch (error) {
+    await finishSystemRun(run, "failed", {
+      facts: { failedReason: failureCode(error) },
+    });
+    throw error;
   }
+  run.count("created", "permissions-and-roles", result.created);
+  await finishSystemRun(run, result.success ? "finished" : "failed", {
+    record: "if-changed",
+    ...(result.success ? {} : { facts: { failedReason: "seed-errors" } }),
+  });
+  return result;
+}
+
+async function seedAllUnrecorded(
+  adapter: DrizzleAdapter | AdapterWithDrizzle,
+  options?: SeedAllOptions
 ): Promise<SeederResult> {
   const {
     silent = false,

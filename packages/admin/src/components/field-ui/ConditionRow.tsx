@@ -31,30 +31,14 @@ import type { JSX } from "react";
 
 import { RangeField } from "@admin/components/shared/range-field";
 
-/** Every operator a condition can use. */
-/**
- * @deprecated Use `FieldSettingsPanel` from `@nextlyhq/plugin-sdk/admin`
- *   instead. Removed no earlier than 0.0.2-alpha.75, and only once the Form
- *   Builder and user custom fields use the shared picker and panel.
- */
-export type ConditionOperatorName =
-  | "equals"
-  | "notEquals"
-  | "contains"
-  | "notContains"
-  | "startsWith"
-  | "endsWith"
-  | "isEmpty"
-  | "isNotEmpty"
-  | "greaterThan"
-  | "lessThan"
-  | "greaterThanOrEqual"
-  | "lessThanOrEqual"
-  | "between"
-  | "before"
-  | "after"
-  | "isTrue"
-  | "isNotTrue";
+import {
+  operatorsForType,
+  type ConditionOperatorName,
+} from "./condition-operators";
+
+// The operators live in a module with no React, so a surface that only reads
+// them does not load this row; re-exported here, where the kit has named them.
+export { operatorsForType, type ConditionOperatorName };
 
 /**
  * The two ends of a `between` comparison.
@@ -180,66 +164,6 @@ const OPERATOR_LABELS: Record<ConditionOperatorName, string> = {
   isNotTrue: "is not true",
 };
 
-const TEXT_TYPES = new Set([
-  "text",
-  "textarea",
-  "richText",
-  "email",
-  "code",
-  "password",
-  // An icon field stores its id as text, so it takes the text operators.
-  "icon",
-]);
-const BOOLEAN_TYPES = new Set(["checkbox", "boolean"]);
-const CHOICE_TYPES = new Set(["select", "radio"]);
-
-/**
- * The operators that make sense for a source type.
- *
- * Type-awareness is the difference between a builder that helps and one that
- * offers "is greater than" for a checkbox. An unknown type gets equality rather
- * than nothing, because every type supports it and a surface with its own field
- * types should not lose the row entirely.
- *
- * @deprecated Use `FieldSettingsPanel` from `@nextlyhq/plugin-sdk/admin`
- *   instead. Removed no earlier than 0.0.2-alpha.75, and only once the Form
- *   Builder and user custom fields use the shared picker and panel.
- */
-export function operatorsForType(
-  sourceType: string | undefined
-): ConditionOperatorName[] {
-  if (sourceType === undefined) return ["equals", "notEquals"];
-  if (BOOLEAN_TYPES.has(sourceType)) return ["isTrue", "isNotTrue"];
-  if (TEXT_TYPES.has(sourceType)) {
-    return [
-      "equals",
-      "notEquals",
-      "contains",
-      "notContains",
-      "startsWith",
-      "endsWith",
-      "isEmpty",
-      "isNotEmpty",
-    ];
-  }
-  if (sourceType === "number") {
-    return [
-      "equals",
-      "notEquals",
-      "greaterThan",
-      "lessThan",
-      "greaterThanOrEqual",
-      "lessThanOrEqual",
-      "between",
-    ];
-  }
-  if (sourceType === "date") {
-    return ["equals", "notEquals", "before", "after", "between"];
-  }
-  if (CHOICE_TYPES.has(sourceType)) return ["equals", "notEquals"];
-  return ["equals", "notEquals"];
-}
-
 /** Operators that compare against nothing, so the value editor is hidden. */
 const VALUELESS_OPERATORS = new Set<ConditionOperatorName>([
   "isEmpty",
@@ -311,6 +235,15 @@ export function ConditionRow({
     });
   };
 
+  // The chosen source as one line: its label, then what tells it apart (its
+  // plain type name, then its name in the database and API). The closed
+  // picker cuts it to fit its card; the tooltip and the accessible name carry
+  // all of it.
+  const chosen =
+    source &&
+    [source.label ?? source.name, source.description]
+      .filter(Boolean)
+      .join(" · ");
   const takesValue = operatorTakesValue(operator);
   const numeric = source?.type === "number";
   const dated = source?.type === "date";
@@ -344,8 +277,17 @@ export function ConditionRow({
           })
         }
       >
-        <SelectTrigger aria-label="Condition field">
-          <SelectValue placeholder="Choose a field…" />
+        <SelectTrigger
+          aria-label={chosen ? `Condition field: ${chosen}` : "Condition field"}
+          title={chosen}
+          className="min-w-0"
+        >
+          {/* The list item repeats its description under the label, which
+              would wrap the closed picker out of its card: closed, it shows
+              one line, cut with an ellipsis. */}
+          <SelectValue placeholder="Choose a field…">
+            {chosen && <span className="block truncate">{chosen}</span>}
+          </SelectValue>
         </SelectTrigger>
         <SelectContent>
           {sources.map(entry => (

@@ -14,7 +14,13 @@ import { basename, join } from "node:path";
 import { expect, it, vi } from "vitest";
 
 import { createAdapter } from "../../../database/factory";
+import {
+  recordStoppedRuns,
+  systemRunTargetFor,
+} from "../../../domains/audit/system-run";
+import { MetaService } from "../../../domains/meta/services/meta-service";
 import { retirementCheckpoint } from "../../../domains/schema/migrate/retired-documents";
+import { tableHold } from "../../../domains/schema/migrate/retirement-hold";
 import { splitSqlStatements } from "../../../domains/schema/migrate/split-sql";
 import { parseSqlSections } from "../../../domains/schema/migrate/sql-sections";
 import {
@@ -153,6 +159,14 @@ describeEachDialect("a removal in code, however its run stops", dialect => {
       expect(await stoppedAt(gone, point => point === at)).toMatch(/stopped/);
       expect(await stands(POSTS)).toBe(false);
       expect(await deletions()).toEqual({});
+      // The run failed once its file had applied: its row says failed, with
+      // the failure's code, and leaves no marker for a start to take for a
+      // stopped run. How many files applied before the failure is not known
+      // to the run, so the row does not say.
+      expect(
+        (await upgradeOutcomes()).filter(outcome => outcome === "failed")
+      ).toHaveLength(1);
+      expect(await runMarkers()).toEqual([]);
 
       expect(await migrate(gone)).toBeUndefined();
       expect(await deletions()).toEqual(EACH_ONCE);
@@ -790,7 +804,9 @@ describeEachDialect("a removal in code, however its run stops", dialect => {
           entities: [{ kind: "collection", slug: "gt_posts", table: POSTS }],
         },
       },
-      false
+      false,
+      // The hold a migration run makes for the unit, so this case reads what the run reads.
+      tableHold(project.adapter, dialect)
     );
     const db = project.adapter.getDrizzle();
 
@@ -1047,6 +1063,37 @@ describeEachDialect(
   }
 );
 
+/** How each database upgrade the site records ended, oldest first. */
+async function upgradeOutcomes(): Promise<unknown[]> {
+  const rows = await project.adapter.select<{
+    action: string;
+    collection: string;
+    metadata: string | null;
+    createdAt: unknown;
+  }>("activity_log");
+  return rows
+    .filter(row => row.action === "run" && row.collection === "system-runs")
+    .map(row => JSON.parse(row.metadata ?? "{}") as Record<string, unknown>)
+    .filter(facts => facts.run === "database-upgrade")
+    .map(facts => facts.outcome);
+}
+
+/** The markers of system runs still going, or left by a process that died: each one's lease. */
+async function runMarkers(): Promise<{ leaseUntil?: string }[]> {
+  return (
+    await new MetaService(project.adapter, silentLogger).entriesWithPrefix(
+      "activity.run."
+    )
+  ).map(entry => entry.value as { leaseUntil?: string });
+}
+
+const silentLogger = {
+  debug: () => undefined,
+  info: () => undefined,
+  warn: () => undefined,
+  error: () => undefined,
+};
+
 describeEachDialect("a removal in code, its process killed", dialect => {
   /** How long one process may take: each compiles the CLI, on a machine other runs share. */
   const PROCESS_TIMEOUT = 2.5 * NEXTLY_RUN_TIMEOUT;
@@ -1099,6 +1146,23 @@ describeEachDialect("a removal in code, its process killed", dialect => {
       expect(await stands(POSTS)).toBe(false);
       expect(await deletions()).toEqual({});
       expect(await captures()).toBeGreaterThan(0);
+
+      // The killed upgrade wrote nothing for itself: it only kept its marker.
+      expect(await upgradeOutcomes()).not.toContain("stopped");
+      const markers = await runMarkers();
+      expect(markers).toHaveLength(1);
+      // The next start, once that marker's lease has run out, records it as
+      // stopped, and a second start records it no second time. Read from the
+      // marker, since this file's clock is not the killed process's.
+      const later = new Date(Date.parse(markers[0]?.leaseUntil ?? "") + 1);
+      const target = systemRunTargetFor(project.adapter);
+      if (target === undefined) throw new Error("no run target");
+      await recordStoppedRuns(target, { now: later });
+      await recordStoppedRuns(target, { now: later });
+      expect(
+        (await upgradeOutcomes()).filter(outcome => outcome === "stopped")
+      ).toHaveLength(1);
+      expect(await runMarkers()).toEqual([]);
 
       const finished = await migrateProcess();
 

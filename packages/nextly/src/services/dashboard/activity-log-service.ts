@@ -17,13 +17,33 @@ import type { WhereClause } from "@nextlyhq/adapter-drizzle/types";
 import { and, eq, gte, inArray, type Column, type Table } from "drizzle-orm";
 import { z } from "zod";
 
-import { authorizationGroups } from "../../auth/entity-read-access";
+import {
+  callerIsSuperAdmin,
+  readAccessCaller,
+} from "../../auth/entity-read-access";
 import type { RequestActorType } from "../../auth/request-actor";
 import { toDbError } from "../../database/errors";
 // PR 4 migration: switched from ServiceError.fromDatabaseError to
 // NextlyError.fromDatabaseError. Public message stays generic per §13.8;
 // the underlying DbError is preserved as `cause` and rich DB context
 // (kind, dialect, code) flows into logContext automatically.
+import {
+  keptHistoryOfRemovedDocuments,
+  settingsRowAsShown,
+  settingsRowDocumentNeed,
+} from "../../domains/audit/activity-log-access";
+import {
+  statedKindOf,
+  stringOr,
+  subjectOf,
+  type ActivitySubjectKind,
+} from "../../domains/audit/activity-subject";
+import type { MachineActorType } from "../../domains/audit/actor-kinds";
+import {
+  storedAttribution,
+  storedId,
+  type ActorAttribution,
+} from "../../domains/audit/attribution";
 import { insertErasureAware } from "../../domains/audit/erasure-aware-insert";
 import { effectiveWidgetLimit } from "../../domains/widgets/query-limits";
 import { NextlyError } from "../../errors";
@@ -32,10 +52,8 @@ import { BaseService } from "../base-service";
 import {
   resolveDocumentVisibilityScope,
   visibleDocuments,
-  type DocumentRef,
   type DocumentVisibilityScope,
 } from "../lib/document-visibility";
-import { existingDocumentIds } from "../lib/readable-documents";
 import type { Logger } from "../shared";
 
 import {
@@ -43,11 +61,11 @@ import {
   activityMetadataOf,
   isContentSave,
   isSettingsChange,
-  isSettingsNamespace,
   type ActivityEvent,
 } from "./activity-changes";
 import {
   afterRun,
+  RUN_KEY_PARTS,
   runKeyOf,
   runsOf,
   type ActivityRun,
@@ -59,12 +77,26 @@ import {
   type ReadCaller,
 } from "./readable-resources";
 
+// Moved beside the Activity log's own reader, which classifies rows the same
+// way; still exported here for the callers that import it from this module.
+export type { ActivitySubjectKind };
+
 /**
- * What an activity-log entry records was done: the three mutations, and
- * `read` for a read worth recording, such as a search of the delivery log by
- * address (`address-search-activity`).
+ * What an activity-log entry records was done: the three mutations, `read`
+ * for a read worth recording, such as a search of the delivery log by address
+ * (`address-search-activity`), and `run` for one row standing for a whole
+ * system run (`domains/audit/system-run`).
  */
-export type ActivityLogAction = "create" | "update" | "delete" | "read";
+export type ActivityLogAction = "create" | "update" | "delete" | "read" | "run";
+
+/**
+ * What the per-document and settings recorders record: every action but a
+ * run's, which only a system run's own row writes.
+ */
+export type RecordedActivityAction = Exclude<ActivityLogAction, "run">;
+
+/** The action a system run's one row records (`domains/audit/system-run`). */
+export const RUN_ACTIVITY_ACTION = "run";
 
 /** A single activity log record as returned by queries. */
 export interface ActivityLogEntry {
@@ -138,19 +170,45 @@ export interface ActivityLogEntry {
    * name" are different facts, and only this one answers when.
    */
   identityErasedAt: string | null;
+  /**
+   * The agent that acted for the actor, by name ("Claude Code"); NULL when
+   * the actor acted for themselves. The actor is the person it acted for.
+   */
+  agentName: string | null;
+  /**
+   * How the call arrived: `local` (the command line on the person's own
+   * machine), `command`, `chat-app`, `rest-key` or `deploy`; NULL from the
+   * admin and on every row written before it was recorded.
+   */
+  door: string | null;
+  /** Where the approval request behind this row was decided: phone, browser or admin. */
+  approvedVia: string | null;
+  /**
+   * What was decided there: `approved` or `refused`. NULL on a row that
+   * records no decision, which reads as approved, as every earlier row did.
+   */
+  approvalDecision: string | null;
+  /** The deployment that ran this: its host, or the machine's name. */
+  deploymentHost: string | null;
+  /** The commit a pipeline deployment built; NULL when it gave none. */
+  deploymentCommit: string | null;
 }
 
 /** Input for recording a new activity. */
 export interface LogActivityInput {
   /**
-   * What KIND of caller `userId` refers to.
+   * What KIND of caller `userId` refers to: a request's actor, or the
+   * machinery acting on its own (a job, a release, a plugin, a deployment),
+   * whose `userId` follows the contract in `domains/audit/actor-kinds`.
    *
    * Decides how the write is stored, not just how it reads: only a `user` has
    * an account, so only a user's write is routed through the erasure-aware
    * insert. A key or system identifier has no row in `users`, and looking it up
-   * there would write the entry already-erased.
+   * there would write the entry already-erased. A job's or a release's row
+   * names its person in `userId` and no name, so erasing them stamps the row
+   * and leaves nothing personal on it.
    */
-  actorType: RequestActorType;
+  actorType: RequestActorType | MachineActorType;
   /**
    * The actor's opaque reference, whatever the kind — a user's id, an API key's
    * own id, or a system caller's reserved name. Never null: it is what keeps
@@ -179,6 +237,12 @@ export interface LogActivityInput {
    */
   subjectKind?: ActivitySubjectKind | null;
   metadata?: Record<string, unknown>;
+  /**
+   * Who stands behind the actor: an agent acting for them, the door, the
+   * credential by id, an approval, a grant, an undo or a deployment. Stored
+   * in the row's attribution columns; the actor stays the person.
+   */
+  attribution?: ActorAttribution;
 }
 
 /**
@@ -245,6 +309,16 @@ export interface ActivityLogQueryOptions {
   before?: ActivityPosition;
   collection?: string;
   userId?: string;
+  /** Only rows an agent of this name acted on, as the rows store it. */
+  agentName?: string;
+  /** Only rows of this one agent session, matched in its stored spelling. */
+  agentSessionId?: string;
+  /** Only rows an agent acted on, whichever agent. */
+  agentsOnly?: boolean;
+  /** Only rows an agent acted on for this person, by the person's user id. */
+  agentsFor?: string;
+  /** Only rows that came through this door (`local`, `command`, `chat-app`, `rest-key`, `deploy`). */
+  door?: string;
   /**
    * Which resources the caller may read. An omitted scope denies: this feed
    * exposes entry titles across every collection, so a caller that forgets to
@@ -360,6 +434,10 @@ function feedConditions(
       value: [...scope.resources],
     });
   }
+  // A system run's one row (a job, an upgrade, a plugin's start-up) is the
+  // Activity log's, not the dashboard's: the feed and its count show what
+  // people changed, and a run row has no entry or settings change to show.
+  conditions.push({ column: "action", op: "!=", value: RUN_ACTIVITY_ACTION });
   const singlesClause = singlesKeptOffClause(singles);
   if (singlesClause !== undefined) conditions.push(singlesClause);
   const collectionsClause = collectionsKeptOffClause(
@@ -418,16 +496,13 @@ function oneSubjectConditions(
 }
 
 /**
- * The conditions that keep the saves of one person (`savedBy`) or every save
- * but theirs (`notSavedBy`), from one statement of what "a person's save" is,
- * so the two are exact complements: a row written before the kind was
- * recorded is a person's; an API key's save is never one, whatever its id.
+ * The rows a person acted on themselves: their id as the actor, and the actor
+ * a user, as a row written before the kind was recorded is. An API key's row
+ * is never a person's, whatever its id. The one statement of "a person's
+ * row", which the saver filters and the agents-for-a-person filter share.
  */
-function saverConditions(
-  options: Pick<RecentEditsOptions, "savedBy" | "notSavedBy">
-): WhereClause[] {
-  const conditions: WhereClause[] = [];
-  const byPerson = (id: string): WhereClause => ({
+function personRows(id: string): WhereClause {
+  return {
     and: [
       { column: "userId", op: "=", value: id },
       {
@@ -437,9 +512,21 @@ function saverConditions(
         ],
       },
     ],
-  });
+  };
+}
+
+/**
+ * The conditions that keep the saves of one person (`savedBy`) or every save
+ * but theirs (`notSavedBy`), from one statement of what "a person's save" is,
+ * so the two are exact complements: a row written before the kind was
+ * recorded is a person's; an API key's save is never one, whatever its id.
+ */
+function saverConditions(
+  options: Pick<RecentEditsOptions, "savedBy" | "notSavedBy">
+): WhereClause[] {
+  const conditions: WhereClause[] = [];
   if (options.savedBy !== undefined) {
-    conditions.push(byPerson(options.savedBy));
+    conditions.push(personRows(options.savedBy));
   }
   if (options.notSavedBy !== undefined) {
     // NOT of the person's condition, spelled out: a NULL `userId` is nobody's.
@@ -553,21 +640,6 @@ const ACTIVITY_PAGE_SIZE = 100;
  */
 const MAX_REFILL_ROUNDS = 10;
 
-/** `value` when it is a string, so a driver's `null` or number cannot pass. */
-function stringOr(value: unknown): string | undefined {
-  return typeof value === "string" ? value : undefined;
-}
-
-/** The kind the ROW states, or undefined on a row written before the column. */
-function statedKindOf(
-  row: Record<string, unknown>
-): ActivitySubjectKind | undefined {
-  const stated = row.subjectKind;
-  return stated === "collection" || stated === "single" || stated === "settings"
-    ? stated
-    : undefined;
-}
-
 /**
  * The heading a row is shown under. A Single's row takes the Single's label as
  * the registry holds it now, so a renamed Single's rows read as it does today,
@@ -586,143 +658,6 @@ function headingOf(
 }
 
 /** True when `slug` names one of the install-level settings namespaces. */
-
-/** A decided document subject, with the language the write was made in. */
-function documentSubject(
-  kind: "collection" | "single",
-  slug: string,
-  entryId: string,
-  row: Record<string, unknown>
-): ActivitySubject {
-  // 🔴 The language the write was made IN, so the read rule is evaluated for
-  // that translation. A localized field answers differently per language, so a
-  // row judged without one is judged against the default — and an edit made in
-  // a language the rule denies would still show its title.
-  return {
-    kind: "document",
-    ref: { kind, slug, entryId, locale: stringOr(row.locale) ?? null },
-  };
-}
-
-/**
- * What to do with a row that states no kind — one written before the column.
- *
- * 🔴 The column is nullable and NOT backfilled, so every upgraded installation
- * keeps rows like these indefinitely and this is the only classification they
- * ever get. The settings namespaces are therefore named EXPLICITLY rather than
- * inferred from a registry miss: reading "not in the registry" as install-level
- * returns a document whose collection has just been removed with its raw title,
- * metadata and actor and no rule applied, which an HMR reload between the scope
- * query and this pass makes ordinary.
- *
- * The COLLISION is the case that cannot be resolved, and it is resolved the only
- * safe way. A resource that already held a now-reserved name may keep it, so a
- * slug can be both a settings namespace and a registered collection — and a
- * legacy row carries nothing saying which it was. Guessing "settings" would
- * return a real document's row unauthorized, so it is dropped. Rows written from
- * here on state their kind and are never ambiguous; what is lost is legacy
- * settings detail, on colliding installations only.
- *
- * A row from before the column is a COLLECTION's or a settings change's, never
- * a Single's: Singles were not recorded until every row they write stated its
- * kind. So a legacy row under a slug the registry now holds as a Single is a
- * collection row whose slug a Single has since taken, and it is dropped rather
- * than shown as that Single's. The kept-off filters read such a row as a
- * collection's too, so the two never disagree about what it is.
- */
-function legacySubject(
-  row: Record<string, unknown>,
-  slug: string,
-  entryId: string,
-  kinds: ReadonlyMap<string, "collection" | "single">
-): ActivitySubject {
-  const registered = kinds.get(slug);
-  if (isSettingsNamespace(slug)) {
-    return registered ? { kind: "undecidable" } : { kind: "install-level" };
-  }
-  if (registered !== "collection") return { kind: "undecidable" };
-  return documentSubject(registered, slug, entryId, row);
-}
-
-/**
- * What a feed row is, once the registry has been consulted.
- *
- * The row's `collection` is a FREE STRING whose namespace is deliberately wider
- * than the registries — settings mutations are filed under names that are
- * neither a collection nor a single — so what the row STATES, and failing that
- * the registry, is what separates a content event from an install-level one.
- */
-function subjectOf(
-  row: Record<string, unknown>,
-  kinds: ReadonlyMap<string, "collection" | "single">
-): ActivitySubject {
-  const slug = stringOr(row.collection);
-  const entryId = stringOr(row.entryId);
-  const stated = statedKindOf(row);
-
-  // A Single's row with no document id names a document no read check can be
-  // asked about, and a Single's row is shown only once one has answered. Every
-  // Single row is written with its live id, so this drops only a row that was
-  // not, rather than showing it to everyone as an install-level event.
-  if (stated === "single" && !entryId) return { kind: "undecidable" };
-
-  // No entry id, or a row that says it is a settings change: an install-level
-  // event with no document to authorize.
-  if (!slug || !entryId || stated === "settings") {
-    return { kind: "install-level" };
-  }
-
-  // A row that STATES a document kind is a document — but only a registered
-  // slug supplies a read path to ask, so one whose collection has gone is
-  // undecidable rather than install-level.
-  if (stated) {
-    return kinds.has(slug)
-      ? documentSubject(stated, slug, entryId, row)
-      : { kind: "undecidable" };
-  }
-
-  return legacySubject(row, slug, entryId, kinds);
-}
-
-/** One existence probe's worth of refused rows: a collection, in a language. */
-interface ProbeUnit {
-  slug: string;
-  locale: string | null;
-  entries: { row: Record<string, unknown>; entryId: string }[];
-}
-
-/**
- * `refused` grouped into the units one existence probe can answer for.
- *
- * Per collection AND language, matching how the read path is asked: a localized
- * document is a different row per translation, so one probe per slug would ask
- * about whichever language the read defaulted to.
- *
- * Singles are excluded, and their absence is deliberate rather than an omission.
- * A Single's document is REPLACED rather than removed, so
- * `resolveSingleDocumentId` still answers and the read path can decide — there
- * is no "gone" case here for a probe to find.
- */
-function probeUnits(
-  refused: readonly Record<string, unknown>[],
-  scope: DocumentVisibilityScope
-): ProbeUnit[] {
-  const units = new Map<string, ProbeUnit>();
-  for (const row of refused) {
-    const subject = subjectOf(row, scope.kinds);
-    if (subject.kind !== "document" || subject.ref.kind !== "collection") {
-      continue;
-    }
-    const ref = subject.ref;
-    const locale = ref.locale ?? null;
-    const key = `${ref.slug} ${locale ?? ""}`;
-    const entry = { row, entryId: ref.entryId };
-    const unit = units.get(key);
-    if (unit) unit.entries.push(entry);
-    else units.set(key, { slug: ref.slug, locale, entries: [entry] });
-  }
-  return [...units.values()];
-}
 
 /**
  * The Drizzle surface an activity write needs.
@@ -803,20 +738,6 @@ type ActivityFilter =
   | (ActivityFilterBase & { op: "IN"; value: string[] });
 
 /**
- * What an activity row is about.
- *
- * 🔴 RECORDED rather than inferred from the slug, because the slug cannot always
- * decide it. `assertGlobalResourceSlugAvailable` lets a resource that already
- * held a now-reserved name keep it, so an upgraded install can have a real
- * collection called `email-providers` — and registry membership then classifies
- * the settings namespace of the same name as a collection document. Its id is
- * not in that collection, so the read path refuses it and the row is treated as
- * history for a deleted document: stripped of the very changed-field detail a
- * credential rotation exists to record.
- */
-export type ActivitySubjectKind = "collection" | "single" | "settings";
-
-/**
  * A refill's rows, and whether the TABLE ended or the rounds did.
  *
  * `end` is the distinction `hasMore` rests on. Reaching `MAX_REFILL_ROUNDS`
@@ -834,21 +755,6 @@ interface RefilledActivity {
    */
   lastRead?: Record<string, unknown>;
 }
-
-/**
- * What a feed row is, once the registry has been consulted.
- *
- * 🔴 THREE states, because two of them were one and the collapse was a hole. An
- * install-level event has no document to authorize and is kept on the strength
- * of the caller's scope; a document is authorized through the read path; and a
- * row that NAMES a document nothing can currently decide is neither — it is
- * dropped. Returning `null` for both the first and the third handed every
- * undecidable row's raw title and metadata straight to the reader.
- */
-type ActivitySubject =
-  | { kind: "install-level" }
-  | { kind: "undecidable" }
-  | { kind: "document"; ref: DocumentRef };
 
 /** A position in the feed's `(createdAt desc, id desc)` order. */
 interface ActivityCursor {
@@ -929,13 +835,13 @@ const positionSchema = z.object({
     .optional(),
 });
 
-/** Whether `value` is a run key as `runKeyOf` writes one: a JSON array of five scalars. */
+/** Whether `value` is a run key as `runKeyOf` writes one: a JSON array of `RUN_KEY_PARTS` scalars. */
 function isRunKey(value: string): boolean {
   try {
     const parsed: unknown = JSON.parse(value);
     return (
       Array.isArray(parsed) &&
-      parsed.length === 5 &&
+      parsed.length === RUN_KEY_PARTS &&
       parsed.every(part => part === null || typeof part === "string")
     );
   } catch {
@@ -1007,6 +913,37 @@ function firstRound(start: ActivityCursor | number): {
     : { after: start, offset: 0 };
 }
 
+/** The options that narrow the feed to rows holding exactly their value. */
+const EXACT_FILTERS = [
+  "collection",
+  "userId",
+  "agentName",
+  "agentSessionId",
+  "door",
+] as const satisfies readonly (keyof ActivityLogQueryOptions)[];
+
+/**
+ * The conditions that keep only an agent's rows: any agent's, or the agents
+ * that acted for one person. The person is the row's own actor, so "for this
+ * person" is their id there with an agent named beside it.
+ */
+function agentConditions(
+  options: ActivityLogQueryOptions | undefined
+): NonNullable<WhereClause["and"]> {
+  if (!options?.agentsOnly && !options?.agentsFor) return [];
+  // An agent's row names the agent, or, when its name was dropped (it held a
+  // credential), still names the agent's session.
+  const anAgent: WhereClause = {
+    or: [
+      { column: "agentName", op: "IS NOT NULL" },
+      { column: "agentSessionId", op: "IS NOT NULL" },
+    ],
+  };
+  return options.agentsFor
+    ? [anAgent, personRows(options.agentsFor)]
+    : [anAgent];
+}
+
 /**
  * The feed's filter for these options and this scope, or `null` when the scope
  * admits nothing, so no query is built.
@@ -1019,17 +956,18 @@ function feedWhere(
   options: ActivityLogQueryOptions | undefined,
   scope: ReadableResources
 ): WhereClause | undefined | null {
-  const filters: ActivityFilter[] = [];
-  if (options?.collection) {
-    filters.push({
-      property: "collection",
-      op: "=",
-      value: options.collection,
-    });
-  }
-  if (options?.userId) {
-    filters.push({ property: "userId", op: "=", value: options.userId });
-  }
+  // Each an exact match on its own column. All but `door` are backed by an
+  // index on themselves and `createdAt`, in the feed's order; a door is one of
+  // five values, so its rows are found by walking the feed's own time order.
+  const filters: ActivityFilter[] = EXACT_FILTERS.flatMap(property => {
+    const given = options?.[property];
+    // A session id is stored in lower case, so it is matched that way for
+    // every caller, not only for the dashboard's address, which lowercases
+    // it too.
+    const value =
+      given && property === "agentSessionId" ? storedId(given) : given;
+    return value ? [{ property, op: "=" as const, value }] : [];
+  });
   const starting = feedConditions(
     scope,
     options?.singles,
@@ -1038,6 +976,7 @@ function feedWhere(
   if (starting === null) return null;
   const conditions: NonNullable<WhereClause["and"]> = [
     ...filters.map(f => ({ column: f.property, op: f.op, value: f.value })),
+    ...agentConditions(options),
     ...starting,
   ];
   return conditions.length > 0 ? { and: conditions } : undefined;
@@ -1157,6 +1096,7 @@ function eventOf(
     metadata,
     subjectKind: row.subjectKind,
     collection: row.collection,
+    keptEvent: row.keptEvent,
   });
   return event === undefined ? {} : { event };
 }
@@ -1201,6 +1141,12 @@ export class ActivityLogService extends BaseService {
       subjectKind: input.subjectKind ?? null,
       metadata: input.metadata ? JSON.stringify(input.metadata) : null,
       createdAt,
+      // Nothing here is personal: the person an agent acted for is the
+      // actor above, erased through the identity columns as ever.
+      ...storedAttribution(input.attribution, "activity", {
+        actorIsPerson: input.actorType === "user",
+        recordsAnOperationThatRan: true,
+      }),
     };
   }
 
@@ -1726,29 +1672,65 @@ export class ActivityLogService extends BaseService {
     const subjects = new Map(
       page.map(row => [row, subjectOf(row, scope.kinds)] as const)
     );
+    // What an install-level row needs beyond its namespace's read, by the
+    // Activity log's own decision (`settingsRowDocumentNeed`): a release's
+    // member row is shown only to a reader who may also read the document.
+    const settingsNeeds = new Map(
+      page.flatMap(row =>
+        subjects.get(row)?.kind === "install-level"
+          ? [[row, settingsRowDocumentNeed(row, scope)] as const]
+          : []
+      )
+    );
     const documentRows = page.filter(
       row => subjects.get(row)?.kind === "document"
     );
+    const namingRows = page.filter(
+      row => settingsNeeds.get(row)?.kind === "document"
+    );
     const readable = new Set(
       await visibleDocuments(
-        documentRows,
+        [...documentRows, ...namingRows],
         row => {
           const subject = subjects.get(row);
-          return subject?.kind === "document" ? subject.ref : null;
+          if (subject?.kind === "document") return subject.ref;
+          const need = settingsNeeds.get(row);
+          return need?.kind === "document" ? need.ref : null;
         },
         caller,
         scope
       )
     );
-    const redacted = await this.historyOfRemovedDocuments(
+    // A deleted entry's history, kept by the Activity log's own rule: only for a reader of its
+    // collection in the language the row records.
+    const redacted = await keptHistoryOfRemovedDocuments(
       documentRows.filter(row => !readable.has(row)),
+      caller,
       scope
     );
+    // Whether the caller is an owner, asked only where a settings row's
+    // document was refused or cannot be judged: an owner is shown such a row
+    // without the document's id, as the Activity log shows it.
+    const refusedNaming = page.some(row => {
+      const need = settingsNeeds.get(row)?.kind ?? "none";
+      return need !== "none" && !readable.has(row);
+    });
+    const owner = refusedNaming
+      ? await callerIsSuperAdmin(readAccessCaller(caller))
+      : false;
     return page.flatMap(row => {
       const subject = subjects.get(row);
-      // An install-level event has no document to authorize, and the caller's
-      // scope already admitted its namespace.
-      if (subject?.kind === "install-level") return [row];
+      // An install-level event's namespace is admitted by the caller's
+      // scope; one naming a document is judged by the Activity log's own
+      // decision (`settingsRowAsShown`) from that document's read verdict.
+      if (subject?.kind === "install-level") {
+        const need = settingsNeeds.get(row)?.kind ?? "none";
+        const shown = settingsRowAsShown(row, {
+          readable: need === "none" || readable.has(row),
+          owner,
+        });
+        return shown === undefined ? [] : [shown];
+      }
       // Nothing here can judge it, and admitting what cannot be judged is the
       // inversion this pass exists to remove.
       if (subject?.kind !== "document") return [];
@@ -1756,84 +1738,6 @@ export class ActivityLogService extends BaseService {
       const kept = redacted.get(row);
       return kept ? [kept] : [];
     });
-  }
-
-  /**
-   * The refused rows that describe documents which no longer EXIST, redacted.
-   *
-   * 🔴 Without this, every deletion disappears from the feed. A collection
-   * delete removes the row and only then appends `entry.deleted`, so the
-   * document the event names can never be found again — and a filter that keeps
-   * only readable documents therefore drops the deletion, and all earlier
-   * history for that document, for everyone including a super admin. The most
-   * consequential events in the trail were the ones it silently lost.
-   *
-   * Refused and GONE are the same absence to a read that enforces access, so
-   * they are told apart by a privileged existence probe — asked only about rows
-   * already refused, and used only to decide whether anything remains to
-   * authorize.
-   *
-   * What survives is the event, not the document: the stored title and metadata
-   * are dropped, because the rule that would have decided who may read them died
-   * with the document and nothing can evaluate it now. A reader learns that
-   * something was deleted, by whom and when; they do not learn what it was
-   * called.
-   */
-  private async historyOfRemovedDocuments(
-    refused: readonly Record<string, unknown>[],
-    scope: DocumentVisibilityScope
-  ): Promise<Map<Record<string, unknown>, Record<string, unknown>>> {
-    const kept = new Map<Record<string, unknown>, Record<string, unknown>>();
-    if (refused.length === 0) return kept;
-
-    // 🔴 BOUNDED CONCURRENCY, not a sequential loop. Each unit is a full
-    // collection read, and a page can hold refused rows across as many
-    // collection/language pairs as it has rows — so one page could issue a
-    // hundred serial reads AFTER the authorization pass that is already bounded,
-    // and ten refill rounds could make that a thousand for one dashboard
-    // request. `authorizationGroups` is the same bound the authorization pass
-    // uses, and its first group of one keeps a cold per-user permission cache
-    // filled once rather than missed by everything behind it.
-    const units = probeUnits(refused, scope);
-    const byKey = new Map(units.map((unit, index) => [String(index), unit]));
-    for (const group of authorizationGroups([...byKey.keys()])) {
-      const settled = await Promise.allSettled(
-        group.map(async key => {
-          const unit = byKey.get(key) as ProbeUnit;
-          const existing = await existingDocumentIds(
-            unit.slug,
-            unit.entries.map(entry => entry.entryId),
-            unit.locale
-          );
-          return { unit, existing };
-        })
-      );
-      for (const outcome of settled) {
-        // A probe that could not answer has told us nothing, and nothing must
-        // not read as "deleted" -- that would publish a refused row.
-        if (outcome.status !== "fulfilled") continue;
-        const { unit, existing } = outcome.value;
-        for (const entry of unit.entries) {
-          if (existing.has(entry.entryId)) continue;
-          // 🔴 The IDENTIFIER goes with the title. Keeping `entryId` returns
-          // the denied document's id to every caller with collection access —
-          // the same thing the authorization pass exists to withhold, minus
-          // the words. What is left says an event happened, not which document
-          // it happened to.
-          //
-          // `userName` and `userEmail` stay, deliberately: an audit trail that
-          // cannot say WHO deleted something is not one, and that is the
-          // trade this redaction was chosen to make.
-          kept.set(entry.row, {
-            ...entry.row,
-            entryId: null,
-            entryTitle: null,
-            metadata: null,
-          });
-        }
-      }
-    }
-    return kept;
   }
 
   /**
@@ -1896,9 +1800,10 @@ export class ActivityLogService extends BaseService {
       userName: toNullableString(row.userName),
       userEmail: toNullableString(row.userEmail),
       action: String(row.action) as ActivityLogAction,
-      // Named from the marks this row still carries, by the rule the runs read
-      // it by: an update that carries none, a removed document's among them,
-      // names none rather than calling its publish or unpublish a save.
+      // Named by the rule the runs read it by, from the marks this row
+      // carries, or, for a row redacted of them (a removed document's), from
+      // the event its full row was read as: an update that says neither names
+      // none rather than calling its publish or unpublish a save.
       ...eventOf(row, metadata),
       collection: String(row.collection),
       // Type-narrow before stringification so we don't fall through to
@@ -1919,6 +1824,14 @@ export class ActivityLogService extends BaseService {
         identityErasedAt instanceof Date
           ? identityErasedAt.toISOString()
           : toNullableString(identityErasedAt),
+      // What the readers draw of who stood behind the actor. The trail's ids
+      // (session, credential, approval request, approver, grant) stay here.
+      agentName: toNullableString(row.agentName),
+      door: toNullableString(row.door),
+      approvedVia: toNullableString(row.approvedVia),
+      approvalDecision: toNullableString(row.approvalDecision),
+      deploymentHost: toNullableString(row.deploymentHost),
+      deploymentCommit: toNullableString(row.deploymentCommit),
     };
   };
 }

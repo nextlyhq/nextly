@@ -34,14 +34,16 @@ import {
   registerBlocks,
   type BlockDocument,
   type BlockNode,
+  type ComponentDocument,
 } from "@nextlyhq/blocks-engine";
 
 import { keyHint } from "../../shell/key-hint";
-import { labelNotInName } from "../../label-in-name.fixture";
+import { labelNotInName } from "../../shared/label-in-name.fixture";
 import { MOVE_KEYS } from "../../shell/keyboard-actions";
 import { LAYERS_DEPTH_PX } from "./layers-drop";
 import { LayersPanel } from "./layers-panel";
-import { useEditorState, type EditorState } from "../../editor-state";
+import { componentTitles } from "./layers";
+import { useEditorState, type EditorState } from "../../store/editor-state";
 
 afterEach(() => {
   cleanup();
@@ -179,11 +181,24 @@ function hintFor(tree: HTMLElement): HTMLElement | null {
   return id === null ? null : window.document.getElementById(id);
 }
 
+/**
+ * What a screen reader reads of an element: its text, less what is hidden
+ * from it, such as the two drawn parts of a name cut in the middle.
+ */
+function readName(element: Element | null): string | undefined {
+  if (element === null) return undefined;
+  const read = element.cloneNode(true) as Element;
+  for (const hidden of read.querySelectorAll('[aria-hidden="true"]')) {
+    hidden.remove();
+  }
+  return read.textContent ?? "";
+}
+
 /** The rows currently on screen, by their accessible name. */
 function rows(): string[] {
   return screen
     .queryAllByRole("treeitem")
-    .map(element => element.textContent ?? "");
+    .map(element => readName(element) ?? "");
 }
 
 describe("LayersPanel", () => {
@@ -213,7 +228,7 @@ describe("LayersPanel", () => {
     // title is not mistaken for a block's own name. The fallback is already
     // the word, so it carries no second one.
     const label = (id: string) =>
-      window.document.querySelector(`[data-nx-layer="${id}"]`)?.textContent;
+      readName(window.document.querySelector(`[data-nx-layer="${id}"]`));
     const tags = () =>
       [...window.document.querySelectorAll(".nx-layer-row__tag")].map(
         tag => tag.textContent
@@ -719,6 +734,134 @@ describe("LayersPanel", () => {
   });
 });
 
+describe("a long name in a Layers row", () => {
+  // A component with one text property, so a copy is named by its text.
+  const chip = {
+    formatVersion: 1,
+    kind: "component",
+    nodes: [
+      { id: "t", type: "core/heading", version: 1, props: { text: "Default" } },
+    ],
+    exposed: [
+      {
+        id: "label",
+        label: "Label",
+        nodeId: "t",
+        propPath: "text",
+        type: "text",
+      },
+    ],
+  } as unknown as ComponentDocument;
+
+  function renderCopies(title: string, nodes: BlockNode[]) {
+    register();
+    render(
+      <Host
+        document={{ formatVersion: 1, kind: "page", nodes } as BlockDocument}
+        componentTitle={componentTitles([
+          { id: "cmp-chip", title, document: chip },
+        ])}
+      />
+    );
+  }
+
+  const copy = (id: string, label: string) =>
+    node(id, "nextly/component-instance", {
+      props: { componentId: "cmp-chip", overrides: { label } },
+    });
+
+  function labelOf(id: string): HTMLElement {
+    const label = window.document.querySelector<HTMLElement>(
+      `.nx-layer-row__label[data-nx-layer="${id}"]`
+    );
+    if (label === null) throw new Error(`no row label for ${id}`);
+    return label;
+  }
+
+  it("cuts a copy's name where its own text starts, with the whole name on hover", () => {
+    // The title holds the joint too: the cut is at the copy's text, not at
+    // the first " · " in the name.
+    const title = "Marketing · seasonal promotions";
+    renderCopies(title, [copy("a", "Excavators")]);
+    const label = labelOf("a");
+    const whole = `${title} · Excavators`;
+    expect(label.getAttribute("title")).toBe(whole);
+    expect(readName(label)).toBe(whole);
+    // The copy's text in the part that never shrinks, so it stays.
+    expect(label.querySelector(".nx-layer-row__label-end")?.textContent).toBe(
+      " · Excavators"
+    );
+    expect(label.querySelector(".nx-layer-row__label-start")?.textContent).toBe(
+      title
+    );
+  });
+
+  it("cuts a short copy's name at its text too", () => {
+    renderCopies("Category chip", [copy("a", "Wheels")]);
+    const label = labelOf("a");
+    expect(label.querySelector(".nx-layer-row__label-end")?.textContent).toBe(
+      " · Wheels"
+    );
+    expect(label.querySelector(".nx-layer-row__label-start")?.textContent).toBe(
+      "Category chip"
+    );
+  });
+
+  it("keeps a long typed name's last characters, wherever a dot falls in it", () => {
+    // A name an author typed is not a copy's: no text was appended to it.
+    const long = "Testimonials carousel · with quotes and photos";
+    renderPanel({
+      formatVersion: 1,
+      kind: "page",
+      nodes: [node("a", "core/heading", { name: long })],
+    } as BlockDocument);
+    const label = labelOf("a");
+    expect(label.getAttribute("title")).toBe(long);
+    expect(label.querySelector(".nx-layer-row__label-end")?.textContent).toBe(
+      long.slice(-10)
+    );
+    expect(label.querySelector(".nx-layer-row__label-start")?.textContent).toBe(
+      long.slice(0, -10)
+    );
+  });
+
+  it("splits a short name too, since a narrow row can still hide its end", () => {
+    // 18 characters: short by count, yet a deep or narrow row can cut it, so
+    // its end is kept in its own part whatever the count.
+    const name = "Testimonials strip";
+    renderPanel({
+      formatVersion: 1,
+      kind: "page",
+      nodes: [node("a", "core/heading", { name })],
+    } as BlockDocument);
+    const label = labelOf("a");
+    expect(label.querySelector(".nx-layer-row__label-end")?.textContent).toBe(
+      name.slice(-10)
+    );
+    expect(readName(label)).toBe(name);
+    // Read whole, and the two drawn parts not at all: a screen reader reads
+    // the parts, flex items, as two words.
+    expect(label.querySelector(".nx-sr-only")?.textContent).toBe(name);
+    for (const part of label.querySelectorAll(
+      ".nx-layer-row__label-start, .nx-layer-row__label-end"
+    )) {
+      expect(part.getAttribute("aria-hidden")).toBe("true");
+    }
+  });
+
+  it("keeps a name no longer than its kept end whole, in one piece", () => {
+    renderPanel({
+      formatVersion: 1,
+      kind: "page",
+      nodes: [node("a", "core/heading", { name: "Page title" })],
+    } as BlockDocument);
+    const label = labelOf("a");
+    expect(label.querySelector(".nx-layer-row__label-end")).toBeNull();
+    expect(label.textContent).toBe("Page title");
+    expect(label.getAttribute("title")).toBe("Page title");
+  });
+});
+
 describe("the regions of the page's Layout in Layers", () => {
   function renderWithRegions(selected?: "header" | "footer") {
     register();
@@ -978,5 +1121,95 @@ describe("an Entry content block's row", () => {
       "Words for body no longer exists in this collection"
     );
     expect(row?.querySelector(".nx-layer-row__tag")).toBeNull();
+  });
+});
+
+describe("a Menu's row in Layers", () => {
+  /** A link to a page, as a Menu stores it. */
+  const link = (id: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    label: "",
+    entryCollection: "pages",
+    entryId: id,
+    ...extra,
+  });
+
+  function menuDocument(links: unknown[], name?: string): BlockDocument {
+    return {
+      formatVersion: 1,
+      kind: "page",
+      nodes: [
+        node("nav", "core/menu", {
+          props: { links },
+          ...(name === undefined ? {} : { name }),
+        }),
+      ],
+    } as BlockDocument;
+  }
+
+  function registerMenu() {
+    register();
+    if (hasBlock("core/menu")) return;
+    registerBlocks(
+      [
+        { ...base, name: "core/menu", editor: { label: "Menu", icon: "link" } },
+      ] as never,
+      { source: "layers-panel-test-menu" }
+    );
+  }
+
+  const label = (id: string) =>
+    readName(window.document.querySelector(`[data-nx-layer="${id}"]`));
+
+  it('is one row, "Menu · 5 links", whatever its links hold', () => {
+    registerMenu();
+    render(
+      <Host
+        document={menuDocument([
+          link("home"),
+          link("about"),
+          // A link with sub-links is still one link of the menu's row, and
+          // its sub-links are no rows of their own.
+          link("services", {
+            children: [link("repairs"), link("parts")],
+          }),
+          link("blog"),
+          { id: "contact", label: "Contact", href: "/contact" },
+        ])}
+      />
+    );
+    expect(screen.getAllByRole("treeitem")).toHaveLength(1);
+    expect(label("nav")).toBe("Menu · 5 links");
+    // Nothing to open under it: the links are the menu's, not blocks.
+    expect(
+      screen.getByRole("treeitem").getAttribute("aria-expanded")
+    ).toBeNull();
+  });
+
+  it("counts one link as one, and says a menu with none has none", () => {
+    registerMenu();
+    const { unmount } = render(
+      <Host document={menuDocument([link("home")])} />
+    );
+    expect(label("nav")).toBe("Menu · 1 link");
+    unmount();
+    render(<Host document={menuDocument([])} />);
+    expect(label("nav")).toBe("Menu · No links");
+  });
+
+  it("keeps a name the author gave it, with its count after", () => {
+    registerMenu();
+    render(
+      <Host
+        document={menuDocument([link("home"), link("about")], "Main nav")}
+      />
+    );
+    expect(label("nav")).toBe("Main nav · 2 links");
+    // Cut where the count starts, so a narrow row keeps the count in view.
+    expect(
+      window.document.querySelector(
+        '[data-nx-layer="nav"] .nx-layer-row__label-end'
+      )?.textContent
+    ).toBe(" · 2 links");
   });
 });

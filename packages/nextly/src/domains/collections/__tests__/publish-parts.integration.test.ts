@@ -248,18 +248,16 @@ describeEachDialect("publishing the chosen parts of an entry", dialect => {
     expect(await states(id)).toMatchObject({ es: "draft" });
     const second = await describeSpanish(id);
     expect(second.marks.languages.es).not.toBe(first.marks.languages.es);
-    expect(second.marks.rest).toBe(first.marks.rest);
+    expect(second.marks.shared).toBe(first.marks.shared);
 
     // A shared field's live value, which is shown in Spanish too.
     await save(id, "en", { tagline: "Changed" });
     expect(await moveSpanish(id, second.rev)).toBe("STALE_VERSION");
 
-    // French, which is not described: nothing of Spanish changed.
+    // French, which is not described: nothing of Spanish changed, and nothing tells it was saved.
     const third = await describeSpanish(id);
     await save(id, "fr", { title: "Salut" });
-    expect((await describeSpanish(id)).marks).toMatchObject({
-      languages: third.marks.languages,
-    });
+    expect((await describeSpanish(id)).marks).toEqual(third.marks);
     expect(await moveSpanish(id, third.rev)).toBe("moved");
     expect(await states(id)).toMatchObject({ es: "published", fr: "draft" });
   });
@@ -280,14 +278,14 @@ describeEachDialect("publishing the chosen parts of an entry", dialect => {
     expect(await moveSpanish(id, first.rev)).toBe("STALE_VERSION");
     const second = await describeSpanish(id);
     expect(second.marks.languages.es).not.toBe(first.marks.languages.es);
-    expect(second.marks.rest).toBe(first.marks.rest);
+    expect(second.marks.shared).toBe(first.marks.shared);
 
-    // Another language's draft moves the document's own counter: refused, and not marked Spanish's.
+    // Another language's draft moves the document's own counter, so the move is refused; its
+    // marks say nothing of it, since the caller may not be allowed to read that language.
     await save(id, "fr", { title: "Salut" });
     expect(await moveSpanish(id, second.rev)).toBe("STALE_VERSION");
     const third = await describeSpanish(id);
-    expect(third.marks.languages).toEqual(second.marks.languages);
-    expect(third.marks.rest).not.toBe(second.marks.rest);
+    expect(third.marks).toEqual(second.marks);
 
     expect(await moveSpanish(id, third.rev)).toBe("moved");
     const live = await t!.nextly.findByID({
@@ -1877,6 +1875,81 @@ describeEachDialect("publishing the chosen parts of an entry", dialect => {
       en: "draft",
       es: "published",
     });
+  });
+
+  it("puts a later language live and leaves the default language and the shared part as they were", async () => {
+    await boot(posts());
+    const id = await entry({ es: { title: "Hola" } });
+    await t!.nextly.publish({
+      collection: "posts",
+      id,
+      locales: ["en"],
+      data: { _overwrite: true },
+    });
+
+    const published = await t!.nextly.publish({
+      collection: "posts",
+      id,
+      locales: ["es"],
+      data: { _overwrite: true },
+    });
+
+    expect(published.item.languages).toEqual([
+      { locale: "es", outcome: "goes-live" },
+    ]);
+    expect(published.item.shared).toEqual({ changes: false, added: false });
+    expect(await states(id)).toEqual({
+      shared: "published",
+      en: "published",
+      es: "published",
+    });
+    const english = (await t!.nextly.findByID({
+      collection: "posts",
+      id,
+      locale: "en",
+    })) as Doc;
+    expect(english).toMatchObject({ title: "Hello", tagline: "Shared" });
+  });
+
+  it("refuses to take one language offline for a caller without the right to unpublish", async () => {
+    await boot(posts());
+    const id = await entry({ es: { title: "Hola" } });
+    await t!.nextly.publish({
+      collection: "posts",
+      id,
+      locales: "all",
+      data: { _overwrite: true },
+    });
+    // Both may read and change it; only one may unpublish it.
+    const may = await userWhoMay(t!, "may", "unpublish", ["posts"]);
+    const mayNot = await userWhoMay(t!, "may-not", "publish", ["posts"]);
+    for (const user of [may, mayNot]) {
+      await grantTo(t!, user, "update", ["posts"]);
+      await grantTo(t!, user, "read", ["posts"]);
+    }
+    const takeDown = (caller: string) =>
+      refusalOf(
+        t!.nextly.unpublish({
+          collection: "posts",
+          id,
+          locales: ["es"],
+          overrideAccess: false,
+          user: {
+            id: caller,
+            email: `${caller}@example.test`,
+            roles: [],
+          },
+          data: { _overwrite: true },
+        })
+      );
+    const before = await states(id);
+
+    expect(await takeDown(mayNot)).toMatch(/FORBIDDEN/);
+    expect(await states(id)).toEqual(before);
+
+    // With the right, that language alone comes down.
+    expect(await takeDown(may)).toBe("");
+    expect(await states(id)).toEqual({ ...before, es: "draft" });
   });
 
   it("refuses a language whose required translated field holds only a fallback, when every language must hold its own", async () => {

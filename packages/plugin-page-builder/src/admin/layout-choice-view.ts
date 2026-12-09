@@ -16,6 +16,12 @@ import {
   type LayoutSite,
   type RegionArea,
 } from "@nextlyhq/blocks-engine";
+import {
+  HEADER_FOOTER_WORDS,
+  ONE_HEADER_WORDS,
+  headerAndFooterLabel,
+  headerAndFooterNamed,
+} from "@nextlyhq/builder";
 
 import type {
   LayoutChoice,
@@ -28,12 +34,18 @@ import {
 } from "../layout-removal/words";
 
 /** What a Layout the author may not read is called, wherever it is named. */
-const UNREADABLE_LAYOUT = "A header & footer set you can't view";
+const UNREADABLE_LAYOUT = "A header & footer you can't view";
 
 /** The picker's value for "use the site's default Layout". */
 export const SITE_DEFAULT_VALUE = "site-default";
 /** The picker's value for "no header or footer". */
 export const NO_HEADER_FOOTER_VALUE = "no-header-footer";
+/**
+ * The picker's value for "Use a different header on this page": no stored
+ * choice of its own, but the start of one. The caller makes the page its own
+ * header & footer first, then chooses that (`page-layout.tsx`).
+ */
+export const OWN_HEADER_VALUE = "own-header";
 /** The picker's value for one named Layout. */
 export function layoutValue(id: string): string {
   return `layout:${id}`;
@@ -98,6 +110,39 @@ export interface LayoutPickerView {
   readonly readOnly: boolean;
   /** The Layout the page is drawn inside, or null for none. */
   readonly effective: EffectiveLayout | null;
+  /**
+   * Whether the site has one header & footer, its default, and so the menu
+   * is the one-header menu: the site's own, None, and a different header for
+   * this page.
+   */
+  readonly oneHeader: boolean;
+}
+
+/** What the caller asks of the picker beyond the stored values. */
+export interface PickerAsk {
+  /**
+   * Whether "Use a different header on this page" may be offered here: only
+   * where the new header can be edited in place, the builder. Offered then
+   * to an author who may make headers & footers.
+   */
+  readonly offerOwnHeader?: boolean;
+}
+
+/**
+ * Whether the answer lists exactly one header & footer, the site default,
+ * and nothing past it: the site with one header and one footer, whose
+ * header & footer is shown as the site's own rather than as one of a list.
+ */
+export function isOneHeaderSite(
+  choices: Pick<LayoutChoicesResponse, "items" | "meta">
+): boolean {
+  const { items, meta } = choices;
+  return (
+    !meta.more &&
+    !meta.defaultUnreadable &&
+    items.length === 1 &&
+    items[0]?.id === meta.defaultLayout
+  );
 }
 
 /** The note saying which areas a set fills. */
@@ -132,10 +177,11 @@ function optionNote(item: LayoutChoice, site: LayoutSite): string {
  * The picker's view of `stored`, given where the choices read stands.
  *
  * Every state, in the words the editor uses:
- * - the default: "Site default (Main)", or "Site default (none set)" when the
- *   site has no published default;
- * - a published Layout by its title; an unpublished one marked as such;
- *   neither the default set nor an empty one, unless the page names it;
+ * - the default: "Site default", never by its stored name, noted "None yet"
+ *   when the site has no published default;
+ * - another Layout as "Header & footer: <title>"; an unpublished one marked
+ *   as such; neither the default set nor an empty one, unless the page names
+ *   it;
  * - a Layout the answer does not hold, hidden from the author or deleted:
  *   "A Layout you can't view, or one that was deleted";
  * - "No header or footer";
@@ -143,12 +189,83 @@ function optionNote(item: LayoutChoice, site: LayoutSite): string {
  */
 export function layoutPickerView(
   stored: StoredLayoutChoice,
-  state: LayoutChoicesState
+  state: LayoutChoicesState,
+  ask: PickerAsk = {}
 ): LayoutPickerView {
   const named = layoutRelationId(stored.layout);
-  return state.kind === "ready"
-    ? viewFromList(named, stored.noHeaderFooter, state.choices)
-    : viewWithoutList(named, stored.noHeaderFooter, state.kind === "forbidden");
+  if (state.kind !== "ready") {
+    return viewWithoutList(
+      named,
+      stored.noHeaderFooter,
+      state.kind === "forbidden"
+    );
+  }
+  if (isOneHeaderSite(state.choices) && oneHeaderNamed(named, state.choices)) {
+    return oneHeaderView(named, stored.noHeaderFooter, state.choices, ask);
+  }
+  return viewFromList(named, stored.noHeaderFooter, state.choices);
+}
+
+/** Whether the page names nothing, or the site's one header & footer. */
+function oneHeaderNamed(
+  named: string | null,
+  choices: LayoutChoicesResponse
+): boolean {
+  return named === null || named === choices.meta.defaultLayout;
+}
+
+/**
+ * The one-header menu: the site's header & footer, None and, where it may be
+ * offered, "Use a different header on this page". A page naming the site's
+ * one set directly keeps that choice, shown the same way.
+ */
+function oneHeaderView(
+  named: string | null,
+  switchedOff: boolean,
+  choices: LayoutChoicesResponse,
+  ask: PickerAsk
+): LayoutPickerView {
+  const site = choices.items[0];
+  // Drawn while published, a removal under way included: it is unpublished
+  // only when the removal's last write lands. Copied only when not fenced.
+  const drawn = site?.published === true;
+  const usable = drawn && site.removal === undefined;
+  const siteValue = named === null ? SITE_DEFAULT_VALUE : layoutValue(named);
+  const options: PickerOption[] = [
+    {
+      value: siteValue,
+      label: ONE_HEADER_WORDS.siteHeaderAndFooter,
+      note: !drawn
+        ? "None yet: no header or footer shows"
+        : site.removal === undefined
+          ? ONE_HEADER_WORDS.sameOnEveryPage
+          : pickerRemovalNote(site.removal),
+      picture: drawn ? site.regions : [],
+    },
+    { ...NONE_OPTION, note: ONE_HEADER_WORDS.noneOnThisPage },
+    ...(ask.offerOwnHeader === true &&
+    choices.meta.canCreateLayouts === true &&
+    usable
+      ? [
+          {
+            value: OWN_HEADER_VALUE,
+            label: ONE_HEADER_WORDS.differentHeader,
+            note: ONE_HEADER_WORDS.startsAsCopy,
+            picture: [],
+          },
+        ]
+      : []),
+  ];
+  const value = storedValue(named, switchedOff);
+  return {
+    options,
+    value,
+    why: options.find(option => option.value === value)?.note ?? "",
+    readOnly: false,
+    effective:
+      switchedOff || !drawn || site === undefined ? null : effectiveOf(site),
+    oneHeader: true,
+  };
 }
 
 /** The option for "no header or footer", the same in every state. */
@@ -172,7 +289,7 @@ function viewWithoutList(
   // on its way the stored Layout is named without a claim about access.
   const namedLabel = forbidden
     ? UNREADABLE_LAYOUT
-    : "The chosen header & footer set";
+    : "The chosen header & footer";
   const options: PickerOption[] = [
     { value: SITE_DEFAULT_VALUE, label: "Site default", picture: [] },
     ...(named === null || switchedOff
@@ -186,6 +303,7 @@ function viewWithoutList(
     why: whyWithoutList(named, switchedOff, forbidden),
     readOnly: forbidden,
     effective: null,
+    oneHeader: false,
   };
 }
 
@@ -215,7 +333,7 @@ function storedValue(named: string | null, switchedOff: boolean): string {
  * that was deleted alike, and the answer does not say which.
  */
 const UNKNOWN_LAYOUT =
-  "A header & footer set you can't view, or one that was deleted";
+  "A header & footer you can't view, or one that was deleted";
 
 /**
  * The default, as the rule is asked about it, when one is set that the author
@@ -252,12 +370,13 @@ function viewFromList(
   return {
     options,
     value: storedValue(named, switchedOff),
-    why: whyLine(resolution, byId, named),
+    why: whyLine(resolution, byId, named, meta.defaultLayout),
     readOnly: false,
     effective:
       resolution.kind === "layout"
         ? effectiveOf(byId.get(resolution.id))
         : null,
+    oneHeader: false,
   };
 }
 
@@ -275,7 +394,7 @@ function fencedOption(
 
 /**
  * Whether a set is offered by its own name. Two never are: the site default,
- * which is offered once, as "Site default (<name>)", and a set that holds no
+ * which is offered once, as "Site default", and a set that holds no
  * header and no footer, which would mean the same as "No header or footer"
  * under a name that hides it. A page that picked either by name would stay on
  * it when the site default changes. The page's own stored choice is always
@@ -302,7 +421,7 @@ function choiceOptions(
   // own choice stays selectable, since keeping it is allowed.
   const toOption = (item: LayoutChoice): PickerOption => ({
     value: layoutValue(item.id),
-    label: item.title,
+    label: optionLabel(item, meta.defaultLayout),
     note: optionNote(item, site),
     picture: item.regions,
     ...(item.removal === undefined
@@ -345,9 +464,10 @@ function unknownLayoutView(
     value: layoutValue(named),
     // Said plainly, without guessing which of the two it is, and with what the
     // author can do about it.
-    why: "You can't see this header & footer set. It may have been deleted, or you may not have access to it. Choose another header & footer set to change it.",
+    why: "You can't see this header & footer. It may have been deleted, or you may not have access to it. Choose another header & footer to change it.",
     readOnly: false,
     effective: null,
+    oneHeader: false,
   };
 }
 
@@ -355,29 +475,38 @@ function unknownLayoutView(
 const SITE_DEFAULT_NOTE = "Follows the site if the default changes";
 
 /**
- * The default option's words: which set it is, by name, or why it is not one.
- * The set is not listed again by its own name, so this label is where its
- * name is read.
+ * A set's own option, by name: "Header & footer: Landing". The site default,
+ * offered by name only to a page that names it directly, keeps its stored
+ * name to itself and says what naming it does.
+ */
+function optionLabel(item: LayoutChoice, defaultLayout: string | null): string {
+  return item.id === defaultLayout
+    ? `${HEADER_FOOTER_WORDS.siteDefault}, kept if the default changes`
+    : headerAndFooterNamed(item.title);
+}
+
+/** What the "why" line calls a set it names, the site default included. */
+function namedTitle(item: LayoutChoice, defaultLayout: string | null): string {
+  return headerAndFooterLabel(item.title, item.id === defaultLayout);
+}
+
+/**
+ * The default option's words: "Site default", with what it holds, or why it
+ * holds none. Never its stored name: the default's name is read only in its
+ * own settings.
  */
 function defaultWords(
   meta: LayoutChoicesResponse["meta"],
   items: readonly LayoutChoice[]
 ): Pick<PickerOption, "label" | "note" | "picture"> {
+  const label = HEADER_FOOTER_WORDS.siteDefault;
   if (meta.defaultUnreadable) {
-    return {
-      label:
-        "Site default (a header & footer set you can't view, or one that was deleted)",
-      picture: [],
-    };
+    return { label, note: UNKNOWN_LAYOUT, picture: [] };
   }
   const usable = items.find(item => item.id === meta.defaultLayout);
   return usable?.published === true
-    ? {
-        label: `Site default (${usable.title})`,
-        note: SITE_DEFAULT_NOTE,
-        picture: usable.regions,
-      }
-    : { label: "Site default (none set)", picture: [] };
+    ? { label, note: SITE_DEFAULT_NOTE, picture: usable.regions }
+    : { label, note: "None yet: no header or footer shows", picture: [] };
 }
 
 /** The Layout the page is drawn inside, from its listed row. */
@@ -394,7 +523,8 @@ function effectiveOf(item: LayoutChoice | undefined): EffectiveLayout | null {
 /** The "why" line for a page drawn with no Layout, and the reason. */
 function whyNothingShows(
   resolution: Extract<ReturnType<typeof resolvePageLayout>, { kind: "none" }>,
-  byId: ReadonlyMap<string, LayoutChoice>
+  byId: ReadonlyMap<string, LayoutChoice>,
+  defaultLayout: string | null
 ): string {
   if (resolution.reason === "switched-off") return "No header or footer";
   // A named Layout that is not published, with no usable default behind it:
@@ -404,30 +534,33 @@ function whyNothingShows(
       ? undefined
       : byId.get(resolution.fellBackFrom);
   return fellFrom === undefined
-    ? "No header or footer: the site has no published default header & footer set"
-    : `${fellFrom.title} (not published, so no header or footer shows)`;
+    ? "No header or footer: the site has no published default header & footer"
+    : `${namedTitle(fellFrom, defaultLayout)} (not published, so no header or footer shows)`;
 }
 
 /** The "why" line: the Layout in effect, and the reason it is that one. */
 function whyLine(
   resolution: ReturnType<typeof resolvePageLayout>,
   byId: ReadonlyMap<string, LayoutChoice>,
-  named: string | null
+  named: string | null,
+  defaultLayout: string | null
 ): string {
-  if (resolution.kind === "none") return whyNothingShows(resolution, byId);
+  if (resolution.kind === "none") {
+    return whyNothingShows(resolution, byId, defaultLayout);
+  }
   if (resolution.source === "page") {
-    return byId.get(resolution.id)?.title ?? resolution.id;
+    const own = byId.get(resolution.id);
+    return own === undefined ? resolution.id : namedTitle(own, defaultLayout);
   }
   const fellFrom = named === null ? undefined : byId.get(named);
   if (fellFrom !== undefined) {
-    return `${fellFrom.title} (not published, so the site default shows)`;
+    return `${namedTitle(fellFrom, defaultLayout)} (not published, so the site default shows)`;
   }
   // Says why this Layout applies, not only which one it is.
   if (resolution.id === UNREADABLE_DEFAULT) {
-    return "Follows the site default: a header & footer set you can't view, or one that was deleted.";
+    return "Follows the site default: a header & footer you can't view, or one that was deleted.";
   }
-  const title = byId.get(resolution.id)?.title ?? resolution.id;
-  return `Follows the site default, ${title}, because this page doesn't choose its own header & footer set.`;
+  return "Follows the site default, because this page doesn't choose its own header & footer.";
 }
 
 /**
@@ -441,6 +574,11 @@ export function storedFor(
   value: string,
   current: StoredLayoutChoice
 ): { layout: string | null; noHeaderFooter: boolean } {
+  if (value === OWN_HEADER_VALUE) {
+    throw new Error(
+      "A different header is made before it is chosen: choose the one made."
+    );
+  }
   if (value === NO_HEADER_FOOTER_VALUE) {
     return { layout: layoutRelationId(current.layout), noHeaderFooter: true };
   }

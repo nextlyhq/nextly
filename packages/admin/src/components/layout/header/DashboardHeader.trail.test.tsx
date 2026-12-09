@@ -37,7 +37,7 @@ vi.mock("@admin/hooks/useLogout", () => ({
   useLogout: () => () => {},
 }));
 vi.mock("@admin/components/features/notifications", () => ({
-  NotificationBell: () => null,
+  InboxButton: () => null,
 }));
 vi.mock("../sidebar/UserProfileDropdown", () => ({
   UserProfileDropdown: () => null,
@@ -54,12 +54,26 @@ type TrailFor = DocumentTrailProps extends infer Props
   : never;
 
 /** An editor's form holding `title`, registering the trail for it. */
-function Editor({ trail, title }: { trail: TrailFor; title: string }) {
+function Editor({
+  trail,
+  title,
+  compact,
+}: {
+  trail: TrailFor;
+  title: string;
+  /** Whether the editor is laid out for a phone by its own width. */
+  compact?: boolean;
+}) {
   const form = useForm<Record<string, unknown>>({ defaultValues: { title } });
   return (
     <>
       <input aria-label="Title" {...form.register("title")} />
-      <DocumentTrail {...trail} control={form.control} titleName="title" />
+      <DocumentTrail
+        {...trail}
+        control={form.control}
+        titleName="title"
+        {...(compact === undefined ? {} : { compact })}
+      />
     </>
   );
 }
@@ -178,7 +192,8 @@ describe("the top bar's trail", () => {
     );
     const toList = within(trail()).getByRole("link", { name: long });
     expect(toList).toHaveAttribute("title", long);
-    expect(toList.className).toMatch(/(^|\s)min-w-0(\s|$)/);
+    // Its floor is a 24px target, not its words' width, so it still shrinks.
+    expect(toList.className).toMatch(/(^|\s)min-w-6(\s|$)/);
     const step = toList.closest("li")!;
     expect(step.className).toMatch(/(^|\s)min-w-0(\s|$)/);
     expect(step.className).not.toMatch(/(^|\s)shrink-0(\s|$)/);
@@ -233,5 +248,29 @@ describe("the top bar's trail", () => {
     expect(
       screen.queryByRole("navigation", { name: "Breadcrumb" })
     ).not.toBeInTheDocument();
+  });
+
+  it("is the way back alone, its chevron, wherever the editor is laid out for a phone, whatever the bar's width", () => {
+    // A preview pane can narrow the editor below a phone's width on a wide
+    // screen: its trail folds with its other phone folds, by the editor's
+    // width, not the bar's.
+    renderHeader(<Editor trail={ENTRY} title="Spring is here" compact />);
+    const toList = within(trail()).getByRole("link", { name: "Blog posts" });
+    expect(within(toList).getByText("Blog posts")).toHaveClass("sr-only");
+    expect(toList.querySelector("svg")).not.toHaveClass("hidden");
+    const content = within(trail()).getByRole("link", { name: "Content" });
+    expect(content.closest("li")).toHaveClass("hidden");
+    expect(
+      within(trail()).getByText("Spring is here").closest("li")
+    ).toHaveClass("hidden");
+  });
+
+  it("keeps its words where the editor is not laid out for a phone, which is the control", () => {
+    renderHeader(<Editor trail={ENTRY} title="Spring is here" />);
+    const toList = within(trail()).getByRole("link", { name: "Blog posts" });
+    expect(within(toList).getByText("Blog posts")).not.toHaveClass("sr-only");
+    expect(
+      within(trail()).getByRole("link", { name: "Content" }).closest("li")
+    ).not.toHaveClass("hidden");
   });
 });

@@ -41,9 +41,10 @@ import { COMPONENTS_SLUG } from "../collections/components";
 import { asOverwrite } from "../document-version";
 import { BLOCKS_TYPE } from "../fields/blocksField";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
-import { pageBuilder } from "../plugin";
 import { migrations } from "../schema/migrations";
 import { shownOnPath, type ShownOnAnswer } from "../shown-on-contract";
+
+import { withSweepsHeld } from "./sweeps-held";
 
 type Node = Record<string, unknown>;
 
@@ -101,7 +102,11 @@ describe.each(getConfiguredTestDialects())(
     let owner: string;
 
     beforeAll(async () => {
-      const plugin = pageBuilder();
+      // Every sweep a write starts is held, so the index is filled only by
+      // the passes each case runs: the boot's own writes (the starter header
+      // and footer) would otherwise start a check that, racing the cases,
+      // may finish before the first read or after it.
+      const { plugin } = withSweepsHeld();
       pass = sweepPass(plugin);
       t = await createTestNextly({
         dialect,

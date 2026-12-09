@@ -40,6 +40,40 @@ The CLI will prompt you to:
 4. **Database** -- `SQLite` (default), `PostgreSQL`, or `MySQL`.
 5. **Database connection string** -- skipped for SQLite (defaults to `file:./data/nextly.db`); required for PostgreSQL/MySQL.
 
+### Flags
+
+Every answer has a flag, so a script, a CI job or a coding agent can make the same project with no questions. A flag given is not asked.
+
+| Flag | Values | Default |
+| --- | --- | --- |
+| `--start` | `website`, `blank`, `plugin` | `website` |
+| `--host` | `unsure`, `vercel`, `server` | `unsure` |
+| `--db` | `sqlite`, `postgres`, `mysql` | `sqlite`; `postgres` with `--host vercel` |
+| `--database-url` | a connection string, or `-` to read it from standard input | `DATABASE_URL` |
+| `--features` | a comma-separated list of `page-builder`, `seo`, `forms`, `languages`, or `none` | Website: `page-builder,seo,forms`; Blank: none |
+| `--languages` | language codes such as `fr,pt-BR`; English is always first | `en` |
+| `--images` | `local`, `vercel-blob`, `s3`, `uploadthing`, `later` | `vercel-blob` with `--host vercel`; else `local` |
+| `--agents` | a comma-separated list of `claude-code`, `cursor`, `codex`, or `none` | all three |
+| `--agent-rules` | `yes`, `no` | `yes` |
+| `--package-manager` | `npm`, `pnpm`, `yarn`, `bun` | the one you ran the CLI with |
+| `--git`, `--no-git` | | `--git` outside a git repository |
+| `--preset` | a saved preset's name, or a preset file such as `./team.json` | |
+| `--yes`, `-y` | | takes the default for every answer not given |
+| `--dry-run` | | checks everything, the database connection included, and prints the plan; writes, installs and sends nothing |
+| `--json` | | writes one JSON document to standard output and everything else to standard error; asks nothing |
+
+Without a terminal, a run that is missing an answer stops before writing anything and names every flag it needs; pass them, a preset, or `--yes`. `NEXTLY_OUTPUT=json` asks for the JSON document as `--json` does. Without a terminal the output carries no colour or cursor codes.
+
+The Website start is not in this release yet: until it is, a run whose plan says Website makes a Blank project and says so. Features, other languages and image storage are in the plan, and are not set up when the project is created yet.
+
+A preset is a JSON file of answers, with a format version: `{ "version": 1, "answers": { "start": "blank", "db": "postgres" } }`. It never holds the project name or a connection string, and a key it doesn't know is refused. A saved preset lives in `presets/` in your Nextly settings folder; its JSON Schema is published as `create-nextly-app/preset.schema.json`. Any flag given wins over the preset's answer.
+
+The old flags keep working for a few releases and print their new spelling once: `-t`/`--template blank|plugin` is `--start`, `-d`/`--database` is `--db` (`postgresql` is accepted for `postgres`), and `--no-skills` is `--agents none`. `-a`/`--approach` changes nothing now, since code and the Schema Builder mix freely; the Blog template still reads it.
+
+```bash
+npx create-nextly-app@alpha my-site --start blank --db postgres --database-url - --yes --json < db-url.txt
+```
+
 ### Which release you get
 
 A project gets the release of Nextly its CLI belongs to: `create-nextly-app@<version>` declares `nextly` and every `@nextlyhq/*` package at exactly `<version>`, so the templates, the agent guide and the skills it writes match what is installed. To start on another release, run that release's CLI; to upgrade later, move every Nextly package to the new version together.
@@ -87,7 +121,7 @@ Enter your name, an email and a password. The first account gets the Super Admin
 
 ### Default storage is local disk
 
-Out of the box, Nextly uses your project's `./public/uploads/` directory as the media store -- no env vars, no cloud account, no credentials. Files you upload through the admin's media library land there and are served at `/uploads/...` by your app, including under `next start`, where a route in `src/app/uploads/` serves the files uploaded since the server started. When you're ready to move to S3, Vercel Blob, or Uploadthing, see [Media & Storage](/docs/guides/media-storage).
+Out of the box, Nextly uses your project's `./.nextly/uploads/` directory as the media store -- no env vars, no cloud account, no credentials. Files you upload through the admin's media library land there and are served at `/uploads/...` by a route in `src/app/uploads/`. Persist and back up `.nextly/`. When you're ready to move to S3, Vercel Blob, or Uploadthing, see [Media & Storage](/docs/guides/media-storage).
 
 ## Option B: Add to an Existing Next.js Project
 
@@ -211,7 +245,7 @@ onlyBuiltDependencies:
 
 pnpm 11 reads `allowBuilds`, pnpm 10.6+ reads `onlyBuiltDependencies`. On pnpm 10.0 to 10.5, put the same list in `package.json` instead, as `"pnpm": { "onlyBuiltDependencies": ["better-sqlite3", "esbuild", "sharp", "unrs-resolver"] }`, or upgrade pnpm. npm, yarn and bun need none of this.
 
-Cloud storage is optional -- Nextly's default is local disk under `./public/uploads/`. Install a storage adapter only if you need one:
+Cloud storage is optional -- Nextly's default is local disk under `./.nextly/uploads/`. Install a storage adapter only if you need one:
 
 <Tabs items={["S3 / R2 / DigitalOcean Spaces", "Vercel Blob", "Uploadthing"]}>
 <Tab value="S3 / R2 / DigitalOcean Spaces">
@@ -519,7 +553,7 @@ These are the versions Nextly supports.
 | Next.js | `^16.4.1`: 16.4.1 or any later 16.x release, with the App Router |
 | React and React DOM | `^19.3.0`: 19.3.0 or any later 19.x release |
 | TypeScript | 5+ |
-| Database | PostgreSQL (recommended for production), MySQL, or SQLite (local demo only) |
+| Database | PostgreSQL (recommended for production), MySQL, or SQLite (great on your own machine and on a single server; on Vercel, choose PostgreSQL) |
 
 Earlier Next.js and React releases are not supported. A new major version of Next.js or React is supported only once a Nextly release says so: until then, stay on the majors listed here.
 
@@ -550,6 +584,7 @@ Next.js 17 turns Cache Components on for every app and removes the option.
 ## Next Steps
 
 - [Quick start](/docs/getting-started/quick-start) -- Create a project, start it and create the first admin
+- [Build your front end in code](/docs/guides/build-your-front-end-in-code) -- Show your content on your own pages in a Blank project
 - [Tutorial: build a blog](/docs/getting-started/build-a-blog) -- Build a blog, step by step
 - [Project Structure](/docs/getting-started/project-structure) -- Understand the file layout
 - [Configuration](/docs/configuration) -- Full configuration reference
