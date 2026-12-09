@@ -325,6 +325,20 @@ describe("the hover card gets out of the way once a tile is chosen", () => {
     expect(cardName()).toBe("Section");
   });
 
+  it("shows the chosen tile's card again once the pointer has left the tiles and come back to it", () => {
+    register();
+    const editor = editorOn("h");
+    render(<InsertPanel editor={editor} />);
+    fireEvent.pointerMove(tile("Section"));
+    fireEvent.click(tile("Section"));
+    expect(card()).toBeNull();
+    // Off the tiles, to the canvas and back: the same tile, pointed at anew.
+    fireEvent.pointerLeave(tile("Section").closest("[cmdk-list]")!);
+    expect(card()).toBeNull();
+    fireEvent.pointerMove(tile("Section"));
+    expect(cardName()).toBe("Section");
+  });
+
   it("hides when a tile is chosen with Enter, and shows the next tile the arrows reach", () => {
     register();
     const editor = editorOn("h");
