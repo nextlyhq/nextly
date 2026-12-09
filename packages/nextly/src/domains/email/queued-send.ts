@@ -32,6 +32,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import {
   and,
+  asc,
   count,
   desc,
   eq,
@@ -1302,6 +1303,9 @@ async function keptByHeldSite(
 ): Promise<boolean> {
   const mode = await deps.held?.now();
   if (mode?.held !== true) return false;
+  // One whose message a cancel cleared is settled cancelled by the attempt,
+  // which then sends nothing, rather than held with nothing to send.
+  if (await messageCleared(deps.adapter, id)) return false;
   await (mode.holdsWaiting
     ? holdQueuedEmail(deps.adapter, id, context.now)
     : handBackQueuedEmail(deps.adapter, id, context));
@@ -1311,10 +1315,13 @@ async function keptByHeldSite(
 /**
  * Hold the queued email `id`: kept unsent, its message kept, with no attempt
  * to follow. Fenced on it still being attemptable, so a cancel or an erasure
- * that settled it first is left as it is. The job that read it ends without
- * a retry.
+ * that settled it first is left as it is. The job that reads it ends without
+ * a retry. A held site's attempt holds one this way, and so does a held site
+ * that queued one inside a transaction before it knew it was held.
+ *
+ * @experimental
  */
-async function holdQueuedEmail(
+export async function holdQueuedEmail(
   adapter: DrizzleAdapter,
   id: string,
   at: Date
@@ -1418,7 +1425,7 @@ const HELD_KEY_BATCH = 500;
  * @experimental
  */
 export async function heldQueuedIdsWithKeys(
-  db: QueuedErasureDb,
+  db: HeldPageDb,
   queue: EmailQueueTables["queue"],
   scope: string,
   keys: readonly string[],
@@ -1442,9 +1449,25 @@ interface HeldMessageRow {
   message: string | null;
 }
 
-/** One page of `scope`'s held emails with a message, in id order after `after`. */
+/** The Drizzle surface the held pages are read through: a read in id order. */
+export interface HeldPageDb {
+  select(fields: unknown): {
+    from(table: unknown): {
+      where(condition: unknown): {
+        orderBy(order: unknown): {
+          limit(count: number): PromiseLike<unknown[]>;
+        };
+      };
+    };
+  };
+}
+
+/**
+ * One page of `scope`'s held emails with a message, in id order after
+ * `after`: ordered, so the page's last id is where the next one starts.
+ */
 async function heldPage(
-  db: QueuedErasureDb,
+  db: HeldPageDb,
   queue: EmailQueueTables["queue"],
   scope: string,
   after: string | undefined
@@ -1460,6 +1483,7 @@ async function heldPage(
         after === undefined ? undefined : gt(queue.id, after)
       )
     )
+    .orderBy(asc(queue.id))
     .limit(HELD_KEY_BATCH)) as HeldMessageRow[];
 }
 

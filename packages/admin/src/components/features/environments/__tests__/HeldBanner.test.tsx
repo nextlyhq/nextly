@@ -55,13 +55,43 @@ function stagingCopy(adopt: { may: boolean; ask: string[] }): unknown {
 function view(answer: unknown, action?: React.ReactNode): HTMLElement {
   const model = heldBannerModel(answer);
   if (model === null) throw new Error("no banner for this answer");
-  render(<HeldBannerView model={model} action={action} />);
-  return screen.getByRole("alert");
+  const { container } = render(
+    <HeldBannerView model={model} action={action} />
+  );
+  const banner = container.querySelector<HTMLElement>("[data-held-banner]");
+  if (banner === null) throw new Error("no banner drawn");
+  return banner;
 }
 
 const ADOPT = <button type="button">This is staging: adopt this copy</button>;
 
 describe("the held banner", () => {
+  it("alerts with the warning, and counts what waits in a polite status of its own", () => {
+    view(stagingCopy({ may: true, ask: [] }));
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("This site is held: nothing is sent");
+    expect(alert).toHaveTextContent("This deploy says staging.");
+    expect(alert).not.toHaveTextContent("Waiting");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Waiting: 3 emails · 12 webhook deliveries"
+    );
+  });
+
+  it("a staging site set by NEXTLY_ENV on the live database: why it can't be adopted, and nobody to ask", () => {
+    const banner = view(
+      {
+        ...(stagingCopy({ may: false, ask: ["Sara Malik"] }) as object),
+        sameDatabase: true,
+      },
+      ADOPT
+    );
+    expect(banner).toHaveTextContent(
+      "This staging site runs on the live site's own database, not a copy of it, so it can't be adopted"
+    );
+    expect(banner).not.toHaveTextContent(/Ask /);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
   it("for a person who may adopt: the stamp, the deploy, what waits, and the action in its place", () => {
     const banner = view(stagingCopy({ may: true, ask: [] }), ADOPT);
     expect(banner).toHaveTextContent("This site is held: nothing is sent");

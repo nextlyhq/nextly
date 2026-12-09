@@ -58,7 +58,7 @@ import {
   type EmailQueueTables,
   type QueuedErasureDb,
 } from "./queued-erasure";
-import { heldQueuedIdsWithKeys } from "./queued-send";
+import { heldQueuedIdsWithKeys, type HeldPageDb } from "./queued-send";
 import { assertIdempotencyKey, idempotencyKeyDigest } from "./send-claims";
 
 const OPERATION = "ctx.services.email.forgetSends";
@@ -167,7 +167,10 @@ export async function forgetPluginSends(
   const server = rowLockServer(adapter, dialect);
   const forget = async (tx: ForgettingTransaction) => {
     const db = tx.getDrizzle<
-      QueuedErasureDb & RecipientErasureCapableDb & PrincipalDigestDb
+      QueuedErasureDb &
+        RecipientErasureCapableDb &
+        PrincipalDigestDb &
+        HeldPageDb
     >();
     // Locks in the order the erasures take them: the digest key's (a person's
     // deletion takes it first), then the delivery records, then the queued

@@ -94,6 +94,9 @@ export const ENCRYPTION_DOCS =
 export const SCHEDULED_WORK_DOCS =
   "https://nextlyhq.com/docs/jobs#when-scheduled-work-stops";
 
+/** The Environment fact's note when whether the site is held could not be read. */
+export const HELD_UNREAD = "Couldn't check whether the site is held";
+
 /** What a fact says when its answer could not be read. */
 export const COULD_NOT_CHECK = "Couldn't check";
 
@@ -167,6 +170,12 @@ function environmentFact(data: Record<string, unknown>): HealthFact {
     : environment.production
       ? "Production"
       : "Development";
+  // Held mode that could not be read is said so, never read as not held.
+  if (data.held === null) {
+    return fact("environment", "Environment", named, {
+      note: HELD_UNREAD,
+    });
+  }
   const reason =
     isRecord(data.held) && data.held.held === true
       ? parseHeldReason(data.held.reason)

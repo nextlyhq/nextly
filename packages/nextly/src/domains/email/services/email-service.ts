@@ -75,6 +75,7 @@ import {
 import { warnAboutLateQueuedEmail } from "../queued-email-warning";
 import { retryQueuedEmailAsPerson } from "../queued-retry";
 import {
+  holdQueuedEmail,
   type QueuedEmail,
   type QueuedEmailState,
   type QueuedMessage,
@@ -2334,12 +2335,27 @@ export class EmailService extends BaseService {
     if (tx === undefined) assertNoOpenTransaction(this.adapter, operation);
     // A held site stores it held. Inside a transaction only an answer
     // already decided is read, since deciding reads the database on the
-    // pool; one not yet decided is held by its attempt's own gate.
+    // pool; one not yet decided is asked once the transaction commits,
+    // before the email's first attempt (`afterQueued`).
     const held =
       tx === undefined
         ? await this.isHeld()
         : this.heldGate?.known()?.held === true;
     return this.store(message, checks, tx, operation, held);
+  }
+
+  /**
+   * After a transaction stored a waiting email: its first attempt, unless the
+   * site turns out to be held, asked now that the transaction has committed,
+   * where the email is held before any attempt. The email is this site's
+   * own, so it is held whatever database the site runs on.
+   */
+  private async afterQueued(id: string, jobId: string): Promise<void> {
+    if (await this.isHeld()) {
+      await holdQueuedEmail(this.adapter, id, new Date());
+      return;
+    }
+    await this.firstAttempt(jobId);
   }
 
   /**
@@ -2414,7 +2430,13 @@ export class EmailService extends BaseService {
         return storeQueuedEmail(adapterTx, input(sealed, person));
       });
       if (stored.state === "waiting") {
-        link.afterCommit(() => this.firstAttempt(stored.jobId));
+        // Undecided as it was stored: asked before its first attempt.
+        const undecided = this.heldGate?.known() === undefined;
+        link.afterCommit(() =>
+          undecided
+            ? this.afterQueued(stored.id, stored.jobId)
+            : this.firstAttempt(stored.jobId)
+        );
       }
       return { id: stored.id, state: stored.state };
     }

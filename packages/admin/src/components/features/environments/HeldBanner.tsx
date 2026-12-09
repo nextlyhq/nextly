@@ -50,7 +50,6 @@ export function HeldBannerView({
   const offered = model.mayAdopt && action !== undefined ? action : null;
   return (
     <div
-      role="alert"
       data-held-banner=""
       className="relative z-[8] flex flex-none items-start gap-3 border-b border-danger-border bg-danger-surface px-4 py-3 text-sm text-foreground lg:px-5"
     >
@@ -60,11 +59,18 @@ export function HeldBannerView({
         className="mt-0.5 size-[18px] flex-none text-danger-text"
       />
       <div className="grid min-w-0 flex-1 gap-[3px]">
-        <div className="font-semibold tracking-[-0.01em]">{model.title}</div>
-        <div>
-          <Words words={model.sentence} />
+        {/* The warning is the alert; what waits changes as it is counted
+            again, so it is announced politely, on its own, without
+            repeating the warning. */}
+        <div role="alert" className="grid gap-[3px]">
+          <div className="font-semibold tracking-[-0.01em]">{model.title}</div>
+          <div>
+            <Words words={model.sentence} />
+          </div>
         </div>
-        <div className="text-[13px] text-muted-foreground">{model.waiting}</div>
+        <div role="status" className="text-[13px] text-muted-foreground">
+          {model.waiting}
+        </div>
         {model.notes.map(note => (
           <div key={note} className="text-[13px] text-muted-foreground">
             {note}

@@ -25,10 +25,10 @@ import {
   heldSentence,
   isHeldEnvironment,
   isHeldSource,
-  isSharedPreview,
+  isStagingOnLiveDatabase,
   MOVED_LINE,
   parseHeldReason,
-  SHARED_PREVIEW_LINE,
+  sharedLiveDatabaseLine,
   waitingLine,
   type HeldWaiting,
   type HeldWords,
@@ -101,9 +101,9 @@ export function heldBannerModel(answer: unknown): HeldBannerModel | null {
   const adopt = isRecord(answer.adopt) ? answer.adopt : {};
   const mayAdopt = adopt.may === true;
   const notes: string[] = [];
-  if (isSharedPreview(reason, deploy)) {
+  if (isStagingOnLiveDatabase(reason, deploy)) {
     // It can't be adopted at all, so nobody is offered it or told to ask.
-    notes.push(SHARED_PREVIEW_LINE);
+    notes.push(sharedLiveDatabaseLine(deploy.source));
     return {
       title: HELD_TITLE,
       sentence: heldSentence(reason, deploy),

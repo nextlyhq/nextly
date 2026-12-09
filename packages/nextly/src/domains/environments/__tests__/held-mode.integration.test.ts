@@ -47,6 +47,10 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import {
+  definePlugin,
+  type PluginContext,
+} from "../../../plugins/plugin-context";
 import { resetDispatcherForTests } from "../../../route-handler/auth-handler";
 import { _resetEnvCache } from "../../../shared/lib/env";
 import { consoleLogger } from "../../../shared/types";
@@ -95,6 +99,8 @@ import { siteHeldGate } from "../held/gate";
 import { countHeldWaiting } from "../held/waiting";
 import type { SiteStamp } from "../stamp/shape";
 import { readSiteRecord, writeFirstStamp } from "../stamp/store";
+import { SchemaEventsRepository } from "../../schema/events/schema-events-repository";
+import { recordPluginLifecycle } from "../../schema/ownership/plugin-lifecycle-state";
 
 const POSTS = defineCollection({
   slug: "hm_posts",
@@ -108,7 +114,20 @@ const POSTS = defineCollection({
   },
 });
 
-const CONFIG = () => defineConfig({ collections: [POSTS] });
+/** The context the probe plugin was handed, at the running site's start. */
+let probe: PluginContext | undefined;
+
+/** A plugin that only keeps its context, to send and queue as a plugin does. */
+const PROBE = definePlugin({
+  name: "hm-probe",
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+  init(context: PluginContext) {
+    probe = context;
+  },
+} as never);
+
+const CONFIG = () => defineConfig({ collections: [POSTS], plugins: [PROBE] });
 
 /** Every variable the environment is read from, unset unless a case sets it. */
 const ENVIRONMENT_VARIABLES = [
@@ -198,8 +217,15 @@ describe.each(getConfiguredTestDialects())(
       await createTestNextly({
         adapter: setup as never,
         collections: [POSTS],
+        plugins: [PROBE],
         seedPublic: true,
       });
+      // The probe plugin installed, as `nextly plugins install` records it.
+      await recordPluginLifecycle(
+        new SchemaEventsRepository(setup.getDrizzle(), dialect),
+        "hm-probe",
+        { state: "installed" }
+      );
       await shutdownServices();
       await setup.disconnect().catch(() => undefined);
       return db;
@@ -630,6 +656,45 @@ describe.each(getConfiguredTestDialects())(
       expect(await emailDeliveries(released)).toBe(0);
     }, 300_000);
 
+    it("forgetting sends by key reaches every held email a plugin has, past one page", async () => {
+      const { copy } = await liveAndCopy();
+      await start(copy, { NEXTLY_ENV: "staging" });
+      const adapter = getService("adapter");
+      const secrets = pluginSettingsSecrets({
+        NEXTLY_SECRET: process.env.NEXTLY_SECRET,
+      });
+      // More held emails than one page reads, every one sent with the key.
+      await adapter.transaction(async tx => {
+        for (let n = 0; n < 501; n++) {
+          await storeQueuedEmail(tx as TransactionContext, {
+            scope: "plugin:hm-bulk",
+            message: {
+              kind: "message",
+              send: {
+                to: `visitor${n}@example.com`,
+                subject: "Your submission",
+                html: "<p>Thanks</p>",
+                idempotencyKey: "bulk-submission",
+              },
+            },
+            person: null,
+            secrets,
+            lockServer: rowLockServer(adapter, dialect),
+            dialect,
+            now: new Date(),
+            held: true,
+          });
+        }
+      });
+      expect(await countHeldQueuedEmails(adapter)).toBe(501);
+      await forgetPluginSends(
+        "plugin:hm-bulk",
+        { idempotencyKeys: ["bulk-submission"] },
+        { adapter: container.get<ForgettingAdapter>("adapter"), secrets }
+      );
+      expect(await countHeldQueuedEmails(adapter)).toBe(0);
+    }, 300_000);
+
     it("a held site on the stamped database itself leaves the live site's waiting sends alone, and keeps its own held", async () => {
       const live = await newSite("hm_shared");
       await start(live, LIVE);
@@ -674,6 +739,24 @@ describe.each(getConfiguredTestDialects())(
       );
       expect(Number(job?.attemptCount)).toBe(2);
       expect(await emailDeliveries(adapter)).toBe(0);
+      // An email it queues inside a transaction before it knows it is held
+      // (its held answer forgotten here, as at a start before it is asked)
+      // is held once the transaction commits, before any attempt.
+      Reflect.deleteProperty(globalThis, "__nextly_heldMode_v1");
+      const site = probe;
+      if (!site) throw new Error("the probe plugin did not start");
+      const early = await site.db.transaction(tx =>
+        site.services.email.queue({
+          to: "early@example.com",
+          subject: "Queued before held was known",
+          html: "<p>Early</p>",
+          tx,
+        })
+      );
+      expect(early.state).toBe("waiting");
+      await vi.waitFor(async () =>
+        expect(await queuedEmailState(adapter, early.id)).toBe("held")
+      );
       // What it sends itself is held.
       const email = getService("emailService") as EmailService;
       expect(
@@ -683,7 +766,7 @@ describe.each(getConfiguredTestDialects())(
           html: "<p>Preview</p>",
         })
       ).toEqual({ success: true, held: true });
-      expect(await countHeldQueuedEmails(adapter)).toBe(1);
+      expect(await countHeldQueuedEmails(adapter)).toBe(2);
 
       // The live site, started again, sends its own delivery, and not the
       // preview's held email.
@@ -691,7 +774,7 @@ describe.each(getConfiguredTestDialects())(
       const sent = recordingTransport();
       await drain(sent.transport);
       expect(sent.calls).toEqual(["https://receiver.example.com/hook"]);
-      expect(await countHeldQueuedEmails(getService("adapter"))).toBe(1);
+      expect(await countHeldQueuedEmails(getService("adapter"))).toBe(2);
     }, 300_000);
   }
 );

@@ -188,25 +188,29 @@ export const MOVED_LINE =
   "The live site moved to a new project and kept its database. Adopting keeps it live and updates the stamp's project; the old one is kept as “adopted from”.";
 
 /**
- * What the banner says of a staging preview on the live site's own
- * database: it can't be adopted, and what to do instead.
+ * What the banner says of a staging site on the live site's own database: it
+ * can't be adopted, and what to do instead. A Vercel preview (the host's own
+ * signal) is named a preview; a site set to staging another way, a staging
+ * site.
  */
-export const SHARED_PREVIEW_LINE =
-  "This staging preview runs on the live site's own database, not a copy of it, so it can't be adopted: that would re-stamp the live database. Give the preview its own database (a copy of live), then adopt that.";
+export function sharedLiveDatabaseLine(source: HeldSource): string {
+  return source === "host"
+    ? "This staging preview runs on the live site's own database, not a copy of it, so it can't be adopted: that would re-stamp the live database. Give the preview its own database (a copy of live), then adopt that."
+    : "This staging site runs on the live site's own database, not a copy of it, so it can't be adopted: that would re-stamp the live database. Give it its own database (a copy of live), then adopt that.";
+}
 
 /**
- * Whether the reason is a staging preview on the live site's own database,
- * which can't be adopted.
+ * Whether the reason is a staging site on the live site's own database,
+ * which can't be adopted, whatever set its environment.
  */
-export function isSharedPreview(
+export function isStagingOnLiveDatabase(
   reason: HeldReason,
-  deploy: { source: HeldSource; sameDatabase: boolean }
+  deploy: { sameDatabase: boolean }
 ): boolean {
   return (
     reason.kind === "differs-from-stamp" &&
     reason.stamped === "production" &&
     reason.environment === "staging" &&
-    deploy.source === "host" &&
     deploy.sameDatabase
   );
 }

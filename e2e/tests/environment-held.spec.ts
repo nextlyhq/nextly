@@ -67,7 +67,9 @@ test.describe("the held banner", () => {
         await gotoAdmin(page, path);
         const banner = bannerOf(page);
         await expect(banner).toBeVisible();
-        await expect(banner).toHaveAttribute("role", "alert");
+        await expect(banner.getByRole("alert")).toContainText(
+          "This site is held: nothing is sent"
+        );
         await expect(banner).toContainText(
           "This site is held: nothing is sent"
         );

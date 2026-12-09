@@ -1,6 +1,6 @@
 ---
 title: Held mode
-description: A site whose deploy disagrees with its database's stamp sends nothing until a person says what it is.
+description: A site whose deploy disagrees with its database's stamp keeps its email and webhook deliveries unsent until a person says what it is.
 ---
 
 <Callout type="info">
@@ -14,7 +14,8 @@ production's database, production's database deployed to a second Vercel project
 `NEXTLY_ENV` that isn't an environment. [Environments](/docs/environments#held) lists every case.
 
 A held site keeps working. Pages, the admin, the API, a command against it and scheduled
-publishing all run as usual. What it doesn't do is send anything to anyone.
+publishing all run as usual. What it doesn't do is send email or webhook deliveries: core holds
+both.
 
 ## What waits
 
@@ -27,8 +28,9 @@ Every email counts: a password reset, an invitation, a template's test send and 
 all wait. The email provider's own connection test, which sends a fixed message to an address you
 type, still sends, and so does a webhook's test ping: neither carries the site's data.
 
-Newsletters and scheduled sends, search pings, and plugins' own side effects are held by their own
-features as they learn held mode.
+Not held yet: newsletters and scheduled sends, the SEO plugin's search pings, and plugins' own side
+effects. Each is held by its own feature as it learns held mode; until then, a held site with the
+SEO plugin still pings search engines.
 
 ### A copy, and the stamped database itself
 
@@ -66,7 +68,8 @@ Held mode ends in two ways only:
 
 - **A deploy that agrees with the stamp again**, such as `NEXTLY_ENV=production` set back on
   production's own project. The next start isn't held.
-- **Adopting the database** as this deploy's environment, which re-stamps it.
+- **Adopting the database** as this deploy's environment, which re-stamps it. Adopting is not in
+  this release yet: until it is, a deploy that agrees with the stamp is the way out.
 
 Time passing never ends it, and neither does a restart: the site decides whether it is held at each
 start, from the stamp and the deploy, and the stamp doesn't change on its own.

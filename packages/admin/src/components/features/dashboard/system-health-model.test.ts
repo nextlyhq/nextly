@@ -9,6 +9,7 @@ import { ROUTES } from "@admin/constants/routes";
 
 import {
   COULD_NOT_CHECK,
+  HELD_UNREAD,
   ENCRYPTION_DOCS,
   MIGRATIONS_DOCS,
   SCHEDULED_WORK_DOCS,
@@ -206,13 +207,20 @@ describe("System health's facts", () => {
 
     it.each([
       ["not held", { held: false }],
-      ["held mode could not be read", null],
       [
         "a reason this admin can't read",
         { held: true, reason: { kind: "later" } },
       ],
     ])("has no Held item when %s", (_, held) => {
       const fact = factOf({ ...HEALTHY, held }, "environment");
+      expect(fact.chip).toBeUndefined();
+      expect(fact.note).toBeUndefined();
+      expect(fact.problems).toBe(0);
+    });
+
+    it("says so when whether the site is held could not be read, and counts nothing", () => {
+      const fact = factOf({ ...HEALTHY, held: null }, "environment");
+      expect(fact).toMatchObject({ value: "Production", note: HELD_UNREAD });
       expect(fact.chip).toBeUndefined();
       expect(fact.problems).toBe(0);
     });
