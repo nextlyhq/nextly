@@ -36,11 +36,11 @@ import {
   resolveSingleDocumentId,
   singleDocumentEditable,
 } from "../../singles/services/single-document-access";
-import { rowKeys } from "../shared-structure";
 import {
   AUTHORIZATION_CONCURRENCY,
   inBoundedBatches,
 } from "../services/translation-worklist-service";
+import { rowKeys } from "../shared-structure";
 
 import { applyComponentUpdateRules } from "./component-field-access";
 import {

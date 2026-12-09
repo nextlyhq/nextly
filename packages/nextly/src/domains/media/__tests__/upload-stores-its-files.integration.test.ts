@@ -1,7 +1,8 @@
 /**
- * An image upload stores the original and one fitted thumbnail, and nothing
- * else; a moved focus point stores nothing; and image sizes stored before they
- * were removed are left exactly as they were.
+ * An image upload stores the original, its 480 px thumbnail and the two
+ * admin thumbnails (96 and 320 px), and nothing else; a moved focus point
+ * stores nothing; and image sizes stored before they were removed are left
+ * exactly as they were.
  *
  * Image sizes are no longer cut at upload, or again when the focus point
  * moves. On a database from before then, a size defined at that time is
@@ -60,6 +61,33 @@ async function filesIn(folder: string): Promise<string[]> {
         .split(path.sep)
         .join("/")
     );
+}
+
+/**
+ * The four files an upload of `wide.png` stores, each found by its stored
+ * name: the original, the 480 px thumbnail and the two admin thumbnails.
+ * Fails unless `files` is exactly those four, so a stray file, a missing one
+ * or one stored twice each fail it.
+ */
+function uploadFilesIn(files: string[]): {
+  original: string;
+  thumbnail: string;
+  thumbnail96: string;
+  thumbnail320: string;
+} {
+  const one = (pattern: RegExp, what: string): string => {
+    const found = files.filter(file => pattern.test(file));
+    expect(found, what).toHaveLength(1);
+    return found[0]!;
+  };
+  const named = {
+    original: one(/-wide\.png$/, "the original"),
+    thumbnail: one(/-thumb_wide\.png$/, "the 480 px thumbnail"),
+    thumbnail96: one(/-thumb_96_wide\.webp$/, "the 96 px admin thumbnail"),
+    thumbnail320: one(/-thumb_320_wide\.webp$/, "the 320 px admin thumbnail"),
+  };
+  expect(files, "nothing else").toHaveLength(4);
+  return named;
 }
 
 /** Routes the media collection's files to `adapter`. */
@@ -137,33 +165,51 @@ describe.each(getConfiguredTestDialects())(
       return { id: item.id, item };
     }
 
-    it("stores the original and one fitted thumbnail on local disk, and no sizes", async () => {
+    it("stores the original and three fitted thumbnails on local disk, and no sizes", async () => {
       await onLocalDisk();
 
       const { id, item } = await upload();
 
-      const stored = await filesIn(uploads);
-      expect(stored).toHaveLength(2);
-      const thumbnail = stored.find(file => file.includes("thumb_"));
-      expect(thumbnail, "one of the two is the thumbnail").toBeDefined();
-      // The whole wide image, fitted inside 480 by 480: not a square crop.
-      const drawn = await sharp(
-        await readFile(path.join(uploads, thumbnail!))
-      ).metadata();
-      expect([drawn.width, drawn.height]).toEqual([480, 120]);
+      const stored = uploadFilesIn(await filesIn(uploads));
+      // The whole wide image, fitted inside each square: never a square crop.
+      const drawn = async (file: string): Promise<unknown[]> => {
+        const { width, height } = await sharp(
+          await readFile(path.join(uploads, file))
+        ).metadata();
+        return [width, height];
+      };
+      expect(await drawn(stored.thumbnail)).toEqual([480, 120]);
+      expect(await drawn(stored.thumbnail96)).toEqual([96, 24]);
+      expect(await drawn(stored.thumbnail320)).toEqual([320, 80]);
       expect(await sizesOf(t, id)).toBeNull();
       expect("sizes" in item).toBe(false);
     });
 
     it.each(["s3", "vercel-blob", "uploadthing"] as const)(
-      "stores the original and one thumbnail on %s, and no sizes",
+      "stores the original and three thumbnails on %s, each one the record names, and no sizes",
       async scheme => {
         const bucket = new Bucket(scheme);
         storeMediaIn(bucket, scheme);
 
         const { id } = await upload();
 
-        expect(bucket.files.size).toBe(2);
+        // UploadThing names every file itself, so the files are matched to
+        // the record by address: each stored file is one the record names,
+        // and the record names four different files.
+        const row = await storedRow(t, id);
+        const recorded = [
+          row?.url,
+          row?.thumbnailUrl,
+          row?.thumbnail96Url,
+          row?.thumbnail320Url,
+        ];
+        expect(new Set(recorded).size).toBe(4);
+        for (const address of recorded) {
+          expect(typeof address).toBe("string");
+        }
+        expect(
+          [...bucket.files.keys()].map(key => bucket.getPublicUrl(key)).sort()
+        ).toEqual((recorded as string[]).sort());
         expect(await sizesOf(t, id)).toBeNull();
       }
     );
@@ -209,8 +255,8 @@ describe.each(getConfiguredTestDialects())(
       expect(await sizesOf(t, id)).toEqual(earlier);
       const after = await filesIn(uploads);
       for (const file of before) expect(after).toContain(file);
-      // The upload in between added its own two files and nothing else.
-      expect(after).toHaveLength(before.length + 2);
+      // The upload in between added its own four files and nothing else.
+      uploadFilesIn(after.filter(file => !before.includes(file)));
       const definitions = await t.adapter.executeQuery(
         "SELECT id FROM image_sizes"
       );

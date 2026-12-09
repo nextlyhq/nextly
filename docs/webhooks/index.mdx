@@ -338,7 +338,7 @@ good in a row. The run starts with its first failure, and any delivery that arri
   endpoint idle for a week whose next 5 deliveries fail is not disabled until that run is a
   day old.
 - **One email.** Everyone who may manage webhooks gets one email, "Webhook disabled:
-  {name}", naming the endpoint, its address's host, since when it failed, how many
+  \{name\}", naming the endpoint, its address's host, since when it failed, how many
   deliveries failed for good and the last one's time and error, how long events are kept
   (your [retention](/docs/webhooks/retention)), that you'll be offered to resend them once
   it's turned back on, and a link to the
@@ -450,8 +450,8 @@ notice while it needs you:
   in a row had failed, the last error and how many events it has missed, with **Enable**, **Send test** and the deliveries. Nothing is resent unless
   you choose to.
 - After **Enable**, on its page or from the list's row menu, which opens its page, the notice
-  asks "Enabled. Resend the {N} missed events?", with the window they come from, **Resend
-  missed events ({N})** and **Don't resend**. It stays on the page until you answer, and is
+  asks "Enabled. Resend the \{N\} missed events?", with the window they come from, **Resend
+  missed events (\{N\})** and **Don't resend**. It stays on the page until you answer, and is
   not offered again after either answer. After a resend, the events show in the endpoint's
   delivery history. If nothing was missed, the notice says so, and **Done** closes it.
 
