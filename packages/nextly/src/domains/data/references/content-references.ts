@@ -39,6 +39,7 @@ import {
   isBlockDocument,
   MEDIA_ID_SHAPE,
   parseStoredJson,
+  type DeclaredJsonReferences,
   type FieldGroupSchemas,
 } from "../../media/usage/media-references";
 
@@ -65,6 +66,17 @@ export interface ReferenceWalkContext {
   fieldGroupSchemas?: FieldGroupSchemas;
   /** The shapes of the field types plugins add. */
   pluginShapes?: PluginReferenceShapes;
+  /**
+   * The values are a translation row's (`<table>_locales`): a repeater there
+   * holds its translated rows keyed by row id (`shared-structure`), not as a
+   * list.
+   */
+  translationOverlay?: boolean;
+  /**
+   * The `mediaReferences` the document's own top-level `json` fields
+   * declare, by field name: the ids such a value names are media items'.
+   */
+  declaredJsonReferences?: DeclaredJsonReferences;
 }
 
 /** The id or address to store in place of a reference, or `undefined`. */
@@ -80,6 +92,8 @@ interface Walk {
    * so it says no.
    */
   movesAddress: (url: string) => boolean;
+  overlay: boolean;
+  declared: DeclaredJsonReferences | undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -381,59 +395,156 @@ const LIKELY_MEDIA_IDS: NodeMediaIds = {
   inferred: true,
 };
 
+/** An address rather than a media id: absolute over HTTP, or a path. */
+const ADDRESS = /^(?:https?:\/\/|\/)/i;
+
 /**
- * A block document: the media its `assets.mediaIds` lists, and in its nodes
- * the addresses they hold and the ids of the media the list names; one with
- * no list has its nodes read for every id-shaped string.
+ * The page's social image binding (`settings.seo.image`): its fallback value
+ * is an image's address, or a media item's id the document names.
+ */
+function walkSeoImage(
+  document: Record<string, unknown>,
+  ids: NodeMediaIds,
+  fieldPath: string,
+  walk: Walk
+): Record<string, unknown> {
+  const settings = document.settings;
+  const seo = isRecord(settings) ? settings.seo : undefined;
+  const image = isRecord(seo) ? seo.image : undefined;
+  const fallback = isRecord(image) ? image.fallback : undefined;
+  if (!isRecord(fallback) || typeof fallback.value !== "string") {
+    return document;
+  }
+  const value = fallback.value;
+  const next = ADDRESS.test(value)
+    ? visitAddress(value, fieldPath, walk)
+    : visitNodeString(value, "value", false, ids, fieldPath, walk);
+  if (next === value) return document;
+  const seoRecord = seo as Record<string, unknown>;
+  const imageRecord = image as Record<string, unknown>;
+  return withKey(
+    document,
+    "settings",
+    withKey(
+      settings as Record<string, unknown>,
+      "seo",
+      withKey(
+        seoRecord,
+        "image",
+        withKey(imageRecord, "fallback", withKey(fallback, "value", next))
+      )
+    )
+  );
+}
+
+/**
+ * The media ids a block document names: those its `assets.mediaIds` lists,
+ * where it has the list, which is derived from its nodes for exactly this;
+ * else any id-shaped string, as a likely one.
+ */
+function documentMediaIds(document: Record<string, unknown>): NodeMediaIds {
+  const assets = document.assets;
+  if (!isRecord(assets) || !Array.isArray(assets.mediaIds)) {
+    return LIKELY_MEDIA_IDS;
+  }
+  // The list as stored, so a node's id is matched against what it named.
+  const listed = new Set(
+    assets.mediaIds.filter((id): id is string => typeof id === "string")
+  );
+  return { is: value => listed.has(value), inferred: false };
+}
+
+/** A block document's `assets.mediaIds`, each id a media item's. */
+function walkAssetList(
+  document: Record<string, unknown>,
+  fieldPath: string,
+  walk: Walk
+): Record<string, unknown> {
+  const assets = document.assets;
+  if (!isRecord(assets) || !Array.isArray(assets.mediaIds)) return document;
+  const mediaIds = mapItems(assets.mediaIds, id =>
+    typeof id === "string"
+      ? visitLinkId(id, MEDIA_COLLECTION, fieldPath, walk)
+      : id
+  );
+  return withKey(document, "assets", withKey(assets, "mediaIds", mediaIds));
+}
+
+/**
+ * A block document: the media its `assets.mediaIds` lists; in its nodes the
+ * addresses they hold and the ids of the media the list names (one with no
+ * list has its nodes read for every id-shaped string); and the page's social
+ * image fallback.
  */
 function walkBlockDocument(
   document: Record<string, unknown>,
   fieldPath: string,
   walk: Walk
 ): Record<string, unknown> {
-  const assets = document.assets;
-  if (isRecord(assets) && Array.isArray(assets.mediaIds)) {
-    const mediaIds = mapItems(assets.mediaIds, id =>
-      typeof id === "string"
-        ? visitLinkId(id, MEDIA_COLLECTION, fieldPath, walk)
-        : id
-    );
-    const withAssets = withKey(
-      document,
-      "assets",
-      withKey(assets, "mediaIds", mediaIds)
-    );
-    // The list as stored, so a node's id is matched against what it named.
-    const listed = new Set(
-      assets.mediaIds.filter((id): id is string => typeof id === "string")
-    );
-    const ids: NodeMediaIds = {
-      is: value => listed.has(value),
-      inferred: false,
-    };
-    return withKey(
-      withAssets,
-      "nodes",
-      walkBlockNodes(document.nodes, null, false, ids, fieldPath, walk)
-    );
-  }
-  return withKey(
-    document,
+  const ids = documentMediaIds(document);
+  const withAssets = walkAssetList(document, fieldPath, walk);
+  const withNodes = withKey(
+    withAssets,
     "nodes",
-    walkBlockNodes(
-      document.nodes,
-      null,
-      false,
-      LIKELY_MEDIA_IDS,
-      fieldPath,
-      walk
-    )
+    walkBlockNodes(document.nodes, null, false, ids, fieldPath, walk)
   );
+  return walkSeoImage(withNodes, ids, fieldPath, walk);
 }
 
 function walkJson(value: unknown, fieldPath: string, walk: Walk): unknown {
   if (isBlockDocument(value)) return walkBlockDocument(value, fieldPath, walk);
   return walkJsonAddresses(value, null, fieldPath, walk);
+}
+
+/**
+ * The media ids a document's own top-level `json` field declares its value
+ * names (`mediaReferences`), or `undefined` where it declares none. A
+ * declaration that throws or answers anything but `{ mediaId }` pairs adds
+ * none, as the usage record reads it.
+ */
+function declaredMediaIds(
+  field: FieldConfig,
+  value: unknown,
+  fieldPath: string,
+  walk: Walk
+): NodeMediaIds | undefined {
+  if (fieldPath.includes(".")) return undefined;
+  const read = walk.declared?.(nameOf(field));
+  if (read === undefined) return undefined;
+  let answered: unknown;
+  try {
+    answered = read(value);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(answered)) return undefined;
+  const ids = new Set(
+    answered.flatMap(each => {
+      const id = (each as { mediaId?: unknown } | null)?.mediaId;
+      return typeof id === "string" && id !== "" ? [id] : [];
+    })
+  );
+  return ids.size === 0
+    ? undefined
+    : { is: id => ids.has(id), inferred: false };
+}
+
+/**
+ * A `json` field's value: a block document, or a value whose field declares
+ * the media ids it names, read for those ids and for addresses, or any
+ * other JSON, read for addresses.
+ */
+function walkJsonField(
+  field: FieldConfig,
+  value: unknown,
+  fieldPath: string,
+  walk: Walk
+): unknown {
+  if (isBlockDocument(value)) return walkBlockDocument(value, fieldPath, walk);
+  const ids = declaredMediaIds(field, value, fieldPath, walk);
+  return ids === undefined
+    ? walkJsonAddresses(value, null, fieldPath, walk)
+    : walkBlockNodes(value, null, false, ids, fieldPath, walk);
 }
 
 /**
@@ -505,14 +616,31 @@ function walkGroup(
     : value;
 }
 
+/** `record` with each value mapped, or `record` itself when none changed. */
+function mapValues(
+  record: Record<string, unknown>,
+  each: (value: unknown) => unknown
+): Record<string, unknown> {
+  let out = record;
+  for (const [key, value] of Object.entries(record)) {
+    out = withKey(out, key, each(value));
+  }
+  return out;
+}
+
+/**
+ * A repeater's rows: a list, or, in a translation row, its translated rows
+ * keyed by row id, each read as the row it translates.
+ */
 function walkRepeater(
   field: FieldConfig,
   value: unknown,
   fieldPath: string,
   walk: Walk
 ): unknown {
-  if (!Array.isArray(value)) return value;
-  return mapItems(value, row => walkGroup(field, row, fieldPath, walk));
+  const row = (each: unknown) => walkGroup(field, each, fieldPath, walk);
+  if (Array.isArray(value)) return mapItems(value, row);
+  return walk.overlay && isRecord(value) ? mapValues(value, row) : value;
 }
 
 function walkLink(
@@ -545,7 +673,7 @@ function walkValue(
     case "richText":
       return walkRichText(value, fieldPath, walk);
     case "json":
-      return walkJson(value, fieldPath, walk);
+      return walkJsonField(field, value, fieldPath, walk);
     case "group":
       return walkGroup(field, value, fieldPath, walk);
     case "repeater":
@@ -608,6 +736,8 @@ function walkOf(
     plugins: context.pluginShapes ?? new Map(),
     answer,
     movesAddress: moves,
+    overlay: context.translationOverlay === true,
+    declared: context.declaredJsonReferences,
   };
 }
 

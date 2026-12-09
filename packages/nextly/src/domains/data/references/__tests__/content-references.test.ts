@@ -649,3 +649,105 @@ describe("review cases", () => {
     expect(next.body).toBe(body);
   });
 });
+
+describe("review cases, round two", () => {
+  it("rewrites a repeater's translation overlay, keyed by row id", () => {
+    const fields = [
+      f({
+        type: "repeater",
+        name: "slides",
+        fields: [f({ type: "richText", name: "caption" })],
+      }),
+    ];
+    const overlay = {
+      row1: {
+        caption: {
+          root: { children: [{ type: "image", src: "/uploads/a.png" }] },
+        },
+      },
+    };
+    const next = rewriteContentReferences(
+      fields,
+      { slides: overlay },
+      mapOf([], { "/uploads/a.png": "https://cdn.example/a.png" }),
+      { translationOverlay: true }
+    );
+    expect(next.slides).toEqual({
+      row1: {
+        caption: {
+          root: {
+            children: [{ type: "image", src: "https://cdn.example/a.png" }],
+          },
+        },
+      },
+    });
+  });
+
+  it("lists and rewrites the media ids a json field declares", () => {
+    const fields = [f({ type: "json", name: "fields" })];
+    const value = [
+      {
+        name: "colour",
+        options: [{ label: "Red", image: A }, { label: "Blue" }],
+      },
+    ];
+    const declared = (name: string) =>
+      name === "fields"
+        ? (v: unknown) =>
+            (v as typeof value).flatMap(field =>
+              field.options.flatMap(o =>
+                o.image ? [{ path: "options.image", mediaId: o.image }] : []
+              )
+            )
+        : undefined;
+    expect(
+      listContentReferences(
+        fields,
+        { fields: value },
+        {
+          declaredJsonReferences: declared,
+        }
+      )
+    ).toEqual([
+      { kind: "link", fieldPath: "fields", collection: "media", id: A },
+    ]);
+    const next = rewriteContentReferences(
+      fields,
+      { fields: value },
+      mapOf(["media"]),
+      { declaredJsonReferences: declared }
+    );
+    expect(next.fields).toEqual([
+      {
+        name: "colour",
+        options: [{ label: "Red", image: NEW_A }, { label: "Blue" }],
+      },
+    ]);
+  });
+
+  it("rewrites a block document's social image fallback address", () => {
+    const fields = [f({ type: "json", name: "layout" })];
+    const layout = {
+      formatVersion: 1,
+      nodes: [],
+      assets: { mediaIds: [] },
+      settings: {
+        seo: {
+          image: {
+            source: "entry",
+            field: "cover",
+            fallback: { value: "/uploads/share.png" },
+          },
+        },
+      },
+    };
+    const next = rewriteContentReferences(
+      fields,
+      { layout },
+      mapOf([], { "/uploads/share.png": "https://cdn.example/share.png" })
+    );
+    expect((next.layout as typeof layout).settings.seo.image.fallback).toEqual({
+      value: "https://cdn.example/share.png",
+    });
+  });
+});

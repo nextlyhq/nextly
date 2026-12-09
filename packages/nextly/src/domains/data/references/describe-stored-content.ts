@@ -12,9 +12,10 @@
  */
 
 import type { FieldConfig } from "../../../collections/fields/types";
-import { companionTableOf } from "../../i18n/migration/derive-companion-spec";
-import { storesPerLanguage } from "../../i18n/per-language-storage";
-import { localizedFieldRefs } from "../../i18n/runtime/companion-io";
+import {
+  companionTableOf,
+  hasTranslationsTable,
+} from "../../i18n/migration/derive-companion-spec";
 
 import type {
   StoredContentSite,
@@ -39,18 +40,11 @@ export interface StoredContentServices {
 }
 
 /**
- * A field with a name: only such a field has a column, in the main table or
- * the translations table.
- */
-function isNamed(field: FieldConfig): field is FieldConfig & { name: string } {
-  return typeof (field as { name?: unknown }).name === "string";
-}
-
-/**
  * The entity a registry row describes. Its translatable values are in its
- * translations table where it keeps values per language, has a field to
- * translate, and the table is there; before the translations migration has
- * made it, they are still on the main row, which is read anyway.
+ * translations table where its definition has one (`hasTranslationsTable`,
+ * the storage paths' own answer, a nameless group's fields included) and the
+ * table is there; before the translations migration has made it, they are
+ * still on the main row, which is read anyway.
  */
 async function entityOf(
   record: RegistryRecord,
@@ -63,9 +57,7 @@ async function entityOf(
   };
   const translationsTable = companionTableOf(record.tableName);
   const translates =
-    storesPerLanguage(record) &&
-    localizedFieldRefs(record.fields.filter(isNamed)).length > 0 &&
-    (await tableExists(translationsTable));
+    hasTranslationsTable(record) && (await tableExists(translationsTable));
   return translates ? { ...entity, translationsTable } : entity;
 }
 

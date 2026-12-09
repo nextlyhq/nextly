@@ -161,4 +161,91 @@ describe("rewriteStoredReferences", () => {
       oldBody: { root: { children: [{ src: "https://cdn.example/a.png" }] } },
     });
   });
+
+  it("reads a translation row's repeater overlay, keyed by row id", async () => {
+    const overlay = {
+      row1: { caption: { root: { children: [{ src: "/uploads/a.png" }] } } },
+    };
+    const { db, updates } = servingDb({
+      dc_posts_locales: [
+        { _parent: ENTRY, _locale: "fr", slides: JSON.stringify(overlay) },
+      ],
+    });
+    await rewriteStoredReferences(
+      {
+        db,
+        site: {
+          collections: [
+            {
+              slug: "posts",
+              table: "dc_posts",
+              translationsTable: "dc_posts_locales",
+              fields: [
+                {
+                  type: "repeater",
+                  name: "slides",
+                  fields: [{ type: "richText", name: "caption" }],
+                } as unknown as FieldConfig,
+              ],
+            },
+          ],
+          singles: [],
+          fieldGroups: [],
+        },
+        maxParamsPerQuery: 100,
+      },
+      {
+        addresses: new Map([["/uploads/a.png", "https://cdn.example/a.png"]]),
+      }
+    );
+    const written = updates.find(u => u.table === "dc_posts_locales");
+    expect(JSON.parse(String(written?.changes.slides))).toEqual({
+      row1: {
+        caption: { root: { children: [{ src: "https://cdn.example/a.png" }] } },
+      },
+    });
+  });
+
+  it("reads a json column by the media ids its field declares", async () => {
+    const value = [{ name: "colour", options: [{ image: A }] }];
+    const { db, updates } = servingDb({
+      dc_forms: [{ id: ENTRY, fields: JSON.stringify(value) }],
+    });
+    await rewriteStoredReferences(
+      {
+        db,
+        site: {
+          collections: [
+            {
+              slug: "forms",
+              table: "dc_forms",
+              fields: [
+                { type: "json", name: "fields" } as unknown as FieldConfig,
+              ],
+            },
+          ],
+          singles: [],
+          fieldGroups: [],
+        },
+        maxParamsPerQuery: 100,
+        declaredJsonReferences:
+          ({ kind, slug }) =>
+          name =>
+            kind === "collection" && slug === "forms" && name === "fields"
+              ? v =>
+                  (v as typeof value).flatMap(field =>
+                    field.options.map(o => ({
+                      path: "options.image",
+                      mediaId: o.image,
+                    }))
+                  )
+              : undefined,
+      },
+      { ids: new Map([["media", new Map([[A, NEW_A]])]]) }
+    );
+    const written = updates.find(u => u.table === "dc_forms");
+    expect(JSON.parse(String(written?.changes.fields))).toEqual([
+      { name: "colour", options: [{ image: NEW_A }] },
+    ]);
+  });
 });

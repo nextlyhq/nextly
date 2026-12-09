@@ -67,9 +67,11 @@ import {
   COMPANION_LOCALE_COLUMN,
   COMPANION_PARENT_COLUMN,
 } from "../../i18n/companion-columns";
+import { declaredJsonReferencesOf } from "../../media/usage/json-media-references";
 import {
   MEDIA_ID_SHAPE,
   parseStoredJson,
+  type DeclaredJsonReferences,
   type FieldGroupSchemas,
 } from "../../media/usage/media-references";
 import { releaseMemberKey } from "../../releases/release-member-key";
@@ -81,7 +83,10 @@ import {
 } from "../../schema/services/field-column-descriptor";
 import { workingDraftKey } from "../../versions/working-draft-key";
 
-import { rewriteContentReferences } from "./content-references";
+import {
+  rewriteContentReferences,
+  type ReferenceWalkContext,
+} from "./content-references";
 import type { PluginReferenceShapes } from "./plugin-reference-shapes";
 import {
   mappedId,
@@ -124,6 +129,14 @@ export interface RewriteStoredReferencesDeps {
   pluginShapes?: PluginReferenceShapes;
   /** How many rows one read pages through; 200 unless a caller says. */
   pageSize?: number;
+  /**
+   * The `mediaReferences` a collection's or Single's own `json` fields
+   * declare; this boot's configuration's unless a caller says.
+   */
+  declaredJsonReferences?: (subject: {
+    kind: "collection" | "single";
+    slug: string;
+  }) => DeclaredJsonReferences;
 }
 
 /** What a rewrite changed. */
@@ -258,7 +271,11 @@ function rewrittenColumns(
   pass: Pass,
   fields: readonly FieldConfig[],
   onRow: readonly FieldConfig[],
-  row: Row
+  row: Row,
+  read: Pick<
+    ReferenceWalkContext,
+    "translationOverlay" | "declaredJsonReferences"
+  > = {}
 ): Row {
   const values: Row = {};
   for (const field of onRow) {
@@ -268,6 +285,7 @@ function rewrittenColumns(
   const next = rewriteContentReferences(fields, values, pass.map, {
     fieldGroupSchemas: pass.schemas,
     pluginShapes: pass.deps.pluginShapes,
+    ...read,
   });
   const changes: Row = {};
   if (next === values) return changes;
@@ -303,7 +321,8 @@ async function rewriteEntityRows(
   pass: Pass,
   entity: StoredEntity,
   hasColumn: (field: FieldConfig) => boolean,
-  collectionOfTable?: ReadonlyMap<string, string>
+  collectionOfTable?: ReadonlyMap<string, string>,
+  declared?: DeclaredJsonReferences
 ): Promise<void> {
   const onRow = columnFields(entity.fields, hasColumn);
   const { parentId, parentTable } = STORAGE_FORMAT.columns;
@@ -312,7 +331,9 @@ async function rewriteEntityRows(
   if (columns.length === 0) return;
   for await (const rows of pagesOf(pass, entity.table, columns, ["id"])) {
     for (const row of rows) {
-      const changes = rewrittenColumns(pass, entity.fields, onRow, row);
+      const changes = rewrittenColumns(pass, entity.fields, onRow, row, {
+        declaredJsonReferences: declared,
+      });
       const moved = collectionOfTable
         ? movedParent(pass, collectionOfTable, row)
         : undefined;
@@ -323,7 +344,13 @@ async function rewriteEntityRows(
     }
   }
   if (entity.translationsTable !== undefined) {
-    await rewriteTranslations(pass, entity, entity.translationsTable, onRow);
+    await rewriteTranslations(
+      pass,
+      entity,
+      entity.translationsTable,
+      onRow,
+      declared
+    );
   }
 }
 
@@ -336,13 +363,18 @@ async function rewriteTranslations(
   pass: Pass,
   entity: StoredEntity,
   table: string,
-  onRow: readonly FieldConfig[]
+  onRow: readonly FieldConfig[],
+  declared?: DeclaredJsonReferences
 ): Promise<void> {
   const columns = onRow.map(f => toSnakeCase(nameOf(f)));
   const key = [COMPANION_PARENT_COLUMN, COMPANION_LOCALE_COLUMN];
   for await (const rows of pagesOf(pass, table, columns, key)) {
     for (const row of rows) {
-      const changes = rewrittenColumns(pass, entity.fields, onRow, row);
+      // A translation row holds a repeater's rows keyed by row id.
+      const changes = rewrittenColumns(pass, entity.fields, onRow, row, {
+        translationOverlay: true,
+        declaredJsonReferences: declared,
+      });
       if (Object.keys(changes).length === 0) continue;
       await writeRow(
         pass,
@@ -389,6 +421,16 @@ async function rewriteVersions(pass: Pass): Promise<void> {
   }
 }
 
+/** The `json` media declarations of a collection's or Single's fields. */
+function declaredOf(
+  pass: Pass,
+  kind: "collection" | "single",
+  slug: string
+): DeclaredJsonReferences {
+  const of = pass.deps.declaredJsonReferences ?? declaredJsonReferencesOf;
+  return of({ kind, slug });
+}
+
 /** The fields of each collection and Single, by its slug. */
 interface VersionFields {
   collection: ReadonlyMap<string, readonly FieldConfig[]>;
@@ -412,6 +454,7 @@ function versionChanges(pass: Pass, fieldsOf: VersionFields, row: Row): Row {
   const walked = rewriteSnapshot(
     pass,
     fieldsOf[scopeKind].get(scopeSlug),
+    declaredOf(pass, scopeKind, scopeSlug),
     row.snapshot,
     entryId === undefined
       ? undefined
@@ -494,6 +537,7 @@ function rewriteLooseKeys(
 function rewriteSnapshotDocument(
   pass: Pass,
   fields: readonly FieldConfig[] | undefined,
+  declared: DeclaredJsonReferences,
   document: Row
 ): Row {
   const walked =
@@ -502,6 +546,7 @@ function rewriteSnapshotDocument(
       : rewriteContentReferences(fields, document, pass.map, {
           fieldGroupSchemas: pass.schemas,
           pluginShapes: pass.deps.pluginShapes,
+          declaredJsonReferences: declared,
         });
   const named = fieldKeys(fields ?? []);
   return rewriteLooseKeys(
@@ -515,6 +560,7 @@ function rewriteSnapshotDocument(
 function rewriteSnapshot(
   pass: Pass,
   fields: readonly FieldConfig[] | undefined,
+  declared: DeclaredJsonReferences,
   snapshot: unknown,
   moved?: { from: string; to: string }
 ): unknown {
@@ -524,7 +570,7 @@ function rewriteSnapshot(
     return snapshot;
   }
   const document = parsed as Row;
-  let next = rewriteSnapshotDocument(pass, fields, document);
+  let next = rewriteSnapshotDocument(pass, fields, declared, document);
   // The snapshot keeps its document's own id beside its fields, where the walk
   // does not read: it moves with the entry the version is of.
   if (moved !== undefined && document.id === moved.from) {
@@ -683,10 +729,22 @@ export async function rewriteStoredReferences(
   await assertMovedIdsAreNotHeld(pass);
   await assertMovedAddressesAreNotHeld(pass);
   for (const collection of site.collections) {
-    await rewriteEntityRows(pass, collection, fieldProducesColumn);
+    await rewriteEntityRows(
+      pass,
+      collection,
+      fieldProducesColumn,
+      undefined,
+      declaredOf(pass, "collection", collection.slug)
+    );
   }
   for (const single of site.singles) {
-    await rewriteEntityRows(pass, single, fieldProducesColumn);
+    await rewriteEntityRows(
+      pass,
+      single,
+      fieldProducesColumn,
+      undefined,
+      declaredOf(pass, "single", single.slug)
+    );
   }
   // An instance's parent is named by its table; the map moves a collection's.
   const collectionOfTable = new Map(
