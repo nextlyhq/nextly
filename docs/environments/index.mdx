@@ -117,10 +117,19 @@ above.
 A plugin reads the role and whether the site is held through its context, and can't change either:
 
 ```ts
-const { role, held } = await ctx.site.read();
-if (role !== "production" || held) {
-  // Keep this plugin's own outgoing effects, such as search pings, waiting.
-}
+import { definePlugin } from "@nextlyhq/plugin-sdk";
+
+export default definePlugin({
+  name: "@acme/nextly-plugin-pings",
+  version: "1.0.0",
+  nextly: ">=0.0.2-alpha.86",
+  async init(ctx) {
+    const { role, held } = await ctx.site.read();
+    if (role !== "production" || held) {
+      ctx.logger.info("Search pings wait: this isn't a live production site.");
+    }
+  },
+});
 ```
 
 The types are `PluginSiteView`, `PluginSiteReading` and `SiteRole` from `@nextlyhq/plugin-sdk`.

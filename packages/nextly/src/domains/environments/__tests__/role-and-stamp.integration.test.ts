@@ -648,6 +648,12 @@ describe.each(getConfiguredTestDialects())(
       const adapter = await adapterFor(db.url);
       try {
         const meta = new MetaService(adapter, consoleLogger);
+        // The control: the database is the baseline's, written by that
+        // release, not an empty one.
+        const { release } = JSON.parse(
+          readFileSync(join(BASELINE, "meta.json"), "utf8")
+        ) as { release: string };
+        expect(await meta.get("preset_grants_release")).toEqual({ release });
         const state = await decideSiteRole({
           meta,
           env: {},
