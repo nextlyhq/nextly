@@ -2256,6 +2256,14 @@ describe("the site's data as a boundary, not a default", () => {
           id: "128",
           data: { title: "A" },
         });
+        // A description of another entry of the plan's collection writes it
+        // no more than this one does.
+        await n.publish({
+          collection: "posts",
+          id: "129",
+          locales: "all",
+          describe: true,
+        } as never);
         return { id: "128" };
       },
       { collection: "posts", id: "128", rev: "7" }
@@ -2263,6 +2271,11 @@ describe("the site's data as a boundary, not a default", () => {
     expect(outcome).toMatchObject({ status: "done" });
     expect(fake.calls[0]?.args.data).toBeUndefined();
     expect((fake.calls[1]?.args.data as { _rev?: string })._rev).toBe("7");
+    expect(fake.calls.map(c => c.method)).toEqual([
+      "publish",
+      "update",
+      "publish",
+    ]);
   });
 
   it("still refuses a plan's workflow step, a write by its name (control)", async () => {
