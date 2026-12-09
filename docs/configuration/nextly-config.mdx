@@ -115,6 +115,7 @@ export default defineConfig({
 | `collections` | `CollectionConfig[]` | `[]` | Content types with multiple entries. See [Collections](/docs/configuration/collections). |
 | `singles` | `SingleConfig[]` | `[]` | Single-document content (site settings, header, etc.). See [Singles](/docs/configuration/singles). |
 | `fieldGroups` | `FieldGroupConfig[]` | `[]` | Reusable field groups. See [Field Groups](/docs/configuration/field-groups). |
+| `workflows` | `Workflow[]` | `[]` | Review workflows a collection or Single made in the Schema Builder may choose, beside the built-in "Review" and those attached in code. See [Workflows](/docs/workflows#collections-made-in-the-schema-builder). |
 | `users` | `UserConfig` | `undefined` | Extend the built-in user model with custom fields. |
 | `typescript` | `TypeScriptConfig` | See below | Generated types path and module augmentation. |
 | `db` | `DatabaseConfig` | See below | Where Drizzle schema and migration files are written. |
@@ -192,6 +193,38 @@ export default defineConfig({
 ```
 
 See [Field Groups](/docs/configuration/field-groups).
+
+---
+
+### `workflows`
+
+```ts
+workflows?: Workflow[];
+```
+
+Review workflows, from `defineWorkflow()` or `reviewWorkflow()`, that a collection or Single made in the Schema Builder may choose. A workflow attached to a collection or Single in code is offered already, so list one here only when no code entity attaches it. The same workflow listed and attached counts once; two different workflows may not share a slug. One named `review` takes the built-in "Review"'s place.
+
+```typescript
+import { defineConfig, defineWorkflow } from "nextly/config";
+
+const legal = defineWorkflow({
+  slug: "legal",
+  label: "Legal check",
+  stages: [
+    { name: "draft", label: "Draft" },
+    { name: "cleared", label: "Cleared", allowsPublish: true },
+  ],
+  steps: [
+    { name: "clear", label: "Clear", kind: "approve", from: "draft", to: "cleared" },
+  ],
+});
+
+export default defineConfig({
+  workflows: [legal],
+});
+```
+
+See [Collections made in the Schema Builder](/docs/workflows#collections-made-in-the-schema-builder).
 
 ---
 

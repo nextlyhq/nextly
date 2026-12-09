@@ -24,6 +24,7 @@ import {
 } from "../../../auth/access/rule-language";
 import type { AuthenticatedScope } from "../../../auth/authenticated-scope";
 import { currentPrincipal } from "../../../auth/principal-scope";
+import type { RequestActor } from "../../../auth/request-actor";
 import { getService } from "../../../di";
 import { NextlyError } from "../../../errors";
 import { errorFromServiceEnvelope } from "../../../errors/from-service-envelope";
@@ -36,6 +37,10 @@ import {
   resolveSingleDocumentId,
   singleDocumentEditable,
 } from "../../singles/services/single-document-access";
+import {
+  AUTHORIZATION_CONCURRENCY,
+  inBoundedBatches,
+} from "../services/translation-worklist-service";
 import { rowKeys } from "../shared-structure";
 
 import { applyComponentUpdateRules } from "./component-field-access";
@@ -62,6 +67,11 @@ export interface DocumentCaller {
   fieldAccessUser?: UserContext;
   request?: Request;
   context?: Record<string, unknown>;
+  /**
+   * Who a review that writes no text (a suggestion dismissed, a translation kept as it is) is
+   * recorded as: the person, or the key itself when one was used. None writes no row.
+   */
+  actor?: RequestActor;
 }
 
 /**
@@ -236,6 +246,87 @@ async function documentEdit(
 }
 
 /**
+ * Whether the caller may update the document in `locale`, by the gate its update asks. A held
+ * draft is shown on that answer alone: a read is given one only where the caller may update, so
+ * one who may not is answered by the live document and its records.
+ */
+export async function mayUpdateIn(
+  document: TranslatedDocument,
+  caller: DocumentCaller,
+  locale: string
+): Promise<boolean> {
+  return (await documentEdit(document, caller, locale)).allowed;
+}
+
+/**
+ * Whether the caller may update each document of one source in `locale`, keyed
+ * by id, by the gate its update asks: {@link mayUpdateIn} of each, asked
+ * together where the source is a collection. The stored rows are read in one
+ * select, the gate is asked once, which decides nothing per entry, and a rule's
+ * filter is matched against every stored row in one select — the answers an
+ * entry at a time gives, without its reads per entry. A held draft is shown on
+ * these answers alone, as on {@link mayUpdateIn}'s.
+ *
+ * A caller trusted over the rules is read a document at a time, and a caller
+ * with nobody to judge may update none, both as {@link mayUpdateIn} answers
+ * them. A Single is one document, so its answers are asked one at a time. A
+ * failure of the service asked is thrown, as a one-document ask's is: the
+ * answerer decides what an outage names.
+ */
+export async function mayUpdateInEach(
+  source: Pick<TranslatedDocument, "kind" | "slug">,
+  caller: DocumentCaller,
+  locale: string,
+  ids: readonly string[]
+): Promise<Map<string, boolean>> {
+  const documentOf = (id: string): TranslatedDocument =>
+    source.kind === "collection"
+      ? { kind: "collection", slug: source.slug, id }
+      : { kind: "single", slug: source.slug };
+  if (caller.overrideAccess === true) {
+    const read = await inBoundedBatches(ids, AUTHORIZATION_CONCURRENCY, id =>
+      readDocumentIn(documentOf(id), caller, locale)
+    );
+    return new Map(ids.map((id, at) => [id, read[at] !== null]));
+  }
+  // Nobody to judge: an update is no visitor's.
+  if (caller.user === undefined) return new Map(ids.map(id => [id, false]));
+  const { user, authenticatedScope } = caller;
+  if (source.kind === "single") {
+    // Sets its own rule language, as the Single's update does, which asks its
+    // rule once too.
+    const editable = await inBoundedBatches(
+      ids,
+      AUTHORIZATION_CONCURRENCY,
+      () =>
+        singleDocumentEditable(source.slug, {
+          user,
+          routeAuthorized: false,
+          locale,
+          actor: authenticatedScope,
+          request: caller.request,
+          context: caller.context,
+        })
+    );
+    return new Map(ids.map((id, at) => [id, editable[at] === true]));
+  }
+  // Asked as the one-document ask is, in the languages its update is asked in.
+  if (ids.length === 0) return new Map();
+  const judged = await withRuleLanguage(
+    registeredWriteLanguagesFor(locale),
+    () =>
+      getService("collectionsHandler").judgeEntriesUpdate({
+        collectionName: source.slug,
+        entryIds: ids,
+        user,
+        locale,
+        authenticatedScope,
+      })
+  );
+  return new Map(ids.map(id => [id, judged.get(id)?.allowed === true]));
+}
+
+/**
  * Whether a read of the document that asked for its held draft (`read`) was given it. An entry's
  * read says so. A Single's does not: its draft is given to whoever may update it.
  */
@@ -247,7 +338,7 @@ export async function showsHeldDraft(
 ): Promise<boolean> {
   return document.kind === "collection"
     ? read._isWorkingDraft === true
-    : (await documentEdit(document, caller, locale)).allowed;
+    : mayUpdateIn(document, caller, locale);
 }
 
 /** The refusal, as not found, of a document the caller may not update in `locale`. */

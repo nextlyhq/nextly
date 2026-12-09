@@ -14,6 +14,7 @@ import {
   transactionTableProbe,
   type DashboardLogger,
 } from "../../dashboard/table-presence";
+import { COMPANION_UPDATED_AT_COLUMN } from "../../i18n/companion-columns";
 import { stampBehindOf } from "../../i18n/companion-join";
 import {
   forgetRemovedRowsSuggestions,
@@ -43,8 +44,14 @@ import {
   type SharedStructureWritten,
   withStructuresBefore,
 } from "../../i18n/runtime/companion-io";
-import { cachedCompanionReadiness } from "../../i18n/runtime/companion-readiness";
-import { componentFieldShapesOf } from "../../i18n/runtime/component-shapes";
+import {
+  cachedCompanionColumn,
+  cachedCompanionReadiness,
+} from "../../i18n/runtime/companion-readiness";
+import {
+  componentFieldShapesOf,
+  withComponentShapes,
+} from "../../i18n/runtime/component-shapes";
 import {
   assembleStoredValue,
   type SharedStructureShape,
@@ -84,6 +91,13 @@ export interface SingleProvenanceWrite {
   /** The Single's translation table, which holds each language's counter. */
   languagesTable?: string;
   /**
+   * The Single's own row's revision as the write read it, before the write moved it. A Single
+   * whose translated values keep no translation table — its only text is a top-level component's —
+   * counts every language on that row, so a copy's `sourceRevision` is compared with it where
+   * `languagesTable` names none.
+   */
+  ownRevision?: number;
+  /**
    * That table as it is read, for the values the translations written are made from. A write in
    * the default language, which is made from no other, names none.
    */
@@ -101,6 +115,12 @@ export interface SingleProvenanceWrite {
   componentWrite?: {
     data: Record<string, unknown>;
     fields: readonly unknown[];
+    /**
+     * The patch's own component values, where `data` holds the draft the patch merged into: a
+     * container's claim reaches only the texts the patch itself gives, so one it leaves out
+     * keeps the record it has, as its value stays what it was.
+     */
+    given?: Record<string, unknown>;
   };
   /** The Single's own table, which a top-level component's instances name. */
   parentTable?: string;
@@ -282,7 +302,12 @@ async function singleWriteSources(
         db: tx.getDrizzle(),
         companion: {
           table: write.companionTable,
-          localizedFields: write.localizedFields,
+          // Component placements resolved, so a container the write left out reads its
+          // component text beside its own: this recovery moves the stamp that judges it.
+          localizedFields: await withComponentShapes(
+            write.localizedFields,
+            tx.getDrizzle()
+          ),
         },
         // Remembered, never resolved here: the write resolved it, and a probe of
         // a missing table aborts a PostgreSQL transaction.
@@ -311,8 +336,8 @@ type SingleWrittenLanguage = Pick<
  * Before a live write of one language of a Single moves its stamp: each value of that language from
  * before origins were recorded, which the write gives no value, is recorded as made from a source
  * that has since changed, where the stamp says the language is behind (`recordUnrecordedBehind`),
- * as a collection's write records them. Nothing is recorded for a site without languages, or until
- * the table is there.
+ * as a collection's write records them, a group or repeater by each of its texts. Nothing is
+ * recorded for a site without languages, or until the table is there.
  *
  * @experimental
  */
@@ -326,6 +351,20 @@ export async function recordSingleUnrecordedBehind(
   const companionTableName = write.languagesTable;
   if (companionTableName === undefined) return;
   if (!(await singleProvenanceRecorded(deps, tx))) return;
+  // The stamp is asked only of a table known to carry its column. A write
+  // into one made before the column gives no stamp of its own, and a
+  // question naming the column would fail the write. Whether it is there is
+  // settled before the write's transaction, as readiness is; here only the
+  // remembered verdict is read.
+  if (
+    cachedCompanionColumn(
+      deps.adapter,
+      companionTableName,
+      COMPANION_UPDATED_AT_COLUMN
+    ) !== true
+  ) {
+    return;
+  }
   const sources = await singleWriteSources(deps, tx, write);
   if (sources === undefined) return;
   const scope = { scopeKind: "single" as const, scopeSlug: write.slug };
@@ -333,11 +372,19 @@ export async function recordSingleUnrecordedBehind(
     document: { ...scope, entryId: write.entryId },
     locale: write.locale,
     defaultLocale,
-    // A container's text is recorded by its own paths, never read whole.
+    // A container is not read whole: each of its texts is recorded by its own
+    // path.
     fields: write.localizedFields
       .filter(
         field =>
           field.sharedStructure === undefined &&
+          !Object.hasOwn(write.values, field.column)
+      )
+      .map(field => field.name),
+    containers: write.localizedFields
+      .filter(
+        field =>
+          field.sharedStructure !== undefined &&
           !Object.hasOwn(write.values, field.column)
       )
       .map(field => field.name),
@@ -406,21 +453,29 @@ export async function recordSingleProvenance(
         patched: ReadonlySet<string>;
       }
     | undefined;
+  // The patch's own component values, where the draft's are what the write records: a
+  // container's claim reaches only the texts the patch gives.
+  let givenValues: Record<string, unknown> | undefined;
   if (write.componentWrite !== undefined) {
     const componentShapes = await componentFieldShapesOf(
       write.componentWrite.fields,
       tx.getDrizzle()
     );
     const componentValues: Record<string, unknown> = {};
+    const given: Record<string, unknown> = {};
     const patched = new Set<string>();
     for (const [field, shape] of componentShapes) {
       if (write.componentWrite.data[field] === undefined) continue;
       shapes.set(field, shape);
       componentValues[field] = write.componentWrite.data[field];
+      if (write.componentWrite.given?.[field] !== undefined) {
+        given[field] = write.componentWrite.given[field];
+      }
       if (!clearsContainer(write.componentWrite.data[field], shape)) {
         patched.add(field);
       }
     }
+    if (Object.keys(given).length > 0) givenValues = given;
     if (Object.keys(componentValues).length > 0) {
       Object.assign(values, componentValues);
       componentFields = {
@@ -445,6 +500,15 @@ export async function recordSingleProvenance(
     patchedContainers: new Set(
       componentFields === undefined ? [] : componentFields.patched
     ),
+    // A component's text is kept in the components' own tables, which the Single's own row's
+    // revision covers: a copy of one is judged against that revision, not against the languages'
+    // counters a component-only save leaves where they were.
+    componentFields: new Set(
+      componentFields === undefined ? [] : componentFields.shapes.keys()
+    ),
+    // The patch's own component values, where the draft's are what the write records: a
+    // container's claim reaches only the texts the patch gives.
+    givenValues,
     // Each language's counter as it stands, for a copy to be judged against the version of its
     // source it says it read.
     languageRevisions: await copySourceRevisions(tx.getDrizzle<SelectsRows>(), {
@@ -453,6 +517,7 @@ export async function recordSingleProvenance(
       entryId: write.entryId,
       claims: write.claims,
     }),
+    ownRevision: write.ownRevision,
     jsonFields: new Set(
       write.localizedFields
         .filter(field => field.json === true)

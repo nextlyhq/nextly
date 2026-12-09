@@ -2980,6 +2980,20 @@ const WORKFLOW_ROUTES: readonly {
   operation: OperationType;
   method: string;
 }[] = [
+  // The workflows a Schema Builder collection or Single may name, for the Builder's picker.
+  {
+    path: ["candidates", null],
+    verb: "GET",
+    operation: "list",
+    method: "listWorkflowCandidates",
+  },
+  // The Builder collections and Singles whose workflow this start could not use.
+  {
+    path: ["fallbacks", null],
+    verb: "GET",
+    operation: "list",
+    method: "listWorkflowFallbacks",
+  },
   {
     path: ["review-state", null],
     verb: "GET",
@@ -4349,6 +4363,38 @@ export function parseRestRoute(
     const method = httpMethod === "GET" ? "getLanguages" : "changeLanguages";
     const operation = httpMethod === "GET" ? "list" : "update";
     return { service: "languages", operation, method, routeParams };
+  }
+
+  // The site's "Share anonymous usage data" switch, for Settings (@experimental). Only the bare
+  // path, as for the languages: a trailing segment is another address, which answers not found.
+  if (resource === "usage-data" && id === undefined) {
+    const method = httpMethod === "GET" ? "getUsageData" : "updateUsageData";
+    const operation = httpMethod === "GET" ? "single" : "update";
+    return { service: "usageData", operation, method, routeParams };
+  }
+
+  // The usage data notice for the person asking (@experimental): `/notice` reads it and
+  // `/notice/dismiss` keeps their dismissal. Named by path, whatever the verb, so the handler
+  // answers a verb it does not serve as not allowed; any other tail is an unknown route.
+  if (
+    resource === "usage-data" &&
+    id === "notice" &&
+    subId === undefined &&
+    (subresource === undefined || subresource === "dismiss")
+  ) {
+    return subresource === undefined
+      ? {
+          service: "usageData",
+          operation: "single",
+          method: "getUsageNotice",
+          routeParams,
+        }
+      : {
+          service: "usageData",
+          operation: "update",
+          method: "dismissUsageNotice",
+          routeParams,
+        };
   }
 
   // Handle General Settings endpoint

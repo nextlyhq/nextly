@@ -183,6 +183,11 @@ export const dynamicCollectionsMysql = mysqlTable(
      * Array of hook configurations with order for execution sequence.
      */
     hooks: json("hooks").$type<StoredHookConfig[]>(),
+    /**
+     * The review workflow this collection's Schema Builder definition names, by slug; null where
+     * none. Start-up judges it by the workflows registry. Code-first rows leave it null.
+     */
+    workflow: varchar("workflow", { length: 100 }),
 
     // --------------------------------------------------------
     // Unified Model Fields

@@ -16,6 +16,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import { getService } from "../../../di";
 import { STORAGE_FORMAT } from "../../../schemas/storage-format";
+import { addressableFields } from "../../../shared/addressable-fields";
 import { extractFieldGroupReferences } from "../../field-groups/storage/field-group-field-type";
 import { overlayTexts } from "../pipeline/document-texts";
 import { unitProvenancePath } from "../pipeline/unit-address";
@@ -35,8 +36,8 @@ interface ComponentTable {
   tableName: string;
   /** Its companion, where each language's text of an instance is. */
   companionTableName: string;
-  /** The companion's columns, by field name. */
-  columns: readonly { name: string; column: string }[];
+  /** The companion's columns, by field name, each with whether its storage is JSON. */
+  columns: readonly { name: string; column: string; json: boolean }[];
 }
 
 /** One component field of the document's own, with the shape it translates by. */
@@ -140,6 +141,7 @@ async function componentTableOf(
     columns: companion.localizedFields.map(ref => ({
       name: ref.name,
       column: ref.column,
+      json: ref.json === true,
     })),
   };
 }
@@ -152,8 +154,13 @@ async function componentTextsOf(
   >
 ): Promise<ComponentTexts[]> {
   const out: ComponentTexts[] = [];
+  // The shapes were read through a group with no name (`componentFieldShapesOf`),
+  // so the definitions are looked up through it too: the placement it holds is
+  // stored where the group sits, and is named in the flattened fields, never in
+  // the top-level ones.
+  const addressable = addressableFields(args.fields);
   for (const [field, shape] of args.shapes) {
-    const def = fieldNamed(args.fields, field);
+    const def = fieldNamed(addressable, field);
     if (def === undefined) continue;
     const { single, many } = extractFieldGroupReferences(def);
     const slugs = many ?? (single === undefined ? [] : [single]);
@@ -214,9 +221,10 @@ async function instanceIdsOf(
 }
 
 /**
- * One instance's text as the companion holds it: each field's own value by name, a column that
- * kept JSON as text read back to the value it encodes, plain text as the text it is —
- * `parsedValue` would take "meta" for nothing.
+ * One instance's text as the companion holds it: each field's own value by name, a column whose
+ * storage is JSON read back to the value it encodes, plain text as the text it is —
+ * `parsedValue` would take "meta" for nothing, and a plain text that reads as JSON (`[1, 2]`)
+ * would lose the fingerprint it was saved with.
  */
 function instanceLevelOf(
   row: Record<string, unknown>,
@@ -224,7 +232,7 @@ function instanceLevelOf(
 ): Record<string, unknown> {
   const level: Record<string, unknown> = {};
   for (const column of columns) {
-    level[column.name] = writtenValueOf(row[column.column], true);
+    level[column.name] = writtenValueOf(row[column.column], column.json);
   }
   return level;
 }

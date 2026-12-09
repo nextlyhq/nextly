@@ -35,9 +35,13 @@ import type {
 } from "../collections/config/define-collection";
 import { dropHeldBuilderWarning } from "../di/builder-problems-at-start";
 import { container } from "../di/container";
-import { loadBuilderEntities } from "../di/load-dynamic-tables";
+import {
+  judgeWorkflowsWithBuilderRows,
+  loadBuilderEntities,
+} from "../di/load-dynamic-tables";
 import type { NextlyServiceConfig } from "../di/register";
 import type { ResolvedAuditRetentionConfig } from "../domains/audit/retention-config";
+import type { SeedResult } from "../domains/auth/services/permission-seed-service";
 import type { CollectionDbOptions } from "../domains/collections/services/collection-db-options";
 import {
   publishCollectionDbOptions,
@@ -155,10 +159,12 @@ import { resolveWebhookRecording } from "../domains/webhooks/resolve-recording-c
 import { setAdminComponentPlugins } from "../domains/widgets/declaration/component-map-store";
 import type { DeferrableEntityKind } from "../domains/widgets/deferred-entities";
 import {
-  buildWorkflowRegistry,
-  publishedWorkflows,
-  publishWorkflows,
-  type RegisteredWorkflow,
+  currentWorkflowJudgement,
+  judgeWorkflowAttachments,
+  publishWorkflowJudgement,
+  workflowFallbackWarning,
+  type ConfiguredComponent,
+  type WorkflowJudgement,
 } from "../domains/workflows/registry";
 import { describeError } from "../errors/index";
 import { NextlyError } from "../errors/nextly-error";
@@ -1745,6 +1751,135 @@ function adoptCommittedEntities(
 }
 
 /**
+ * The reloaded configuration's workflows, put in force together: the judgement made from them
+ * published, and the workflows it lists (`defineConfig({ workflows })`) adopted into the
+ * configuration the services read, so a Schema Builder save after the reload is judged, and its
+ * workflows followed, by the definitions the reload landed rather than the start's.
+ */
+function adoptReloadedWorkflows(
+  judgement: WorkflowJudgement,
+  config: SanitizedNextlyConfig | undefined
+): void {
+  publishWorkflowJudgement(judgement);
+  if (config === undefined || !container.has("config")) return;
+  const live = container.get<NextlyServiceConfig>("config");
+  const next: NextlyServiceConfig = { ...live, workflows: config.workflows };
+  container.register<NextlyServiceConfig>("config", () => next);
+}
+
+/**
+ * Bring review state into line with the workflows a reload landed (`followRegisteredWorkflows`,
+ * the one reconciliation a start, `nextly migrate` and a Builder save run), where the reload
+ * changed them: a workflow it removed detaches its collections' review state, recorded, so
+ * restoring the workflow later starts afresh rather than making an old approval current again; a
+ * stage rename it adds moves the parts left in the old name. The permissions of each entity it
+ * attached or changed are then seeded, and the scheduled releases the workflows cover checked
+ * again, as a start does both. A reload that leaves every workflow,
+ * definition, stage rename and attachment as it was (most reloads) reads and writes nothing here
+ * (`registriesAlike`). The reload has landed by now, so a failure is logged, not thrown: the next
+ * start follows.
+ */
+async function followReloadedWorkflows(
+  previous: WorkflowJudgement,
+  next: WorkflowJudgement
+): Promise<void> {
+  if (!container.has("adapter")) return;
+  try {
+    // Loaded when a reload lands workflows: the sweep reaches the review-state graph, which the
+    // process holds once loaded.
+    const [
+      { followRegisteredWorkflows, registriesAlike },
+      { recheckReleasesInWorkflowScopes },
+    ] = await Promise.all([
+      import("../domains/workflows/follow-registered"),
+      import("../domains/workflows/release-recheck-signal"),
+    ]);
+    if (registriesAlike(previous.registered, next.registered)) return;
+    await followRegisteredWorkflows(
+      container.get<DrizzleAdapter>("adapter"),
+      next.registered.values()
+    );
+    await seedReloadedAttachments(previous, next);
+    // A workflow the reload attached or changed turns the publish gate on, or withdraws approvals,
+    // for documents a scheduled release may already hold: checked again now, as a start checks
+    // them, so such a release stops before its moment rather than failing at it.
+    await recheckReleasesInWorkflowScopes();
+  } catch (error) {
+    consoleLogger.warn(
+      `The reloaded workflows are in force, but their review state was not brought into line with them; the next start does it: ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+}
+
+/**
+ * Each collection and Single `next` attaches to a workflow it was not attached to in `previous`, or
+ * to one whose definition changed: those whose step permissions the reload may have added.
+ */
+function reattachedEntities(
+  previous: WorkflowJudgement,
+  next: WorkflowJudgement
+): Array<{ kind: "collection" | "single"; slug: string }> {
+  const keyed = (judgement: WorkflowJudgement) =>
+    new Map(
+      [...judgement.registered.values()].flatMap(entry => [
+        ...entry.collections.map(
+          slug => [`collection:${slug}`, entry.definitionHash] as const
+        ),
+        ...entry.singles.map(
+          slug => [`single:${slug}`, entry.definitionHash] as const
+        ),
+      ])
+    );
+  const before = keyed(previous);
+  return [...keyed(next)]
+    .filter(([key, hash]) => before.get(key) !== hash)
+    .map(([key]) => {
+      const [kind, ...slug] = key.split(":");
+      return {
+        kind: kind === "single" ? "single" : "collection",
+        slug: slug.join(":"),
+      };
+    });
+}
+
+/**
+ * Seeds the permissions of each entity the reload attached or whose workflow it changed
+ * (`reattachedEntities`), now that its judgement is published: a step's permission, a Builder
+ * entity's above all, which no entity sync of this reload seeds, exists as soon as the step asks
+ * for it, so it can be granted. A failure is logged: the next start seeds every entity.
+ */
+async function seedReloadedAttachments(
+  previous: WorkflowJudgement,
+  next: WorkflowJudgement
+): Promise<void> {
+  if (!container.has("permissionSeedService")) return;
+  const seeder = container.get<{
+    seedCollectionPermissions(
+      slug: string
+    ): Promise<Pick<SeedResult, "errors">>;
+    seedSinglePermissions(slug: string): Promise<Pick<SeedResult, "errors">>;
+  }>("permissionSeedService");
+  const notSeeded = (detail: string) =>
+    consoleLogger.warn(
+      `The reloaded workflows are in force, but the permissions their steps check were not all seeded; the next start seeds them: ${detail}`
+    );
+  try {
+    // The seeder counts a permission it could not insert rather than throwing,
+    // so a failed insert shows only in each result's `errors`.
+    const failed: string[] = [];
+    for (const entity of reattachedEntities(previous, next)) {
+      const result = await (entity.kind === "collection"
+        ? seeder.seedCollectionPermissions(entity.slug)
+        : seeder.seedSinglePermissions(entity.slug));
+      if (result.errors > 0) failed.push(`${entity.kind} ${entity.slug}`);
+    }
+    if (failed.length > 0) notSeeded(`failed for ${failed.join(", ")}`);
+  } catch (error) {
+    notSeeded(error instanceof Error ? error.message : String(error));
+  }
+}
+
+/**
  * One kind's entities after a reload: the loaded list in its order, with each held-back entity
  * replaced by the definition held before, or left out where there was none (an entity the reload
  * added and then held back has no table or row to describe). An entity the save removed is gone,
@@ -2081,7 +2216,7 @@ async function applyReloadHolding(
    * read, so a definition the reload must refuse refuses it before anything
    * lands, and published only at commit.
    */
-  let stagedWorkflows: ReadonlyMap<string, RegisteredWorkflow> | undefined;
+  let stagedWorkflows: WorkflowJudgement | undefined;
   /**
    * Put the field-type registry and the config's hooks back when a reload does
    * not take effect.
@@ -2162,11 +2297,18 @@ async function applyReloadHolding(
     // Judged against the components this reload defines, which the registry
     // does not hold yet, and the registry's for any other, such as one made
     // in the admin.
-    stagedWorkflows = await buildWorkflowRegistry(
+    // The Builder's own collections and Singles are judged with it, as a start judges them: a
+    // workflow one names that this configuration no longer defines falls back, said here.
+    stagedWorkflows = await judgeReloadedWorkflows(
       result.config,
-      result.configPath ?? null,
-      { components: result.config.fieldGroups ?? [] }
+      result.configPath ?? null
     );
+    const definitionFile =
+      (result.config.db as { uiSchemaFile?: string } | undefined)
+        ?.uiSchemaFile ?? "ui-schema.json";
+    for (const fallback of stagedWorkflows.fallbacks) {
+      consoleLogger.warn(workflowFallbackWarning(fallback, definitionFile));
+    }
     newConfig = (
       result as {
         config?: {
@@ -2294,8 +2436,8 @@ async function applyReloadHolding(
   reloadUndo.push(() => declareClosedToSuperAdmin(previousClosedMarks));
   // The workflows in force when the reload started, put back if it does not
   // land, as the db options are.
-  const previousWorkflows = publishedWorkflows();
-  reloadUndo.push(() => publishWorkflows(previousWorkflows));
+  const previousWorkflows = currentWorkflowJudgement();
+  reloadUndo.push(() => publishWorkflowJudgement(previousWorkflows));
   let committed = false;
   // Where a reload lands only in part: the entities that advanced take their new definitions, and
   // the rest keep theirs (`adoptCommittedEntities`). A reload that lands whole adopts every one in
@@ -2304,7 +2446,7 @@ async function applyReloadHolding(
     if (loadedConfig !== undefined)
       adoptCommittedEntities(loadedConfig, heldBack);
   };
-  const commitReload = (): void => {
+  const commitReload = async (): Promise<void> => {
     if (committed) return;
     committed = true;
     if (loadedConfig !== undefined) adoptCommittedEntities(loadedConfig);
@@ -2348,7 +2490,13 @@ async function applyReloadHolding(
     // nothing accepted. The runners read the published value at run time, so
     // committing it here is what makes a saved change take effect.
     publishRetentionPolicies(newConfig);
-    if (stagedWorkflows !== undefined) publishWorkflows(stagedWorkflows);
+    if (stagedWorkflows !== undefined) {
+      adoptReloadedWorkflows(stagedWorkflows, loadedConfig);
+      // Review state follows the workflows the reload landed, as a start's and a Builder save's
+      // does: a workflow the reload removed ends its review cycles, so restoring it later revives
+      // no approval (`followReloadedWorkflows`).
+      await followReloadedWorkflows(previousWorkflows, stagedWorkflows);
+    }
   };
 
   // databaseAdapter doubles as our DI-readiness probe. We don't need any
@@ -2688,7 +2836,7 @@ async function applyReloadHolding(
     componentTargets.every(t => unchangedSinceLastStart("fieldGroup", t.slug))
   ) {
     republishRecordingPolicies(newConfig, { collections: true, singles: true });
-    commitReload();
+    await commitReload();
     return;
   }
 
@@ -2716,7 +2864,7 @@ async function applyReloadHolding(
     // Nothing was managed, so there is no schema change to wait for and the new
     // config IS the live one -- this is a landing, and its hooks belong in
     // place.
-    commitReload();
+    await commitReload();
     return;
   }
 
@@ -3318,7 +3466,7 @@ async function applyReloadHolding(
         failedSingles: synced.failedSingles,
       };
       if (reloadAdvancedEverything(dimensions)) {
-        commitReload();
+        await commitReload();
       } else {
         // The handlers wait for a reload that lands whole, but the entities whose rows this sync
         // wrote have advanced all the same, and a later reload of the definitions must find them
@@ -4045,7 +4193,7 @@ async function applyReloadHolding(
       failedSingles: failedSingleMetadata,
     };
     if (reloadAdvancedEverything(dimensions)) {
-      commitReload();
+      await commitReload();
     } else {
       // Withheld handlers do not hold the definitions back with them: an entity whose table and
       // registry row both moved is described by its new definition from here on, and one held
@@ -4309,4 +4457,30 @@ function classifyForCodeFirst(
     return { safe: false, reason: reasons.join("; ") };
   }
   return { safe: true };
+}
+
+/**
+ * The reloaded configuration's workflows judged with the Schema Builder's collections and Singles
+ * as the registry holds them (`judgeWorkflowsWithBuilderRows`), as a start judges them. Where the
+ * services are not registered yet, the code alone, as before.
+ */
+async function judgeReloadedWorkflows(
+  config: Parameters<typeof judgeWorkflowAttachments>[0] & {
+    fieldGroups?: readonly ConfiguredComponent[];
+  },
+  configPath: string | null
+): Promise<WorkflowJudgement> {
+  // Judged against the components this reload defines, which the registry does not hold yet,
+  // and the registry's for any other, such as one made in the admin.
+  const source = { components: config.fieldGroups ?? [] };
+  const { container } = await import("../di/container");
+  if (!container.has("adapter")) {
+    return judgeWorkflowAttachments(config, configPath, source);
+  }
+  return judgeWorkflowsWithBuilderRows(
+    container.get<DrizzleAdapter>("adapter"),
+    config,
+    configPath,
+    source
+  );
 }

@@ -14,7 +14,7 @@
 import type { default as SharpDefault } from "sharp";
 
 import { isAnimatedPng } from "./animated-png";
-import { loadSharp } from "./sharp-loader";
+import { loadSharp, SHARP_INSTALL_COMMAND } from "./sharp-loader";
 import type { ImageMetadata, ProcessedImage } from "./types";
 
 type SharpModule = typeof SharpDefault;
@@ -58,6 +58,40 @@ export interface ImageProcessorDeps {
 
 /** The square, in pixels, the admin thumbnail is fitted inside. */
 const THUMBNAIL_BOX = 480;
+
+/**
+ * The squares, in pixels, the two admin-only thumbnails are fitted inside: a
+ * list row's and a grid tile's. Fixed in core, never configured, and not
+ * offered to the website: they exist so the library loads small files.
+ */
+export const ADMIN_THUMBNAIL_BOXES = [96, 320] as const;
+
+/** One of the admin-only thumbnail squares. */
+export type AdminThumbnailBox = (typeof ADMIN_THUMBNAIL_BOXES)[number];
+
+/** What making an upload's derived files produced, each part on its own. */
+export interface UploadDerivatives {
+  /** The 480 px JPEG thumbnail, as `generateThumbnail` makes it. */
+  thumbnail: ProcessedImage | null;
+  /** The admin-only WebP thumbnails, by the square each is fitted inside. */
+  adminThumbnails: Partial<Record<AdminThumbnailBox, ProcessedImage>>;
+  /** The picture's main color, as `#rrggbb`. */
+  mainColor: string | null;
+  /** The parts that could not be made, to report; the rest still stand. */
+  failed: UploadDerivativePart[];
+}
+
+/** A part of an upload's derived files, as a failure names it. */
+export type UploadDerivativePart =
+  | "thumbnail"
+  | `thumbnail${AdminThumbnailBox}`
+  | "mainColor";
+
+/** A channel value as two hex digits. */
+const hexByte = (value: number): string =>
+  Math.max(0, Math.min(255, Math.round(value)))
+    .toString(16)
+    .padStart(2, "0");
 
 /**
  * The most pixels an original may have for a copy to be made of it: 50
@@ -159,6 +193,96 @@ export class ImageProcessor {
         size: processed.data.length,
       },
     };
+  }
+
+  /**
+   * Everything an upload derives from an image, from ONE decode of it: the
+   * 480 px thumbnail, the admin-only thumbnails fitted inside 96 and 320 px
+   * squares, and the picture's main color. Null where this install has no
+   * image processing.
+   *
+   * The original is decoded and fitted inside 480 once, to raw pixels; every
+   * part is made from those, so an upload pays one decode and a few small
+   * resizes rather than a decode per file. The 480 thumbnail is encoded from
+   * them exactly as `generateThumbnail` encodes it. The admin thumbnails are
+   * WebP, keep transparency, and are never larger than the original. The
+   * color is the dominant color the image library reports for the picture's
+   * visible pixels at 96 px, the size the list shows it: a transparent pixel
+   * counts for nothing, whatever color it hides.
+   *
+   * Each part is made on its own: one that fails is named in `failed` and
+   * left out, and the others stand, as an upload keeps its file when a
+   * thumbnail fails. A decode that fails fails every part.
+   */
+  async uploadDerivatives(buffer: Buffer): Promise<UploadDerivatives | null> {
+    const sharp = await this.sharp();
+    if (!sharp) return null;
+    const result: UploadDerivatives = {
+      thumbnail: null,
+      adminThumbnails: {},
+      mainColor: null,
+      failed: [],
+    };
+    let fitted: {
+      data: Buffer;
+      info: { width: number; height: number; channels: 1 | 2 | 3 | 4 };
+    };
+    try {
+      fitted = await sharp(buffer)
+        // Upright as the camera recorded it: a phone's portrait photo carries
+        // its turn in EXIF, and every thumbnail made here is shown without it.
+        .rotate()
+        .resize(THUMBNAIL_BOX, THUMBNAIL_BOX, {
+          fit: "inside",
+          withoutEnlargement: true,
+        })
+        // Eight bits a channel, as the JPEG and WebP encoders take them, so a
+        // 16-bit PNG reads back as the pixels those encoders would have had.
+        .raw({ depth: "uchar" })
+        .toBuffer({ resolveWithObject: true });
+    } catch {
+      result.failed.push(
+        "thumbnail",
+        ...ADMIN_THUMBNAIL_BOXES.map(box => `thumbnail${box}` as const),
+        "mainColor"
+      );
+      return result;
+    }
+    const decoded = () =>
+      sharp(fitted.data, {
+        raw: {
+          width: fitted.info.width,
+          height: fitted.info.height,
+          channels: fitted.info.channels,
+        },
+      });
+    try {
+      result.thumbnail = processedOf(
+        await decoded()
+          .jpeg({ quality: 80, progressive: true })
+          .toBuffer({ resolveWithObject: true })
+      );
+    } catch {
+      result.failed.push("thumbnail");
+    }
+    for (const box of ADMIN_THUMBNAIL_BOXES) {
+      try {
+        result.adminThumbnails[box] = processedOf(
+          await decoded()
+            .resize(box, box, { fit: "inside", withoutEnlargement: true })
+            .webp({ quality: 75, effort: 4 })
+            .toBuffer({ resolveWithObject: true })
+        );
+      } catch {
+        result.failed.push(`thumbnail${box}`);
+      }
+    }
+    try {
+      result.mainColor = await mainColorOf(sharp, decoded);
+    } catch {
+      result.failed.push("mainColor");
+    }
+    return result;
   }
 
   /**
@@ -361,4 +485,78 @@ export function getImageProcessor(): ImageProcessor {
  */
 export function resetImageProcessor(): void {
   processorInstance = null;
+}
+
+/**
+ * The picture's main color, `#rrggbb`: the dominant color the image library
+ * reports for its visible pixels, from the decoded picture fitted inside 96
+ * px. The image library measures the pixels it is given, not a resize still
+ * waiting in its pipeline, so the 96 px picture is made first; and it counts
+ * every pixel's color, so the transparent ones are left out before it is
+ * asked. Null for a picture with no visible pixel.
+ */
+async function mainColorOf(
+  sharp: SharpModule,
+  decoded: () => ReturnType<SharpModule>
+): Promise<string | null> {
+  const small = await decoded()
+    .resize(96, 96, { fit: "inside", withoutEnlargement: true })
+    .ensureAlpha()
+    .raw({ depth: "uchar" })
+    .toBuffer({ resolveWithObject: true });
+  const visible: number[] = [];
+  for (let at = 0; at < small.data.length; at += 4) {
+    if (small.data[at + 3] === 0) continue;
+    visible.push(small.data[at], small.data[at + 1], small.data[at + 2]);
+  }
+  if (visible.length === 0) return null;
+  const { dominant } = await sharp(Buffer.from(visible), {
+    raw: { width: visible.length / 3, height: 1, channels: 3 },
+  }).stats();
+  return `#${hexByte(dominant.r)}${hexByte(dominant.g)}${hexByte(dominant.b)}`;
+}
+
+/** A resized output as the processor hands it back. */
+function processedOf(output: {
+  data: Buffer;
+  info: { width: number; height: number; format: string };
+}): ProcessedImage {
+  return {
+    buffer: output.data,
+    metadata: {
+      width: output.info.width,
+      height: output.info.height,
+      format: output.info.format,
+      size: output.data.length,
+    },
+  };
+}
+
+/**
+ * Whether this server has already said it cannot make thumbnails. Once per
+ * start: an install without image processing uploads many images, and a
+ * warning on each would bury every other line of its log.
+ */
+let warnedNoImageProcessing = false;
+
+/**
+ * Say, once per server start, that an image was stored without thumbnails:
+ * this install has no image processing, so the media library loads each
+ * image's original, and how to add it. Called at an image upload that found
+ * no image library; later ones stay quiet.
+ */
+export function warnNoImageProcessingOnce(logger: {
+  warn(message: string, context?: Record<string, unknown>): void;
+}): void {
+  if (warnedNoImageProcessing) return;
+  warnedNoImageProcessing = true;
+  logger.warn(
+    `[MediaService] No image processing on this install, so no thumbnails were made for uploaded images and the media library will load their originals. Add the image library with \`${SHARP_INSTALL_COMMAND}\` and restart to make thumbnails for new uploads.`,
+    { event: "media.no_image_processing" }
+  );
+}
+
+/** Forget that the warning was given, so a test can see it again. */
+export function resetNoImageProcessingWarningForTests(): void {
+  warnedNoImageProcessing = false;
 }

@@ -33,6 +33,12 @@ export interface NoticeSetting {
   emailTiming: NoticeEmailTiming | null;
   /** The switches the person cannot change now. */
   locked: { inApp: boolean; email: boolean };
+  /**
+   * Why Email is locked on, for a kind whose email always goes, in the
+   * kind's own words; `null` for every other kind. Absent from a server
+   * from before it was sent.
+   */
+  emailAlwaysReason?: string | null;
   /** The site's own switch over its email: on, off, or off in some places. */
   siteEmail: "on" | "off" | "partly-off";
   /**

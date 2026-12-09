@@ -226,7 +226,10 @@ export function generateSqliteCoreTableStatements(): string[] {
       "uploaded_by" TEXT REFERENCES "users"("id") ON DELETE CASCADE,
       "uploaded_at" INTEGER NOT NULL DEFAULT (unixepoch()),
       "updated_at" INTEGER NOT NULL DEFAULT (unixepoch()),
-      "sha256" TEXT
+      "sha256" TEXT,
+      "thumbnail_96_url" TEXT,
+      "thumbnail_320_url" TEXT,
+      "main_color" TEXT
     )`,
     `CREATE INDEX IF NOT EXISTS "media_uploaded_by_idx"
       ON "media" ("uploaded_by")`,
@@ -310,6 +313,7 @@ export function generateSqliteCoreTableStatements(): string[] {
       "webhooks" TEXT,
       "admin" TEXT,
       "hooks" TEXT,
+      "workflow" TEXT,
       "source" TEXT NOT NULL DEFAULT 'ui',
       "locked" INTEGER NOT NULL DEFAULT 0,
       "config_path" TEXT,
@@ -341,6 +345,7 @@ export function generateSqliteCoreTableStatements(): string[] {
       "admin" TEXT,
       "source" TEXT NOT NULL DEFAULT 'ui',
       "locked" INTEGER NOT NULL DEFAULT 0,
+      "workflow" TEXT,
       "status" INTEGER NOT NULL DEFAULT 0,
       "localized" INTEGER NOT NULL DEFAULT 0,
       "versions" TEXT,
@@ -483,6 +488,7 @@ export function generateSqliteCoreTableStatements(): string[] {
       "approved_by" TEXT,
       "approved_at" INTEGER,
       "definition_hash" TEXT NOT NULL,
+      "workflow" TEXT,
       "revision" INTEGER NOT NULL,
       "created_at" INTEGER NOT NULL,
       "updated_at" INTEGER NOT NULL

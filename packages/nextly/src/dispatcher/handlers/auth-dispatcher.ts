@@ -348,12 +348,16 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
           "Action, resource, name, and slug parameters are required"
         );
       }
+      // Who the request authenticated as, for the permission's security
+      // row; `null` for server code dispatching with no request.
       const permission = await c.permissions.ensurePermission(
         action,
         resource,
         name,
         slug,
-        description
+        description,
+        undefined,
+        requestCaller()
       );
       // ensurePermission may create OR return existing; status 200 covers
       // both since this operation is idempotent and the caller can't tell
@@ -367,7 +371,8 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
         throw new Error("PermissionId and changes data are required");
       const permission = await c.permissions.updatePermission(
         p.permissionId,
-        body
+        body,
+        requestCaller()
       );
       return respondMutation("Permission updated.", permission);
     },
@@ -378,7 +383,8 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
         throw new Error("Action and resource parameters are required");
       const permission = await c.permissions.deletePermission(
         p.action,
-        p.resource
+        p.resource,
+        requestCaller()
       );
       return respondMutation("Permission deleted.", permission);
     },
@@ -386,7 +392,8 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
   deletePermissionById: {
     execute: async (c, p) => {
       const permission = await c.permissions.deletePermissionById(
-        requireParam(p, "permissionId", "PermissionId")
+        requireParam(p, "permissionId", "PermissionId"),
+        requestCaller()
       );
       return respondMutation("Permission deleted.", permission);
     },
@@ -675,7 +682,8 @@ const IDENTITY_METHODS: Record<string, MethodHandler<IdentityService>> = {
     execute: async (svc, p) => {
       const userId = requireParam(p, "userId", "UserId");
       const identityId = requireParam(p, "identityId", "IdentityId");
-      await svc.unlinkExternalIdentity(userId, identityId);
+      // Who the request authenticated as, for the unlink's security row.
+      await svc.unlinkExternalIdentity(userId, identityId, requestCaller());
       return respondMutation("Identity unlinked.", { id: identityId });
     },
   },

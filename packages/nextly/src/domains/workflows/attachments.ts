@@ -43,8 +43,10 @@ export interface WorkflowAttachments {
   singles: string[];
 }
 
-/** One problem, at its place in the configuration. */
-interface AttachmentProblem {
+/**
+ * One problem, at its place in the configuration.
+ */
+export interface AttachmentProblem {
   path: string;
   code: string;
   message: string;
@@ -52,13 +54,21 @@ interface AttachmentProblem {
 
 /**
  * The problems with one attachment, at `path`: a value not from
- * `defineWorkflow`, or a definition that does not pass its checks.
+ * `defineWorkflow` (`null` and other non-objects included), or a definition that does not pass
+ * its checks.
  */
 function attachmentProblems(
   target: WorkflowTarget & { workflow: Workflow },
   path: string
 ): AttachmentProblem[] {
-  if (target.workflow.kind !== "nextly-workflow") {
+  // An untyped configuration can hand any value here, `null` included: it is refused as one not
+  // from `defineWorkflow`, rather than read.
+  const workflow: unknown = target.workflow;
+  if (
+    typeof workflow !== "object" ||
+    workflow === null ||
+    (workflow as { kind?: unknown }).kind !== "nextly-workflow"
+  ) {
     return [
       {
         path,
@@ -210,6 +220,103 @@ function collect(
 }
 
 /**
+ * The problems with each attachment among `config`'s collections and Singles, each at its place
+ * (`collections.posts.workflow`), without refusing anything: a value that is not a sound
+ * workflow, or permissions it would seed that cannot be stored as its own. The rules every
+ * attachment is judged by, whether code or the Schema Builder names its workflow; the caller
+ * decides what a problem does.
+ */
+export function workflowAttachmentProblems(config: {
+  collections?: readonly WorkflowTarget[];
+  singles?: readonly WorkflowTarget[];
+}): AttachmentProblem[] {
+  const collections = config.collections ?? [];
+  const singles = config.singles ?? [];
+  // Every permission slug the entities are seeded with, which a workflow's own must not share.
+  const owners = seededPermissionOwners([...collections, ...singles]);
+  return [
+    ...targetProblems(collections, "collections", owners),
+    ...targetProblems(singles, "singles", owners),
+  ];
+}
+
+/**
+ * The workflows the configuration lists under `workflows`, each once, judged as an attachment is:
+ * a value that is not a sound workflow from `defineWorkflow`, and a workflow whose slug another
+ * different definition takes (listed or attached), are problems at `workflows[n]`. The same
+ * workflow listed twice, or listed and attached, counts once.
+ */
+function definedWorkflows(
+  workflows: readonly Workflow[],
+  attached: readonly WorkflowAttachments[],
+  problems: AttachmentProblem[]
+): Workflow[] {
+  const bySlug = new Map<string, { workflow: Workflow; place: string }>(
+    attached.map(entry => [
+      entry.workflow.slug,
+      {
+        workflow: entry.workflow,
+        place:
+          entry.collections.length > 0
+            ? `collections.${entry.collections[0]}.workflow`
+            : `singles.${entry.singles[0]}.workflow`,
+      },
+    ])
+  );
+  const listed: Workflow[] = [];
+  workflows.forEach((workflow, index) => {
+    const path = `workflows[${String(index)}]`;
+    const own = attachmentProblems({ slug: "", fields: [], workflow }, path);
+    if (own.length > 0) {
+      problems.push(...own);
+      return;
+    }
+    const taken = bySlug.get(workflow.slug);
+    if (taken === undefined) {
+      bySlug.set(workflow.slug, { workflow, place: path });
+      listed.push(workflow);
+      return;
+    }
+    if (canonicalJson(taken.workflow) !== canonicalJson(workflow)) {
+      problems.push({
+        path,
+        code: "workflow_slug_taken",
+        message: `Two different workflows are named \`${workflow.slug}\` (${path} and ${taken.place}); give each definition its own slug.`,
+      });
+    }
+  });
+  return listed;
+}
+
+/**
+ * Every workflow the site defines in code, each once: those its collections and Singles attach,
+ * then those it lists under `workflows` and attaches nowhere. What a collection or Single made in
+ * the Schema Builder may name, beside the built-in "Review". Refuses as
+ * {@link workflowAttachmentsOf} does, and a listed workflow that is not sound or whose slug a
+ * different definition takes.
+ */
+export function definedWorkflowsOf(config: {
+  collections?: readonly WorkflowTarget[];
+  singles?: readonly WorkflowTarget[];
+  workflows?: readonly Workflow[];
+}): { attached: WorkflowAttachments[]; defined: Workflow[] } {
+  const problems = workflowAttachmentProblems(config);
+  const attached = collect(
+    config.collections ?? [],
+    config.singles ?? [],
+    problems
+  );
+  const listed = definedWorkflows(config.workflows ?? [], attached, problems);
+  if (problems.length > 0) {
+    throw NextlyError.validation({ errors: problems });
+  }
+  return {
+    attached,
+    defined: [...attached.map(entry => entry.workflow), ...listed],
+  };
+}
+
+/**
  * The configuration's workflows and their attachments, refusing a value that
  * is not a sound workflow and two definitions sharing a slug. Each error
  * names its place (`collections.posts.workflow`).
@@ -217,18 +324,7 @@ function collect(
 export function workflowAttachmentsOf(config: {
   collections?: readonly WorkflowTarget[];
   singles?: readonly WorkflowTarget[];
+  workflows?: readonly Workflow[];
 }): WorkflowAttachments[] {
-  const collections = config.collections ?? [];
-  const singles = config.singles ?? [];
-  // Every permission slug the entities are seeded with, which a workflow's own must not share.
-  const owners = seededPermissionOwners([...collections, ...singles]);
-  const problems = [
-    ...targetProblems(collections, "collections", owners),
-    ...targetProblems(singles, "singles", owners),
-  ];
-  const attached = collect(collections, singles, problems);
-  if (problems.length > 0) {
-    throw NextlyError.validation({ errors: problems });
-  }
-  return attached;
+  return definedWorkflowsOf(config).attached;
 }

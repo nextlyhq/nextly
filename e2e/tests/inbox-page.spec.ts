@@ -296,10 +296,15 @@ test("at 390px the Inbox in the menu drawer opens the page, which fits", async (
   await drawer.getByTestId("inbox-button").click();
   await expect(page).toHaveURL(/\/admin\/inbox$/);
   // A page, not a popover over the drawer.
-  // Absent even hidden: no popover was mounted at all.
+  // Absent even hidden: no popover was mounted at all. Named exactly, as the
+  // popover names its tabs: the page's own "Inbox views" holds the word too.
   await expect(
-    includingHidden(page).getByRole("tablist", { name: "Inbox" })
+    includingHidden(page).getByRole("tablist", { name: "Inbox", exact: true })
   ).toHaveCount(0);
+  // The control: the page's own tabs are the ones drawn.
+  await expect(
+    page.getByRole("tablist", { name: "Inbox views", exact: true })
+  ).toBeVisible();
   await expect(page.getByRole("list", { name: "For you" })).toBeVisible();
   const sideways = await page.evaluate(
     () => document.documentElement.scrollWidth > window.innerWidth

@@ -247,6 +247,9 @@ async function writeFixture(f: Fixture): Promise<void> {
       actorType: "user",
       userId: f.admin,
       userName: f.admin,
+      // A provider's name is a person's to choose: one that would be a
+      // formula in a spreadsheet.
+      entryTitle: "=SUM(1) SMTP",
       collection: "email-providers",
       subjectKind: "settings",
       metadata: { changedFields: ["host"] },
@@ -573,6 +576,17 @@ describe.each(getConfiguredTestDialects())(
       // An entry's title that would be a formula is written guarded.
       expect(csv).toContain(`"'=HYPERLINK(""https://example.test"")"`);
       expect(csv).not.toMatch(/(^|,)"=HYPERLINK/m);
+      // A settings row names what it is about by the name its row stored,
+      // whole in the JSON and guarded in the CSV.
+      expect(
+        file.rows.find(row => row.id === "activity:a-settings")?.target
+      ).toEqual({
+        kind: "settings",
+        slug: "email-providers",
+        label: "=SUM(1) SMTP",
+      });
+      expect(csv).toContain(`"'=SUM(1) SMTP"`);
+      expect(csv).not.toMatch(/(^|,)"=SUM/m);
     });
 
     it("never writes a stored key the row's kind does not declare, in either format", async () => {
