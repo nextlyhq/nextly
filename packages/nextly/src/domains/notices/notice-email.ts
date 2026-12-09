@@ -33,6 +33,7 @@ import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import { NextlyError } from "../../errors";
 import { getNextlyLogger } from "../../observability/logger";
+import { NOTICES_TABLE } from "../../schemas/notices/table-name";
 import { getPublicOrigin } from "../../shared/lib/get-base-url";
 import type { EmailFailure } from "../email/failure";
 import { QUEUED_EMAIL_MAX_ATTEMPTS } from "../email/queued-email-job";
@@ -107,6 +108,16 @@ export interface NoticeEmail {
     notice: StoredNotice,
     subject: NoticeEmailSubject
   ) => NoticeEmailMessage | null;
+  /**
+   * Send only while the notice is still unread, not marked Done and, for an
+   * alert, not fixed, as it stands when the email goes: for a feature whose
+   * email waits ("if unread after 1 hour"), so a notice the person has dealt
+   * with by then is not sent. Omitted, the email goes whatever its state, as
+   * one sent at once does.
+   *
+   * @experimental
+   */
+  whileUnread?: boolean;
 }
 
 /**
@@ -117,13 +128,15 @@ export async function enqueueNoticeEmail(
   tx: Pick<TransactionContext, "insert">,
   slug: string,
   noticeId: string,
-  now: Date
+  now: Date,
+  /** When the job may run: `null`, the default, as soon as it can. */
+  runAt: Date | null = null
 ): Promise<void> {
   const input: NoticeEmailJobInput = { noticeId };
   await enqueueInTransaction(tx, {
     slug,
     input,
-    runAt: null,
+    runAt,
     // The email names its person itself; the job acts as nobody.
     runAsUserId: null,
     now,
@@ -261,6 +274,10 @@ export async function sendNoticeEmail(
 ): Promise<EmailSendOutcome | null> {
   const { db, email: sender } = deps;
   if (sender === null || !(await sender.isConfigured())) return null;
+  // Asked first: a notice dealt with needs no further reads.
+  if (email.whileUnread === true && !(await stillUnread(db, noticeId))) {
+    return null;
+  }
   const shown = await stillShown(db, noticeId);
   if (shown === null) return null;
   const to = await activeAddress(db, shown.notice.userId);
@@ -271,6 +288,11 @@ export async function sendNoticeEmail(
   if (subject.subjectGone && shown.kind.readable !== undefined) return null;
   const message = email.message(shown.notice, subject);
   if (message === null) return null;
+  // Asked again as the email goes: preparing it waited on the kind's `link`,
+  // and the person may have read it, marked it Done, or seen it fixed since.
+  if (email.whileUnread === true && !(await stillUnread(db, noticeId))) {
+    return null;
+  }
   return sender.send({
     to,
     subject: message.subject,
@@ -279,6 +301,27 @@ export async function sendNoticeEmail(
     person: { kind: "staff", id: shown.notice.userId },
     idempotencyKey: noticeEmailKey(email, shown.notice.id),
   });
+}
+
+/**
+ * Whether the notice is still unread, not marked Done and not fixed: what
+ * "if unread" asks of it when its email goes. A notice that is gone is none
+ * of these, and is not sent.
+ */
+async function stillUnread(db: NoticesDb, noticeId: string): Promise<boolean> {
+  const [row] = await db.select<{ id: string }>(NOTICES_TABLE, {
+    columns: ["id"],
+    where: {
+      and: [
+        { column: "id", op: "=", value: noticeId },
+        { column: "readAt", op: "IS NULL" },
+        { column: "doneAt", op: "IS NULL" },
+        { column: "resolvedAt", op: "IS NULL" },
+      ],
+    },
+    limit: 1,
+  });
+  return row !== undefined;
 }
 
 /**

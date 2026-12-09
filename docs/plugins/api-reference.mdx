@@ -802,7 +802,9 @@ await ctx.audit.write({
 A kind is the plugin's own admin slug, a `.`, a lowercase letter or digit, then
 any of lowercase letters, digits, `.`, `_` and `-`; a kind outside that, longer
 than the audit column, or declared twice fails boot. Undeclared kinds and keys
-are dropped rather than stored. `targetUserId` must name an existing user; a
+are dropped rather than stored. The key `values` is reserved for core's own
+before-and-after of a setting: a kind that declares it starts without it, and
+a warning names the plugin and the kind. `targetUserId` must name an existing user; a
 row naming one that does not exist is stored without its metadata, and a
 warning is logged. A [person your plugin signs in](/docs/plugins/signed-in-people#record-what-a-person-does)
 goes in `actorPrincipal` or `targetPrincipal`, never in the user ids.

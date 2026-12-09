@@ -882,19 +882,19 @@ describe.each(getConfiguredTestDialects())(
         ["draft", "import"],
       ]);
 
-      expect(await sourceChange(banner, CARL, inSpanish("headline"))).toMatchObject(
-        {
-          valueFingerprint: valueFingerprint("Borrador"),
-          origin: "import",
-        }
-      );
+      expect(
+        await sourceChange(banner, CARL, inSpanish("headline"))
+      ).toMatchObject({
+        valueFingerprint: valueFingerprint("Borrador"),
+        origin: "import",
+      });
       // The control: a reader shown the live value is told of the live record.
-      expect(await sourceChange(banner, BEN, inSpanish("headline"))).toMatchObject(
-        {
-          valueFingerprint: valueFingerprint("Rebajas"),
-          origin: "machine",
-        }
-      );
+      expect(
+        await sourceChange(banner, BEN, inSpanish("headline"))
+      ).toMatchObject({
+        valueFingerprint: valueFingerprint("Rebajas"),
+        origin: "machine",
+      });
     });
 
     // Broken by naming no origin, and by naming the live record's to a caller shown the held draft.
@@ -1092,7 +1092,7 @@ describe.each(getConfiguredTestDialects())(
 
     // Broken by reading a held draft's literal text "null" as the null it is not: the draft's
     // stored value was JSON-parsed, and a draft holding it was judged a cleared translation.
-    it("names the record of a held draft whose text is the literal \"null\"", async () => {
+    it('names the record of a held draft whose text is the literal "null"', async () => {
       await boot(dialect);
       const note = await entry("notes", { title: "Hi" });
       await save(note, "en", { status: "published" });
@@ -1519,7 +1519,7 @@ describe.each(getConfiguredTestDialects())(
 
     // Broken by reading a held draft's literal text "null" as the null it is not: the draft's
     // stored value was JSON-parsed, and a keep of it was refused as a cleared translation.
-    it("keeps a held draft whose text is the literal \"null\"", async () => {
+    it('keeps a held draft whose text is the literal "null"', async () => {
       await boot(dialect);
       const note = await entry("notes", { title: "Hi" });
       await save(note, "en", { status: "published" });

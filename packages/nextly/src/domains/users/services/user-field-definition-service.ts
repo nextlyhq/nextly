@@ -50,6 +50,10 @@ import {
 import { lockActivityActor } from "../../audit/activity-actor-lock";
 import { rowLockServer } from "../../audit/audit-log-writer";
 import { recordSettingsActivity } from "../../audit/record-settings-activity";
+import {
+  safeValueChanges,
+  type SafeValueChanges,
+} from "../../audit/safe-values";
 import { PLUGIN_SETTINGS_ACTIVITY_COLLECTION as SETTINGS_ACTIVITY_COLLECTION } from "../../plugins/settings-activity";
 
 // ============================================================
@@ -102,6 +106,13 @@ const UPDATABLE_FIELDS: Readonly<
 
 /** Which of the site's settings a user field's row is about. */
 const USER_FIELDS_AREA = "user-fields";
+
+/**
+ * A definition's switches whose before and after its row keeps (the short
+ * list of safe settings): whether a field is required, and whether it is in
+ * use. Every other detail, a label or a placeholder among them, by name only.
+ */
+const SWITCHES = ["required", "isActive"] as const;
 
 // ============================================================
 // Input Types
@@ -392,6 +403,7 @@ export class UserFieldDefinitionService extends BaseService {
       id: string;
       name: string;
       changedFields?: readonly string[];
+      values?: SafeValueChanges;
     }
   ): Promise<void> {
     await recordSettingsActivity(
@@ -404,6 +416,7 @@ export class UserFieldDefinitionService extends BaseService {
           ? {}
           : { changedFields: change.changedFields }),
         metadata: { area: USER_FIELDS_AREA },
+        ...(change.values ? { values: change.values } : {}),
         actor,
       },
       { tx }
@@ -539,23 +552,38 @@ export class UserFieldDefinitionService extends BaseService {
           .update(this.userFieldDefinitions)
           .set(updateData)
           .where(eq(this.userFieldDefinitions.id, id));
+        const changedFields = (
+          Object.keys(UPDATABLE_FIELDS) as Array<keyof typeof UPDATABLE_FIELDS>
+        ).filter(
+          field =>
+            data[field] !== undefined &&
+            !sameStoredValue(
+              stored[field],
+              data[field],
+              UPDATABLE_FIELDS[field]
+            )
+        );
+        // Each switch that moved, its before read under this update's lock.
+        const values = safeValueChanges(
+          {
+            trail: "activity",
+            kind: SETTINGS_ACTIVITY_COLLECTION,
+            area: USER_FIELDS_AREA,
+          },
+          SWITCHES.filter(field => changedFields.includes(field)).map(
+            field => ({
+              field,
+              before: LockedBaseline.derive(before, row => row?.[field]),
+              after: data[field],
+            })
+          )
+        );
         await this.recordFieldChange(tx, actor, {
           action: "update",
           id,
           name: String(stored.name),
-          changedFields: (
-            Object.keys(UPDATABLE_FIELDS) as Array<
-              keyof typeof UPDATABLE_FIELDS
-            >
-          ).filter(
-            field =>
-              data[field] !== undefined &&
-              !sameStoredValue(
-                stored[field],
-                data[field],
-                UPDATABLE_FIELDS[field]
-              )
-          ),
+          changedFields,
+          ...(values ? { values } : {}),
         });
       });
     } catch (error) {

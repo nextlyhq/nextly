@@ -212,7 +212,7 @@ function RowOpener({
 
 /** An item with no link, opened in place: all it says, and where from. */
 function OpenedInPlace({ notice }: { notice: Notice }): JSX.Element {
-  const source = noticeSource(notice.kind);
+  const source = noticeSource(notice);
   return (
     <div
       data-testid="inbox-opened-in-place"

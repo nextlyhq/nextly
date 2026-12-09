@@ -79,6 +79,7 @@ import {
   ACTIVITY_TYPES,
   declaredFactsOf,
   type ActivityKindReading,
+  type FactsAt,
 } from "./activity-types";
 import {
   ACTIVITY_SOURCE_LABELS,
@@ -94,6 +95,7 @@ import {
 import { ATTRIBUTION_DOORS } from "./attribution";
 import {
   activityRowFacts,
+  activityRowFactsAt,
   activityRowKindReading,
   auditKindFacts,
   auditKindReading,
@@ -1188,12 +1190,14 @@ function activityKindId(row: Record<string, unknown>): string {
  */
 function factsOf(
   metadata: Record<string, unknown> | null,
-  declared: readonly string[]
+  declared: readonly string[],
+  at: FactsAt
 ): Record<string, unknown> | undefined {
   if (metadata === null) return undefined;
   const { changedFields: _fields, ...facts } = declaredFactsOf(
     metadata,
-    declared
+    declared,
+    at
   );
   return Object.keys(facts).length > 0 ? facts : undefined;
 }
@@ -1213,6 +1217,11 @@ interface RecordParts {
   changedFields?: string[];
   /** The metadata keys the row's kind declares. */
   facts: readonly string[];
+  /**
+   * Where the row's facts are projected: its trail and kind, which decide
+   * the before and after the short list of safe settings lets it keep.
+   */
+  factsAt: FactsAt;
 }
 
 /** An activity row's own parts. */
@@ -1236,6 +1245,7 @@ function activityParts(row: Record<string, unknown>): RecordParts {
     record: "activity",
     reading: activityRowKindReading(rowKind),
     facts: activityRowFacts(rowKind),
+    factsAt: activityRowFactsAt(rowKind),
     kindId: activityKindId(row),
     what: {
       action: String(row.action),
@@ -1253,6 +1263,7 @@ function securityParts(entry: ActivityLogRow, names: PageNames): RecordParts {
     record: "security",
     reading: auditKindReading(kind),
     facts: auditKindFacts(kind),
+    factsAt: { trail: "audit", kind },
     kindId: kind,
     what: { action: kind },
     target: securityTargetOf(entry, names),
@@ -1263,10 +1274,14 @@ function securityParts(entry: ActivityLogRow, names: PageNames): RecordParts {
 function detailsOf(
   entry: ActivityLogRow,
   owner: boolean,
-  declared: readonly string[]
+  parts: Pick<RecordParts, "facts" | "factsAt">
 ): Partial<ActivityLogItem> {
   const { row } = entry;
-  const facts = factsOf(activityMetadataOf(row.metadata), declared);
+  const facts = factsOf(
+    activityMetadataOf(row.metadata),
+    parts.facts,
+    parts.factsAt
+  );
   const locale = textOf(row.locale);
   return {
     ...(facts ? { facts } : {}),
@@ -1320,7 +1335,7 @@ function itemOf(
     actor: actorOf(entry, actor, names, reader.readsKeyMakers),
     target: parts.target,
     ...(parts.changedFields ? { changedFields: parts.changedFields } : {}),
-    ...detailsOf(entry, reader.owner, parts.facts),
+    ...detailsOf(entry, reader.owner, parts),
   };
 }
 

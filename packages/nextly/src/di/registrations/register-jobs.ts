@@ -43,6 +43,7 @@ import { createMediaFinalizeDeletesJob } from "../../domains/media/finalize-dele
 import { createMediaHashBackfillJob } from "../../domains/media/hash-backfill/backfill-job";
 import { registerNoticeKind } from "../../domains/notices/notice-kinds";
 import type { NoticesService } from "../../domains/notices/notices-service";
+import { createPluginNoticeEmailJob } from "../../domains/notices/plugin-notice-email";
 import { SCHEDULED_WORK_NOTICE } from "../../domains/notices/scheduled-work-notice";
 import { PLUGIN_EVENT_ABANDONED_NOTICE } from "../../domains/plugin-events/delivery-abandoned-notice";
 import type { DispatchAdapter } from "../../domains/plugin-events/dispatch";
@@ -266,6 +267,10 @@ export function registerJobServices(ctx: RegistrationContext): void {
     // queued in the step's or assignment's transaction where the site sends email and the
     // trigger's switch is on, and sent once that has committed.
     registry.register(createWorkflowNoticeEmailJob(noticeEmailDeps));
+    // A plugin's Inbox item's email, the same shared notice email under one
+    // slug for every plugin: queued with the item, sent an hour later if the
+    // item is still unread.
+    registry.register(createPluginNoticeEmailJob(noticeEmailDeps));
     // The one email of a webhook the site switched off: queued in the
     // switch-off's transaction, and sent once that has committed.
     registry.register(createSwitchedOffEmailJob(noticeEmailDeps));

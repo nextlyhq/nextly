@@ -425,9 +425,12 @@ export default definePlaygroundConfig({
       ? [BuilderFirstPages]
       : []),
     // A collection whose blocks fields are all folded out of sight, for the
-    // browser test of the publish question asked about fields not drawn;
-    // registered for the e2e run only, by the same switch.
-    ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
+    // browser test of the publish question asked about fields not drawn.
+    // Registered only for that test's own run (`NEXTLY_E2E_FOLDED_BLOCKS=1`):
+    // no usage count reaches such a field, so on a site holding it every
+    // count is a floor and no shared style can be removed, which every other
+    // run's specs would meet.
+    ...(process.env.NEXTLY_E2E_FOLDED_BLOCKS === "1"
       ? [FoldedBlocksPages]
       : []),
     // A collection embedding field groups that hold a relationship and an

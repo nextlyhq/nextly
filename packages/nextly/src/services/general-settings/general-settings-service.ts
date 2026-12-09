@@ -37,6 +37,7 @@ import { loadedDialect } from "../../database/dialect-tables";
 import { lockActivityActor } from "../../domains/audit/activity-actor-lock";
 import { rowLockServer } from "../../domains/audit/audit-log-writer";
 import { recordSettingsActivity } from "../../domains/audit/record-settings-activity";
+import { safeValueChanges } from "../../domains/audit/safe-values";
 import { flushContentChange } from "../../domains/flush-content-change";
 import { PLUGIN_SETTINGS_ACTIVITY_COLLECTION as SITE_SETTINGS_ACTIVITY_COLLECTION } from "../../domains/plugins/settings-activity";
 import { nextlySiteSettingsTags } from "../../runtime/cache/nextly-tags";
@@ -348,10 +349,30 @@ export class GeneralSettingsService extends BaseService {
     );
 
     const hasRow = existing.value.length > 0;
-    const moved = settingsMoved(
-      LockedBaseline.derive(existing, rows => rows[0] ?? {}),
-      data
-    );
+    const stored = LockedBaseline.derive(existing, rows => rows[0] ?? {});
+    const moved = settingsMoved(stored, data);
+    // The site's name is the one setting here whose before and after a row
+    // keeps (the short list of safe settings): its public name, which every
+    // visitor sees. The rest, an address or a URL among them, by name only.
+    const values = moved.includes("applicationName")
+      ? safeValueChanges(
+          {
+            trail: "activity",
+            kind: SITE_SETTINGS_ACTIVITY_COLLECTION,
+            area,
+          },
+          [
+            {
+              field: "applicationName",
+              before: LockedBaseline.derive(
+                stored,
+                row => row.applicationName ?? null
+              ),
+              after: data.applicationName ?? null,
+            },
+          ]
+        )
+      : undefined;
     await recordSettingsActivity(
       {
         action: "update",
@@ -360,6 +381,7 @@ export class GeneralSettingsService extends BaseService {
         entityTitle: "Site settings",
         changedFields: moved,
         metadata: { area },
+        ...(values ? { values } : {}),
         actor,
       },
       { tx }

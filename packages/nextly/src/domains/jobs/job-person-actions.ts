@@ -48,7 +48,10 @@
  * a second entry: the first Cancel is the one recorded.
  *
  * Who acted and when is kept on the job as a short list, for the jobs screen
- * to show on its row. It is display data, not an activity record.
+ * to show on its row. It is display data, not an activity record: each
+ * action that took effect also writes the person's activity row, in the same
+ * transaction as the write that made it (`job-person-action-row`). A repeat
+ * writes neither, and a row the log refuses fails the action.
  *
  * @module domains/jobs/job-person-actions
  */
@@ -75,6 +78,10 @@ import {
   withPersonAction,
   type JobPersonAction,
 } from "./job-person-action-record";
+import {
+  recordJobPersonActionIn,
+  type JobPersonActionDone,
+} from "./job-person-action-row";
 import { isSweepJob, type JobRegistry } from "./job-registry";
 import { databaseRunAs, type UsersReadDb } from "./job-run-as";
 import {
@@ -82,6 +89,7 @@ import {
   jobsDatabaseIn,
   type JobRow,
   type JobsDatabase,
+  type JobsTx,
 } from "./jobs-repository";
 
 /** What a person needs to retry or cancel a job: manage background jobs. */
@@ -284,18 +292,27 @@ async function whoActed(
  * read under a row lock there (see `personName`), so the person's deletion
  * and this write are serialized, and a deleted person's name never lands
  * after their deletion's erasure ran. `write` gets the transaction as the
- * jobs repository's database and who acted.
+ * jobs repository's database, who acted, and the transaction itself, which
+ * the action's activity row is written in.
+ *
+ * The locks come in one order: the person's account, then the job's row the
+ * write takes, then the activity row, which checks the account already held.
  */
 function inActionTransaction<T>(
   deps: JobPersonActionDeps,
   call: JobPersonActionCall,
-  write: (repository: JobsRepository, by: JobPersonAction["by"]) => Promise<T>
+  write: (
+    repository: JobsRepository,
+    by: JobPersonAction["by"],
+    tx: JobsTx
+  ) => Promise<T>
 ): Promise<T> {
   return deps.db.transaction(async tx => {
     const db = jobsDatabaseIn(tx);
     return write(
       new JobsRepository(db),
-      await whoActed(db, call.actor, deps.rowLock)
+      await whoActed(db, call.actor, deps.rowLock),
+      tx
     );
   });
 }
@@ -342,13 +359,42 @@ async function act(
  * than after the commit: a retried job is waiting and holds its key again, so
  * work done another way may withdraw it the moment the commit lands, and the
  * answer must still describe the action that was taken.
+ *
+ * A write that landed is recorded, in the same transaction, as `done` by the
+ * caller's actor; `done` absent records nothing (a Cancel settling one
+ * already requested, whose request was the action recorded).
+ *
+ * The row's attempts are the job's as this transaction reads it after its
+ * write took the job's lock, for a Cancel: a runner may have run another
+ * attempt between the read the action was judged on and its write, which a
+ * Cancel's write is not fenced on. A Retry's are the job's as read: its
+ * write lands only on a failed job, which no runner claims, and it resets
+ * the count the row says the job had made.
  */
 async function afterWrite(
   repository: JobsRepository,
-  id: string,
+  written: {
+    tx: JobsTx;
+    call: JobPersonActionCall;
+    job: JobRow;
+    done: JobPersonActionDone | undefined;
+  },
   wrote: boolean
 ): Promise<JobRow | null> {
-  return wrote ? repository.findById(id) : null;
+  if (!wrote) return null;
+  const { tx, call, job, done } = written;
+  const after = await repository.findById(job.id);
+  if (done !== undefined) {
+    const attempts =
+      done === "retried" ? job.attemptCount : (after ?? job).attemptCount;
+    await recordJobPersonActionIn(
+      tx,
+      { ...job, attemptCount: attempts },
+      done,
+      call.actor
+    );
+  }
+  return after;
 }
 
 /** The answer for a write that landed, or `null` for one that did not. */
@@ -394,28 +440,36 @@ export function retryJob(
   return act(deps, call, async (job, at) => {
     const settled = await retrySettled(deps, job);
     if (settled !== undefined) return settled;
-    const requeued = await inActionTransaction(deps, call, async (inTx, by) => {
-      const written = await inTx.requeueFailed({
-        id: job.id,
-        // The key the job held, as its failure kept it: the same value,
-        // given back, never one worked out again.
-        dedupeKey: job.releasedDedupeKey,
-        personActions: withPersonAction(job.personActions, "retry", by, at),
-        readPersonActions: job.personActions,
-        now: at,
-      });
-      // Thrown inside, so the transaction rolls back (on PostgreSQL the
-      // refused write has already ended it); the refusal reaches the caller
-      // as it was thrown.
-      if (written === "superseded") {
-        throw refuse(
-          "A newer run of the same work is already queued.",
-          job,
-          "superseded"
+    const requeued = await inActionTransaction(
+      deps,
+      call,
+      async (inTx, by, tx) => {
+        const written = await inTx.requeueFailed({
+          id: job.id,
+          // The key the job held, as its failure kept it: the same value,
+          // given back, never one worked out again.
+          dedupeKey: job.releasedDedupeKey,
+          personActions: withPersonAction(job.personActions, "retry", by, at),
+          readPersonActions: job.personActions,
+          now: at,
+        });
+        // Thrown inside, so the transaction rolls back (on PostgreSQL the
+        // refused write has already ended it); the refusal reaches the caller
+        // as it was thrown.
+        if (written === "superseded") {
+          throw refuse(
+            "A newer run of the same work is already queued.",
+            job,
+            "superseded"
+          );
+        }
+        return afterWrite(
+          inTx,
+          { tx, call, job, done: "retried" },
+          written === "requeued"
         );
       }
-      return afterWrite(inTx, job.id, written === "requeued");
-    });
+    );
     return answered(
       requeued,
       "Job queued again. It runs on the next pass, with fresh attempts."
@@ -500,7 +554,7 @@ async function requestCancelOf(
   }
   const runnerId = job.lockedBy;
   if (runnerId === null) return null;
-  const marked = await inActionTransaction(deps, call, async (inTx, by) => {
+  const marked = await inActionTransaction(deps, call, async (inTx, by, tx) => {
     const wrote = await inTx.requestCancel({
       id: job.id,
       runnerId,
@@ -511,7 +565,7 @@ async function requestCancelOf(
       // then matches nothing, and the job, read again, is cancelled at once.
       now: (deps.now ?? (() => new Date()))(),
     });
-    return afterWrite(inTx, job.id, wrote);
+    return afterWrite(inTx, { tx, call, job, done: "cancel-requested" }, wrote);
   });
   return answered(
     marked,
@@ -546,7 +600,7 @@ export function cancelJob(
     const cancelled = await inActionTransaction(
       deps,
       call,
-      async (inTx, by) => {
+      async (inTx, by, tx) => {
         const wrote = await inTx.cancelNotRunning({
           id: job.id,
           from,
@@ -556,7 +610,14 @@ export function cancelJob(
           readPersonActions: job.personActions,
           now: at,
         });
-        return afterWrite(inTx, job.id, wrote);
+        // The job's run row, where an earlier attempt kept something, is
+        // written by the cancel itself (`cancelNotRunning`); this row is the
+        // person's, after it.
+        return afterWrite(
+          inTx,
+          { tx, call, job, done: requested ? undefined : "cancelled" },
+          wrote
+        );
       }
     );
     // Changed between the read and the write (claimed, finished, or acted on
