@@ -428,7 +428,7 @@ A grant covers a whole collection: `update-posts` lets a role edit every post. T
 authors edit and delete only the posts they wrote, while editors keep every post, have the
 collection's `update` and `delete` rules return a filter on the author (experimental, see
 [Write rules that answer with a filter](#write-rules-that-answer-with-a-filter-experimental)).
-The blog template's Posts collection does this:
+For example, a Posts collection whose `author` field names who wrote each post:
 
 ```ts
 import type { AccessControlContext } from "nextly";
