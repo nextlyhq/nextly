@@ -293,7 +293,7 @@ function sharedInput(command: Command): Record<string, unknown> {
  * The raw input a run of the built command `command` was given: `--data`, each field flag and each
  * shared input flag typed, for the operation's schema to parse. `--data` that is not an object
  * (a string, a list) is the input as it is, for an operation whose schema takes one, where no
- * other input flag is typed. Refused, as bad input, where `--data` is not JSON, is not an object
+ * other input flag is typed; with nothing typed, such an input is no input at all. Refused, as bad input, where `--data` is not JSON, is not an object
  * where the input is one or other flags are typed, names a field the input does not take, or a
  * field is given twice.
  *
@@ -305,6 +305,15 @@ export function commandInput(command: Command): unknown {
   const data =
     typeof dataText === "string" ? dataOf(command, dataText) : undefined;
   const flagged = flaggedInput(command, recorded);
+  // Nothing typed, for an input whose schema publishes no object: no input at all, for a schema
+  // that may take none.
+  if (
+    data === undefined &&
+    Object.keys(flagged).length === 0 &&
+    recorded?.shape.kind !== "object"
+  ) {
+    return undefined;
+  }
   if (data !== undefined && !isRecord(data)) {
     if (recorded?.shape.kind === "object" || Object.keys(flagged).length > 0) {
       throw notAnObject(command);

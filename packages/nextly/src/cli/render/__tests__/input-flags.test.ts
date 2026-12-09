@@ -192,6 +192,14 @@ describe("the input a run was given", () => {
     expect(given).toEqual(["hello"]);
   });
 
+  it("gives no input at all where nothing is typed and the schema publishes no object", async () => {
+    const { program, given } = built([IMPORT, SYNC]);
+    await program.parseAsync(["widgets", "import"], { from: "user" });
+    // The control: an object input with nothing typed is an empty object.
+    await program.parseAsync(["widgets", "sync"], { from: "user" });
+    expect(given).toEqual([undefined, {}]);
+  });
+
   it("takes --data's keys unchecked where the schema publishes no shape", async () => {
     const { program, given } = built([IMPORT]);
     await program.parseAsync(
