@@ -180,6 +180,8 @@ const route = createPublicContentRoute({
 
 export const generateStaticParams = route.generateStaticParams;
 export const generateMetadata = route.generateMetadata;
+// Under Cache Components, see "Under Cache Components" below.
+export const instant = false;
 export default route.ContentPage;
 ```
 
@@ -239,6 +241,8 @@ const route = createPublicContentRoute({
 
 export const generateStaticParams = route.generateStaticParams;
 export const generateMetadata = route.generateMetadata;
+// Under Cache Components, see "Under Cache Components" below.
+export const instant = false;
 export default route.ContentPage;
 ```
 
@@ -477,40 +481,36 @@ themselves, so their pages are exported as they are:
   `create-nextly-app` registers them (`src/nextly/cached-read.ts`), and blocks
   that never read the request. A read still waiting when the build stops fails
   the build, where it used to leave a part to fill at request time.
-- Under Cache Components, hold your root layout's `<body>` in a `<Suspense>`.
-  A page the build kept is drawn again on its first visit after a write that
-  expires it, such as a database seeded or edited after `next build` on a
-  fresh deploy. That draw is a prerender too, and a read in it that isn't
-  cached, with no boundary above it, answers 500 on every visit. A boundary
-  that holds the body lets the page finish on the request instead. React never
-  sends that boundary hidden, so the page still arrives whole, and a page
-  whose reads are all cached is still kept whole. Without Cache Components it
-  changes nothing.
+- Under Cache Components, export `instant = false` from the page file of
+  each route `createPublicContentRoute`, `createPublicContentPage` or
+  `createPublicBlocksPage` fills. For an address the build didn't list, Next.js
+  sends the route's shell first, and that shell is empty, since the page waits
+  for its address with no boundary above it. Next.js accepts an empty shell
+  while `next build` makes it, but a write that expires something the shell
+  read (a cached read in your root layout, such as the page builder's site
+  code, or any write on a database seeded after `next build`, as on a fresh
+  deploy) makes it draw the shell again on the next visit, and there it
+  refuses an empty one unless the route says it may wait for its page. Every
+  page it has to draw again then answers 500. `instant = false` says so, and
+  changes neither how the page renders nor what is kept. Without Cache
+  Components, Next.js refuses the export, and nothing needs it.
 
-```tsx title="app/layout.tsx"
-import { Suspense } from "react";
-
-export default function RootLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
-  return (
-    <html lang="en">
-      <Suspense>
-        <body>{children}</body>
-      </Suspense>
-    </html>
-  );
-}
+```tsx title="app/[[...slug]]/page.tsx"
+export const instant = false;
 ```
+
+- Don't hold your root layout's `<body>` in a `<Suspense>` for this. Next.js
+  takes a boundary above the body as leave to send the page's first bytes, and
+  its status, before the page has decided anything, so an address that
+  doesn't exist answers 200 to crawlers too, where without one they get a 404.
 
 A page that isn't there (an unknown slug, or an entry that is unpublished or
 the visitor may not read) renders your not-found page with
-`<meta name="robots" content="noindex">`. Under Cache Components the static
-shell is sent before the route knows the entry is missing, so the HTTP status
-is already 200; a public blocks page with no `notFound` of yours, which
-renders with no boundary, answers 404. A route that reads with access
+`<meta name="robots" content="noindex">`. Under Cache Components a browser is
+sent the route's shell before the route knows the entry is missing, so the
+HTTP status is already 200. A crawler named in `htmlLimitedBots` (below) is
+answered with the whole page instead, so a public route with no `notFound` of
+yours, which renders with no boundary, answers it 404. A route that reads with access
 enforced, such as
 `createContentRoute` or `createBlocksPage`, decides on every request, so it
 answers 200 with `noindex` every time, crawlers included. Next.js answers a

@@ -18,7 +18,7 @@
  * find, and a fixture with a tag in each form keep it from passing by reading nothing.
  */
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep, win32, type PlatformPath } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
@@ -137,12 +137,25 @@ function tagsInSource(
   return found;
 }
 
+/**
+ * `file` named by its path from the repository root, with `/` between its parts as the lists
+ * above are written, whatever the platform's separator. Named by `relative` alone, every file
+ * on Windows reads `packages\nextly\...`, which no entry matches.
+ */
+function repoPath(
+  file: string,
+  root: string = REPO,
+  paths: Pick<PlatformPath, "relative" | "sep"> = { relative, sep }
+): string {
+  return paths.relative(root, file).split(paths.sep).join("/");
+}
+
 /** {@link tagsInSource} over one file, named by its path from the repository root. */
 function tagsIn(
   file: string,
   counts: (comment: string, under: string) => boolean
 ): string[] {
-  return tagsInSource(readFileSync(file, "utf8"), relative(REPO, file), counts);
+  return tagsInSource(readFileSync(file, "utf8"), repoPath(file), counts);
 }
 
 /** The doc comment right above `declaration` in `file`, or "" where there is none. */
@@ -212,10 +225,19 @@ describe("review workflows' public surface", () => {
     ]);
   });
 
+  it("names a file from the repository root with `/`, on Windows too", () => {
+    // The lists are written with `/`; a name spelled with `\` matches none of them.
+    expect(
+      repoPath(
+        "D:\\a\\nextly\\nextly\\packages\\nextly\\src\\config.ts",
+        "D:\\a\\nextly\\nextly\\",
+        win32
+      )
+    ).toBe("packages/nextly/src/config.ts");
+  });
+
   it("keeps the plugin workflow service and its SDK types experimental", () => {
-    const scanned = [...workflowOnly, ...shared].map(file =>
-      relative(REPO, file)
-    );
+    const scanned = [...workflowOnly, ...shared].map(file => repoPath(file));
     for (const { file, declaration } of STAYS_EXPERIMENTAL) {
       expect(scanned).not.toContain(file);
       expect(docAbove(file, declaration), file).toContain("@experimental");

@@ -181,6 +181,12 @@ the build stops with an error naming the file and the line to add. With Cache
 Components off, nothing changes, and the file is not needed. A `read` you pass to
 `<SiteCode>` yourself is used as given.
 
+Saving the site code expires every page that carries it, and the shell your public
+catch-all route sends for an address the build didn't list. Export `instant = false`
+from that route's page file, or Next.js refuses the empty shell when it draws it again,
+and the pages it draws again answer 500: see
+[Let the route wait for its page](/docs/page-builder#let-the-route-wait-for-its-page).
+
 ### It keeps itself out of the admin
 
 The admin, the editor's canvas and the preview pane are all served from your site's

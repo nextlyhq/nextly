@@ -11,6 +11,7 @@ import {
   operationNeedsPerson,
   operationNotTrusted,
   operationPlanChanged,
+  operationStoppedAtChangedTarget,
 } from "../../errors/areas/operations";
 
 import type { ErrorCases } from "./types";
@@ -24,4 +25,6 @@ export const OPERATION_CASES = {
   OPERATION_NOT_TRUSTED: () =>
     operationNotTrusted(["media", "orphans"], "maintenance"),
   OPERATION_PLAN_CHANGED: () => operationPlanChanged(["events", "abandon"]),
+  OPERATION_STOPPED_AT_CHANGED_TARGET: () =>
+    operationStoppedAtChangedTarget(["events", "abandon"]),
 } satisfies ErrorCases;

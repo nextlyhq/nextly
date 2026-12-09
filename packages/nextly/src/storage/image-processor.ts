@@ -100,7 +100,7 @@ const hexByte = (value: number): string =>
  * keeps one request from taking hundreds of megabytes. Lower than sharp's own
  * default of about 268 million, which is set for batch work.
  */
-const COPY_PIXEL_LIMIT = 50_000_000;
+export const COPY_PIXEL_LIMIT = 50_000_000;
 
 /** A format a resized copy is written in. */
 export type ImageCopyFormat = "avif" | "webp" | "jpeg" | "png";

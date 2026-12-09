@@ -21,6 +21,7 @@ import {
   WEBHOOK_DRAIN_GRANT,
   type SystemPermission,
 } from "../../domains/auth/system-write-policy";
+import type { AccessOperation } from "../../services/access/types";
 
 import type { RunTarget } from "./setup-only";
 
@@ -31,7 +32,8 @@ export type CommandNeed =
   /** An action on a collection or a Single, asked through its gate. */
   | {
       kind: "entity";
-      action: "read" | "update";
+      /** Any action the entity's gate judges, its code-defined rules included. */
+      action: AccessOperation;
       entity: { kind: "collection" | "single"; slug: string };
       /**
        * The languages the command writes: one it names, kept under that name; the exact names it
@@ -104,6 +106,8 @@ export const COMMAND_NEEDS: Readonly<
   "media orphans": () => [system(SYSTEM_WRITE_POLICY.media.delete)],
   "media remove-sizes": () => [system(SYSTEM_WRITE_POLICY.media.delete)],
   "media reindex-usage": () => [system(SYSTEM_WRITE_POLICY.media.update)],
+  // Stores admin thumbnails and records them on media items: an update.
+  "media make-thumbnails": () => [system(SYSTEM_WRITE_POLICY.media.update)],
   // The retention pass the admin's drain route runs, held to that route's grant.
   "webhooks:prune": () => [system(WEBHOOK_DRAIN_GRANT)],
   // Judged per collection and Single by the commands themselves.
