@@ -614,9 +614,9 @@ describe("the before and after of a safe setting", () => {
       within(fields)
         .getAllByRole("listitem")
         .map(li => li.textContent)
-    ).toEqual(["Application Name", "Site Url"]);
+    ).toEqual(["Site name", "Site Url"]);
     expect(fields.textContent).toContain(
-      "Only the fields’ names are kept here. Before and after are kept only for role names, permissions, on/off switches and the site name."
+      "Only the fields’ names are kept here, except old → new for a role’s name and permissions, a few on/off switches and the site name."
     );
     cleanup();
     ({ dialog } = open(
@@ -628,6 +628,42 @@ describe("the before and after of a safe setting", () => {
       })
     ));
     expect(beforeAndAfter(dialog)).toEqual(["Site name  Not set → Acme"]);
+  });
+
+  it("names a setting's field the same way in its chip as in its before and after", () => {
+    const { dialog } = open(
+      siteRenamed({
+        kind: { id: "settings", label: "Settings" },
+        target: { kind: "settings", slug: "settings", label: "Desk phone" },
+        facts: {
+          area: "user-fields",
+          values: {
+            required: { before: false, after: true },
+            isActive: { before: true, after: false },
+          },
+        },
+        changedFields: ["label", "required", "isActive"],
+      })
+    );
+    expect(beforeAndAfter(dialog)).toEqual([
+      "Required  Off → On",
+      "Active  On → Off",
+    ]);
+    const chips = within(
+      within(dialog).getByRole("region", { name: "Changed fields" })
+    )
+      .getAllByRole("listitem")
+      .map(li => li.textContent);
+    expect(chips).toEqual(["Label", "Required", "Active"]);
+  });
+
+  it("names a content type's field by its own key, even one a setting shares", () => {
+    const { dialog } = open(personSave({ changedFields: ["isActive"] }));
+    expect(
+      within(within(dialog).getByRole("region", { name: "Changed fields" }))
+        .getAllByRole("listitem")
+        .map(li => li.textContent)
+    ).toEqual(["Is Active"]);
   });
 
   it("an unlisted change keeps its field names only, with the plain footnote", () => {

@@ -454,14 +454,28 @@ export interface ValueChangeLine {
   after: ValueText;
 }
 
-/** The safe settings' fields by the words a reader knows them by. */
-const VALUE_LABELS: Readonly<Record<string, string>> = {
+/**
+ * The safe settings' fields by the words a reader knows them by on their own
+ * screens: one name for each, wherever the activity panel names it.
+ */
+const SETTING_LABELS: Readonly<Record<string, string>> = {
   name: "Name",
   applicationName: "Site name",
   enabled: "Enabled",
   required: "Required",
   isActive: "Active",
 };
+
+/**
+ * A setting's field by the name its own screen gives it ("applicationName"
+ * is the "Site name"), or undefined for a field these don't name. For a
+ * settings row only: a content type's field of the same key is its own.
+ */
+export function settingFieldLabel(field: string): string | undefined {
+  return Object.hasOwn(SETTING_LABELS, field)
+    ? SETTING_LABELS[field]
+    : undefined;
+}
 
 /** One side in words: a switch On or Off, text as it is, none "Not set". */
 function valueText(value: unknown): ValueText | undefined {
@@ -488,9 +502,7 @@ export function valueChangeLines(
     const before = valueText(pair.before);
     const after = valueText(pair.after);
     if (!before || !after) return [];
-    const label = Object.hasOwn(VALUE_LABELS, field)
-      ? VALUE_LABELS[field]
-      : sentenceCase(field);
+    const label = settingFieldLabel(field) ?? sentenceCase(field);
     return [{ field, label, before, after }];
   });
 }

@@ -20,6 +20,7 @@ import {
   browserWords,
   factLines,
   permissionMovesOf,
+  settingFieldLabel,
   valueChangeLines,
   type PermissionMoves,
   type ValueChangeLine,
@@ -357,6 +358,8 @@ function PermissionMoveLists({
  */
 interface ChangedFieldsProps {
   fields: readonly string[];
+  /** A field's name in words, as the rest of the panel names it. */
+  labelOf: (field: string) => string;
   /** Whether the entry's own History holds the before and after. */
   historyHolds: boolean;
   /** Whether the row keeps the before and after of a safe setting. */
@@ -365,6 +368,7 @@ interface ChangedFieldsProps {
 
 function ChangedFields({
   fields,
+  labelOf,
   historyHolds,
   keepsValues,
 }: ChangedFieldsProps): JSX.Element {
@@ -376,7 +380,7 @@ function ChangedFields({
             key={field}
             className="inline-flex min-h-6 items-center rounded-[5px] border border-border bg-card px-2 text-[12.5px]"
           >
-            {humanizeFieldName(field)}
+            {labelOf(field)}
           </li>
         ))}
       </ul>
@@ -384,7 +388,7 @@ function ChangedFields({
         <Lock className="mt-0.5 size-3 shrink-0" aria-hidden />
         <span>
           {keepsValues
-            ? "Only the fields’ names are kept here. Before and after are kept only for role names, permissions, on/off switches and the site name."
+            ? "Only the fields’ names are kept here, except old → new for a role’s name and permissions, a few on/off switches and the site name."
             : "Only the fields’ names are kept here, never what they held."}
           {historyHolds
             ? " The before and after are in the entry’s History."
@@ -393,6 +397,17 @@ function ChangedFields({
       </p>
     </Section>
   );
+}
+
+/**
+ * A changed field's name in words: on a settings row, the name its screen
+ * gives it, the one the "Before and after" lines use; otherwise the field's
+ * key made readable, as every admin surface names a content field.
+ */
+function changedFieldLabel(item: ActivityLogItem, field: string): string {
+  const setting =
+    item.target?.kind === "settings" ? settingFieldLabel(field) : undefined;
+  return setting ?? humanizeFieldName(field);
 }
 
 /** What the panel shows: a row, a read in progress, or a row it can't show. */
@@ -466,6 +481,7 @@ function RowDetails({
       {fields.length > 0 && (
         <ChangedFields
           fields={fields}
+          labelOf={field => changedFieldLabel(item, field)}
           historyHolds={wayIn?.history === true}
           keepsValues={values.length > 0}
         />
