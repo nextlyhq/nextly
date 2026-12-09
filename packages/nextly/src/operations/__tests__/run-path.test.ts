@@ -667,6 +667,7 @@ describe("the site's data as a boundary, not a default", () => {
         update: method("update"),
         delete: method("delete"),
         bulkDelete: method("bulkDelete"),
+        duplicate: method("duplicate"),
         updateSingle: method("updateSingle"),
         versions: { restore: method("versions.restore") },
         users: { find: method("users.find"), create: method("users.create") },
@@ -1149,8 +1150,8 @@ describe("the site's data as a boundary, not a default", () => {
     expect(fake.calls[1]?.args._rev).toBe("9");
   });
 
-  it("hands the version the plan read to the write of the plan's own entry, and to no other", async () => {
-    const fake = fakeNextly();
+  it("hands the version the plan read to the write of the plan's own entry, and to no other, and the one its save confirmed after", async () => {
+    const fake = revisingNextly("7");
     const outcome = await runWith(
       fake.nextly,
       () => Promise.resolve(),
@@ -1168,7 +1169,7 @@ describe("the site's data as a boundary, not a default", () => {
         await n.update({
           collection: "posts",
           id: "128",
-          data: { title: "C", _rev: "7" },
+          data: { title: "C", _rev: "8" },
         });
         return { id: "128" };
       },
@@ -1177,7 +1178,7 @@ describe("the site's data as a boundary, not a default", () => {
     expect(outcome).toMatchObject({ status: "done" });
     expect(
       fake.calls.map(c => (c.args.data as { _rev?: string })._rev)
-    ).toEqual(["7", undefined, "7"]);
+    ).toEqual(["7", undefined, "8"]);
   });
 
   it("refuses a write of the plan's own entry that names another version than the plan read", async () => {
@@ -1829,6 +1830,194 @@ describe("the site's data as a boundary, not a default", () => {
     );
     expect(outcome).toMatchObject({ status: "done" });
     expect(fake.calls.map(c => c.method)).toEqual(["find"]);
+  });
+
+  /**
+   * A service that checks a save's version, entry by entry, and moves the
+   * entry's version on, as the collection service does; its answer names the
+   * new version (`item._rev`), or, with `"none"`, names none.
+   */
+  function revisingNextly(start: string, answer: "rev" | "none" = "rev") {
+    const stored = new Map<string, string>();
+    return fakeNextly({
+      update: args => {
+        const key = `${String(args.collection)}/${String(args.id)}`;
+        const now = stored.get(key) ?? start;
+        const given = (args.data as { _rev?: string } | undefined)?._rev;
+        if (given !== undefined && given !== now) {
+          return Promise.reject(staleVersion());
+        }
+        const next = String(Number(now) + 1);
+        stored.set(key, next);
+        return Promise.resolve({
+          item:
+            answer === "rev" ? { id: args.id, _rev: next } : { id: args.id },
+        });
+      },
+    });
+  }
+
+  it("hands a second save of the plan's target the version its own first save confirmed, never a stop", async () => {
+    const fake = revisingNextly("7");
+    const outcome = await runWith(
+      fake.nextly,
+      () => Promise.resolve(),
+      async n => {
+        await n.update({
+          collection: "posts",
+          id: "128",
+          data: { title: "A" },
+        });
+        await n.update({
+          collection: "posts",
+          id: "128",
+          data: { title: "B" },
+        });
+        return { id: "128" };
+      },
+      { collection: "posts", id: "128", rev: "7" }
+    );
+    expect(outcome).toMatchObject({ status: "done", exitCode: 0 });
+    expect(
+      fake.calls.map(c => (c.args.data as { _rev?: string })._rev)
+    ).toEqual(["7", "8"]);
+  });
+
+  it("still stops a second save where someone else saved the target in between (control)", async () => {
+    const fake = revisingNextly("7");
+    const outcome = await runWith(
+      fake.nextly,
+      () => Promise.resolve(),
+      async n => {
+        await n.update({
+          collection: "posts",
+          id: "128",
+          data: { title: "A" },
+        });
+        // Someone else's save, between the two: the stored version moves on.
+        await fake.nextly.update({
+          collection: "posts",
+          id: "128",
+          data: { title: "Theirs" },
+        });
+        await n.update({
+          collection: "posts",
+          id: "128",
+          data: { title: "B" },
+        });
+        return { id: "128" };
+      },
+      { collection: "posts", id: "128", rev: "7" }
+    );
+    expect(codeOf(outcome)).toBe("OPERATION_STOPPED_AT_CHANGED_TARGET");
+  });
+
+  it("refuses a second save of the plan's target where the first reported no version to hold it to", async () => {
+    const fake = revisingNextly("7", "none");
+    const outcome = await runWith(
+      fake.nextly,
+      () => Promise.resolve(),
+      async n => {
+        await n.update({
+          collection: "posts",
+          id: "128",
+          data: { title: "A" },
+        });
+        await n.update({
+          collection: "posts",
+          id: "128",
+          data: { title: "B" },
+        });
+        return { id: "128" };
+      },
+      { collection: "posts", id: "128", rev: "7" }
+    );
+    expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
+    expect(fake.calls).toHaveLength(1);
+  });
+
+  it("lets a run duplicate the plan's own entry, which it only reads as the copy's source", async () => {
+    const fake = fakeNextly();
+    const outcome = await runWith(
+      fake.nextly,
+      () => Promise.resolve(),
+      n => n.duplicate({ collection: "posts", id: "128" }),
+      { collection: "posts", id: "128", rev: "7" }
+    );
+    expect(outcome).toMatchObject({ status: "done" });
+    expect(fake.calls.map(c => c.method)).toEqual(["duplicate"]);
+  });
+
+  it("ends a stopped run with its own refusal, asking the rules nothing more, where planning again fails", async () => {
+    const fake = fakeNextly({ update: () => Promise.reject(staleVersion()) });
+    const plan = spiesOf(fixtures.publish).plan;
+    plan?.mockImplementationOnce(() =>
+      Promise.resolve({
+        steps: ["Publish"],
+        triggers: [],
+        target: { id: "128" },
+        version: { collection: "posts", id: "128", rev: "7" },
+      })
+    );
+    plan?.mockImplementationOnce(() =>
+      Promise.reject(new Error("planning again failed"))
+    );
+    spiesOf(fixtures.publish).run.mockImplementationOnce(context =>
+      context.site === null
+        ? Promise.resolve(null)
+        : context.site.nextly.update({
+            collection: "posts",
+            id: "128",
+            data: { title: "C" },
+          })
+    );
+    const rules = recordingRules(world);
+    const outcome = await list.run(
+      {
+        operation: "posts.publish",
+        input: { id: "128" },
+        door: "local",
+        caller: personCaller(world, ALL_PERMISSIONS),
+      },
+      { approval: rules, site: { forAccess: () => ({ nextly: fake.nextly }) } }
+    );
+    expect(outcome).toMatchObject({ status: "refused", exitCode: 2 });
+    expect(codeOf(outcome)).toBe("OPERATION_STOPPED_AT_CHANGED_TARGET");
+    expect(outcome.plan).toBeUndefined();
+    // Asked once, about the run; never about a plan that could not be made.
+    expect(rules.questions).toHaveLength(1);
+  });
+
+  it("ends a call whose nested option throws when read as that rejection, never a throw", async () => {
+    const fake = fakeNextly();
+    let threw = false;
+    let answer: Promise<unknown> | undefined;
+    const outcome = await runWith(
+      fake.nextly,
+      () => Promise.resolve(),
+      async n => {
+        const documents = [
+          {
+            get document(): unknown {
+              throw new Error("a document that throws when read");
+            },
+          },
+        ];
+        try {
+          answer = (
+            n.workflows as unknown as { stepMany(a: unknown): Promise<unknown> }
+          ).stepMany({ step: "approve", documents });
+        } catch {
+          threw = true;
+        }
+        await answer?.catch(() => undefined);
+        return { id: "128" };
+      }
+    );
+    expect(outcome).toMatchObject({ status: "done" });
+    expect(threw).toBe(false);
+    await expect(answer).rejects.toThrow("a document that throws when read");
+    expect(fake.calls).toEqual([]);
   });
 
   it("refuses a call through the handle once the run has ended", async () => {
