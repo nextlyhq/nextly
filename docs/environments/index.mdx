@@ -1,0 +1,131 @@
+---
+title: Environments
+description: Every Nextly site has one role, local, preview, staging or production, set by its deploy and remembered by its database.
+---
+
+<Callout type="info">
+  Site roles are `@experimental`: the names and the stamp's shape may still
+  change before the feature is finished.
+</Callout>
+
+Every running Nextly site has exactly one **role**. The role says which copy of the site this is,
+so the site can behave safely for it: a staging site shouldn't email real customers or call
+production's webhooks.
+
+## The four roles
+
+| Role         | What it is                                                         |
+| ------------ | ------------------------------------------------------------------ |
+| `local`      | The database is on your machine, for development                   |
+| `preview`    | One per pull request, short-lived, with sample or masked content   |
+| `staging`    | A long-lived copy of production, for testing and preparing content |
+| `production` | The real site. There is exactly one                                |
+
+## How a site gets its role
+
+The role is decided once, when the site starts, in this order:
+
+1. **`NEXTLY_SITE_ROLE`**, when it holds one of the four roles. Set it in your deploy's
+   environment: `NEXTLY_SITE_ROLE=staging`.
+2. **The host's own signal**, when there is no `NEXTLY_SITE_ROLE`. On Vercel:
+   - `VERCEL_ENV=production` is `production`;
+   - `VERCEL_ENV=preview` is `preview`;
+   - `VERCEL_ENV=development` (`vercel dev`, `vercel env pull`) is `local`;
+   - a custom environment named `staging` (`VERCEL_TARGET_ENV=staging`) is `staging`.
+
+   Other hosts are added once their signals have been checked. Until then, set
+   `NEXTLY_SITE_ROLE` there.
+
+3. **Where the database is**, when neither says anything. A database on this machine (a SQLite
+   file, a Unix socket, `localhost`, a loopback address or `host.docker.internal`) is `local` under
+   `next dev` and `production` under `next start`. Any other database is `production`.
+
+So a site on one server, beside its own database, is `production` under `next start` with nothing
+set, and keeps sending its email. On a server whose role you know, set `NEXTLY_SITE_ROLE` anyway:
+it says so plainly, wherever the database is.
+
+The start-up log says the role and where it came from:
+
+```text
+Site role: staging, from NEXTLY_SITE_ROLE; the database's stamp agrees.
+```
+
+### A value that isn't a role
+
+If `NEXTLY_SITE_ROLE` holds anything else (`prod`, `Production`), the site doesn't guess. It takes
+its role from the host or the database as above, starts **held**, and the start-up log names the
+value and the four roles.
+
+## The stamp
+
+The first time a site starts on a database, it **stamps** the database with:
+
+- its role, and where the role came from;
+- the site ID;
+- the time;
+- the host's identity for the project, where the host gives one (Vercel's `VERCEL_PROJECT_ID`);
+- a fingerprint of where the site keeps its media, never the place itself.
+
+On a host that runs `nextly migrate` in its build, the deploy's first `migrate` writes the stamp
+instead, when `NEXTLY_SITE_ROLE` or the host names the role. Where only the database's place would
+decide, the first start writes it, since the role then depends on `next dev` or `next start`.
+
+The stamp stays with the database: a copy of the database carries it. A database stamped
+`production` or `staging` keeps that role wherever it goes. Nothing relabels a stamp: no command,
+import, copy, restore or setting writes it.
+
+An existing site is stamped by its first start on this release, the same way, and is not held for
+want of a stamp.
+
+## Held
+
+A site starts **held** when:
+
+- its role differs from its database's stamp, such as a copy of production's database started as
+  staging, or a database stamped `production` by its server started under `next dev`;
+- both say `production`, but the host's project is another one, such as production's database
+  deployed to a second Vercel project;
+- `NEXTLY_SITE_ROLE` isn't a role.
+
+The stamp is never changed by a held start. For now, a held start is named in the start-up log;
+keeping a held site's email, webhooks and other sends waiting, and the admin's banner, come in a
+later release. The log names the stamp and this start's role:
+
+```text
+This database is stamped production; this start says local. The stamp is unchanged. The site started held.
+```
+
+## The role and the run mode
+
+The role is not the run mode. `next dev` and `next start` keep deciding what they decide today: the
+Schema Builder is off under `next start`, whatever the role, and build output and caching follow the
+run mode. A staging site runs in production mode.
+
+The run mode decides the role in one case only: a database on this machine with nothing set, as
+above.
+
+| You run                                         | Role         |
+| ----------------------------------------------- | ------------ |
+| `next dev` on a local SQLite file               | `local`      |
+| `next start` on the same server as the database | `production` |
+| `next start` with `NEXTLY_SITE_ROLE=staging`    | `staging`    |
+| A Vercel preview deployment                     | `preview`    |
+| `next dev` on a remote database, nothing set    | `production` |
+
+## In plugins
+
+A plugin reads the role and whether the site is held through its context, and can't change either:
+
+```ts
+const { role, held } = await ctx.site.read();
+if (role !== "production" || held) {
+  // Keep this plugin's own outgoing effects, such as search pings, waiting.
+}
+```
+
+The types are `PluginSiteView`, `PluginSiteReading` and `SiteRole` from `@nextlyhq/plugin-sdk`.
+
+## Next
+
+- [Safety defaults](/docs/environments/safety-defaults): what each role does with email, webhooks
+  and search.

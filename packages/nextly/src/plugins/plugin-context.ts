@@ -41,6 +41,7 @@ import {
   useRecipientDigester,
 } from "../domains/email/queued-send-changes";
 import { pluginKeyScope, scopedSender } from "../domains/email/send-claims";
+import type { SiteRole } from "../domains/environments/role/roles";
 import type { FieldGroupRegistryService } from "../domains/field-groups/services/field-group-registry-service";
 import type { JobRegistry } from "../domains/jobs/job-registry";
 import type { JobsPassDatabase } from "../domains/jobs/jobs-runner";
@@ -851,6 +852,33 @@ function readEventsAs(
   });
 }
 
+/**
+ * @experimental What `ctx.site.read()` answers. Frozen.
+ */
+export interface PluginSiteReading {
+  /** The site's one role, decided at start from its deploy. */
+  readonly role: SiteRole;
+  /**
+   * Whether the site started held: its deploy and its database's stamp
+   * disagree (a copied database), or its role setting holds no role. A held
+   * site keeps its outgoing sends waiting until a person says what it is.
+   */
+  readonly held: boolean;
+}
+
+/**
+ * @experimental The read-only `site` view of the plugin context.
+ */
+export interface PluginSiteView {
+  /**
+   * The site's role and whether it is held: decided once, at the first ask
+   * after the database connects, and the same answer at every later one. A
+   * promise because a plugin's `init` can run before the start decides it;
+   * asking then decides it.
+   */
+  read(): Promise<PluginSiteReading>;
+}
+
 export interface PluginContext {
   /**
    * @public Core services with full TypeScript autocomplete — the managed,
@@ -976,6 +1004,15 @@ export interface PluginContext {
 
   /** @experimental Logger for plugin diagnostics. */
   logger: Logger;
+
+  /**
+   * @experimental The site this plugin runs in: its role and whether it is
+   * held, to read and never to set. A plugin with outgoing side effects of its
+   * own (search pings, a newsletter) holds them outside `production` and while
+   * the site is held; email sent through core's email service follows core's
+   * rules without the plugin asking.
+   */
+  site: PluginSiteView;
 
   /**
    * @public Post-commit, observe-only, best-effort event bus.
@@ -2445,6 +2482,24 @@ function fieldsBySlug<R extends { slug: string }, F>(
   return new Map(records.map(record => [record.slug, fieldsOf(record)]));
 }
 
+/**
+ * The context's `site` view: the role service's answer, narrowed to what a
+ * plugin reads and frozen, so a plugin can neither set the role nor change
+ * the answer another reader gets. The service is loaded on the first read,
+ * so a context that never asks does not load it.
+ */
+function pluginSiteView(): PluginSiteView {
+  return Object.freeze({
+    async read(): Promise<PluginSiteReading> {
+      const { currentSiteRole } = await import(
+        "../domains/environments/role/current"
+      );
+      const state = await currentSiteRole();
+      return Object.freeze({ role: state.role, held: state.held });
+    },
+  });
+}
+
 export function createPluginContext(
   getServiceFn: <T extends PluginServiceName>(
     name: T
@@ -3296,6 +3351,9 @@ export function createPluginContext(
     // as the secrets helper's is.
     // Under the same name as its webhooks: a plugin expires its own tags.
     cache: createPluginCache(owner),
+    // The site's role and held state, read-only. A plain frozen object, as it
+    // holds no per-request state; the role service keeps the one answer.
+    site: pluginSiteView(),
     webhooks: createPluginWebhooks(
       owner,
       () => asSecretsAdapter(getServiceFn("adapter")),

@@ -1,0 +1,221 @@
+/**
+ * The stamp's store: what may write the stamp, and what it refuses.
+ *
+ * - Exactly two writers change a stamp: adopting a copy and the development
+ *   mark. The first stamp's write never changes one that is there, and the
+ *   row's key is written in no other source file, so nothing else can reach
+ *   the row.
+ * - The development mark is refused on a `staging` or `production` stamp,
+ *   naming the stamp and leaving the row byte for byte as it was; it is set
+ *   on `local` and `preview` stamps and on a database with no stamp, and the
+ *   first stamp keeps a mark already there.
+ * - Adopting keeps the stamp it replaced as `adoptedFrom`, and changes
+ *   nothing where the stamp moved since the caller read it.
+ * - A row this release can't read is written by none of them.
+ */
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { describe, expect, it } from "vitest";
+
+import { fakeMeta } from "../../usage-data/__tests__/fake-meta";
+import type { SiteRole } from "../role/roles";
+import type { SiteStamp } from "../stamp/shape";
+import * as store from "../stamp/store";
+import {
+  adoptStamp,
+  readSiteRecord,
+  setDevelopmentMark,
+  writeFirstStamp,
+} from "../stamp/store";
+
+const KEY = "site.stamp";
+
+function stamp(role: SiteRole, at = "2026-12-09T10:00:00.000Z"): SiteStamp {
+  return {
+    role,
+    roleSource: "config",
+    siteId: "0123456789abcdef0123456789abcdef",
+    stampedAt: at,
+    stampedBy: "start",
+    hostProject: null,
+    storageFingerprint: "sha256:00",
+    adoptedFrom: null,
+  };
+}
+
+function stamped(role: SiteRole) {
+  return fakeMeta({
+    [KEY]: { v: 1, stamp: stamp(role), developmentMark: null },
+  });
+}
+
+const MARK = { by: "sara@example.com", at: "2026-12-09T11:00:00.000Z" };
+
+describe("the stamp's writers", () => {
+  it("the store's writing functions are the first stamp and the two that change one", () => {
+    const writers = Object.entries(store)
+      .filter(([, value]) => typeof value === "function")
+      .map(([name]) => name)
+      .sort();
+    expect(writers).toEqual([
+      "adoptStamp",
+      "readSiteRecord",
+      "refusesDevelopmentMark",
+      "setDevelopmentMark",
+      "writeFirstStamp",
+    ]);
+  });
+
+  it("the first stamp's write never changes a stamp that is there", async () => {
+    const meta = stamped("production");
+    const before = meta.rows.get(KEY);
+    const found = await writeFirstStamp(
+      meta,
+      stamp("local", "2027-01-01T00:00:00.000Z")
+    );
+    expect(meta.rows.get(KEY)).toBe(before);
+    expect(found).toMatchObject({
+      kind: "present",
+      record: { stamp: { role: "production" } },
+    });
+    expect(meta.compareAndSet).not.toHaveBeenCalled();
+    expect(meta.insertIfAbsent).not.toHaveBeenCalled();
+  });
+
+  it("the first stamp's write makes the stamp where there is none", async () => {
+    const meta = fakeMeta();
+    const found = await writeFirstStamp(meta, stamp("local"));
+    expect(found).toMatchObject({
+      kind: "present",
+      record: { v: 1, stamp: stamp("local"), developmentMark: null },
+    });
+  });
+
+  it("the row's key is written in the store alone", () => {
+    const src = join(fileURLToPath(import.meta.url), "..", "..", "..", "..");
+    const storeFile = join(src, "domains", "environments", "stamp", "store.ts");
+    const naming: string[] = [];
+    const walk = (dir: string): void => {
+      for (const name of readdirSync(dir)) {
+        const path = join(dir, name);
+        if (statSync(path).isDirectory()) {
+          if (name !== "__tests__" && name !== "node_modules") walk(path);
+          continue;
+        }
+        if (!/\.tsx?$/.test(name) || /\.test(-d)?\.tsx?$/.test(name)) continue;
+        if (readFileSync(path, "utf8").includes(`"${KEY}"`)) {
+          naming.push(relative(src, path));
+        }
+      }
+    };
+    walk(src);
+    // The control: the store itself is found, so the walk reads the tree.
+    expect(naming).toEqual([relative(src, storeFile)]);
+  });
+});
+
+describe("the development mark", () => {
+  it.each(["staging", "production"] as const)(
+    "is refused on a %s stamp, naming it, and changes nothing",
+    async role => {
+      const meta = stamped(role);
+      const before = meta.rows.get(KEY);
+      const result = await setDevelopmentMark(meta, MARK);
+      expect(result).toEqual({ kind: "refused", stamp: stamp(role) });
+      expect(meta.rows.get(KEY)).toBe(before);
+      expect(meta.compareAndSet).not.toHaveBeenCalled();
+      expect(meta.insertIfAbsent).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(["local", "preview"] as const)(
+    "is set beside a %s stamp, which stays as it was",
+    async role => {
+      const meta = stamped(role);
+      expect(await setDevelopmentMark(meta, MARK)).toEqual({ kind: "set" });
+      const found = await readSiteRecord(meta);
+      expect(found).toMatchObject({
+        kind: "present",
+        record: { stamp: stamp(role), developmentMark: MARK },
+      });
+      // And taken away again.
+      expect(await setDevelopmentMark(meta, null)).toEqual({ kind: "set" });
+      expect(await readSiteRecord(meta)).toMatchObject({
+        record: { stamp: stamp(role), developmentMark: null },
+      });
+    }
+  );
+
+  it("is set on a database with no stamp, and the first stamp keeps it", async () => {
+    const meta = fakeMeta();
+    expect(await setDevelopmentMark(meta, MARK)).toEqual({ kind: "set" });
+    expect(await readSiteRecord(meta)).toMatchObject({
+      record: { stamp: null, developmentMark: MARK },
+    });
+    await writeFirstStamp(meta, stamp("local"));
+    expect(await readSiteRecord(meta)).toMatchObject({
+      record: { stamp: stamp("local"), developmentMark: MARK },
+    });
+  });
+});
+
+describe("adopting", () => {
+  it("replaces the stamp, keeping the one it replaced as adoptedFrom", async () => {
+    const meta = stamped("production");
+    const next = { ...stamp("staging"), stampedAt: "2026-12-10T00:00:00.000Z" };
+    const result = await adoptStamp(
+      meta,
+      stamp("production"),
+      next,
+      new Date("2026-12-10T00:00:00.000Z")
+    );
+    const { adoptedFrom: _none, ...replaced } = stamp("production");
+    expect(result).toEqual({
+      kind: "adopted",
+      stamp: {
+        ...next,
+        adoptedFrom: {
+          stamp: replaced,
+          adoptedAt: "2026-12-10T00:00:00.000Z",
+        },
+      },
+    });
+    expect(await readSiteRecord(meta)).toMatchObject({
+      record: { stamp: { role: "staging", adoptedFrom: { stamp: replaced } } },
+    });
+  });
+
+  it("changes nothing where the stamp is not the one expected", async () => {
+    const meta = stamped("production");
+    const before = meta.rows.get(KEY);
+    const result = await adoptStamp(
+      meta,
+      stamp("staging"),
+      stamp("preview"),
+      new Date()
+    );
+    expect(result.kind).toBe("stamp-moved");
+    expect(meta.rows.get(KEY)).toBe(before);
+  });
+});
+
+describe("a row this release can't read", () => {
+  it("is reported, and written by none of the writers", async () => {
+    const meta = fakeMeta({ [KEY]: { v: 2, stamp: "elsewhere" } });
+    const before = meta.rows.get(KEY);
+    expect(await readSiteRecord(meta)).toEqual({ kind: "unreadable" });
+    expect((await writeFirstStamp(meta, stamp("local"))).kind).toBe(
+      "unreadable"
+    );
+    expect(await setDevelopmentMark(meta, MARK)).toEqual({
+      kind: "unreadable",
+    });
+    expect(
+      (await adoptStamp(meta, stamp("local"), stamp("staging"), new Date()))
+        .kind
+    ).toBe("stamp-moved");
+    expect(meta.rows.get(KEY)).toBe(before);
+  });
+});
