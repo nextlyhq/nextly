@@ -1651,34 +1651,41 @@ async function registerServicesOnce(
   const metaService = getService("metaService");
   let metaRows: Promise<Record<string, unknown>> | undefined;
   const storedMeta = () => (metaRows ??= metaService.getAll());
-  await runStartStepsTogether(adapter.getCapabilities().dialect, [
-    // Before any plugin starts, as stored plugin secrets are.
-    () =>
-      resealKeysUnderCurrentSecret(
-        adapter,
-        pluginSettingsSecrets(env),
-        storedMeta
-      ),
-    // In production, until the install has an administrator, setup needs a
-    // token: an install with none gets one here, printed once to this output.
-    async () => {
-      if (env.NODE_ENV !== "production") return;
-      const { superAdminRoleHeld } = await import(
-        "../domains/users/services/last-super-admin"
-      );
-      const { getDialectTables } = await import("../database/index");
-      const { SETUP_TOKEN_META_KEY } = await import(
-        "../auth/setup-token/setup-token"
-      );
-      await issueSetupTokenAtBoot({
-        meta: metaService,
-        hasAdministrator: () =>
-          superAdminRoleHeld(adapter.getDrizzle(), getDialectTables()),
-        tokenStored: async () => SETUP_TOKEN_META_KEY in (await storedMeta()),
-        logger: resolvedLogger,
-      });
-    },
-  ]);
+  // A plan-only start reseals nothing and issues no token.
+  await runStartStepsTogether(
+    adapter.getCapabilities().dialect,
+    structure.planOnly
+      ? []
+      : [
+          // Before any plugin starts, as stored plugin secrets are.
+          () =>
+            resealKeysUnderCurrentSecret(
+              adapter,
+              pluginSettingsSecrets(env),
+              storedMeta
+            ),
+          // In production, until the install has an administrator, setup needs a
+          // token: an install with none gets one here, printed once to this output.
+          async () => {
+            if (env.NODE_ENV !== "production") return;
+            const { superAdminRoleHeld } = await import(
+              "../domains/users/services/last-super-admin"
+            );
+            const { getDialectTables } = await import("../database/index");
+            const { SETUP_TOKEN_META_KEY } = await import(
+              "../auth/setup-token/setup-token"
+            );
+            await issueSetupTokenAtBoot({
+              meta: metaService,
+              hasAdministrator: () =>
+                superAdminRoleHeld(adapter.getDrizzle(), getDialectTables()),
+              tokenStored: async () =>
+                SETUP_TOKEN_META_KEY in (await storedMeta()),
+              logger: resolvedLogger,
+            });
+          },
+        ]
+  );
 
   // ----------------------------------------
   // Layer 7: Initialize Plugins
@@ -1712,13 +1719,15 @@ async function registerServicesOnce(
     globalForReg.__nextly_pluginTeardown.map(entry => entry.plugin.name)
   );
   // Which plugins take part in keeping public addresses unique, against the
-  // set the last start ran with.
-  await recordBootParticipation(
-    adapter,
-    metaService,
-    storedMeta,
-    resolvedLogger
-  );
+  // set the last start ran with; a plan-only start records nothing.
+  if (!structure.planOnly) {
+    await recordBootParticipation(
+      adapter,
+      metaService,
+      storedMeta,
+      resolvedLogger
+    );
+  }
   // Which of the started plugins provides each capability, for code that asks
   // a provider at request time: the route helpers ask the page-metadata
   // provider for every page's head. From the same list, so a plugin that never
@@ -1815,7 +1824,8 @@ async function registerServicesOnce(
   // definition withdrew, here or in `nextly migrate`, and a workflow attached for the first time,
   // leave nothing else to signal from. Last, once the services are registered and the boot is
   // published, as the checks resolve them; a stop it cannot make is logged, never failing the boot.
-  await recheckReleasesInWorkflowScopes();
+  // A plan-only start stops no release.
+  if (!structure.planOnly) await recheckReleasesInWorkflowScopes();
 }
 
 // ============================================================
