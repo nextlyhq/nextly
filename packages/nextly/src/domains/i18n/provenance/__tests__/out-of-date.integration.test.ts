@@ -532,13 +532,30 @@ describe.each(getConfiguredTestDialects())(
         and: [{ column: "locale", op: "=", value: "fr" }],
       });
       await new Promise(resolve => setTimeout(resolve, 1100));
-      // Spanish copied from French.
+      // Spanish copied from French as French stands. The copy names the version it read: one
+      // that names none reads as out of date whatever its source's stamp says (above).
+      const frenchRead = await handler().getEntry({
+        collectionName: "posts",
+        entryId: id,
+        locale: "fr",
+        overrideAccess: true,
+      });
+      const copiedAt = (frenchRead.data as Record<string, unknown>)._rev;
+      expect(typeof copiedAt).toBe("string");
       await save(id, "es", {
         title: "Hola",
         summary: "Corto",
         _provenance: {
-          title: { origin: "copy", sourceLocale: "fr" },
-          summary: { origin: "copy", sourceLocale: "fr" },
+          title: {
+            origin: "copy",
+            sourceLocale: "fr",
+            sourceRevision: copiedAt,
+          },
+          summary: {
+            origin: "copy",
+            sourceLocale: "fr",
+            sourceRevision: copiedAt,
+          },
         },
       });
       await new Promise(resolve => setTimeout(resolve, 1100));
