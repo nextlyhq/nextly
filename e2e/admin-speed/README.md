@@ -22,7 +22,9 @@ What it counts, for each dialect:
   entry's edit page, each in a fresh tab: the admin API **requests**, the
   **rounds** (the longest chain of requests each sent after an earlier one
   answered), and the **statements** sent while the screen loads;
-- for Media, the same three counts, and its **pictures** (below).
+- for Media, the same three counts, and its **pictures** (below). A picture
+  is never an API request, even one the admin draws through its own media
+  route (`/admin/api/media/file/...`): it is counted with the pictures.
 
 Beside those counts it reports, for each screen and never against a pin, how
 many milliseconds after the load began the startup request was sent
