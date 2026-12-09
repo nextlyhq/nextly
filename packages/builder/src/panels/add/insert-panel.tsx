@@ -217,7 +217,8 @@ export function InsertPanel({
    */
   const [touchPressed, setTouchPressed] = React.useState(false);
   // The tile chosen last, by a click or Enter: its hover card hides until
-  // another tile is pointed at, so it never covers the block just added.
+  // another tile is pointed at, or the pointer leaves the tiles, so it never
+  // covers the block just added.
   const [picked, setPicked] = React.useState<TilePick | null>(null);
   // The panel's own element, which the popover anchors inside and treats as
   // "not outside".
@@ -374,9 +375,15 @@ export function InsertPanel({
       <CommandList
         className="nx-insert-panel__list"
         // A pointer that leaves the tiles returns the panel to rest; a
-        // keyboard highlight stays where the author left it.
+        // keyboard highlight stays where the author left it. At rest, the
+        // tile chosen last is no longer the one under the pointer, so the
+        // pointer coming back to it is pointing at it anew, and its card
+        // shows: hidden for good, the card of a tile that can't be added a
+        // second time (one Entry content per template) never said why.
         onPointerLeave={() => {
-          setMoved(current => (current === "pointer" ? null : current));
+          if (moved !== "pointer") return;
+          setMoved(null);
+          setPicked(null);
         }}
       >
         <CommandEmpty>{emptyStateText(tab, query)}</CommandEmpty>

@@ -150,16 +150,9 @@ async function holdsThrough(
   }: {
     opener: Locator;
     popup: Locator;
-    using: (popup: Locator) => Promise<{
-      pointer: Locator;
-      change: () => Promise<void>;
-      /**
-       * The height the change moves, where it is not the popup's own: a
-       * popup held to its room gives the change's height up from a part
-       * that scrolls inside it.
-       */
-      height?: () => Promise<number>;
-    }>;
+    using: (
+      popup: Locator
+    ) => Promise<{ pointer: Locator; change: () => Promise<void> }>;
   }
 ): Promise<void> {
   const from = await boxOf(opener);
@@ -175,10 +168,8 @@ async function holdsThrough(
 
   // Asked first: setting up may itself add or take away a row, and the
   // baseline below is what the change is measured from.
-  const used = await using(popup);
-  const { pointer, change } = used;
-  const contentHeight =
-    used.height ?? (() => popup.evaluate(element => element.scrollHeight));
+  const { pointer, change } = await using(popup);
+  const contentHeight = () => popup.evaluate(element => element.scrollHeight);
   await settled(page);
   const side = await popup.getAttribute("data-nx-popup-side");
   const before = await boxOf(popup);
@@ -616,15 +607,17 @@ test.describe("a builder popup holds still while its content changes", () => {
             await number.press("Enter");
             await expect(popup.getByRole("alert")).toBeVisible();
           },
-          // Opened low, the popup is held to its room, and its presets give
-          // up the height the refusal takes, scrolling inside themselves.
-          height: () =>
-            popup
-              .locator(".nx-spacing-popover__presets")
-              .evaluate(element => element.clientHeight),
         };
       },
     });
+    // Opened low, the popup is held to its room: the presets above the
+    // number kept their height, and the popup scrolls as a whole, so what
+    // the refusal pushed below its edge is reached by scrolling it.
+    const apply = page
+      .getByRole("dialog", { name: "Padding bottom" })
+      .getByRole("radio", { name: "All sides" });
+    await apply.scrollIntoViewIfNeeded();
+    await expect(apply).toBeInViewport();
   });
 
   test("the add picker, as its search narrows the blocks", async ({ page }) => {

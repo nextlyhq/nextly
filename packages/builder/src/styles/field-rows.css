@@ -226,10 +226,27 @@ fieldset.nx-inspector__fields {
  */
 .nx-style-inspector__in-field-tag {
   display: flex;
-  flex: 0 100 auto;
-  /* A word of it at least, cut with an ellipsis, never a lone letter. */
-  min-width: 3.5rem;
+  /*
+   * A word of it, 3.5rem, where the box has the room, and less where it
+   * hasn't: the tag gives its room up before the value, its unit and the
+   * label beside the box do. A container, so its width is the room the box
+   * gives it rather than its words: what the box needs at the least
+   * (min-content), which the row's label column is measured against, counts
+   * none of it. With a minimum width of its own the tag widened the box past
+   * what its value needs, and at the panel's narrowest and default widths
+   * the label beside it was cut to "He…" for Height.
+   */
+  flex: 0 1 3.5rem;
+  min-width: 0;
+  container-type: inline-size;
   padding-inline-end: 0.25rem;
+}
+
+/* Under a word's room the tag is not drawn at all: never a lone letter. */
+@container (max-width: 3.4rem) {
+  .nx-style-inspector__in-field-tag > * {
+    display: none;
+  }
 }
 
 /*
