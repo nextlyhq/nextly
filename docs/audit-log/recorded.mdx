@@ -94,6 +94,7 @@ These records keep the request's IP address and browser, which only owners see.
 | A background job's run | What ran, how it ended, its attempts and what they changed, counted (see [System runs](#system-runs)) |
 | A background job retried or cancelled by a person | The job by its id and type, which was done (retried, cancelled, or asked to stop after the attempt running it), and how many attempts it had made. Never its input or its error |
 | A scheduled release's run | Which release, how it ended and what its passes changed, counted (see [System runs](#system-runs)) |
+| An operation's run | Which operation, its plan, how it ended and its level (see [Operation runs](#operation-runs)) |
 
 ## System runs
 
@@ -207,6 +208,34 @@ person's, saying who cancelled the job, and the job's run, saying how it ended a
 changed. A Retry or Cancel asked again after it took effect writes nothing. A Cancel of a running
 job is recorded as the person asking the attempt running it to be its last; the job's run is
 recorded when that attempt ends.
+
+## Operation runs
+
+Each run of one of Nextly's operations that could change something is recorded once, whichever door
+it came through: the person's own machine, the site's command door, an AI app or a deploy. Refused
+runs are recorded too. A dry run, and an operation that only reads, are not.
+
+| Fact | What it says |
+|---|---|
+| Operation | The operation's ID, such as `users.invite` |
+| Plan | The ID of the latest plan made: the one it ran on or was refused on. Empty where no plan was made: a run refused before it was planned, or one whose planning failed. For a run whose target changed since its plan, the fresh plan made against what is there now, or the run's own plan where a fresh one couldn't be made |
+| Outcome | How it ended: `done`, `refused`, `out-of-date`, `held` (waiting for approval) or `failed` |
+| Level | How much the run could change: `draft`, `change` or `critical`. For a run that went ahead, the level of the plan it ran on, raised where its input or target raise it; for one that ended before a plan was made (refused or failed), the operation's declared level, with no raise applied |
+| Reason | For a run that did not go ahead, the error's code, never its message |
+
+The record names the person the run acted for, and an agent acting for them, and the door it
+came through (see [Agents, doors and approvals](/docs/audit-log#agents-doors-and-approvals)). It
+never keeps the run's input or anything the run read. It reads as "Sara Malik ran users.invite:
+done", "… refused (forbidden)" or "… held for approval", and an export names its action "Ran".
+
+Operation runs are shown to people holding **Read settings**. The Team activity card leaves them
+out: what a run changed is recorded on its own, as the person's.
+
+A run gets a record only when a person asked for it, so a run in a deploy pipeline, or one on a
+database with no administrator yet, gets none, even when it is refused: what it changes is recorded
+by its [system run](#system-runs). A run that only changes files in the project gets none either.
+The record is written once the run ends, after what it changed; if the process stops between the
+two, the run's own record is lost, while each change it made keeps its own.
 
 ## Agents
 

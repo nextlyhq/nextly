@@ -252,6 +252,17 @@ describe("csvHeader and csvRecord", () => {
     expect(
       activity({ action: "update" }, { kind: "settings", slug: "email" })
     ).toBe("Settings changed");
+    // An operation's run is a settings row too, and its action word wins.
+    expect(
+      activity(
+        { action: "run" },
+        {
+          kind: "settings",
+          slug: "operation-runs",
+          label: "posts publish",
+        }
+      )
+    ).toBe("Ran");
   });
 
   it("names a deployment by host and short commit, and a deleted target as one", () => {

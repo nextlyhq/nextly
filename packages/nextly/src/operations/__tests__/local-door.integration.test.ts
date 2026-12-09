@@ -61,7 +61,7 @@ import {
   type LocalFixtures,
   type LocalWorld,
 } from "./local-door-fixtures";
-import { spiesOf } from "./run-fixtures";
+import { NO_ROWS, spiesOf } from "./run-fixtures";
 
 const CONFIG = { collections: FIXTURE_COLLECTIONS };
 
@@ -158,7 +158,11 @@ function local(
 ) {
   return list.run(
     { operation, input, door: "local", caller, ...extra },
-    { approval: LOCAL_AND_DEPLOY_APPROVALS, site: LOCAL_SITE }
+    {
+      activity: NO_ROWS,
+      approval: LOCAL_AND_DEPLOY_APPROVALS,
+      site: LOCAL_SITE,
+    }
   );
 }
 
@@ -568,7 +572,7 @@ describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
     const siteDoor = (operation: string, input: unknown, checks: string[]) =>
       list.run(
         { operation, input, door: "site", caller: recordingEd("site", checks) },
-        { approval: siteRules, site: LOCAL_SITE }
+        { activity: NO_ROWS, approval: siteRules, site: LOCAL_SITE }
       );
 
     const results: Record<"local" | "site", unknown[]> = {
@@ -598,7 +602,11 @@ describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
                   door: "local",
                   caller: recordingEd("local", checks.local),
                 },
-                { approval: LOCAL_AND_DEPLOY_APPROVALS, site: LOCAL_SITE }
+                {
+                  activity: NO_ROWS,
+                  approval: LOCAL_AND_DEPLOY_APPROVALS,
+                  site: LOCAL_SITE,
+                }
               )
             : await siteDoor(operation, input, checks.site);
         results[door].push({

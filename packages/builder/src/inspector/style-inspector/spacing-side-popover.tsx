@@ -262,19 +262,19 @@ export function SpacingSidePopover(
       {/* With its unit menu, which the box's own sides have no room for. */}
       <CompactSides.Provider value={false}>
         <InheritedValue.Provider value={props.inherited}>
-        <NumericField
-          id={`${id}-number`}
-          control={control}
-          stored={stored}
-          tokens={props.tokens}
-          actionName={name}
-          describedBy={props.refusal === null ? undefined : `${id}-refusal`}
-          seed={seed}
-          offerVariables={false}
-          onCommit={value =>
-            value === null ? record(props.onCommit(null)) : write(value)
-          }
-        />
+          <NumericField
+            id={`${id}-number`}
+            control={control}
+            stored={stored}
+            tokens={props.tokens}
+            actionName={name}
+            describedBy={props.refusal === null ? undefined : `${id}-refusal`}
+            seed={seed}
+            offerVariables={false}
+            onCommit={value =>
+              value === null ? record(props.onCommit(null)) : write(value)
+            }
+          />
         </InheritedValue.Provider>
       </CompactSides.Provider>
       {props.refusal === null ? null : (
@@ -302,7 +302,9 @@ export function SpacingSidePopover(
           props.onApplyTo(next);
           // The side's value goes to the sides now included, at once.
           if (stored !== undefined && next !== "side") {
-            heldPresets.after(props.onCommitSides(props.pathsFor(next), stored));
+            heldPresets.after(
+              props.onCommitSides(props.pathsFor(next), stored)
+            );
           }
         }}
       />
