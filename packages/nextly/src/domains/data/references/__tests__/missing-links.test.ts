@@ -91,3 +91,21 @@ describe("missingLinks", () => {
     ).toEqual([]);
   });
 });
+
+describe("missingLinks, with the import keeping ids and addresses", () => {
+  // An import that keeps an item's id maps it to itself: the item arrives,
+  // so a link to it is not missing, though nothing in it is rewritten.
+  it("counts a reference the map keeps as it is as brought by the import", () => {
+    const keeping: ReferenceMap = {
+      ids: new Map([["people", new Map([[GONE, GONE]])]]),
+      addresses: new Map([["/uploads/kept.png", "/uploads/kept.png"]]),
+    };
+    expect(
+      missingLinks(
+        [link("people", GONE), address("/uploads/kept.png")],
+        keeping,
+        holds
+      )
+    ).toEqual([]);
+  });
+});

@@ -751,3 +751,68 @@ describe("review cases, round two", () => {
     });
   });
 });
+
+describe("review cases, round three", () => {
+  it("reads a single-target field's record as the item, whatever keys it has", () => {
+    const fields = [
+      f({ type: "relationship", name: "owner", relationTo: "people" }),
+    ];
+    const next = rewriteContentReferences(
+      fields,
+      { owner: { id: A, relationTo: "tags", value: B } },
+      mapOf(["people", "tags"])
+    );
+    expect(next.owner).toEqual({ id: NEW_A, relationTo: "tags", value: B });
+  });
+
+  it("reads an address in a list under a block node's url key", () => {
+    const fields = [f({ type: "json", name: "layout" })];
+    const layout = {
+      formatVersion: 1,
+      assets: { mediaIds: [] },
+      nodes: [
+        { id: "n1", type: "gallery", props: { url: ["/uploads/a.svg"] } },
+      ],
+    };
+    expect(listContentReferences(fields, { layout })).toEqual([
+      { kind: "address", fieldPath: "layout", url: "/uploads/a.svg" },
+    ]);
+  });
+
+  it("reads the page's own style addresses in a block document", () => {
+    const fields = [f({ type: "json", name: "layout" })];
+    const layout = {
+      formatVersion: 1,
+      nodes: [],
+      settings: {
+        styles: { base: { base: { background: { url: "/uploads/bg.jpg" } } } },
+      },
+    };
+    const next = rewriteContentReferences(
+      fields,
+      { layout },
+      mapOf([], { "/uploads/bg.jpg": "https://cdn.example/bg.jpg" })
+    );
+    expect(
+      (next.layout as typeof layout).settings.styles.base.base.background.url
+    ).toBe("https://cdn.example/bg.jpg");
+  });
+
+  it("rewrites a declared media id only at the path the field declares", () => {
+    const fields = [f({ type: "json", name: "fields" })];
+    const value = [{ name: "c", options: [{ image: A, value: A }] }];
+    const declared = (name: string) =>
+      name === "fields"
+        ? () => [{ path: "options.image", mediaId: A }]
+        : undefined;
+    const next = rewriteContentReferences(
+      fields,
+      { fields: value },
+      mapOf(["media"]),
+      { declaredJsonReferences: declared }
+    );
+    expect(next.fields).toEqual([
+      { name: "c", options: [{ image: NEW_A, value: A }] },
+    ]);
+  });
+});

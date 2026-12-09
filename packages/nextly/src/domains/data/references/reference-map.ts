@@ -112,6 +112,27 @@ export function mappedIdInAnyCollection(
   return found;
 }
 
+/**
+ * Whether `map` names `reference` at all, kept as it is included: the
+ * import brings what it names, whether it moves it or keeps it.
+ */
+export function mapNames(
+  map: ReferenceMap,
+  reference: ContentReference
+): boolean {
+  if (reference.kind === "link") {
+    return (
+      reference.collection !== null &&
+      map.ids?.get(reference.collection)?.has(reference.id) === true
+    );
+  }
+  if (map.addresses?.has(reference.url) === true) return true;
+  return (
+    reference.mediaId !== undefined &&
+    map.ids?.get(MEDIA_COLLECTION)?.has(reference.mediaId) === true
+  );
+}
+
 /** What `reference` becomes under `map`, or `undefined` to keep it. */
 export function mappedReference(
   map: ReferenceMap,

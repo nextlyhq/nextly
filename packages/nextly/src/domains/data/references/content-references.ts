@@ -77,6 +77,12 @@ export interface ReferenceWalkContext {
    * declare, by field name: the ids such a value names are media items'.
    */
   declaredJsonReferences?: DeclaredJsonReferences;
+  /**
+   * What a value under a key the fields don't name becomes, at any depth: a
+   * version snapshot keeps the fields its document had when it was saved, so
+   * such a key is one since removed or renamed. Absent: such keys are kept.
+   */
+  unnamedKeys?: (value: unknown) => unknown;
 }
 
 /** The id or address to store in place of a reference, or `undefined`. */
@@ -94,6 +100,7 @@ interface Walk {
   movesAddress: (url: string) => boolean;
   overlay: boolean;
   declared: DeclaredJsonReferences | undefined;
+  unnamed: ((value: unknown) => unknown) | undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -132,6 +139,24 @@ function mapItems(
     }
   });
   return out ?? (items as unknown[]);
+}
+
+/**
+ * `record` with each value mapped by its key, copied once at its first
+ * change, or `record` itself when none changed.
+ */
+function mapEntries(
+  record: Record<string, unknown>,
+  each: (key: string, value: unknown) => unknown
+): Record<string, unknown> {
+  let out: Record<string, unknown> | undefined;
+  for (const [key, value] of Object.entries(record)) {
+    const next = each(key, value);
+    if (next === value) continue;
+    out ??= { ...record };
+    out[key] = next;
+  }
+  return out ?? record;
 }
 
 /** `record` with `key` set to `next`, or `record` itself when unchanged. */
@@ -210,12 +235,19 @@ function walkLinkRecord(
   fieldPath: string,
   walk: Walk
 ): Record<string, unknown> {
+  // A field with one target holds the item itself when the record has an
+  // id, whatever other keys the item has; only a field naming several wraps
+  // its ids in `{ relationTo, value }`.
+  if (collection !== null && "id" in value) {
+    return withKey(
+      value,
+      "id",
+      walkLinkValue(value.id, collection, fieldPath, walk)
+    );
+  }
   const own =
     typeof value.relationTo === "string" ? value.relationTo : collection;
-  const wrapper =
-    "value" in value &&
-    (typeof value.relationTo === "string" || !("id" in value));
-  const key = wrapper ? "value" : "id";
+  const key = "value" in value ? "value" : "id";
   if (!(key in value)) return value;
   return withKey(value, key, walkLinkValue(value[key], own, fieldPath, walk));
 }
@@ -276,16 +308,12 @@ function walkRichText(value: unknown, fieldPath: string, walk: Walk): unknown {
     return mapItems(value, item => walkRichText(item, fieldPath, walk));
   }
   if (!isRecord(value)) return value;
-  let out = value;
-  for (const [key, child] of Object.entries(value)) {
-    const next =
-      typeof child === "string" &&
-      (key === "src" || (key === "url" && isFileLink(child, walk)))
-        ? visitAddress(child, fieldPath, walk)
-        : walkRichText(child, fieldPath, walk);
-    out = withKey(out, key, next);
-  }
-  return out;
+  return mapEntries(value, (key, child) =>
+    typeof child === "string" &&
+    (key === "src" || (key === "url" && isFileLink(child, walk)))
+      ? visitAddress(child, fieldPath, walk)
+      : walkRichText(child, fieldPath, walk)
+  );
 }
 
 /**
@@ -310,15 +338,9 @@ function walkJsonAddresses(
     );
   }
   if (!isRecord(value)) return value;
-  let out = value;
-  for (const [childKey, child] of Object.entries(value)) {
-    out = withKey(
-      out,
-      childKey,
-      walkJsonAddresses(child, childKey, fieldPath, walk)
-    );
-  }
-  return out;
+  return mapEntries(value, (childKey, child) =>
+    walkJsonAddresses(child, childKey, fieldPath, walk)
+  );
 }
 
 /**
@@ -372,21 +394,16 @@ function walkBlockNodes(
     return visitNodeString(value, key, inNode, ids, fieldPath, walk);
   }
   if (Array.isArray(value)) {
+    // A list under `src` or `url` holds addresses, as anywhere in JSON.
     return mapItems(value, item =>
-      walkBlockNodes(item, null, false, ids, fieldPath, walk)
+      walkBlockNodes(item, key, false, ids, fieldPath, walk)
     );
   }
   if (!isRecord(value)) return value;
   const isNode = typeof value.type === "string" && "props" in value;
-  let out = value;
-  for (const [childKey, child] of Object.entries(value)) {
-    out = withKey(
-      out,
-      childKey,
-      walkBlockNodes(child, childKey, isNode, ids, fieldPath, walk)
-    );
-  }
-  return out;
+  return mapEntries(value, (childKey, child) =>
+    walkBlockNodes(child, childKey, isNode, ids, fieldPath, walk)
+  );
 }
 
 /** Any id-shaped string, for a document that keeps no list. */
@@ -433,6 +450,25 @@ function walkSeoImage(
         "image",
         withKey(imageRecord, "fallback", withKey(fallback, "value", next))
       )
+    )
+  );
+}
+
+/** The page's own styles (`settings.styles`): addresses under `url`. */
+function walkPageStyles(
+  document: Record<string, unknown>,
+  fieldPath: string,
+  walk: Walk
+): Record<string, unknown> {
+  const settings = document.settings;
+  if (!isRecord(settings) || !isRecord(settings.styles)) return document;
+  return withKey(
+    document,
+    "settings",
+    withKey(
+      settings,
+      "styles",
+      walkJsonAddresses(settings.styles, null, fieldPath, walk)
     )
   );
 }
@@ -488,7 +524,12 @@ function walkBlockDocument(
     "nodes",
     walkBlockNodes(document.nodes, null, false, ids, fieldPath, walk)
   );
-  return walkSeoImage(withNodes, ids, fieldPath, walk);
+  return walkSeoImage(
+    walkPageStyles(withNodes, fieldPath, walk),
+    ids,
+    fieldPath,
+    walk
+  );
 }
 
 function walkJson(value: unknown, fieldPath: string, walk: Walk): unknown {
@@ -497,36 +538,104 @@ function walkJson(value: unknown, fieldPath: string, walk: Walk): unknown {
 }
 
 /**
+ * Where a `json` field's value names media items by id, as its declaration
+ * (`mediaReferences`) says: each id at the path it gives (keys from the
+ * value's root, list positions left out), or anywhere for one given with
+ * none.
+ */
+interface DeclaredIds {
+  at(path: string, id: string): boolean;
+}
+
+/**
  * The media ids a document's own top-level `json` field declares its value
- * names (`mediaReferences`), or `undefined` where it declares none. A
- * declaration that throws or answers anything but `{ mediaId }` pairs adds
- * none, as the usage record reads it.
+ * names, or `undefined` where it declares none. A declaration that throws or
+ * answers anything but `{ path?, mediaId }` pairs adds none, as the usage
+ * record reads it.
  */
 function declaredMediaIds(
   field: FieldConfig,
   value: unknown,
   fieldPath: string,
   walk: Walk
-): NodeMediaIds | undefined {
+): DeclaredIds | undefined {
   if (fieldPath.includes(".")) return undefined;
-  const read = walk.declared?.(nameOf(field));
-  if (read === undefined) return undefined;
-  let answered: unknown;
+  const byPath = idsByPath(answerOf(walk.declared?.(nameOf(field)), value));
+  if (byPath.size === 0) return undefined;
+  return {
+    at: (path, id) =>
+      byPath.get(path)?.has(id) === true ||
+      byPath.get(undefined)?.has(id) === true,
+  };
+}
+
+/** What a declaration answers for `value`: none when absent or it throws. */
+function answerOf(
+  read: ((value: unknown) => unknown) | undefined,
+  value: unknown
+): unknown[] {
+  if (read === undefined) return [];
   try {
-    answered = read(value);
+    const answered = read(value);
+    return Array.isArray(answered) ? answered : [];
   } catch {
-    return undefined;
+    return [];
   }
-  if (!Array.isArray(answered)) return undefined;
-  const ids = new Set(
-    answered.flatMap(each => {
-      const id = (each as { mediaId?: unknown } | null)?.mediaId;
-      return typeof id === "string" && id !== "" ? [id] : [];
-    })
+}
+
+/** The declared media ids, by the path each was given at (`undefined`: none). */
+function idsByPath(answered: unknown[]): Map<string | undefined, Set<string>> {
+  const byPath = new Map<string | undefined, Set<string>>();
+  for (const each of answered) {
+    const { mediaId, path } = (each ?? {}) as {
+      mediaId?: unknown;
+      path?: unknown;
+    };
+    if (typeof mediaId !== "string" || mediaId === "") continue;
+    const where = typeof path === "string" && path !== "" ? path : undefined;
+    const ids = byPath.get(where) ?? new Set<string>();
+    ids.add(mediaId);
+    byPath.set(where, ids);
+  }
+  return byPath;
+}
+
+/**
+ * A `json` value whose field declares its media: the ids at the declared
+ * paths, and addresses under `src` or `url`.
+ */
+function walkDeclaredJson(
+  value: unknown,
+  path: string,
+  key: string | null,
+  ids: DeclaredIds,
+  fieldPath: string,
+  walk: Walk
+): unknown {
+  if (typeof value === "string") {
+    if (key === "src" || key === "url") {
+      return visitAddress(value, fieldPath, walk);
+    }
+    return ids.at(path, value)
+      ? visitLinkId(value, MEDIA_COLLECTION, fieldPath, walk)
+      : value;
+  }
+  if (Array.isArray(value)) {
+    return mapItems(value, item =>
+      walkDeclaredJson(item, path, key, ids, fieldPath, walk)
+    );
+  }
+  if (!isRecord(value)) return value;
+  return mapEntries(value, (childKey, child) =>
+    walkDeclaredJson(
+      child,
+      path === "" ? childKey : `${path}.${childKey}`,
+      childKey,
+      ids,
+      fieldPath,
+      walk
+    )
   );
-  return ids.size === 0
-    ? undefined
-    : { is: id => ids.has(id), inferred: false };
 }
 
 /**
@@ -544,7 +653,7 @@ function walkJsonField(
   const ids = declaredMediaIds(field, value, fieldPath, walk);
   return ids === undefined
     ? walkJsonAddresses(value, null, fieldPath, walk)
-    : walkBlockNodes(value, null, false, ids, fieldPath, walk);
+    : walkDeclaredJson(value, "", null, ids, fieldPath, walk);
 }
 
 /**
@@ -621,11 +730,7 @@ function mapValues(
   record: Record<string, unknown>,
   each: (value: unknown) => unknown
 ): Record<string, unknown> {
-  let out = record;
-  for (const [key, value] of Object.entries(record)) {
-    out = withKey(out, key, each(value));
-  }
-  return out;
+  return mapEntries(record, (_key, value) => each(value));
 }
 
 /**
@@ -699,7 +804,40 @@ function walkStored(
   return typeof raw === "string" && value !== raw ? JSON.stringify(next) : next;
 }
 
+/** The keys `fields` hold on one object: named fields, a nameless group's. */
+function namedFieldKeys(
+  fields: readonly FieldConfig[],
+  into: Set<string> = new Set()
+): Set<string> {
+  for (const field of fields) {
+    const name = nameOf(field);
+    if (name !== "") into.add(name);
+    else if (typeOf(field) === "group")
+      namedFieldKeys(childFields(field), into);
+  }
+  return into;
+}
+
+/**
+ * One object's fields, and, where the walk reads them, the keys none of its
+ * fields name (but its own `id`).
+ */
 function walkFields(
+  fields: readonly FieldConfig[],
+  holder: Record<string, unknown>,
+  prefix: string,
+  walk: Walk
+): Record<string, unknown> {
+  const out = walkNamedFields(fields, holder, prefix, walk);
+  const unnamed = walk.unnamed;
+  if (unnamed === undefined) return out;
+  const named = namedFieldKeys(fields);
+  return mapEntries(out, (key, value) =>
+    key === "id" || named.has(key) ? value : unnamed(value)
+  );
+}
+
+function walkNamedFields(
   fields: readonly FieldConfig[],
   holder: Record<string, unknown>,
   prefix: string,
@@ -711,7 +849,7 @@ function walkFields(
     if (name === "") {
       // A nameless group keeps its fields on the object that holds it.
       if (typeOf(field) === "group") {
-        out = walkFields(childFields(field), out, prefix, walk);
+        out = walkNamedFields(childFields(field), out, prefix, walk);
       }
       continue;
     }
@@ -738,6 +876,7 @@ function walkOf(
     movesAddress: moves,
     overlay: context.translationOverlay === true,
     declared: context.declaredJsonReferences,
+    unnamed: context.unnamedKeys,
   };
 }
 

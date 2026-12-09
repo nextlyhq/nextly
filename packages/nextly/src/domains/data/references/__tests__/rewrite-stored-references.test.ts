@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import type { FieldConfig } from "../../../../collections/fields/types";
 import { VERSIONS_TABLE } from "../../../../schemas/versions/types";
+import { versionPinKey } from "../../../versions/version-pins";
 import {
   rewriteStoredReferences,
   type RewriteDb,
@@ -23,11 +24,31 @@ const ENTRY = "0b6f4f3e-58a5-4c3e-9a51-0d6c1c1e0b01";
 function servingDb(rows: Record<string, Record<string, unknown>[]>): {
   db: RewriteDb;
   updates: { table: string; changes: Record<string, unknown> }[];
+  reads: { table: string; forUpdate: boolean }[];
 } {
   const served = new Set<string>();
   const updates: { table: string; changes: Record<string, unknown> }[] = [];
+  const reads: { table: string; forUpdate: boolean }[] = [];
   const db = {
-    select: (table: string) => {
+    select: (
+      table: string,
+      options: {
+        where?: { and?: { column?: string; op?: string; value?: unknown }[] };
+        forUpdate?: boolean;
+      } = {}
+    ) => {
+      reads.push({ table, forUpdate: options.forUpdate === true });
+      // A lookup by `IN` answers only the rows it names, as a database would.
+      const lookups = (options.where?.and ?? []).filter(c => c.op === "IN");
+      if (lookups.some(c => c.column === "id" || c.column === "url")) {
+        return Promise.resolve(
+          (rows[table] ?? []).filter(row =>
+            lookups.every(c =>
+              (c.value as unknown[]).includes(row[c.column as string])
+            )
+          )
+        );
+      }
       if (served.has(table)) return Promise.resolve([]);
       served.add(table);
       return Promise.resolve(rows[table] ?? []);
@@ -37,7 +58,7 @@ function servingDb(rows: Record<string, Record<string, unknown>[]>): {
       return Promise.resolve([]);
     },
   } as unknown as RewriteDb;
-  return { db, updates };
+  return { db, updates, reads };
 }
 
 const noSite = { collections: [], singles: [], fieldGroups: [] };
@@ -247,5 +268,171 @@ describe("rewriteStoredReferences", () => {
     expect(JSON.parse(String(written?.changes.fields))).toEqual([
       { name: "colour", options: [{ image: NEW_A }] },
     ]);
+  });
+
+  it("goes ahead when the site holds neither the user id nor the address the map moves", async () => {
+    const OTHER = "0b6f4f3e-58a5-4c3e-9a51-0d6c1c1e0aee";
+    const { db } = servingDb({
+      users: [{ id: OTHER }],
+      media: [{ id: OTHER, url: "/uploads/other.png" }],
+    });
+    await expect(
+      rewriteStoredReferences(
+        { db, site: noSite, maxParamsPerQuery: 100 },
+        {
+          ids: new Map([["users", new Map([[A, NEW_A]])]]),
+          addresses: new Map([["/uploads/a.png", "https://cdn.example/a.png"]]),
+        }
+      )
+    ).resolves.toEqual({ changedRows: {} });
+  });
+
+  // A row read for rewriting is locked, so an edit committed between the read
+  // and the write is not overwritten with the value read before it.
+  it("locks each page of content it reads to rewrite", async () => {
+    const { db, reads } = servingDb({});
+    await rewriteStoredReferences(
+      {
+        db,
+        site: {
+          collections: [
+            {
+              slug: "posts",
+              table: "dc_posts",
+              fields: [
+                { type: "richText", name: "body" } as unknown as FieldConfig,
+              ],
+            },
+          ],
+          singles: [],
+          fieldGroups: [],
+        },
+        maxParamsPerQuery: 100,
+      },
+      { addresses: new Map([["/uploads/a.png", "/files/a.png"]]) }
+    );
+    expect(reads.filter(r => r.table === "dc_posts")).toEqual([
+      { table: "dc_posts", forUpdate: true },
+    ]);
+    expect(reads.find(r => r.table === VERSIONS_TABLE)?.forUpdate).toBe(true);
+  });
+
+  it("refuses a map that moves an id or an address to one it moves again", async () => {
+    const B = "0b6f4f3e-58a5-4c3e-9a51-0d6c1c1e0a02";
+    for (const map of [
+      {
+        ids: new Map([
+          [
+            "posts",
+            new Map([
+              [A, B],
+              [B, NEW_A],
+            ]),
+          ],
+        ]),
+      },
+      {
+        addresses: new Map([
+          ["/old.svg", "/middle.svg"],
+          ["/middle.svg", "/final.svg"],
+        ]),
+      },
+    ]) {
+      const { db, updates } = servingDb({});
+      await expect(
+        rewriteStoredReferences(
+          { db, site: noSite, maxParamsPerQuery: 100 },
+          map
+        )
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(updates).toEqual([]);
+    }
+    // A map keeping an item as it is moves nothing on to anything.
+    const { db } = servingDb({});
+    await expect(
+      rewriteStoredReferences(
+        { db, site: noSite, maxParamsPerQuery: 100 },
+        {
+          ids: new Map([["posts", new Map([[A, A]])]]),
+          addresses: new Map([["/kept.svg", "/kept.svg"]]),
+        }
+      )
+    ).resolves.toEqual({ changedRows: {} });
+  });
+
+  it("rewrites a removed child of a group the schema still has, in a snapshot", async () => {
+    const snapshot = { id: ENTRY, card: { title: "Hi", oldPhoto: A } };
+    const { db, updates } = servingDb({
+      [VERSIONS_TABLE]: [
+        {
+          id: "v1",
+          scopeKind: "collection",
+          scopeSlug: "posts",
+          entryId: ENTRY,
+          locale: null,
+          draftKey: null,
+          snapshot: JSON.stringify(snapshot),
+        },
+      ],
+    });
+    await rewriteStoredReferences(
+      {
+        db,
+        site: {
+          collections: [
+            {
+              slug: "posts",
+              table: "dc_posts",
+              fields: [
+                {
+                  type: "group",
+                  name: "card",
+                  fields: [{ type: "text", name: "title" }],
+                } as unknown as FieldConfig,
+              ],
+            },
+          ],
+          singles: [],
+          fieldGroups: [],
+        },
+        maxParamsPerQuery: 100,
+      },
+      { ids: new Map([["media", new Map([[A, NEW_A]])]]) }
+    );
+    const version = updates.find(u => u.table === VERSIONS_TABLE);
+    expect(JSON.parse(String(version?.changes.snapshot))).toEqual({
+      id: ENTRY,
+      card: { title: "Hi", oldPhoto: NEW_A },
+    });
+  });
+
+  it("moves a version pin with the entry its versions moved to", async () => {
+    const NEW_ENTRY = "9a9a9a9a-0000-4000-8000-0000000000e1";
+    const { db, updates } = servingDb({
+      nextly_version_pins: [
+        {
+          id: "p1",
+          scopeKind: "collection",
+          scopeSlug: "posts",
+          entryId: ENTRY,
+          holder: "shared-publish-base",
+          slot: "en",
+        },
+      ],
+    });
+    await rewriteStoredReferences(
+      { db, site: noSite, maxParamsPerQuery: 100 },
+      { ids: new Map([["posts", new Map([[ENTRY, NEW_ENTRY]])]]) }
+    );
+    expect(
+      updates.find(u => u.table === "nextly_version_pins")?.changes
+    ).toEqual({
+      entryId: NEW_ENTRY,
+      pinKey: versionPinKey(
+        { scopeKind: "collection", scopeSlug: "posts", entryId: NEW_ENTRY },
+        "shared-publish-base",
+        "en"
+      ),
+    });
   });
 });

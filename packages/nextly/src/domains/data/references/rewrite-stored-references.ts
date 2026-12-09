@@ -24,7 +24,9 @@
  *     read without its field: an id-shaped string the map moves, in whichever
  *     collection it moves it in, and an address the map moves exactly;
  *   - `nextly_release_members`: a collection member's `entry_id`, with the
- *     member key made from it.
+ *     member key made from it;
+ *   - `nextly_version_pins`: a collection document's pin, whose `entry_id`
+ *     moves with the versions it protects, with the pin key made from it.
  *
  * Values are read and rewritten by the one walk (`content-references`), so a
  * value is changed here exactly where a listing of its references shows one
@@ -46,7 +48,11 @@
  * fingerprint.
  *
  * Everything runs on the `db` it is given, the caller's transaction, so the
- * rewrite commits or rolls back whole with the import that asked for it. The
+ * rewrite commits or rolls back whole with the import that asked for it. Each
+ * page is read with a lock, so an edit committed between its read and its
+ * write waits rather than being overwritten with the value read before it.
+ * A map that moves an id or an address on to one it moves again is refused,
+ * so a rewrite run twice stores the same as one run once. The
  * record of which media items content uses is the caller's to rebuild once
  * the import ends (`nextly media reindex-usage` reads every document again).
  *
@@ -81,6 +87,7 @@ import {
   fieldsStoredOnRow,
   toSnakeCase,
 } from "../../schema/services/field-column-descriptor";
+import { VERSION_PINS_TABLE, versionPinKey } from "../../versions/version-pins";
 import { workingDraftKey } from "../../versions/working-draft-key";
 
 import {
@@ -214,6 +221,7 @@ async function* pagesOf(
       ...(conditions.length > 0 ? { where: { and: conditions } } : {}),
       orderBy: keys.map(column => ({ column, direction: "asc" as const })),
       limit: pass.pageSize,
+      forUpdate: true,
     });
     if (rows.length > 0) yield rows;
     if (rows.length < pass.pageSize) return;
@@ -473,20 +481,6 @@ function versionChanges(pass: Pass, fieldsOf: VersionFields, row: Row): Row {
   return changes;
 }
 
-/** The keys a document's fields hold: named fields, and a nameless group's. */
-function fieldKeys(fields: readonly FieldConfig[], into = new Set<string>()) {
-  for (const field of fields) {
-    const name = nameOf(field);
-    if (name !== "") {
-      into.add(name);
-      continue;
-    }
-    const nested = (field as { fields?: unknown }).fields;
-    if (Array.isArray(nested)) fieldKeys(nested as FieldConfig[], into);
-  }
-  return into;
-}
-
 /**
  * A value read without its field: each string the map moves, as an exact
  * address or as an id-shaped string it moves the same way in every
@@ -540,20 +534,18 @@ function rewriteSnapshotDocument(
   declared: DeclaredJsonReferences,
   document: Row
 ): Row {
-  const walked =
-    fields === undefined
-      ? document
-      : rewriteContentReferences(fields, document, pass.map, {
-          fieldGroupSchemas: pass.schemas,
-          pluginShapes: pass.deps.pluginShapes,
-          declaredJsonReferences: declared,
-        });
-  const named = fieldKeys(fields ?? []);
-  return rewriteLooseKeys(
-    pass.map,
-    walked,
-    key => key !== "id" && !named.has(key)
-  );
+  const unnamedKeys = (value: unknown) => rewriteLooseValue(pass.map, value);
+  // A collection since deleted has no fields: every key but the document's
+  // own id is read without its field.
+  if (fields === undefined) {
+    return rewriteLooseKeys(pass.map, document, key => key !== "id");
+  }
+  return rewriteContentReferences(fields, document, pass.map, {
+    fieldGroupSchemas: pass.schemas,
+    pluginShapes: pass.deps.pluginShapes,
+    declaredJsonReferences: declared,
+    unnamedKeys,
+  });
 }
 
 /** A snapshot rewritten, kept as a string when the dialect stored it so. */
@@ -709,6 +701,76 @@ async function assertMovedAddressesAreNotHeld(pass: Pass): Promise<void> {
 }
 
 /**
+ * Refuses, changing nothing, a map that moves an id or an address on to one
+ * it moves again: one pass would store the middle value and a second the
+ * last, so a rewrite run again would not store what it stored the first time.
+ * A map keeping a value as it is moves nothing on.
+ */
+function assertMapIsOneStep(map: ReferenceMap): void {
+  for (const [collection, moves] of map.ids ?? []) {
+    const again = movedOnward(moves);
+    if (again !== undefined) refuseOnwardMove({ collection, id: again });
+  }
+  const again = movedOnward(map.addresses ?? new Map());
+  if (again !== undefined) refuseOnwardMove({ url: again });
+}
+
+/** A value `moves` moves something to and then moves on, if there is one. */
+function movedOnward(moves: ReadonlyMap<string, string>): string | undefined {
+  for (const [from, to] of moves) {
+    if (from === to) continue;
+    const next = moves.get(to);
+    if (next !== undefined && next !== to) return to;
+  }
+  return undefined;
+}
+
+function refuseOnwardMove(detail: Record<string, string>): never {
+  throw NextlyError.conflict({
+    reason: "state",
+    message:
+      "These references can't be rewritten: the import moves a value to one it also moves elsewhere.",
+    logContext: detail,
+  });
+}
+
+/**
+ * Each version pin of a collection's document the map moves: the pin
+ * follows the versions it protects, so retention still sees it.
+ */
+async function rewriteVersionPins(pass: Pass): Promise<void> {
+  const pages = pagesOf(
+    pass,
+    VERSION_PINS_TABLE,
+    ["scopeKind", "scopeSlug", "entryId", "holder", "slot"],
+    ["id"],
+    { where: { and: [{ column: "scopeKind", op: "=", value: "collection" }] } }
+  );
+  for await (const rows of pages) {
+    for (const row of rows) {
+      const scopeSlug = String(row.scopeSlug);
+      const entryId = mappedId(pass.map, scopeSlug, String(row.entryId));
+      if (entryId === undefined) continue;
+      await writeRow(
+        pass,
+        VERSION_PINS_TABLE,
+        { id: row.id },
+        {
+          entryId,
+          // The key is made from the entry's id, so it moves with it.
+          pinKey: versionPinKey(
+            { scopeKind: "collection", scopeSlug, entryId },
+            String(row.holder),
+            String(row.slot)
+          ),
+        }
+      );
+      countChanged(pass, VERSION_PINS_TABLE);
+    }
+  }
+}
+
+/**
  * Rewrite every reference the site stores by `map`, on `deps.db`. A
  * reference the map does not name is kept as it is.
  */
@@ -726,6 +788,7 @@ export async function rewriteStoredReferences(
     pageSize: pageSizeOf(deps),
     changed: {},
   };
+  assertMapIsOneStep(map);
   await assertMovedIdsAreNotHeld(pass);
   await assertMovedAddressesAreNotHeld(pass);
   for (const collection of site.collections) {
@@ -759,6 +822,7 @@ export async function rewriteStoredReferences(
     );
   }
   await rewriteVersions(pass);
+  await rewriteVersionPins(pass);
   await rewriteReleaseMembers(pass);
   return { changedRows: pass.changed };
 }

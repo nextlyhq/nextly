@@ -7,13 +7,13 @@
  */
 
 import {
-  mappedReference,
+  mapNames,
   MEDIA_COLLECTION,
   type ContentReference,
   type ReferenceMap,
 } from "./reference-map";
 
-/** What the target site holds, asked of each reference the map does not move. */
+/** What the target site holds, asked of each reference the map does not name. */
 export interface TargetHolds {
   /** Whether the target has the item with `id` in `collection`. */
   link(collection: string, id: string): boolean;
@@ -34,7 +34,8 @@ function isMissing(
   map: ReferenceMap,
   holds: TargetHolds
 ): boolean {
-  if (mappedReference(map, reference) !== undefined) return false;
+  // What the map names the import brings, whether it moves it or keeps it.
+  if (mapNames(map, reference)) return false;
   if (reference.kind === "link") {
     // An inferred id is only likely a media item's, so its absence says
     // nothing; a link whose collection is unknown cannot be found anywhere.
