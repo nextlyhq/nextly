@@ -58,12 +58,16 @@ export interface OperationRunRow {
   /** Who asked: a row names a person, and only a person's run gets one. */
   readonly person: RunPerson;
   /**
-   * The plan's ID: the run's own, or for `out-of-date` the fresh one made
-   * against what is there now. Null for a run refused before it was planned.
+   * The latest plan's ID: the run's own, or for `out-of-date` the fresh one
+   * made against what is there now, where making it succeeded. Null for a
+   * run refused before it was planned.
    */
   readonly plan: string | null;
   readonly outcome: OperationRunActivityOutcome;
-  /** The run's level: its plan's, or the declared one where no plan was made. */
+  /**
+   * The run's level: that of the plan it went ahead on, else its latest
+   * plan's, else the declared one where no plan was made.
+   */
   readonly level: RiskLevel;
   /** For a run that did not end `done` or `held`: the error's code, never its text. */
   readonly reason: string | null;

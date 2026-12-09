@@ -251,12 +251,19 @@ function inPhase<C extends OperationContext>(
 }
 
 /**
- * The latest plan made for one request, whatever its outcome shows: the
- * run's own, or the fresh one a changed target's refusal made. The run's
- * Activity log row names it even where the outcome withholds it.
+ * The plans made for one request, whatever its outcome shows. The run's
+ * Activity log row names the latest even where the outcome withholds it, and
+ * takes its level from the one the run went ahead on.
  */
 interface PlansMade {
+  /** The latest made: the run's own, or the fresh one a changed target's refusal made. */
   latest: OperationPlan | null;
+  /**
+   * The plan the run went ahead on, once it did. A fresh plan made after it
+   * stopped can read lower (a draft the run published now plans as a read),
+   * but what the run may have changed is judged by this one.
+   */
+  ran: OperationPlan | null;
 }
 
 /** The plan an outcome carries: none for an operation that makes none. */
@@ -424,9 +431,9 @@ export async function runOperation(
   request: OperationRunRequest,
   dependencies: OperationRunDependencies
 ): Promise<OperationRunOutcome> {
-  const made: PlansMade = { latest: null };
+  const made: PlansMade = { latest: null, ran: null };
   const outcome = await outcomeOf(op, request, dependencies, made);
-  await recordRun(op, request, outcome, made.latest, dependencies);
+  await recordRun(op, request, outcome, made, dependencies);
   return outcome;
 }
 
@@ -478,6 +485,7 @@ async function outcomeOf(
   if (answer.kind === "hold") {
     return ended("held", { approval: answer.approval, ...withPlan(plan) });
   }
+  made.ran = plan;
   return ranToEnd(
     op,
     request,
@@ -663,7 +671,8 @@ function activityOutcomeOf(
 /**
  * The Activity log row a run gets, or undefined for one that gets none:
  * - a dry run, whatever it answered: it changes nothing;
- * - a read: its plan's level, raised by its input and target, or the
+ * - a read: the level of the plan it went ahead on, raised by its input and
+ *   target; for a run that never went ahead, its latest plan's; the
  *   declared one where no plan was made;
  * - project work, which reaches no site data, so the site's record is not
  *   where it is kept;
@@ -671,20 +680,22 @@ function activityOutcomeOf(
  *   run has someone to name. The work a deployment or no one runs is
  *   maintenance, which records its own system run.
  *
- * The plan is the latest one made (the fresh one for a run out of date),
- * null for a run refused before it was planned. Nothing of the input or of
+ * The plan is the latest one made: the fresh one for a run out of date, or
+ * the run's own where making a fresh one failed; null for a run refused
+ * before it was planned. Nothing of the input or of
  * what the plan read goes into the row.
  */
 function rowOf(
   op: RunnableOperation,
   request: OperationRunRequest,
   outcome: OperationRunOutcome,
-  latest: OperationPlan | null
+  made: PlansMade
 ): OperationRunRow | undefined {
   if (request.dryRun === true) return undefined;
   if (request.caller.kind !== "person") return undefined;
   if (op.permission.kind === "project") return undefined;
-  const level = latest?.level ?? op.level;
+  const { latest } = made;
+  const level = (made.ran ?? latest)?.level ?? op.level;
   if (level === "read") return undefined;
   const ended = activityOutcomeOf(outcome, request, latest);
   if (ended === undefined) return undefined;
@@ -710,10 +721,10 @@ async function recordRun(
   op: RunnableOperation,
   request: OperationRunRequest,
   outcome: OperationRunOutcome,
-  latest: OperationPlan | null,
+  made: PlansMade,
   dependencies: OperationRunDependencies
 ): Promise<void> {
-  const row = rowOf(op, request, outcome, latest);
+  const row = rowOf(op, request, outcome, made);
   if (row === undefined) return;
   try {
     await dependencies.activity.record(row);

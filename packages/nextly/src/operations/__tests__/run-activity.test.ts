@@ -15,11 +15,19 @@
  * write rolled back) is `run-activity.integration.test.ts`.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 import { CliError } from "../../cli/errors/cli-error";
 import { ATTRIBUTION_DOORS } from "../../domains/audit/attribution";
 import { recordSettingsActivity } from "../../domains/audit/record-settings-activity";
-import { DOORS, type Door } from "../definition";
+import type { Nextly } from "../../direct-api/nextly";
+import { NextlyError } from "../../errors/nextly-error";
+import {
+  DOORS,
+  type Door,
+  type OperationDefinition,
+  type OperationRunContext,
+} from "../definition";
 import { assembleOperationList, type OperationList } from "../list";
 import {
   ATTRIBUTION_DOOR_OF,
@@ -29,6 +37,7 @@ import {
 } from "../run/activity";
 import type { OperationRunOutcome, RunCaller } from "../run/request";
 
+import { writeOperation } from "./fixtures";
 import {
   coreFixtures,
   DEPLOYMENT,
@@ -417,5 +426,94 @@ describe("which runs get a row", () => {
       }
     );
     expect(outcome).toMatchObject({ status: "done", exitCode: 0 });
+  });
+});
+
+describe("a run that wrote, then stopped at a changed target", () => {
+  /**
+   * Declared a read, raised to a change while its post is a draft. Its run
+   * publishes the post and then saves it with the version the plan read,
+   * which the service refuses as stale: planned again, the post is no
+   * longer a draft, so the fresh plan is a read.
+   */
+  function stoppedAfterWriting(): {
+    op: OperationDefinition;
+    site: { forAccess: () => { nextly: Nextly } };
+  } {
+    const post = { status: "draft", rev: "1" };
+    const op = writeOperation({
+      id: "posts.settle",
+      command: ["posts", "settle"],
+      level: "read",
+      input: z.object({}),
+      examples: [{ summary: "Settle", input: {} }],
+      raise: [
+        {
+          when: "the post is a draft",
+          level: "change",
+          applies: ({ target }) => target?.status === "draft",
+        },
+      ],
+      permission: { kind: "permission", name: "update-posts" },
+      plan: () =>
+        Promise.resolve({
+          steps: ["Settle the post"],
+          triggers: [],
+          target: { status: post.status },
+          version: { collection: "posts", id: "128", rev: post.rev },
+        }),
+      run: async (context: OperationRunContext) => {
+        // Written first: the post is published, and its version moves on.
+        post.status = "published";
+        post.rev = "2";
+        if (context.site === null) throw new Error("no site handle");
+        return context.site.nextly.update({
+          collection: "posts",
+          id: "128",
+          data: { title: "Settled" },
+        });
+      },
+    });
+    const site = {
+      forAccess: () => ({
+        nextly: {
+          update: (args: { data?: { _rev?: unknown } }) =>
+            args.data?._rev !== undefined && args.data._rev !== post.rev
+              ? Promise.reject(
+                  new NextlyError({
+                    code: "STALE_VERSION",
+                    publicMessage: "This entry changed since it was read.",
+                  })
+                )
+              : Promise.resolve({ item: { id: "128" } }),
+        } as unknown as Nextly,
+      }),
+    };
+    return { op, site };
+  }
+
+  it("is recorded at the level it ran at, though its fresh plan reads lower", async () => {
+    const { op, site } = stoppedAfterWriting();
+    const settled = await assembleOperationList({ core: [op] });
+    const activity = rowsKept();
+    const outcome = await settled.run(
+      {
+        operation: op.id,
+        input: {},
+        door: "local",
+        caller: personCaller(world, EVERYTHING),
+      },
+      { activity, approval: recordingRules(world), site }
+    );
+    expect(codeOf(outcome)).toBe("OPERATION_STOPPED_AT_CHANGED_TARGET");
+    // The instrument: the fresh plan the refusal returns is a read.
+    expect(outcome.plan?.level).toBe("read");
+    expect(activity.rows).toEqual([
+      expect.objectContaining({
+        outcome: "out-of-date",
+        level: "change",
+        plan: outcome.plan?.id,
+      }),
+    ]);
   });
 });

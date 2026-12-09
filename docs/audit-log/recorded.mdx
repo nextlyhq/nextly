@@ -218,9 +218,9 @@ runs are recorded too. A dry run, and an operation that only reads, are not.
 | Fact | What it says |
 |---|---|
 | Operation | The operation's ID, such as `users.invite` |
-| Plan | The ID of the plan it ran on or was refused on. Empty for a run refused before it was planned; for a run whose target changed since its plan, the fresh plan made against what is there now |
+| Plan | The ID of the latest plan made: the one it ran on or was refused on. Empty for a run refused before it was planned. For a run whose target changed since its plan, the fresh plan made against what is there now, or the run's own plan where a fresh one couldn't be made |
 | Outcome | How it ended: `done`, `refused`, `out-of-date`, `held` (waiting for approval) or `failed` |
-| Level | How much the run could change: `draft`, `change` or `critical`, raised where its input or target raise it |
+| Level | How much the run could change: `draft`, `change` or `critical`, raised where its input or target raise it. For a run that went ahead, the level of the plan it ran on |
 | Reason | For a run that did not go ahead, the error's code, never its message |
 
 The record names the person the run acted for, and an agent acting for them, and the door it
