@@ -705,6 +705,11 @@ function instanceFields(
     : undefined;
 }
 
+/**
+ * A field group's instances: one, or a list for a repeatable one; in a
+ * translation overlay, a repeatable one's instances keyed by instance id, as
+ * a repeater's rows are (`shared-structure`).
+ */
 function walkFieldGroup(
   field: FieldConfig,
   value: unknown,
@@ -713,10 +718,31 @@ function walkFieldGroup(
 ): unknown {
   const one = (instance: unknown): unknown => {
     if (!isRecord(instance)) return instance;
-    const fields = instanceFields(field, instance, walk.schemas);
+    const fields =
+      instanceFields(field, instance, walk.schemas) ??
+      (walk.overlay ? everyTypesFields(field, walk.schemas) : undefined);
     return fields ? walkFields(fields, instance, fieldPath, walk) : instance;
   };
-  return Array.isArray(value) ? mapItems(value, one) : one(value);
+  if (Array.isArray(value)) return mapItems(value, one);
+  const repeatable = (field as { repeatable?: unknown }).repeatable === true;
+  return walk.overlay && repeatable && isRecord(value)
+    ? mapValues(value, one)
+    : one(value);
+}
+
+/**
+ * Every field the types a field group offers have, for an overlay's instance,
+ * which keeps its translated values without the type it records.
+ */
+function everyTypesFields(
+  field: FieldConfig,
+  schemas: FieldGroupSchemas
+): FieldConfig[] | undefined {
+  const { many } = extractFieldGroupReferences(field);
+  const fields = (many ?? []).flatMap(slug => [
+    ...(schemas.get(slug)?.fields ?? []),
+  ]);
+  return fields.length > 0 ? fields : undefined;
 }
 
 function walkPluginValue(

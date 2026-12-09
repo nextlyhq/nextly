@@ -12,7 +12,8 @@
  * A reference is stored in these places, and this reads each one:
  *
  *   - each collection's and each Single's row: the fields with a column
- *     there, those of a group with no name among them;
+ *     there, those of a group with no name among them, and a collection
+ *     row's owner (`created_by`), a user's id that ownership rules match;
  *   - the translations table beside one, where its translatable values are;
  *   - each field group's table: an instance's own fields, and `_parent_id`
  *     when the instance belongs to a collection's entry the map moves;
@@ -326,32 +327,36 @@ function movedParent(
  * in their columns, and for an instance its parent's id when the parent is
  * an entry of a collection the map moves.
  */
+/** How one entity's rows are read beyond their fields' columns. */
+interface EntityRowsOptions {
+  /** For a field group: its instances' parents, by table, to move with them. */
+  collectionOfTable?: ReadonlyMap<string, string>;
+  declared?: DeclaredJsonReferences;
+  /** For a collection: its rows' owner (`created_by`), a user's id. */
+  owned?: boolean;
+}
+
+/** The system column naming a collection row's owner, a user's id. */
+const OWNER_COLUMN = "created_by";
+
 async function rewriteEntityRows(
   pass: Pass,
   entity: StoredEntity,
   hasColumn: (field: FieldConfig) => boolean,
-  collectionOfTable?: ReadonlyMap<string, string>,
-  declared?: DeclaredJsonReferences
+  options: EntityRowsOptions = {}
 ): Promise<void> {
   const onRow = columnFields(entity.fields, hasColumn);
-  const { parentId, parentTable } = STORAGE_FORMAT.columns;
-  const parentColumns = collectionOfTable ? [parentId, parentTable] : [];
-  const columns = [...onRow.map(f => toSnakeCase(nameOf(f))), ...parentColumns];
+  const columns = rowColumns(onRow, options);
   if (columns.length === 0) return;
   for await (const rows of pagesOf(pass, entity.table, columns, ["id"])) {
     for (const row of rows) {
-      const changes = rewrittenColumns(pass, entity.fields, onRow, row, {
-        declaredJsonReferences: declared,
-      });
-      const moved = collectionOfTable
-        ? movedParent(pass, collectionOfTable, row)
-        : undefined;
-      if (moved !== undefined) changes[parentId] = moved;
+      const changes = entityRowChanges(pass, entity, onRow, row, options);
       if (Object.keys(changes).length === 0) continue;
       await writeRow(pass, entity.table, { id: row.id }, changes);
       countChanged(pass, entity.table);
     }
   }
+  const declared = options.declared;
   if (entity.translationsTable !== undefined) {
     await rewriteTranslations(
       pass,
@@ -361,6 +366,43 @@ async function rewriteEntityRows(
       declared
     );
   }
+}
+
+/** The columns one entity's rows are read with. */
+function rowColumns(
+  onRow: readonly FieldConfig[],
+  { collectionOfTable, owned = false }: EntityRowsOptions
+): string[] {
+  const { parentId, parentTable } = STORAGE_FORMAT.columns;
+  return [
+    ...onRow.map(f => toSnakeCase(nameOf(f))),
+    ...(collectionOfTable ? [parentId, parentTable] : []),
+    ...(owned ? [OWNER_COLUMN] : []),
+  ];
+}
+
+/**
+ * What one row becomes: its fields' values rewritten, a field group
+ * instance's parent moved with it, and a collection row's owner moved with
+ * the user.
+ */
+function entityRowChanges(
+  pass: Pass,
+  entity: StoredEntity,
+  onRow: readonly FieldConfig[],
+  row: Row,
+  { collectionOfTable, declared, owned = false }: EntityRowsOptions
+): Row {
+  const changes = rewrittenColumns(pass, entity.fields, onRow, row, {
+    declaredJsonReferences: declared,
+  });
+  const moved = collectionOfTable
+    ? movedParent(pass, collectionOfTable, row)
+    : undefined;
+  if (moved !== undefined) changes[STORAGE_FORMAT.columns.parentId] = moved;
+  const owner = owned ? movedOwner(pass, row) : undefined;
+  if (owner !== undefined) changes[OWNER_COLUMN] = owner;
+  return changes;
 }
 
 /**
@@ -569,6 +611,17 @@ function rewriteSnapshotDocument(
     unnamedKeys,
     translationOverlay: overlay,
   });
+}
+
+/**
+ * A collection row owner's new id, when the map moves that user: ownership
+ * rules match the row by it, so it moves with the user.
+ */
+function movedOwner(pass: Pass, row: Row): string | undefined {
+  const owner = readColumn(row, OWNER_COLUMN, "createdBy");
+  return typeof owner === "string"
+    ? mappedId(pass.map, USERS_COLLECTION, owner)
+    : undefined;
 }
 
 /**
@@ -839,34 +892,24 @@ export async function rewriteStoredReferences(
   await assertMovedIdsAreNotHeld(pass);
   await assertMovedAddressesAreNotHeld(pass);
   for (const collection of site.collections) {
-    await rewriteEntityRows(
-      pass,
-      collection,
-      fieldProducesColumn,
-      undefined,
-      declaredOf(pass, "collection", collection.slug)
-    );
+    await rewriteEntityRows(pass, collection, fieldProducesColumn, {
+      declared: declaredOf(pass, "collection", collection.slug),
+      owned: true,
+    });
   }
   for (const single of site.singles) {
-    await rewriteEntityRows(
-      pass,
-      single,
-      fieldProducesColumn,
-      undefined,
-      declaredOf(pass, "single", single.slug)
-    );
+    await rewriteEntityRows(pass, single, fieldProducesColumn, {
+      declared: declaredOf(pass, "single", single.slug),
+    });
   }
   // An instance's parent is named by its table; the map moves a collection's.
   const collectionOfTable = new Map(
     site.collections.map(c => [c.table, c.slug])
   );
   for (const group of site.fieldGroups) {
-    await rewriteEntityRows(
-      pass,
-      group,
-      componentFieldHasColumn,
-      collectionOfTable
-    );
+    await rewriteEntityRows(pass, group, componentFieldHasColumn, {
+      collectionOfTable,
+    });
   }
   await rewriteVersions(pass);
   await rewriteVersionPins(pass);

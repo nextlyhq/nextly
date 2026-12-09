@@ -516,4 +516,27 @@ describe("rewriteStoredReferences", () => {
       createdBy: NEW_A,
     });
   });
+
+  // A collection row's owner (`created_by`) is what ownership rules match,
+  // so it moves with the user the import moves.
+  it("moves a collection row's owner with the user the map moves", async () => {
+    const { db, updates } = servingDb({
+      dc_posts: [{ id: ENTRY, created_by: A }],
+    });
+    await rewriteStoredReferences(
+      {
+        db,
+        site: {
+          collections: [{ slug: "posts", table: "dc_posts", fields: [] }],
+          singles: [],
+          fieldGroups: [],
+        },
+        maxParamsPerQuery: 100,
+      },
+      { ids: new Map([["users", new Map([[A, NEW_A]])]]) }
+    );
+    expect(updates.find(u => u.table === "dc_posts")?.changes).toEqual({
+      created_by: NEW_A,
+    });
+  });
 });

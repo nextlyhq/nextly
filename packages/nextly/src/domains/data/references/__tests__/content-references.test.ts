@@ -881,3 +881,57 @@ describe("review cases, round five", () => {
     ).toBe(NEW_A);
   });
 });
+
+describe("review cases, round six", () => {
+  // A repeatable field group splits as a repeater does, so a translation
+  // overlay keeps its instances keyed by instance id, at any depth.
+  it("reads a repeatable field group's translation overlay by instance id, nested in a repeater's", () => {
+    const schemas: FieldGroupSchemas = new Map([
+      ["card", { fields: [f({ type: "richText", name: "body" })] }],
+    ]);
+    const fields = [
+      f({
+        type: "repeater",
+        name: "slides",
+        fields: [
+          f({
+            type: "fieldGroup",
+            name: "cards",
+            fieldGroup: "card",
+            repeatable: true,
+          }),
+        ],
+      }),
+    ];
+    const overlay = {
+      row1: {
+        cards: {
+          card1: {
+            body: {
+              root: { children: [{ type: "image", src: "/uploads/a.png" }] },
+            },
+          },
+        },
+      },
+    };
+    const next = rewriteContentReferences(
+      fields,
+      { slides: overlay },
+      mapOf([], { "/uploads/a.png": "https://cdn.example/a.png" }),
+      { translationOverlay: true, fieldGroupSchemas: schemas }
+    );
+    expect(next.slides).toEqual({
+      row1: {
+        cards: {
+          card1: {
+            body: {
+              root: {
+                children: [{ type: "image", src: "https://cdn.example/a.png" }],
+              },
+            },
+          },
+        },
+      },
+    });
+  });
+});
