@@ -35,10 +35,14 @@ bun create nextly-app@alpha my-app
 The CLI will prompt you to:
 
 1. **Project name** -- defaults to the directory name. Use `.` to scaffold into the current folder.
-2. **Template** -- `Blank` (empty config) or `Blog` (a complete blog with posts, authors, categories, and frontend pages). See [Templates](/docs/templates) for what each one ships with.
-3. **Schema approach** (only for templates that support both) -- `code-first` (default for Blog) or `visual` (Visual Schema Builder).
+2. **How to start** -- `Website` (default; pages you design visually, with Page Builder, SEO and forms), `Blank` (just the CMS; you build the front end in code), or `Plugin` (a plugin for Nextly). See [Templates](/docs/templates) for what each one ships with. For a blog's pages written in code, pick `Blank` and follow [Build your front end in code](/docs/guides/build-your-front-end-in-code).
+3. **Where the site will run** -- `Not sure yet` (default), `Vercel`, or `My own server or Docker`.
 4. **Database** -- `SQLite` (default), `PostgreSQL`, or `MySQL`.
 5. **Database connection string** -- skipped for SQLite (defaults to `file:./data/nextly.db`); required for PostgreSQL/MySQL.
+6. **Features** -- Page Builder, SEO, Forms, and more than one language (then which languages), and where uploaded images are kept.
+7. **Coding tools** -- Claude Code, Cursor, and Codex, and whether they get their permission rules.
+
+A Plugin is asked only its name and its coding tools; it runs on SQLite.
 
 ### Flags
 
@@ -68,7 +72,7 @@ The Website start is not in this release yet: until it is, a run whose plan says
 
 A preset is a JSON file of answers, with a format version: `{ "version": 1, "answers": { "start": "blank", "db": "postgres" } }`. It never holds the project name or a connection string, and a key it doesn't know is refused. A saved preset lives in `presets/` in your Nextly settings folder; its JSON Schema is published as `create-nextly-app/preset.schema.json`. Any flag given wins over the preset's answer.
 
-The old flags keep working for a few releases and print their new spelling once: `-t`/`--template blank|plugin` is `--start`, `-d`/`--database` is `--db` (`postgresql` is accepted for `postgres`), and `--no-skills` is `--agents none`. `-a`/`--approach` changes nothing now, since code and the Schema Builder mix freely; the Blog template still reads it.
+The old flags keep working for a few releases and print their new spelling once: `-t`/`--template blank|plugin` is `--start`, `-d`/`--database` is `--db` (`postgresql` is accepted for `postgres`), and `--no-skills` is `--agents none`. `-a`/`--approach` changes nothing now, since code and the Schema Builder mix freely, and neither does `-b`/`--branch`, since every start comes with the CLI. `-t blog` is refused with exit code 2, before anything is written: the Blog template was removed, and [Build your front end in code](/docs/guides/build-your-front-end-in-code) shows how to write a blog's pages in a Blank project.
 
 ```bash
 npx create-nextly-app@alpha my-site --start blank --db postgres --database-url - --yes --json < db-url.txt
@@ -78,7 +82,7 @@ npx create-nextly-app@alpha my-site --start blank --db postgres --database-url -
 
 A project gets the release of Nextly its CLI belongs to: `create-nextly-app@<version>` declares `nextly` and every `@nextlyhq/*` package at exactly `<version>`, so the templates, the agent guide and the skills it writes match what is installed. To start on another release, run that release's CLI; to upgrade later, move every Nextly package to the new version together.
 
-Adding Nextly to an app that already has a Nextly package at another version, or declared as a range, stops before changing anything and says what to set. With `--branch` or `--local-template`, the packages come from the `alpha` tag, the active release line, and `--use-yalc` links local builds.
+Adding Nextly to an app that already has a Nextly package at another version, or declared as a range, stops before changing anything and says what to set. With `--local-template`, the packages come from the `alpha` tag, the active release line, and `--use-yalc` links local builds.
 
 Once the CLI completes, change into the project and start the dev server:
 
@@ -575,7 +579,7 @@ cacheHandlers: { default: require.resolve("nextly/cache-handlers") },
 
 - **`cacheComponents` and `partialPrefetching`** turn the features on. `create-next-app` 16.4 sets both by default.
 - **Nextly's cache handlers** make a request sent after a write's response read the new version. Next.js's default cache judges a stored page by when it was stored, not by when its render read the content: a render that began before a write and stored its page a few milliseconds after it is served as fresh, with the previous content, until the page's lifetime runs out. It also serves a page's previous version once after a write expires it. Nextly's handlers judge each entry by when its render began, and expire it at once. Without them, see [When the new version shows](/docs/guides/isr-caching#when-the-new-version-shows).
-- **Cached reads** go through a `"use cache"` function of the app's own, which a scaffolded blog keeps in `src/nextly/cached-read.ts`. How to add one to another app: [Cache Components](/docs/guides/isr-caching#cache-components) in the caching guide.
+- **Cached reads** go through a `"use cache"` function of the app's own, which a new project keeps in `src/nextly/cached-read.ts`. How to add one to another app: [Cache Components](/docs/guides/isr-caching#cache-components) in the caching guide.
 
 **An app with either option off** still runs, but it is not a state Nextly supports. Nextly warns once when it starts with `cacheComponents` off, from the value `instrumentation.ts` passes to `createRegister`, which is why that hook passes `process.env.__NEXT_CACHE_COMPONENTS`; a hook that passes nothing gets a warning that Nextly can't tell. `partialPrefetching` reaches no code while the app runs, so Nextly cannot see it there: only an app whose `next.config` is wrapped in `withNextly()` from `nextly/next` is warned about it, when Next.js loads the config. Apps made by an earlier Nextly release have `cacheComponents: false`: run `create-nextly-app` in the app again, or set the lines above by hand.
 
