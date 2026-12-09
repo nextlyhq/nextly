@@ -70,6 +70,8 @@ const AGENT_DETECTOR_FILES = [
   "packages/nextly/src/cli/__tests__/agent-defaults.test.ts",
   "packages/nextly/src/cli/__tests__/never-waits-for-input.test.ts",
   "packages/nextly/src/cli/__tests__/permission-path-ignores-detection.test.ts",
+  // Sets one for a CLI run of its own, to see that run's usage data marked an agent's.
+  "packages/nextly/src/cli/__tests__/command-run-usage.test.ts",
   "packages/create-nextly-app/src/usage-data/answers.ts",
 ];
 

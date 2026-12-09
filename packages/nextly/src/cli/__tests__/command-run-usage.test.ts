@@ -132,9 +132,12 @@ function run(
   env: Record<string, string | undefined> = {},
   options: { entry?: string; interruptOn?: string } = {}
 ): Promise<Run> {
-  const merged: NodeJS.ProcessEnv = {};
+  // This process's own, with every variable the base or the test names set
+  // or, given as `undefined`, removed.
+  const merged: NodeJS.ProcessEnv = { ...process.env };
   for (const [name, value] of Object.entries({ ...baseEnv(), ...env })) {
-    if (value !== undefined) merged[name] = value;
+    if (value === undefined) delete merged[name];
+    else merged[name] = value;
   }
   return new Promise(settle => {
     const child = spawn(
