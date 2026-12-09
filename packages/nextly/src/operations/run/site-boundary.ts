@@ -334,6 +334,11 @@ function unversioned(
   if (where === undefined || where === "none") return undefined;
   const carrier = where === "call" ? args : args.data;
   if (!isRecord(carrier)) return undefined;
+  // Data the copy keeps as it is (a list, a date, bytes) would reach the
+  // service with an `_overwrite` it inherits, unseen here.
+  if (isUncopiedObject(carrier)) {
+    return "a write of the plan's own target carries its version in one object of data";
+  }
   if (Object.hasOwn(carrier, "_overwrite")) {
     return "a write of the plan's own target may not overwrite whatever is stored";
   }

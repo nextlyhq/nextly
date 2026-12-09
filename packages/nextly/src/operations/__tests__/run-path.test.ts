@@ -1820,6 +1820,66 @@ describe("the site's data as a boundary, not a default", () => {
     }
   );
 
+  /** Data that is a list, with its own `_rev` and an inherited `_overwrite`. */
+  function listData(rev: string): object {
+    return Object.assign(
+      Object.setPrototypeOf(
+        [],
+        Object.create(Array.prototype, { _overwrite: { value: true } })
+      ) as object,
+      { _rev: rev, title: "C" }
+    );
+  }
+
+  it.each([
+    [
+      "a Single's update",
+      (n: Nextly) =>
+        n.updateSingle({ slug: "site-settings", data: listData("4") } as never),
+      { single: "site-settings", rev: "4" },
+    ],
+    [
+      "an entry's update",
+      (n: Nextly) =>
+        n.update({
+          collection: "posts",
+          id: "128",
+          data: listData("4"),
+        } as never),
+      { collection: "posts", id: "128", rev: "4" },
+    ],
+  ])(
+    "refuses %s of the plan's own target whose data is not one object, whatever it inherits",
+    async (_, call, version) => {
+      const fake = fakeNextly();
+      const outcome = await runWith(
+        fake.nextly,
+        () => Promise.resolve(),
+        call,
+        version
+      );
+      expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
+      expect(fake.calls).toEqual([]);
+    }
+  );
+
+  it("keeps a list among a target write's field values as given (control)", async () => {
+    const fake = fakeNextly();
+    const outcome = await runWith(
+      fake.nextly,
+      () => Promise.resolve(),
+      n =>
+        n.update({
+          collection: "posts",
+          id: "128",
+          data: { tags: ["a", "b"] },
+        }),
+      { collection: "posts", id: "128", rev: "4" }
+    );
+    expect(outcome).toMatchObject({ status: "done" });
+    expect(fake.calls[0]?.args.data).toEqual({ tags: ["a", "b"], _rev: "4" });
+  });
+
   it("lets a person's run filter by its own where, checked like any caller's (control)", async () => {
     const fake = fakeNextly();
     const outcome = await runWith(
