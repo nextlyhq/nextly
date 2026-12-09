@@ -612,6 +612,8 @@ describe.each(getConfiguredTestDialects())(
         ok: true,
         plan: { level: "change", steps: ['Feature "Spring menu"'] },
       });
+      // Run in development, as the run's own line says.
+      expect(dry.out).toMatch(/\(development;/);
       // The instrument saw the run: the start's reads and the plan's.
       expect(
         recorder.statements.some(text => /opld_fixture_posts/.test(text))
@@ -632,6 +634,7 @@ describe.each(getConfiguredTestDialects())(
       );
 
       expect(listed.code, listed.out).toBe(0);
+      expect(listed.out).toMatch(/\(development;/);
       expect(await startEffects(dialect, reviewedId)).toEqual({
         approved: false,
         notesTable: true,
