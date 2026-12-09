@@ -736,12 +736,12 @@ describe.each(getConfiguredTestDialects())(
       await stoppedReader.cancel();
       await new Promise(resolve => setTimeout(resolve, 20));
       expect(reads.count).toBeLessThanOrEqual(2);
+      // One row per export, in any order: MySQL keeps the log's time to the
+      // second, so three exports made within one second tie on it.
       const rows = await exportRows(f.t);
-      expect(rows.map(r => (r.metadata as { format: string }).format)).toEqual([
-        "csv",
-        "json",
-        "csv",
-      ]);
+      expect(
+        rows.map(r => (r.metadata as { format: string }).format).sort()
+      ).toEqual(["csv", "csv", "json"]);
       expect(await logSize(f.t)).toBe(sizeBefore + 3);
     });
 

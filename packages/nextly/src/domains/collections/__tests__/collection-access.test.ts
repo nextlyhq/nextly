@@ -108,6 +108,14 @@ vi.mock("../../i18n/runtime/companion-io", async importOriginal => ({
   companionHasStatusColumn: vi.fn(async () => true),
 }));
 
+// A write of one language also asks whether that companion carries the stamp
+// column a write moves, as every current install's does. The answer is read
+// from the table's own columns, so it is given here for the same reason.
+vi.mock("../../i18n/runtime/companion-probes", async importOriginal => ({
+  ...(await importOriginal<object>()),
+  companionHasColumn: vi.fn(async () => true),
+}));
+
 vi.mock("../../../collections/fields/guards", () => ({
   isFieldGroupField: vi.fn().mockReturnValue(false),
 }));
