@@ -249,9 +249,9 @@ function readThroughHook(
   ) {
     return true;
   }
-  return Object.values(getFieldFunctions(document.kind, document.slug) ?? {}).some(
-    hasReadHook
-  );
+  return Object.values(
+    getFieldFunctions(document.kind, document.slug) ?? {}
+  ).some(hasReadHook);
 }
 
 /** The entity's translation table, or null where it has none or it is not there yet. */
@@ -433,10 +433,7 @@ async function clearedIn(
  * leaves the text out. A text of a container is read out of the draft's value of the container the
  * same way the translation table's own reader reads it, whole or by the row it names.
  */
-function draftValueOf(
-  store: TranslationStore,
-  snapshot: unknown
-): unknown {
+function draftValueOf(store: TranslationStore, snapshot: unknown): unknown {
   if (snapshot === null || typeof snapshot !== "object") return undefined;
   const values = snapshot as Record<string, unknown>;
   const top = fieldOfPath(store.field.fieldPath);

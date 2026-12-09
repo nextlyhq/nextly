@@ -1176,9 +1176,7 @@ describe("the translation queue, per field", () => {
     expect(pages[1]?.items).toEqual([]);
     expect(pages[1]?.meta.total).toBe(0);
     // And the walk serves the stale document alone, once.
-    expect(pages.flatMap(p => p.items).map(d => d.id)).toEqual([
-      stale.item.id,
-    ]);
+    expect(pages.flatMap(p => p.items).map(d => d.id)).toEqual([stale.item.id]);
   });
 
   it("names a page of three held drafts only by the document the caller may update", async () => {

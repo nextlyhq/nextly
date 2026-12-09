@@ -2109,6 +2109,12 @@ async function applyReload(opts?: ReloadOptions): Promise<void> {
     ]);
   const auditKinds = stagePluginAuditKinds();
   const auditFilters = stagePluginAuditFilters();
+  // The plugins' Inbox kinds, held the same way: items are recorded and read
+  // by them only once the reload lands.
+  const { stagePluginNoticeKinds } = await import(
+    "../domains/notices/notice-kinds"
+  );
+  const noticeKinds = stagePluginNoticeKinds();
   let loaded = false;
   let landed = false;
   try {
@@ -2120,6 +2126,7 @@ async function applyReload(opts?: ReloadOptions): Promise<void> {
           webhookEventTypes.commit();
           auditKinds.commit();
           auditFilters.commit();
+          noticeKinds.commit();
         },
         configLoaded: () => {
           loaded = true;
@@ -2132,6 +2139,7 @@ async function applyReload(opts?: ReloadOptions): Promise<void> {
     webhookEventTypes.abandon();
     auditKinds.abandon();
     auditFilters.abandon();
+    noticeKinds.abandon();
   }
   // A start's reload that read a configuration and did not land left some of
   // it behind its declaration (an apply deferred or failed, a sync that
