@@ -39,7 +39,11 @@ import {
   operationLiveDatabaseRefused,
 } from "../../cli/errors/areas/operations";
 import { reportCliError } from "../../cli/errors/report";
-import { runGateAnswer } from "../../cli/local-owner/setup-only";
+import {
+  isGateRefusal,
+  runGateAnswer,
+  throwGateRefusals,
+} from "../../cli/local-owner/setup-only";
 import { commandInput } from "../../cli/render/input-flags";
 import type {
   DocumentActor,
@@ -216,6 +220,8 @@ async function commandOutcome(
       missing: "refuse",
     });
     const database = databaseEnvOrThrow();
+    // The gate's refusal comes back here, to be written in the run's own outcome.
+    throwGateRefusals();
     // The gate settles who the run acts as at this first connection, or ends the run.
     const adapter = (await createCliAdapter({
       dialect: database.dialect,
@@ -250,7 +256,10 @@ async function commandOutcome(
     }
   } catch (error) {
     return {
-      exitCode: RUN_EXIT_CODES.failed,
+      // The gate refuses until something named is fixed: exit 2, as it ends any other run.
+      exitCode: isGateRefusal(error)
+        ? RUN_EXIT_CODES.refused
+        : RUN_EXIT_CODES.failed,
       result: null,
       errors: [error],
       target: target(),

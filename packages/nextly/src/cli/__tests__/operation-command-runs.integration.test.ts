@@ -14,6 +14,8 @@
  * - an editor lacking `update-settings`: refused, exit 2, the permission named, the operation's
  *   code never called and nothing changed; their own permission still runs (the control);
  * - input the schema refuses: exit 1, nothing called;
+ * - the command line's own gate refusing the run (no administrator yet, for work on the site's
+ *   data): exit 2, its code in the one JSON document, nothing called;
  * - the default program builds its commands from core's list.
  *
  * Core's list is empty, so the operations are the run path's fixtures, handed to the program
@@ -162,7 +164,10 @@ async function databaseFor(dialect: TestDialect): Promise<string> {
  * boot of its own, then shut down, so the commands boot the site themselves on their own
  * connection. Answers the post's ID.
  */
-async function install(dialect: TestDialect): Promise<{ postId: string }> {
+async function install(
+  dialect: TestDialect,
+  { people = true }: { people?: boolean } = {}
+): Promise<{ postId: string }> {
   const url = await databaseFor(dialect);
   vi.stubEnv("DB_DIALECT", dialect);
   vi.stubEnv("DATABASE_URL", url);
@@ -179,6 +184,13 @@ async function install(dialect: TestDialect): Promise<{ postId: string }> {
     >[0]),
   });
   try {
+    if (!people) {
+      const post = await n.nextly.create({
+        collection: FIXTURE_POSTS,
+        data: { title: "Spring menu", state: "draft" },
+      });
+      return { postId: String((post.item as { id: unknown }).id) };
+    }
     await account(n, "ada", "Ada", minute(1));
     await makeSuperAdmin(n, "ada");
     await account(n, "ed", "Ed", minute(2));
@@ -509,6 +521,24 @@ describe.each(getConfiguredTestDialects())(
       expect(missing.document?.errors[0]?.message).toContain("title");
       expect(spiesOf(fixtures.create).plan).not.toHaveBeenCalled();
       expect(spiesOf(fixtures.create).run).not.toHaveBeenCalled();
+    });
+
+    it("writes the gate's refusal in the one document, exit 2, before any administrator exists", async () => {
+      await install(dialect, { people: false });
+
+      const refused = await nextly(
+        ["fixture-posts", "list", "--json"],
+        operations
+      );
+
+      expect(refused.code, refused.out).toBe(2);
+      expect(refused.document).toMatchObject({
+        operation: "fixture-posts.list",
+        ok: false,
+        exitCode: 2,
+        errors: [{ code: "FIRST_ADMIN_MISSING" }],
+      });
+      expect(spiesOf(fixtures.list).run).not.toHaveBeenCalled();
     });
 
     it("builds the default program's commands from core's list", async () => {
