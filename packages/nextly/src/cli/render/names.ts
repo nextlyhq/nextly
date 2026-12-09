@@ -12,7 +12,10 @@
  * @module cli/render/names
  * @experimental
  */
-import type { OperationDefinition } from "../../operations/definition";
+import type {
+  OperationDefinition,
+  OperationSource,
+} from "../../operations/definition";
 import { COMMAND_VERBS } from "../../operations/tool-names";
 
 /**
@@ -178,4 +181,39 @@ export function commandNameProblems(
     problems.push(`its verb "${verb}" is not on the verb list`);
   }
   return problems;
+}
+
+/** A package name of Nextly's own, as usage data may name a plugin. */
+const NEXTLY_PACKAGE = /^@nextlyhq\/[a-z0-9-]{1,60}$/;
+
+/**
+ * The name usage data records a run of `op` under, which never carries a
+ * name a project chose:
+ * - a plugin's command as the plugin's package name where it is one of
+ *   Nextly's own (`@nextlyhq/plugin-seo`), and as `plugin command` otherwise,
+ *   since the name of a private plugin can identify its owner;
+ * - a content command, whose words hold a collection's or Single's slug, by
+ *   its generic shape: `content` and its verb (`content create`);
+ * - any other command by its words (`schema pull`).
+ *
+ * An operation that does not say where it comes from is read as core's.
+ *
+ * @experimental
+ */
+export function usageNameOf(
+  op: Pick<OperationDefinition, "command"> & {
+    readonly source?: OperationSource;
+  }
+): string {
+  if (op.source?.kind === "plugin") {
+    return NEXTLY_PACKAGE.test(op.source.name)
+      ? op.source.name
+      : "plugin command";
+  }
+  const [group] = op.command;
+  const verb = op.command.at(-1);
+  if (group === "content" && op.command.length > 1 && verb !== undefined) {
+    return `content ${verb}`;
+  }
+  return op.command.join(" ");
 }

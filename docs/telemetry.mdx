@@ -137,79 +137,79 @@ A run is an agent's when `AI_AGENT` is set, or when a known coding agent's own m
 
 Every event is sent under your machine's random ID, 64 hexadecimal characters, made on the first run and kept on your machine, and carries these properties:
 
-| Property | Sent | Values | What it is |
-| --- | --- | --- | --- |
-| `source` | Always | One of `installer`, `cli`. | Which tool sent the event. |
-| `catalog_version` | Always | `2`. | The version of this list the event was sent under. |
-| `nextly_version` | Always | A version number, such as `0.0.2-alpha.83`. | The version of Nextly that sent it. |
-| `run_by` | Always | One of `person`, `agent`. | Whether a person or a coding agent ran it. |
-| `os` | Always | One of `darwin`, `linux`, `win32`, `freebsd`, `other`. | The operating system. |
-| `arch` | Always | One of `arm64`, `x64`, `other`. | The processor type. |
-| `package_manager` | Always | One of `pnpm`, `npm`, `yarn`, `bun`, `unknown`. | The package manager the tool was run with. |
-| `node_major` | Always | A whole number from 0 to 999. | The Node.js major version. |
-| `agent` | When it applies | One of `antigravity`, `augment-cli`, `claude`, `codex`, `cowork`, `cursor`, `cursor-cli`, `devin`, `eve`, `fx`, `gemini`, `github-copilot`, `opencode`, `replit`, `v0`, `other`. | Which coding agent, when one ran it. |
+| Property          | Sent            | Values                                                                                                                                                                           | What it is                                         |
+| ----------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `source`          | Always          | One of `installer`, `cli`.                                                                                                                                                       | Which tool sent the event.                         |
+| `catalog_version` | Always          | `3`.                                                                                                                                                                             | The version of this list the event was sent under. |
+| `nextly_version`  | Always          | A version number, such as `0.0.2-alpha.83`.                                                                                                                                      | The version of Nextly that sent it.                |
+| `run_by`          | Always          | One of `person`, `agent`.                                                                                                                                                        | Whether a person or a coding agent ran it.         |
+| `os`              | Always          | One of `darwin`, `linux`, `win32`, `freebsd`, `other`.                                                                                                                           | The operating system.                              |
+| `arch`            | Always          | One of `arm64`, `x64`, `other`.                                                                                                                                                  | The processor type.                                |
+| `package_manager` | Always          | One of `pnpm`, `npm`, `yarn`, `bun`, `unknown`.                                                                                                                                  | The package manager the tool was run with.         |
+| `node_major`      | Always          | A whole number from 0 to 999.                                                                                                                                                    | The Node.js major version.                         |
+| `agent`           | When it applies | One of `antigravity`, `augment-cli`, `claude`, `codex`, `cowork`, `cursor`, `cursor-cli`, `devin`, `eve`, `fx`, `gemini`, `github-copilot`, `opencode`, `replit`, `v0`, `other`. | Which coding agent, when one ran it.               |
 
 #### `install_started` (installer)
 
 Sent when an install starts, after the notice.
 
-| Property | Sent | Values | What it is |
-| --- | --- | --- | --- |
-| `from` | Always | One of `home`, `quickstart`, `installation`, `docs`, `blog`, `llms`, `readme`, `other`, `none`. | The page the install command was copied from, given by `--from`: `other` for a label not on this list, `none` when there was no label. |
-| `terminal` | Always | `true` or `false`. | Whether a person was at a terminal. |
-| `install_id` | When it applies | A random ID of 32 hexadecimal characters. | The project's random install ID, made when the installer creates the project and kept in the project outside git. |
+| Property     | Sent            | Values                                                                                          | What it is                                                                                                                             |
+| ------------ | --------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `from`       | Always          | One of `home`, `quickstart`, `installation`, `docs`, `blog`, `llms`, `readme`, `other`, `none`. | The page the install command was copied from, given by `--from`: `other` for a label not on this list, `none` when there was no label. |
+| `terminal`   | Always          | `true` or `false`.                                                                              | Whether a person was at a terminal.                                                                                                    |
+| `install_id` | When it applies | A random ID of 32 hexadecimal characters.                                                       | The project's random install ID, made when the installer creates the project and kept in the project outside git.                      |
 
 #### `install_step` (installer)
 
 Sent as each section of the installer is answered, by a person or by flags. Only the fixed choices are sent, never the project's name or anything typed.
 
-| Property | Sent | Values | What it is |
-| --- | --- | --- | --- |
-| `section` | Always | One of `project`, `hosting_and_data`, `features`, `coding_tools`. | Which section was answered. |
-| `start` | When it applies | One of `website`, `blank`, `plugin`. | How the project starts. |
-| `host` | When it applies | One of `not_sure`, `vercel`, `own_server`. | Where the site will run. |
-| `database` | When it applies | One of `sqlite`, `postgresql`, `mysql`. | The database chosen. |
-| `features` | When it applies | Any of `page_builder`, `seo`, `forms`, `languages`. | The features ticked. |
-| `coding_tools` | When it applies | Any of `claude_code`, `cursor`, `codex`. | The coding tools chosen. |
-| `install_id` | When it applies | A random ID of 32 hexadecimal characters. | The project's random install ID, made when the installer creates the project and kept in the project outside git. |
+| Property       | Sent            | Values                                                            | What it is                                                                                                        |
+| -------------- | --------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `section`      | Always          | One of `project`, `hosting_and_data`, `features`, `coding_tools`. | Which section was answered.                                                                                       |
+| `start`        | When it applies | One of `website`, `blank`, `plugin`.                              | How the project starts.                                                                                           |
+| `host`         | When it applies | One of `not_sure`, `vercel`, `own_server`.                        | Where the site will run.                                                                                          |
+| `database`     | When it applies | One of `sqlite`, `postgresql`, `mysql`.                           | The database chosen.                                                                                              |
+| `features`     | When it applies | Any of `page_builder`, `seo`, `forms`, `languages`.               | The features ticked.                                                                                              |
+| `coding_tools` | When it applies | Any of `claude_code`, `cursor`, `codex`.                          | The coding tools chosen.                                                                                          |
+| `install_id`   | When it applies | A random ID of 32 hexadecimal characters.                         | The project's random install ID, made when the installer creates the project and kept in the project outside git. |
 
 #### `install_completed` (installer)
 
 Sent when an install finishes.
 
-| Property | Sent | Values | What it is |
-| --- | --- | --- | --- |
-| `duration_ms` | Always | A whole number from 0 to 2,147,483,647. | How long it took, in milliseconds. |
-| `start` | When it applies | One of `website`, `blank`, `plugin`. | How the project starts. |
-| `host` | When it applies | One of `not_sure`, `vercel`, `own_server`. | Where the site will run. |
-| `database` | When it applies | One of `sqlite`, `postgresql`, `mysql`. | The database chosen. |
-| `features` | When it applies | Any of `page_builder`, `seo`, `forms`, `languages`. | The features ticked. |
-| `coding_tools` | When it applies | Any of `claude_code`, `cursor`, `codex`. | The coding tools chosen. |
-| `install_id` | When it applies | A random ID of 32 hexadecimal characters. | The project's random install ID, made when the installer creates the project and kept in the project outside git. |
+| Property       | Sent            | Values                                              | What it is                                                                                                        |
+| -------------- | --------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `duration_ms`  | Always          | A whole number from 0 to 2,147,483,647.             | How long it took, in milliseconds.                                                                                |
+| `start`        | When it applies | One of `website`, `blank`, `plugin`.                | How the project starts.                                                                                           |
+| `host`         | When it applies | One of `not_sure`, `vercel`, `own_server`.          | Where the site will run.                                                                                          |
+| `database`     | When it applies | One of `sqlite`, `postgresql`, `mysql`.             | The database chosen.                                                                                              |
+| `features`     | When it applies | Any of `page_builder`, `seo`, `forms`, `languages`. | The features ticked.                                                                                              |
+| `coding_tools` | When it applies | Any of `claude_code`, `cursor`, `codex`.            | The coding tools chosen.                                                                                          |
+| `install_id`   | When it applies | A random ID of 32 hexadecimal characters.           | The project's random install ID, made when the installer creates the project and kept in the project outside git. |
 
 #### `install_failed` (installer)
 
 Sent when an install fails, or is cancelled after the notice.
 
-| Property | Sent | Values | What it is |
-| --- | --- | --- | --- |
-| `step` | Always | One of `project`, `hosting_and_data`, `features`, `coding_tools`, `review`, `create_files`, `install_dependencies`, `set_up_database`, `finish`. | The step it stopped at. |
-| `error_code` | Always | One of `cancelled`, `install_failed`, `install_network`, `install_permission`, `install_disk_full`, `template_download_failed`, `template_parse_failed`, `config_generation_failed`, `db_connection_failed`, `migration_conflict`, `unknown`. | Why it failed, as a fixed code: `cancelled` when it was cancelled. |
-| `duration_ms` | Always | A whole number from 0 to 2,147,483,647. | How long it took, in milliseconds. |
-| `install_id` | When it applies | A random ID of 32 hexadecimal characters. | The project's random install ID, made when the installer creates the project and kept in the project outside git. |
+| Property      | Sent            | Values                                                                                                                                                                                                                                        | What it is                                                                                                        |
+| ------------- | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `step`        | Always          | One of `project`, `hosting_and_data`, `features`, `coding_tools`, `review`, `create_files`, `install_dependencies`, `set_up_database`, `finish`.                                                                                              | The step it stopped at.                                                                                           |
+| `error_code`  | Always          | One of `cancelled`, `install_failed`, `install_network`, `install_permission`, `install_disk_full`, `template_download_failed`, `template_parse_failed`, `config_generation_failed`, `db_connection_failed`, `migration_conflict`, `unknown`. | Why it failed, as a fixed code: `cancelled` when it was cancelled.                                                |
+| `duration_ms` | Always          | A whole number from 0 to 2,147,483,647.                                                                                                                                                                                                       | How long it took, in milliseconds.                                                                                |
+| `install_id`  | When it applies | A random ID of 32 hexadecimal characters.                                                                                                                                                                                                     | The project's random install ID, made when the installer creates the project and kept in the project outside git. |
 
 #### `command_run` (`nextly`)
 
 Sent once when a `nextly` command ends. A command that runs until it is stopped, such as `nextly mcp`, sends it when it starts, without an exit code.
 
-| Property | Sent | Values | What it is |
-| --- | --- | --- | --- |
-| `command` | Always | Up to four lowercase words, such as `schema pull`, or a package name that starts with `@nextlyhq/`. | The command's name, such as `schema pull`. A command made from your schema is sent by its general shape, such as `content create`; a plugin's command by the package name for Nextly's own plugins and as `plugin command` for any other; a mistyped command as `unknown`. |
-| `alias` | Always | `true` or `false`. | Whether the command was called by an older name or an alias. |
-| `role` | Always | One of `local`, `preview`, `staging`, `production`, `none`. | The role of the site the command acted on, or `none` for a command that acts on no site. |
-| `duration_ms` | When it applies | A whole number from 0 to 2,147,483,647. | How long it took, in milliseconds. |
-| `exit_code` | When it applies | One of `0`, `1`, `2`, `3`, `4`, `5`, `130`. | The exit code, once the command has ended. |
-| `error_code` | When it applies | A code in capital letters, such as `VALIDATION_ERROR`, never a message. | The command's fixed error code, when it failed. |
+| Property      | Sent            | Values                                                                                                                  | What it is                                                                                                                                                                                                                                                                                                                                      |
+| ------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `command`     | Always          | Up to four lowercase words, such as `schema pull` or `migrate:status`, or a package name that starts with `@nextlyhq/`. | The command's name, such as `schema pull`, or as typed for a command not renamed yet, such as `migrate:status`. A command made from your schema is sent by its general shape, such as `content create`; a plugin's command by the package name for Nextly's own plugins and as `plugin command` for any other; a mistyped command as `unknown`. |
+| `alias`       | Always          | `true` or `false`.                                                                                                      | Whether the command was called by an older name or an alias.                                                                                                                                                                                                                                                                                    |
+| `environment` | Always          | One of `local`, `staging`, `production`, `none`.                                                                        | The environment of the site whose database the command used, as that site's own rule gives it, or `none` for a command that used no database.                                                                                                                                                                                                   |
+| `duration_ms` | When it applies | A whole number from 0 to 2,147,483,647.                                                                                 | How long it took, in milliseconds.                                                                                                                                                                                                                                                                                                              |
+| `exit_code`   | When it applies | One of `0`, `1`, `2`, `3`, `4`, `5`, `130`.                                                                             | The exit code, once the command has ended.                                                                                                                                                                                                                                                                                                      |
+| `error_code`  | When it applies | A code in capital letters, such as `VALIDATION_ERROR`, never a message.                                                 | The command's fixed error code, when it failed.                                                                                                                                                                                                                                                                                                 |
 
 {/* telemetry-catalog:tools-events end */}
 
@@ -237,52 +237,52 @@ Hosting platforms do not turn a running site off: a site on Vercel, Netlify or R
 
 Every event is sent under the site's random ID, 32 hexadecimal characters, made when the site first starts and kept in its own database, and carries these properties:
 
-| Property | Sent | Values | What it is |
-| --- | --- | --- | --- |
-| `source` | Always | `site`. | Always `site`. |
-| `catalog_version` | Always | `2`. | The version of this list the event was sent under. |
-| `nextly_version` | Always | A version number, such as `0.0.2-alpha.83`. | The version of Nextly that sent it. |
-| `role` | Always | One of `local`, `preview`, `staging`, `production`. | What the site is: a local copy, a preview, staging or production. |
+| Property          | Sent   | Values                                              | What it is                                                        |
+| ----------------- | ------ | --------------------------------------------------- | ----------------------------------------------------------------- |
+| `source`          | Always | `site`.                                             | Always `site`.                                                    |
+| `catalog_version` | Always | `3`.                                                | The version of this list the event was sent under.                |
+| `nextly_version`  | Always | A version number, such as `0.0.2-alpha.83`.         | The version of Nextly that sent it.                               |
+| `role`            | Always | One of `local`, `preview`, `staging`, `production`. | What the site is: a local copy, a preview, staging or production. |
 
 #### `admin_first_opened` (site)
 
 Sent once, when the site's first admin account is made.
 
-| Property | Sent | Values | What it is |
-| --- | --- | --- | --- |
-| `heard_from` | Always | One of `search`, `friend`, `youtube`, `x`, `ai_assistant`, `other`, `skipped`, `not_asked`. | The answer to "How did you hear about Nextly?": `skipped` when it was skipped, `not_asked` when the first admin was made without the screen. |
-| `run_by` | Always | One of `person`, `agent`. | Whether a person or a coding agent made the first admin. |
-| `agent` | When it applies | One of `antigravity`, `augment-cli`, `claude`, `codex`, `cowork`, `cursor`, `cursor-cli`, `devin`, `eve`, `fx`, `gemini`, `github-copilot`, `opencode`, `replit`, `v0`, `other`. | Which coding agent, when one made the first admin. |
-| `install_id` | When it applies | A random ID of 32 hexadecimal characters. | The project's random install ID, made when the installer creates the project and kept in the project outside git. |
+| Property     | Sent            | Values                                                                                                                                                                           | What it is                                                                                                                                   |
+| ------------ | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `heard_from` | Always          | One of `search`, `friend`, `youtube`, `x`, `ai_assistant`, `other`, `skipped`, `not_asked`.                                                                                      | The answer to "How did you hear about Nextly?": `skipped` when it was skipped, `not_asked` when the first admin was made without the screen. |
+| `run_by`     | Always          | One of `person`, `agent`.                                                                                                                                                        | Whether a person or a coding agent made the first admin.                                                                                     |
+| `agent`      | When it applies | One of `antigravity`, `augment-cli`, `claude`, `codex`, `cowork`, `cursor`, `cursor-cli`, `devin`, `eve`, `fx`, `gemini`, `github-copilot`, `opencode`, `replit`, `v0`, `other`. | Which coding agent, when one made the first admin.                                                                                           |
+| `install_id` | When it applies | A random ID of 32 hexadecimal characters.                                                                                                                                        | The project's random install ID, made when the installer creates the project and kept in the project outside git.                            |
 
 #### `first_collection_created` (site)
 
 Sent once, when the site's first collection is created.
 
-| Property | Sent | Values | What it is |
-| --- | --- | --- | --- |
+| Property     | Sent            | Values                                    | What it is                                                                                                        |
+| ------------ | --------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `install_id` | When it applies | A random ID of 32 hexadecimal characters. | The project's random install ID, made when the installer creates the project and kept in the project outside git. |
 
 #### `first_page_published` (site)
 
 Sent once, when the site's first entry, Single or page is published.
 
-| Property | Sent | Values | What it is |
-| --- | --- | --- | --- |
+| Property     | Sent            | Values                                    | What it is                                                                                                        |
+| ------------ | --------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `install_id` | When it applies | A random ID of 32 hexadecimal characters. | The project's random install ID, made when the installer creates the project and kept in the project outside git. |
 
 #### `daily_summary` (site)
 
 Sent at most once a day, and not on a day the site received no requests.
 
-| Property | Sent | Values | What it is |
-| --- | --- | --- | --- |
-| `database` | Always | One of `sqlite`, `postgresql`, `mysql`. | The site's database. |
-| `collections` | Always | One of `0`, `1-10`, `11-100`, `101-1000`, `1001-10000`, `more`. | How many collections the site has, as a range. |
-| `singles` | Always | One of `0`, `1-10`, `11-100`, `101-1000`, `1001-10000`, `more`. | How many Singles the site has, as a range. |
-| `published_documents` | Always | One of `0`, `1-10`, `11-100`, `101-1000`, `1001-10000`, `more`. | How many published documents the site has, as a range. |
-| `plugins_official` | Always | Package names that start with `@nextlyhq/`, such as `@nextlyhq/plugin-seo`. Up to 50. | Nextly's own plugins that are on, by package name. |
-| `plugins_other` | Always | A whole number from 0 to 10,000. | How many other plugins are on. Their names are never sent. |
+| Property              | Sent   | Values                                                                                | What it is                                                 |
+| --------------------- | ------ | ------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `database`            | Always | One of `sqlite`, `postgresql`, `mysql`.                                               | The site's database.                                       |
+| `collections`         | Always | One of `0`, `1-10`, `11-100`, `101-1000`, `1001-10000`, `more`.                       | How many collections the site has, as a range.             |
+| `singles`             | Always | One of `0`, `1-10`, `11-100`, `101-1000`, `1001-10000`, `more`.                       | How many Singles the site has, as a range.                 |
+| `published_documents` | Always | One of `0`, `1-10`, `11-100`, `101-1000`, `1001-10000`, `more`.                       | How many published documents the site has, as a range.     |
+| `plugins_official`    | Always | Package names that start with `@nextlyhq/`, such as `@nextlyhq/plugin-seo`. Up to 50. | Nextly's own plugins that are on, by package name.         |
+| `plugins_other`       | Always | A whole number from 0 to 10,000.                                                      | How many other plugins are on. Their names are never sent. |
 
 {/* telemetry-catalog:site-events end */}
 
@@ -307,11 +307,11 @@ The installer's and the CLI's notice is shown again on each machine when its ver
 
 {/* telemetry-catalog:versions start */}
 
-| What | Version |
-| --- | --- |
-| This list of events and properties | 2 |
-| The installer's and the CLI's notice | 2 |
-| A site's notice in the admin | 1 |
+| What                                 | Version |
+| ------------------------------------ | ------- |
+| This list of events and properties   | 3       |
+| The installer's and the CLI's notice | 2       |
+| A site's notice in the admin         | 1       |
 
 {/* telemetry-catalog:versions end */}
 

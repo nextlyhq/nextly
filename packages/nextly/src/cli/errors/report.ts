@@ -11,6 +11,7 @@
 import pc from "picocolors";
 
 import { runConsentRefusal } from "../local-owner/setup-only";
+import { recordRunErrorCode } from "../usage-data/run-error";
 import type { Logger } from "../utils/logger";
 
 import type { CliError } from "./cli-error";
@@ -55,6 +56,8 @@ export function reportCliError(
   options: ReportOptions = {}
 ): CliError {
   const cliError = toCliError(error);
+  // The code, and only the code, goes with the run's usage data when it ends.
+  recordRunErrorCode(cliError.code);
   // Every caller exits right after, or ends soon: the lines must not be left pending.
   finishWritesBeforeExit(process.stderr);
   const debug = process.env.DEBUG === "true" || process.env.DEBUG === "1";

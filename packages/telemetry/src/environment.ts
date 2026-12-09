@@ -1,14 +1,11 @@
-import { existsSync, readFileSync } from "fs";
 import { arch as osArch, platform as osPlatform } from "os";
 
-import { TELEMETRY_SCHEMA_VERSION } from "./constants.js";
-import type {
-  ArchName,
-  BaseContext,
-  CliName,
-  OsName,
-  PackageManager,
-} from "./events.js";
+// What the installer and the CLI read about the machine they run on, each as
+// one of the catalog's fixed values.
+
+type OsName = "darwin" | "linux" | "win32" | "freebsd" | "other";
+type ArchName = "arm64" | "x64" | "other";
+type PackageManager = "pnpm" | "npm" | "yarn" | "bun" | "unknown";
 
 export function detectOs(): OsName {
   const p = osPlatform();
@@ -54,33 +51,4 @@ export function detectIsCi(env: NodeJS.ProcessEnv = process.env): boolean {
     const v = env[key];
     return typeof v === "string" && v.length > 0 && v !== "0" && v !== "false";
   });
-}
-
-// Docker detection via /.dockerenv (the canonical check) plus a cgroup fallback.
-// Wrapped in try/catch because filesystem reads can throw on exotic systems.
-export function detectIsDocker(): boolean {
-  try {
-    if (existsSync("/.dockerenv")) return true;
-    const cgroup = readFileSync("/proc/self/cgroup", "utf8");
-    return cgroup.includes("docker") || cgroup.includes("containerd");
-  } catch {
-    return false;
-  }
-}
-
-export function collectBaseContext(
-  cli: CliName,
-  cliVersion: string
-): BaseContext {
-  return {
-    cli_name: cli,
-    cli_version: cliVersion,
-    node_version: process.versions.node,
-    os: detectOs(),
-    arch: detectArch(),
-    package_manager: detectPackageManager(),
-    is_ci: detectIsCi(),
-    is_docker: detectIsDocker(),
-    schema_version: TELEMETRY_SCHEMA_VERSION,
-  };
 }

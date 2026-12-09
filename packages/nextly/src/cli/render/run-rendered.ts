@@ -17,6 +17,10 @@ import type { StdioOptions } from "node:child_process";
 import { writeSync } from "node:fs";
 
 import type { OperationDefinition } from "../../operations/definition";
+import {
+  endsRunWhenAlone,
+  nothingElseHandlesInterrupt,
+} from "../usage-data/interrupt";
 
 import { documentOf, type RunOutcome } from "./json-document";
 import type { OutputMode } from "./output-mode";
@@ -103,10 +107,12 @@ async function withDocumentOnEarlyExit<T>(
   const onExit = (code: number): void => {
     writeSync(1, documentAt(code));
   };
-  const onInterrupt = (): void => {
+  // Marked as ending the run only when nothing else handles Ctrl+C, as the run's usage data
+  // listener is, so the two together still end it.
+  const onInterrupt = endsRunWhenAlone((): void => {
     // 130 is 128 + SIGINT, the status a shell reports for a run interrupted by Ctrl+C.
-    if (process.listenerCount("SIGINT") === 1) process.exit(130);
-  };
+    if (nothingElseHandlesInterrupt()) process.exit(130);
+  });
   process.once("exit", onExit);
   // First in line, so the listeners are counted before any other runs: one that takes itself
   // off as it starts letting go (the schema lock's) is still counted, and its cleanup finishes.

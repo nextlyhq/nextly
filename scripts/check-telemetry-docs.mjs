@@ -100,8 +100,8 @@ const PROPERTY_WORDS = {
   node_major: "The Node.js major version.",
   "site.role":
     "What the site is: a local copy, a preview, staging or production.",
-  "command_run.role":
-    "The role of the site the command acted on, or `none` for a command that acts on no site.",
+  "command_run.environment":
+    "The environment of the site whose database the command used, as that site's own rule gives it, or `none` for a command that used no database.",
   from: "The page the install command was copied from, given by `--from`: `other` for a label not on this list, `none` when there was no label.",
   terminal: "Whether a person was at a terminal.",
   install_id:
@@ -118,7 +118,7 @@ const PROPERTY_WORDS = {
   "install_failed.error_code":
     "Why it failed, as a fixed code: `cancelled` when it was cancelled.",
   command:
-    "The command's name, such as `schema pull`. A command made from your schema is sent by its general shape, such as `content create`; a plugin's command by the package name for Nextly's own plugins and as `plugin command` for any other; a mistyped command as `unknown`.",
+    "The command's name, such as `schema pull`, or as typed for a command not renamed yet, such as `migrate:status`. A command made from your schema is sent by its general shape, such as `content create`; a plugin's command by the package name for Nextly's own plugins and as `plugin command` for any other; a mistyped command as `unknown`.",
   alias: "Whether the command was called by an older name or an alias.",
   exit_code: "The exit code, once the command has ended.",
   "command_run.error_code": "The command's fixed error code, when it failed.",
@@ -145,11 +145,11 @@ const PATTERN_WORDS = {
     maxLength: 40,
     words: "A version number, such as `0.0.2-alpha.83`.",
   },
-  "^(?:[a-z][a-z0-9-]{0,31}(?: [a-z][a-z0-9-]{0,31}){0,3}|@nextlyhq/[a-z0-9-]{1,60})$":
+  "^(?:[a-z][a-z0-9:-]{0,31}(?: [a-z][a-z0-9:-]{0,31}){0,3}|@nextlyhq/[a-z0-9-]{1,60})$":
     {
       maxLength: 80,
       words:
-        "Up to four lowercase words, such as `schema pull`, or a package name that starts with `@nextlyhq/`.",
+        "Up to four lowercase words, such as `schema pull` or `migrate:status`, or a package name that starts with `@nextlyhq/`.",
     },
   "^[A-Z][A-Z0-9_]{1,63}$": {
     maxLength: 64,

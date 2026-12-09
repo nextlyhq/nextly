@@ -270,6 +270,16 @@ export function runDatabaseTarget(): Readonly<DatabaseTarget> | undefined {
 }
 
 /**
+ * The database this run has used, once something has asked for it (its line,
+ * or its connection), and `undefined` until then: asked by usage data at the
+ * end of a run, which must name the database the run reached and never decide
+ * one for a run that reached none.
+ */
+export function runDatabaseReached(): Readonly<DatabaseTarget> | undefined {
+  return decided;
+}
+
+/**
  * The line naming the database a run is about to use, where it is, the
  * run's mode and where its URL came from:
  * `● local · /srv/app/data/nextly.db · SQLite (development; DATABASE_URL from .env)`
