@@ -31,7 +31,7 @@ import {
 } from "../../domains/schema/migrate/data-loss-consent-check";
 import type { CliError } from "../errors/cli-error";
 
-import type { ActingPerson } from "./person";
+import type { ActingPerson, ResolvedPerson } from "./person";
 
 /** What a command does, as the local owner rule reads it. */
 export type CommandKind =
@@ -150,6 +150,8 @@ let run: LocalOwnerRun | undefined;
 let settled: ActingPerson | undefined;
 /** Whether the run's gate has passed, a person resolved or, before any administrator, no one. */
 let held = false;
+/** Whether the run's gate passed it by: its database is not one on this machine. */
+let passedBy = false;
 /** The run's refusal of a consent to delete data, once its check has refused one. */
 let consentRefused: CliError | undefined;
 
@@ -168,6 +170,7 @@ export function beginLocalOwnerRun(
   };
   settled = undefined;
   held = false;
+  passedBy = false;
   consentRefused = undefined;
   // A new run holds no consent to anyone until its gate says who it acts as, and has honoured none.
   forgetDataLossConsent();
@@ -205,6 +208,42 @@ export function settleRunPerson(person: ActingPerson | undefined): void {
   // Settled again, the run's consent is held as the gate decides for this person, and by nobody
   // for a run as no one.
   holdDataLossConsentTo(undefined);
+}
+
+/**
+ * Records that the run's gate passed it by, holding nothing: its database is not one on this
+ * machine.
+ */
+export function passRunBy(): void {
+  passedBy = true;
+}
+
+/**
+ * How the run's gate answered, as a door that acts as its person reads it: the person it
+ * settled; the no-administrator answer, where setup work runs as no one; a database the gate
+ * does not hold (one not on this machine); or not yet, before the gate has run. Only the second
+ * is "no one": the last two are unknowns, never a reason to act as nobody.
+ *
+ * @experimental
+ */
+export type GateAnswer =
+  | { kind: "person"; person: ResolvedPerson }
+  | { kind: "no-administrator" }
+  | { kind: "not-held" }
+  | { kind: "not-yet" };
+
+/**
+ * The run's gate answer, read from what the gate recorded.
+ *
+ * @experimental
+ */
+export function runGateAnswer(): GateAnswer {
+  if (held) {
+    return settled?.kind === "person"
+      ? { kind: "person", person: settled }
+      : { kind: "no-administrator" };
+  }
+  return passedBy ? { kind: "not-held" } : { kind: "not-yet" };
 }
 
 /**

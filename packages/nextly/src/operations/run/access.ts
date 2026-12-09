@@ -49,11 +49,13 @@ type Accessed = Pick<
 /**
  * Whether `caller` may ask through `door` at all: a person through any door,
  * no one only on the person's machine (a database with no administrator yet),
- * and the deployment only in a deploy.
+ * the deployment only in a deploy, and an asker the door could not settle on
+ * none.
  */
 function pairedWithDoor(caller: RunCaller, door: Door): boolean {
   if (caller.kind === "none") return door === "local";
   if (caller.kind === "deployment") return door === "deploy";
+  // An unresolved asker pairs with no door.
   return caller.kind === "person";
 }
 

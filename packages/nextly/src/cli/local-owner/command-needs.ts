@@ -21,6 +21,7 @@ import {
   WEBHOOK_DRAIN_GRANT,
   type SystemPermission,
 } from "../../domains/auth/system-write-policy";
+import type { AccessOperation } from "../../services/access/types";
 
 import type { RunTarget } from "./setup-only";
 
@@ -31,7 +32,8 @@ export type CommandNeed =
   /** An action on a collection or a Single, asked through its gate. */
   | {
       kind: "entity";
-      action: "read" | "update";
+      /** Any action the entity's gate judges, its code-defined rules included. */
+      action: AccessOperation;
       entity: { kind: "collection" | "single"; slug: string };
       /**
        * The languages the command writes: one it names, kept under that name; the exact names it

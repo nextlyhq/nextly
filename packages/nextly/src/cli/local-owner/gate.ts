@@ -49,6 +49,7 @@ import { COMMAND_NEEDS } from "./command-needs";
 import { unmetNeeds } from "./permitted";
 import type { ActingPerson } from "./person";
 import {
+  passRunBy,
   refuseDataLossConsent,
   runToHold,
   settleRunPerson,
@@ -148,7 +149,11 @@ export async function holdToLocalPerson(
   adapter: DrizzleAdapter
 ): Promise<void> {
   const run = runToHold();
-  if (run === undefined || !onThisMachine()) return;
+  if (run === undefined) return;
+  if (!onThisMachine()) {
+    passRunBy();
+    return;
+  }
   let refusal: CliError | undefined;
   try {
     refusal = await refusalFor(adapter, run);
