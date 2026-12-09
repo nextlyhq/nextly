@@ -100,7 +100,7 @@ describe("nextly whoami and the setup-only rule on a new SQLite project", () => 
 
       const whoami = await nextly(["whoami"]);
       expect(whoami.status, whoami.stderr).toBe(0);
-      const database = `${project}/data/nextly.db · SQLite`;
+      const database = `${join(project, "data", "nextly.db")} · SQLite`;
       expect(
         whoami.stderr.split("\n").filter(line => line.startsWith("●"))
       ).toEqual([
@@ -127,7 +127,7 @@ describe("nextly whoami and the setup-only rule on a new SQLite project", () => 
       expect(kept).toHaveLength(1);
       expect(JSON.parse(readFileSync(kept[0] ?? "", "utf8"))).toEqual({
         version: 1,
-        key: `${project} · ${project}/data/nextly.db · SQLite`,
+        key: `${project} · ${join(project, "data", "nextly.db")} · SQLite`,
         userId: expect.any(String),
         email: "ada@example.com",
       });
@@ -166,7 +166,7 @@ describe("nextly whoami and the setup-only rule on a new SQLite project", () => 
       expect(
         chosen.stderr.split("\n").filter(line => line.startsWith("●"))
       ).toEqual([
-        `● local · ${project}/data/nextly.db · SQLite (development; DATABASE_URL from the process environment)`,
+        `● local · ${join(project, "data", "nextly.db")} · SQLite (development; DATABASE_URL from the process environment)`,
       ]);
       const keys = filesUnder(home)
         .filter(file => file.includes(`${sep}local-owners${sep}`))
@@ -175,7 +175,9 @@ describe("nextly whoami and the setup-only rule on a new SQLite project", () => 
             (JSON.parse(readFileSync(file, "utf8")) as { key: string }).key
         );
       // The same choice as the run from inside the project: no second one for the parent folder.
-      expect(keys).toEqual([`${project} · ${project}/data/nextly.db · SQLite`]);
+      expect(keys).toEqual([
+        `${project} · ${join(project, "data", "nextly.db")} · SQLite`,
+      ]);
     },
     NEXTLY_RUN_TIMEOUT
   );

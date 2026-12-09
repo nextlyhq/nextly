@@ -67,6 +67,7 @@ import { getEventBus } from "../../events/event-bus";
 import type { Door, OperationDefinition, OperationPlan } from "../definition";
 import { assembleOperationList, type OperationList } from "../list";
 
+import { SITE_ACTIVITY_LOG } from "./activity";
 import { LOCAL_AND_DEPLOY_APPROVALS } from "./approval";
 import { LOCAL_SITE, localCaller } from "./local-door";
 import { RUN_EXIT_CODES, type OperationRunOutcome } from "./request";
@@ -285,13 +286,17 @@ async function commandOutcome(
         operations.run(request, {
           approval: LOCAL_AND_DEPLOY_APPROVALS,
           site: LOCAL_SITE,
+          activity: SITE_ACTIVITY_LOG,
         });
+      // A dry run, and a run those checks refuse, start plan-only: they change nothing, and the
+      // refused run still reaches the run path, which refuses it the same way and records it in
+      // the Activity log.
+      const planOnly = dryRun || refused !== undefined;
       const outcome =
-        refused ??
-        (operation.permission.kind === "project"
+        operation.permission.kind === "project"
           ? // Project work reaches no site data, so nothing is booted for it.
             await ask()
-          : await bootedFor(operation, loaded, adapter, globals, dryRun, ask));
+          : await bootedFor(operation, loaded, adapter, globals, planOnly, ask);
       if (outcome.plan !== undefined) keepPlan(outcome.plan);
       return renderedOutcome(outcome, target(), actor);
     } finally {
@@ -312,15 +317,15 @@ async function commandOutcome(
 
 /**
  * `ask`, with the site booted on `adapter` as the app configures it, and torn down after, once
- * the event handlers the run set off have finished or had their time. A dry run's start is
- * plan-only: it serves the schema as stored and writes none of its own.
+ * the event handlers the run set off have finished or had their time. A `planOnly` start (a dry
+ * run's, a refused run's) serves the schema as stored and writes none of its own.
  */
 async function bootedFor(
   operation: OperationDefinition,
   loaded: Awaited<ReturnType<typeof loadConfig>>,
   adapter: DrizzleAdapter,
   globals: GlobalOptions,
-  dryRun: boolean,
+  planOnly: boolean,
   ask: () => Promise<OperationRunOutcome>
 ): Promise<OperationRunOutcome> {
   const cause = Symbol(operation.id);
@@ -332,7 +337,7 @@ async function bootedFor(
       logger: createContext(globals).logger,
       projectRoot: loaded.projectRoot,
       // A dry run changes nothing, the start included: it serves the schema as stored.
-      mode: dryRun ? "plan-only" : "full",
+      mode: planOnly ? "plan-only" : "full",
       running: {
         name: `\`nextly ${operation.command.join(" ")}\``,
         logContext: { operation: operation.id },

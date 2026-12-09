@@ -7,7 +7,8 @@
  * a database of the test's own that only the command's own connection reaches.
  *
  * - a list, a create from field flags and from `--data`, and a change: each its one JSON
- *   document, on the local door, acting as the chosen person, and the database changed;
+ *   document, on the local door, acting as the chosen person, and the database changed; the
+ *   change writes exactly one operation-run row to the Activity log, and a dry run none;
  * - a dry run of the change: its plan, the operation's `run` never called, and not one statement
  *   that writes, from the first connection to the last: the start is plan-only, so even with a
  *   newly configured collection and a changed workflow it creates no table and withdraws no
@@ -347,6 +348,19 @@ async function posts(
   }
 }
 
+/** How many operation-run rows the Activity log holds, read through a connection of the test's own. */
+async function operationRunRows(dialect: TestDialect): Promise<number> {
+  const adapter = await ownConnection(dialect);
+  try {
+    const rows = await adapter.executeQuery<{ id: unknown }>(
+      "SELECT id FROM activity_log WHERE collection = 'operation-runs'"
+    );
+    return rows.length;
+  } finally {
+    await adapter.disconnect();
+  }
+}
+
 /**
  * A recorder of every statement the dialect's driver is handed, by any connection: installed on
  * the driver through a connection of the test's own, which is closed at once, so what it records
@@ -490,10 +504,14 @@ describe.each(getConfiguredTestDialects())(
       expect(fromData.code, fromData.out).toBe(0);
       expect(fromData.document).toMatchObject({ result: { title: "Autumn" } });
 
+      // The list (a read) and the drafts before it record no run; the change is the first.
+      const runsBefore = await operationRunRows(dialect);
       const featured = await nextly(
         ["fixture-posts", "feature", "--id", postId, "--json"],
         operations
       );
+      // The change records exactly one run in the Activity log.
+      expect((await operationRunRows(dialect)) - runsBefore).toBe(1);
       expect(featured.code, featured.out).toBe(0);
       expect(featured.document).toMatchObject({
         result: { state: "featured" },
@@ -534,6 +552,8 @@ describe.each(getConfiguredTestDialects())(
       }
 
       expect(dry.code, dry.out).toBe(0);
+      // A dry run records no run in the Activity log.
+      expect(await operationRunRows(dialect)).toBe(0);
       expect(dry.document).toMatchObject({
         operation: "fixture-posts.feature",
         ok: true,

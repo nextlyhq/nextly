@@ -427,18 +427,26 @@ describe.each(getConfiguredTestDialects())(
       const definitions = t.getService(
         "userFieldDefinitionService"
       ) as unknown as UserFieldDefinitionService;
-      const made = await Promise.all(
-        [
-          { name: "department", label: "Department", type: "text" },
-          { name: "team", label: "Team", type: "text" },
-        ].map(field =>
-          definitions.createField(
-            field as Parameters<UserFieldDefinitionService["createField"]>[0]
-          )
-        )
-      );
-      department = made[0].id;
-      team = made[1].id;
+      // Made one after the other, as a person adds them: a field's position is the highest so far
+      // plus one, so two made at once could both start first, or team ahead of department. The
+      // reorder roads send [team, department], which must move a position: with team already first
+      // only `updatedAt` changes, and MySQL keeps it to the second, so the write looked like none.
+      const make = (field: { name: string; label: string; type: string }) =>
+        definitions.createField(
+          field as Parameters<UserFieldDefinitionService["createField"]>[0]
+        );
+      const first = await make({
+        name: "department",
+        label: "Department",
+        type: "text",
+      });
+      const second = await make({ name: "team", label: "Team", type: "text" });
+      expect(
+        first.sortOrder,
+        "department starts ahead of team, so [team, department] reorders"
+      ).toBeLessThan(second.sortOrder);
+      department = first.id;
+      team = second.id;
       const schema = t.getService(
         "userExtSchemaService"
       ) as unknown as UserExtSchemaService;

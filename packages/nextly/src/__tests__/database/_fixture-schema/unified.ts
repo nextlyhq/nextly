@@ -1106,6 +1106,11 @@ export const nextlyTables: TableDefinition[] = [
       },
       { name: "focal_x", type: "integer" },
       { name: "focal_y", type: "integer" },
+      // The admin's library thumbnails and the picture's main color
+      // (`#rrggbb`), last, as the real table adds them.
+      { name: "thumbnail_96_url", type: "text" },
+      { name: "thumbnail_320_url", type: "text" },
+      { name: "main_color", type: "varchar(7)" },
     ],
     indexes: [
       {

@@ -15,6 +15,7 @@ import type {
   RunPerson,
 } from "../definition";
 
+import type { OperationRunActivity } from "./activity";
 import type { ApprovalDecider, ApprovalRequestRef } from "./approval";
 
 /**
@@ -71,6 +72,11 @@ export interface OperationRunRequest {
 export interface OperationRunDependencies {
   /** The approval rules, which decide whether a run goes ahead. */
   readonly approval: ApprovalDecider;
+  /**
+   * Where each run that is not a read, and not a dry run, is recorded:
+   * required, so no door can leave its runs out of the Activity log.
+   */
+  readonly activity: OperationRunActivity;
   /**
    * How the door reaches the site's data, as the access the run path decided
    * allows. Asked only once that access is decided, and never for project
