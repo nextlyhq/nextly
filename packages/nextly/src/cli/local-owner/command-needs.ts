@@ -104,6 +104,8 @@ export const COMMAND_NEEDS: Readonly<
   "media orphans": () => [system(SYSTEM_WRITE_POLICY.media.delete)],
   "media remove-sizes": () => [system(SYSTEM_WRITE_POLICY.media.delete)],
   "media reindex-usage": () => [system(SYSTEM_WRITE_POLICY.media.update)],
+  // Stores admin thumbnails and records them on media items: an update.
+  "media make-thumbnails": () => [system(SYSTEM_WRITE_POLICY.media.update)],
   // The retention pass the admin's drain route runs, held to that route's grant.
   "webhooks:prune": () => [system(WEBHOOK_DRAIN_GRANT)],
   // Judged per collection and Single by the commands themselves.

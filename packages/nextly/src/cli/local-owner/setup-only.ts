@@ -75,6 +75,7 @@ export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   "media move-uploads": "setup",
   "media orphans": "person",
   "media reindex-usage": "person",
+  "media make-thumbnails": "person",
   "media remove-sizes": "person",
   migrate: "setup",
   "migrate:baseline": "setup",

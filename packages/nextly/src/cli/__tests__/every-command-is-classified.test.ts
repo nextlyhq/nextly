@@ -49,6 +49,7 @@ describe("the local owner rule's classification", () => {
         "events abandon",
         "events report",
         "i18n:restore",
+        "media make-thumbnails",
         "media orphans",
         "media reindex-usage",
         "media remove-sizes",
