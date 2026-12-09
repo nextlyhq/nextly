@@ -234,22 +234,28 @@ async function commandOutcome(
         person: gate.kind === "person" ? gate.person.name : null,
       };
       const dryRun = command.opts<{ dryRun?: boolean }>().dryRun === true;
+      const request = {
+        operation: operation.id,
+        input,
+        door,
+        caller,
+        dryRun,
+      };
+      // The input, the door and the person's permission, before the site's services start:
+      // a full start may write (in development it syncs the schema), and a run refused here
+      // must change nothing.
+      const refused = await operations.check(request);
       const ask = () =>
-        operations.run(
-          {
-            operation: operation.id,
-            input,
-            door,
-            caller,
-            dryRun,
-          },
-          { approval: LOCAL_AND_DEPLOY_APPROVALS, site: LOCAL_SITE }
-        );
+        operations.run(request, {
+          approval: LOCAL_AND_DEPLOY_APPROVALS,
+          site: LOCAL_SITE,
+        });
       const outcome =
-        operation.permission.kind === "project"
+        refused ??
+        (operation.permission.kind === "project"
           ? // Project work reaches no site data, so nothing is booted for it.
             await ask()
-          : await bootedFor(operation, loaded, adapter, globals, dryRun, ask);
+          : await bootedFor(operation, loaded, adapter, globals, dryRun, ask));
       if (outcome.plan !== undefined) keepPlan(outcome.plan);
       return renderedOutcome(outcome, target(), actor);
     } finally {

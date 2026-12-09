@@ -399,6 +399,20 @@ async function changedPlanRefusal(
 }
 
 /**
+ * The checks a run of `op` as `request` asks meets before anything is read: the request's shape,
+ * the input, the door and the access, the same ones `runOperation` makes first. Answers the
+ * outcome that ends the run there, or undefined where all pass. For a door that must know before
+ * it starts the site's services, which may write as they start; the run still makes them again.
+ */
+export async function checkOperation(
+  op: RunnableOperation,
+  request: OperationRunRequest
+): Promise<OperationRunOutcome | undefined> {
+  const ready = await checked(op, request);
+  return "outcome" in ready ? ready.outcome : undefined;
+}
+
+/**
  * Runs `op` as `request` asks, through every step above, and answers how it
  * ended. Never throws for anything the operation's own code does: a failure
  * comes back as the outcome `failed`.

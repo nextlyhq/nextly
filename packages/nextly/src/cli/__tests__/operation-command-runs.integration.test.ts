@@ -11,7 +11,8 @@
  * - a dry run of the change: its plan, the operation's `run` never called, and not one statement
  *   that writes, from the first connection to the last: the start is plan-only, so even with a
  *   newly configured collection and a changed workflow it creates no table and withdraws no
- *   approval; a full start in the same setup does both (the control);
+ *   approval; a full start in the same setup does both (the control), and a run refused for the
+ *   person's permission is refused before the site starts, so it does neither;
  * - an editor lacking `update-settings`: refused, exit 2, the permission named, the operation's
  *   code never called and nothing changed; their own permission still runs (the control);
  * - input the schema refuses: exit 1, nothing called;
@@ -619,6 +620,25 @@ describe.each(getConfiguredTestDialects())(
         recorder.statements.some(text => /opld_fixture_posts/.test(text))
       ).toBe(true);
       expect(recorder.statements.filter(text => WRITES.test(text))).toEqual([]);
+      expect(await startEffects(dialect, reviewedId)).toEqual({
+        approved: true,
+        notesTable: false,
+      });
+    });
+
+    it("refuses an editor before the site starts: the refused run syncs nothing", async () => {
+      const { reviewedId } = await changedSince();
+      await choose("ed");
+
+      const refused = await nextly(
+        ["fixture-settings", "set", "--title", "Corner", "--json"],
+        operations
+      );
+
+      expect(refused.code, refused.out).toBe(2);
+      expect(refused.document).toMatchObject({
+        errors: [{ code: "ACTING_PERSON_NOT_PERMITTED" }],
+      });
       expect(await startEffects(dialect, reviewedId)).toEqual({
         approved: true,
         notesTable: false,
