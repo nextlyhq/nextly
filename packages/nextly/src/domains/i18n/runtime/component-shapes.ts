@@ -10,6 +10,7 @@
  * @module domains/i18n/runtime/component-shapes
  */
 import { getService } from "../../../di";
+import { addressableFields } from "../../../shared/addressable-fields";
 import { extractFieldGroupReferences } from "../../field-groups/storage/field-group-field-type";
 import type { LocalizedFieldRef } from "../companion-join";
 import { storesPerLanguage } from "../per-language-storage";
@@ -90,13 +91,15 @@ export async function withComponentShapesOf<
  * so no unit lists its text; so is one whose fields cannot be read. A field placing components
  * that translate nothing at all has no shape here. A component field placed INSIDE a container is
  * no answer of this: its text is the container's own, and the container's shape holds it
- * (`containerShapesOf`).
+ * (`containerShapesOf`). A group with no name is no container: it only lays its fields out, so
+ * the placements it holds are read as the level's own, reached by flattening the fields through
+ * it (`addressableFields`).
  */
 export async function componentFieldShapesOf(
   fields: readonly unknown[],
   executor?: unknown
 ): Promise<Map<string, SharedStructureShape>> {
-  const placing = namedFieldsOf(fields).filter(field => {
+  const placing = namedFieldsOf(addressableFields(fields)).filter(field => {
     const { single, many } = extractFieldGroupReferences(field);
     return many !== undefined || single !== undefined;
   });

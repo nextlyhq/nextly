@@ -57,7 +57,19 @@ async function pressUntilFocused(
   const visited: string[] = [];
   for (let at = 0; at < max; at += 1) {
     if (await target.evaluate(node => node === document.activeElement)) return;
+    const before = await page.evaluateHandle(() => document.activeElement);
     await page.keyboard.press(key);
+    // Each press lands before the next: a menu moves its focus as it handles
+    // the key, which a busy page can do after the press returns, and a press
+    // read too early counts a step the focus has not taken yet. At a list's
+    // end focus stays put, so a focus that has not moved in two seconds ends
+    // the wait rather than the walk.
+    await page
+      .waitForFunction(was => document.activeElement !== was, before, {
+        timeout: 2_000,
+      })
+      .catch(() => undefined);
+    await before.dispose();
     visited.push(await focusedName(page));
   }
   throw new Error(
@@ -201,6 +213,10 @@ test("opens a page as a form from the builder and back, by keyboard alone", asyn
     name: "Open in builder",
     exact: true,
   });
+  // The row is added once the admin has read which views the page opens in,
+  // and the reader's access to them, which can come after the menu opens:
+  // arrowing down a menu without it ends at its last row.
+  await expect(inBuilder).toBeVisible();
   await pressUntilFocused(page, inBuilder, "ArrowDown", 20);
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(builderAt(id));

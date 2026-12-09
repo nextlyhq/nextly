@@ -21,6 +21,10 @@ import { isMissingNamedColumnError } from "../../database/missing-column";
 import { getService } from "../../di";
 import { STORAGE_FORMAT } from "../../schemas/storage-format";
 import {
+  addressableFields,
+  type AddressableField,
+} from "../../shared/addressable-fields";
+import {
   lockedForRead,
   type ReadingAdapter,
 } from "../../shared/lib/read-transaction-scope";
@@ -1902,9 +1906,13 @@ export async function placedComponentTranslations(
   const out: PlacedComponentTranslations[] = [];
   const shapes = await componentFieldShapesOf(fields);
   if (shapes.size === 0) return out;
+  // The shapes are read through a group with no name (`componentFieldShapesOf`), so the
+  // definitions are looked up through it too: the placement it holds is stored where the group
+  // sits, and is named in the flattened fields, never in the top-level ones.
+  const addressable = addressableFields(fields);
   for (const field of shapes.keys()) {
-    const def = fields.find(
-      (each): each is StructuredField =>
+    const def = addressable.find(
+      (each): each is StructuredField & AddressableField =>
         typeof each === "object" &&
         each !== null &&
         (each as { name?: unknown }).name === field
