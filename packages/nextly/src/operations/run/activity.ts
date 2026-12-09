@@ -1,0 +1,142 @@
+/**
+ * The hand-off to the Activity log: one row for each run of an operation
+ * that is not a read, refusals included, naming the operation, the plan, how
+ * the run ended and its level.
+ *
+ * The run path decides when a row is written and what it says; a door hands
+ * it the way to write one (`OperationRunActivity`), so a test can stand in
+ * for the database. Rows are filed as settings rows under their own
+ * namespace, `operation-runs`, read by whoever may read the site's settings.
+ * The door a run came through is the row's attribution, never a fact of its
+ * own, spelled as every row spells doors (`ATTRIBUTION_DOOR_OF`).
+ *
+ * Names, never values: a row carries no input and nothing the plan read.
+ *
+ * @module operations/run/activity
+ * @experimental
+ */
+import type { AttributionDoor } from "../../domains/audit/attribution";
+import { recordSettingsActivity } from "../../domains/audit/record-settings-activity";
+import type { Door, RiskLevel, RunPerson } from "../definition";
+
+/**
+ * The activity-log `collection` operation runs are filed under.
+ *
+ * @experimental
+ */
+export const OPERATION_RUN_ACTIVITY_COLLECTION = "operation-runs";
+
+/**
+ * How a run ended, as its row says it:
+ * - `done`: it ran;
+ * - `refused`: refused before it changed anything: the input, the door, the
+ *   person's permission or the approval rules;
+ * - `out-of-date`: its target changed since its plan was made;
+ * - `held`: waiting for a person's approval;
+ * - `failed`: it went wrong while planning or running.
+ *
+ * @experimental
+ */
+export type OperationRunActivityOutcome =
+  | "done"
+  | "refused"
+  | "out-of-date"
+  | "held"
+  | "failed";
+
+/**
+ * One run's row, as the run path hands it over.
+ *
+ * @experimental
+ */
+export interface OperationRunRow {
+  readonly operation: {
+    readonly id: string;
+    readonly command: readonly string[];
+  };
+  readonly door: Door;
+  /** Who asked: a row names a person, and only a person's run gets one. */
+  readonly person: RunPerson;
+  /**
+   * The latest plan's ID: the run's own, or for `out-of-date` the fresh one
+   * made against what is there now, where making it succeeded. Null for a
+   * run refused before it was planned.
+   */
+  readonly plan: string | null;
+  readonly outcome: OperationRunActivityOutcome;
+  /**
+   * The run's level: that of the plan it went ahead on, else its latest
+   * plan's, else the declared one where no plan was made.
+   */
+  readonly level: RiskLevel;
+  /** For a run that did not end `done` or `held`: the error's code, never its text. */
+  readonly reason: string | null;
+}
+
+/**
+ * How a door writes a run's row.
+ *
+ * @experimental
+ */
+export interface OperationRunActivity {
+  /** Writes one run's row, once the run has ended. Throws when it can't. */
+  record(row: OperationRunRow): Promise<void>;
+}
+
+/**
+ * Each door as an Activity log row's attribution spells it: the site's
+ * command door is `command` there, the chat door `chat-app`. Typed by both
+ * lists, so a door added to either without its spelling here fails to
+ * compile.
+ *
+ * @experimental
+ */
+export const ATTRIBUTION_DOOR_OF: Readonly<Record<Door, AttributionDoor>> =
+  Object.freeze({
+    local: "local",
+    deploy: "deploy",
+    site: "command",
+    chat: "chat-app",
+  });
+
+/**
+ * Writes `row` to the site's Activity log, through the settings seam, as
+ * its own row. Throws when it can't be written, so the run path can report
+ * that.
+ */
+async function recordOperationRun(row: OperationRunRow): Promise<void> {
+  await recordSettingsActivity({
+    // A run, as every run row records one: its own row, which an export
+    // names "Ran".
+    action: "run",
+    collection: OPERATION_RUN_ACTIVITY_COLLECTION,
+    entityId: row.operation.id,
+    entityTitle: row.operation.command.join(" "),
+    metadata: {
+      operation: row.operation.id,
+      plan: row.plan,
+      outcome: row.outcome,
+      level: row.level,
+      ...(row.reason === null ? {} : { reason: row.reason }),
+    },
+    actor: {
+      type: "user",
+      id: row.person.id,
+      attribution: { door: ATTRIBUTION_DOOR_OF[row.door] },
+    },
+    // Always its own row: never counted into a system run, and never
+    // dropped for want of an actor or of the activity log.
+    required: true,
+  });
+}
+
+/**
+ * The site's own Activity log, as a door hands the run path the way to
+ * write a run's row: every door that reaches the site's database writes
+ * there.
+ *
+ * @experimental
+ */
+export const SITE_ACTIVITY_LOG: OperationRunActivity = Object.freeze({
+  record: recordOperationRun,
+});

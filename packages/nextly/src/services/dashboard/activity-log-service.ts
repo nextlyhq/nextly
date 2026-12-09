@@ -85,13 +85,17 @@ export type { ActivitySubjectKind };
  * What an activity-log entry records was done: the three mutations, `read`
  * for a read worth recording, such as a search of the delivery log by address
  * (`address-search-activity`), and `run` for one row standing for a whole
- * system run (`domains/audit/system-run`).
+ * run: a system run's (`domains/audit/system-run`), or an operation's run,
+ * written through the settings seam (`operations/run/activity`).
  */
 export type ActivityLogAction = "create" | "update" | "delete" | "read" | "run";
 
 /**
- * What the per-document and settings recorders record: every action but a
- * run's, which only a system run's own row writes.
+ * What the per-document recorders record, and what a settings change records:
+ * every action but a run's. A run's row is written by a system run itself,
+ * or, for an operation's run, through the settings seam
+ * (`recordSettingsActivity`), which takes the whole `ActivityLogAction` and
+ * always writes a run as its own row.
  */
 export type RecordedActivityAction = Exclude<ActivityLogAction, "run">;
 

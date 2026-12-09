@@ -37,6 +37,7 @@
  * @module domains/audit/settings-activity-namespaces
  */
 
+import type { OPERATION_RUN_ACTIVITY_COLLECTION } from "../../operations/run/activity";
 import type { EMAIL_DELIVERY_ACTIVITY_COLLECTION } from "../email/address-search-activity";
 import type { EMAIL_PROVIDER_ACTIVITY_COLLECTION } from "../email/provider-activity";
 import type { EMAIL_TEMPLATE_ACTIVITY_COLLECTION } from "../email/template-activity";
@@ -72,7 +73,8 @@ export type SettingsActivityNamespace =
   | typeof WEBHOOK_ACTIVITY_COLLECTION
   | typeof SCHEMA_ACTIVITY_COLLECTION
   | typeof SYSTEM_RUN_ACTIVITY_COLLECTION
-  | typeof BACKGROUND_JOB_ACTIVITY_COLLECTION;
+  | typeof BACKGROUND_JOB_ACTIVITY_COLLECTION
+  | typeof OPERATION_RUN_ACTIVITY_COLLECTION;
 
 /** The field names a settings change touched, which every namespace may carry. */
 const CHANGED_FIELDS = "changedFields";
@@ -234,6 +236,20 @@ export const SETTINGS_ACTIVITY_KINDS = {
     label: "Background jobs",
     facts: [...RUN_FACTS, "attempts", "operation"],
     readWith: "manage-background-jobs",
+  },
+  // One row per run of an operation that is not a read, refusals included,
+  // through any door (`operations/run/activity`): which operation, the plan
+  // it ran or was refused on (none for a run refused before it was
+  // planned), how it ended (`done`, `refused`, `out-of-date`, `held`,
+  // `failed`), its level, and for one that did not go ahead, the error's
+  // code as `reason`. Never its input or anything its plan read. The door
+  // it came through is the row's attribution, not a fact. Read by whoever
+  // may read the site's settings, as the system runs are.
+  "operation-runs": {
+    type: "data",
+    label: "Operation runs",
+    facts: ["operation", "plan", "outcome", "level", "reason"],
+    readWith: "read-settings",
   },
 } as const satisfies Record<
   SettingsActivityNamespace,
