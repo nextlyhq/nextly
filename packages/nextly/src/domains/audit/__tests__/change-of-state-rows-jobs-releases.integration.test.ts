@@ -473,24 +473,27 @@ describe.each(getConfiguredTestDialects())(
       // and its write: the job is waiting again, two attempts on.
       let first = true;
       const db = deps.db;
-      const cancelled = await cancelJob(
-        {
-          ...deps,
-          db: {
-            ...db,
-            transaction: async work => {
-              if (first) {
-                first = false;
-                await t.adapter.update(
-                  "nextly_jobs",
-                  { attempt_count: 2 },
-                  { and: [{ column: "id", op: "=", value: id }] }
-                );
-              }
-              return db.transaction(work);
-            },
-          },
+      const landing: typeof db = new Proxy(db, {
+        get(target, property, receiver) {
+          if (property !== "transaction") {
+            const value: unknown = Reflect.get(target, property, receiver);
+            return typeof value === "function" ? value.bind(target) : value;
+          }
+          return async (work: Parameters<typeof db.transaction>[0]) => {
+            if (first) {
+              first = false;
+              await t.adapter.update(
+                "nextly_jobs",
+                { attempt_count: 2 },
+                { and: [{ column: "id", op: "=", value: id }] }
+              );
+            }
+            return target.transaction(work);
+          };
         },
+      });
+      const cancelled = await cancelJob(
+        { ...deps, db: landing },
         { id, caller: null, actor: { type: "user", id: operator } }
       );
 
