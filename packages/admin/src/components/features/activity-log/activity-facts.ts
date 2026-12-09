@@ -10,6 +10,11 @@
  * parts it could not vouch for. Ids are left out: they mean nothing to a
  * reader, and the row's own reference is shown apart.
  *
+ * Two facts are drawn apart, each in a section of its own: `values`, the
+ * before and after the server keeps for a short fixed list of safe settings
+ * (a role's name, an on/off switch, the site's name), and a role's
+ * permissions added and removed.
+ *
  * Pure.
  *
  * @module components/features/activity-log/activity-facts
@@ -133,6 +138,8 @@ const UNDRAWN_FACTS: ReadonlySet<string> = new Set([
   "published",
   "publishedWithEdits",
   "collections",
+  // A safe setting's before and after, drawn in a section of its own.
+  "values",
 ]);
 
 /** The retention facts, whose values are days or "forever". */
@@ -430,4 +437,103 @@ export function browserWords(userAgent: string): string | undefined {
     return os ? `${name} ${match[1]} on ${os}` : `${name} ${match[1]}`;
   }
   return undefined;
+}
+
+/** One side of a before and after, as the details draw it. */
+export interface ValueText {
+  text: string;
+  /** Nothing was set: drawn muted. */
+  unset: boolean;
+}
+
+/** One safe setting's before and after, as the details draw it. */
+export interface ValueChangeLine {
+  field: string;
+  label: string;
+  before: ValueText;
+  after: ValueText;
+}
+
+/**
+ * The safe settings' fields by the words a reader knows them by on their own
+ * screens: one name for each, wherever the activity panel names it.
+ */
+const SETTING_LABELS: Readonly<Record<string, string>> = {
+  name: "Name",
+  applicationName: "Site name",
+  enabled: "Enabled",
+  required: "Required",
+  isActive: "Active",
+};
+
+/**
+ * A setting's field by the name its own screen gives it ("applicationName"
+ * is the "Site name"), or undefined for a field these don't name. For a
+ * settings row only: a content type's field of the same key is its own.
+ */
+export function settingFieldLabel(field: string): string | undefined {
+  return Object.hasOwn(SETTING_LABELS, field)
+    ? SETTING_LABELS[field]
+    : undefined;
+}
+
+/** One side in words: a switch On or Off, text as it is, none "Not set". */
+function valueText(value: unknown): ValueText | undefined {
+  if (typeof value === "boolean") {
+    return { text: value ? "On" : "Off", unset: false };
+  }
+  if (value === null || value === "") return { text: "Not set", unset: true };
+  return typeof value === "string" ? { text: value, unset: false } : undefined;
+}
+
+/**
+ * The before and after a row keeps for its safe settings (`facts.values`),
+ * one line per field, in the order the row holds them. Only a pair of plain
+ * sides is drawn (text, a switch, or none); any other shape draws nothing,
+ * as a nested fact draws nothing elsewhere.
+ */
+export function valueChangeLines(
+  facts: Record<string, unknown> | undefined
+): ValueChangeLine[] {
+  const values = facts?.values;
+  if (!isRecord(values)) return [];
+  return Object.entries(values).flatMap(([field, pair]) => {
+    if (!isRecord(pair)) return [];
+    const before = valueText(pair.before);
+    const after = valueText(pair.after);
+    if (!before || !after) return [];
+    const label = settingFieldLabel(field) ?? sentenceCase(field);
+    return [{ field, label, before, after }];
+  });
+}
+
+/** What a save gave a role and took from it, by permission id. */
+export interface PermissionMoves {
+  added: string[];
+  removed: string[];
+}
+
+/** The kind of row that keeps a role's permissions added and removed. */
+const ROLE_PERMISSIONS_KIND = "role-permissions-changed";
+
+/** A list of ids, or nothing for any other shape. */
+function idList(value: unknown): string[] | undefined {
+  return Array.isArray(value) &&
+    value.every(part => typeof part === "string" && part !== "")
+    ? (value as string[])
+    : undefined;
+}
+
+/**
+ * The permissions a role's row says a save gave and took, or undefined for a
+ * row of any other kind or with neither list.
+ */
+export function permissionMovesOf(item: {
+  kind: { id: string };
+  facts?: Record<string, unknown>;
+}): PermissionMoves | undefined {
+  if (item.kind.id !== ROLE_PERMISSIONS_KIND) return undefined;
+  const added = idList(item.facts?.added) ?? [];
+  const removed = idList(item.facts?.removed) ?? [];
+  return added.length + removed.length > 0 ? { added, removed } : undefined;
 }

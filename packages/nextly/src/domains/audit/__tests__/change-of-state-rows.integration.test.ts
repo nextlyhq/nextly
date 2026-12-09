@@ -570,6 +570,45 @@ describe.each(getConfiguredTestDialects())(
       }
     });
 
+    it("records a rename from the role form as the name alone, its empty description resent as stored", async () => {
+      const i = await boot(dialect);
+      const made = (await (
+        await ok(
+          await rest({ session: i.admin }, "POST", ["roles"], {
+            name: "Desk lead",
+            slug: "desk-lead",
+            description: "",
+            permissionIds: [i.read],
+          }),
+          201
+        )
+      ).json()) as { item: { id: string } };
+      // What the admin's role form sends for a rename: every detail it shows,
+      // each as stored, the empty description included.
+      await ok(
+        await rest({ session: i.admin }, "PATCH", ["roles", made.item.id], {
+          name: "Desk chiefs",
+          description: "",
+          slug: "desk-lead",
+          childRoleIds: [],
+        })
+      );
+
+      expect(
+        (await securityRows(i.t, ["role-updated"])).map(row => row.metadata)
+      ).toEqual([
+        // A role's name is on the safe list, so its row also keeps the name's
+        // before and after; the resent empty description is neither named as
+        // changed nor given a pair.
+        {
+          roleId: made.item.id,
+          role: "desk-lead",
+          changed: ["name"],
+          values: { name: { before: "Desk lead", after: "Desk chiefs" } },
+        },
+      ]);
+    });
+
     it("records one row per save of a role's permissions, and none for a save that changes nothing", async () => {
       const i = await boot(dialect);
       const path = ["roles", i.role, "permissions"];
@@ -772,15 +811,25 @@ describe.each(getConfiguredTestDialects())(
         unordered([
           ["create", i.admin, {}],
           ["update", i.admin, { changedFields: ["headers"] }],
+          // A switch off or on keeps its before and after, the one value
+          // a webhook's row may hold (the short list of safe settings).
           [
             "update",
             i.admin,
-            { operation: "switched-off", changedFields: ["enabled"] },
+            {
+              operation: "switched-off",
+              changedFields: ["enabled"],
+              values: { enabled: { before: true, after: false } },
+            },
           ],
           [
             "update",
             i.admin,
-            { operation: "switched-on", changedFields: ["enabled"] },
+            {
+              operation: "switched-on",
+              changedFields: ["enabled"],
+              values: { enabled: { before: false, after: true } },
+            },
           ],
           ["update", i.admin, { operation: "secret-rotated" }],
           ["update", i.admin, { operation: "old-secrets-expired" }],
@@ -1084,14 +1133,20 @@ describe.each(getConfiguredTestDialects())(
       );
       expect(unordered(rows.map(row => [row.userId, row.metadata]))).toEqual(
         unordered([
+          // The site's name keeps its before and after (the short list of
+          // safe settings); every other setting its name only.
           [
             i.admin,
-            { area: "general", changedFields: ["applicationName", "timezone"] },
+            {
+              area: "general",
+              changedFields: ["applicationName", "timezone"],
+              values: { applicationName: { before: null, after: "Acme" } },
+            },
           ],
           [i.admin, { area: "general", changedFields: ["siteUrl"] }],
         ])
       );
-      expect(JSON.stringify(rows)).not.toMatch(/Acme|acme\.test/);
+      expect(JSON.stringify(rows)).not.toMatch(/acme\.test|UTC/);
     });
   }
 );

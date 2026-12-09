@@ -16,6 +16,7 @@
 import { getNextlyLogger } from "../../observability/logger";
 
 import { holdsKnownCredential } from "./attribution";
+import { keepSafeValues, SAFE_VALUES_FACT } from "./safe-values";
 
 /**
  * The six Types, by the id a filter and a plugin's declaration name them by.
@@ -58,7 +59,8 @@ export interface ActivityKindDeclaration {
   /**
    * The metadata keys its rows may carry: names, ids, counts and short facts,
    * never a value, content or a secret. Any other key is dropped when the row
-   * is written ({@link keepDeclaredFacts}).
+   * is written ({@link keepDeclaredFacts}). Never `values`, which only the
+   * short list of safe settings fills (`safe-values.ts`).
    */
   facts: readonly string[];
 }
@@ -89,6 +91,13 @@ export interface FactsAt {
 }
 
 /**
+ * Why a fact was dropped: its kind does not declare it, it held a credential,
+ * or it is a before and after the short list of safe settings does not admit
+ * (`safe-values.ts`).
+ */
+export type DroppedFactReason = "undeclared" | "credential" | "unlisted";
+
+/**
  * Report the facts a row was written without, by NAME and never by value.
  *
  * A key is named only when it has a plain identifier's shape and is not a
@@ -99,7 +108,7 @@ export interface FactsAt {
 export function reportDroppedFacts(
   at: FactsAt,
   keys: readonly string[],
-  reason: "undeclared" | "credential"
+  reason: DroppedFactReason
 ): void {
   if (keys.length === 0) return;
   const named = keys.filter(isPlainFactName);
@@ -158,9 +167,14 @@ export function keepDeclaredFacts(
   at: FactsAt
 ): Record<string, unknown> | undefined {
   if (metadata === undefined) return undefined;
-  const { kept, undeclared, credentials } = splitFacts(metadata, facts);
+  const { kept, undeclared, credentials, unlisted } = splitFacts(
+    metadata,
+    facts,
+    at
+  );
   reportDroppedFacts(at, undeclared, "undeclared");
   reportDroppedFacts(at, credentials, "credential");
+  reportDroppedFacts(at, unlisted, "unlisted");
   return kept;
 }
 
@@ -168,29 +182,46 @@ export function keepDeclaredFacts(
  * The part of a stored row's `metadata` its kind declares, as
  * {@link keepDeclaredFacts} keeps it when the row is written: for a reader,
  * so a row written before that projection, or by a writer that went around
- * it, is shown no key its kind does not declare. Nothing is reported: the
- * row was written long before this read.
+ * it, is shown no key its kind does not declare, and no before and after
+ * the short list does not admit at `at`, the row's trail and kind. Nothing
+ * is reported: the row was written long before this read.
  */
 export function declaredFactsOf(
   metadata: Record<string, unknown>,
-  facts: readonly string[]
+  facts: readonly string[],
+  at: FactsAt
 ): Record<string, unknown> {
-  return splitFacts(metadata, facts).kept;
+  return splitFacts(metadata, facts, at).kept;
 }
 
-/** `metadata` split into the facts kept and the keys dropped, and why. */
+/**
+ * `metadata` split into the facts kept and the keys dropped, and why. The
+ * reserved `values` key is the short list's alone (`keepSafeValues`), never
+ * a kind's: a kind that named it among its facts still could not keep a pair
+ * the list does not admit.
+ */
 function splitFacts(
   metadata: Record<string, unknown>,
-  facts: readonly string[]
+  facts: readonly string[],
+  at: FactsAt
 ): {
   kept: Record<string, unknown>;
   undeclared: string[];
   credentials: string[];
+  unlisted: string[];
 } {
   const kept: Record<string, unknown> = {};
   const undeclared: string[] = [];
   const credentials: string[] = [];
+  const unlisted: string[] = [];
   for (const key of Object.keys(metadata)) {
+    if (key === SAFE_VALUES_FACT) {
+      const safe = keepSafeValues(at, metadata, metadata[key]);
+      unlisted.push(...safe.unlisted);
+      credentials.push(...safe.credentials);
+      if (safe.kept !== undefined) kept[key] = safe.kept;
+      continue;
+    }
     if (!facts.includes(key)) {
       undeclared.push(key);
       continue;
@@ -202,5 +233,5 @@ function splitFacts(
     }
     kept[key] = value;
   }
-  return { kept, undeclared, credentials };
+  return { kept, undeclared, credentials, unlisted };
 }

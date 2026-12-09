@@ -547,7 +547,10 @@ test.describe("the composition exit tests", () => {
     await gotoAdmin(page, `/collections/pages/${switching}`);
     const picker = page.getByRole("combobox", { name: "Header & footer" });
     await expect(picker).toBeVisible({ timeout: 30_000 });
-    await expect(picker).toContainText(`Site default (main ${STAMP})`);
+    // The default is "Site default", never its stored name; its picture,
+    // the header made above, says it is this run's default.
+    await expect(picker).toContainText("Site default");
+    await expect(picker).toContainText(`Default header ${STAMP}`);
     await picker.click();
     // By the option's bold name: its note follows it in the row.
     await page
@@ -555,7 +558,7 @@ test.describe("the composition exit tests", () => {
       .filter({
         has: page
           .locator('[data-slot="hf-name"]')
-          .getByText(`other ${STAMP}`, { exact: true }),
+          .getByText(`Header & footer: other ${STAMP}`, { exact: true }),
       })
       .click();
     await page.getByRole("button", { name: "Publish", exact: true }).click();

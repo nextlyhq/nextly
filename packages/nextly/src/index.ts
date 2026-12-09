@@ -107,6 +107,16 @@ export {
   type HookWarning,
 } from "./hooks/side-effect-warnings";
 
+// A plugin's own Inbox kinds, declared once and listed in its
+// `contributes.notices`: the declaration core's kinds use, typed for what a
+// plugin may declare. Re-exported by the plugin SDK as `defineNoticeKind`.
+export {
+  definePluginNoticeKind,
+  type NoticeEmailTiming,
+  type NoticeIntent,
+  type PluginNoticeKindDeclaration,
+} from "./domains/notices/notice-kinds";
+
 // ============================================================
 // INITIALIZATION API
 // ============================================================

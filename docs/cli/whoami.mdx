@@ -53,7 +53,7 @@ If the chosen person is deactivated, deleted, or was invited and never finished 
 
 Until the database has an active administrator, only setup and project work runs against it, as no one: `nextly migrate` and the other `migrate:*` commands, `db:sync`, `build`, `init`, `add`, the `generate:*` commands, `plugins`, `upgrade`, `prune`, `repair-columns`, `permissions:cleanup`, `setup-token`, `users create`, `users create-admin`, `users:create-admin`, `media move-uploads`, `telemetry`, `codemods` and `whoami`.
 
-The commands that work on the site's data stop with [`FIRST_ADMIN_MISSING`](/docs/cli/errors/first-admin-missing) and exit code 2: `media orphans`, `media remove-sizes`, `media reindex-usage`, `events report`, `events abandon`, `webhooks:prune`, `i18n:restore`, `workflow:stranded` and `workflow:move-stranded`. Create the first administrator on the admin's setup page, `/admin/setup`, or with [`nextly users create --role admin`](/docs/cli/users-create). Where no one was chosen for this project and database, they then become the person the command line acts as, with no further step; a choice kept from an earlier database at the same address still applies, and `nextly whoami --set <email>` replaces it.
+The commands that work on the site's data stop with [`FIRST_ADMIN_MISSING`](/docs/cli/errors/first-admin-missing) and exit code 2: `media orphans`, `media remove-sizes`, `media reindex-usage`, `media make-thumbnails`, `events report`, `events abandon`, `webhooks:prune`, `i18n:restore`, `workflow:stranded` and `workflow:move-stranded`. Create the first administrator on the admin's setup page, `/admin/setup`, or with [`nextly users create --role admin`](/docs/cli/users-create). Where no one was chosen for this project and database, they then become the person the command line acts as, with no further step; a choice kept from an earlier database at the same address still applies, and `nextly whoami --set <email>` replaces it.
 
 `nextly whoami` itself answers that the command line acts as no one yet, and exits with code 2:
 
@@ -74,15 +74,15 @@ The commands that drop or rewrite data or accounts run only as a super-admin: `m
 
 Each command that works on the site's data is held to what the admin would let the person do. The check runs before the command reads or writes anything:
 
-| Command                               | Needs                                                                             |
-| ------------------------------------- | --------------------------------------------------------------------------------- |
-| `media orphans`, `media remove-sizes` | `delete-media`                                                                    |
-| `media reindex-usage`                 | `update-media`                                                                    |
-| `webhooks:prune`                      | `update-webhooks`, as the admin's webhook drain asks                              |
-| `events report`, `events abandon`     | `manage-background-jobs`                                                          |
-| `i18n:restore --collection <slug>`    | `update-<slug>` on that collection or Single; `update-settings` for a field group |
-| `workflow:stranded`                   | lists only the collections and Singles the person may read                        |
-| `workflow:move-stranded`              | `update` on every collection and Single in its scope                              |
+| Command                                        | Needs                                                                             |
+| ---------------------------------------------- | --------------------------------------------------------------------------------- |
+| `media orphans`, `media remove-sizes`          | `delete-media`                                                                    |
+| `media reindex-usage`, `media make-thumbnails` | `update-media`                                                                    |
+| `webhooks:prune`                               | `update-webhooks`, as the admin's webhook drain asks                              |
+| `events report`, `events abandon`              | `manage-background-jobs`                                                          |
+| `i18n:restore --collection <slug>`             | `update-<slug>` on that collection or Single; `update-settings` for a field group |
+| `workflow:stranded`                            | lists only the collections and Singles the person may read                        |
+| `workflow:move-stranded`                       | `update` on every collection and Single in its scope                              |
 
 For a collection or a Single, its code-defined `access` rule counts too, as it does in the admin, told the languages the command writes (`i18n:restore --locale fr` is judged as a write in French). A collection closed to super-admin is closed here too. A rule that allows only some entries counts as a refusal here, because a command can't narrow its work to those entries. `workflow:move-stranded` records each move as the person; `--as` is optional here and may only name the same person.
 

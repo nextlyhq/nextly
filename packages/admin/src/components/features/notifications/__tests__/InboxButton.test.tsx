@@ -179,6 +179,7 @@ function item(
     critical?: boolean;
     fixed?: boolean;
     grouped?: number;
+    source?: Notice["source"];
   } = {}
 ): Notice {
   const link =
@@ -203,6 +204,7 @@ function item(
       options.grouped === undefined
         ? null
         : { key: "orders.example.com", count: options.grouped },
+    source: options.source ?? null,
   };
 }
 
@@ -450,6 +452,21 @@ describe("the Inbox popover", () => {
     expect(read).toHaveTextContent("5h ago · Releases");
     expect(read).not.toHaveTextContent("Unread");
     expect(within(read).queryByTestId("inbox-unread-dot")).toBeNull();
+  });
+
+  it("names a plugin's item by the plugin, as the admin labels it, not by its kind's key", async () => {
+    fill("for-you", [
+      item("n1", "Invoice 1001 was paid", {
+        kind: "acme-billing.invoice-paid",
+        hoursAgo: 3,
+        source: { plugin: "@acme/billing", label: "Billing" },
+      }),
+    ]);
+    renderInbox();
+    await openInbox();
+    const row = await screen.findByRole("link", { name: /Invoice 1001/ });
+    expect(row).toHaveTextContent("3h ago · Billing");
+    expect(row).not.toHaveTextContent("Acme billing");
   });
 
   it.each([

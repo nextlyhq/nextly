@@ -879,28 +879,184 @@ const AREA_SENTENCES: Readonly<
   settings: siteSettingsSentence,
 };
 
-/** A settings area's row: a run, a search, or a change to the area. */
-function settingsSentence(
+/** " after 3 attempts", from the count a job's row keeps; none without one. */
+function attemptsTail(
+  facts: Record<string, unknown> | undefined
+): string | undefined {
+  const attempts = countFact(facts, "attempts");
+  return attempts === undefined || attempts === 0
+    ? undefined
+    : ` after ${counted(attempts, "attempt", "attempts")}`;
+}
+
+/** What one person's action on a job or a release reads from its row. */
+type OperationWords = (
+  facts: Record<string, unknown> | undefined,
+  name: SentenceTarget | undefined,
+  names: SentenceNames
+) => Sentence;
+
+/**
+ * A person's Retry or Cancel of a background job, by the row's `operation`,
+ * naming the job by the type its row stored ("a background job" without).
+ */
+const JOB_OPERATIONS: Readonly<Record<string, OperationWords>> = {
+  retried: (facts, name) =>
+    aboutNamed(
+      name,
+      "retried the background job",
+      "retried a background job",
+      attemptsTail(facts)
+    ),
+  cancelled: (facts, name) =>
+    aboutNamed(
+      name,
+      "cancelled the background job",
+      "cancelled a background job",
+      attemptsTail(facts)
+    ),
+  "cancel-requested": (_facts, name) =>
+    aboutNamed(
+      name,
+      "asked the running background job",
+      "asked a running background job",
+      " to stop after this attempt"
+    ),
+};
+
+/**
+ * The member a release's row names (`member`): "an entry in Blog posts", or a
+ * Single by its name. Never its title: the row keeps none.
+ */
+function releaseMemberWords(
+  facts: Record<string, unknown> | undefined,
+  names: SentenceNames
+): string {
+  const named = facts?.member;
+  const member =
+    named !== null && typeof named === "object"
+      ? (named as Record<string, unknown>)
+      : {};
+  const slug = textFact(member, "scopeSlug");
+  if (textFact(member, "scopeKind") === "single") {
+    return slug ? names.collection(slug) : "a Single";
+  }
+  return entryIn(slug ? names.collection(slug) : undefined);
+}
+
+/** "the release" with its stored name, "a release" without: `verb` around it. */
+const aboutRelease = (
+  name: SentenceTarget | undefined,
+  verb: string,
+  tail?: string
+): Sentence =>
+  aboutNamed(name, `${verb} the release`, `${verb} a release`, tail);
+
+/**
+ * A person's change to a release, by the row's `operation`, naming the
+ * release by the title its row stored ("a release" without).
+ */
+const RELEASE_OPERATIONS: Readonly<Record<string, OperationWords>> = {
+  scheduled: (_facts, name) => aboutRelease(name, "scheduled"),
+  rescheduled: (_facts, name) => aboutRelease(name, "rescheduled"),
+  "publish-now": (_facts, name) =>
+    aboutRelease(name, "asked for", " to publish now"),
+  cancelled: (_facts, name) => aboutRelease(name, "cancelled"),
+  "member-added": (facts, name, names) =>
+    aboutRelease(name, `added ${releaseMemberWords(facts, names)} to`),
+  "member-removed": (facts, name, names) =>
+    aboutRelease(name, `took ${releaseMemberWords(facts, names)} out of`),
+  "member-action-changed": (facts, name, names) => {
+    const named = facts?.member;
+    const action =
+      named !== null && typeof named === "object"
+        ? textFact(named as Record<string, unknown>, "action")
+        : undefined;
+    const done = action === "unpublish" ? "unpublished" : "published";
+    return aboutRelease(
+      name,
+      `set ${releaseMemberWords(facts, names)} to be ${done} by`
+    );
+  },
+};
+
+/** The words for a row's `operation` in `table`, or none for one it lacks. */
+function operationWords(
+  table: Readonly<Record<string, OperationWords>>,
+  item: ActivityLogItem,
+  names: SentenceNames
+): Sentence | undefined {
+  const operation = textFact(item.facts, "operation");
+  return operation !== undefined && Object.hasOwn(table, operation)
+    ? table[operation](item.facts, storedName(item), names)
+    : undefined;
+}
+
+/**
+ * The settings areas whose rows a person's named `operation` words: a job's
+ * Retry or Cancel, and a change to a release. A row with no operation this
+ * build knows reads as any change to its area.
+ */
+const OPERATION_SENTENCES: Readonly<
+  Record<
+    string,
+    (item: ActivityLogItem, names: SentenceNames) => Sentence | undefined
+  >
+> = {
+  "background-jobs": (item, names) =>
+    operationWords(JOB_OPERATIONS, item, names),
+  "content-releases": (item, names) =>
+    item.what.action === "create"
+      ? aboutRelease(storedName(item), "created")
+      : operationWords(RELEASE_OPERATIONS, item, names),
+};
+
+/** A run's phrase, by the kind of run its row names. */
+function runSentence(item: ActivityLogItem): Sentence | undefined {
+  const run = textFact(item.facts, "run");
+  return run !== undefined && Object.hasOwn(RUN_PHRASES, run)
+    ? phrase(RUN_PHRASES[run])
+    : undefined;
+}
+
+/** A person's named `operation` in an area that words one, else nothing. */
+function operationSentence(
+  item: ActivityLogItem,
+  names: SentenceNames
+): Sentence | undefined {
+  return Object.hasOwn(OPERATION_SENTENCES, item.kind.id)
+    ? OPERATION_SENTENCES[item.kind.id](item, names)
+    : undefined;
+}
+
+/** "changed <area>", "added to <area>": any other change to a settings area. */
+function areaChangeSentence(
   item: ActivityLogItem,
   target: SentenceTarget | undefined
 ): Sentence | undefined {
-  const { action } = item.what;
-  // A system run, by its kind. An operation's run is a run too, but not a
-  // system one: its area words it.
-  if (action === "run" && item.kind.id !== "operation-runs") {
-    const run = textFact(item.facts, "run");
-    return run !== undefined && Object.hasOwn(RUN_PHRASES, run)
-      ? phrase(RUN_PHRASES[run])
-      : undefined;
-  }
-  if (Object.hasOwn(AREA_SENTENCES, item.kind.id)) {
-    return AREA_SENTENCES[item.kind.id](item);
-  }
   if (!SETTINGS_AREAS.has(item.kind.id)) return undefined;
+  const { action } = item.what;
   const verb = Object.hasOwn(SETTINGS_VERBS, action)
     ? SETTINGS_VERBS[action]
     : undefined;
   return verb === undefined ? undefined : phrase(verb, target);
+}
+
+/** A settings area's row: a run, a search, or a change to the area. */
+function settingsSentence(
+  item: ActivityLogItem,
+  target: SentenceTarget | undefined,
+  names: SentenceNames
+): Sentence | undefined {
+  // A system run, by its kind. An operation's run is a run too, but not a
+  // system one: its area words it.
+  if (item.what.action === "run" && item.kind.id !== "operation-runs") {
+    return runSentence(item);
+  }
+  if (Object.hasOwn(AREA_SENTENCES, item.kind.id)) {
+    return AREA_SENTENCES[item.kind.id](item);
+  }
+  return operationSentence(item, names) ?? areaChangeSentence(item, target);
 }
 
 /** Each change to the site's languages, by the `operation` the row names. */
@@ -1015,7 +1171,7 @@ export function sentenceOf(
         ? phrase("read entries in", target)
         : item.kind.id === "collection" || item.kind.id === "single"
           ? contentSentence(item, target)
-          : settingsSentence(item, target);
+          : settingsSentence(item, target, names);
   return found ?? { kind: "label", label: item.kind.label };
 }
 

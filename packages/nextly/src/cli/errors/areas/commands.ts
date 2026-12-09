@@ -419,24 +419,47 @@ export function mediaUploadsMoveUnfinished(
   });
 }
 
-/** `--apply` with a configuration from outside the project `--cwd` names. */
+/**
+ * What a media command that writes the project's files was run to do, as its
+ * refusal says it: what was run, and what running it from the project does.
+ * Removing files with `--apply` by default; `nextly media make-thumbnails`
+ * writes by default, so it names itself and its own work.
+ */
+export interface MediaWriteRun {
+  ran: string;
+  to: string;
+}
+
+const APPLY_REMOVES_FILES: MediaWriteRun = {
+  ran: "--apply was run",
+  to: "remove files",
+};
+
+/**
+ * A media write (`--apply`, or `nextly media make-thumbnails`) with a
+ * configuration from outside the project `--cwd` names.
+ */
 export function mediaConfigOutsideProject(
   configPath: string,
-  cwd: string
+  cwd: string,
+  run: MediaWriteRun = APPLY_REMOVES_FILES
 ): CliError {
   return new CliError("MEDIA_CONFIG_OUTSIDE_PROJECT", {
     what: `Nothing was changed: the config ${configPath} is outside ${cwd}.`,
     why: `${cwd}'s database settings would be read, so the config's storage may be another project's.`,
-    next: "Run the command from that config's project to remove files.",
+    next: `Run the command from that config's project to ${run.to}.`,
   });
 }
 
-/** `--apply` from another folder than the one `--cwd` names. */
-export function mediaApplyOutsideProject(cwd: string): CliError {
+/** A media write from another folder than the one `--cwd` names. */
+export function mediaApplyOutsideProject(
+  cwd: string,
+  run: MediaWriteRun = APPLY_REMOVES_FILES
+): CliError {
   return new CliError("MEDIA_APPLY_OUTSIDE_PROJECT", {
-    what: `Nothing was changed: --apply was run from outside ${cwd}.`,
+    what: `Nothing was changed: ${run.ran} from outside ${cwd}.`,
     why: `The database settings were read before --cwd named ${cwd}, so they may be another project's.`,
-    next: `Run the command from ${cwd} to remove files.`,
+    next: `Run the command from ${cwd} to ${run.to}.`,
   });
 }
 

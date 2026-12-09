@@ -455,7 +455,13 @@ async function exportRows(t: TestNextly): Promise<Record<string, unknown>[]> {
     where: {
       and: [{ column: "kind", op: "=", value: "activity-log-exported" }],
     },
-    orderBy: [{ column: "createdAt", direction: "asc" }],
+    // The log's own order, oldest first: by when, then by id, as the read
+    // breaks a tie. MySQL keeps whole seconds, so rows written in one second
+    // tie on their time and would otherwise come back in any order.
+    orderBy: [
+      { column: "createdAt", direction: "asc" },
+      { column: "id", direction: "asc" },
+    ],
   });
   return rows.map(row => ({
     ...row,
@@ -694,6 +700,15 @@ describe.each(getConfiguredTestDialects())(
       expect(await exportRows(f.t)).toHaveLength(1);
       await fileOf(finished);
       const [row] = await exportRows(f.t);
+      // Each export's row, by the id it added: rows written in one second
+      // tie on their time, so their order says nothing of which came first.
+      const ids = [String(row.id)];
+      const addedRow = (rows: Record<string, unknown>[]) => {
+        const added = rows.filter(each => !ids.includes(String(each.id)));
+        expect(added).toHaveLength(1);
+        ids.push(String(added[0].id));
+        return added[0];
+      };
       expect(row).toMatchObject({
         kind: "activity-log-exported",
         actorKind: "staff",
@@ -720,7 +735,7 @@ describe.each(getConfiguredTestDialects())(
       reads.failOn = 3;
       const failed = await exportAs(f.owner, { format: "json" });
       expect(failed.status).toBe(200);
-      expect(await exportRows(f.t)).toHaveLength(2);
+      addedRow(await exportRows(f.t));
       const failedReader = (
         failed.body as ReadableStream<Uint8Array>
       ).getReader();
@@ -751,11 +766,18 @@ describe.each(getConfiguredTestDialects())(
       await new Promise(resolve => setTimeout(resolve, 20));
       expect(reads.count).toBeLessThanOrEqual(2);
       const rows = await exportRows(f.t);
-      expect(rows.map(r => (r.metadata as { format: string }).format)).toEqual([
-        "csv",
-        "json",
-        "csv",
-      ]);
+      addedRow(rows);
+      // The three rows in the order the exports were made.
+      expect(
+        ids.map(
+          id =>
+            (
+              rows.find(each => String(each.id) === id)?.metadata as {
+                format: string;
+              }
+            ).format
+        )
+      ).toEqual(["csv", "json", "csv"]);
       expect(await logSize(f.t)).toBe(sizeBefore + 3);
     });
 

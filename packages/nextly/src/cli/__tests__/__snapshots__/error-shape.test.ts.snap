@@ -1577,7 +1577,7 @@ exports[`each code, as a command ends with it > OPERATION_PLAN_CHANGED 1`] = `
 `;
 
 exports[`each code, as a command ends with it > OPERATION_STOPPED_AT_CHANGED_TARGET 1`] = `
-"✗ \`nextly events abandon\` stopped at a write whose target had changed since its plan was made. Writes it made before that one were kept.
+"✗ \`nextly events abandon\` stopped at a write whose target had changed since its plan was made. Writes it made before that one, and any it had under way beside it, were kept.
   Why:  The service that owns the data checks, inside its own transaction, that what a write changes is still as the plan read it; someone changed it after the plan.
   Next: Read the fresh plan where one is returned, or ask for one with \`nextly events abandon --dry-run\`, then check what the run already changed before asking for it again.
   Docs: https://nextlyhq.com/docs/cli/errors/operation-stopped-at-changed-target  (OPERATION_STOPPED_AT_CHANGED_TARGET)"

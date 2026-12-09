@@ -571,6 +571,172 @@ describe("a change to a webhook", () => {
   });
 });
 
+describe("a person's Retry or Cancel of a background job", () => {
+  const saidJob = (facts: Record<string, unknown>) =>
+    said(
+      sentenceOf(
+        item({
+          type: { id: "data", label: "Data and system" },
+          kind: { id: "background-jobs", label: "Background jobs" },
+          what: { action: "update" },
+          target: { kind: "settings", slug: "background-jobs" },
+          facts,
+        }),
+        names
+      )
+    );
+
+  it("says each action, with the attempts the job had made", () => {
+    expect(saidJob({ operation: "retried", attempts: 3 })).toBe(
+      "retried a background job after 3 attempts"
+    );
+    expect(saidJob({ operation: "cancelled", attempts: 1 })).toBe(
+      "cancelled a background job after 1 attempt"
+    );
+    expect(saidJob({ operation: "cancelled", attempts: 0 })).toBe(
+      "cancelled a background job"
+    );
+    expect(saidJob({ operation: "cancel-requested", attempts: 1 })).toBe(
+      "asked a running background job to stop after this attempt"
+    );
+  });
+
+  it("reads an operation this build does not know as a change", () => {
+    expect(saidJob({ operation: "paused" })).toBe("changed Background jobs");
+  });
+
+  it("names the job by the type its row stored", () => {
+    const named = (facts: Record<string, unknown>) =>
+      said(
+        sentenceOf(
+          item({
+            type: { id: "data", label: "Data and system" },
+            kind: { id: "background-jobs", label: "Background jobs" },
+            what: { action: "update" },
+            target: {
+              kind: "settings",
+              slug: "background-jobs",
+              label: "test:import",
+            },
+            facts,
+          }),
+          names
+        )
+      );
+    expect(named({ operation: "retried", attempts: 3 })).toBe(
+      "retried the background job test:import after 3 attempts"
+    );
+    expect(named({ operation: "cancel-requested", attempts: 1 })).toBe(
+      "asked the running background job test:import to stop after this attempt"
+    );
+  });
+});
+
+describe("a person's change to a release", () => {
+  const saidRelease = (action: string, facts?: Record<string, unknown>) =>
+    said(
+      sentenceOf(
+        item({
+          kind: { id: "content-releases", label: "Releases" },
+          what: { action },
+          target: { kind: "settings", slug: "content-releases" },
+          ...(facts ? { facts } : {}),
+        }),
+        names
+      )
+    );
+  const member = (
+    scopeKind: string,
+    scopeSlug: string,
+    action = "publish"
+  ) => ({
+    scopeKind,
+    scopeSlug,
+    entryId: "p-1",
+    locale: null,
+    action,
+  });
+
+  it("says each change in words, naming an entry by its collection, never its title", () => {
+    expect(saidRelease("create", { state: "draft" })).toBe("created a release");
+    expect(saidRelease("update", { operation: "scheduled" })).toBe(
+      "scheduled a release"
+    );
+    expect(saidRelease("update", { operation: "rescheduled" })).toBe(
+      "rescheduled a release"
+    );
+    expect(saidRelease("update", { operation: "publish-now" })).toBe(
+      "asked for a release to publish now"
+    );
+    expect(saidRelease("update", { operation: "cancelled" })).toBe(
+      "cancelled a release"
+    );
+    expect(
+      saidRelease("update", {
+        operation: "member-added",
+        member: member("collection", "posts"),
+      })
+    ).toBe("added an entry in Blog posts to a release");
+    expect(
+      saidRelease("update", {
+        operation: "member-removed",
+        member: member("single", "home"),
+      })
+    ).toBe("took home out of a release");
+    expect(
+      saidRelease("update", {
+        operation: "member-action-changed",
+        member: {
+          ...member("collection", "posts", "unpublish"),
+          from: "publish",
+        },
+      })
+    ).toBe("set an entry in Blog posts to be unpublished by a release");
+    expect(
+      saidRelease("update", {
+        operation: "member-action-changed",
+        member: { ...member("collection", "posts"), from: "unpublish" },
+      })
+    ).toBe("set an entry in Blog posts to be published by a release");
+  });
+
+  it("names the release by the title its row stored", () => {
+    const named = (action: string, facts?: Record<string, unknown>) =>
+      said(
+        sentenceOf(
+          item({
+            kind: { id: "content-releases", label: "Releases" },
+            what: { action },
+            target: {
+              kind: "settings",
+              slug: "content-releases",
+              label: "Spring launch",
+            },
+            ...(facts ? { facts } : {}),
+          }),
+          names
+        )
+      );
+    expect(named("create", { state: "draft" })).toBe(
+      "created the release Spring launch"
+    );
+    expect(named("update", { operation: "publish-now" })).toBe(
+      "asked for the release Spring launch to publish now"
+    );
+    expect(
+      named("update", {
+        operation: "member-added",
+        member: member("collection", "posts"),
+      })
+    ).toBe("added an entry in Blog posts to the release Spring launch");
+  });
+
+  it("keeps the words a rename and a deletion had", () => {
+    expect(saidRelease("update")).toBe("changed Releases");
+    expect(saidRelease("delete")).toBe("removed from Releases");
+  });
+});
+
 describe("a Schema Builder save", () => {
   const saidSave = (
     action: string,

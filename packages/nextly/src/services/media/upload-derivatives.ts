@@ -18,6 +18,7 @@ import {
   warnNoImageProcessingOnce,
   type AdminThumbnailBox,
   type ImageProcessor,
+  type UploadDerivatives,
 } from "../../storage/image-processor";
 import { isTransientError, withRetry } from "../../storage/retry";
 import type { UploadOptions, UploadResult } from "../../storage/types";
@@ -136,66 +137,136 @@ export async function storeUploadDerivatives(
     }
   }
   const result: StoredDerivatives = { ...none, mainColor: made.mainColor };
-  const store = async (
-    buffer: Buffer,
-    filename: string,
-    mimeType: string,
-    part: string
-  ): Promise<string | null> => {
-    try {
-      const stored = await withRetry(
-        () =>
-          deps.storage.upload(buffer, {
-            filename,
-            mimeType,
-            collection: "media",
-          }),
-        {
-          maxAttempts: 3,
-          baseDelayMs: 500,
-          shouldRetry: isTransientError,
-          onRetry: (err, attempt) => {
-            // A storage error can quote a signed URL; errorForLog strips its
-            // credentials and query before it is logged.
-            deps.logger.warn(
-              `[MediaService] Thumbnail upload retry ${attempt}`,
-              {
-                mediaId: itemId,
-                error: errorForLog(err),
-              }
-            );
-          },
-        }
-      );
-      result.stored.push(stored);
-      return stored.url;
-    } catch (error) {
-      deps.logger.warn(
-        `[MediaService] Could not store the ${PART_NAMES[part] ?? part} for media item ${itemId}; stored without it`,
-        { mediaId: itemId, part, error: errorForLog(error) }
-      );
-      return null;
-    }
-  };
   if (made.thumbnail) {
-    result.thumbnailUrl = await store(
-      made.thumbnail.buffer,
-      thumbnailName(file.filename),
-      "image/jpeg",
-      "thumbnail"
-    );
+    const stored = await storeDerivedFile(deps, itemId, {
+      buffer: made.thumbnail.buffer,
+      filename: thumbnailName(file.filename),
+      mimeType: "image/jpeg",
+      part: "thumbnail",
+    });
+    if (stored) {
+      result.thumbnailUrl = stored.url;
+      result.stored.push(stored);
+    }
   }
-  for (const box of ADMIN_THUMBNAIL_BOXES) {
+  const admin = await storeAdminThumbnails(deps, made, file.filename, itemId);
+  result.thumbnail96Url = admin.urls[96] ?? null;
+  result.thumbnail320Url = admin.urls[320] ?? null;
+  result.stored.push(...admin.stored);
+  return result;
+}
+
+/** One derived file to store, and the part a warning names it by. */
+interface DerivedFile {
+  buffer: Buffer;
+  filename: string;
+  mimeType: string;
+  part: string;
+}
+
+/**
+ * How a warning about a derived file names who was storing it and what became
+ * of the item without it: an upload stores the item without the file, while a
+ * later fill leaves the item as it was.
+ */
+export interface DerivedFileWording {
+  source: string;
+  outcome: string;
+}
+
+const UPLOAD_WORDING: DerivedFileWording = {
+  source: "[MediaService]",
+  outcome: "stored without it",
+};
+
+/**
+ * Store one derived file of the item `itemId`, retrying a transient storage
+ * failure. Null when it could not be stored, with a warning naming the item
+ * and the part: the file is derived, so its item stands without it.
+ */
+async function storeDerivedFile(
+  deps: Pick<UploadDerivativesDeps, "storage" | "logger">,
+  itemId: string,
+  file: DerivedFile,
+  wording: DerivedFileWording = UPLOAD_WORDING
+): Promise<UploadResult | null> {
+  try {
+    return await withRetry(
+      () =>
+        deps.storage.upload(file.buffer, {
+          filename: file.filename,
+          mimeType: file.mimeType,
+          collection: "media",
+        }),
+      {
+        maxAttempts: 3,
+        baseDelayMs: 500,
+        shouldRetry: isTransientError,
+        onRetry: (err, attempt) => {
+          // A storage error can quote a signed URL; errorForLog strips its
+          // credentials and query before it is logged.
+          deps.logger.warn(
+            `${wording.source} Thumbnail upload retry ${attempt}`,
+            {
+              mediaId: itemId,
+              error: errorForLog(err),
+            }
+          );
+        },
+      }
+    );
+  } catch (error) {
+    deps.logger.warn(
+      `${wording.source} Could not store the ${PART_NAMES[file.part] ?? file.part} for media item ${itemId}; ${wording.outcome}`,
+      { mediaId: itemId, part: file.part, error: errorForLog(error) }
+    );
+    return null;
+  }
+}
+
+/** The admin thumbnails stored, by their square, and every file stored. */
+export interface StoredAdminThumbnails {
+  urls: Partial<Record<AdminThumbnailBox, string>>;
+  stored: UploadResult[];
+}
+
+/**
+ * Store the admin thumbnails `made` holds for the item `itemId`, named from
+ * its original's `filename`: every square by default, or only `boxes`, as a
+ * later fill stores just the ones an item lacks, with `wording` for its
+ * warnings. The one way both an upload and that fill store them, so the two
+ * name and store them alike. A square that was not made, or could not be
+ * stored, is left out.
+ */
+export async function storeAdminThumbnails(
+  deps: Pick<UploadDerivativesDeps, "storage" | "logger">,
+  made: Pick<UploadDerivatives, "adminThumbnails">,
+  filename: string,
+  itemId: string,
+  options: {
+    boxes?: readonly AdminThumbnailBox[];
+    wording?: DerivedFileWording;
+  } = {}
+): Promise<StoredAdminThumbnails> {
+  const result: StoredAdminThumbnails = { urls: {}, stored: [] };
+  for (const box of options.boxes ?? ADMIN_THUMBNAIL_BOXES) {
     const thumbnail = made.adminThumbnails[box];
     if (!thumbnail) continue;
-    const url = await store(
-      thumbnail.buffer,
-      adminThumbnailName(box, file.filename),
-      "image/webp",
-      `thumbnail${box}`
+    const stored = await storeDerivedFile(
+      deps,
+      itemId,
+      {
+        buffer: thumbnail.buffer,
+        filename: adminThumbnailName(box, filename),
+        mimeType: "image/webp",
+        part: `thumbnail${box}`,
+      },
+      options.wording
     );
-    if (box === 96) result.thumbnail96Url = url;
-    else result.thumbnail320Url = url;
+    if (stored) {
+      result.urls[box] = stored.url;
+      result.stored.push(stored);
+    }
   }
   return result;
 }

@@ -21,7 +21,10 @@
  * ones, so a real call site whose fact is dropped fails here.
  *
  * Names, ids, counts and titles are a row's own facts and carry no marker
- * here. The suite fails when a declared kind has no driver, so a kind added
+ * here. The one exception is the short list of safe settings whose before
+ * and after a row keeps: the role driver renames a role with a marked name,
+ * so exactly that pair, `values.name` on the role's own row, holds the
+ * marker, and the search skips exactly it. The suite fails when a declared kind has no driver, so a kind added
  * later is held to this too.
  *
  * @module domains/audit/__tests__/no-values-in-rows.integration.test
@@ -62,6 +65,9 @@ import {
   externalIdentityKeyDigest,
 } from "../../../schemas/external-identities";
 import { ServiceContainer } from "../../../services/index";
+import { container } from "../../../di/container";
+import { defineJob, type JobRegistry } from "../../jobs/job-registry";
+import { JobsRepository } from "../../jobs/jobs-repository";
 import { recordAddressSearch } from "../../email/address-search-activity";
 import { recordProviderActivity } from "../../email/provider-activity";
 import { recordQueuedEmailActivity } from "../../email/queued-email-activity";
@@ -71,7 +77,6 @@ import { valueFingerprint } from "../../i18n/provenance/value-fingerprint";
 import { submitSuggestion } from "../../i18n/pipeline/suggestions";
 import { fieldUnit } from "../../i18n/pipeline/unit-address";
 import { announcePluginSettingsChange } from "../../plugins/settings-activity";
-import { recordReleaseActivity } from "../../releases/release-activity";
 import { recordSchemaSave } from "../../schema/builder-save/schema-activity";
 import type { WebhookEndpointService } from "../../webhooks/services/webhook-endpoint-service";
 import { buildAuditLogWriter, type AuditEvent } from "../audit-log-writer";
@@ -127,6 +132,8 @@ interface Install {
   role: string;
   /** An entry a preview link is made for. */
   page: { collection: string; entryId: string };
+  /** A page whose fields are marked, for a release to hold. */
+  marked: { collection: string; entryId: string };
   /** The private files the files collection keeps. */
   storage: MemoryPrivateStorage;
 }
@@ -198,9 +205,22 @@ async function boot(dialect: TestDialect): Promise<Install> {
     },
     { slug: "about", title: "About" }
   );
+  const marked = await t.getService("collectionsHandler").createEntry(
+    {
+      collectionName: "pages",
+      overrideAccess: true,
+      user: { id: admin, email: "admin@example.com" },
+      actor: { type: "user", id: admin },
+    },
+    { slug: VALUE, title: "Marked page" }
+  );
   return {
     t,
     admin,
+    marked: {
+      collection: "pages",
+      entryId: (marked.data as { id: string }).id,
+    },
     person: String(person.id),
     personEmail,
     role: await makeRole(t, "desk-editor"),
@@ -765,13 +785,49 @@ const SETTINGS_DRIVERS: Record<SettingsActivityNamespace, Driver> = {
       actor: adminActor(i),
     });
   },
+  // A release a person makes with a marked description, gives a page whose
+  // fields are marked, schedules, takes the page out of, gives a new marked
+  // description and renames, and a draft they delete, each recorded in its
+  // own transaction.
   "content-releases": async i => {
-    await recordReleaseActivity({
-      action: "update",
-      release: { id: "r1", title: "Spring launch", state: "draft" },
-      changedFields: ["title"],
-      actor: adminActor(i),
+    const as = { userId: i.admin, overrideAccess: false as const };
+    const release = await i.t.nextly.releases.create({
+      title: "Autumn launch",
+      description: VALUE,
+      ...as,
     });
+    const member = await i.t.nextly.releases.addMember({
+      releaseId: release.id,
+      scopeKind: "collection",
+      scopeSlug: i.marked.collection,
+      entryId: i.marked.entryId,
+      locale: null,
+      action: "publish",
+      ...as,
+    });
+    await i.t.nextly.releases.schedule({
+      id: release.id,
+      at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      timezone: "UTC",
+      ...as,
+    });
+    await i.t.nextly.releases.removeMember({
+      releaseId: release.id,
+      memberId: member.id,
+      ...as,
+    });
+    await i.t.nextly.releases.update({
+      id: release.id,
+      title: "Autumn launch, renamed",
+      description: `${VALUE} again`,
+      ...as,
+    });
+    const draft = await i.t.nextly.releases.create({
+      title: "Dropped",
+      description: VALUE,
+      ...as,
+    });
+    await i.t.nextly.releases.delete({ id: draft.id, ...as });
   },
   // An endpoint made with a marked address and header, changed, switched off
   // and its secret turned over, through the endpoint service.
@@ -865,6 +921,30 @@ const SETTINGS_DRIVERS: Record<SettingsActivityNamespace, Driver> = {
       );
     });
     await finishSystemRun(run, "finished", { facts: { attempts: 1 } });
+    // A person's Retry of a job whose input and last error are marked, and
+    // their Cancel of it.
+    const registry = container.get<JobRegistry>("jobRegistry");
+    if (registry.get("test:marked-job") === undefined) {
+      registry.register(
+        defineJob({ slug: "test:marked-job", handler: async () => {} })
+      );
+    }
+    const { id } = await new JobsRepository(i.t.adapter).enqueue({
+      slug: "test:marked-job",
+      input: { note: VALUE, token: TOKEN },
+      runAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      runAsUserId: null,
+      dedupeKey: null,
+      now: new Date(),
+    });
+    await i.t.adapter.update(
+      "nextly_jobs",
+      { state: "failed", attempt_count: 1, last_error: VALUE },
+      { and: [{ column: "id", op: "=", value: id }] }
+    );
+    const checked = { user: { id: i.admin }, overrideAccess: false as const };
+    await i.t.nextly.jobs.retry({ id, ...checked });
+    await i.t.nextly.jobs.cancel({ id, ...checked });
   },
   "operation-runs": driveOperationRuns,
   // Both of its writers: a search by address, and a queued email retried.
@@ -1115,10 +1195,27 @@ function decoded(metadata: unknown): Record<string, unknown> | null {
 }
 
 /** Every column of every row of `table`, as text. */
+/**
+ * A row less the one pair the short list of safe settings lets it keep with
+ * a marked value: a role's name before and after, on the role's own row.
+ * Every other part of the row, its other pairs included, is still searched.
+ */
+function withoutListedPair(
+  table: string,
+  row: Record<string, unknown>
+): Record<string, unknown> {
+  if (table !== "audit_log" || row.kind !== "role-updated") return row;
+  const metadata = decoded(row.metadata);
+  const values = metadata?.values as Record<string, unknown> | undefined;
+  if (values === undefined || !Object.hasOwn(values, "name")) return row;
+  const { name: _listed, ...others } = values;
+  return { ...row, metadata: JSON.stringify({ ...metadata, values: others }) };
+}
+
 async function storedText(t: TestNextly, table: string): Promise<string[]> {
   const rows = await t.adapter.select<Record<string, unknown>>(table);
   return rows.map(row =>
-    Object.values(row)
+    Object.values(withoutListedPair(table, row))
       .map(value =>
         typeof value === "string" ? value : JSON.stringify(value ?? null)
       )
@@ -1343,11 +1440,52 @@ describe.each(getConfiguredTestDialects())(
         roleId: i.role,
         role: "desk-editor",
       });
+      // The marked name the search skipped is exactly the role's own pair,
+      // and its description, changed in the same save, kept no pair.
+      expect(metadataOf("role-updated")?.values).toEqual({
+        name: { before: VALUE, after: `${VALUE} renamed` },
+      });
       expect(metadataOf(PLUGIN_KIND)).toEqual({ provider: "google" });
       // A plugin declaring its kinds the older way keeps what it kept before:
       // its declared keys, and none on a kind that declared none.
       expect(metadataOf(OLDER_KIND)).toEqual({ provider: "github" });
       expect(metadataOf(OLDER_BARE_KIND) ?? {}).toEqual({});
+
+      // A person's change to a release keeps the document it names, by id,
+      // and a person's action on a job keeps the action and its attempts.
+      const kept = (
+        await i.t.adapter.select<{
+          collection: string;
+          action: string;
+          metadata: unknown;
+        }>("activity_log")
+      ).map(row => ({ ...row, facts: decoded(row.metadata) ?? {} }));
+      expect(
+        kept.find(
+          row =>
+            row.collection === "content-releases" &&
+            row.facts.operation === "member-added"
+        )?.facts
+      ).toMatchObject({
+        member: {
+          scopeSlug: i.marked.collection,
+          entryId: i.marked.entryId,
+        },
+      });
+      expect(
+        kept
+          .filter(
+            row =>
+              row.collection === "background-jobs" && row.action === "update"
+          )
+          .map(row => row.facts)
+          .sort((a, b) =>
+            String(a.operation).localeCompare(String(b.operation))
+          )
+      ).toEqual([
+        { operation: "cancelled", attempts: 0 },
+        { operation: "retried", attempts: 1 },
+      ]);
     });
 
     // The languages are changed only where no configuration declares them,

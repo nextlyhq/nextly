@@ -123,6 +123,7 @@ import {
   stripUndefinedStatus,
   unknownStatusRefusal,
 } from "../../../lib/status-transition";
+import { immutableSystemColumnNames } from "../../../lib/system-columns";
 import {
   buildEntryRevalidationIntent,
   readRevalidateConfig,
@@ -311,6 +312,7 @@ import {
   discardDraftProvenance,
   forgetDocumentProvenance,
   forgetRemovedRowsProvenance,
+  ownRevisionOf,
   recordUnrecordedBehind,
   recordWrittenValues,
   translationProvenancePresent,
@@ -391,6 +393,7 @@ import {
 import {
   bumpDocumentRevision,
   changerColumns,
+  DOCUMENT_REVISION_COLUMN,
   documentVersionOn,
   mainRowBump,
   revisionBumpColumns,
@@ -2115,6 +2118,14 @@ interface WorkingDraftWriteResult {
   /** The update filter a held edit changes a field of, which holds nothing. */
   refusedBy?: FilteredWriteCheck;
   workingDraftDocument?: Record<string, unknown>;
+  /**
+   * The draft as it was stored, its component markers included — what a
+   * publish promotes, with every field-group value the save's rules kept at
+   * what it replaces. The document a held save's provenance is recorded from,
+   * so a text the rules denied is recorded at what the draft holds, never at
+   * what was sent.
+   */
+  storedDraftDocument?: Record<string, unknown>;
   /** The draft BEFORE this save, so a hook diffing old against new is like-for-like. */
   priorWorkingDraftDocument?: Record<string, unknown>;
 }
@@ -2189,15 +2200,25 @@ function changesFieldFilterNames(
 }
 
 /**
- * The update's patch without the stamp the write adds to it: `updatedAt` is
- * set by the write, never sent, so a validator is not shown it as sent.
+ * The columns an entry's write sets by itself, which no request may send: the
+ * projection the activity trail leaves out of a save's changed fields too, so
+ * a validator and the trail agree on what a person sent.
+ */
+const SET_BY_THE_WRITE: ReadonlySet<string> = new Set(
+  immutableSystemColumnNames("collection")
+);
+
+/**
+ * The update's patch without the stamps the write adds to it: `updatedAt`, and
+ * any other column the write sets, is never sent, so a validator is not shown
+ * it as sent.
  */
 function sentFields(
   updatePayload: Record<string, unknown>
 ): Record<string, unknown> {
-  const sent = { ...updatePayload };
-  delete sent.updatedAt;
-  return sent;
+  return Object.fromEntries(
+    Object.entries(updatePayload).filter(([key]) => !SET_BY_THE_WRITE.has(key))
+  );
 }
 
 /**
@@ -15908,6 +15929,24 @@ export class CollectionMutationService extends BaseService {
             columns: placed.map(written => written.column),
           })
         : undefined;
+    // A write with no translation row of its own keeps every language's
+    // values, and so every language's counter, on the row this update is
+    // about to move: where it claims a copy, the row's revision as it stands
+    // is read first, so the copy is judged against the source as the write
+    // found it (`recordWrittenProvenance`).
+    const ownRevisionBeforeUpdate =
+      args.translation === null &&
+      args.provenance?.claims !== undefined &&
+      Object.values(args.provenance.claims).some(
+        writeClaim => writeClaim.origin === "copy"
+      )
+        ? ownRevisionOf(
+            await tx.selectOne<Record<string, unknown>>(args.tableName, {
+              where: this.whereEq("id", args.entryId),
+              columns: [DOCUMENT_REVISION_COLUMN],
+            })
+          )
+        : undefined;
     await tx.update(
       args.tableName,
       args.columns,
@@ -15945,6 +15984,7 @@ export class CollectionMutationService extends BaseService {
         componentWrite: args.componentWrite,
         parentTable: args.tableName,
         provenance: args.provenance,
+        ownRevision: ownRevisionBeforeUpdate,
       });
     }
     // A repeater's rows removed from its one structure take their
@@ -16063,6 +16103,12 @@ export class CollectionMutationService extends BaseService {
         /** The part written: live by default, or the language's held draft. */
         partState?: "live" | "draft";
       };
+      /**
+       * The document's own row's revision as the write read it before moving it, where the
+       * languages' counters live on that row: what a copy's claim is judged against, when the
+       * write keeps no translation table for one to be read from.
+       */
+      ownRevision?: number;
     }
   ): Promise<void> {
     const { translation, provenance } = args;
@@ -16123,6 +16169,7 @@ export class CollectionMutationService extends BaseService {
           claims: provenance.claims,
         }
       ),
+      ownRevision: args.ownRevision,
       promotesDraft: provenance.promotesDraft,
       defaultLocale: this.localization.defaultLocale,
       savedBy: args.savedBy,
@@ -16357,6 +16404,12 @@ export class CollectionMutationService extends BaseService {
         claims?: ProvenanceClaims;
         promotesDraft: boolean;
       };
+      /**
+       * The document's own row's revision as the write read it before moving it, where the
+       * languages' counters live on that row: what a copy's claim is judged against, when the
+       * write keeps no translation table for one to be read from.
+       */
+      ownRevision?: number;
     }
   ): Promise<void> {
     if (Object.keys(args.saved).length === 0) return;
@@ -16372,6 +16425,7 @@ export class CollectionMutationService extends BaseService {
       componentWrite: { data: args.saved, fields: args.fields },
       parentTable: args.parentTable,
       provenance: args.provenance,
+      ownRevision: args.ownRevision,
     });
   }
 
@@ -17586,7 +17640,11 @@ export class CollectionMutationService extends BaseService {
         : null
     );
 
-    return { workingDraftDocument, priorWorkingDraftDocument };
+    return {
+      workingDraftDocument,
+      storedDraftDocument: draftDocument,
+      priorWorkingDraftDocument,
+    };
   }
 
   /**
@@ -20415,6 +20473,23 @@ export class CollectionMutationService extends BaseService {
           // write locale's translation is upserted with it where
           // `upsertsTranslation` says so: a wildcard only for the values of
           // the draft it promotes.
+          // A write with no translation row of its own keeps every language's
+          // values, and so every language's counter, on the row the update is
+          // about to move: where it claims a copy, the row's revision as it
+          // stands is read first, so the copy is judged against the source as
+          // the write found it.
+          const ownRevisionBeforeUpdate =
+            !localizedUpdate &&
+            Object.values(provenanceClaims ?? {}).some(
+              writeClaim => writeClaim.origin === "copy"
+            )
+              ? ownRevisionOf(
+                  await tx.selectOne<Record<string, unknown>>(tableName, {
+                    where: this.whereEq("id", params.entryId),
+                    columns: [DOCUMENT_REVISION_COLUMN],
+                  })
+                )
+              : undefined;
           if (!storeAsWorkingDraft) {
             languageBefore = await this.writeRowAndTranslation(tx, {
               tableName,
@@ -20537,6 +20612,7 @@ export class CollectionMutationService extends BaseService {
                   claims: provenanceClaims,
                   promotesDraft: Boolean(promotedDraft),
                 },
+                ownRevision: ownRevisionBeforeUpdate,
               });
             }
             await this.forgetRemovedComponentRows(tx, {
@@ -20900,11 +20976,37 @@ export class CollectionMutationService extends BaseService {
                 refuseWith(await this.heldEditRefusal(draftWrite));
                 // Where the held values came from, recorded as the language's
                 // draft: what is live keeps its own record until a publish.
+                // A collection with no translation table of its own has no
+                // row to name the language: its held component text is
+                // recorded in the one its live save records it in, so a
+                // publish moves the draft's record live with the text.
+                // The component values are the stored draft's, judged above
+                // with the markers promotion needs stripped as the validation
+                // ran without them: a field rule kept a denied text at what
+                // the draft replaces, so what was sent is not what the draft
+                // holds, and only the fields the save touched are recorded,
+                // each by the values the draft keeps for it.
                 await this.recordWrittenProvenance(tx, {
                   entryId: params.entryId,
-                  translation: localizedUpdate,
+                  translation: localizedUpdate ?? {
+                    writeLocale:
+                      this.componentSnapshotLocale(params.locale) ?? "",
+                  },
                   savedBy: actorForWrite(params.actor, params.user),
-                  componentWrite: { data: componentFieldData, fields },
+                  componentWrite: {
+                    data: stripSingleComponentTags(
+                      Object.fromEntries(
+                        Object.keys(componentFieldData).map(name => [
+                          name,
+                          draftWrite.storedDraftDocument?.[name],
+                        ])
+                      ),
+                      fields as unknown as FieldConfig[],
+                      componentSlug =>
+                        splitComponentSchemas?.get(componentSlug)?.fields
+                    ),
+                    fields,
+                  },
                   parentTable: tableName,
                   provenance: {
                     collectionName: params.collectionName,
@@ -20912,6 +21014,12 @@ export class CollectionMutationService extends BaseService {
                     promotesDraft: false,
                     partState: "draft",
                   },
+                  // The row's revision as this save read it, before it moved
+                  // it: what a copy is judged against where the languages
+                  // keep no counters of their own. Read before the draft
+                  // store bumped it, for the save's held edit writes no
+                  // translation row to read a counter from.
+                  ownRevision: ownRevisionBeforeUpdate,
                 });
                 workingDraftDocument = draftWrite.workingDraftDocument;
                 priorWorkingDraftDocument =
@@ -25999,6 +26107,23 @@ export class CollectionMutationService extends BaseService {
       }
       // Skip the live-row UPDATE for a held edit; the pending change is stored
       // below instead.
+      // A write with no translation row of its own keeps every language's
+      // values, and so every language's counter, on the row this update is
+      // about to move: where it claims a copy, the row's revision as it
+      // stands is read first, so the copy is judged against the source as the
+      // write found it.
+      const ownRevisionBeforeUpdate =
+        !localizedUpdate &&
+        Object.values(provenance.claims ?? {}).some(
+          writeClaim => writeClaim.origin === "copy"
+        )
+          ? ownRevisionOf(
+              await tx.selectOne<Record<string, unknown>>(tableName, {
+                where: this.whereEq("id", entryId),
+                columns: [DOCUMENT_REVISION_COLUMN],
+              })
+            )
+          : undefined;
       const [updated] = storeAsWorkingDraft
         ? [existingEntry]
         : await tx.update<unknown>(
@@ -26466,30 +26591,45 @@ export class CollectionMutationService extends BaseService {
           localizedUpdate?.writeLocale ??
           this.componentSnapshotLocale(undefined);
         if (componentLocale !== null) {
-          await this.recordComponentProvenance(tx, {
-            entryId,
-            locale: componentLocale,
-            companionTableName: localizedUpdate?.companionTableName,
-            saved: { ...callerComponents, ...restoredComponents },
-            fields,
-            parentTable: tableName,
-            savedBy: actorForWrite(params.actor, params.user),
-            provenance: {
-              collectionName: params.collectionName,
-              claims: provenance.claims,
-              promotesDraft: false,
-            },
-          });
+          // Recording where the components' text came from, and forgetting an
+          // instance the update removed, run after the row was written: a
+          // failure of either is one the batch must roll back, not soften into
+          // a per-item failure that commits rows whose recording never landed,
+          // so both are marked write-integrity failures as the companion block
+          // above marks its own.
+          try {
+            await this.recordComponentProvenance(tx, {
+              entryId,
+              locale: componentLocale,
+              companionTableName: localizedUpdate?.companionTableName,
+              saved: { ...callerComponents, ...restoredComponents },
+              fields,
+              parentTable: tableName,
+              savedBy: actorForWrite(params.actor, params.user),
+              provenance: {
+                collectionName: params.collectionName,
+                claims: provenance.claims,
+                promotesDraft: false,
+              },
+              ownRevision: ownRevisionBeforeUpdate,
+            });
+          } catch (error: unknown) {
+            throw markWriteIntegrityFailure(error);
+          }
         }
         // An instance the update removed goes in every language with its rows,
         // so its text's records and suggestions go with it, as on the other
         // update path. Only the fields this update gave are read.
-        await this.forgetRemovedComponentRows(tx, {
-          entryId,
-          collectionName: params.collectionName,
-          saved: { ...callerComponents, ...restoredComponents },
-          fields,
-        });
+        try {
+          await this.forgetRemovedComponentRows(tx, {
+            entryId,
+            collectionName: params.collectionName,
+            saved: { ...callerComponents, ...restoredComponents },
+            fields,
+          });
+        } catch (error: unknown) {
+          throw markWriteIntegrityFailure(error);
+        }
         // Which media items the entry uses now, from what this update stored.
         // A held edit stored nothing, so it changes nothing here either.
         await this.recordEntryMediaUsage(tx, {

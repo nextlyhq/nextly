@@ -15,7 +15,8 @@
  *   `context` is refused;
  * - for a person's run, a call that carries any key the Direct API reads for
  *   its caller (`CALLER_OPTION_KEYS`: `user`, `actor`, `trusted`,
- *   `overrideAccess`, ...) is refused: the handle names the caller itself;
+ *   `overrideAccess`, ...), or `frameworkFilter`, is refused: the handle
+ *   names the caller itself, and the person's `where` is checked as theirs;
  * - no handle is a thenable: `then` reads as undefined, so awaiting one gives
  *   the handle itself;
  * - a write of the entry or Single the plan read is handed the version the
@@ -120,11 +121,38 @@ const NAMED_READS: ReadonlySet<string> = new Set([
   "releases.membersOf",
 ]);
 
+/**
+ * The options a person's call may not carry, whatever their value: each key
+ * the Direct API reads for its caller (`CALLER_OPTION_KEYS`), and
+ * `frameworkFilter`, the framework's word that a `where` is its own, which
+ * exempts it from the filterable-field check. A person's `where` is the
+ * person's, so a filter on a field their rules withhold would answer, row by
+ * row or as a count, what it holds. The job-content client and a plugin's
+ * run-as refuse it the same way.
+ */
+const PERSON_REFUSED_OPTIONS: readonly string[] = [
+  ...CALLER_OPTION_KEYS,
+  "frameworkFilter",
+];
+
 /** What the boundary holds the handle to. */
 interface Bounds {
   readonly phase: "plan" | "run";
   readonly access: Exclude<OperationAccess, { kind: "project" }>;
   readonly version?: OperationPlanVersion;
+  /** The plan's target as this handle last knew it (`TargetVersion`); made by `boundedSite`. */
+  readonly target?: TargetVersion;
+}
+
+/**
+ * The version a write of the plan's target is held to: the one the plan
+ * read, then each one a save of the target through this handle confirmed
+ * (its `item._rev`), never one from a fresh read, which could take in
+ * someone else's save. `null` once a save of the target confirmed none: a
+ * further write of it then has no version to be held to, and is refused.
+ */
+interface TargetVersion {
+  rev: string | null;
 }
 
 /** What one handle keeps of the calls made through it. */
@@ -306,13 +334,43 @@ function unversioned(
   if (where === undefined || where === "none") return undefined;
   const carrier = where === "call" ? args : args.data;
   if (!isRecord(carrier)) return undefined;
-  if (Object.hasOwn(carrier, "_overwrite")) {
-    return "a write of the plan's own target may not overwrite whatever is stored";
+  return carrierRefusal(carrier) ?? versionRefusal(bounds, carrier);
+}
+
+/**
+ * Why the object a target's write carries its version in is refused, or
+ * undefined: it is one object of data, and asks no overwrite. Data the copy
+ * keeps as it is (a list, a date, bytes) would reach the service with an
+ * `_overwrite` it inherits, unseen here.
+ */
+function carrierRefusal(carrier: Record<string, unknown>): string | undefined {
+  if (isUncopiedObject(carrier)) {
+    return "a write of the plan's own target carries its version in one object of data";
   }
-  return carrier._rev === undefined || carrier._rev === bounds.version?.rev
+  return Object.hasOwn(carrier, "_overwrite")
+    ? "a write of the plan's own target may not overwrite whatever is stored"
+    : undefined;
+}
+
+/** Why the version a target's write names is refused, or undefined: none, or the one it is held to now. */
+function versionRefusal(
+  bounds: Bounds,
+  carrier: Record<string, unknown>
+): string | undefined {
+  const current = currentRev(bounds);
+  if (current === null) {
+    return "the plan's target was saved already and reported no version: it is not written again";
+  }
+  return carrier._rev === undefined || carrier._rev === current
     ? undefined
     : "a write of the plan's own target names the version the plan read, or none";
 }
+
+/**
+ * The writes that name an entry only as the source they read, writing
+ * another: a duplicate reads the entry its `id` names and creates a copy.
+ */
+const SOURCE_READS: ReadonlySet<string> = new Set(["duplicate"]);
 
 /**
  * Why a write naming the plan's own target is refused, or undefined: one
@@ -326,6 +384,7 @@ function uncarried(
   read: boolean
 ): string | undefined {
   return !read &&
+    !SOURCE_READS.has(call) &&
     namesTarget(bounds, call, args) &&
     targetVersionIn(bounds, call, args) === undefined
     ? "a write of the plan's own target that can't be held to the version the plan read"
@@ -339,10 +398,30 @@ function targetRefusal(
   args: Record<string, unknown>,
   read: boolean
 ): string | undefined {
+  // A read writes no target: nothing of it to hold to a version.
+  if (read) return undefined;
   return (
     pickedOtherwise(bounds, call, args) ??
     uncarried(bounds, call, args, read) ??
     unversioned(bounds, call, args)
+  );
+}
+
+/** The calls that answer what they would do, and change nothing, when asked `describe: true`. */
+const DESCRIBING_WRITES: ReadonlySet<string> = new Set([
+  "publish",
+  "unpublish",
+]);
+
+/**
+ * Whether the call (at `call`) with `args` is a read: one the Direct API
+ * names as a read (`read`), or a publish or an unpublish asked only to
+ * describe what it would do (`describe: true`), which changes nothing.
+ */
+function readsOnly(read: boolean, call: string, args: unknown): boolean {
+  return (
+    read ||
+    (DESCRIBING_WRITES.has(call) && isRecord(args) && args.describe === true)
   );
 }
 
@@ -371,7 +450,7 @@ function optionsRefusal(
 ): string | undefined {
   if (
     bounds.access.kind === "person" &&
-    CALLER_OPTION_KEYS.some(key => Object.hasOwn(args, key))
+    PERSON_REFUSED_OPTIONS.some(key => Object.hasOwn(args, key))
   ) {
     return "a person's run names no caller and asks for no trust: the handle does";
   }
@@ -398,18 +477,30 @@ function refusalOf(
  * given otherwise.
  */
 function versioned(bounds: Bounds, call: string, args: unknown): unknown {
-  const version = bounds.version;
-  if (bounds.phase !== "run" || version === undefined || !isRecord(args)) {
+  const rev = currentRev(bounds);
+  if (bounds.phase !== "run" || rev == null || !isRecord(args)) {
     return args;
   }
   const where = targetVersionIn(bounds, call, args);
   if (where === "call") {
-    return args._rev === undefined ? { ...args, _rev: version.rev } : args;
+    return args._rev === undefined ? { ...args, _rev: rev } : args;
   }
   if (where !== "data") return args;
   const data = isRecord(args.data) ? args.data : {};
   if (data._rev !== undefined) return args;
-  return { ...args, data: { ...data, _rev: version.rev } };
+  return { ...args, data: { ...data, _rev: rev } };
+}
+
+/** The version a write of the plan's target is held to now (`TargetVersion`), or undefined for a plan with none. */
+function currentRev(bounds: Bounds): string | null | undefined {
+  if (bounds.version === undefined) return undefined;
+  return bounds.target === undefined ? bounds.version.rev : bounds.target.rev;
+}
+
+/** The version a save's answer confirms (`item._rev`), or null where it names none. */
+function confirmedRev(answer: unknown): string | null {
+  const item = isRecord(answer) ? answer.item : undefined;
+  return isRecord(item) && typeof item._rev === "string" ? item._rev : null;
 }
 
 /**
@@ -418,14 +509,26 @@ function versioned(bounds: Bounds, call: string, args: unknown): unknown {
  * there, where the write is known to be the target's, from a stale write of
  * any other entry, which the run path reports as the failure it is.
  */
-function markedTargetWrite(result: unknown, ledger: Ledger): unknown {
+function markedTargetWrite(
+  result: unknown,
+  ledger: Ledger,
+  target: TargetVersion | undefined
+): unknown {
   if (!(result instanceof Promise)) return result;
-  return result.catch((error: unknown) => {
-    if (NextlyError.is(error) && error.code === "STALE_VERSION") {
-      ledger.stale ??= error;
+  return result.then(
+    (answer: unknown) => {
+      // A save of the target moves its version on: the next write of it is
+      // held to the version this one confirmed.
+      if (target !== undefined) target.rev = confirmedRev(answer);
+      return answer;
+    },
+    (error: unknown) => {
+      if (NextlyError.is(error) && error.code === "STALE_VERSION") {
+        ledger.stale ??= error;
+      }
+      throw error;
     }
-    throw error;
-  });
+  );
 }
 
 /** `result`, kept on `ledger` until it settles. */
@@ -468,9 +571,26 @@ function holdsFunction(
 
 /** Why a call with `args` is refused for their shape, or undefined. */
 function shapeRefusal(args: readonly unknown[]): string | undefined {
+  if (args.some(isUncopiedObject)) {
+    return "a call's options are one object of options: never a list, a date or bytes";
+  }
   return args.some(arg => holdsFunction(arg, true, new Set()))
     ? "a call's options are data: a function is never one"
     : undefined;
+}
+
+/**
+ * Whether a call's argument is an object `ownArgument` keeps as it is (a
+ * list, a date, bytes): one of those as the call's options would reach the
+ * service with whatever it inherits unchecked (`frameworkFilter` from its
+ * prototype), since only an object of options is copied to its own keys.
+ * Within the options, such values are data, and stay as given.
+ */
+function isUncopiedObject(arg: unknown): boolean {
+  return (
+    isRecord(arg) &&
+    (Array.isArray(arg) || ArrayBuffer.isView(arg) || arg instanceof Date)
+  );
 }
 
 /** Why the handle `ledger` keeps takes no call now, or undefined. */
@@ -494,6 +614,75 @@ function createsOnRead(name: string, args: unknown): boolean {
   );
 }
 
+/**
+ * A call's arguments as the service is handed them, and as the check reads
+ * them: their own keys alone (`ownArgument`), so a key a caller hid on a
+ * prototype never reaches a reader that would have found it (`"userId" in
+ * args`); or why the call is refused (`callRefusal`). The copy and the
+ * checks share one boundary: an option that throws when read, at any depth,
+ * ends the call as its rejection.
+ */
+function checkedArguments(
+  held: Held,
+  name: string,
+  call: string,
+  given: readonly unknown[],
+  read: boolean
+): { args: unknown[]; read: boolean } | { error: Error } {
+  try {
+    const args = given.map(value => ownArgument(value));
+    const reads = readsOnly(read, call, args[0]);
+    const why = callRefusal(held, name, call, args, reads);
+    return why === undefined
+      ? { args, read: reads }
+      : { error: refused(why, call) };
+  } catch (error) {
+    return {
+      error:
+        error instanceof Error
+          ? error
+          : refused("an option of the call could not be read", call),
+    };
+  }
+}
+
+/** Why `held` refuses the call `name` (at `call`) with `args`, or undefined. */
+function callRefusal(
+  held: Held,
+  name: string,
+  call: string,
+  args: unknown[],
+  read: boolean
+): string | undefined {
+  return (
+    ledgerRefusal(held.ledger, !read || createsOnRead(name, args[0])) ??
+    shapeRefusal(args) ??
+    refusalOf(held.bounds, name, call, args[0], read)
+  );
+}
+
+/**
+ * What the handle hands back for a call it made: the target's write marked
+ * first, and that one promise kept and handed back, so closing the handle
+ * observes the rejection that reports the conflict, even where the code
+ * never awaits it.
+ */
+function keptResult(
+  held: Held,
+  call: string,
+  first: unknown,
+  result: unknown
+): unknown {
+  const target =
+    isRecord(first) && targetVersionIn(held.bounds, call, first) !== undefined;
+  return tracked(
+    target
+      ? markedTargetWrite(result, held.ledger, held.bounds.target)
+      : result,
+    held.ledger
+  );
+}
+
 /** `fn`, a call of `on` named `name`, held to `held`. */
 function boundedCall(
   on: object,
@@ -503,43 +692,20 @@ function boundedCall(
   call: string,
   read: boolean
 ): (...args: unknown[]) => unknown {
-  const { bounds, ledger } = held;
   return (...given: unknown[]) => {
     // An ended handle refuses before anything of the call is read.
-    if (!ledger.open) return Promise.reject(refused(ENDED, call));
-    // What the service is handed, and what the check reads: the arguments'
-    // own keys alone, so a key a caller hid on a prototype never reaches a
-    // reader that would have found it (`"userId" in args`). An option that
-    // throws when read ends the call the same way, as its rejection.
-    let args: unknown[];
-    try {
-      args = given.map(value => ownArgument(value));
-    } catch (error) {
-      return Promise.reject(
-        error instanceof Error
-          ? error
-          : refused("an option of the call could not be read", call)
-      );
-    }
-    const why =
-      ledgerRefusal(ledger, !read || createsOnRead(name, args[0])) ??
-      shapeRefusal(args) ??
-      refusalOf(bounds, name, call, args[0], read);
-    if (why !== undefined) return Promise.reject(refused(why, call));
+    if (!held.ledger.open) return Promise.reject(refused(ENDED, call));
+    const checked = checkedArguments(held, name, call, given, read);
+    if ("error" in checked) return Promise.reject(checked.error);
+    const { args } = checked;
+    // A read is handed on as asked, and kept only until it settles: it is no
+    // write of the target, to stamp or to confirm a version by.
+    if (checked.read) return tracked(fn.apply(on, args), held.ledger);
     const result: unknown = fn.apply(on, [
-      versioned(bounds, call, args[0]),
+      versioned(held.bounds, call, args[0]),
       ...args.slice(1),
     ]);
-    const first = args[0];
-    // The target's write is marked first, and that one promise is what is
-    // kept and handed back: closing the handle then observes the rejection
-    // that reports the conflict, even where the code never awaits it.
-    return tracked(
-      isRecord(first) && targetVersionIn(bounds, call, first) !== undefined
-        ? markedTargetWrite(result, ledger)
-        : result,
-      ledger
-    );
+    return keptResult(held, call, args[0], result);
   };
 }
 
@@ -705,7 +871,10 @@ export function boundedSite(
   return {
     site: Object.freeze({
       nextly: boundedNextly(site.nextly, {
-        bounds,
+        bounds:
+          bounds.version === undefined
+            ? bounds
+            : { ...bounds, target: { rev: bounds.version.rev } },
         ledger,
       }) as OperationSite["nextly"],
     }),

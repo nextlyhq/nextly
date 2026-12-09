@@ -313,8 +313,10 @@ export function ListNotes({
         <p className="flex items-start gap-2 text-xs leading-[17px] text-muted-foreground">
           <Lock className="mt-0.5 size-3 shrink-0" aria-hidden />
           <span>
-            Rows keep the names of changed fields, never their values, content
-            or secrets. An entry’s own History holds its versions.
+            Rows keep the names of changed fields, not their values, content or
+            secrets, except old → new for a role’s name and permissions, a few
+            on/off switches and the site name. An entry’s own History holds its
+            versions.
           </span>
         </p>
       )}

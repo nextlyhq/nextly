@@ -107,6 +107,10 @@ const CARRIED_BY_THE_MANIFEST: {
   versionsMaxPerDoc: ENTRY_KINDS,
   revalidate: ENTRY_KINDS,
   webhooks: ENTRY_KINDS,
+  // The review workflow is the server's to write: its Builder save names it in the file (and the
+  // drafts it keeps), and a write without the key keeps what it stored. Rebuilt here from the
+  // page's settings it could be stale, and this full replace would write the stale value.
+  workflow: [],
 };
 
 /** The settings keys the manifest carries for one kind, derived not restated. */

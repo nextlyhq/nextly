@@ -39,7 +39,7 @@ Every record has one Type. The Type filter offers each, and "Content and Setting
 
 | Type | What it covers |
 |---|---|
-| Content | Entries and Singles created, saved, published, unpublished and deleted; releases renamed and deleted; suggested translations dismissed and translations kept as they are |
+| Content | Entries and Singles created, saved, published, unpublished and deleted; releases made, changed, scheduled, cancelled and deleted, and the entries they hold; suggested translations dismissed and translations kept as they are |
 | Settings | Email providers, email templates, the site's general settings and custom sidebar groups, user fields, the site's languages, plugin and workflow settings, webhooks |
 | People and access | Accounts added, invited, changed, switched off or on, and deleted, and invitations accepted; login providers unlinked from an account; roles created, changed and deleted, what they grant, and roles given and taken away; permissions created, changed and deleted through the API; API keys made, changed and revoked; owners' access to a collection |
 | Sign-ins and security | Sign-ins, failed sign-ins, password changes, requests blocked as cross-site, preview links, private file uploads and downloads |
@@ -111,7 +111,9 @@ holding **View activity log**:
 ### The page and an entry's History
 
 The Activity log says *that* something changed and who did it. An entry's or a Single's
-**History** keeps what it held before and after: the versions themselves.
+**History** keeps what it held before and after: the versions themselves. For a short list of safe
+settings, such as a role's name or the site name, a record's details also show "old → new" (see
+[Before and after](/docs/audit-log/recorded#before-and-after)).
 
 The two link both ways. For a record about an entry or a Single that still exists, **Open its
 History** in its details opens that History, and the foot of each History opens the log filtered
@@ -183,9 +185,10 @@ reader may see. A record is shown only to someone who may read what it is about:
 | An export of the log | Owners, and the person who exported, for their own exports only |
 | A plugin's own record | Read settings |
 | A system run (a database upgrade, a schema sync, a seed, a plugin's start-up), or the site's own writes outside a run | Read settings, whether or not they may read the collections it names |
-| A background job's run | Manage background jobs |
+| A background job's run, or a person retrying or cancelling one | Manage background jobs |
 | An operation's run | Read settings |
 | A scheduled release's run | Read releases |
+| A change to a release that names one of its entries or Singles | Read releases **and** read that entry or Single |
 | A request blocked as cross-site, or a change of retention window | Owners only |
 | Anything else | Owners only |
 
@@ -237,12 +240,13 @@ about: no sign-ins or other security records, no system runs, and no IP addresse
 | Action | What happened: created, saved, published, deleted, signed in, … |
 | Target | What it was about: the collection and entry, the Single, the settings area with the name its record kept (a webhook's name, a content type's label), the person or the key |
 | Changed fields | The names of the fields a change touched, computed from the write itself |
-| Facts | The few details its kind declares, such as a role's name, a key's access, a retention window or what a system run changed, counted. A kind keeps only the facts it declares, and none that holds a credential |
+| Facts | The few details its kind declares, such as a role's name, a key's access, a retention window or what a system run changed, counted, and the before and after of a safe setting. A kind keeps only the facts it declares, and none that holds a credential |
 | Language | The content language a change was made in, where it has one |
 | Agent and door | Which agent acted for the person, if one did, and how the call arrived (see below) |
 | IP address and browser | On sign-ins and other security records, for owners only |
 
 A record never holds a field's value, the content of an entry, a password, a token or a key.
+The exception is the short list in [Before and after](/docs/audit-log/recorded#before-and-after).
 [Version history](/docs/versions) is where the full before-and-after lives.
 
 ## Agents, doors and approvals

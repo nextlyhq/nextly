@@ -1,6 +1,8 @@
 /**
  * Folded blocks pages — an e2e fixture, registered only when
- * `NEXTLY_E2E_STYLE_FIXTURE=1`.
+ * `NEXTLY_E2E_FOLDED_BLOCKS=1`, for its own browser run: no usage count
+ * reaches a blocks field folded like this, so a site holding it counts every
+ * use as a floor.
  *
  * It exists for the browser test of the question "Choose what to publish…"
  * asks before a page's parts go live: every blocks field of the page sits in

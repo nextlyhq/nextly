@@ -215,7 +215,10 @@ export interface ActivityLogItem extends ActivityLogOwnerDetails {
   /** `<record>:<row id>`. */
   id: string;
   record: ActivityLogRecord;
-  /** The names of the fields a change touched, never their values. */
+  /**
+   * The names of the fields a change touched, never their values; a safe
+   * setting's before and after travel in `facts.values`.
+   */
   changedFields?: string[];
   /** The row's declared facts. */
   facts?: Record<string, unknown>;

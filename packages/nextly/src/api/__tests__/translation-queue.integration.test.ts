@@ -1015,6 +1015,41 @@ describe("the translation queue, per field", () => {
     expect(mine?.fields.map(f => f.name)).toEqual(["summary"]);
   });
 
+  it("offers the blank fields of a refused draft as the missing work they are", async () => {
+    const t = await boot(false, true);
+    const { entry } = writerOf(t, "articles");
+    const id = await createIn(t, "articles", {
+      title: "Drafted",
+      summary: "S",
+      status: "published",
+    });
+    // A status-less edit of a published language is held: the live German row
+    // stays blank, and the draft is where the title stands, with a record of
+    // its own.
+    await entry(id, "de", { title: "Entwurf" });
+
+    // The caller reads the articles and may not change them: the draft is not
+    // theirs to see, and the live record answers. Both German fields are
+    // blank there, so both are missing work — the title as much as the
+    // summary. The language's own pending change (the draft the read knows
+    // is waiting) must not stand in for a draft the caller may not see, or
+    // the summary's missing work would vanish with the title's.
+    const { items } = await queue("locale=de&state=missing");
+    expect(items.find(d => d.id === id)?.fields).toEqual([
+      { name: "title", label: "title", state: "missing" },
+      { name: "summary", label: "summary", state: "missing" },
+    ]);
+
+    // The control: a caller who may update the document is told by the
+    // draft's own record that the title stands in a draft, and the summary
+    // alone is the missing work.
+    await grantTo(t, "u1", "update", ["articles"]);
+    const editor = await queue("locale=de&state=missing");
+    expect(editor.items.find(d => d.id === id)?.fields).toEqual([
+      { name: "summary", label: "summary", state: "missing" },
+    ]);
+  });
+
   it("lists a field whose held draft is out of date, though its live value is current", async () => {
     const t = await boot();
     // The caller may change the pages, so the held draft is theirs to see.
@@ -1088,6 +1123,60 @@ describe("the translation queue, per field", () => {
         sourceLocale: "en",
       },
     ]);
+  });
+
+  it("counts no held draft's match for a caller who may not see it, though the collection's count finds it", async () => {
+    const t = await boot();
+    const { entry } = writerOf(t, "notes");
+    // The older document's only match is its held draft: the German body's
+    // record becomes a held draft's, left behind by the English body, while
+    // the live German body is made from the new English and is current. The
+    // live rows hold no work, so only the draft says there is any.
+    const heldOnly = (await t.nextly.create({
+      collection: "notes",
+      locale: "en",
+      data: { body: "Held" },
+    })) as unknown as { item: { id: string } };
+    await entry(heldOnly.item.id, "de", { body: "Gehalten" });
+    await (
+      t.adapter as unknown as {
+        executeQuery(statement: string): Promise<unknown>;
+      }
+    ).executeQuery(
+      `UPDATE ${TRANSLATION_PROVENANCE_TABLE} SET part_state = 'draft' WHERE scope_slug = 'notes' AND entry_id = '${heldOnly.item.id}' AND locale = 'de' AND field_path = 'body'`
+    );
+    await entry(heldOnly.item.id, "en", { body: "Held, changed" });
+    await entry(heldOnly.item.id, "de", { body: "Gehalten, neu" });
+    // The newer document's live German is out of date, and no draft stands on
+    // it. A second between the writes, so it sorts first.
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    const stale = (await t.nextly.create({
+      collection: "notes",
+      locale: "en",
+      data: { body: "Stale" },
+    })) as unknown as { item: { id: string } };
+    await entry(stale.item.id, "de", { body: "Veraltet" });
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    await entry(stale.item.id, "en", { body: "Stale, changed" });
+
+    // The caller reads the notes and may not change them (the boot grants the
+    // read alone): the held draft is not theirs to see, so the draft-only
+    // document is no work of theirs. The notes carry no field read rule, so
+    // the collection's own count would be answered — and it finds both
+    // documents, the draft-only one through the queue's own condition, on a
+    // page this one does not hold, where the page's equalities cannot see
+    // it. Counted, the total would promise a document no page offers this
+    // caller: the stale one is the whole of the work they are shown, and the
+    // total says so.
+    const pages = await wholeQueue("locale=de&state=outOfDate&limit=1");
+    expect(pages[0].items.map(d => d.id)).toEqual([stale.item.id]);
+    expect(pages[0].meta.total).toBe(1);
+    // The second page offers the draft-only document to no one here, and
+    // counts what it found: nothing.
+    expect(pages[1]?.items).toEqual([]);
+    expect(pages[1]?.meta.total).toBe(0);
+    // And the walk serves the stale document alone, once.
+    expect(pages.flatMap(p => p.items).map(d => d.id)).toEqual([stale.item.id]);
   });
 
   it("names a page of three held drafts only by the document the caller may update", async () => {

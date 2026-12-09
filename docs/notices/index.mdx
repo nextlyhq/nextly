@@ -349,6 +349,117 @@ days, still has its Inbox cleaned up on these windows. A notice brought back fro
 recorded at that moment, so its 90 days start again: it shows the time it was brought back and
 moves to the top of its tab. A person's notices are deleted with their account.
 
+## A plugin's own kinds
+
+A plugin adds its own kinds of notice. It declares each one with `defineNoticeKind` from
+`@nextlyhq/plugin-sdk`, lists them in `contributes.notices`, and records and fixes them from its
+server code through `ctx.notices`. These are experimental.
+
+```ts
+import { defineNoticeKind, definePlugin } from "@nextlyhq/plugin-sdk";
+import { z } from "nextly/zod";
+
+// For you: told to the people the plugin names.
+export const invoicePaid = defineNoticeKind({
+  key: "acme-billing.invoice-paid",
+  intent: "activity",
+  label: "Invoice paid",
+  subjectType: "invoice",
+  data: z.object({ number: z.string() }),
+  render: data => ({ title: `Invoice ${data.number} was paid` }),
+  audience: { action: "update", resource: "settings" },
+  channels: { inApp: true, email: true, emailTiming: "ifUnread" },
+});
+
+// Alerts: told to everyone who holds the audience, open until fixed.
+export const paymentsFailing = defineNoticeKind({
+  key: "acme-billing.payments-failing",
+  intent: "operational",
+  label: "Payments failing",
+  subjectType: "gateway",
+  data: z.object({ gateway: z.string() }),
+  render: data => ({ title: `Payments through ${data.gateway} are failing` }),
+  audience: { action: "update", resource: "settings" },
+  channels: { inApp: true, email: false },
+});
+
+export default definePlugin({
+  name: "@acme/billing",
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+  contributes: { notices: [invoicePaid, paymentsFailing] },
+  init(ctx) {
+    // Told once an invoice is paid. Recorded from `afterCommit`, once the
+    // write is over: a record is refused inside the write's transaction.
+    ctx.hooks.on<{ id: string; number: string; ownerId: string; status: string }>(
+      "afterUpdate",
+      "invoices",
+      async hook => {
+        const invoice = hook.data;
+        if (invoice?.status !== "paid" || hook.originalData?.status === "paid") return;
+        await hook.afterCommit?.(() =>
+          ctx.notices?.record(invoicePaid, {
+            to: [invoice.ownerId],
+            actor: hook.user?.id ?? null,
+            subjectId: invoice.id,
+            occurrence: "paid",
+            data: { number: invoice.number },
+          })
+        );
+      }
+    );
+  },
+});
+```
+
+Each kind says:
+
+- **What it is for**, `intent`: `activity`, listed in For you, or `operational`, an alert listed in
+  Alerts until it is fixed. There is no other intent: a kind that advertises has nothing to declare.
+- **Who may receive it**, `audience`: the permission a person must hold. A plugin's kind always
+  names one. A For-you item goes only to the people the plugin names who hold it (and whom the
+  kind's `visible` lets see it); an alert goes to everyone who holds it, and the plugin names
+  nobody. The person whose act it reports (`actor`) is never told.
+- **How it reaches people by default**, `channels`: in the app on or off, and email on, off or
+  `"never"`. Each person can change both in their settings, where the plugin's kinds are listed
+  under the plugin's name. A plugin's item is emailed once, an hour after it was first recorded,
+  and only if the person hasn't read it, marked it Done, or seen the alert fixed by then
+  (`emailTiming: "ifUnread"`, the one timing a plugin's kind may use). A repeat that changes it
+  brings it back unread in the Inbox, without a second email.
+- **What it is about**, `subjectType`, such as `invoice`. A kind's key and subject type are permanent
+  once items of it exist: stored items keep both, and are fixed by both. A different subject needs a
+  new key, and a dev reload that changes a kind's subject type under the same key is refused.
+- **Its words**: `label`, the name people choose it by, and `render`, its text. In the Inbox its
+  items carry the plugin's name as their source.
+- **For an alert, how it is fixed**: the plugin calls `ctx.notices.resolve(kind, { subjectId })`
+  when the problem is over, and may give `resolve` in the kind, asked when someone opens their
+  alerts, for a subject fixed some other way.
+
+The site refuses to start, naming the plugin and the kind, when a plugin declares a kind with any
+other intent (`promotional` included), a key that doesn't start with the plugin's slug and a dot
+(`acme-billing.` for `@acme/billing`) or that uses one of core's namespaces, a key declared twice,
+an audience permission the site doesn't have (a Schema Builder collection's included, as one can
+be deleted while the site runs), a kind that sets `critical`, an email timing other than
+`ifUnread`, an email that always goes (`email: "always"` or `emailAlwaysReason`), an alert with
+`check`, `quietRepeat` or `criticalWhen` (core's alerts alone have those), or more than 10 kinds.
+A plugin's kind is never critical and its email is never locked on, so a person can always turn
+either off.
+
+`ctx.notices` records and fixes only the plugin's own kinds. A call that fails (another plugin's
+kind, data its schema refuses, the database) rejects and is logged with the plugin and the kind;
+nothing else is undone. Each person's item is written on its own, so the plugin's own write stands.
+
+A record is never made inside a transaction: it reads whom it reaches first, and writes each
+person's item on its own. Inside one, a record is refused: a `ctx.db.transaction` callback, an
+`onInTransaction` hook, and an ordinary hook that runs inside the write's own transaction, such as
+`beforeCreate` or `afterUpdate` before the write commits. Record once the transaction is over: from
+the hook's `afterCommit`, as the example above does, or from a subscriber to an event the plugin
+emitted with `tx`, which runs then. A fix may be made inside one: pass `tx`, the handle the callback or in-transaction hook
+receives, to `ctx.notices.resolve`, and the fix stands or falls with that transaction; without
+`tx`, a fix inside a transaction is refused. A
+plugin's items follow every rule on this page: read state, settings, repeats and groups, Done and how
+long they are kept.
+
 ## Reading notices
 
 Over REST, for the signed-in person. The person is always the one signed in: no request can name
