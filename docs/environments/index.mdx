@@ -126,7 +126,7 @@ import { definePlugin } from "@nextlyhq/plugin-sdk";
 export default definePlugin({
   name: "@acme/nextly-plugin-pings",
   version: "1.0.0",
-  nextly: ">=0.0.2-alpha.86",
+  nextly: ">=0.0.2-alpha.87",
   async init(ctx) {
     const { environment, held } = await ctx.site.read();
     if (environment !== "production" || held) {
