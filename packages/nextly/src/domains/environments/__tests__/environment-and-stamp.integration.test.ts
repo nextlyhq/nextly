@@ -700,7 +700,7 @@ describe.each(getConfiguredTestDialects())(
       });
     }, 180_000);
 
-    it("adopting is refused on the stamped database itself; a copy of it, a database of its own, adopts", async () => {
+    it("adopting the stamped database itself is refused under another environment and allowed under its own; a copy adopts", async () => {
       const live = await newSite("rst_adopt");
       await start("next start", { NEXTLY_ENV: "production" });
       const stamp = await stampIn(live.url);
@@ -732,6 +732,32 @@ describe.each(getConfiguredTestDialects())(
         );
         expect(result).toEqual({ kind: "same-database", stamp });
         expect(await rawRow(live.url)).toEqual(before);
+
+        // Production itself, moved to a new host project with its database:
+        // adopted as production, the old project kept as adoptedFrom.
+        const moved = await adoptStamp(
+          new MetaService(onItself, consoleLogger),
+          stamp,
+          {
+            ...stamp,
+            stampedAt: new Date().toISOString(),
+            hostProject: { host: "vercel", id: "prj_moved" },
+            databaseFingerprint: own,
+          },
+          new Date()
+        );
+        expect(moved).toMatchObject({
+          kind: "adopted",
+          stamp: {
+            environment: "production",
+            hostProject: { id: "prj_moved" },
+            adoptedFrom: { stamp: { hostProject: stamp.hostProject } },
+          },
+        });
+        expect((await stampIn(live.url)).hostProject).toEqual({
+          host: "vercel",
+          id: "prj_moved",
+        });
       } finally {
         await onItself.disconnect().catch(() => undefined);
       }

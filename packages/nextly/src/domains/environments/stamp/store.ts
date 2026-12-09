@@ -10,7 +10,8 @@
  *   one's stamp, which both then read.
  * - `adoptStamp` replaces a stamp, keeping the one it replaced as
  *   `adoptedFrom`: the one way a stamp's environment changes. It refuses the
- *   database the stamp was written in, which only a copy of can be adopted.
+ *   database the stamp was written in under another environment: only a
+ *   copy of it can be adopted as something else.
  * - `setDevelopmentMark` sets or removes the development mark beside the
  *   stamp, and refuses to set it on a `staging` or `production` stamp,
  *   changing nothing.
@@ -128,9 +129,9 @@ export type AdoptResult =
   | {
       /**
        * Refused: this is the very database the stamp was written in, not a
-       * copy of it (a preview pointed at production's database). Such a site
-       * needs a database of its own, which can then be adopted. Nothing
-       * changed.
+       * copy of it, and the deploy says another environment (a preview, which
+       * is staging, pointed at production's database). Such a site needs a
+       * database of its own, which can then be adopted. Nothing changed.
        */
       kind: "same-database";
       stamp: SiteStamp;
@@ -140,9 +141,12 @@ export type AdoptResult =
  * Replace the stamp `expected` with one made of `next`, keeping `expected`'s
  * own fields as `adoptedFrom`. Only where the database still holds
  * `expected`, so a person adopting from a page that has since gone stale
- * changes nothing; and never where `next`, the stamp of the database being
- * adopted, has the database fingerprint `expected` recorded: that database is
- * the one the stamp belongs to, still in use under it, not a copy.
+ * changes nothing. Refused where `next`, the stamp of the database being
+ * adopted, has the database fingerprint `expected` recorded and another
+ * environment: that database is the one the stamp belongs to, still in use
+ * under it, not a copy. The same database under the same environment adopts
+ * (production moved to a new host project, keeping its database), keeping the
+ * old project identity in `adoptedFrom`.
  *
  * @experimental
  */
@@ -153,10 +157,11 @@ export async function adoptStamp(
   adoptedAt: Date
 ): Promise<AdoptResult> {
   // Refused before anything is read or written: no state of the row can make
-  // adopting the stamped database itself right.
+  // relabeling the stamped database itself as another environment right.
   if (
     next.databaseFingerprint !== null &&
-    next.databaseFingerprint === expected.databaseFingerprint
+    next.databaseFingerprint === expected.databaseFingerprint &&
+    next.environment !== expected.environment
   ) {
     return { kind: "same-database", stamp: expected };
   }

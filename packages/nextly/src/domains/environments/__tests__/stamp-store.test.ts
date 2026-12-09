@@ -201,7 +201,36 @@ describe("adopting", () => {
     });
   });
 
-  it("is refused on the database the stamp was written in, changing nothing; a copy of it adopts", async () => {
+  it("adopts the stamped database itself under the same environment, keeping the old project as adoptedFrom", async () => {
+    const before = {
+      ...stamp("production"),
+      hostProject: { host: "vercel" as const, id: "prj_old" },
+    };
+    const meta = fakeMeta({
+      [KEY]: { v: 1, stamp: before, developmentMark: null },
+    });
+    // Production moved to a new Vercel project, keeping its database.
+    const moved = {
+      ...stamp("production"),
+      stampedAt: "2026-12-11T00:00:00.000Z",
+      hostProject: { host: "vercel" as const, id: "prj_new" },
+      databaseFingerprint: "sha256:db-live",
+    };
+    const result = await adoptStamp(meta, before, moved, new Date());
+    expect(result).toMatchObject({
+      kind: "adopted",
+      stamp: {
+        environment: "production",
+        hostProject: { id: "prj_new" },
+        adoptedFrom: { stamp: { hostProject: { id: "prj_old" } } },
+      },
+    });
+    expect(await readSiteRecord(meta)).toMatchObject({
+      record: { stamp: { hostProject: { id: "prj_new" } } },
+    });
+  });
+
+  it("is refused on the database the stamp was written in under another environment, changing nothing; a copy of it adopts", async () => {
     const meta = stamped("production");
     const before = meta.rows.get(KEY);
     // A preview on production's database itself: the same database fingerprint.
