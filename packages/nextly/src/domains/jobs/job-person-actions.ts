@@ -360,9 +360,16 @@ async function act(
  * work done another way may withdraw it the moment the commit lands, and the
  * answer must still describe the action that was taken.
  *
- * A write that landed is recorded first, in the same transaction, as `done`
- * by the caller's actor; `done` absent records nothing (a Cancel settling one
+ * A write that landed is recorded, in the same transaction, as `done` by the
+ * caller's actor; `done` absent records nothing (a Cancel settling one
  * already requested, whose request was the action recorded).
+ *
+ * The row's attempts are the job's as this transaction reads it after its
+ * write took the job's lock, for a Cancel: a runner may have run another
+ * attempt between the read the action was judged on and its write, which a
+ * Cancel's write is not fenced on. A Retry's are the job's as read: its
+ * write lands only on a failed job, which no runner claims, and it resets
+ * the count the row says the job had made.
  */
 async function afterWrite(
   repository: JobsRepository,
@@ -376,10 +383,18 @@ async function afterWrite(
 ): Promise<JobRow | null> {
   if (!wrote) return null;
   const { tx, call, job, done } = written;
+  const after = await repository.findById(job.id);
   if (done !== undefined) {
-    await recordJobPersonActionIn(tx, job, done, call.actor);
+    const attempts =
+      done === "retried" ? job.attemptCount : (after ?? job).attemptCount;
+    await recordJobPersonActionIn(
+      tx,
+      { ...job, attemptCount: attempts },
+      done,
+      call.actor
+    );
   }
-  return repository.findById(job.id);
+  return after;
 }
 
 /** The answer for a write that landed, or `null` for one that did not. */

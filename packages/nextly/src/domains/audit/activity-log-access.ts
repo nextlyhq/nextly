@@ -649,11 +649,45 @@ function areaNeed(
   row: Record<string, unknown>,
   documents: DocumentVisibilityScope
 ): RowNeed {
+  const named = settingsRowDocumentNeed(row, documents);
+  switch (named.kind) {
+    case "none":
+      return { kind: "area", area };
+    case "document":
+      return { kind: "areaDocument", area, ref: named.ref };
+    default:
+      return { kind: "owner" };
+  }
+}
+
+/**
+ * What a settings area's row needs of its reader beyond the area's own read:
+ * nothing (`none`), the read rule of the document it names (`document`, a
+ * release's member), or, for a document that can no longer be judged (its
+ * collection removed, its language gone), an owner (`unjudgeable`).
+ *
+ * The one decision for it: the Activity log (`areaNeed`) and the dashboard's
+ * feed (`ActivityLogService.authorizedRows`) both judge a settings row by
+ * this, so a row neither shows to a reader of the area who may not read the
+ * document it names.
+ *
+ * @experimental
+ */
+export type SettingsRowDocumentNeed =
+  | { readonly kind: "none" }
+  | { readonly kind: "document"; readonly ref: DocumentRef }
+  | { readonly kind: "unjudgeable" };
+
+/** {@link SettingsRowDocumentNeed} for `row`, judged against `documents`. */
+export function settingsRowDocumentNeed(
+  row: Record<string, unknown>,
+  documents: DocumentVisibilityScope
+): SettingsRowDocumentNeed {
   const ref = areaDocumentOf(row);
-  if (ref === undefined) return { kind: "area", area };
+  if (ref === undefined) return { kind: "none" };
   return documentNeed(ref, documents).kind === "document"
-    ? { kind: "areaDocument", area, ref }
-    : { kind: "owner" };
+    ? { kind: "document", ref }
+    : { kind: "unjudgeable" };
 }
 
 /**

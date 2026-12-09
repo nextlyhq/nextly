@@ -23,7 +23,10 @@ import { toDbError } from "../../database/errors";
 // NextlyError.fromDatabaseError. Public message stays generic per §13.8;
 // the underlying DbError is preserved as `cause` and rich DB context
 // (kind, dialect, code) flows into logContext automatically.
-import { keptHistoryOfRemovedDocuments } from "../../domains/audit/activity-log-access";
+import {
+  keptHistoryOfRemovedDocuments,
+  settingsRowDocumentNeed,
+} from "../../domains/audit/activity-log-access";
 import {
   statedKindOf,
   stringOr,
@@ -1664,15 +1667,30 @@ export class ActivityLogService extends BaseService {
     const subjects = new Map(
       page.map(row => [row, subjectOf(row, scope.kinds)] as const)
     );
+    // What an install-level row needs beyond its namespace's read, by the
+    // Activity log's own decision (`settingsRowDocumentNeed`): a release's
+    // member row is shown only to a reader who may also read the document.
+    const settingsNeeds = new Map(
+      page.flatMap(row =>
+        subjects.get(row)?.kind === "install-level"
+          ? [[row, settingsRowDocumentNeed(row, scope)] as const]
+          : []
+      )
+    );
     const documentRows = page.filter(
       row => subjects.get(row)?.kind === "document"
     );
+    const namingRows = page.filter(
+      row => settingsNeeds.get(row)?.kind === "document"
+    );
     const readable = new Set(
       await visibleDocuments(
-        documentRows,
+        [...documentRows, ...namingRows],
         row => {
           const subject = subjects.get(row);
-          return subject?.kind === "document" ? subject.ref : null;
+          if (subject?.kind === "document") return subject.ref;
+          const need = settingsNeeds.get(row);
+          return need?.kind === "document" ? need.ref : null;
         },
         caller,
         scope
@@ -1687,9 +1705,14 @@ export class ActivityLogService extends BaseService {
     );
     return page.flatMap(row => {
       const subject = subjects.get(row);
-      // An install-level event has no document to authorize, and the caller's
-      // scope already admitted its namespace.
-      if (subject?.kind === "install-level") return [row];
+      // An install-level event's namespace is admitted by the caller's
+      // scope; one naming a document is shown only where that document is
+      // readable too, and one whose document cannot be judged not at all.
+      if (subject?.kind === "install-level") {
+        const need = settingsNeeds.get(row)?.kind ?? "none";
+        if (need === "none") return [row];
+        return need === "document" && readable.has(row) ? [row] : [];
+      }
       // Nothing here can judge it, and admitting what cannot be judged is the
       // inversion this pass exists to remove.
       if (subject?.kind !== "document") return [];

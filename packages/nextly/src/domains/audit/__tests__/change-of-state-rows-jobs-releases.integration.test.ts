@@ -44,6 +44,7 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import {
+  cancelJob,
   installedJobPersonActionDeps,
   retryJob,
 } from "../../jobs/job-person-actions";
@@ -57,7 +58,10 @@ import {
   visibleActivityRows,
 } from "../activity-log-access";
 
+import { getDashboardActivity } from "../../../api/dashboard";
+
 import { readerOf, session } from "./activity-log-viewers";
+import { sessionCookie } from "./security-rows-fixture";
 
 const POSTS = "posts";
 /** A collection whose entries only who holds `read-secrets` may read. */
@@ -457,6 +461,43 @@ describe.each(getConfiguredTestDialects())(
       // landed action would have moved.
       expect((await stored(t, finished)).state).toBe("done");
       expect((await stored(t, claimed)).state).toBe("done");
+    });
+
+    it("records the attempts a job had made when the Cancel landed, not when it was read", async () => {
+      const { t } = await boot(dialect);
+      const operator = await operatorOf(t);
+      const { slug } = kind(t, 3);
+      const id = await queue(t, slug, LATER);
+      const deps = installedJobPersonActionDeps();
+      // A runner's attempt lands between the read the Cancel is judged on
+      // and its write: the job is waiting again, two attempts on.
+      let first = true;
+      const db = deps.db;
+      const cancelled = await cancelJob(
+        {
+          ...deps,
+          db: {
+            ...db,
+            transaction: async work => {
+              if (first) {
+                first = false;
+                await t.adapter.update(
+                  "nextly_jobs",
+                  { attempt_count: 2 },
+                  { and: [{ column: "id", op: "=", value: id }] }
+                );
+              }
+              return db.transaction(work);
+            },
+          },
+        },
+        { id, caller: null, actor: { type: "user", id: operator } }
+      );
+
+      expect(cancelled.job.state).toBe("cancelled");
+      const rows = await jobRows(t);
+      expect(rows).toHaveLength(1);
+      expect(factsOf(rows[0])).toEqual({ operation: "cancelled", attempts: 2 });
     });
 
     it("records nothing for the site's own trusted code", async () => {
@@ -951,6 +992,61 @@ describe.each(getConfiguredTestDialects())(
       expect(await shownTo(readsReleases, ofPost)).toBe(0);
       expect(await shownTo(readsPostsOnly, rows)).toBe(0);
       expect(await shownTo(founder, rows)).toBe(3);
+    });
+
+    it("gives the dashboard's feed a member's row only for a reader who may read that document too", async () => {
+      const { t, founder } = await boot(dialect);
+      const post = await create(t, POSTS, "Open");
+      const secret = await create(t, SECRETS, "Closed");
+      const release = await t.nextly.releases.create({
+        title: "Mixed",
+        ...person(founder),
+      });
+      for (const [collection, id] of [
+        [POSTS, post],
+        [SECRETS, secret],
+      ] as const) {
+        await t.nextly.releases.addMember({
+          releaseId: release.id,
+          ...doc(collection, id),
+          ...person(founder),
+        });
+      }
+      const readsPosts = await userWhoMay(t, "feed-posts-reader", "read", [
+        "content-releases",
+        POSTS,
+      ]);
+      const readsReleases = await userWhoMay(
+        t,
+        "feed-releases-reader",
+        "read",
+        ["content-releases"]
+      );
+
+      /** The release's rows the feed gives `userId`, as the dashboard asks. */
+      const feed = async (userId: string) => {
+        const response = await getDashboardActivity(
+          new Request("http://localhost/api/dashboard/activity?limit=50", {
+            headers: { cookie: await sessionCookie(userId) },
+          })
+        );
+        expect(response.status).toBe(200);
+        const body = (await response.json()) as {
+          activities: Array<{ entryId: string | null; metadata: unknown }>;
+        };
+        return body.activities.filter(row => row.entryId === release.id);
+      };
+      const memberOf = (row: { metadata: unknown }) =>
+        (row.metadata as { member?: { entryId?: string } } | null)?.member
+          ?.entryId;
+
+      const forPosts = await feed(readsPosts);
+      expect(forPosts.map(memberOf).sort()).toEqual([post, undefined].sort());
+      const forReleases = await feed(readsReleases);
+      // The release made, and no member: neither row nor what it names.
+      expect(forReleases.map(memberOf)).toEqual([undefined]);
+      expect(JSON.stringify(forReleases)).not.toContain(secret);
+      expect(JSON.stringify(forReleases)).not.toContain(post);
     });
   }
 );
