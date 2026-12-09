@@ -184,7 +184,7 @@ describe.each(getConfiguredTestDialects())(
             images: {
               isValidImage: async () => "valid",
               getDimensions: async () => null,
-              generateThumbnail: async () => null,
+              uploadDerivatives: async () => null,
             },
             logger: silent,
             addressHolders: async () => 0,
