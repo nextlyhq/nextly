@@ -772,15 +772,25 @@ describe.each(getConfiguredTestDialects())(
         unordered([
           ["create", i.admin, {}],
           ["update", i.admin, { changedFields: ["headers"] }],
+          // A switch off or on keeps its before and after, the one value
+          // a webhook's row may hold (the short list of safe settings).
           [
             "update",
             i.admin,
-            { operation: "switched-off", changedFields: ["enabled"] },
+            {
+              operation: "switched-off",
+              changedFields: ["enabled"],
+              values: { enabled: { before: true, after: false } },
+            },
           ],
           [
             "update",
             i.admin,
-            { operation: "switched-on", changedFields: ["enabled"] },
+            {
+              operation: "switched-on",
+              changedFields: ["enabled"],
+              values: { enabled: { before: false, after: true } },
+            },
           ],
           ["update", i.admin, { operation: "secret-rotated" }],
           ["update", i.admin, { operation: "old-secrets-expired" }],
@@ -1084,14 +1094,20 @@ describe.each(getConfiguredTestDialects())(
       );
       expect(unordered(rows.map(row => [row.userId, row.metadata]))).toEqual(
         unordered([
+          // The site's name keeps its before and after (the short list of
+          // safe settings); every other setting its name only.
           [
             i.admin,
-            { area: "general", changedFields: ["applicationName", "timezone"] },
+            {
+              area: "general",
+              changedFields: ["applicationName", "timezone"],
+              values: { applicationName: { before: null, after: "Acme" } },
+            },
           ],
           [i.admin, { area: "general", changedFields: ["siteUrl"] }],
         ])
       );
-      expect(JSON.stringify(rows)).not.toMatch(/Acme|acme\.test/);
+      expect(JSON.stringify(rows)).not.toMatch(/acme\.test|UTC/);
     });
   }
 );
