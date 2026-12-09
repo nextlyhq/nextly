@@ -1683,6 +1683,62 @@ describe("the site's data as a boundary, not a default", () => {
     }
   );
 
+  it.each([
+    [
+      "a count",
+      (n: Nextly) =>
+        n.count({
+          collection: "posts",
+          where: { secret: { equals: "guess" } },
+          frameworkFilter: true,
+        } as never),
+    ],
+    [
+      "a find",
+      (n: Nextly) =>
+        n.find({
+          collection: "posts",
+          where: { secret: { equals: "guess" } },
+          frameworkFilter: true,
+        } as never),
+    ],
+    [
+      "a find asking it false",
+      (n: Nextly) =>
+        n.find({
+          collection: "posts",
+          where: { secret: { equals: "guess" } },
+          frameworkFilter: false,
+        } as never),
+    ],
+  ])(
+    "refuses %s of a person's run that exempts its where from the filterable-field check",
+    async (_, call) => {
+      const fake = fakeNextly();
+      Object.assign(fake.nextly, {
+        count: (a: Record<string, unknown>) => {
+          fake.calls.push({ method: "count", args: a });
+          return Promise.resolve(0);
+        },
+      });
+      const outcome = await runWith(fake.nextly, () => Promise.resolve(), call);
+      expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
+      expect(fake.calls).toEqual([]);
+    }
+  );
+
+  it("lets a person's run filter by its own where, checked like any caller's (control)", async () => {
+    const fake = fakeNextly();
+    const outcome = await runWith(
+      fake.nextly,
+      () => Promise.resolve(),
+      n =>
+        n.find({ collection: "posts", where: { title: { equals: "Spring" } } })
+    );
+    expect(outcome).toMatchObject({ status: "done" });
+    expect(fake.calls.map(c => c.method)).toEqual(["find"]);
+  });
+
   it("refuses a call through the handle once the run has ended", async () => {
     const fake = fakeNextly();
     let kept: Nextly | undefined;
