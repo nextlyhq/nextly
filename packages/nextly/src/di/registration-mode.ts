@@ -13,6 +13,8 @@
  * @experimental
  */
 
+import { isProductionRuntime } from "../shared/builder-refusal";
+
 /**
  * How a registration starts the site (see the module comment).
  *
@@ -35,4 +37,46 @@ export function publishRegistrationMode(mode: RegistrationMode): void {
  */
 export function registrationMode(): RegistrationMode {
   return current;
+}
+
+/** What the guards below read of a start: whether it is plan-only. */
+export interface PlanOnlyMark {
+  readonly planOnly: boolean;
+}
+
+/** `steps`, or none in a plan-only start, which makes no write of its own. */
+export function stepsUnlessPlanOnly<T>(start: PlanOnlyMark, steps: T[]): T[] {
+  return start.planOnly ? [] : steps;
+}
+
+/** Runs `step` unless the start is plan-only, which makes no write of its own. */
+export async function unlessPlanOnly(
+  start: PlanOnlyMark,
+  step: () => Promise<unknown>
+): Promise<void> {
+  if (!start.planOnly) await step();
+}
+
+/**
+ * The migrations at start, `run`, unless the start is plan-only, which migrates nothing whatever
+ * the setting. Answers whether they applied.
+ */
+export async function migrateAtStart(
+  start: PlanOnlyMark,
+  run: () => Promise<boolean>
+): Promise<boolean> {
+  return start.planOnly ? false : run();
+}
+
+/**
+ * Whether this start brings review state into line with the workflows it registered: a
+ * development start, and a production one that applied its own migrations, as `nextly migrate`
+ * would have; never a plan-only start, which changes no review state.
+ */
+export function followsWorkflowsAtStart(
+  start: PlanOnlyMark,
+  migratedAtBoot: boolean
+): boolean {
+  if (start.planOnly) return false;
+  return !isProductionRuntime() || migratedAtBoot;
 }

@@ -435,7 +435,11 @@ import {
 import { registerConfigTablesQuietly } from "./register-config-tables";
 import { forgetRegisteredLocalization } from "./registered-localization";
 import {
+  followsWorkflowsAtStart,
+  migrateAtStart,
   publishRegistrationMode,
+  stepsUnlessPlanOnly,
+  unlessPlanOnly,
   type RegistrationMode,
 } from "./registration-mode";
 import {
@@ -4110,46 +4114,6 @@ async function resolveAdapter(
     `  - Full-text search: ${capabilities.supportsFts ? "✓" : "✗"}`
   );
   return adapter;
-}
-
-/** `steps`, or none in a plan-only start, which makes no write of its own. */
-function stepsUnlessPlanOnly<T>(
-  structure: Pick<StartStructure, "planOnly">,
-  steps: T[]
-): T[] {
-  return structure.planOnly ? [] : steps;
-}
-
-/** Runs `step` unless the start is plan-only, which makes no write of its own. */
-async function unlessPlanOnly(
-  structure: Pick<StartStructure, "planOnly">,
-  step: () => Promise<unknown>
-): Promise<void> {
-  if (!structure.planOnly) await step();
-}
-
-/**
- * The migrations at start, `run`, unless the start is plan-only, which migrates nothing whatever
- * the setting. Answers whether they applied.
- */
-async function migrateAtStart(
-  structure: Pick<StartStructure, "planOnly">,
-  run: () => Promise<boolean>
-): Promise<boolean> {
-  return structure.planOnly ? false : run();
-}
-
-/**
- * Whether this start brings review state into line with the workflows it registered: a
- * development start, and a production one that applied its own migrations, as `nextly migrate`
- * would have; never a plan-only start, which changes no review state.
- */
-function followsWorkflowsAtStart(
-  structure: Pick<StartStructure, "planOnly">,
-  migratedAtBoot: boolean
-): boolean {
-  if (structure.planOnly) return false;
-  return !isProductionRuntime() || migratedAtBoot;
 }
 
 /** What a start may do to the database's structure. */
