@@ -266,9 +266,11 @@ function fieldsOfDocument(args: {
   /** The document, as the read carried it. */
   doc: Record<string, unknown>;
   /**
-   * The held drafts of `locale` in the document, by field. Undefined where none
-   * were read or where the caller may not update the document in `locale`, and
-   * then the language's own answer stands in for them.
+   * The held drafts of `locale` in the document, by field. Undefined where
+   * none were read, and then the language's own answer stands in for them; an
+   * empty record where a draft was read but its check refused the caller — no
+   * record of it is used, and the language's own answer does not stand in for
+   * a draft the caller may not see.
    */
   drafted: Record<string, FieldAnswer> | undefined;
   /** Each field's label, by name, from its schema. */
@@ -426,6 +428,14 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
     adapter !== undefined && provenancePresent
       ? adapter.getDrizzle<never>()
       : undefined;
+  // Whether a collection's own count can name a document whose only match is
+  // a held draft: the queue's condition asks held drafts wherever origins are
+  // recorded and the work is not `missing`. Such a match is work the caller
+  // is shown only where they may update the document, and one standing on a
+  // later page is beyond what this page's equalities can see — so where the
+  // condition asks for drafts at all, the count is refused below and this
+  // page's documents stand in for it.
+  const countMayNameHeldDrafts = work !== "missing" && provenancePresent;
 
   const perCollection = await inBoundedBatches(
     queried,
@@ -606,11 +616,17 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
         // found, which the caller is shown: the count would also find
         // documents whose only work is in a field the caller may not read.
         // The rest of such a collection's work is counted as each later page
-        // finds it.
+        // finds it. A count whose condition asks held drafts is refused the
+        // same way, whatever the caller: its condition matches a document
+        // through a held draft alone, and a held draft is shown only to a
+        // caller who may update the document — one standing on a later page
+        // is beyond these equalities, and counted, the total would name work
+        // no page offers this caller.
         remaining:
           typeof result.data.totalDocs !== "number"
             ? null
             : countShowsOnlyReadableWork(coll.slug) &&
+                !countMayNameHeldDrafts &&
                 documents.length === docs.length &&
                 docs.length === rowsRead.count
               ? result.data.totalDocs
@@ -813,8 +829,10 @@ function positionOf(
  * `read`, the held drafts of `locale` in the documents of `source`, kept to
  * the documents the caller may update in that language. A held draft is shown
  * only to such a caller, as `showsHeldDraft` decides for the source change
- * shown beside a field, so no entry is kept for any other document, and the
- * live record stands for it.
+ * shown beside a field; a draft whose check refused the caller is answered
+ * with an empty record — no record of it is used, and the language's own
+ * pending-change answer must not stand in for what it may not see, so the
+ * live record stands for the document as it would had no draft been read.
  *
  * Asked only of the documents a draft stands in, so a page with none asks
  * nothing, and asked together, so a page's answers cost a pair of reads
@@ -837,6 +855,7 @@ async function draftsShownTo(
       const record = read.get(key);
       if (mayUpdate.get(id) === true && record !== undefined)
         shown.set(key, record);
+      else shown.set(key, {});
     }
     return shown;
   } catch {

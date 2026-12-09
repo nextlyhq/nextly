@@ -2109,15 +2109,19 @@ export class CollectionQueryService extends BaseService {
     // reports it (`readComponentLanguages`, resolved from the same tables), so every state reads
     // those components too, and `stale` their stamps beside the entity's own. Resolved only where
     // the answer can turn on them: not for `translated` / `missing` / `stale` in the default
-    // language, which are fixed.
+    // language, which are fixed. The collection is still read where it has no translation table
+    // of its own, fixed or not: the guards below ask it, and one with neither a table nor a
+    // component whose text a language keeps its own of has no filter to add, in the default
+    // language as in any other.
     const fixed =
       (filter.state === "translated" ||
         filter.state === "missing" ||
         filter.state === "stale") &&
       filter.locale === this.localization.defaultLocale;
-    const collection = fixed
-      ? undefined
-      : await this.collectionService.getCollection(args.collectionName);
+    const collection =
+      fixed && companion !== null
+        ? undefined
+        : await this.collectionService.getCollection(args.collectionName);
     // A collection whose values are not kept per language translates none of its components'
     // text, and has nothing to filter by without a translation table.
     if (
