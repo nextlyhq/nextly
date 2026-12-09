@@ -570,6 +570,37 @@ describe.each(getConfiguredTestDialects())(
       }
     });
 
+    it("records a rename from the role form as the name alone, its empty description resent as stored", async () => {
+      const i = await boot(dialect);
+      const made = (await (
+        await ok(
+          await rest({ session: i.admin }, "POST", ["roles"], {
+            name: "Desk lead",
+            slug: "desk-lead",
+            description: "",
+            permissionIds: [i.read],
+          }),
+          201
+        )
+      ).json()) as { item: { id: string } };
+      // What the admin's role form sends for a rename: every detail it shows,
+      // each as stored, the empty description included.
+      await ok(
+        await rest({ session: i.admin }, "PATCH", ["roles", made.item.id], {
+          name: "Desk chiefs",
+          description: "",
+          slug: "desk-lead",
+          childRoleIds: [],
+        })
+      );
+
+      expect(
+        (await securityRows(i.t, ["role-updated"])).map(row => row.metadata)
+      ).toEqual([
+        { roleId: made.item.id, role: "desk-lead", changed: ["name"] },
+      ]);
+    });
+
     it("records one row per save of a role's permissions, and none for a save that changes nothing", async () => {
       const i = await boot(dialect);
       const path = ["roles", i.role, "permissions"];
