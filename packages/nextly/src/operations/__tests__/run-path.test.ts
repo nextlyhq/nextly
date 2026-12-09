@@ -1588,6 +1588,36 @@ describe("the site's data as a boundary, not a default", () => {
     expect(read).toBe(false);
   });
 
+  it("ends a call whose option throws when read as that rejection, never a throw, on an open handle", async () => {
+    const fake = fakeNextly();
+    let threw = false;
+    let answer: Promise<unknown> | undefined;
+    const outcome = await runWith(
+      fake.nextly,
+      () => Promise.resolve(),
+      async n => {
+        const options = {
+          get collection(): string {
+            throw new Error("an option that throws when read");
+          },
+        };
+        try {
+          answer = (
+            n as unknown as { find(a: unknown): Promise<unknown> }
+          ).find(options);
+        } catch {
+          threw = true;
+        }
+        await answer?.catch(() => undefined);
+        return { id: "128" };
+      }
+    );
+    expect(outcome).toMatchObject({ status: "done" });
+    expect(threw).toBe(false);
+    await expect(answer).rejects.toThrow("an option that throws when read");
+    expect(fake.calls).toEqual([]);
+  });
+
   it("refuses, after its target's stale write, a read of a Single that would create it, and still answers one that won't", async () => {
     const fake = fakeNextly({ update: () => Promise.reject(staleVersion()) });
     const answers: unknown[] = [];

@@ -509,6 +509,63 @@ function createsOnRead(name: string, args: unknown): boolean {
   );
 }
 
+/**
+ * A call's arguments as the service is handed them, and as the check reads
+ * them: their own keys alone (`ownArgument`), so a key a caller hid on a
+ * prototype never reaches a reader that would have found it (`"userId" in
+ * args`). An option that throws when read ends the call as its rejection.
+ */
+function copiedArguments(
+  given: readonly unknown[],
+  call: string
+): { args: unknown[] } | { error: Error } {
+  try {
+    return { args: given.map(value => ownArgument(value)) };
+  } catch (error) {
+    return {
+      error:
+        error instanceof Error
+          ? error
+          : refused("an option of the call could not be read", call),
+    };
+  }
+}
+
+/** Why `held` refuses the call `name` (at `call`) with `args`, or undefined. */
+function callRefusal(
+  held: Held,
+  name: string,
+  call: string,
+  args: unknown[],
+  read: boolean
+): string | undefined {
+  return (
+    ledgerRefusal(held.ledger, !read || createsOnRead(name, args[0])) ??
+    shapeRefusal(args) ??
+    refusalOf(held.bounds, name, call, args[0], read)
+  );
+}
+
+/**
+ * What the handle hands back for a call it made: the target's write marked
+ * first, and that one promise kept and handed back, so closing the handle
+ * observes the rejection that reports the conflict, even where the code
+ * never awaits it.
+ */
+function keptResult(
+  held: Held,
+  call: string,
+  first: unknown,
+  result: unknown
+): unknown {
+  const target =
+    isRecord(first) && targetVersionIn(held.bounds, call, first) !== undefined;
+  return tracked(
+    target ? markedTargetWrite(result, held.ledger) : result,
+    held.ledger
+  );
+}
+
 /** `fn`, a call of `on` named `name`, held to `held`. */
 function boundedCall(
   on: object,
@@ -518,43 +575,19 @@ function boundedCall(
   call: string,
   read: boolean
 ): (...args: unknown[]) => unknown {
-  const { bounds, ledger } = held;
   return (...given: unknown[]) => {
     // An ended handle refuses before anything of the call is read.
-    if (!ledger.open) return Promise.reject(refused(ENDED, call));
-    // What the service is handed, and what the check reads: the arguments'
-    // own keys alone, so a key a caller hid on a prototype never reaches a
-    // reader that would have found it (`"userId" in args`). An option that
-    // throws when read ends the call the same way, as its rejection.
-    let args: unknown[];
-    try {
-      args = given.map(value => ownArgument(value));
-    } catch (error) {
-      return Promise.reject(
-        error instanceof Error
-          ? error
-          : refused("an option of the call could not be read", call)
-      );
-    }
-    const why =
-      ledgerRefusal(ledger, !read || createsOnRead(name, args[0])) ??
-      shapeRefusal(args) ??
-      refusalOf(bounds, name, call, args[0], read);
+    if (!held.ledger.open) return Promise.reject(refused(ENDED, call));
+    const copied = copiedArguments(given, call);
+    if ("error" in copied) return Promise.reject(copied.error);
+    const { args } = copied;
+    const why = callRefusal(held, name, call, args, read);
     if (why !== undefined) return Promise.reject(refused(why, call));
     const result: unknown = fn.apply(on, [
-      versioned(bounds, call, args[0]),
+      versioned(held.bounds, call, args[0]),
       ...args.slice(1),
     ]);
-    const first = args[0];
-    // The target's write is marked first, and that one promise is what is
-    // kept and handed back: closing the handle then observes the rejection
-    // that reports the conflict, even where the code never awaits it.
-    return tracked(
-      isRecord(first) && targetVersionIn(bounds, call, first) !== undefined
-        ? markedTargetWrite(result, ledger)
-        : result,
-      ledger
-    );
+    return keptResult(held, call, args[0], result);
   };
 }
 
