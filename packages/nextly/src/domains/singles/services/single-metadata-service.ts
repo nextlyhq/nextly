@@ -95,7 +95,7 @@ import type {
   CollectionSaveDeps,
 } from "../../schema/builder-save/collection-save";
 import { entitySaveDeps } from "../../schema/builder-save/entity-save-deps";
-import type { PendingCreateRow } from "../../schema/builder-save/file-road-journal";
+import type { PendingCreateJournal } from "../../schema/builder-save/file-road-journal";
 import { entityRelations } from "../../schema/builder-save/single-relations";
 import { singleEntity } from "../../schema/builder-save/stored-entity";
 import {
@@ -133,15 +133,10 @@ const loadCollectionSave = () =>
 const loadFileRoadJournal = () =>
   import("../../schema/builder-save/file-road-journal");
 
-/**
- * How a create's statements ended: its status, the reason it failed where it did, and, where the
- * Builder save writer ran its file here, the journal row the save left for the create to record
- * once that status is known (`recordFileRoadOutcome`).
- */
+/** How a create's statements ended: its status, and the reason it failed where it did. */
 interface CreateApplied {
   status: SingleMigrationStatus;
   problem?: string;
-  journal?: PendingCreateRow;
 }
 
 /**
@@ -532,12 +527,19 @@ export class SingleMetadataService {
         migrationsDir: this.builderSave?.migrationsDir,
         issuesDdl: true,
       },
-      () => this.createSingleExcluded(input)
+      // The create's journal row, once its file has run, is recorded on every way out of it.
+      async () => {
+        const { withCreateJournal } = await loadFileRoadJournal();
+        return withCreateJournal(journal =>
+          this.createSingleExcluded(input, journal)
+        );
+      }
     );
   }
 
   private async createSingleExcluded(
-    input: CreateSingleInput
+    input: CreateSingleInput,
+    journal: PendingCreateJournal
   ): Promise<CreateSingleResult> {
     // 0. RE-ASSERT ownership, now that the exclusion is held.
     //
@@ -590,7 +592,7 @@ export class SingleMetadataService {
     const applied =
       deps === undefined
         ? await this.applyCreateDdl(input, plan)
-        : await this.writeCreate(deps, input, plan);
+        : await this.writeCreate(deps, input, plan, journal);
     const migrationStatus = applied.status;
 
     // 4. RECORD, with the outcome already known.
@@ -620,12 +622,7 @@ export class SingleMetadataService {
 
     // 5. The journal's row of a create whose file ran here, now that its status is recorded: one
     // row, done or failed with the reason, never "done" for a create the row above records failed.
-    const { recordCreateOutcome } = await loadFileRoadJournal();
-    await recordCreateOutcome(
-      applied.journal,
-      migrationStatus,
-      applied.problem
-    );
+    await journal.record(migrationStatus, applied.problem);
 
     return { record, migrationStatus };
   }
@@ -3525,7 +3522,8 @@ export class SingleMetadataService {
   private async writeCreate(
     deps: CollectionSaveDeps,
     input: CreateSingleInput,
-    plan: CreateDdlPlan
+    plan: CreateDdlPlan,
+    journal: PendingCreateJournal
   ): Promise<CreateApplied> {
     const { writeCollectionSave } = await loadCollectionSave();
     const save: CollectionSave = {
@@ -3549,14 +3547,14 @@ export class SingleMetadataService {
     const written = await writeCollectionSave(deps, save, {
       journal: "caller",
     });
+    // Held from here: the file has run and committed, so every way out records the row.
+    journal.hold(
+      written.journalEvent === undefined
+        ? undefined
+        : { adapter: deps.adapter, save, event: written.journalEvent }
+    );
     if (!deps.applies) return { status: "pending" };
-    const finished = await this.finishCreate(input, plan, deps.adapter);
-    return written.journalEvent === undefined
-      ? finished
-      : {
-          ...finished,
-          journal: { adapter: deps.adapter, save, event: written.journalEvent },
-        };
+    return this.finishCreate(input, plan, deps.adapter);
   }
 
   private async applyCreateDdl(

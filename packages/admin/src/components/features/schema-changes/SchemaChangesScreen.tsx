@@ -60,10 +60,14 @@ export function SchemaChangesScreen(): JSX.Element {
       </p>
     );
   } else {
+    // Which read failed is read from the fetch now running, so while one runs the flags name
+    // it, not the one that failed: neither notice shows then, and the one for that fetch shows
+    // if it fails too.
+    const settled = !journal.isFetching;
     body = (
       <div className="space-y-4">
         {/* The rows stay, as the last read left them, but not as if current. */}
-        {journal.isRefetchError && (
+        {settled && journal.isRefetchError && (
           <Alert variant="destructive">
             <AlertDescription className="flex items-center justify-between gap-3">
               <span>
@@ -91,7 +95,7 @@ export function SchemaChangesScreen(): JSX.Element {
           onLoadMore={() => void journal.fetchNextPage()}
         />
         {/* "Load more" stays, and is the way to try the page again. */}
-        {journal.isFetchNextPageError && (
+        {settled && journal.isFetchNextPageError && (
           <Alert variant="destructive">
             <AlertDescription>
               Couldn&apos;t load more schema changes. Use Load more to try

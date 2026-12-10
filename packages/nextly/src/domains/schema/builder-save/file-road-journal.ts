@@ -23,8 +23,11 @@
  * registry records as failed. It is written after the file's transaction has
  * committed, in one of its own, so a process that stops between the two
  * leaves that create with no row: chosen over a row that could say "done" for
- * a create that failed. A row that cannot be written is said in the log and
- * leaves the create as it is.
+ * a create that failed. A create that throws, or answers a failure, after its
+ * file ran records its row failed with what went wrong (`withCreateJournal`),
+ * so every way out of a create whose file committed leaves exactly one row. A
+ * row that cannot be written is said in the log and leaves the create as it
+ * is.
  *
  * Only a save a request made is a Schema Builder save, and only it names who
  * made it: one a plugin's collections service or the site's own code makes
@@ -127,7 +130,7 @@ export async function recordFileRoadOutcome(
   }
 }
 
-/** A create's journal row as the save writer left it: the create records it (`recordCreateOutcome`). */
+/** A create's journal row as the save writer left it: the create records it (`PendingCreateJournal`). */
 export interface PendingCreateRow {
   adapter: DrizzleAdapter;
   save: CollectionSave;
@@ -135,12 +138,66 @@ export interface PendingCreateRow {
 }
 
 /**
- * Record a create's row under the status its registry row was written with:
- * failed, with `problem` or a plain account where it gave none, or applied.
- * Nothing where no row is pending (no file ran here). One place, so each
- * create maps its status to the row the same way.
+ * A create's journal row from the moment its file has run, and committed, until the create has
+ * recorded how it went: recorded exactly once, whichever way the create leaves. A create holds
+ * the row the save writer left (`hold`), records its outcome once its registry row is written
+ * (`record`), and a create that fails after its file ran records that failure, thrown or
+ * returned (`recordThrown`). Whatever comes after the first record writes nothing more.
  */
-export async function recordCreateOutcome(
+export class PendingCreateJournal {
+  private pending: PendingCreateRow | undefined;
+
+  /** The row the save writer left once the create's file ran; undefined where none ran here. */
+  hold(pending: PendingCreateRow | undefined): void {
+    this.pending = pending;
+  }
+
+  /**
+   * Record the row under the status the create's registry row was written with: failed, with
+   * `problem` or a plain account where it gave none, or applied. Once: nothing where no row is
+   * held or it was recorded already.
+   */
+  async record(
+    status: string | undefined,
+    problem: string | undefined
+  ): Promise<void> {
+    const pending = this.pending;
+    this.pending = undefined;
+    await recordCreateOutcome(pending, status, problem);
+  }
+
+  /** Record the row as failed with what the create threw after its file ran. */
+  async recordThrown(error: unknown): Promise<void> {
+    await this.record(
+      "failed",
+      error instanceof Error ? error.message : String(error)
+    );
+  }
+}
+
+/**
+ * Run a create with its pending journal row (`PendingCreateJournal`): a throw that leaves it after
+ * its file ran records the row failed with what was thrown, and is thrown on, so the create
+ * answers as it did. A create that turns a failure into a result records it itself.
+ */
+export async function withCreateJournal<T>(
+  create: (journal: PendingCreateJournal) => Promise<T>
+): Promise<T> {
+  const journal = new PendingCreateJournal();
+  try {
+    return await create(journal);
+  } catch (error) {
+    await journal.recordThrown(error);
+    throw error;
+  }
+}
+
+/**
+ * Record a create's row under the status its registry row was written with: failed, with
+ * `problem` or a plain account where it gave none, or applied. Nothing where no row is pending (no
+ * file ran here). One place, so each create maps its status to the row the same way.
+ */
+async function recordCreateOutcome(
   pending: PendingCreateRow | undefined,
   status: string | undefined,
   problem: string | undefined

@@ -94,6 +94,27 @@ vi.mock(
   }
 );
 
+// The registry row's write, which a create makes after its file has run and
+// committed, made to fail by the tests of a create that throws then. Counted,
+// so a test can tell that its failure is the one it injected.
+const registryWriteFails = vi.hoisted(() => ({ now: false, failures: 0 }));
+vi.mock("../../schema-version", async importOriginal => {
+  const real = await importOriginal<typeof import("../../schema-version")>();
+  const refused = () => {
+    registryWriteFails.failures += 1;
+    return Promise.reject(new Error("the registry row would not write"));
+  };
+  return {
+    ...real,
+    writeRegistryRows: (...args: Parameters<typeof real.writeRegistryRows>) =>
+      registryWriteFails.now ? refused() : real.writeRegistryRows(...args),
+    writeRegistryRowsWith: (
+      ...args: Parameters<typeof real.writeRegistryRowsWith>
+    ) =>
+      registryWriteFails.now ? refused() : real.writeRegistryRowsWith(...args),
+  };
+});
+
 // The journal's own insert, made to fail by the test of a create whose row
 // cannot be written: every other write of the ledger is the real one.
 const journalInsertFails = vi.hoisted(() => ({ now: false }));
@@ -237,6 +258,8 @@ describe.each(getConfiguredTestDialects())(
       tableCheckFails.now = false;
       companionFails.now = false;
       journalInsertFails.now = false;
+      registryWriteFails.now = false;
+      registryWriteFails.failures = 0;
       await t?.destroy();
       vi.unstubAllEnvs();
       await rm(projectRoot, { recursive: true, force: true });
@@ -497,6 +520,58 @@ describe.each(getConfiguredTestDialects())(
         appliedBy: { kind: "person", userId: ownerId },
       });
     });
+
+    // A create that THROWS after its file committed (its registry row would not write) still
+    // gets its one row, failed with what was thrown, and answers as it did before.
+    it.each([
+      {
+        what: "collection",
+        path: "collections",
+        body: {
+          name: "authors",
+          label: "Author",
+          fields: [{ name: "name", type: "text" }],
+        },
+        kind: "collection",
+        slug: "authors",
+      },
+      {
+        what: "Single",
+        path: "singles",
+        body: {
+          slug: "notice",
+          label: "Notice",
+          fields: [{ name: "heading", type: "text" }],
+        },
+        kind: "single",
+        slug: "notice",
+      },
+      {
+        what: "field group",
+        path: "field-groups",
+        body: {
+          slug: "seo",
+          label: "SEO",
+          fields: [{ name: "title", type: "text" }],
+        },
+        kind: "component",
+        slug: "seo",
+      },
+    ])(
+      "records a $what create that threw after its file ran as one failed row",
+      async ({ path, body, kind, slug }) => {
+        registryWriteFails.now = true;
+
+        const refused = await attempt("POST", path, body);
+
+        // The control: the create failed at the registry write this test made fail, and
+        // answers as such a failure always has.
+        expect(refused.status, await refused.clone().text()).toBe(500);
+        expect(registryWriteFails.failures).toBeGreaterThan(0);
+        registryWriteFails.now = false;
+        await onlyFailedRow(kind, slug, "the registry row would not write");
+      }
+    );
 
     it("keeps a create whose journal row could not be written", async () => {
       journalInsertFails.now = true;

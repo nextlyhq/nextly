@@ -40,7 +40,7 @@ import type {
   CollectionSave,
   CollectionSaveDeps,
 } from "../../schema/builder-save/collection-save";
-import type { PendingCreateRow } from "../../schema/builder-save/file-road-journal";
+import type { PendingCreateJournal } from "../../schema/builder-save/file-road-journal";
 import { partWayPush } from "../../schema/builder-save/landing-push";
 import { renamedFieldsOf } from "../../schema/builder-save/schema-change-save";
 import {
@@ -486,7 +486,13 @@ export class CollectionMetadataService extends BaseService {
         // registry row, and must not create the lock table on a role without DDL rights.
         issuesDdl: this.isDevelopment(),
       },
-      () => this.createCollectionExcluded(data)
+      // The create's journal row, once its file has run, is recorded on every way out of it.
+      async () => {
+        const { withCreateJournal } = await loadFileRoadJournal();
+        return withCreateJournal(journal =>
+          this.createCollectionExcluded(data, journal)
+        );
+      }
     );
   }
 
@@ -496,15 +502,13 @@ export class CollectionMetadataService extends BaseService {
    * DDL in development and keep its file, as before the writer. A refusal or
    * failure comes back as the result the caller returns.
    */
-  private async writeCreate(artifacts: CollectionArtifacts): Promise<{
+  private async writeCreate(
+    artifacts: CollectionArtifacts,
+    journal: PendingCreateJournal
+  ): Promise<{
     refused?: MetadataServiceResult;
     /** Whether the migration that ran wrote the registry row already. */
     rowWritten: boolean;
-    /**
-     * Where the writer ran the create's file here: the journal row it left for the create to
-     * record once its check of the table has decided how it went (`recordFileRoadOutcome`).
-     */
-    journal?: PendingCreateRow;
   }> {
     const deps = this.saveDeps();
     if (deps !== undefined && artifacts.manifestEntity !== undefined) {
@@ -529,13 +533,13 @@ export class CollectionMetadataService extends BaseService {
         const written = await writeCollectionSave(deps, save, {
           journal: "caller",
         });
-        return {
-          rowWritten: this.isDevelopment(),
-          journal:
-            written.journalEvent === undefined
-              ? undefined
-              : { adapter: deps.adapter, save, event: written.journalEvent },
-        };
+        // Held from here: the file has run and committed, so every way out records the row.
+        journal.hold(
+          written.journalEvent === undefined
+            ? undefined
+            : { adapter: deps.adapter, save, event: written.journalEvent }
+        );
+        return { rowWritten: this.isDevelopment() };
       } catch (error: unknown) {
         const refused = errorToMetadataResult(
           error,
@@ -905,7 +909,8 @@ export class CollectionMetadataService extends BaseService {
   }
 
   private async createCollectionExcluded(
-    data: Parameters<CollectionMetadataService["createCollection"]>[0]
+    data: Parameters<CollectionMetadataService["createCollection"]>[0],
+    journal: PendingCreateJournal
   ): Promise<MetadataServiceResult> {
     // Against the addresses as they stand now that the lock is held, so a collection or Single
     // registered while this request waited is not built over.
@@ -958,7 +963,7 @@ export class CollectionMetadataService extends BaseService {
       // The definition, then the migration `migrate:create` would write for
       // this collection and, in development, that file run as `nextly migrate`
       // runs it (`writeCollectionSave`).
-      const write = await this.writeCreate(artifacts);
+      const write = await this.writeCreate(artifacts, journal);
       if (write.refused !== undefined) return write.refused;
 
       // Why the create failed after its file ran, where it did: its journal row's reason.
@@ -1023,6 +1028,8 @@ export class CollectionMetadataService extends BaseService {
             : this.collectionService.registerCollection(artifacts.metadata)
         );
       } catch (dbError: unknown) {
+        // Answered as a result, not thrown: the row is recorded failed here.
+        await journal.recordThrown(dbError);
         return errorToMetadataResult(
           dbError,
           {
@@ -1035,12 +1042,7 @@ export class CollectionMetadataService extends BaseService {
 
       // The journal's row of a create whose file ran here, now that its status is recorded: one
       // row, done or failed with the reason, never "done" for a create recorded as failed.
-      const { recordCreateOutcome } = await loadFileRoadJournal();
-      await recordCreateOutcome(
-        write.journal,
-        artifacts.metadata.migrationStatus,
-        problem
-      );
+      await journal.record(artifacts.metadata.migrationStatus, problem);
 
       // Auto-seed CRUD permissions for the new collection
       await this.seedPermissionsForCollection(artifacts.metadata.slug);
@@ -1054,6 +1056,8 @@ export class CollectionMetadataService extends BaseService {
         data: collection,
       };
     } catch (error: unknown) {
+      // A failure after the create's file ran, answered as a result: its row is recorded failed.
+      await journal.recordThrown(error);
       // Validation or file-system errors keep the legacy 400 status. DB errors
       // bubbling up here (rare — most are caught at the inner try/catch) are
       // routed through fromDatabaseError so we never echo driver text.

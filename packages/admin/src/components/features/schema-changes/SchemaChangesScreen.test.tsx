@@ -58,6 +58,7 @@ function journal(state: {
   isFetchNextPageError?: boolean;
   isRefetchError?: boolean;
   isLoadingError?: boolean;
+  isFetching?: boolean;
 }): void {
   const rows = state.rows ?? [ROW];
   const failed =
@@ -77,6 +78,7 @@ function journal(state: {
     isLoadingError: state.isLoadingError === true,
     hasNextPage: true,
     isFetchingNextPage: false,
+    isFetching: state.isFetching === true,
     isRefetching: false,
     fetchNextPage,
     refetch,
@@ -125,6 +127,23 @@ describe("SchemaChangesScreen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(refetch).toHaveBeenCalledTimes(1);
   });
+
+  // TanStack reads which fetch failed from the fetch now running: while one runs after a
+  // failure, the flags name the running one, so either notice would name the wrong read.
+  it.each([
+    { failed: "Load more", isFetchNextPageError: true },
+    { failed: "refresh", isRefetchError: true },
+  ])(
+    "says nothing of a failed $failed while another read is running",
+    ({ isFetchNextPageError, isRefetchError }) => {
+      journal({ isFetchNextPageError, isRefetchError, isFetching: true });
+
+      render(<SchemaChangesScreen />);
+
+      expect(screen.getByText("Posts collection changed")).toBeTruthy();
+      expect(screen.queryByRole("alert")).toBeNull();
+    }
+  );
 
   it("says nothing failed when every read answered", () => {
     journal({});
