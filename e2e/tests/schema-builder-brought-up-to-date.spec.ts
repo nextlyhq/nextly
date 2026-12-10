@@ -17,6 +17,7 @@ import { expect, type Page, type Request } from "@playwright/test";
 
 import { test } from "./support/test";
 import { gotoAdmin } from "./support/admin";
+import { SAVE_LANDS_MS, saveLanded } from "./support/builder-save";
 import { LOCK } from "./support/locks";
 import {
   createRuntimeCollection,
@@ -137,10 +138,17 @@ test("lists what the save brings up to date, and its Save confirms it by its key
     // Nothing to tick: Save confirms every conversion listed.
     await expect(section.getByRole("checkbox")).toHaveCount(0);
 
-    // Awaited to its answer, and the review to its close, so the save has finished before the
-    // collection is removed: the server refuses a change while a save's migration runs.
+    // Awaited to its answer, the review to its close, and the save's last write: the apply is
+    // followed by the collection's settings write, which lands after the fields show as saved, and
+    // the server refuses the removal below while a save still holds the schema.
     const applied = page.waitForResponse(response =>
       response.url().endsWith(`/collections/schema/${slug}/apply`)
+    );
+    const settingsWritten = page.waitForResponse(
+      response =>
+        response.request().method() === "PATCH" &&
+        new URL(response.url()).pathname === `/admin/api/collections/${slug}`,
+      { timeout: SAVE_LANDS_MS }
     );
     await page
       .getByRole("alertdialog")
@@ -154,6 +162,8 @@ test("lists what the save brings up to date, and its Save confirms it by its key
     expect(body.acknowledgedConversions).toEqual([`dc_${slug}`]);
     expect(applies).toHaveLength(1);
     await expect(page.getByRole("alertdialog")).toBeHidden();
+    expect((await settingsWritten).ok()).toBe(true);
+    await saveLanded(page);
   });
 });
 

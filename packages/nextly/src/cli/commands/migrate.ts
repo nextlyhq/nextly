@@ -212,6 +212,7 @@ import {
   type PluginMigrationSet,
   type PluginModulePreview,
 } from "../../domains/schema/migrate/plugin/run-plugin-migrations";
+import { readUnchanged } from "../../domains/schema/migrate/read-unchanged";
 import {
   asServiceLogger,
   deletionEventsOfRetiredDocuments,
@@ -6617,9 +6618,14 @@ async function discoverMigrations(
     }
 
     try {
-      const content = await readFile(filePath, "utf-8");
-      const parsed = parseMigrationFile(baseName, filePath, content, source);
-      migrations.push(parsed);
+      // Read only when the file changed: a Schema Builder save checks the history whole, several
+      // times over (`readUnchanged`). The parse is kept with it, and given this read's path.
+      const parsed = await readUnchanged(
+        `migrate parse (${source})`,
+        filePath,
+        content => parseMigrationFile(baseName, filePath, content, source)
+      );
+      migrations.push({ ...parsed, filePath });
     } catch (error) {
       // A declared intent this build cannot read has to stop the run. Dropping the file with a
       // warning, as an unreadable file is dropped, would let every later migration apply and the

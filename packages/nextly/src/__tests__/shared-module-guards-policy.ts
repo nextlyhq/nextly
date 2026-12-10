@@ -17,19 +17,18 @@
  *   every permission check reads and refreshes, so any file asking one changes
  *   when it was read. A file that depends on its starting value resets it
  *   (`resetEpochForTests`), as it did while the version was module state.
- * - Where each migration snapshot read places its migration
- *   (`domains/schema/migrate/history-line`), kept by the file's path with the
- *   size and change time it was read at, so an entry answers only for the
- *   file exactly as it was. Any file reading a history fills it; a later file
- *   gets the same answer from it as from reading its own snapshots.
+ * - What the migration files read say (`domains/schema/migrate/read-unchanged`),
+ *   kept by each file's device, inode, size and modification time, so an entry
+ *   answers only for the file exactly as it was. Any file reading a history fills it; a
+ *   later file gets the same answer from it as from reading its own files.
  *
  * Named exactly, not by pattern: a change to any other `__nextly*` singleton,
  * one whose name merely begins with one of these, still fails the file.
  */
 export const RESTORED_QUIETLY: ReadonlySet<string> = new Set([
   "__nextly_dialectTables",
-  "__nextly_placedBySnapshot",
   "__nextly_rbacEpoch",
+  "__nextly_readUnchanged",
 ]);
 
 /** The report names of the changed singletons a file is failed for. */

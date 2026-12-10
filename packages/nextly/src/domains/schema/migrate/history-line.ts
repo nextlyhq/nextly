@@ -21,8 +21,8 @@
  *
  * @module domains/schema/migrate/history-line
  */
-import { readdir, readFile, stat } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { readdir, readFile } from "node:fs/promises";
+import { resolve } from "node:path";
 
 import type { MigrationGroup } from "../../../cli/utils/migration-discovery";
 import { NextlyError } from "../../../errors/nextly-error";
@@ -31,6 +31,7 @@ import { recordedSnapshotNames } from "../migrate-create/snapshot-io";
 import { BLANK_FILE_LINE } from "./history-line-names";
 import { groupMigrationFiles } from "./migration-groups";
 import { compareMigrationBaseNames } from "./migration-order";
+import { readUnchanged } from "./read-unchanged";
 import { isUpMarker } from "./sql-sections";
 
 // In a module that imports nothing, so the CLI's error table reads them without this module's
@@ -440,41 +441,12 @@ function placedBy(content: string, base: string): Placed {
   }
 }
 
-/**
- * Where each snapshot file read so far places its migration, by the file's
- * path, kept with the size and change time it had when read. A snapshot is
- * written once and never edited, but a history is read whole by every Schema
- * Builder save and every migration command, and each new migration adds a
- * snapshot of the whole schema to it: read again each time, the reads grew
- * with the history until a save took seconds. A file whose size or change
- * time differs, one edited or replaced by hand, is read again.
- *
- * Kept on `globalThis`, as the HMR listener keeps its state: `next dev`
- * evaluates this module again whenever it rebuilds a route, which a module
- * variable would not survive.
- */
-type PlacedBySnapshot = Map<
-  string,
-  { size: number; mtimeMs: number; placed: Placed }
->;
-const processWide = globalThis as {
-  __nextly_placedBySnapshot?: PlacedBySnapshot;
-};
-/** The process's placements, read from `globalThis` on each use rather than held from load. */
-const placedBySnapshot = (): PlacedBySnapshot =>
-  (processWide.__nextly_placedBySnapshot ??= new Map());
-
-/** Where the snapshot at `path` places `base` (`placedBy`), read only when it changed. */
+/** Where the snapshot at `path` places `base` (`placedBy`), read only when it changed (`readUnchanged`). */
 async function placedBySnapshotAt(path: string, base: string): Promise<Placed> {
-  const { size, mtimeMs } = await stat(path);
-  const known = placedBySnapshot().get(path);
-  if (known?.size === size && known.mtimeMs === mtimeMs) return known.placed;
-  const placed = {
-    ...placedBy(await readFile(path, "utf-8"), base),
-    snapshot: path,
-  };
-  placedBySnapshot().set(path, { size, mtimeMs, placed });
-  return placed;
+  const placed = await readUnchanged("history-line placement", path, text =>
+    placedBy(text, base)
+  );
+  return { ...placed, snapshot: path };
 }
 
 /** The tables the snapshot at `path` records, or none where it cannot be read as a snapshot. */
@@ -499,19 +471,9 @@ async function tablesAt(path: string | undefined): Promise<SnapshotTables> {
 async function placedIn(migrationsDir: string): Promise<Placed[]> {
   const metaDir = resolve(migrationsDir, "meta");
   const placed: Placed[] = [];
-  const read = new Set<string>();
   for (const file of await recordedSnapshotNames(metaDir)) {
     const base = file.slice(0, -".snapshot.json".length);
-    const path = resolve(metaDir, file);
-    read.add(path);
-    placed.push(await placedBySnapshotAt(path, base));
-  }
-  // What this folder no longer holds is not kept for it.
-  const kept = placedBySnapshot();
-  for (const path of kept.keys()) {
-    if (dirname(path) === metaDir && !read.has(path)) {
-      kept.delete(path);
-    }
+    placed.push(await placedBySnapshotAt(resolve(metaDir, file), base));
   }
   // And each blank migration that states its own place: a migration with no
   // snapshot, read once with its dialect variants (`<base>.mysql.sql`) as the
