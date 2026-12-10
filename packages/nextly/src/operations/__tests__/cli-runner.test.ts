@@ -32,6 +32,7 @@ import {
   runToHold,
 } from "../../cli/local-owner/setup-only";
 import type { JsonDocument } from "../../cli/render/json-document";
+import { setRunEnding } from "../../cli/usage-data/exit";
 import { _resetEnvCache } from "../../shared/lib/env";
 import type { OperationDefinition } from "../definition";
 
@@ -403,5 +404,21 @@ describe("a run's end", () => {
     for (const done of pending.splice(0)) done();
     expect(await ran).toBeInstanceOf(Exited);
     expect(exit).toHaveBeenCalledWith(2);
+  });
+
+  it("ends through the run's one way out, its usage data ended with the code before the exit", async () => {
+    const order: string[] = [];
+    setRunEnding(async exitCode => {
+      // Spied by the run: no exit yet when the usage data ends.
+      const exits = vi.mocked(process.exit).mock.calls.length;
+      order.push(`usage ${exitCode} after ${exits} exits`);
+    });
+    try {
+      const { code } = await nextly(["widgets", "list"], LIVE_DATABASE);
+      expect(code).toBe(2);
+    } finally {
+      setRunEnding(async () => {});
+    }
+    expect(order).toEqual(["usage 2 after 0 exits"]);
   });
 });
