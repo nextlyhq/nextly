@@ -1,0 +1,762 @@
+/**
+ * The label of every core table, column and stored setting.
+ *
+ * Anything that writes a site's data somewhere else asks these labels what
+ * may go (`outgoing-filter.ts` acts on them; `labels.ts` says where each
+ * label may go). Every core table is here, and every column of a table is
+ * labelled one of two ways:
+ *
+ * - by name, in `columns`, for a table whose values may leave in an export.
+ *   Every column is named, so a column added later has no label until
+ *   someone gives it one, and `schemas/__tests__/core-tables-carry-labels.test.ts`
+ *   fails until then;
+ * - by `rest`, for a table that is credentials, secrets or the site's own
+ *   working state as a whole. Only a label that never leaves in an export can
+ *   be a `rest`, so a column added later to such a table stays home.
+ *
+ * Settings are columns too (`site_settings`, `email_brand`), or rows whose
+ * key decides (`nextly_meta`, a plugin's settings), labelled by `rows`.
+ *
+ * Text that something outside core wrote verbatim (a plugin's error, a webhook
+ * receiver's reply, a mail provider's message, a job's input) may quote a
+ * credential back, so every table that keeps such text is `runtime`: it stays
+ * with the site. The activity and security logs are `runtime` too, and are
+ * the only runtime tables a backup carries, because a restore adds their
+ * rows back.
+ *
+ * Names are the tables' and columns' names in the database (`token_hash`,
+ * not `tokenHash`), because those are what a portable archive carries.
+ *
+ * @module domains/data/secrets/core-labels
+ */
+
+import { SETUP_CLAIM_META_KEY } from "../../../auth/setup-token/setup-gate";
+import { SETUP_TOKEN_META_KEY } from "../../../auth/setup-token/setup-token";
+import { digestKeyMetaKey } from "../../../plugins/security/keyed-digest";
+import { PRINCIPAL_DIGEST_KEY_META_KEY } from "../../audit/principal-digest";
+
+import type { DataLabel, HomeLabel } from "./labels";
+
+/** A whole row labelled by one of its columns' values. */
+export interface RowLabels {
+  /** The column whose value decides. */
+  readonly decidedBy: string;
+  /**
+   * The label of a row with this value in `decidedBy`, which stands for every
+   * column of that row; `undefined` leaves the row to its columns' labels.
+   */
+  readonly labelFor: (value: unknown) => DataLabel | undefined;
+}
+
+/** How one table is labelled. */
+export interface TableLabels {
+  /** Why the table is labelled as it is, for the person reading this list. */
+  readonly why: string;
+  /** The label of every column not named in `columns`. */
+  readonly rest?: HomeLabel;
+  /** Columns by name. Without `rest`, every column must be named. */
+  readonly columns?: Readonly<Record<string, DataLabel>>;
+  /** Rows whose label one of their columns decides. */
+  readonly rows?: RowLabels;
+  /**
+   * Columns that describe this site rather than its content (its address,
+   * who administers it). They travel only in a backup of the same site; an
+   * export to another site leaves them out whatever their label.
+   */
+  readonly siteSpecific?: readonly string[];
+  /** A runtime table whose rows a backup carries, for a restore to add back. */
+  readonly keptInBackups?: boolean;
+}
+
+/** The label of one column, or `undefined` when nothing labels it. */
+export function labelOfColumn(
+  labels: TableLabels,
+  column: string
+): DataLabel | undefined {
+  return labels.columns?.[column] ?? labels.rest;
+}
+
+/** The same label for every named column. */
+function each(
+  label: DataLabel,
+  names: readonly string[]
+): Record<string, DataLabel> {
+  return Object.fromEntries(names.map(name => [name, label]));
+}
+
+/**
+ * A stored flag read as set unless it plainly says otherwise.
+ *
+ * The three dialects hand a boolean back as `true`, `1` or `"1"` depending on
+ * the driver and on whether the row came through Drizzle. Only the spellings
+ * of false count as unset, so a value nobody expected (a null, a new
+ * spelling) keeps the row back rather than letting it through.
+ */
+function flagged(value: unknown): boolean {
+  return !(
+    value === false ||
+    value === 0 ||
+    value === "0" ||
+    value === "false"
+  );
+}
+
+/** The `nextly_meta` keys whose value is a credential or a key. */
+export const SECRET_META_KEYS: ReadonlySet<string> = new Set([
+  SETUP_TOKEN_META_KEY,
+  SETUP_CLAIM_META_KEY,
+  PRINCIPAL_DIGEST_KEY_META_KEY,
+]);
+
+/**
+ * The starts of `nextly_meta` keys that hold one secret per owner: each
+ * plugin's digest key. Taken from the function that names those keys, with
+ * an empty owner, so the two cannot spell the prefix differently.
+ */
+export const SECRET_META_KEY_PREFIXES: readonly string[] = [
+  digestKeyMetaKey(""),
+];
+
+/** Whether a `nextly_meta` row's key names a secret. */
+function isSecretMetaKey(value: unknown): boolean {
+  if (typeof value !== "string") return true;
+  return (
+    SECRET_META_KEYS.has(value) ||
+    SECRET_META_KEY_PREFIXES.some(prefix => value.startsWith(prefix))
+  );
+}
+
+const CREDENTIALS = (why: string): TableLabels => ({ rest: "credential", why });
+const RUNTIME = (why: string): TableLabels => ({ rest: "runtime", why });
+
+/** The schema registries for collections, Singles and field groups. */
+const REGISTRY_SHARED = [
+  "id",
+  "slug",
+  "table_name",
+  "description",
+  "fields",
+  "admin",
+  "source",
+  "locked",
+  "localized",
+  "config_path",
+  "schema_hash",
+  "schema_version",
+  "migration_status",
+  "last_migration_id",
+  "created_by",
+  "created_at",
+  "updated_at",
+] as const;
+
+/**
+ * The labels of every core table, keyed by its name in the database.
+ *
+ * The field-group registry is keyed by its default name; a filter built for a
+ * database that names it otherwise maps that name onto this entry.
+ */
+export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
+  users: {
+    why: "people's accounts: personal, with the password hash a credential and the sign-in state the site's own",
+    columns: {
+      ...each("personal", [
+        "id",
+        "name",
+        "email",
+        "email_verified",
+        "email_verified_via",
+        "password_updated_at",
+        "image",
+        "interface_language",
+        "is_active",
+        "deactivated_at",
+        "must_change_password",
+        "created_at",
+        "updated_at",
+      ]),
+      password_hash: "credential",
+      ...each("runtime", [
+        "session_epoch",
+        "failed_login_attempts",
+        "locked_until",
+      ]),
+    },
+  },
+  password_reset_tokens: CREDENTIALS("each row is a live password-reset token"),
+  user_invite_tokens: CREDENTIALS("each row is a live invitation token"),
+  email_verification_tokens: CREDENTIALS(
+    "each row is a live email-verification token"
+  ),
+  refresh_tokens: CREDENTIALS(
+    "each row is a signed-in session's refresh token"
+  ),
+  roles: {
+    why: "the site's roles, which shape who may do what",
+    columns: each("settings", [
+      "id",
+      "name",
+      "slug",
+      "description",
+      "level",
+      "is_system",
+      "created_at",
+      "updated_at",
+    ]),
+  },
+  permissions: {
+    why: "the permissions roles are given",
+    columns: each("settings", [
+      "id",
+      "name",
+      "slug",
+      "action",
+      "resource",
+      "description",
+      "owner",
+      "orphaned_at",
+      "permission_group",
+      "danger",
+      "created_at",
+      "updated_at",
+    ]),
+  },
+  role_permissions: {
+    why: "which permissions each role holds",
+    columns: each("settings", ["id", "role_id", "permission_id", "created_at"]),
+  },
+  user_roles: {
+    why: "which person holds which role",
+    columns: each("personal", [
+      "id",
+      "user_id",
+      "role_id",
+      "created_at",
+      "expires_at",
+    ]),
+  },
+  role_inherits: {
+    why: "which role inherits another's permissions",
+    columns: each("settings", ["id", "parent_role_id", "child_role_id"]),
+  },
+  api_keys: CREDENTIALS(
+    "each row is an API key, which works wherever its hash is stored"
+  ),
+  audit_log: {
+    rest: "runtime",
+    keptInBackups: true,
+    why: "the security log: caller-written text (a user agent, plugin metadata) stays with the site, and a backup carries it for a restore to add back",
+  },
+  activity_log: {
+    rest: "runtime",
+    keptInBackups: true,
+    why: "the activity log, which a backup carries for a restore to add back",
+  },
+  media: {
+    why: "uploaded files' records",
+    columns: each("content", [
+      "id",
+      "filename",
+      "original_filename",
+      "mime_type",
+      "size",
+      "width",
+      "height",
+      "duration",
+      "url",
+      "thumbnail_url",
+      "thumbnail_96_url",
+      "thumbnail_320_url",
+      "sha256",
+      "focal_x",
+      "focal_y",
+      "alt_text",
+      "caption",
+      "tags",
+      "folder_id",
+      "uploaded_by",
+      "uploaded_at",
+      "updated_at",
+      "main_color",
+    ]),
+  },
+  media_folders: {
+    why: "the folders media is filed in",
+    columns: each("content", [
+      "id",
+      "name",
+      "description",
+      "parent_id",
+      "created_by",
+      "created_at",
+      "updated_at",
+    ]),
+  },
+  nextly_meta: {
+    rest: "runtime",
+    rows: {
+      decidedBy: "key",
+      labelFor: key => (isSecretMetaKey(key) ? "secret" : undefined),
+    },
+    why: "the site's own markers, beside the setup token, the setup claim, the audit digest key and each plugin's digest key, which are secrets",
+  },
+  nextly_field_group_lock: RUNTIME("a migration's lock row"),
+  nextly_schema_lock: RUNTIME("the schema change lock row"),
+  nextly_document_lock: RUNTIME(
+    "who is editing what right now, with the token that proves it"
+  ),
+  nextly_rbac_epoch: RUNTIME("the counter that invalidates cached permissions"),
+  nextly_deleted_principals: RUNTIME(
+    "digests of plugin-defined people reported deleted, kept by this site"
+  ),
+  nextly_plugin_settings: {
+    why: "each plugin's settings; the ones a plugin declared secret are sealed under the site's secret",
+    columns: each("settings", [
+      "owner",
+      "key",
+      "value",
+      "is_secret",
+      "updated_at",
+      "updated_by",
+    ]),
+    rows: {
+      decidedBy: "is_secret",
+      labelFor: value => (flagged(value) ? "secret" : undefined),
+    },
+  },
+  nextly_one_time_secrets: CREDENTIALS(
+    "each row is a one-time link or code a plugin issued"
+  ),
+  nextly_received_webhooks: RUNTIME(
+    "which incoming webhooks this site has handled"
+  ),
+  nextly_plugin_events: RUNTIME(
+    "what plugins recorded with their events, which core cannot read"
+  ),
+  nextly_plugin_event_deliveries: RUNTIME(
+    "subscribers' delivery state and their own error text"
+  ),
+  nextly_limit_store: RUNTIME("rate-limit counters"),
+  nextly_cli_credentials: CREDENTIALS(
+    "each row is a command-line or agent sign-in"
+  ),
+  nextly_cache_tag_expiries: RUNTIME("cache invalidation marks"),
+  nextly_spent_challenges: RUNTIME("sign-in challenges already used"),
+  nextly_schema_owners: RUNTIME(
+    "which plugin owns which table or column on this database"
+  ),
+  nextly_widget_layout: {
+    why: "how dashboards are laid out",
+    columns: each("settings", [
+      "id",
+      "scope_kind",
+      "scope_id",
+      "layout",
+      "version",
+      "updated_at",
+    ]),
+  },
+  dynamic_collections: {
+    why: "the collections' schema, which an import checks against",
+    columns: each("settings", [
+      ...REGISTRY_SHARED,
+      "labels",
+      "timestamps",
+      "status",
+      "versions",
+      "revalidate",
+      "webhooks",
+      "hooks",
+      "workflow",
+    ]),
+  },
+  dynamic_singles: {
+    why: "the Singles' schema, which an import checks against",
+    columns: each("settings", [
+      ...REGISTRY_SHARED,
+      "label",
+      "status",
+      "versions",
+      "revalidate",
+      "webhooks",
+      "workflow",
+    ]),
+  },
+  dynamic_components: {
+    why: "the field groups' schema, which an import checks against",
+    columns: each("settings", [...REGISTRY_SHARED, "label"]),
+  },
+  site_settings: {
+    why: "the site's general settings; its address and admin email describe this site",
+    columns: {
+      ...each("settings", [
+        "id",
+        "application_name",
+        "site_url",
+        "timezone",
+        "date_format",
+        "time_format",
+        "logo_url",
+        "logo_url_dark",
+        "custom_sidebar_groups",
+        "plugin_placements",
+        "updated_at",
+      ]),
+      admin_email: "personal",
+      preview_token_generation: "runtime",
+    },
+    siteSpecific: ["site_url", "admin_email"],
+  },
+  user_field_definitions: {
+    why: "the extra fields people's accounts have",
+    columns: each("settings", [
+      "id",
+      "name",
+      "label",
+      "type",
+      "required",
+      "default_value",
+      "options",
+      "plugin_options",
+      "has_many",
+      "min_length",
+      "max_length",
+      "min_value",
+      "max_value",
+      "placeholder",
+      "description",
+      "sort_order",
+      "source",
+      "is_active",
+      "created_at",
+      "updated_at",
+    ]),
+  },
+  email_providers: {
+    rest: "secret",
+    why: "a mail provider's settings, its password or API key sealed among them, and this site's own sender",
+  },
+  email_templates: {
+    why: "the emails the site sends, as content",
+    columns: each("settings", [
+      "id",
+      "name",
+      "slug",
+      "subject",
+      "html_content",
+      "plain_text_content",
+      "preheader",
+      "format",
+      "blocks",
+      "kind",
+      "layout_id",
+      "variables",
+      "use_layout",
+      "is_active",
+      "provider_id",
+      "from_override",
+      "reply_to",
+      "cc",
+      "bcc",
+      "attachments",
+      "owner_kind",
+      "owner_name",
+      "overridden",
+      "base_digest",
+      "base_version",
+      "carries_secret",
+      "description",
+      "created_at",
+      "updated_at",
+    ]),
+  },
+  email_deliveries: RUNTIME(
+    "sent emails' records, with the provider's own message about a failure"
+  ),
+  email_brand: {
+    why: "how the site's emails look",
+    columns: each("settings", [
+      "id",
+      "logo_url",
+      "logo_width",
+      "accent_color",
+      "background_color",
+      "content_color",
+      "font_family",
+      "footer_text",
+      "footer_links",
+      "updated_at",
+    ]),
+  },
+  nextly_external_identities: {
+    why: "which outside sign-in belongs to which person; the digest is a key",
+    columns: {
+      ...each("personal", [
+        "id",
+        "provider_key",
+        "issuer",
+        "subject",
+        "address",
+        "user_id",
+        "created_at",
+      ]),
+      key_digest: "secret",
+    },
+  },
+  email_send_claims: RUNTIME("which sends are claimed right now"),
+  email_queue: RUNTIME(
+    "queued emails, sealed, which may carry a sign-in or reset link"
+  ),
+  email_queue_recipients: RUNTIME("who a queued email goes to"),
+  nextly_schema_events: RUNTIME(
+    "schema changes applied here, with a driver's own failure text"
+  ),
+  nextly_i18n_archive: {
+    why: "translations kept when a field stopped being translated",
+    columns: each("content", [
+      "id",
+      "collection",
+      "entity_kind",
+      "entry_id",
+      "locale",
+      "field",
+      "value",
+      "archived_at",
+    ]),
+  },
+  nextly_versions: {
+    why: "entries' version history",
+    columns: each("content", [
+      "id",
+      "scope_kind",
+      "scope_slug",
+      "entry_id",
+      "version_no",
+      "status",
+      "is_autosave",
+      "snapshot",
+      "label",
+      "locale",
+      "source_version_no",
+      "draft_key",
+      "created_by",
+      "created_at",
+      "updated_at",
+      "revision",
+      "base_version_no",
+      "base_draft_revision",
+      "field_sources",
+      "changed_locales",
+      "shared_changed",
+    ]),
+  },
+  nextly_version_views: RUNTIME("which version each person last looked at"),
+  nextly_review_states: {
+    why: "where each entry stands in its review",
+    columns: each("content", [
+      "id",
+      "scope_kind",
+      "scope_slug",
+      "entry_id",
+      "part",
+      "part_key",
+      "stage",
+      "entered_at",
+      "entered_by",
+      "assignee_kind",
+      "assignee_id",
+      "due_at",
+      "approved_version_no",
+      "approved_digest",
+      "approved_by",
+      "approved_at",
+      "definition_hash",
+      "workflow",
+      "revision",
+      "created_at",
+      "updated_at",
+    ]),
+  },
+  nextly_workflow_settings: {
+    why: "how each workflow is set up",
+    columns: each("settings", [
+      "id",
+      "workflow",
+      "settings",
+      "revision",
+      "updated_by",
+      "created_at",
+      "updated_at",
+    ]),
+  },
+  nextly_translation_provenance: {
+    why: "where each translated value came from",
+    columns: each("content", [
+      "id",
+      "scope_kind",
+      "scope_slug",
+      "entry_id",
+      "locale",
+      "part_state",
+      "field_path",
+      "value_fingerprint",
+      "origin",
+      "engine",
+      "actor_kind",
+      "actor_id",
+      "actor_principal_kind",
+      "source_locale",
+      "source_fingerprint",
+      "origin_row_id",
+      "written_at",
+    ]),
+  },
+  nextly_translation_sources: {
+    why: "the source text each translation was made from",
+    columns: each("content", [
+      "id",
+      "scope_kind",
+      "scope_slug",
+      "entry_id",
+      "source_locale",
+      "field_path",
+      "fingerprint",
+      "content",
+      "recorded_at",
+    ]),
+  },
+  nextly_translation_suggestions: {
+    why: "suggested translations waiting for a person",
+    columns: each("content", [
+      "id",
+      "scope_kind",
+      "scope_slug",
+      "entry_id",
+      "target_locale",
+      "source_locale",
+      "field_path",
+      "unit_key",
+      "unit_address",
+      "value",
+      "origin",
+      "engine",
+      "model",
+      "source_fingerprint",
+      "created_by_kind",
+      "created_by_id",
+      "created_by_principal_kind",
+      "created_at",
+    ]),
+  },
+  nextly_schedule_windows: RUNTIME("which scheduled windows have run"),
+  nextly_content_events: {
+    rest: "runtime",
+    keptInBackups: true,
+    why: "the history of what happened to each entry, with people's own notes; a backup carries it for a restore to add back",
+  },
+  nextly_content_event_parts: {
+    rest: "runtime",
+    keptInBackups: true,
+    why: "which parts each history event touched",
+  },
+  nextly_preview_links: RUNTIME("live preview links and who opened them"),
+  nextly_languages: {
+    why: "the site's languages",
+    columns: each("settings", [
+      "code",
+      "label",
+      "direction",
+      "fallback",
+      "position",
+      "is_default",
+      "active",
+      "revision",
+      "created_at",
+      "updated_at",
+    ]),
+  },
+  nextly_releases: {
+    why: "releases of content",
+    columns: each("content", [
+      "id",
+      "title",
+      "description",
+      "scheduled_at",
+      "timezone",
+      "state",
+      "kind",
+      "published_at",
+      "created_by",
+      "created_at",
+      "updated_at",
+      "revision",
+    ]),
+  },
+  nextly_release_members: {
+    why: "what each release holds",
+    columns: each("content", [
+      "id",
+      "release_id",
+      "scope_kind",
+      "scope_slug",
+      "entry_id",
+      "locale",
+      "action",
+      "member_key",
+      "single_slot",
+      "applied_revision",
+      "created_by",
+      "created_at",
+    ]),
+  },
+  nextly_version_pins: RUNTIME("versions held by something in progress"),
+  nextly_jobs: RUNTIME(
+    "background jobs, with what each was given and its handler's own error text"
+  ),
+  nextly_events: RUNTIME(
+    "the event outbox, with plugins' own payloads, which core cannot read"
+  ),
+  nextly_webhooks: {
+    rest: "secret",
+    why: "where this site sends webhooks: the address often carries the receiver's key, the headers its credentials, beside the signing secrets",
+  },
+  nextly_webhook_deliveries: RUNTIME(
+    "webhook deliveries, with transport errors and the receiver's own reply"
+  ),
+  nextly_notices: RUNTIME("each person's Inbox items"),
+  nextly_notice_settings: {
+    why: "how each person wants to be told",
+    columns: each("personal", [
+      "id",
+      "user_id",
+      "kind",
+      "in_app",
+      "email",
+      "updated_at",
+    ]),
+  },
+  nextly_dashboard_pins: {
+    why: "what each person pinned",
+    columns: each("personal", [
+      "id",
+      "user_id",
+      "target_type",
+      "target_slug",
+      "entry_id",
+      "pinned_at",
+    ]),
+  },
+  nextly_dashboard_preferences: {
+    why: "each person's dashboard preferences",
+    columns: each("personal", [
+      "id",
+      "user_id",
+      "preference_key",
+      "value",
+      "updated_at",
+    ]),
+  },
+  nextly_media_usage: RUNTIME(
+    "where media is used, rebuilt from content after a restore"
+  ),
+};

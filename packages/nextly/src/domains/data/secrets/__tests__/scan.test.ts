@@ -47,6 +47,31 @@ describe("findSeededSecrets", () => {
     ).toContainEqual({ label: SEED.label, where: "settings/site.json", form });
   });
 
+  // A value encoded inside a longer value: the last, partial base64 group then
+  // carries the next bytes too, so it differs from the value encoded alone.
+  it.each([
+    ["a 16-byte value", "abcdefghijklmnop"],
+    ["a 17-byte value", "abcdefghijklmnopq"],
+    ["an 18-byte value", "abcdefghijklmnopqr"],
+  ])("finds %s encoded inside a longer base64 value", (_label, value) => {
+    const seed = { label: "embedded", value };
+    for (const encoding of ["base64", "base64url"] as const) {
+      const encoded = Buffer.from(`${value}X?>more`).toString(encoding);
+      expect(
+        findSeededSecrets([{ where: "part", content: encoded }], [seed])
+      ).toContainEqual({ label: "embedded", where: "part", form: encoding });
+    }
+  });
+
+  it("does not report a base64 value that only shares the seed's full groups", () => {
+    // Same first 15 bytes, different 16th: the full groups match, the rest must not.
+    const seed = { label: "embedded", value: "abcdefghijklmnop" };
+    const encoded = Buffer.from("abcdefghijklmnoZtail").toString("base64");
+    expect(
+      findSeededSecrets([{ where: "part", content: encoded }], [seed])
+    ).toEqual([]);
+  });
+
   it("reports nothing for output that does not hold the value", () => {
     // A near miss, so a scan that matched on a prefix would report it.
     const near = SEED.value.slice(0, -1);

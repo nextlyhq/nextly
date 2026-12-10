@@ -13,8 +13,11 @@
  *
  * The base64 forms match a value encoded on its own, or inside a longer
  * encoding at an offset that is a multiple of three bytes; anywhere else its
- * base64 characters differ. A writer that encodes whole parts (a compressed or
- * encrypted file) is scanned after decoding them, not by this alone.
+ * base64 characters differ. Inside a longer encoding, the value's last one or
+ * two bytes share a base64 group with the bytes after them, so that group is
+ * decoded and compared byte for byte rather than matched as text. A writer
+ * that encodes whole parts (a compressed or encrypted file) is scanned after
+ * decoding them, not by this alone.
  *
  * @module domains/data/secrets/scan
  */
@@ -48,10 +51,51 @@ export interface SecretSighting {
  */
 const MIN_SEED_LENGTH = 16;
 
-/** One seed with the byte patterns it is looked for as. */
+/** Whether a part's bytes hold one form of a seed. */
+type Finder = (haystack: Buffer) => boolean;
+
+/** One seed with the forms it is looked for as. */
 interface LookedFor {
   readonly seed: SeededSecret;
-  readonly forms: ReadonlyArray<{ form: SightingForm; bytes: Buffer }>;
+  readonly forms: ReadonlyArray<{ form: SightingForm; finds: Finder }>;
+}
+
+/** A finder for an exact byte pattern. */
+function exact(bytes: Buffer): Finder {
+  return haystack => haystack.includes(bytes);
+}
+
+/**
+ * A finder for a value base64-encoded at an aligned offset, on its own or
+ * inside a longer encoding.
+ *
+ * The value's whole three-byte groups encode to the same characters wherever
+ * the value sits, so they are matched as text. Its last one or two bytes, if
+ * any, share the next four characters with whatever follows, so those four
+ * characters are decoded and their first bytes compared with the value's tail.
+ */
+function base64Finder(raw: Buffer, encoding: "base64" | "base64url"): Finder {
+  const whole = raw.length - (raw.length % 3);
+  const head = Buffer.from(raw.subarray(0, whole).toString(encoding), "utf8");
+  const tail = raw.subarray(whole);
+  return haystack => {
+    for (
+      let at = haystack.indexOf(head);
+      at !== -1;
+      at = haystack.indexOf(head, at + 1)
+    ) {
+      if (tail.length === 0) return true;
+      const next = haystack.subarray(at + head.length, at + head.length + 4);
+      const decoded = Buffer.from(next.toString("utf8"), encoding);
+      if (
+        decoded.length >= tail.length &&
+        decoded.subarray(0, tail.length).equals(tail)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
 }
 
 /** Every form one seeded value is looked for in. */
@@ -59,14 +103,11 @@ function formsOf(value: string): LookedFor["forms"] {
   const raw = Buffer.from(value, "utf8");
   const hex = raw.toString("hex");
   return [
-    { form: "as written", bytes: raw },
-    { form: "base64", bytes: Buffer.from(raw.toString("base64"), "utf8") },
-    {
-      form: "base64url",
-      bytes: Buffer.from(raw.toString("base64url"), "utf8"),
-    },
-    { form: "hex", bytes: Buffer.from(hex, "utf8") },
-    { form: "hex", bytes: Buffer.from(hex.toUpperCase(), "utf8") },
+    { form: "as written", finds: exact(raw) },
+    { form: "base64", finds: base64Finder(raw, "base64") },
+    { form: "base64url", finds: base64Finder(raw, "base64url") },
+    { form: "hex", finds: exact(Buffer.from(hex, "utf8")) },
+    { form: "hex", finds: exact(Buffer.from(hex.toUpperCase(), "utf8")) },
   ];
 }
 
@@ -94,8 +135,8 @@ function bytesOf(part: OutputPart): Buffer {
 /** The forms of one seed found in one part's bytes, each form once. */
 function formsFoundIn(bytes: Buffer, looked: LookedFor): SightingForm[] {
   const found = new Set<SightingForm>();
-  for (const { form, bytes: needle } of looked.forms) {
-    if (bytes.includes(needle)) found.add(form);
+  for (const { form, finds } of looked.forms) {
+    if (finds(bytes)) found.add(form);
   }
   return [...found];
 }
