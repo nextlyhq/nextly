@@ -21,5 +21,8 @@ export default defineConfig({
     hookTimeout: 30_000,
     // System tables are shared, so suites cannot safely interleave.
     fileParallelism: false,
+    // The MySQL leg hands every package the same `--shard` of fourteen, and this suite has fewer
+    // files than that: a shard holding none of them passes rather than failing before a test runs.
+    passWithNoTests: true,
   },
 });

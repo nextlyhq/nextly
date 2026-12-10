@@ -7,8 +7,8 @@
  * database has no administrator yet; any other answer is refused. Their permissions are asked through the gate the command
  * line already holds them to (`cli/local-owner/permitted.ts`), with the same
  * code-defined rules the admin applies, so the run path and the command line
- * can't answer one permission two ways. Its handle to the site's data is the
- * Direct API: checked as the person, and trusted only for maintenance.
+ * can't answer one permission two ways. Its handle to the site's data, the
+ * Direct API, is `LOCAL_SITE` in `local-site.ts`.
  *
  * @module operations/run/local-door
  * @experimental
@@ -18,13 +18,12 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { CommandNeed } from "../../cli/local-owner/command-needs";
 import { unmetNeeds } from "../../cli/local-owner/permitted";
 import type { GateAnswer } from "../../cli/local-owner/setup-only";
-import { Nextly } from "../../direct-api/nextly";
 import type { RuleContextConfig } from "../../init/code-rule-context";
 import type { AccessOperation } from "../../services/access/types";
 import { isSuperAdminOrRefuse } from "../../services/lib/permissions";
 import { isStoredPermission } from "../start-up-checks";
 
-import type { RunCaller, SiteHandles } from "./request";
+import type { RunCaller } from "./request";
 
 /** The actions a collection's or a Single's gate judges, its code rules included. */
 const ENTITY_ACTIONS: ReadonlySet<string> = new Set<AccessOperation>([
@@ -110,16 +109,3 @@ export function localCaller(
     }
   }
 }
-
-/**
- * The local door's handle to the site's data: the Direct API checked as the
- * person for `person` access, and trusted for `maintenance`, the one kind
- * that runs without access checks. The service layer must be booted.
- */
-export const LOCAL_SITE: SiteHandles = Object.freeze<SiteHandles>({
-  forAccess(access) {
-    return access.kind === "person"
-      ? { nextly: new Nextly({ user: { id: access.person.id } }) }
-      : { nextly: new Nextly({ overrideAccess: true }) };
-  },
-});

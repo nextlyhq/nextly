@@ -19,8 +19,8 @@ import {
   type FieldFunctions,
 } from "../../../shared/lib/field-level-registry";
 import type { Logger } from "../../../shared/types";
-import { lockActivityActor } from "../../audit/activity-actor-lock";
-import { recordTranslationReview } from "../../audit/record-activity";
+import type { lockActivityActor } from "../../audit/activity-actor-lock";
+import type { recordTranslationReview } from "../../audit/record-activity";
 import { transactionTableProbe } from "../../dashboard/table-presence";
 import { getSingleHookCollection } from "../../singles/services/single-query-service";
 import { VersionsRepository } from "../../versions/versions-repository";
@@ -174,6 +174,32 @@ function notFound(
       field: named.field,
     },
   });
+}
+
+/** The activity log's writers a translation review records itself with. */
+export interface ReviewActivityWriters {
+  lockActivityActor: typeof lockActivityActor;
+  recordTranslationReview: typeof recordTranslationReview;
+}
+
+/**
+ * Loads the activity log's writers a review records itself with, where one is
+ * recorded rather than with this module. The collection and Single
+ * dispatchers load this module and `suggestions.ts` for their routes, so every
+ * file that loads either dispatcher would otherwise load the writers and what
+ * they reach (the system-run bookkeeping, entry titles), though most never
+ * record a review. Called before the review's transaction opens, so no import
+ * waits inside it.
+ */
+export async function reviewActivityWriters(): Promise<ReviewActivityWriters> {
+  const [actorLock, activity] = await Promise.all([
+    import("../../audit/activity-actor-lock"),
+    import("../../audit/record-activity"),
+  ]);
+  return {
+    lockActivityActor: actorLock.lockActivityActor,
+    recordTranslationReview: activity.recordTranslationReview,
+  };
 }
 
 /** The language named, as configured: a translation's, and so not the default one. */
@@ -692,6 +718,9 @@ export async function keepCurrent(
         })
       : undefined;
 
+  // Loaded where a review is recorded (`reviewActivityWriters`).
+  const { lockActivityActor, recordTranslationReview } =
+    await reviewActivityWriters();
   await adapter.transaction(async tx => {
     // Who reviews it first, before the document's row (`lockActivityActor`).
     await lockActivityActor(

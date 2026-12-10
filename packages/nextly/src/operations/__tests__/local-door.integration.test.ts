@@ -49,7 +49,8 @@ import { levelRank } from "../levels";
 import { assembleOperationList, type OperationList } from "../list";
 import type { ApprovalDecider } from "../run/approval";
 import { LOCAL_AND_DEPLOY_APPROVALS } from "../run/approval";
-import { LOCAL_SITE, localCaller } from "../run/local-door";
+import { localCaller } from "../run/local-door";
+import { LOCAL_SITE } from "../run/local-site";
 import type { OperationRunOutcome, RunCaller } from "../run/request";
 
 import {
