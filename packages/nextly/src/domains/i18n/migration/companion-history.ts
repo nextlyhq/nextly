@@ -15,6 +15,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 
+import { readUnchanged } from "../../schema/migrate/read-unchanged";
 import { parseEntityHeaders } from "../../schema/migrate-create/format-file";
 import {
   parseSnapshotFile,
@@ -224,12 +225,20 @@ async function readFileIntent(
   migrationsDir: string,
   name: string
 ): Promise<FileReading> {
-  let content: string;
   try {
-    content = await readFile(resolve(migrationsDir, name), "utf-8");
+    // Read only when the file changed: the history is read whole by every save (`readUnchanged`).
+    return await readUnchanged(
+      "companion-history intent",
+      resolve(migrationsDir, name),
+      content => intentOf(content, name)
+    );
   } catch {
     return { kind: "unread", content: null };
   }
+}
+
+/** What the text `content` of the migration file `name` says about a companion. */
+function intentOf(content: string, name: string): FileReading {
   let intent: LocalizationMigrationIntent | null;
   try {
     intent = parseLocalizationIntent(content, name);
