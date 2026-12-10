@@ -98,8 +98,8 @@ const PROPERTY_WORDS = {
   arch: "The processor type.",
   package_manager: "The package manager the tool was run with.",
   node_major: "The Node.js major version.",
-  "site.role":
-    "What the site is: a local copy, a preview, staging or production.",
+  "site.environment":
+    "The site's environment, as its own environment rule gives it: local, staging (a host's preview deployments included) or production.",
   "command_run.environment":
     "The environment of the site whose database the command used, as that site's own rule gives it, or `none` for a command that used no database.",
   from: "The page the install command was copied from, given by `--from`: `other` for a label not on this list, `none` when there was no label.",

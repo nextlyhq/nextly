@@ -40,8 +40,8 @@ const SWITCH_OFF = {
 };
 
 describe("siteNoticeVersionInForce", () => {
-  it("is 0 on this release, which sends nothing from a site", async () => {
-    expect(await siteNoticeVersionInForce()).toBe(0);
+  it("is the catalog's on this release, which sends a site's usage data", async () => {
+    expect(await siteNoticeVersionInForce()).toBe(SITE_NOTICE_VERSION);
   });
 
   it("is the catalog's site notice version once the site sends", async () => {

@@ -93,7 +93,7 @@ describe("debug mode", () => {
       const session = openSiteUsage({
         nextlyVersion: "1.2.3",
         siteId: SITE_ID,
-        role: "local",
+        environment: "local",
         switchOn: true,
         env: DEBUG,
         endpoint,
