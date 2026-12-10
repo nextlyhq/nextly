@@ -1149,6 +1149,7 @@ function PageFrame({
         {...(schema.retention === undefined
           ? {}
           : { retention: schema.retention })}
+        documentHref={editorAddress(props.document)}
       >
         {children}
       </TranslationHistoryProvider>

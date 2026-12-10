@@ -8,7 +8,7 @@
  * the whole document, because a field's condition may read any other, and saves
  * only the language's own text: a shared value put into it would look restored
  * and be left out of the save. So a shared field is listed with the rest and
- * can't be chosen.
+ * can't be chosen; it leads to the document's editor, where it is restored.
  *
  * @module components/features/translations/history/useTranslationHistory
  */
@@ -85,6 +85,12 @@ export interface TranslationHistory {
    * so its layout leaves them out; this page's header draws neither.
    */
   versionFields: FieldConfig[];
+  /**
+   * Whether the person may change a field in the document's editor: the
+   * form's own decision, not kept to what this page writes. A shared field the
+   * page can't restore is offered the editor's restore where this allows it.
+   */
+  canEditInDocument: (name: string) => boolean;
 }
 
 /** The fields the editor draws in its header and not in its layout. */
@@ -196,5 +202,11 @@ export function useTranslationHistory<T extends FieldValues>({
         : [...fields.filter(isHeaderField), ...historicalFields],
     [fields, historicalFields]
   );
-  return { scope, offered, host, versionFields };
+  return {
+    scope,
+    offered,
+    host,
+    versionFields,
+    canEditInDocument: surface.canEdit,
+  };
 }

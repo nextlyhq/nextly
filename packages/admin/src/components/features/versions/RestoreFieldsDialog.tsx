@@ -7,7 +7,8 @@
  * so they can see what the version holds that will not come back. A field
  * with an unsaved edit says the restore replaces it. On a translated document
  * the dialog names the language the restore changes, and each shared field
- * says it changes every language.
+ * says it changes every language. On a page that writes one language, a shared
+ * field leads to the document's editor, where it is restored.
  *
  * Each field is named as the editor lays it out, with the value it puts back,
  * so the person checks what they choose without leaving the dialog. Under the
@@ -30,11 +31,41 @@ import {
   AlertDialogTitle,
   Checkbox,
 } from "@nextlyhq/ui";
-import { Eye, Globe, History, TriangleAlert } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type JSX } from "react";
+import { ExternalLink, Eye, Globe, History, TriangleAlert } from "lucide-react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type Context,
+  type JSX,
+} from "react";
+
+import { Link, prefersNativeNavigation } from "@admin/components/ui/link";
 
 import type { RestoreRow } from "./restore-plan";
 import { restoreValueText } from "./restore-value-text";
+
+/**
+ * Where a shared field is restored instead, for a page whose restore writes one
+ * language only (the translation page): the document's editor, its address
+ * naming the version and the field. Undefined for a field the person may not
+ * change there, which is offered no way to it.
+ */
+export type RestoreInDocument = (
+  field: string,
+  versionNo: number
+) => string | undefined;
+
+/** Provided by the translation page around its history; absent elsewhere. */
+export const RestoreInDocumentContext: Context<RestoreInDocument | null> =
+  createContext<RestoreInDocument | null>(null);
+
+/** Why a shared field is not restored on a page that writes one language. */
+const RESTORED_IN_DOCUMENT =
+  "Shared field: it changes every language, so it is restored in the document.";
 
 export interface RestoreFieldsDialogProps {
   open: boolean;
@@ -119,6 +150,7 @@ export function RestoreFieldsDialog({
   lifecycle = true,
   onConfirm,
 }: RestoreFieldsDialogProps): JSX.Element {
+  const restoreInDocument = useContext(RestoreInDocumentContext);
   const [chosen, setChosen] = useState(() => initiallyChosen(rows, only));
   // The fields the list held when last read, so a refresh tells a field it adds from one the
   // person has already chosen or unchosen.
@@ -208,10 +240,20 @@ export function RestoreFieldsDialog({
           {rows.map(row => {
             const id = `restore-field-${row.name}`;
             const disabled = row.disabled !== undefined;
+            // A shared field this page can't change, which the document's
+            // editor can: the way there, never a dead end. A hidden or removed
+            // one has nothing to restore there either.
+            const inDocument =
+              row.shared && row.disabled === "read-only"
+                ? restoreInDocument?.(row.name, versionNo)
+                : undefined;
             // A field that cannot come back says why in place of its value.
-            const detail = disabled
-              ? row.reason
-              : restoreValueText(row.value, Object.hasOwn(row, "value"));
+            const detail =
+              inDocument !== undefined
+                ? RESTORED_IN_DOCUMENT
+                : disabled
+                  ? row.reason
+                  : restoreValueText(row.value, Object.hasOwn(row, "value"));
             return (
               <li
                 key={row.name}
@@ -257,10 +299,34 @@ export function RestoreFieldsDialog({
                   {detail ? (
                     <p
                       id={`${id}-detail`}
-                      className="truncate text-xs text-muted-foreground"
+                      // The reason is read whole: it says where to go instead.
+                      className={
+                        inDocument !== undefined
+                          ? "text-xs text-muted-foreground"
+                          : "truncate text-xs text-muted-foreground"
+                      }
                     >
                       {detail}
                     </p>
+                  ) : null}
+                  {inDocument !== undefined ? (
+                    <Link
+                      href={inDocument}
+                      // Closed on the way out, so a question about unsaved work
+                      // is not asked under it; kept open for a new tab.
+                      onClick={event => {
+                        if (!prefersNativeNavigation(event, undefined)) {
+                          onOpenChange(false);
+                        }
+                      }}
+                      className="mt-1 inline-flex items-center gap-1.5 text-xs font-medium text-foreground underline underline-offset-[3px]"
+                    >
+                      <ExternalLink
+                        className="h-3.5 w-3.5"
+                        aria-hidden="true"
+                      />
+                      Restore in the document
+                    </Link>
                   ) : null}
                 </div>
               </li>
