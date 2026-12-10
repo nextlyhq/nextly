@@ -60,10 +60,10 @@ export function SchemaChangesScreen(): JSX.Element {
       </p>
     );
   } else {
-    // Which read failed is read from the fetch now running, so while one runs the flags name
-    // it, not the one that failed: neither notice shows then, and the one for that fetch shows
-    // if it fails too.
-    const settled = !journal.isFetching;
+    // Which read failed is read from the fetch now started, so while one runs, or waits paused
+    // for the network, the flags name it, not the one that failed: neither notice shows then,
+    // and the one for that fetch shows if it fails too.
+    const settled = journal.fetchStatus === "idle";
     body = (
       <div className="space-y-4">
         {/* The rows stay, as the last read left them, but not as if current. */}

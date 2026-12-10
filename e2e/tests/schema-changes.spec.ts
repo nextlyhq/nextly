@@ -15,6 +15,7 @@ import { signInAsLimitedUser } from "./support/limited-user";
 import { LOCK } from "./support/locks";
 import {
   expectOk,
+  removeMigrationsOf,
   removeRuntimeCollection,
 } from "./support/runtime-collection";
 import { fileAccount, test } from "./support/test";
@@ -44,6 +45,9 @@ test.describe("the Schema changes page", () => {
   test("lists a created collection and an added field, newest first, in plain words", async ({
     page,
   }) => {
+    // Its migrations are owed to the run's teardown before the first is
+    // written, so the playground keeps no file of this collection after the run.
+    await removeMigrationsOf(slug);
     // Made as the Schema Builder makes it: created, then a field added.
     await expectOk(
       await page.request.post("/admin/api/collections", {

@@ -58,9 +58,10 @@ function journal(state: {
   isFetchNextPageError?: boolean;
   isRefetchError?: boolean;
   isLoadingError?: boolean;
-  isFetching?: boolean;
+  fetchStatus?: "idle" | "fetching" | "paused";
 }): void {
   const rows = state.rows ?? [ROW];
+  const fetchStatus = state.fetchStatus ?? "idle";
   const failed =
     state.isFetchNextPageError === true ||
     state.isRefetchError === true ||
@@ -78,7 +79,10 @@ function journal(state: {
     isLoadingError: state.isLoadingError === true,
     hasNextPage: true,
     isFetchingNextPage: false,
-    isFetching: state.isFetching === true,
+    // A paused read (offline) is not fetching, as TanStack has it.
+    fetchStatus,
+    isFetching: fetchStatus === "fetching",
+    isPaused: fetchStatus === "paused",
     isRefetching: false,
     fetchNextPage,
     refetch,
@@ -128,15 +132,22 @@ describe("SchemaChangesScreen", () => {
     expect(refetch).toHaveBeenCalledTimes(1);
   });
 
-  // TanStack reads which fetch failed from the fetch now running: while one runs after a
-  // failure, the flags name the running one, so either notice would name the wrong read.
+  // TanStack reads which fetch failed from the fetch now started: while one runs, or waits
+  // paused for the network, after a failure, the flags name that one, so either notice would
+  // name the wrong read.
   it.each([
-    { failed: "Load more", isFetchNextPageError: true },
-    { failed: "refresh", isRefetchError: true },
-  ])(
-    "says nothing of a failed $failed while another read is running",
-    ({ isFetchNextPageError, isRefetchError }) => {
-      journal({ isFetchNextPageError, isRefetchError, isFetching: true });
+    {
+      failed: "Load more",
+      isFetchNextPageError: true,
+      fetchStatus: "fetching",
+    },
+    { failed: "refresh", isRefetchError: true, fetchStatus: "fetching" },
+    { failed: "Load more", isFetchNextPageError: true, fetchStatus: "paused" },
+    { failed: "refresh", isRefetchError: true, fetchStatus: "paused" },
+  ] as const)(
+    "says nothing of a failed $failed while another read is $fetchStatus",
+    ({ fetchStatus, ...failure }) => {
+      journal({ ...failure, fetchStatus });
 
       render(<SchemaChangesScreen />);
 
