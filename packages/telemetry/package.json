@@ -1,7 +1,7 @@
 {
   "name": "@nextlyhq/telemetry",
   "version": "0.0.2-alpha.86",
-  "description": "Internal anonymous telemetry client used by create-nextly-app and the nextly CLI. Not published to npm; bundled into consumers by tsdown.",
+  "description": "Internal anonymous usage-data client used by create-nextly-app, the nextly CLI and Nextly sites. Not published to npm; bundled into consumers by tsdown.",
   "license": "MIT",
   "type": "module",
   "private": true,
@@ -34,10 +34,7 @@
     "clean": "rimraf dist"
   },
   "dependencies": {
-    "conf": "^13.1.0",
-    "env-paths": "^3.0.0",
-    "picocolors": "^1.1.1",
-    "posthog-node": "^5.8.0"
+    "conf": "^13.1.0"
   },
   "devDependencies": {
     "@nextlyhq/tsconfig": "workspace:*",

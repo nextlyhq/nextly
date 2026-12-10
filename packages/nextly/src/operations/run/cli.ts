@@ -61,6 +61,7 @@ import {
   runOperationCommand,
   type TextStyle,
 } from "../../cli/render/run-operation";
+import { exitRun } from "../../cli/usage-data/exit";
 import { createCliAdapter, openDryRunAdapter } from "../../cli/utils/adapter";
 import { databaseEnvOrThrow } from "../../cli/utils/command-prerequisites";
 import { loadConfig } from "../../cli/utils/config-loader";
@@ -464,7 +465,8 @@ export function operationCommandRunner(
     });
     // Every line written, a piped one included, before the process ends.
     await standardOutputWritten();
-    // Ended here, as every command does: a booted site or an open pool can hold the process.
-    process.exit(exitCode);
+    // Ended here, through the run's one way out, which sends its usage data first: a booted site
+    // or an open pool can hold the process.
+    await exitRun(exitCode);
   };
 }

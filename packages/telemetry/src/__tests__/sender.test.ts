@@ -32,7 +32,11 @@ function cliSession(extra: Partial<ToolsUsageOptions> = {}) {
   });
 }
 
-const run = { command: "schema pull", alias: false, role: "local" } as const;
+const run = {
+  command: "schema pull",
+  alias: false,
+  environment: "local",
+} as const;
 
 interface Batch {
   project: string;
@@ -151,7 +155,7 @@ describe("what the sender sends", () => {
   it("sends nothing at all when every event was dropped", async () => {
     const recorder = recordingFetch();
     const session = cliSession({ fetch: recorder.fetch });
-    session.capture("command_run", { ...run, role: "prod" as "local" });
+    session.capture("command_run", { ...run, environment: "prod" as "local" });
     await session.flush();
     expect(recorder.calls).toHaveLength(0);
   });

@@ -140,7 +140,7 @@ Every event is sent under your machine's random ID, 64 hexadecimal characters, m
 | Property | Sent | Values | What it is |
 | --- | --- | --- | --- |
 | `source` | Always | One of `installer`, `cli`. | Which tool sent the event. |
-| `catalog_version` | Always | `2`. | The version of this list the event was sent under. |
+| `catalog_version` | Always | `3`. | The version of this list the event was sent under. |
 | `nextly_version` | Always | A version number, such as `0.0.2-alpha.83`. | The version of Nextly that sent it. |
 | `run_by` | Always | One of `person`, `agent`. | Whether a person or a coding agent ran it. |
 | `os` | Always | One of `darwin`, `linux`, `win32`, `freebsd`, `other`. | The operating system. |
@@ -204,9 +204,9 @@ Sent once when a `nextly` command ends. A command that runs until it is stopped,
 
 | Property | Sent | Values | What it is |
 | --- | --- | --- | --- |
-| `command` | Always | Up to four lowercase words, such as `schema pull`, or a package name that starts with `@nextlyhq/`. | The command's name, such as `schema pull`. A command made from your schema is sent by its general shape, such as `content create`; a plugin's command by the package name for Nextly's own plugins and as `plugin command` for any other; a mistyped command as `unknown`. |
+| `command` | Always | Up to four lowercase words, such as `schema pull` or `migrate:status`, or a package name that starts with `@nextlyhq/`. | The command's name, such as `schema pull`, or as typed for a command not renamed yet, such as `migrate:status`. A command made from your schema is sent by its general shape, such as `content create`; a plugin's command by the package name for Nextly's own plugins and as `plugin command` for any other; a mistyped command as `unknown`. |
 | `alias` | Always | `true` or `false`. | Whether the command was called by an older name or an alias. |
-| `role` | Always | One of `local`, `preview`, `staging`, `production`, `none`. | The role of the site the command acted on, or `none` for a command that acts on no site. |
+| `environment` | Always | One of `local`, `staging`, `production`, `none`. | The environment of the site whose database the command used, as that site's own rule gives it, or `none` for a command that used no database. |
 | `duration_ms` | When it applies | A whole number from 0 to 2,147,483,647. | How long it took, in milliseconds. |
 | `exit_code` | When it applies | One of `0`, `1`, `2`, `3`, `4`, `5`, `130`. | The exit code, once the command has ended. |
 | `error_code` | When it applies | A code in capital letters, such as `VALIDATION_ERROR`, never a message. | The command's fixed error code, when it failed. |
@@ -240,7 +240,7 @@ Every event is sent under the site's random ID, 32 hexadecimal characters, made 
 | Property | Sent | Values | What it is |
 | --- | --- | --- | --- |
 | `source` | Always | `site`. | Always `site`. |
-| `catalog_version` | Always | `2`. | The version of this list the event was sent under. |
+| `catalog_version` | Always | `3`. | The version of this list the event was sent under. |
 | `nextly_version` | Always | A version number, such as `0.0.2-alpha.83`. | The version of Nextly that sent it. |
 | `role` | Always | One of `local`, `preview`, `staging`, `production`. | What the site is: a local copy, a preview, staging or production. |
 
@@ -309,7 +309,7 @@ The installer's and the CLI's notice is shown again on each machine when its ver
 
 | What | Version |
 | --- | --- |
-| This list of events and properties | 2 |
+| This list of events and properties | 3 |
 | The installer's and the CLI's notice | 2 |
 | A site's notice in the admin | 1 |
 

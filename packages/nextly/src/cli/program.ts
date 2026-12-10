@@ -115,18 +115,13 @@ export interface ProgramOptions {
    * gives another, to run a listed operation end to end while core's list is empty.
    */
   operations?: readonly OperationDefinition[];
-}
-
-/**
- * Whether `command` is `nextly telemetry` or one of its subcommands. A hook
- * installed on the program is handed the program itself as its first
- * argument, so the command that runs is the second, `actionCommand`.
- */
-function isTelemetryCommand(command: Command): boolean {
-  for (let at: Command | null = command; at !== null; at = at.parent) {
-    if (at.name() === "telemetry") return true;
-  }
-  return false;
+  /**
+   * Runs once a command's action is about to run, after its first line and
+   * the run's defaults, with the program and that command: the entry point
+   * opens the run's usage data here, so it is decided with the environment
+   * files read and before the command's own work is loaded.
+   */
+  onAction?: (program: Command, actionCommand: Command) => Promise<void>;
 }
 
 /**
@@ -203,12 +198,6 @@ ${pc.bold("Documentation:")}
   // with the parent's help: once every command is attached, so all are.
   refuseHelpForUnknownCommands(program);
 
-  // Telemetry preAction/postAction hooks. We capture command_started before
-  // the action runs and command_completed after it returns. The telemetry
-  // sub-command itself manages its own init/shutdown so we skip it here.
-  let commandStartedAt: number | null = null;
-  let currentCommand = "";
-
   program.hook("preAction", async (thisCommand, actionCommand) => {
     // First, before anything a command loads: only an action reaches this
     // hook, so `--help`, `--version` and an unknown command never run it.
@@ -232,30 +221,7 @@ ${pc.bold("Documentation:")}
       actionCommand,
       thisCommand.opts<{ verbose?: boolean; color?: boolean }>()
     );
-    currentCommand = thisCommand.name();
-    // A telemetry command handles its own init, and its dry run must open no
-    // consent store at all.
-    if (isTelemetryCommand(actionCommand)) return;
-    commandStartedAt = Date.now();
-    // Loaded here, with the command, so declaring the program loads none of it.
-    const telemetry = await import("@nextlyhq/telemetry");
-    await telemetry.init({ cliName: "nextly", cliVersion: CLI_VERSION });
-    const flagsCount = Object.keys(thisCommand.opts()).length;
-    telemetry.capture("command_started", {
-      command: currentCommand,
-      flags_count: flagsCount,
-    });
-  });
-
-  program.hook("postAction", async (_thisCommand, actionCommand) => {
-    if (isTelemetryCommand(actionCommand)) return;
-    if (commandStartedAt === null) return;
-    const telemetry = await import("@nextlyhq/telemetry");
-    telemetry.capture("command_completed", {
-      command: currentCommand,
-      duration_ms: Date.now() - commandStartedAt,
-    });
-    await telemetry.shutdown();
+    await options.onAction?.(thisCommand, actionCommand);
   });
 
   return program;
