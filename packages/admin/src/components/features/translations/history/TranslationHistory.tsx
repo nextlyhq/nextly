@@ -88,9 +88,11 @@ export function TranslationHistoryProvider({
   );
   return (
     <DocumentHistoryContext.Provider value={history.host.documentHistory}>
-      {children}
-      {history.offered ? (
-        <RestoreInDocumentContext.Provider value={restoreInDocument}>
+      {/* Around the version on screen as well as the panel: a shared field's
+        card leads to the document as the restore list does. */}
+      <RestoreInDocumentContext.Provider value={restoreInDocument}>
+        {children}
+        {history.offered ? (
           <LazyVersionHistorySheet
             open={open}
             onOpenChange={setOpen}
@@ -103,8 +105,8 @@ export function TranslationHistoryProvider({
             editingLocale={language}
             {...(retention === undefined ? {} : { retention })}
           />
-        </RestoreInDocumentContext.Provider>
-      ) : null}
+        ) : null}
+      </RestoreInDocumentContext.Provider>
     </DocumentHistoryContext.Provider>
   );
 }

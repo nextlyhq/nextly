@@ -740,13 +740,18 @@ describe("restoring on a translation page", () => {
     expectNothingWritten();
   });
 
-  it("offers a changed field's own restore where it is translated, and says why not where it is shared", async () => {
+  it("offers a changed field's own restore where it is translated, and leads a shared one to the document", async () => {
     renderAt(3);
     await changesShown();
+    // As the restore list does: the same reason and the same way there.
     const price = changedField("Price");
+    expect(await price.findByText(RESTORED_IN_DOCUMENT)).toBeInTheDocument();
+    expect(price.queryByText("You can't edit this field")).toBeNull();
     expect(
-      await price.findByText("You can't edit this field")
-    ).toBeInTheDocument();
+      price.getByRole("link", {
+        name: "Restore in the document (opens in a new tab)",
+      })
+    ).toHaveAttribute("href", `${DOCUMENT}?history=1&version=3&restore=price`);
     expect(
       price.queryByRole("button", { name: /Restore this field/ })
     ).toBeNull();
@@ -761,6 +766,16 @@ describe("restoring on a translation page", () => {
       price: 10,
     });
     expectNothingWritten();
+  });
+
+  it("keeps a shared field's card reason where the editor would not let them change it", async () => {
+    renderAt(3, { fields: PRICE_READ_ONLY });
+    await changesShown();
+    const price = changedField("Price");
+    expect(
+      await price.findByText("You can't edit this field")
+    ).toBeInTheDocument();
+    expect(price.queryByRole("link")).toBeNull();
   });
 
   it("puts nothing back from a version that holds no language", async () => {

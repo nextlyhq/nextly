@@ -18,7 +18,7 @@
 
 import { ArrowDown, ArrowUp } from "lucide-react";
 import type { FieldConfig } from "nextly/config";
-import { useMemo, useState, type ReactNode, type JSX } from "react";
+import { useContext, useMemo, useState, type ReactNode, type JSX } from "react";
 import { createPortal } from "react-dom";
 
 import { EntryFormToolbarSlots } from "@admin/components/features/entries/EntryForm/EntryFormToolbarSlots";
@@ -68,6 +68,7 @@ import {
   restoresInEditor,
   type RestoreRow,
 } from "./restore-plan";
+import { RestoreInDocumentContext } from "./RestoreFieldsDialog";
 import { snapshotToFormValues } from "./snapshot-to-form-values";
 import { useChangeNavigation } from "./useChangeNavigation";
 import {
@@ -656,6 +657,9 @@ function useFieldRestore(
   restore: RestoreAffordance | null,
   changes: VersionChanges | null
 ): VersionFieldRestore | undefined {
+  // On a page that writes one language, where a shared field is restored
+  // instead: the card leads there, as the restore list does.
+  const restoreInDocument = useContext(RestoreInDocumentContext);
   const offered = Boolean(
     editor &&
       restore?.canRestore &&
@@ -683,11 +687,16 @@ function useFieldRestore(
   }, [offered, editor, viewing, changes]);
   return useMemo(() => {
     if (!rows || !editor) return undefined;
-    return fieldRestoreOf(rows, editor, {
+    const restore = fieldRestoreOf(rows, editor, {
       versionNo: viewing.versionNo,
       savedAt: viewing.about?.createdAt ?? null,
     });
-  }, [rows, editor, viewing.versionNo, viewing.about]);
+    if (restoreInDocument === null) return restore;
+    return {
+      ...restore,
+      inDocument: name => restoreInDocument(name, viewing.versionNo),
+    };
+  }, [rows, editor, viewing.versionNo, viewing.about, restoreInDocument]);
 }
 
 /**

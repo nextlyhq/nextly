@@ -26,6 +26,11 @@ import { cn } from "@admin/lib/utils";
 import { FieldRowAction } from "./diff/diff-primitives";
 import { FieldDiffNode } from "./diff/FieldDiffNode";
 import type { RestoreRow } from "./restore-plan";
+import {
+  RESTORED_IN_DOCUMENT,
+  RestoreInDocumentLink,
+  restoredInDocumentAt,
+} from "./RestoreFieldsDialog";
 import { UnchangedFieldsToggle } from "./UnchangedFieldsToggle";
 import type { NoChanges, VersionChanges } from "./version-changes";
 import { useHoldsWithheld } from "./withheld-fields-context";
@@ -174,12 +179,19 @@ export interface VersionChangesFormProps {
 export interface VersionFieldRestore {
   rowFor: (name: string) => RestoreRow | undefined;
   restore: (name: string) => void;
+  /**
+   * Where a shared field is restored instead, on a page that writes one
+   * language: the document's editor. Absent elsewhere.
+   */
+  inDocument?: (name: string) => string | undefined;
 }
 
 /**
  * The field's own restore, the same as "Restore…" for this field alone: a
  * link in the field's heading row where it can be restored, its reason there
  * where it cannot, nothing where the editor already holds the version's value.
+ * A shared field restored in the document says so and leads there, as the
+ * restore list does.
  */
 function RestoreThisField({
   name,
@@ -192,6 +204,15 @@ function RestoreThisField({
 }) {
   const row = restoreField.rowFor(name);
   if (!row) return null;
+  const inDocument = restoredInDocumentAt(row, restoreField.inDocument);
+  if (inDocument !== undefined) {
+    return (
+      <div className="flex flex-col items-end gap-1 text-right">
+        <p className="text-xs text-muted-foreground">{RESTORED_IN_DOCUMENT}</p>
+        <RestoreInDocumentLink href={inDocument} />
+      </div>
+    );
+  }
   if (row.disabled) {
     return <p className="text-xs text-muted-foreground">{row.reason}</p>;
   }

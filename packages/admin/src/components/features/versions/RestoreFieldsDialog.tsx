@@ -46,6 +46,7 @@ import {
 } from "react";
 
 import { Link } from "@admin/components/ui/link";
+import { cn } from "@admin/lib/utils";
 
 import type { RestoreRow } from "./restore-plan";
 import { restoreValueText } from "./restore-value-text";
@@ -66,8 +67,51 @@ export const RestoreInDocumentContext: Context<RestoreInDocument | null> =
   createContext<RestoreInDocument | null>(null);
 
 /** Why a shared field is not restored on a page that writes one language. */
-const RESTORED_IN_DOCUMENT =
+export const RESTORED_IN_DOCUMENT =
   "Shared field: it changes every language, so it is restored in the document.";
+
+/**
+ * Where a row is restored instead, in the document: a shared field this page
+ * can't change, which the document's editor can. A hidden or removed one has
+ * nothing to restore there either.
+ */
+export function restoredInDocumentAt(
+  row: RestoreRow,
+  inDocument: ((field: string) => string | undefined) | undefined
+): string | undefined {
+  return row.shared && row.disabled === "read-only"
+    ? inDocument?.(row.name)
+    : undefined;
+}
+
+/**
+ * The way to a shared field's restore in the document, in a new tab, so the
+ * page's unsaved work stays where it is. The restore list and a version's
+ * field card both draw it, in the same words.
+ */
+export function RestoreInDocumentLink({
+  href,
+  className,
+}: {
+  href: string;
+  className?: string;
+}): JSX.Element {
+  return (
+    <Link
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className={cn(
+        "inline-flex items-center gap-1.5 text-xs font-medium text-foreground underline underline-offset-[3px]",
+        className
+      )}
+    >
+      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+      Restore in the document
+      <span className="sr-only"> (opens in a new tab)</span>
+    </Link>
+  );
+}
 
 export interface RestoreFieldsDialogProps {
   open: boolean;
@@ -266,13 +310,13 @@ export function RestoreFieldsDialog({
           {rows.map(row => {
             const id = `restore-field-${row.name}`;
             const disabled = row.disabled !== undefined;
-            // A shared field this page can't change, which the document's
-            // editor can: the way there, never a dead end. A hidden or removed
-            // one has nothing to restore there either.
-            const inDocument =
-              row.shared && row.disabled === "read-only"
-                ? restoreInDocument?.(row.name, versionNo)
-                : undefined;
+            // The way to the document's restore, never a dead end.
+            const inDocument = restoredInDocumentAt(
+              row,
+              restoreInDocument === null
+                ? undefined
+                : field => restoreInDocument(field, versionNo)
+            );
             // A field that cannot come back says why in place of its value.
             const detail =
               inDocument !== undefined
@@ -336,21 +380,8 @@ export function RestoreFieldsDialog({
                     </p>
                   ) : null}
                   {inDocument !== undefined ? (
-                    <Link
-                      href={inDocument}
-                      // In a new tab, so the page's unsaved work stays where
-                      // it is, and so does this list.
-                      target="_blank"
-                      rel="noreferrer"
-                      className="mt-1 inline-flex items-center gap-1.5 text-xs font-medium text-foreground underline underline-offset-[3px]"
-                    >
-                      <ExternalLink
-                        className="h-3.5 w-3.5"
-                        aria-hidden="true"
-                      />
-                      Restore in the document
-                      <span className="sr-only"> (opens in a new tab)</span>
-                    </Link>
+                    // In a new tab: this list stays open behind it.
+                    <RestoreInDocumentLink href={inDocument} className="mt-1" />
                   ) : null}
                 </div>
               </li>
