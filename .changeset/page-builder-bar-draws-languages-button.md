@@ -30,6 +30,6 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-The page builder's bar draws the Languages button, beside undo and redo, on a translated page of a site with more than one language. It is the same button as in the entry and Single editors: the count of translations that need work, each language with its state and its word, the filter past eight languages, and "Publish other languages…" and "Manage languages…" where the person may. It is not drawn on a one-language site, on an untranslated page, or on a header & footer set's own bar. On a phone the word steps aside for the globe.
+The page builder's bar draws the Languages button, beside undo and redo, on a translated page of a site with more than one language. It is the same button as in the entry and Single editors: the count of translations that need work, each language with its state and its word, the filter past eight languages, and "Publish other languages…" and "Manage languages…" where the person may. It is not drawn on a one-language site, on an untranslated page, or on a header & footer set's own bar.
 
 For plugins (`@experimental`): `@nextlyhq/plugin-sdk/admin` exports `DocumentLanguages`, the editor's own Languages button for a full-window document view's bar that replaces the header. Place it with no props, or with `iconOnly` where the bar is too narrow for its word. It renders nothing outside a translated document's editor.

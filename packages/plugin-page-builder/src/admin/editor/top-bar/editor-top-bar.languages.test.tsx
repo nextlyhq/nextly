@@ -3,11 +3,10 @@
 /**
  * The page's Languages button in the builder's bar: the admin's own, reached
  * through `@nextlyhq/plugin-sdk/admin`, placed beside the page's history on a
- * page's bar and on no header & footer set's own; its word steps aside for
- * the globe on a phone's window, as the editor's does.
+ * page's bar and on no header & footer set's own.
  *
  * Everything else in the bar is stood in for by nothing, and the button by
- * one that says how it was placed: whether it draws itself (one language, an
+ * one that says where it was placed: whether it draws itself (one language, an
  * untranslated page) is the admin's, tested beside it.
  *
  * @module admin/editor/top-bar/editor-top-bar.languages.test
@@ -23,9 +22,7 @@ import { useEditorTopBar, type TopBarPage } from "./editor-top-bar";
 const { nothing } = vi.hoisted(() => ({ nothing: (): null => null }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
-  DocumentLanguages: ({ iconOnly }: { iconOnly?: boolean }) => (
-    <p data-testid="languages" data-icon-only={String(iconOnly)} />
-  ),
+  DocumentLanguages: () => <p data-testid="languages" />,
   DocumentSaveAndPublish: () => null,
 }));
 vi.mock("@nextlyhq/builder/shell", () => ({
@@ -113,22 +110,8 @@ function Bar({ of }: { of: "page" | "set" }): React.JSX.Element {
   );
 }
 
-/** A window that answers whether it is a phone's, as a browser's does. */
-function windowIs(phone: boolean): void {
-  vi.stubGlobal(
-    "matchMedia",
-    vi.fn((query: string) => ({
-      matches: phone && query === "(max-width: 599.98px)",
-      media: query,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    }))
-  );
-}
-
 afterEach(() => {
   cleanup();
-  vi.unstubAllGlobals();
 });
 
 describe("the builder's bar places the page's Languages button", () => {
@@ -146,23 +129,5 @@ describe("the builder's bar places the page's Languages button", () => {
     // The control: the set's bar is drawn, with its history.
     expect(screen.queryByTestId("history")).not.toBeNull();
     expect(screen.queryByTestId("languages")).toBeNull();
-  });
-
-  it.each([
-    { window: "a phone's", phone: true, iconOnly: "true" },
-    { window: "a desktop's", phone: false, iconOnly: "false" },
-  ])(
-    "with its word or its globe alone, on $window window",
-    ({ phone, iconOnly }) => {
-      windowIs(phone);
-      render(<Bar of="page" />);
-      expect(screen.getByTestId("languages").dataset.iconOnly).toBe(iconOnly);
-    }
-  );
-
-  it("with its word where the window can't be asked", () => {
-    vi.stubGlobal("matchMedia", undefined);
-    render(<Bar of="page" />);
-    expect(screen.getByTestId("languages").dataset.iconOnly).toBe("false");
   });
 });
