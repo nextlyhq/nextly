@@ -217,7 +217,7 @@ export interface EmailNamespace {
    * Retry a queued email now, as a person: one waiting or retrying is
    * attempted now; one failed with its message still held waits again, due
    * now. Refused while an attempt is with the provider, and for one sent,
-   * cancelled, or whose message was cleared. A checked call needs
+   * cancelled, held, or whose message was cleared. A checked call needs
    * `manage-email-deliveries`.
    */
   retryQueued(

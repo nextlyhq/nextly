@@ -334,7 +334,8 @@ export interface QueuedEmailActions {
 /**
  * What a queued email may have done to it now, as the server allows it: cancelled until it is
  * sent or cancelled, which while an attempt is with the provider is a request that holds only if
- * that attempt fails; tried again while it is waiting, retrying or failed with its message held.
+ * that attempt fails; tried again while it is waiting, retrying or failed with its message held,
+ * never while the email is held.
  * Whether the reader may do either is the caller's.
  */
 export function queuedEmailActions(email: {
@@ -345,12 +346,13 @@ export function queuedEmailActions(email: {
     return { retry: false, cancel: false, note: null };
   }
   if (email.state === "held") {
-    // Sent on only by the person's choice once the site is adopted; it can
-    // still be cancelled.
+    // The server refuses retrying a held email whichever site asks, since a
+    // retry would let a site that is not held send it; it can still be
+    // cancelled.
     return {
       retry: false,
       cancel: true,
-      note: "The site is held, so it can’t be tried again now.",
+      note: "It’s held, so it can’t be tried again.",
     };
   }
   if (email.state === "sending") {

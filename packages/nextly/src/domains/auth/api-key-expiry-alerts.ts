@@ -127,6 +127,33 @@ async function activeAccounts(
 }
 
 /**
+ * The people assigned role `roleId` or a role inheriting it, whatever their
+ * account's state: the one reading of who holds a role through inheritance,
+ * so every list of a role's people counts the same assignments.
+ */
+export async function roleHolders(
+  adapter: DrizzleAdapter,
+  roleId: string,
+  log: Logger
+): Promise<Set<string>> {
+  const roleIds = [
+    roleId,
+    ...(await new RoleInheritanceService(adapter, log).listAncestorRolesOfAll([
+      roleId,
+    ])),
+  ];
+  const holders = new Set<string>();
+  for (const run of idChunks(roleIds)) {
+    const rows = await adapter.select<{ userId: unknown }>("user_roles", {
+      columns: ["userId"],
+      where: { and: [{ column: "roleId", op: "IN", value: run }] },
+    });
+    for (const row of rows) holders.add(String(row.userId));
+  }
+  return holders;
+}
+
+/**
  * Every active super admin now: the people holding the super-admin role, or a
  * role inheriting it, each confirmed by the same super-admin decision every
  * access check asks, so a role assignment no longer in force counts for
@@ -140,20 +167,7 @@ export async function superAdmins(adapter: DrizzleAdapter): Promise<string[]> {
     SUPER_ADMIN_SLUG
   );
   if (role === null) return [];
-  const roleIds = [
-    role.id,
-    ...(await new RoleInheritanceService(adapter, log).listAncestorRolesOfAll([
-      role.id,
-    ])),
-  ];
-  const candidates = new Set<string>();
-  for (const run of idChunks(roleIds)) {
-    const rows = await adapter.select<{ userId: unknown }>("user_roles", {
-      columns: ["userId"],
-      where: { and: [{ column: "roleId", op: "IN", value: run }] },
-    });
-    for (const row of rows) candidates.add(String(row.userId));
-  }
+  const candidates = await roleHolders(adapter, role.id, log);
   const active = await activeAccounts(adapter, [...candidates]);
   // One decision per candidate, and the candidates are only the holders of a
   // role that confers super-admin, so a handful; each answer is the cached

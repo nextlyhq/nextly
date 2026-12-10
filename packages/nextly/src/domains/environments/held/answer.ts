@@ -25,7 +25,7 @@ import {
   resolveUserRoles,
 } from "../../../services/lib/permissions";
 import type { Logger } from "../../../shared/types";
-import { superAdmins } from "../../auth/api-key-expiry-alerts";
+import { roleHolders, superAdmins } from "../../auth/api-key-expiry-alerts";
 import { RoleService } from "../../auth/services/role-service";
 import type { EnvironmentSource, SiteEnvironment } from "../environments";
 import type { HeldReason, SiteEnvironmentState } from "../service";
@@ -135,17 +135,17 @@ async function mayAdoptAs(
   return admin !== null && (await resolveUserRoles(userId)).roleIds.has(admin);
 }
 
-/** The ids of the people holding the admin role directly. */
-async function directAdmins(
+/**
+ * The ids of the people holding the admin role, directly or through a role
+ * inheriting it: the assignments `mayAdoptAs` counts, so no one it would let
+ * adopt is left off the list it names.
+ */
+async function admins(
   deps: AdopterDeps,
   adminRole: string | null
 ): Promise<string[]> {
   if (adminRole === null) return [];
-  const rows = await deps.adapter.select<{ userId: unknown }>("user_roles", {
-    columns: ["userId"],
-    where: { and: [{ column: "roleId", op: "=", value: adminRole }] },
-  });
-  return rows.map(row => String(row.userId));
+  return [...(await roleHolders(deps.adapter, adminRole, deps.logger))];
 }
 
 /**
@@ -159,9 +159,9 @@ async function namedAdopters(
 ): Promise<string[]> {
   const supers = new Set(await superAdmins(deps.adapter));
   const adminRole = await adminRoleId(deps);
-  const admins =
-    environment === "production" ? [] : await directAdmins(deps, adminRole);
-  const candidates = [...new Set([...supers, ...admins])];
+  const adminIds =
+    environment === "production" ? [] : await admins(deps, adminRole);
+  const candidates = [...new Set([...supers, ...adminIds])];
   if (candidates.length === 0) return [];
   const rows = await deps.adapter.select<{
     id: unknown;

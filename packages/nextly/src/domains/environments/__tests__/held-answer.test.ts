@@ -13,11 +13,20 @@ import { consoleLogger } from "../../../shared/types";
 const people = vi.hoisted(() => ({
   superAdmins: [] as string[],
   admins: [] as string[],
+  // People holding a custom role that inherits admin: no direct assignment.
+  inheritedAdmins: [] as string[],
   users: [] as Array<{ id: string; name: string | null; isActive: unknown }>,
 }));
 
 vi.mock("../../auth/api-key-expiry-alerts", () => ({
   superAdmins: async () => people.superAdmins,
+  // Who holds a role directly or through a role inheriting it.
+  roleHolders: async (_adapter: unknown, roleId: string) =>
+    new Set(
+      roleId === "role-admin"
+        ? [...people.admins, ...people.inheritedAdmins]
+        : []
+    ),
 }));
 vi.mock("../../auth/services/role-service", () => ({
   RoleService: class {
@@ -29,7 +38,11 @@ vi.mock("../../auth/services/role-service", () => ({
 vi.mock("../../../services/lib/permissions", () => ({
   isSuperAdmin: async (id: string) => people.superAdmins.includes(id),
   resolveUserRoles: async (id: string) => ({
-    roleIds: new Set(people.admins.includes(id) ? ["role-admin"] : []),
+    roleIds: new Set(
+      [...people.admins, ...people.inheritedAdmins].includes(id)
+        ? ["role-admin"]
+        : []
+    ),
     validUntil: undefined,
   }),
 }));
@@ -107,6 +120,7 @@ function answer(
 beforeEach(() => {
   people.superAdmins = ["sara"];
   people.admins = ["ali", "omar"];
+  people.inheritedAdmins = [];
   people.users = [
     { id: "sara", name: "Sara Malik", isActive: true },
     { id: "ali", name: "Ali Khan", isActive: 1 },
@@ -174,6 +188,18 @@ describe("who may adopt a held site, and whom to ask", () => {
     );
     expect(await answer(STAGING_COPY, "noor")).toMatchObject({
       adopt: { may: false, ask: ["Sara Malik", "Zed Qureshi", "Ali Khan"] },
+    });
+  });
+
+  it("names an admin who holds the role through a role inheriting it, as adopting counts them", async () => {
+    people.superAdmins = [];
+    people.admins = [];
+    people.inheritedAdmins = ["omar"];
+    expect(await answer(STAGING_COPY, "omar")).toMatchObject({
+      adopt: { may: true },
+    });
+    expect(await answer(STAGING_COPY, "noor")).toMatchObject({
+      adopt: { may: false, ask: ["Omar Aziz"] },
     });
   });
 

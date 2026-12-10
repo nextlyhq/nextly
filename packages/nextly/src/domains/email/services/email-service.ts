@@ -2251,7 +2251,8 @@ export class EmailService extends BaseService {
    * `manage-email-deliveries` first.
    *
    * @throws {NextlyError} `NOT_FOUND` for no such email; `CONFLICT` for one
-   *   being sent now, already sent or cancelled, or whose message was cleared.
+   *   being sent now, already sent or cancelled, held, or whose message was
+   *   cleared.
    */
   async retryQueued(
     id: string,
