@@ -6,6 +6,10 @@
  * people of a site made on a release are not told that release's notice as
  * news: its first administrator chose the switch on the setup screen.
  *
+ * The first start of the release that sends milestones also starts their
+ * record (`milestones`), marking what an existing site has already passed as
+ * never to be sent; a site with no administrator yet has passed none.
+ *
  * Each is its own step and neither throws: a database whose `nextly_meta` is
  * not there yet, or a write that fails, leaves it for the next start, and
  * nothing here may stop a site starting. Nothing is sent.
@@ -18,6 +22,7 @@ import type { MetaService } from "../meta/services/meta-service";
 
 import { keepInstallId } from "./install-id";
 import { USAGE_META_KEYS } from "./keys";
+import { keepMilestoneBaseline, milestonesAlreadyPassed } from "./milestones";
 import { siteNoticeVersionInForce } from "./notice-version";
 import { ensureSiteId } from "./site-id";
 
@@ -56,16 +61,36 @@ async function keepNoticeBaseline(
 }
 
 /**
+ * The site's counts, for an existing site's milestone record, through the
+ * site's own adapter. Loaded only when the record is started.
+ */
+async function siteCounts(): Promise<{
+  collections: number;
+  publishedDocuments: number;
+}> {
+  const [{ readSiteCounts }, { getService }] = await Promise.all([
+    import("./site-facts"),
+    import("../../di/service-access"),
+  ]);
+  return readSiteCounts(getService("adapter"));
+}
+
+/**
  * Make the site ID if the database has none, and keep the install ID `env`
  * names if none is kept; on a site's first start with no administrator, keep
- * the notice version in force as its baseline first. Never throws.
+ * the notice version in force as its baseline first; start the milestones'
+ * record where none is. Never throws.
  *
  * @experimental
  */
 export async function recordUsageIdentity(
   meta: Pick<MetaService, "getEntry" | "insertIfAbsent">,
   env: Readonly<Record<string, string | undefined>>,
-  hasAdministrator: () => Promise<boolean> = siteHasAdministrator
+  hasAdministrator: () => Promise<boolean> = siteHasAdministrator,
+  counts: () => Promise<{
+    collections: number;
+    publishedDocuments: number;
+  }> = siteCounts
 ): Promise<void> {
   try {
     await keepNoticeBaseline(meta, hasAdministrator);
@@ -81,5 +106,14 @@ export async function recordUsageIdentity(
     await keepInstallId(meta, env);
   } catch {
     // The next start keeps it.
+  }
+  try {
+    await keepMilestoneBaseline(
+      meta,
+      () => milestonesAlreadyPassed(hasAdministrator, counts),
+      new Date()
+    );
+  } catch {
+    // The next start, or the site's first run after a request, starts it.
   }
 }

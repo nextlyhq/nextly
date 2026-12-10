@@ -7,6 +7,8 @@ import { readOrGenerateRequestId } from "../../api/request-id";
 import { respondAction, respondData } from "../../api/response-shapes";
 import { appPasswordRule } from "../../di/password-digester";
 import type { AuditLogWriter } from "../../domains/audit/audit-log-writer";
+import { offerSiteUsage } from "../../domains/usage-data/after-response";
+import type { HeardFrom } from "../../domains/usage-data/site-sends";
 import type { UsageLock } from "../../domains/usage-data/switch";
 import { NextlyError } from "../../errors";
 import { getNextlyLogger } from "../../observability/logger";
@@ -91,6 +93,59 @@ function usageDataOf(deps: {
  */
 const ShareUsageData = z.boolean().optional();
 
+/**
+ * The answer to "How did you hear about Nextly?" a setup request may carry:
+ * one of the usage-data catalog's answers, `skipped` among them, or absent
+ * where the screen did not ask, which the first administrator's event sends
+ * as `not_asked`. A request cannot say `not_asked` itself. The catalog's list
+ * is loaded only when a request carries an answer, so the auth routes'
+ * module graph does not carry it.
+ */
+async function heardFromOf(
+  value: unknown
+): Promise<{ answer: HeardFrom } | { invalid: true }> {
+  if (value === undefined) return { answer: "not_asked" };
+  const { HEARD_FROM } = await import("@nextlyhq/telemetry");
+  const answer = HEARD_FROM.find(
+    allowed => allowed === value && allowed !== "not_asked"
+  );
+  return answer === undefined ? { invalid: true } : { answer };
+}
+
+/** The refusal for an answer to "How did you hear about Nextly?" not offered. */
+function heardFromRefusal(request: Request): Response {
+  return buildAuthErrorResponse(
+    NextlyError.validation({
+      errors: [
+        {
+          path: "heardFrom",
+          code: "INVALID_VALUE",
+          message:
+            "How you heard about Nextly must be one of the answers offered.",
+        },
+      ],
+    }),
+    readOrGenerateRequestId(request)
+  );
+}
+
+/**
+ * The first administrator's milestone, handed to the site's usage data with
+ * the answer, once the account is made. Sent, if at all, after the response;
+ * the answer is never stored.
+ */
+function siteFirstAdminMilestone(heardFrom: HeardFrom): void {
+  offerSiteUsage({ mutating: true, firstAdmin: { heardFrom } });
+}
+
+/** Hand the milestone on: to the one given, or the site's own. */
+function raiseFirstAdminMilestone(
+  deps: { firstAdminMilestone?: (heardFrom: HeardFrom) => void },
+  heardFrom: HeardFrom
+): void {
+  (deps.firstAdminMilestone ?? siteFirstAdminMilestone)(heardFrom);
+}
+
 export interface SetupHandlerDeps {
   /**
    * Records the session this hands out. Setup is account creation, but it
@@ -150,6 +205,12 @@ export interface SetupHandlerDeps {
    * Unset, the site's own: `nextly_meta` and the server's environment.
    */
   usageData?: SetupUsageData;
+  /**
+   * Hands the first administrator's milestone, with the answer to "How did
+   * you hear about Nextly?", to the site's usage data once the account is
+   * made. Unset, the site's own, which sends it after the response.
+   */
+  firstAdminMilestone?: (heardFrom: HeardFrom) => void;
 }
 
 /** The refusal once the install has its administrator, on every path here. */
@@ -475,6 +536,36 @@ function setupInputRefusal(
 }
 
 /**
+ * The setup body's fields, or the refusal for a body missing one, carrying a
+ * weak password or an answer the screen does not offer.
+ */
+async function setupInput(
+  body: Parameters<typeof setupInputRefusal>[0] & { heardFrom?: unknown },
+  request: Request
+): Promise<
+  | Response
+  | {
+      email: string;
+      name: string;
+      password: string;
+      shareUsageData: boolean | undefined;
+      heardFrom: HeardFrom;
+    }
+> {
+  const refused = setupInputRefusal(body, request);
+  if (refused) return refused;
+  const heardFrom = await heardFromOf(body.heardFrom);
+  if ("invalid" in heardFrom) return heardFromRefusal(request);
+  return {
+    email: body.email ?? "",
+    name: body.name ?? "",
+    password: body.password ?? "",
+    shareUsageData: ShareUsageData.parse(body.shareUsageData),
+    heardFrom: heardFrom.answer,
+  };
+}
+
+/**
  * Store the first administrator's usage-data choice, answering the refusal
  * setup fails with when it cannot be stored, or null once it is.
  */
@@ -578,10 +669,9 @@ export async function handleSetup(
   const tokenRefused = setupTokenRefusal(verdict, request);
   if (tokenRefused) return tokenRefused;
 
-  const inputRefused = setupInputRefusal(body, request);
-  if (inputRefused) return inputRefused;
-  const { email, name, password } = body;
-  const shareUsageData = ShareUsageData.parse(body.shareUsageData);
+  const input = await setupInput(body, request);
+  if (input instanceof Response) return input;
+  const { email, name, password, shareUsageData, heardFrom } = input;
 
   // One setup at a time: of any number arriving together, exactly one creates
   // the administrator and the rest are refused as setup having completed. The
@@ -628,6 +718,10 @@ export async function handleSetup(
   } finally {
     await claim.release();
   }
+  // The first administrator is made: its milestone goes to the site's usage
+  // data, which decides after the response whether the site shares, and
+  // keeps the answer only in the event it sends.
+  raiseFirstAdminMilestone(deps, heardFrom);
 
   const sessionRoles = await deps.fetchSessionRoles(user.id);
   const { roleIds } = sessionRoles;

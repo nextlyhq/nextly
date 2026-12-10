@@ -169,7 +169,7 @@ describe("what the sender sends", () => {
     const site = openSiteUsage({
       nextlyVersion: "1.2.3",
       siteId: MACHINE_ID,
-      role: "local",
+      environment: "local",
       switchOn: true,
       env: {},
       fetch: recorder.fetch,
@@ -229,7 +229,7 @@ describe("what the sender sends", () => {
     const site = openSiteUsage({
       nextlyVersion: "1.2.3",
       siteId: SITE_ID,
-      role: "local",
+      environment: "local",
       switchOn: true,
       env: {},
       fetch: recorder.fetch,

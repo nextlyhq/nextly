@@ -5,6 +5,7 @@ import {
   TEST_RUNNER_MARKERS,
   openSiteUsage,
   resolveSiteUsage,
+  siteTestRun,
 } from "../index.js";
 
 import { SITE_ID, startReceiver, watchConnections } from "./usage-helpers.js";
@@ -95,6 +96,38 @@ describe("the site guard", () => {
   });
 });
 
+describe("whether the site's process is a test run", () => {
+  it.each(TEST_RUNNER_MARKERS)("says test-runner with %s set", name => {
+    expect(siteTestRun({ [name]: "1" })).toBe("test-runner");
+  });
+
+  it("says test-runner with NODE_ENV=test", () => {
+    expect(siteTestRun({ NODE_ENV: "test" })).toBe("test-runner");
+  });
+
+  it("says ci with CI set", () => {
+    expect(siteTestRun({ CI: "true" })).toBe("ci");
+  });
+
+  // Asked apart from the switch and a person's variables: a site that is off
+  // for those still keeps its milestones' record, a test run never does.
+  it("ignores the switch and a person's variables", () => {
+    expect(
+      siteTestRun({ DO_NOT_TRACK: "1", NEXTLY_TELEMETRY_DISABLED: "1" })
+    ).toBeNull();
+    expect(siteTestRun({ DO_NOT_TRACK: "1", CI: "1" })).toBe("ci");
+  });
+
+  it("is null for a host's markers alone", () => {
+    const env = Object.fromEntries(
+      Object.values(DEPLOY_BUILD_MARKERS)
+        .flat()
+        .map(name => [name, "1"])
+    );
+    expect(siteTestRun(env)).toBeNull();
+  });
+});
+
 describe("a site that is off opens no connection", () => {
   async function run(env: Record<string, string>, switchOn: boolean) {
     const receiver = await startReceiver();
@@ -104,7 +137,7 @@ describe("a site that is off opens no connection", () => {
       const session = openSiteUsage({
         nextlyVersion: "1.2.3",
         siteId: SITE_ID,
-        role: "production",
+        environment: "production",
         switchOn,
         env,
         endpoint: receiver.endpoint,

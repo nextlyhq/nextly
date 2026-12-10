@@ -180,6 +180,13 @@ export interface FirstAdminSetup {
    * is made, as on or off: a plain value Settings can change, never a lock.
    */
   storeUsageData(enabled: boolean): Promise<void>;
+  /**
+   * Record the first administrator, made, as the site's usage-data milestone
+   * with the switch as stored: the site sends it later from its own server,
+   * or never where the switch was stored off. Best effort: a failure here
+   * never fails the command.
+   */
+  recordUsageMilestone?(enabled: boolean): Promise<void>;
   spendSetupToken(): Promise<void>;
   /**
    * The id of the account with this email while it is an administrator
@@ -225,6 +232,12 @@ export async function createFirstAdministrator(
     // appear between them and the insert.
     const created = await setup.createAdministrator(details);
     if (created !== "created") return created;
+    try {
+      await setup.recordUsageMilestone?.(details.shareUsageData);
+    } catch {
+      // The account is made; a milestone that could not be recorded is the
+      // site's own record to start, never the command's failure.
+    }
     await setup.spendSetupToken();
     return "created";
   } finally {
@@ -391,6 +404,13 @@ export function firstAdminSetupFor(
         enabled,
         via: "first-admin-headless",
       });
+    },
+    // The milestone the site sends from its own server, as `not_asked`.
+    recordUsageMilestone: async enabled => {
+      const { recordHeadlessFirstAdmin } = await import(
+        "../../domains/usage-data/headless"
+      );
+      await recordHeadlessFirstAdmin(meta, { enabled, env });
     },
     // Web setup spends the stored token once it has its administrator; so
     // does the command, so no token is left to open setup again.

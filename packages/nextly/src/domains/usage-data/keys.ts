@@ -32,4 +32,15 @@ export const USAGE_META_KEYS = {
    * screen under that version, so only a later one is news to its people.
    */
   noticeBaseline: "usage.noticeBaseline",
+  /**
+   * The milestones the site has passed: when each passed and whether it was
+   * sent (`milestones`). Started once, by the first start of the release
+   * that sends them.
+   */
+  milestones: "usage.milestones",
+  /**
+   * The day of the last daily summary and what it said, with the claim that
+   * keeps two servers from both sending one that day (`summary`).
+   */
+  lastSummary: "usage.lastSummary",
 } as const satisfies Record<string, `usage.${string}`>;

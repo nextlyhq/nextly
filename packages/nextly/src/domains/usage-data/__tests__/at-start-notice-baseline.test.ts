@@ -9,6 +9,8 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { SITE_NOTICE_VERSION } from "@nextlyhq/telemetry";
+
 import { recordUsageIdentity } from "../at-start";
 import { USAGE_META_KEYS } from "../keys";
 
@@ -61,20 +63,22 @@ describe("the notice baseline at a site's first start", () => {
   });
 
   it("keeps none, and asks nothing of the administrators, once the site ID exists", async () => {
-    const meta = fakeMeta({ [USAGE_META_KEYS.siteId]: "a".repeat(32) });
+    // The milestones' record started too, which would ask on its own.
+    const meta = fakeMeta({
+      [USAGE_META_KEYS.siteId]: "a".repeat(32),
+      [USAGE_META_KEYS.milestones]: {},
+    });
     const hasAdministrator = vi.fn(async () => false);
     await recordUsageIdentity(meta, {}, hasAdministrator);
     expect(baselineOf(meta)).toBeUndefined();
     expect(hasAdministrator).not.toHaveBeenCalled();
   });
 
-  it("keeps none, and asks nothing of the administrators, on this release, which sends nothing", async () => {
+  it("keeps this release's version on a first start with no administrator, as this release sends", async () => {
     inForce.version = "release";
     const meta = fakeMeta();
-    const hasAdministrator = vi.fn(async () => false);
-    await recordUsageIdentity(meta, {}, hasAdministrator);
-    expect(baselineOf(meta)).toBeUndefined();
-    expect(hasAdministrator).not.toHaveBeenCalled();
+    await recordUsageIdentity(meta, {}, async () => false);
+    expect(baselineOf(meta)).toBe(SITE_NOTICE_VERSION);
     expect(meta.rows.has(USAGE_META_KEYS.siteId)).toBe(true);
   });
 

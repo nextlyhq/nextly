@@ -19,8 +19,11 @@
  * Version 3 gives `command_run` the environment of the site a command acted
  * on, where version 2 gave its role, and takes a command's name as typed
  * (`migrate:status`) until the command moves onto the operation list.
+ * Version 4 gives every site event the site's environment (`local`,
+ * `staging` or `production`), where version 3 gave its role, which also
+ * named a preview: a host's preview deployment is a staging site.
  */
-export const CATALOG_VERSION = 3;
+export const CATALOG_VERSION = 4;
 
 /**
  * The installer's and CLI's notice version. The notice is shown again on each
@@ -142,13 +145,11 @@ export const INSTALL_ERROR_CODES = [
 /** The CLI's exit codes, the same for every command. */
 export const EXIT_CODES = [0, 1, 2, 3, 4, 5, 130] as const;
 
-/** A site's role. */
-export const SITE_ROLES = [
-  "local",
-  "preview",
-  "staging",
-  "production",
-] as const;
+/**
+ * A running site's environment, as the site's own environment service
+ * answers it: a host's preview deployment is `staging`.
+ */
+export const SITE_ENVIRONMENTS = ["local", "staging", "production"] as const;
 
 /**
  * The environment of the site a CLI command acted on, as the site's own
@@ -289,7 +290,7 @@ type SiteBase = {
     readonly source: Enum<readonly ["site"]>;
     readonly catalog_version: Enum<readonly [typeof CATALOG_VERSION]>;
     readonly nextly_version: PatternProperty;
-    readonly role: Enum<typeof SITE_ROLES>;
+    readonly environment: Enum<typeof SITE_ENVIRONMENTS>;
   };
   readonly optional: Record<never, never>;
 };
@@ -426,7 +427,7 @@ export const SITE_BASE_PROPERTIES: SiteBase = {
     source: { type: "enum", values: ["site"] },
     catalog_version: { type: "enum", values: [CATALOG_VERSION] },
     nextly_version: VERSION,
-    role: { type: "enum", values: SITE_ROLES },
+    environment: { type: "enum", values: SITE_ENVIRONMENTS },
   },
   optional: {},
 };
