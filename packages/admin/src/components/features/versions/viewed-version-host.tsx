@@ -92,6 +92,7 @@ import {
   baselineOptions,
   baselineRefusalOf,
   CANDIDATE_BASELINES,
+  comparedWithPhrase,
   PREVIOUS_BASELINE,
   sameLocaleVersions,
   useOfferedBaselines,
@@ -687,6 +688,7 @@ function VersionContent({
   order,
   current,
   restoreField,
+  comparedWith,
 }: {
   viewing: ViewedVersion;
   fields: FieldConfig[];
@@ -696,6 +698,8 @@ function VersionContent({
   current: string | null;
   /** "Restore this field" on each changed field, where restore is offered. */
   restoreField?: VersionFieldRestore;
+  /** What the version is compared with, as a sentence names it. */
+  comparedWith: string;
 }) {
   const outerLocale = useEntryLocale();
   const { getLocale, defaultLocale } = useLocalization();
@@ -756,6 +760,7 @@ function VersionContent({
               current={current}
               showUnchanged={showUnchanged}
               onToggleUnchanged={() => setShowUnchanged(v => !v)}
+              comparedWith={comparedWith}
               {...(restoreField ? { restoreField } : {})}
             />
           ) : (
@@ -1009,6 +1014,10 @@ function ViewedVersionFrame({
             changes={changes}
             order={order}
             current={current}
+            comparedWith={comparedWithPhrase(
+              // The shown version named as its own baseline reads as the default.
+              compare === viewing.versionNo ? PREVIOUS_BASELINE : compare
+            )}
             {...(restoreField ? { restoreField } : {})}
           />
           {actions ? (

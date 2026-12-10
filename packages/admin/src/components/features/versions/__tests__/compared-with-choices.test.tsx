@@ -14,6 +14,7 @@ vi.mock("@admin/hooks/queries/useVersions", () => ({
 
 import {
   baselineOptions,
+  comparedWithPhrase,
   openingPair,
   useOfferedBaselines,
 } from "../version-pairing";
@@ -249,5 +250,18 @@ describe("openingPair", () => {
       to: 6,
       fallback: { kind: "pair", from: 2, to: 6 },
     });
+  });
+});
+
+describe("comparedWithPhrase", () => {
+  it("names what a version is compared with, as a sentence does", () => {
+    expect(comparedWithPhrase("previous")).toBe("the version before it");
+    expect(comparedWithPhrase("published")).toBe("what is published");
+    expect(comparedWithPhrase("draft")).toBe("the current draft");
+    expect(comparedWithPhrase("last-viewed")).toBe(
+      "the version you last looked at"
+    );
+    expect(comparedWithPhrase("since-approved")).toBe("since approved");
+    expect(comparedWithPhrase(3)).toBe("version 3");
   });
 });

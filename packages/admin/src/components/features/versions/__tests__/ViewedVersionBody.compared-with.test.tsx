@@ -376,6 +376,22 @@ describe("a past version's Compared with picker", () => {
     expect(changedCards()).toEqual(["Body, changed"]);
   });
 
+  it("says what it compared with when nothing changed", async () => {
+    // The current draft holds exactly what version 4 does.
+    PAIRS["4-6"] = comparison(4, 6, []);
+    try {
+      at("/admin/collections/posts/e1?history=1&version=4&compare=draft");
+      renderVersion();
+
+      expect(
+        await screen.findByText("No changes from the current draft.")
+      ).toBeInTheDocument();
+      expect(screen.getByText("0 of 4 fields changed")).toBeInTheDocument();
+    } finally {
+      PAIRS["4-6"] = comparison(4, 6, ["slug"]);
+    }
+  });
+
   it("keeps the baseline across a reload: the address names it", async () => {
     at("/admin/collections/posts/e1?history=1&version=4&compare=draft");
     renderVersion();

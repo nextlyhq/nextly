@@ -264,6 +264,23 @@ export function baselineChoiceLabel(name: ServerBaseline): string {
   return CHOICE_LABEL[name] ?? baselineLabel(name);
 }
 
+/** How a sentence names core's baselines; another reads by its name. */
+const CHOICE_PHRASE: Readonly<Record<string, string>> = {
+  [PREVIOUS_BASELINE]: "the version before it",
+  published: "what is published",
+  draft: "the current draft",
+  "last-viewed": "the version you last looked at",
+};
+
+/**
+ * What a version is compared with, as a sentence names it: "No changes from
+ * the current draft." A version by number reads "version 3".
+ */
+export function comparedWithPhrase(choice: ServerBaseline | number): string {
+  if (typeof choice === "number") return `version ${choice}`;
+  return CHOICE_PHRASE[choice] ?? baselineLabel(choice).toLowerCase();
+}
+
 /** One choice in a "Compared with" picker. */
 export interface ComparisonOption {
   /** A baseline's name, or a version's number as text. */
