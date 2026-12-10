@@ -7,9 +7,8 @@
  * Which version is in force is set per case by mocking the one module that
  * answers it; the case for this release's own gate runs it unmocked.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
-
 import { SITE_NOTICE_VERSION } from "@nextlyhq/telemetry";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { recordUsageIdentity } from "../at-start";
 import { USAGE_META_KEYS } from "../keys";
