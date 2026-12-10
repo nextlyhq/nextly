@@ -318,7 +318,12 @@ export async function sendSiteUsage(
   const mayRecord = !held.held || held.holdsWaiting;
   if (record !== null && mayRecord && !milestonesSettled(record)) {
     await firstAdminMilestone(run, record);
-    if (ask.mutating || ask.firstAdmin !== undefined || owed) {
+    // Asked after a request that could have changed the site, with the
+    // summary's counts, and on every run while the site is not sending, so a
+    // milestone passed while off (a publish a scheduled job made, with no
+    // request that changed anything) is recorded as such before the site
+    // could be sending again.
+    if (ask.mutating || ask.firstAdmin !== undefined || owed || !run.sends) {
       record = (await readMilestones(deps.meta)) ?? record;
       await contentMilestones(run, record);
     }

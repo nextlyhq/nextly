@@ -177,6 +177,18 @@ describe("a first administrator made headless", () => {
     });
   });
 
+  it.each([
+    ["CI", { CI: "true" }],
+    ["a test runner", { VITEST: "true" }],
+  ])("made under %s: recorded as never to be sent", async (_, env) => {
+    const meta = fakeMeta({ [USAGE_META_KEYS.milestones]: {} });
+    await recordHeadlessFirstAdmin(meta, { enabled: true, env, now: NOW });
+    expect((await readMilestones(meta))?.admin_first_opened).toEqual({
+      at: AT,
+      outcome: "not-sent",
+    });
+  });
+
   it("starts the record as a new site's where none is", async () => {
     const meta = fakeMeta();
     await recordHeadlessFirstAdmin(meta, { enabled: true, env: {}, now: NOW });

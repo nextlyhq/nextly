@@ -185,6 +185,38 @@ describe("a held site", () => {
   });
 });
 
+describe("a site not sending", () => {
+  it("records a milestone that passed with no request that changed anything as never to be sent", async () => {
+    // A scheduled job published while the switch was off; only reads came.
+    const meta = site({
+      [USAGE_META_KEYS.enabled]: {
+        changeId: "c",
+        enabled: false,
+        changedAt: "2026-12-09T08:00:00.000Z",
+        changedBy: null,
+        via: "settings",
+      },
+    });
+    const net = recorder();
+    await sendSiteUsage(
+      deps(meta, {
+        counts: async () => ({
+          collections: 1,
+          singles: 0,
+          publishedDocuments: 1,
+        }),
+        session: { fetch: net.fetch },
+      }),
+      { mutating: false }
+    );
+    expect(net.calls).not.toHaveBeenCalled();
+    expect(await readMilestones(meta)).toMatchObject({
+      first_collection_created: { outcome: "not-sent" },
+      first_page_published: { outcome: "not-sent" },
+    });
+  });
+});
+
 describe("debug mode", () => {
   it("prints each event, sends nothing, and still records and claims", async () => {
     const meta = site();

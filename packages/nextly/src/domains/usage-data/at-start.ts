@@ -108,11 +108,16 @@ export async function recordUsageIdentity(
     // The next start keeps it.
   }
   try {
-    await keepMilestoneBaseline(
-      meta,
-      () => milestonesAlreadyPassed(hasAdministrator, counts),
-      new Date()
-    );
+    // A test run records nothing of the site's milestones; the site's first
+    // run after a request starts the record where a start did not.
+    const { siteTestRun } = await import("@nextlyhq/telemetry");
+    if (siteTestRun(env) === null) {
+      await keepMilestoneBaseline(
+        meta,
+        () => milestonesAlreadyPassed(hasAdministrator, counts),
+        new Date()
+      );
+    }
   } catch {
     // The next start, or the site's first run after a request, starts it.
   }

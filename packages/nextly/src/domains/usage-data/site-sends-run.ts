@@ -119,21 +119,30 @@ export async function runSiteUsage(ask: SiteUsageAsk): Promise<void> {
     import("../environments/held/gate"),
     import("./site-facts"),
   ]);
-  const progress = await sendSiteUsage(
-    {
-      meta: getService("metaService"),
-      env,
-      now: () => now,
-      nextlyVersion: getCoreVersion(),
-      database: adapter.dialect,
-      hasAdministrator: () =>
-        administratorExists(adapter, getDialectTables(adapter.dialect)),
-      held: () => siteHeldGate.now(),
-      environment: async () => (await currentSiteEnvironment()).environment,
-      counts: () => readSiteCounts(adapter),
-      plugins: () => configuredPluginNames(getService("config").plugins),
-    },
-    ask
-  );
+  let progress: SiteUsageProgress | null;
+  try {
+    progress = await sendSiteUsage(
+      {
+        meta: getService("metaService"),
+        env,
+        now: () => now,
+        nextlyVersion: getCoreVersion(),
+        database: adapter.dialect,
+        hasAdministrator: () =>
+          administratorExists(adapter, getDialectTables(adapter.dialect)),
+        held: () => siteHeldGate.now(),
+        environment: async () => (await currentSiteEnvironment()).environment,
+        counts: () => readSiteCounts(adapter),
+        plugins: () => configuredPluginNames(getService("config").plugins),
+      },
+      ask
+    );
+  } catch (error) {
+    // A run that failed (a count the database refused) is tried again after
+    // a request that could change something, or a few minutes on: not after
+    // every read, each failing the same way.
+    note.quietUntil = now.getTime() + QUIET_MS;
+    throw error;
+  }
   if (progress !== null) Object.assign(note, noteAfter(note, progress, now));
 }

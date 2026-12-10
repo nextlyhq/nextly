@@ -31,10 +31,14 @@ type AfterFn = (callback: () => void | Promise<void>) => void;
 /** How a run is started once the response is on its way. */
 export type ScheduleRun = (run: () => Promise<void>) => void;
 
-/** The asks not yet taken by a run, and whether one is running. */
+/**
+ * The asks not yet taken by a run, whether one is running, and a first
+ * administrator whose run failed, kept for the next request's run.
+ */
 interface Pending {
   ask: SiteUsageAsk | null;
   running: boolean;
+  retained: SiteUsageAsk["firstAdmin"];
 }
 
 // On `globalThis`: a Next.js server holds several copies of a module, and
@@ -44,7 +48,11 @@ const globalForOffer = globalThis as unknown as {
 };
 
 function pending(): Pending {
-  globalForOffer.__nextly_siteUsageOffer_v1 ??= { ask: null, running: false };
+  globalForOffer.__nextly_siteUsageOffer_v1 ??= {
+    ask: null,
+    running: false,
+    retained: undefined,
+  };
   return globalForOffer.__nextly_siteUsageOffer_v1;
 }
 
@@ -84,6 +92,9 @@ const afterResponse: ScheduleRun = run => {
 /**
  * Take every ask in turn until none is left. Its failure is its own: the
  * response has gone, and a run that fails is tried again by the next request.
+ * A first administrator's answer a failed run carried is kept for that next
+ * run, not tried again in this one; the milestone's record keeps it from
+ * being sent twice should the failure have come after it was recorded.
  */
 async function runPending(
   runOne: (ask: SiteUsageAsk) => Promise<void>
@@ -99,6 +110,7 @@ async function runPending(
         await runOne(ask);
       } catch {
         // Nothing is said about usage data, and nothing waits on it.
+        if (ask.firstAdmin) state.retained = ask.firstAdmin;
       }
     }
   } finally {
@@ -130,11 +142,19 @@ export function offerSiteUsage(
 ): void {
   try {
     if (!siteSendsUsageData()) return;
-    const state = pending();
-    state.ask = merged(state.ask, ask);
-    (options.schedule ?? afterResponse)(() =>
-      runPending(options.run ?? siteRun)
-    );
+    // Noted only once this request's response has gone, so a run already
+    // going for another request never takes an ask whose response is still
+    // being made.
+    (options.schedule ?? afterResponse)(() => {
+      const state = pending();
+      const retained = state.retained;
+      state.retained = undefined;
+      state.ask = merged(
+        state.ask,
+        retained && !ask.firstAdmin ? { ...ask, firstAdmin: retained } : ask
+      );
+      return runPending(options.run ?? siteRun);
+    });
   } catch {
     // Never into the request.
   }
@@ -142,5 +162,9 @@ export function offerSiteUsage(
 
 /** For tests: forget what is pending. */
 export function resetSiteUsageOffer(): void {
-  globalForOffer.__nextly_siteUsageOffer_v1 = { ask: null, running: false };
+  globalForOffer.__nextly_siteUsageOffer_v1 = {
+    ask: null,
+    running: false,
+    retained: undefined,
+  };
 }

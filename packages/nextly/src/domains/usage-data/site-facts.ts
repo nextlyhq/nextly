@@ -14,8 +14,10 @@
  * Single with the lifecycle whose document is `published`. A Single without
  * the lifecycle is not counted: its document is made by the first read of it,
  * from its defaults, which publishes nothing anyone wrote. Each table is
- * counted in the database, one count per collection or Single; a table that
- * cannot be counted (not migrated yet) counts as none.
+ * counted in the database, one count per collection or Single. A count that
+ * fails fails the whole reading rather than reading as none: a summary then
+ * waits for a reading that worked, and an existing site's milestone record
+ * takes every milestone as passed rather than one it could not see.
  *
  * Core reads the configured plugins generically, by package name: it knows
  * nothing of any plugin, and which collection belongs to which plugin plays
@@ -70,19 +72,6 @@ async function registryRows(
   return read.call(registry);
 }
 
-/** A table's count, or 0 where it cannot be counted. */
-async function countOr0(
-  adapter: CountingAdapter,
-  table: string,
-  options?: typeof PUBLISHED
-): Promise<number> {
-  try {
-    return await adapter.count(table, options);
-  } catch {
-    return 0;
-  }
-}
-
 /** How many published documents the registries' rows hold, as above. */
 async function countPublishedDocuments(
   adapter: CountingAdapter,
@@ -93,15 +82,14 @@ async function countPublishedDocuments(
   // One at a time: a site with many collections must not take that many of
   // the pool's connections after a response.
   for (const collection of collections) {
-    total += await countOr0(
-      adapter,
+    total += await adapter.count(
       collection.tableName,
       collection.status ? PUBLISHED : undefined
     );
   }
   for (const single of singles) {
     if (!single.status) continue;
-    total += Math.min(1, await countOr0(adapter, single.tableName, PUBLISHED));
+    total += Math.min(1, await adapter.count(single.tableName, PUBLISHED));
   }
   return total;
 }

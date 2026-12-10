@@ -82,6 +82,17 @@ describe("the notice baseline at a site's first start", () => {
     expect(meta.rows.has(USAGE_META_KEYS.siteId)).toBe(true);
   });
 
+  it("starts no milestone record under a test run, and still makes the site ID", async () => {
+    const meta = fakeMeta();
+    await recordUsageIdentity(meta, { CI: "1" }, async () => false);
+    expect(meta.rows.has(USAGE_META_KEYS.milestones)).toBe(false);
+    expect(meta.rows.has(USAGE_META_KEYS.siteId)).toBe(true);
+    // The control: the same start outside a test run starts it.
+    const other = fakeMeta();
+    await recordUsageIdentity(other, {}, async () => false);
+    expect(other.rows.has(USAGE_META_KEYS.milestones)).toBe(true);
+  });
+
   it("still makes the site ID when the administrator question fails, keeping no baseline", async () => {
     const meta = fakeMeta();
     await recordUsageIdentity(meta, {}, async () => {

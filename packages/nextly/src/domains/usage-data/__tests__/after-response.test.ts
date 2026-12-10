@@ -61,6 +61,56 @@ describe("offering the site's usage data a turn", () => {
     ]);
   });
 
+  it("takes no ask into a run before that ask's own response has gone", async () => {
+    const { runs, schedule } = heldSchedule();
+    const seen: SiteUsageAsk[] = [];
+    let release = () => {};
+    const run = vi.fn(async (ask: SiteUsageAsk) => {
+      seen.push(ask);
+      if (seen.length === 1) await new Promise<void>(r => (release = r));
+    });
+    offerSiteUsage({ mutating: false }, { schedule, run });
+    const first = runs[0]?.();
+    // Setup offers the first administrator while its own response is still
+    // being made: the run going for another request must not take it.
+    offerSiteUsage(
+      { mutating: true, firstAdmin: { heardFrom: "search" } },
+      { schedule, run }
+    );
+    release();
+    await first;
+    expect(seen).toEqual([{ mutating: false }]);
+    // Its response gone, its own run takes it.
+    await runs[1]?.();
+    expect(seen).toEqual([
+      { mutating: false },
+      { mutating: true, firstAdmin: { heardFrom: "search" } },
+    ]);
+  });
+
+  it("keeps a failed run's first administrator for the next request, not this run", async () => {
+    const { runs, schedule } = heldSchedule();
+    const seen: SiteUsageAsk[] = [];
+    let fails = true;
+    const run = vi.fn(async (ask: SiteUsageAsk) => {
+      seen.push(ask);
+      if (fails) throw new Error("the database went away");
+    });
+    offerSiteUsage(
+      { mutating: true, firstAdmin: { heardFrom: "friend" } },
+      { schedule, run }
+    );
+    await runs[0]?.();
+    expect(seen).toHaveLength(1);
+    fails = false;
+    offerSiteUsage({ mutating: false }, { schedule, run });
+    await runs[1]?.();
+    expect(seen[1]).toEqual({
+      mutating: false,
+      firstAdmin: { heardFrom: "friend" },
+    });
+  });
+
   it("never lets a failing run reach the request", async () => {
     const { runs, schedule } = heldSchedule();
     const run = vi.fn(async () => {

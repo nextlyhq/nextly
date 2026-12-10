@@ -53,7 +53,7 @@ export async function headlessUsageStart(input: {
  * account is made: `waiting` while the switch was stored on, for the site to
  * send from its own server after its next request (as `not_asked`, since no
  * screen asked), with who ran the command; `not-sent` while it was stored
- * off, never to be sent. The command itself sends nothing: what decides
+ * off, or where the command ran as a test run, never to be sent. The command itself sends nothing: what decides
  * whether the site shares (its server's variables, whether it is held) is
  * the site's to read when it runs.
  *
@@ -71,14 +71,17 @@ export async function recordHeadlessFirstAdmin(
   const now = input.now ?? new Date();
   const at = now.toISOString();
   await keepMilestoneBaseline(meta, () => Promise.resolve([]), now);
-  if (!input.enabled) {
+  const { detectAgent, siteTestRun } = await import("@nextlyhq/telemetry");
+  // Made by a test run (a test runner, or `CI`): never to be sent, as the
+  // site's own test runs never send. Recorded, so the site does not take it
+  // for a milestone still ahead of it.
+  if (!input.enabled || siteTestRun(input.env) !== null) {
     await recordMilestone(meta, "admin_first_opened", {
       at,
       outcome: "not-sent",
     });
     return;
   }
-  const { detectAgent } = await import("@nextlyhq/telemetry");
   const by = detectAgent(input.env);
   await recordMilestone(meta, "admin_first_opened", {
     at,
