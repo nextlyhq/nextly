@@ -5,7 +5,7 @@
  * Each case is a row as one of the two trails stores it; the names the read
  * would resolve are handed in. A row that names nobody is never blank.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 
 import {
   ACTIVITY_SOURCE_LABELS,
@@ -17,6 +17,7 @@ import {
   rowActor,
   type ActorKind,
   type ActorNames,
+  type MachineActorType,
   type StoredActorColumns,
 } from "../actor-kinds";
 
@@ -179,6 +180,7 @@ describe("rows that name nobody", () => {
 
   it("a failed sign-in reads Someone (not signed in), under People", () => {
     const actor = rowActor({
+      trail: "security",
       actorType: "anonymous",
       actorId: null,
       kind: "login-failed",
@@ -192,6 +194,7 @@ describe("rows that name nobody", () => {
     // It may well come from a signed-in browser, so "not signed in" would
     // claim what the row cannot know.
     const actor = rowActor({
+      trail: "security",
       actorType: "anonymous",
       actorId: null,
       kind: "csrf-failed",
@@ -235,6 +238,52 @@ describe("a person who no longer exists", () => {
     expect(actorWording(actor, { name: null })).toBe(
       "Claude Code, for Deleted user"
     );
+  });
+});
+
+describe("a plugin-defined person", () => {
+  const principal = {
+    actorType: "shop:customer",
+    actorId: null,
+    actorPrincipalKind: "shop:customer",
+    actorPrincipalId: "ana@example.com",
+  };
+
+  it("reads as their kind and plugin with the read's mark, never their id, and never Deleted user", () => {
+    const actor = rowActor(principal);
+    expect(actor.kind).toBe("person");
+    expect(actor.source).toBe("people");
+    expect(actorWording(actor, { principalMark: "3f2a1c" })).toBe(
+      "Customer 3f2a1c (shop)"
+    );
+    // With no mark given, still their kind, never an account that is gone.
+    expect(actorWording(actor)).toBe("Customer (shop)");
+  });
+
+  it("an agent acting for one names them the same way", () => {
+    const actor = rowActor({ ...principal, agentName: "Claude Code" });
+    expect(actor.kind).toBe("agent");
+    expect(actorWording(actor, { principalMark: "3f2a1c" })).toBe(
+      "Claude Code, for Customer 3f2a1c (shop)"
+    );
+  });
+
+  it("reads Deleted user once erased, whatever mark is given", () => {
+    const actor = rowActor({
+      ...principal,
+      actorPrincipalId: "digest-of-the-erased",
+      identityErased: true,
+    });
+    expect(actorWording(actor, { principalMark: "3f2a1c" })).toBe(
+      "Deleted user"
+    );
+  });
+
+  it("leaves a person's row as it was", () => {
+    const actor = rowActor({ actorType: "staff", actorId: PERSON_ID });
+    expect(actor.principal).toBeNull();
+    expect(actorWording(actor, { name: "Sara Malik" })).toBe("Sara Malik");
+    expect(actorWording(actor, { name: null })).toBe("Deleted user");
   });
 });
 
@@ -293,6 +342,24 @@ describe("the rest of the wording", () => {
     );
   });
 
+  it("names an agent through a key whose maker and key are both gone for a deleted API key", () => {
+    const actor = rowActor({
+      actorType: "apiKey",
+      actorId: "0123456789abcdef01234567",
+      agentName: "Cursor",
+    });
+    // Neither a maker nor a key name is left: the key is what is gone, not a
+    // person, so the row does not say a user was deleted.
+    expect(actorWording(actor, {})).toBe("Cursor, for a deleted API key");
+    expect(actorWording(actor, { name: null, forPerson: null })).toBe(
+      "Cursor, for a deleted API key"
+    );
+    // The control: while the key stands, it is named.
+    expect(actorWording(actor, { name: "Website build" })).toBe(
+      "Cursor, for API key Website build"
+    );
+  });
+
   it("words a deployment with no commit, and a machine", () => {
     expect(
       actorWording(
@@ -327,5 +394,22 @@ describe("the rest of the wording", () => {
         name: "Nightly import",
       })
     ).toBe("Nightly import, for Deleted user");
+  });
+});
+
+describe("the machinery's stored actor values", () => {
+  it("are the four actor kinds stored under their own id, read from the kinds", () => {
+    expectTypeOf<MachineActorType>().toEqualTypeOf<
+      "automation" | "release" | "plugin" | "deployment"
+    >();
+    // Each is read back as the kind of its own name.
+    for (const value of [
+      "automation",
+      "release",
+      "plugin",
+      "deployment",
+    ] satisfies MachineActorType[]) {
+      expect(rowActor({ actorType: value, actorId: "x" }).kind).toBe(value);
+    }
   });
 });

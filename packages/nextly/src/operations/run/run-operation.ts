@@ -1,0 +1,739 @@
+/**
+ * The one path every operation runs through, whichever door asked:
+ *
+ * 1. parse the input against the operation's schema;
+ * 2. refuse a door the operation does not declare (the chat door only for an
+ *    operation chat apps may see);
+ * 3. decide its access (`access.ts`): who asks paired with the door, then the
+ *    person's permission, or one of the two kinds that run without access
+ *    checks;
+ * 4. plan the run (by reading only): what changes, what it sets off, its
+ *    level, an ID and a fingerprint;
+ * 5. for a run bound to a plan, compare the fresh plan's fingerprint with
+ *    the plan's;
+ * 6. hand the plan to the approval rules, a dry run's included, and go on
+ *    only on an exact "run" (or, for a dry run, "hold"); a bound run whose
+ *    plan changed is asked about as a dry run, and refused, with the fresh
+ *    plan where the rules would show one;
+ * 7. for a dry run, return the plan; otherwise run the operation's own code,
+ *    through the service that owns the data.
+ *
+ * Every check before step 7 is a precondition: each runs before anything is
+ * changed, and before any later step reads the site's data. A refusal ends
+ * the run with exit 2 and names what to fix, and carries no plan, nor
+ * anything the plan read, except a changed plan's refusal to a caller the
+ * rules would show it to: a caller the rules refuse learns nothing of the
+ * target. Input that does not parse, and a failure, the rules' own included,
+ * end it with 1. A door renders the outcome its own way.
+ *
+ * This module is the only caller of an operation's `plan` and `run`: the
+ * list's view leaves them out, and its `run` calls this.
+ *
+ * @module operations/run/run-operation
+ * @experimental
+ */
+import {
+  approvalsNotAvailable,
+  operationDoorRefused,
+  operationPlanChanged,
+  operationStoppedAtChangedTarget,
+} from "../../cli/errors/areas/operations";
+import { CliError } from "../../cli/errors/cli-error";
+import { failureCode } from "../../domains/audit/system-run";
+import { NextlyError } from "../../errors/nextly-error";
+import { getNextlyLogger } from "../../observability/logger";
+import type {
+  Door,
+  OperationAccess,
+  OperationContext,
+  OperationDefinition,
+  OperationPlan,
+  OperationRunContext,
+} from "../definition";
+import type { ListedOperation } from "../list";
+
+import { accessFor } from "./access";
+import type { OperationRunActivityOutcome, OperationRunRow } from "./activity";
+import type {
+  ApprovalAnswer,
+  ApprovalQuestion,
+  ApprovalRequestRef,
+} from "./approval";
+import { makePlan } from "./plan";
+import { boundedSite } from "./site-boundary";
+import {
+  RUN_EXIT_CODES,
+  type OperationRunDependencies,
+  type OperationRunOutcome,
+  type OperationRunRequest,
+  type OperationRunStatus,
+  type RunCaller,
+} from "./request";
+
+/** An operation as the list holds it, with its own code, which only this path reads. */
+export type RunnableOperation = ListedOperation &
+  Pick<OperationDefinition, "plan" | "run">;
+
+/**
+ * The outcome `status` ends with, its exit code read from the one table. A
+ * refusal never carries a plan, whatever it was handed: what the plan read is
+ * for someone the run may go ahead for.
+ */
+function ended(
+  status: OperationRunStatus,
+  rest: Omit<OperationRunOutcome, "status" | "exitCode" | "result"> & {
+    result?: unknown;
+  } = {}
+): OperationRunOutcome {
+  const { plan, ...others } = rest;
+  return {
+    status,
+    exitCode: RUN_EXIT_CODES[status],
+    result: null,
+    ...others,
+    ...(plan === undefined || status === "refused" ? {} : { plan }),
+  };
+}
+
+/** The issues a schema found, as one line each: `path: message`. */
+function issueLines(
+  issues: ReadonlyArray<{
+    readonly message: string;
+    readonly path?: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }>;
+  }>
+): string[] {
+  return issues.map(issue => {
+    const path = (issue.path ?? [])
+      .map(part => String(typeof part === "object" ? part.key : part))
+      .join(".");
+    return path.length > 0 ? `${path}: ${issue.message}` : issue.message;
+  });
+}
+
+/**
+ * The input parsed by `op`'s schema, or the refusal naming what is wrong with
+ * it. A schema that throws rather than answers is a failure, not bad input.
+ */
+async function parsedInput(
+  op: RunnableOperation,
+  raw: unknown
+): Promise<{ value: unknown } | { outcome: OperationRunOutcome }> {
+  let result: Awaited<ReturnType<(typeof op.input)["~standard"]["validate"]>>;
+  try {
+    result = await op.input["~standard"].validate(raw);
+  } catch (error) {
+    return { outcome: ended("failed", { error }) };
+  }
+  if (result.issues === undefined) return { value: result.value };
+  const lines = issueLines(result.issues);
+  return {
+    outcome: ended("invalid", {
+      error: NextlyError.invalidInput({
+        message: `The input for \`nextly ${op.command.join(" ")}\` is not valid. ${lines.join("; ")}.`,
+        logContext: { operation: op.id, issues: lines },
+      }),
+    }),
+  };
+}
+
+/** Bad input of the request's own shape: a dry run or a binding the operation can't take. */
+function requestProblem(
+  op: RunnableOperation,
+  request: OperationRunRequest
+): OperationRunOutcome | undefined {
+  const words = `\`nextly ${op.command.join(" ")}\``;
+  if (request.operation !== op.id) {
+    return ended("invalid", {
+      error: NextlyError.invalidInput({
+        message: `The request names the operation "${request.operation}", not ${words} (${op.id}). Nothing was read or changed.`,
+        logContext: { asked: request.operation, operation: op.id },
+      }),
+    });
+  }
+  if (request.dryRun === true && !op.dryRun) {
+    return ended("invalid", {
+      error: NextlyError.invalidInput({
+        message: `${words} offers no dry run. Nothing was read or changed.`,
+        logContext: { operation: op.id },
+      }),
+    });
+  }
+  if (request.boundTo !== undefined && op.plan === undefined) {
+    return ended("invalid", {
+      error: NextlyError.invalidInput({
+        message: `${words} makes no plan, so a run of it can't be bound to one. Nothing was read or changed.`,
+        logContext: { operation: op.id },
+      }),
+    });
+  }
+  return undefined;
+}
+
+/**
+ * The plan for this run, or null for an operation that makes none (a plain
+ * read); or the failure that stopped planning.
+ */
+async function planFor(
+  op: RunnableOperation,
+  context: OperationContext,
+  input: unknown,
+  made: PlansMade
+): Promise<{ plan: OperationPlan | null } | { outcome: OperationRunOutcome }> {
+  if (op.plan === undefined) return { plan: null };
+  let phase: Phase<OperationContext> | undefined;
+  try {
+    // Inside the `try`: a door's handle that can't be read ends the plan as
+    // a failure, never as a throw out of the run.
+    phase = inPhase(context, "plan");
+    const draft = await op.plan(phase.context, input);
+    const plan = makePlan(op, input, draft);
+    made.latest = plan;
+    return { plan };
+  } catch (error) {
+    return { outcome: ended("failed", { error }) };
+  } finally {
+    await phase?.close();
+  }
+}
+
+/**
+ * What the operation's own code is given, once its access is decided: the
+ * door, the access, and the door's handle to the site's data for that access.
+ * Project work reaches no site data, so no handle is asked for it.
+ */
+function contextFor(
+  request: OperationRunRequest,
+  access: OperationAccess,
+  dependencies: OperationRunDependencies
+): OperationContext | { outcome: OperationRunOutcome } {
+  if (access.kind === "project" || dependencies.site === undefined) {
+    return { door: request.door, access, site: null };
+  }
+  try {
+    return {
+      door: request.door,
+      access,
+      site: dependencies.site.forAccess(access),
+    };
+  } catch (error) {
+    return { outcome: ended("failed", { error }) };
+  }
+}
+
+/** One phase's context, and how to end the phase (`BoundedHandle.close`). */
+interface Phase<C extends OperationContext> {
+  readonly context: C;
+  readonly close: () => Promise<NextlyError | undefined>;
+}
+
+const NOTHING_HELD = (): Promise<undefined> => Promise.resolve(undefined);
+
+/**
+ * `context` as one phase of the run is given it: the site's data held to the
+ * boundary of that phase (`site-boundary.ts`): read-only while planning, and
+ * for the run, handing the plan's version to the write of its own entry.
+ */
+function inPhase<C extends OperationContext>(
+  context: C,
+  phase: "plan" | "run"
+): Phase<C> {
+  if (context.site === null || context.access.kind === "project") {
+    return { context, close: NOTHING_HELD };
+  }
+  const plan =
+    "plan" in context ? (context.plan as OperationPlan | null) : null;
+  const handle = boundedSite(context.site, {
+    phase,
+    access: context.access,
+    ...(plan?.version === undefined ? {} : { version: plan.version }),
+  });
+  return { context: { ...context, site: handle.site }, close: handle.close };
+}
+
+/**
+ * The plans made for one request, whatever its outcome shows. The run's
+ * Activity log row names the latest even where the outcome withholds it, and
+ * takes its level from the one the run went ahead on.
+ */
+interface PlansMade {
+  /** The latest made: the run's own, or the fresh one a changed target's refusal made. */
+  latest: OperationPlan | null;
+  /**
+   * The plan the run went ahead on, once it did. A fresh plan made after it
+   * stopped can read lower (a draft the run published now plans as a read),
+   * but what the run may have changed is judged by this one.
+   */
+  ran: OperationPlan | null;
+}
+
+/** The plan an outcome carries: none for an operation that makes none. */
+function withPlan(plan: OperationPlan | null): { plan?: OperationPlan } {
+  return plan === null ? {} : { plan };
+}
+
+/** A request that passed every check before planning: its parsed input and its access. */
+interface Checked {
+  readonly input: unknown;
+  readonly access: OperationAccess;
+}
+
+/**
+ * The doors `op` runs on: those it declares, the chat door only when chat
+ * apps may see it.
+ */
+function doorsOf(op: RunnableOperation): readonly Door[] {
+  return op.doors.filter(door => door !== "chat" || op.chatExposed);
+}
+
+/**
+ * The checks before anything is read: the request's shape, the input, the
+ * door, then the access, in that order. Each is a precondition, so a refusal
+ * here comes before the operation's own code is called at all.
+ */
+async function checked(
+  op: RunnableOperation,
+  request: OperationRunRequest
+): Promise<Checked | { outcome: OperationRunOutcome }> {
+  const shapeProblem = requestProblem(op, request);
+  if (shapeProblem !== undefined) return { outcome: shapeProblem };
+
+  const parsed = await parsedInput(op, request.input);
+  if ("outcome" in parsed) return parsed;
+
+  const doors = doorsOf(op);
+  if (!doors.includes(request.door)) {
+    return {
+      outcome: ended("refused", {
+        error: operationDoorRefused(op.command, request.door, doors),
+      }),
+    };
+  }
+
+  const access = await accessFor(op, request.door, request.caller);
+  if (access.kind === "refused") {
+    return { outcome: ended("refused", { error: access.error }) };
+  }
+  return { input: parsed.value, access: access.access };
+}
+
+/**
+ * Who asks, as the rules are told it. An unresolved asker is refused when
+ * the access is decided, before the rules are asked; refused here too should
+ * one reach them another way.
+ */
+function askerOf(caller: RunCaller): ApprovalQuestion["caller"] {
+  if (caller.kind === "unresolved") {
+    throw NextlyError.internal({
+      logContext: { reason: "an unresolved asker reached the approval rules" },
+    });
+  }
+  return caller.kind;
+}
+
+/**
+ * What the approval rules are asked: the run's level from its plan (raised
+ * by its input and target), or the declared one for a read with no plan.
+ */
+function approvalQuestion(
+  op: RunnableOperation,
+  request: OperationRunRequest,
+  plan: OperationPlan | null,
+  dryRun: boolean
+): ApprovalQuestion {
+  return {
+    operation: { id: op.id, command: op.command },
+    door: request.door,
+    caller: askerOf(request.caller),
+    level: plan?.level ?? op.level,
+    alwaysAllow: plan?.alwaysAllow ?? op.alwaysAllow,
+    effects: op.effects,
+    triggers: plan?.triggers ?? [],
+    planId: plan?.id ?? null,
+    dryRun,
+  };
+}
+
+/** Whether `value` is an approval request as the rules must hand one back. */
+function isApprovalRequest(value: unknown): value is ApprovalRequestRef {
+  if (typeof value !== "object" || value === null) return false;
+  const request = value as Record<string, unknown>;
+  return (
+    typeof request.id === "string" &&
+    typeof request.link === "string" &&
+    typeof request.expiresAt === "string" &&
+    request.state === "waiting"
+  );
+}
+
+/**
+ * The rules' answer as the path obeys it. Only an exact "run", a "hold" with
+ * its request, or a "refuse" with its error is read as given; anything else
+ * (another spelling, no answer, a hold without a request) is a refusal, since
+ * rules written in plain JavaScript can hand back anything.
+ */
+function obeyed(answer: unknown): ApprovalAnswer | undefined {
+  if (typeof answer !== "object" || answer === null) return undefined;
+  const given = answer as Record<string, unknown>;
+  if (given.kind === "run") return { kind: "run" };
+  if (given.kind === "hold" && isApprovalRequest(given.approval)) {
+    return { kind: "hold", approval: given.approval };
+  }
+  if (given.kind === "refuse" && given.error instanceof CliError) {
+    return { kind: "refuse", error: given.error };
+  }
+  return undefined;
+}
+
+/**
+ * The refusal of a run whose target, or what it sets off, changed since its
+ * plan: `error` says which (refused before anything changed, or stopped at a
+ * write). The fresh plan goes back so the caller can ask again against what
+ * is there now, but only once the rules, asked about it as a dry run of the
+ * same request, would show it; where they refuse, their refusal goes back
+ * with no plan. The one refusal that carries a plan: built here rather than
+ * through `ended`, which keeps the plan off every other refusal. Both ways a
+ * target is found changed come through here, so they can't disagree.
+ */
+async function changedPlanRefusal(
+  op: RunnableOperation,
+  request: OperationRunRequest,
+  fresh: OperationPlan | null,
+  error: CliError,
+  dependencies: OperationRunDependencies
+): Promise<OperationRunOutcome> {
+  const answer = await rulesAnswer(op, request, fresh, true, dependencies);
+  if ("outcome" in answer) {
+    // A run stopped mid-way keeps its own refusal, which says what it kept;
+    // the rules' refusal only withholds the plan. One that changed nothing
+    // reports the rules' refusal, as a dry run of it would.
+    // Whether the rules refused the fresh plan or failed on it.
+    return error.code === "OPERATION_STOPPED_AT_CHANGED_TARGET"
+      ? ended("refused", { error })
+      : answer.outcome;
+  }
+  return {
+    status: "refused",
+    exitCode: RUN_EXIT_CODES.refused,
+    result: null,
+    ...withPlan(fresh),
+    error,
+  };
+}
+
+/**
+ * Runs `op` as `request` asks, through every step above, records the run in
+ * the Activity log (`recordRun`), and answers how it ended. Never throws for
+ * anything the operation's own code does: a failure comes back as the
+ * outcome `failed`.
+ */
+export async function runOperation(
+  op: RunnableOperation,
+  request: OperationRunRequest,
+  dependencies: OperationRunDependencies
+): Promise<OperationRunOutcome> {
+  const made: PlansMade = { latest: null, ran: null };
+  const outcome = await outcomeOf(op, request, dependencies, made);
+  await recordRun(op, request, outcome, made, dependencies);
+  return outcome;
+}
+
+/** How a run of `op` as `request` asks ends, through every step above. */
+async function outcomeOf(
+  op: RunnableOperation,
+  request: OperationRunRequest,
+  dependencies: OperationRunDependencies,
+  made: PlansMade
+): Promise<OperationRunOutcome> {
+  const ready = await checked(op, request);
+  if ("outcome" in ready) return ready.outcome;
+
+  const context = contextFor(request, ready.access, dependencies);
+  if ("outcome" in context) return context.outcome;
+
+  const planned = await planFor(op, context, ready.input, made);
+  if ("outcome" in planned) return planned.outcome;
+  const { plan } = planned;
+
+  // Compared before the rules are asked about the run: a run bound to a plan
+  // whose target changed never asks to go ahead. A plan is made for every
+  // bound run (`requestProblem` refuses binding an operation that makes
+  // none), so the comparison always has one to read.
+  if (
+    request.boundTo !== undefined &&
+    plan?.fingerprint !== request.boundTo.fingerprint
+  ) {
+    return changedPlanRefusal(
+      op,
+      request,
+      plan,
+      operationPlanChanged(op.command),
+      dependencies
+    );
+  }
+
+  const answer = await rulesAnswer(
+    op,
+    request,
+    plan,
+    request.dryRun === true,
+    dependencies
+  );
+  if ("outcome" in answer) return answer.outcome;
+  // A dry run goes no further: its plan is for the person who asked, or the
+  // one who would approve it.
+  if (request.dryRun === true) return ended("planned", withPlan(plan));
+  if (answer.kind === "hold") {
+    return ended("held", { approval: answer.approval, ...withPlan(plan) });
+  }
+  made.ran = plan;
+  return ranToEnd(
+    op,
+    request,
+    { ...context, plan },
+    ready.input,
+    dependencies,
+    made
+  );
+}
+
+/**
+ * The rules' answer about this run, or the outcome that ends it there: their
+ * refusal (any answer other than an exact "run" or "hold"), or their failure.
+ * A dry run, and a bound run whose plan changed, are asked about as a dry run
+ * of the same request, only to learn whether the plan may be shown.
+ */
+async function rulesAnswer(
+  op: RunnableOperation,
+  request: OperationRunRequest,
+  plan: OperationPlan | null,
+  stale: boolean,
+  dependencies: OperationRunDependencies
+): Promise<
+  Exclude<ApprovalAnswer, { kind: "refuse" }> | { outcome: OperationRunOutcome }
+> {
+  let question: ApprovalQuestion;
+  let given: unknown;
+  let answer: ApprovalAnswer | undefined;
+  try {
+    // Inside the `try`, with the asking itself: a question that can't be put
+    // (an asker the door could not settle) ends the run as a failure.
+    question = approvalQuestion(
+      op,
+      request,
+      plan,
+      request.dryRun === true || stale
+    );
+    given = await dependencies.approval.decide(question);
+    // Read inside the `try` too: an answer whose fields throw when read
+    // ends as the rules failing, never as a throw out of the run.
+    answer = obeyed(given);
+  } catch (error) {
+    return { outcome: ended("failed", { error }) };
+  }
+  if (answer !== undefined && answer.kind !== "refuse") return answer;
+  // `ended` keeps the plan off every refusal: it is passed here only so that
+  // one place, not each refusal, decides that.
+  return {
+    outcome: ended("refused", {
+      ...withPlan(plan),
+      error:
+        answer?.error ??
+        approvalsNotAvailable(op.command, question.level, request.door),
+    }),
+  };
+}
+
+/** How the operation's own code ended: what it answered, or what it threw. */
+type Ran = { threw: false; result: unknown } | { threw: true; error: unknown };
+
+/**
+ * Runs the operation's own code, and answers how it ended, once every call
+ * it started through the handle has settled. A refusal by the owning
+ * service because the target changed since the plan, caught by the code or
+ * not, ends as a changed plan's refusal: the rules let this run go ahead,
+ * so a dry run of it would be shown its plan, and the fresh one goes back
+ * where planning again succeeds.
+ */
+async function ranToEnd(
+  op: RunnableOperation,
+  request: OperationRunRequest,
+  context: OperationRunContext,
+  input: unknown,
+  dependencies: OperationRunDependencies,
+  made: PlansMade
+): Promise<OperationRunOutcome> {
+  let phase: Phase<OperationRunContext> | undefined;
+  let ran: Ran;
+  try {
+    // Inside the `try`, as for the plan: a handle that can't be read ends
+    // the run as a failure, with its plan.
+    phase = inPhase(context, "run");
+    ran = { threw: false, result: await op.run(phase.context, input) };
+  } catch (error) {
+    ran = { threw: true, error };
+  }
+  const stale = await phase?.close();
+  if (stale !== undefined) {
+    return stoppedAtChangedTarget(
+      op,
+      request,
+      context,
+      input,
+      dependencies,
+      made
+    );
+  }
+  return ran.threw
+    ? ended("failed", { error: ran.error, ...withPlan(context.plan) })
+    : ended("done", { result: ran.result, ...withPlan(context.plan) });
+}
+
+/**
+ * How a run the owning service stopped, because its target changed since
+ * the plan, ends: its refusal, with the fresh plan where a dry run of the
+ * same request would be shown one.
+ */
+async function stoppedAtChangedTarget(
+  op: RunnableOperation,
+  request: OperationRunRequest,
+  context: OperationRunContext,
+  input: unknown,
+  dependencies: OperationRunDependencies,
+  made: PlansMade
+): Promise<OperationRunOutcome> {
+  const stopped = operationStoppedAtChangedTarget(op.command);
+  // The fresh plan goes back only where a dry run of the same request would
+  // show one: the access is decided again first, as that dry run would
+  // decide it, so a caller who has since lost the operation's permission
+  // gets the stopped run's refusal, with no plan.
+  const access = await accessFor(op, request.door, request.caller).catch(
+    () => undefined
+  );
+  if (access === undefined || access.kind === "refused") {
+    return ended("refused", { error: stopped });
+  }
+  const fresh = await planFor(
+    op,
+    { door: context.door, access: access.access, site: context.site },
+    input,
+    made
+  );
+  // No fresh plan to show: the stopped run's own refusal, the rules asked
+  // nothing about a plan that could not be made.
+  if (!("plan" in fresh)) return ended("refused", { error: stopped });
+  return changedPlanRefusal(op, request, fresh.plan, stopped, dependencies);
+}
+
+/** The refusals that say a run's target changed since its plan was made. */
+const OUT_OF_DATE_CODES: ReadonlySet<string> = new Set([
+  "OPERATION_PLAN_CHANGED",
+  "OPERATION_STOPPED_AT_CHANGED_TARGET",
+]);
+
+/**
+ * How `outcome` ends as an Activity log row says it, or undefined for a dry
+ * run's plan, which gets no row. Input that does not parse is a refusal
+ * there: the run was refused before anything was read. A bound run refused
+ * because its fresh plan differs from the one it was bound to is out of
+ * date, even where the rules then withheld that plan and refused it in
+ * their own words.
+ */
+function activityOutcomeOf(
+  outcome: OperationRunOutcome,
+  request: OperationRunRequest,
+  latest: OperationPlan | null
+): OperationRunActivityOutcome | undefined {
+  switch (outcome.status) {
+    case "planned":
+      return undefined;
+    case "done":
+    case "held":
+    case "failed":
+      return outcome.status;
+    case "invalid":
+      return "refused";
+    case "refused": {
+      const code =
+        outcome.error instanceof CliError ? outcome.error.code : undefined;
+      if (code !== undefined && OUT_OF_DATE_CODES.has(code)) {
+        return "out-of-date";
+      }
+      const boundTo = request.boundTo;
+      return boundTo !== undefined &&
+        latest !== null &&
+        latest.fingerprint !== boundTo.fingerprint
+        ? "out-of-date"
+        : "refused";
+    }
+  }
+}
+
+/**
+ * The Activity log row a run gets, or undefined for one that gets none:
+ * - a dry run, whatever it answered: it changes nothing;
+ * - a read: the level of the plan it went ahead on, raised by its input and
+ *   target; for a run that never went ahead, its latest plan's; the
+ *   declared one where no plan was made;
+ * - project work, which reaches no site data, so the site's record is not
+ *   where it is kept;
+ * - a run no person asked for: a row names who acted, and only a person's
+ *   run has someone to name. The work a deployment or no one runs is
+ *   maintenance, which records its own system run.
+ *
+ * The plan is the latest one made: the fresh one for a run out of date, or
+ * the run's own where making a fresh one failed; null for a run refused
+ * before it was planned. Nothing of the input or of
+ * what the plan read goes into the row.
+ */
+function rowOf(
+  op: RunnableOperation,
+  request: OperationRunRequest,
+  outcome: OperationRunOutcome,
+  made: PlansMade
+): OperationRunRow | undefined {
+  if (request.dryRun === true) return undefined;
+  if (request.caller.kind !== "person") return undefined;
+  if (op.permission.kind === "project") return undefined;
+  const { latest } = made;
+  const level = (made.ran ?? latest)?.level ?? op.level;
+  if (level === "read") return undefined;
+  const ended = activityOutcomeOf(outcome, request, latest);
+  if (ended === undefined) return undefined;
+  return {
+    operation: { id: op.id, command: op.command },
+    door: request.door,
+    person: request.caller.person,
+    plan: latest?.id ?? null,
+    outcome: ended,
+    level,
+    reason:
+      ended === "done" || ended === "held" ? null : failureCode(outcome.error),
+  };
+}
+
+/**
+ * Writes the run's row, once the run has ended: after its writes settled,
+ * and after the owning service rolled back a write that failed. A row that
+ * can't be written leaves the outcome as it is, since the run already did
+ * what it did, and is reported in the log instead.
+ */
+async function recordRun(
+  op: RunnableOperation,
+  request: OperationRunRequest,
+  outcome: OperationRunOutcome,
+  made: PlansMade,
+  dependencies: OperationRunDependencies
+): Promise<void> {
+  const row = rowOf(op, request, outcome, made);
+  if (row === undefined) return;
+  try {
+    await dependencies.activity.record(row);
+  } catch (error) {
+    getNextlyLogger().warn({
+      kind: "operation-run-activity-failed",
+      operation: op.id,
+      outcome: row.outcome,
+      code: failureCode(error),
+    });
+  }
+}

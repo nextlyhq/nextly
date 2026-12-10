@@ -122,6 +122,8 @@ function standsIn(stages: Record<string, string | null>) {
             stage: "approved",
             stageLabel: "Approved",
             publishable: true,
+            reviewStage: false,
+            removedStage: null,
             lastMove: null,
             steps: [],
           },
@@ -130,9 +132,12 @@ function standsIn(stages: Record<string, string | null>) {
             stage: stageLabel === null ? null : "stage",
             stageLabel,
             publishable: false,
+            // The server says whether a stage is a review stage; a part in
+            // one is in review, any other is still being drafted. The shape
+            // drawn beside the stage reads this.
+            reviewStage: stageLabel === "In review",
+            removedStage: null,
             lastMove: null,
-            // A part with an approval to give is in review; one with none is
-            // still being drafted. The shape drawn beside the stage reads this.
             steps: stageLabel === "In review" ? [{ kind: "approve" }] : [],
           })),
         ],

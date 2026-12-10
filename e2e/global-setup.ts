@@ -1,10 +1,11 @@
 import type { FullConfig } from "@playwright/test";
 
+import { claimFirstFill } from "./support/claim-first-fill";
 import { e2eDatabase } from "./support/e2e-database.mjs";
 import { startFontCatalogue } from "./support/font-catalogue-server.mjs";
 import { removeOwedMigrations } from "./support/owed-migrations.mjs";
 import { dropServerDatabase } from "./support/server-database.mjs";
-import { signIn } from "./tests/support/session.mjs";
+import { signIn, STORAGE_STATE } from "./tests/support/session.mjs";
 
 export { STORAGE_STATE } from "./tests/support/session.mjs";
 
@@ -19,6 +20,11 @@ export { STORAGE_STATE } from "./tests/support/session.mjs";
  * needs: the database is empty until the server boots, applies the schema and
  * seeds the user this depends on.
  *
+ * Then spends the site default's one "first header fills it" and puts the
+ * starter back (`claimFirstFill`), so no spec's seeded header can change the
+ * default a later spec reads; not on the run of that fill's own spec, nor on
+ * a site drawing its header and footer in code, which has no default to fill.
+ *
  * Also starts the stand-in Google Fonts catalogue, which nothing reaches until
  * a spec adds a font. The run's teardown removes the migrations the run's
  * tests wrote (`removeOwedMigrations`), stops the catalogue and, on PostgreSQL
@@ -32,6 +38,12 @@ async function globalSetup(config: FullConfig): Promise<() => Promise<void>> {
   const database = e2eDatabase({ port: Number(new URL(baseURL).port) });
   const stopCatalogue = await startFontCatalogue();
   await signIn(baseURL);
+  if (
+    process.env.E2E_FIRST_FILL_ONLY !== "1" &&
+    process.env.E2E_HEADER_FOOTER_IN_CODE_ONLY !== "1"
+  ) {
+    await claimFirstFill(baseURL, STORAGE_STATE);
+  }
   return async () => {
     try {
       await removeOwedMigrations();

@@ -26,7 +26,8 @@ const SOURCE = readFileSync(
 /** The service names the file's own `DIRECT_DISPATCH_SERVICES` set lists. */
 function declaredServices(): string[] {
   const block =
-    /const DIRECT_DISPATCH_SERVICES = new Set<string>\(\[([\s\S]*?)\]\)/.exec(
+    // Exported or not, with or without its type written out.
+    /(?:export )?const DIRECT_DISPATCH_SERVICES(?:: [^=]+)? = new Set<string>\(\[([\s\S]*?)\]\)/.exec(
       SOURCE
     );
   expect(block, "the set moved or was renamed").not.toBeNull();

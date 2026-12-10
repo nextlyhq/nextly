@@ -204,8 +204,9 @@ test.describe("a component's exposed fields", () => {
       name: "Remove the property “Headline”?",
     });
     await expect(dialog).toBeVisible();
+    // "Property", the editor's word for a component's field.
     await expect(dialog).toContainText(
-      "every use of it that set this field loses its value"
+      "every use of it that set this property loses its value"
     );
     await expect(dialog).toContainText(
       "Night: loses its value, and with nothing left it shows the defaults"

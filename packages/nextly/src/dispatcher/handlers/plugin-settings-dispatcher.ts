@@ -17,7 +17,11 @@ import {
   SKIP_DATE_FORMATTING_HEADER,
 } from "../../api/response-shapes";
 import type { NextlyServiceConfig } from "../../di/register";
-import { announcePluginSettingsChange } from "../../domains/plugins/settings-activity";
+import { lockActivityActor } from "../../domains/audit/activity-actor-lock";
+import {
+  announcePluginSettingsChange,
+  recordPluginSettingsChange,
+} from "../../domains/plugins/settings-activity";
 import {
   PluginSettingsService,
   pluginSettingsSecrets,
@@ -126,15 +130,33 @@ export async function dispatchPluginSettings(
     // took `params.userId`, which names the TARGET of a user route and is
     // never populated here — so `updated_by` was null on every settings
     // update, losing the actor the column was added to keep.
+    const actor = readAuthenticatedActor();
+    // Recorded by key NAME in the write's own transaction: the last
+    // `updated_by` was otherwise the only trace of who changed a plugin's
+    // credentials, and the row commits with the change or not at all.
     const changedKeys = await service.set(body as Record<string, unknown>, {
       actorUserId: readAuthenticatedUser()?.id,
+      // The person first, before the store claims any settings row
+      // (`lockActivityActor`).
+      firstInTransaction: tx => {
+        const { adapter } = container as unknown as {
+          adapter: { dialect: SupportedDialect };
+        };
+        return lockActivityActor(tx, actor, adapter, adapter.dialect);
+      },
+      inTransaction: (tx, keys) =>
+        recordPluginSettingsChange(tx, {
+          plugin: pluginName,
+          changedKeys: keys,
+          actor,
+        }),
     });
-    // Recorded by key NAME after the write commits: the last `updated_by` was
-    // otherwise the only trace of who changed a plugin's credentials.
+    // Announced once committed, for a plugin caching what it read.
     await announcePluginSettingsChange({
       plugin: pluginName,
       changedKeys,
-      actor: readAuthenticatedActor(),
+      actor,
+      recorded: true,
     });
     // The CANONICAL mutation envelope, with the updated redacted value as
     // the item: a client processing this update like every other mutation

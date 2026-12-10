@@ -83,6 +83,26 @@ import {
 } from "../document-history-context";
 import { VersionHistorySheet } from "../VersionHistorySheet";
 
+// The grants the reader holds, set per case: none by default. Only the grant
+// check is the case's; the rest of the reader's access is the real hook's.
+const reader = vi.hoisted(() => ({ held: [] as string[] }));
+vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => {
+  const actual =
+    await importOriginal<
+      typeof import("@admin/hooks/useCurrentUserPermissions")
+    >();
+  return {
+    ...actual,
+    useCurrentUserPermissions: () => ({
+      ...actual.useCurrentUserPermissions(),
+      hasPermission: (slug: string) => reader.held.includes(slug),
+    }),
+  };
+});
+beforeEach(() => {
+  reader.held = [];
+});
+
 const scope = { kind: "collection" as const, slug: "posts", entryId: "e1" };
 const fields = [
   { name: "title", type: "text", label: "Title" },
@@ -248,6 +268,34 @@ describe("VersionHistorySheet", () => {
     eventsMock.mockReturnValue(eventState());
     restoreMock.mockReturnValue({ mutate: mutateMock, isPending: false });
     setLabelMock.mockReturnValue({ mutate: vi.fn(), isPending: false });
+  });
+
+  it("offers a holder of “View activity log” this entry in the log, and a Single's for a Single", () => {
+    reader.held = ["read-activity-log"];
+    const { unmount } = renderSheet();
+    expect(
+      screen
+        .getByRole("link", { name: "See this entry in the Activity log" })
+        .getAttribute("href")
+    ).toBe("/admin/settings/activity-log?target=entry%3Aposts%3Ae1");
+    unmount();
+    renderSheet({
+      scope: { kind: "single", slug: "homepage", documentId: "d1" },
+    });
+    expect(
+      screen
+        .getByRole("link", { name: "See this Single in the Activity log" })
+        .getAttribute("href")
+    ).toBe("/admin/settings/activity-log?target=single%3Ahomepage");
+  });
+
+  it("offers no way into the log to a reader without the grant", () => {
+    renderSheet();
+    // The panel is drawn, so the link's absence is the gate.
+    expect(
+      screen.getByRole("heading", { name: "History" })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Activity log/ })).toBeNull();
   });
 
   it("lists the versions it received", () => {

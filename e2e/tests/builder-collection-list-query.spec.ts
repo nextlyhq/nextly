@@ -297,6 +297,10 @@ test("a fallen-back sort's Choose a field takes the author to the sort, from the
     title: `Sort fallback ${Date.now().toString(36)}`,
     slug: `sort-fallback-${Date.now().toString(36)}`,
     status: "draft",
+    // Without the site's header and footer: the footer's own list of pages is
+    // sorted, so the stand-in below refuses its read too and it shows a note
+    // of its own.
+    noHeaderFooter: true,
     content: document,
   });
   // A sort the reader refuses arises only once a field is removed from the

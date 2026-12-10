@@ -19,7 +19,6 @@
  * is asked when it is taken, and a refusal is said where it happens.
  *
  * @module components/features/entries/review/useEditorReview
- * @experimental
  */
 
 import { useQueryClient } from "@tanstack/react-query";
@@ -32,7 +31,11 @@ import {
 import { versionKeys } from "@admin/hooks/queries/useVersions";
 import { useLocalization } from "@admin/hooks/useLocalization";
 import type { ReleaseDocumentRef } from "@admin/types/releases";
-import type { PartReview, ReviewStep } from "@admin/types/workflows";
+import type {
+  DocumentReview,
+  PartReview,
+  ReviewStep,
+} from "@admin/types/workflows";
 
 import type { ReviewActionState } from "../EntryForm/document-actions";
 import type {
@@ -93,6 +96,8 @@ export interface EditorReview {
   onScreen: readonly PartReview[];
   /** Every part of the document the caller may read, whatever its stage. */
   parts: readonly PartReview[];
+  /** The workflow attached to the document, once its review state is read; null otherwise. */
+  workflow: DocumentReview["workflow"];
   /**
    * Whether the review state is being read again (after a save, a step, or a
    * return to the tab): every step waits for it, wherever it is offered.
@@ -156,10 +161,12 @@ export function useEditorReview({
   // speaks for.
   const onScreen = partsOnScreen(query.data, locale ?? defaultLocale);
   const part = onScreen[0];
-  const parts =
+  const attached =
     document !== undefined && query.data?.attached === true
-      ? query.data.review.parts
-      : [];
+      ? query.data.review
+      : undefined;
+  const parts = attached?.parts ?? [];
+  const workflow = attached?.workflow ?? null;
   // Where the shared fields' version under review is hidden from this person,
   // their approval of the shared fields is held: here (the shared part on
   // screen) and in approve-all (the shared part among those waiting for it).
@@ -191,6 +198,7 @@ export function useEditorReview({
       part: undefined,
       onScreen: [],
       parts,
+      workflow,
       rereading: taker.rereading,
       refusal: null,
       clearRefusal: taker.clearRefusal,
@@ -218,6 +226,7 @@ export function useEditorReview({
     part,
     onScreen,
     parts,
+    workflow,
     rereading: taker.rereading,
     refusal: taker.refusal,
     clearRefusal: taker.clearRefusal,

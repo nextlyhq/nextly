@@ -1,11 +1,16 @@
 import { MUST_CHANGE_PASSWORD_CHALLENGE } from "../auth/pipeline/must-change-password";
-import type { ActivityKindReading } from "../domains/audit/activity-types";
+import {
+  collectPluginAuditFilters,
+  publishPluginAuditFilters,
+} from "../domains/audit/plugin-audit-filters";
 import {
   collectPluginAuditKinds,
-  pluginAuditKindReadings,
-  publishPluginAuditKindReadings,
+  pluginAuditKindsPublished,
+  publishPluginAuditKinds,
   reportIgnoredAuditLabels,
+  type PublishedPluginAuditKind,
 } from "../domains/audit/plugin-audit-kinds";
+import { publishPluginNoticeKinds } from "../domains/notices/notice-kinds";
 import {
   assertModuleKeysFit,
   assertModuleNames,
@@ -57,6 +62,7 @@ import { assertDocumentViews } from "./validate-document-views";
 import { assertEmailTemplates } from "./validate-email-templates";
 import { validatePluginMenus } from "./validate-menus";
 import { validatePluginNames } from "./validate-names";
+import { collectPluginNoticeKinds } from "./validate-notice-kinds";
 import { validatePluginSlugs } from "./validate-slugs";
 import { validatePluginStartupReads } from "./validate-startup-reads";
 import { validatePluginVersions } from "./validate-versions";
@@ -135,7 +141,7 @@ export function assertPluginManifests(plugins: PluginDefinition[]): void {
   // The Type and label each kind declares are published once all are
   // checked, so the rows of a kind are read under the Type its plugin gave it,
   // and a kind declared the older way, under "Data and system".
-  const kindReadings = new Map<string, ActivityKindReading>();
+  const published = new Map<string, PublishedPluginAuditKind>();
   for (const plugin of plugins) {
     // Disabled plugins are skipped, as `collectHookPoints` skips them: a
     // plugin that is off contributes no `ctx.audit`, so there is no trail for
@@ -149,14 +155,28 @@ export function assertPluginManifests(plugins: PluginDefinition[]): void {
       declared,
       plugin.name
     );
-    for (const [kind, reading] of pluginAuditKindReadings(declared)) {
-      kindReadings.set(kind, reading);
+    for (const [kind, entry] of pluginAuditKindsPublished(declared)) {
+      published.set(kind, entry);
     }
     // A label with no Type is ignored rather than refused; said once here,
     // where the declaration is read, rather than on every write.
     reportIgnoredAuditLabels(plugin.name, declared);
   }
-  publishPluginAuditKindReadings(kindReadings);
+  publishPluginAuditKinds(published);
+  // The filters plugins add to the Activity log, checked and published for
+  // the same reason: a filter on a column no filter may match is a
+  // configuration error, named at start rather than on the first read.
+  publishPluginAuditFilters(
+    plugins.flatMap(plugin =>
+      plugin.enabled === false || !plugin.contributes?.audit?.filters
+        ? []
+        : collectPluginAuditFilters(
+            pluginAdminSlug(plugin.name),
+            plugin.contributes.audit.filters,
+            plugin.name
+          )
+    )
+  );
   // Before anything reads it. A `clientConfig` that cannot be delivered is a
   // configuration error like an incompatible version, so it belongs with the
   // other fail-fast checks rather than surfacing when the admin first asks for
@@ -216,6 +236,12 @@ export function assertPluginManifests(plugins: PluginDefinition[]): void {
   // by the owner registry with only a log line, and its sends would fail
   // later. Refused here, the boot names the plugin and the template.
   assertEmailTemplates(plugins);
+  // Inbox kinds, checked and published as webhook event types are: a kind
+  // that advertises, one outside the plugin's namespace or in core's, one
+  // declared twice, a critical one or one too many would otherwise boot and
+  // fail each record call long after. What passes is the only way a plugin's
+  // kind becomes known: there is no other door.
+  publishPluginNoticeKinds(collectPluginNoticeKinds(plugins));
   // Admin places, checked as hook points are: a place in another plugin's
   // namespace or core's, or one declared twice, would otherwise surface as a
   // contribution rendered in the wrong place or nowhere. Last, so two plugins
@@ -323,8 +349,11 @@ function duplicateChallengeIdError(
  * The single shared plugin resolver used by both the CLI and the runtime.
  * Validates compatibility, then returns dependency order. Fail-fast.
  *
- * Pure, so the boot (`register.ts`) and the CLI (`config-loader.ts`) resolve a
- * plugin list the same way.
+ * One function, so the boot (`register.ts`) and the CLI (`config-loader.ts`)
+ * resolve a plugin list the same way. Not pure: what it checks it also
+ * publishes for later readers (hook points, kinds of signed-in person,
+ * webhook event types, plugins' Inbox kinds), each replacing what an earlier
+ * resolution published.
  */
 export function resolvePlugins(
   plugins: PluginDefinition[],

@@ -8,6 +8,9 @@ import { z } from "zod";
 
 import { defineOperation, type OperationDefinition } from "../definition";
 
+/** A plan with nothing in it, for the fixtures whose own code no test here calls. */
+const UNCHANGED_PLAN = { steps: [], triggers: [], target: {} };
+
 /** A complete read: every field filled, valid on its own. */
 export function readOperation(
   overrides: Partial<OperationDefinition> = {}
@@ -38,6 +41,10 @@ export function readOperation(
       exitCodes: [],
       source: { kind: "core" },
       stability: "experimental",
+      // A read needs no plan; this one has one, so a test that makes it a
+      // writer changes only the fact it is about.
+      plan: () => Promise.resolve(UNCHANGED_PLAN),
+      run: () => Promise.resolve({ items: [] }),
     }),
     ...overrides,
   };
@@ -65,6 +72,8 @@ export function writeOperation(
     },
     permission: { kind: "permission", name: "publish-posts" },
     dryRun: true,
+    plan: () => Promise.resolve(UNCHANGED_PLAN),
+    run: () => Promise.resolve({ id: "128" }),
     ...overrides,
   });
 }
@@ -114,6 +123,8 @@ export const contentUpdateLike = defineOperation({
   exitCodes: [],
   source: { kind: "core" },
   stability: "experimental",
+  plan: () => Promise.resolve(UNCHANGED_PLAN),
+  run: () => Promise.resolve({ updated: 1 }),
 });
 
 /** The settings that guard sign-in and security. */
@@ -164,6 +175,8 @@ export const settingsSetLike = defineOperation({
   exitCodes: [],
   source: { kind: "core" },
   stability: "experimental",
+  plan: () => Promise.resolve(UNCHANGED_PLAN),
+  run: () => Promise.resolve({ key: "site.title" }),
 });
 
 /**
@@ -197,4 +210,6 @@ export const activityDeleteLike = defineOperation({
   exitCodes: [],
   source: { kind: "core" },
   stability: "experimental",
+  plan: () => Promise.resolve(UNCHANGED_PLAN),
+  run: () => Promise.resolve({ deleted: 0 }),
 });

@@ -95,12 +95,13 @@ import {
 } from "./source-eligibility";
 import {
   translationFields,
+  translationFieldsInOneLanguage,
   valuesPerLanguage,
   type TranslationField,
   type TranslationFieldSet,
   type ValuesPerLanguage,
 } from "./translation-fields";
-import type { ProvenanceClaim, TextClaim } from "./translation-save";
+import { claimFrom, type TextClaim } from "./translation-save";
 import { scopeOf, TranslationActions } from "./TranslationActions";
 import { TranslationCards } from "./TranslationCards";
 import {
@@ -261,7 +262,7 @@ function LanguagePage({
   source,
 }: LanguagePageProps): JSX.Element {
   const read = useTranslationDocument(document, target.code);
-  const { schema, live, target: written, units } = read;
+  const { schema, live, everyLanguage, target: written, units } = read;
   useSentToEditor(document, schema !== undefined && !schema.localized);
 
   if (read.error !== null) {
@@ -279,7 +280,8 @@ function LanguagePage({
   if (
     read.isLoading ||
     schema === undefined ||
-    live === undefined ||
+    // Refused, the page goes on without it.
+    everyLanguage === undefined ||
     written === undefined ||
     units === undefined
   ) {
@@ -302,25 +304,45 @@ function LanguagePage({
 
 /**
  * What the document is called: an entry by its title in the default language,
- * the one every reader of the admin shares, and a Single by its own name.
+ * the one every reader of the admin shares, and a Single by its own name. A
+ * reader who may not read every language is given the title as the language
+ * being written holds it: one shared by every language, or its own.
  */
 function titleOf(
   document: TranslatedDocument,
   schema: TranslationSchema,
-  live: DocumentRow,
+  { live, written }: Pick<TranslationFormProps, "live" | "written">,
   defaultLocale: string
 ): string {
   if (document.kind === "single") return schema.label;
   const inDefault = Object.fromEntries(
-    Object.entries(valuesPerLanguage(live)).map(([name, values]) => [
+    Object.entries(otherLanguages(live)).map(([name, values]) => [
       name,
       values[defaultLocale],
     ])
   );
+  const named = { ...sharedRead({ live, written }), ...inDefault };
   return (
-    entryTitleValue({ ...live, ...inDefault }, schema.useAsTitle) ??
+    entryTitleValue(named, schema.useAsTitle) ??
     `Entry ${document.id.substring(0, 8)}...`
   );
+}
+
+/**
+ * The document as every language shares it, its id and status: the read of
+ * every language, or the language's own where the reader may read only that,
+ * which answers the same of them.
+ */
+function sharedRead({
+  live,
+  written,
+}: Pick<TranslationFormProps, "live" | "written">): DocumentRow {
+  return live ?? written;
+}
+
+/** Every language's values the reader may read; none if they may read one. */
+function otherLanguages(live: DocumentRow | undefined): ValuesPerLanguage {
+  return live === undefined ? {} : valuesPerLanguage(live);
 }
 
 /** The document's id, as its read answers it. */
@@ -350,7 +372,8 @@ interface TranslationFormProps
   extends LanguagePageProps,
     Pick<TranslationDocument, "translations" | "reload"> {
   schema: TranslationSchema;
-  live: DocumentRow;
+  /** Every language's read; undefined where the reader may read only one. */
+  live: DocumentRow | undefined;
   written: DocumentRow;
   /** The texts the server lists of the language being written. */
   units: readonly TranslationUnit[];
@@ -383,6 +406,11 @@ interface Sources {
 /** What the sources are read from. */
 interface SourcesRead {
   facts: SourceFacts;
+  /**
+   * Whether every language's values were read, so a text the server lists no
+   * sources of is judged by them; where not, its sources aren't known.
+   */
+  everyLanguage: boolean;
   units: readonly TranslationUnit[];
   nested: readonly TranslationField[];
   /** Reads the form's rows, which a text's own row is known by. */
@@ -422,31 +450,6 @@ function pageSources({
         });
   };
   return { valuesAt, eligibleFor };
-}
-
-/**
- * Where a text came from, by the source it is shown beside: the text as it was
- * shown, so one changed since is not taken for what it was made from. Nothing is
- * said where the server didn't say its sources: one was being saved, which is no
- * reason to call a translation original.
- */
-function claimFrom(
-  from: string | undefined,
-  unit: TranslationUnit | undefined
-): ProvenanceClaim | undefined {
-  if (from === undefined) {
-    return unit !== undefined && unit.sources === undefined
-      ? undefined
-      : { origin: "original" };
-  }
-  const source = unit?.sources?.find(({ locale }) => locale === from);
-  return source === undefined
-    ? undefined
-    : {
-        origin: "translated",
-        sourceLocale: from,
-        sourceFingerprint: source.fingerprint,
-      };
 }
 
 /**
@@ -514,7 +517,7 @@ function useFieldSources(
                 sourceLocale: used.sourceLocale,
                 sourceFingerprint: used.sourceFingerprint,
               }
-            : claimFrom(sourceOf(path), unit),
+            : claimFrom(sourceOf(path), unit, read.everyLanguage),
       };
     },
   };
@@ -586,23 +589,28 @@ function emptyOnPublish(args: {
 }
 
 /** The document's own id: a Single's address doesn't carry it, its document does. */
-function documentIdOf(document: TranslatedDocument, live: DocumentRow): string {
-  return document.kind === "collection" ? document.id : idOf(live);
+function documentIdOf(
+  document: TranslatedDocument,
+  served: DocumentRow
+): string {
+  return document.kind === "collection" ? document.id : idOf(served);
 }
 
 /** What the languages' standing is judged by, for the sources of every field. */
 function sourceFacts(
-  { schema, live, target, translations }: TranslationFormProps,
+  props: TranslationFormProps,
   site: Pick<ReturnType<typeof useLocalization>, "locales" | "defaultLocale">
 ): SourceFacts {
+  const { schema, live, target, translations } = props;
+  const { status } = sharedRead(props);
   return {
     locales: site.locales,
     defaultLocale: site.defaultLocale,
     target: target.code,
-    values: valuesPerLanguage(live),
+    values: otherLanguages(live),
     translations,
     hasStatus: schema.hasStatus,
-    status: typeof live.status === "string" ? live.status : undefined,
+    status: typeof status === "string" ? status : undefined,
   };
 }
 
@@ -693,7 +701,17 @@ function useTranslationView(props: TranslationFormProps) {
   const site = useLocalization();
   // Held by the form's validation, so not made anew at each render.
   const { fields } = schema;
-  const set = useMemo(() => translationFields(fields, live), [fields, live]);
+  // Read off every language's read, or where the reader may read only this
+  // language, off the schema and this language's read.
+  const classifiedBy = live ?? written;
+  const everyLanguage = live !== undefined;
+  const set = useMemo(
+    () =>
+      everyLanguage
+        ? translationFields(fields, classifiedBy)
+        : translationFieldsInOneLanguage(fields, classifiedBy),
+    [fields, classifiedBy, everyLanguage]
+  );
   const rights = useWriteRights(props);
   const editing = useTranslationForm({
     document,
@@ -710,6 +728,7 @@ function useTranslationView(props: TranslationFormProps) {
   const sources = useFieldSources(
     {
       facts: sourceFacts(props, site),
+      everyLanguage,
       units: props.units,
       nested: set.nested,
       readRows: form.getValues,
@@ -721,7 +740,7 @@ function useTranslationView(props: TranslationFormProps) {
     site.getLocale(code) ?? { code, label: code, rtl: false };
   const recorded = translations?.[target.code]?.fields;
   const isOutOfDate = (name: string) => recorded?.[name]?.outOfDate === true;
-  const documentId = documentIdOf(document, live);
+  const documentId = documentIdOf(document, sharedRead(props));
   // Nothing may be put into the page, or moved on it, while this stands.
   const writesHeld = rights.readOnly || editing.isSaving;
   const history = usePageHistory(props, documentId, set, editing, writesHeld);
@@ -734,7 +753,7 @@ function useTranslationView(props: TranslationFormProps) {
     readingHistory,
     site,
     set,
-    title: titleOf(document, schema, live, site.defaultLocale),
+    title: titleOf(document, schema, props, site.defaultLocale),
     editing,
     sources,
     levels,
@@ -746,7 +765,7 @@ function useTranslationView(props: TranslationFormProps) {
     standing: languageStanding(
       translations,
       target.code,
-      schema.hasStatus ? live.status : undefined
+      schema.hasStatus ? sharedRead(props).status : undefined
     ),
     pageSource: source ?? site.defaultLocale,
     paired: hasAnySource(set, levels, sources.sourceOf),
@@ -1092,7 +1111,7 @@ function Head({ props, view }: PartProps): JSX.Element {
           translations,
           codes: site.locales.map(locale => locale.code),
           target: target.code,
-          documentStatus: live.status,
+          documentStatus: sharedRead(props).status,
         })}
         readOnly={view.readOnly}
         removed={view.removed}
@@ -1104,7 +1123,9 @@ function Head({ props, view }: PartProps): JSX.Element {
             shown: editing.form.getValues(),
             written,
             valuesAt: view.sources.valuesAt,
-            values: valuesPerLanguage(live),
+            // None where the reader may read one language: then what another
+            // shows in an empty field's place is not known, and may be shown.
+            values: otherLanguages(live),
             rest: { translations, target: target.code, rules: site },
           })
         }

@@ -90,6 +90,11 @@ export const dynamicSinglesSqlite = sqliteTable(
     id: text("id")
       .primaryKey()
       .$defaultFn(() => crypto.randomUUID()),
+    /**
+     * Slug of the review workflow the Single's Builder definition chooses, or null. Judged at
+     * start-up by the workflows registry; a Single defined in code attaches its workflow in code.
+     */
+    workflow: text("workflow"),
 
     // --------------------------------------------------------
     // Single Identity

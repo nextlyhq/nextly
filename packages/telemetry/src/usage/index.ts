@@ -1,14 +1,13 @@
 // The usage-data surface: the catalog (as types and as plain data), the two
 // guards, agent detection, the builders, the machine setting and the
-// sessions that send. Marked experimental while the installer, the CLI and
-// sites move onto it; until then the package root's earlier exports stay as
-// they were.
+// sessions that send. Marked experimental until a week of production events
+// has been checked against the catalog.
 
 export {
   AGENT_NAMES,
   CATALOG_VERSION,
   CODING_TOOLS,
-  COMMAND_ROLES,
+  COMMAND_ENVIRONMENTS,
   COUNT_RANGES,
   DATABASES,
   EXIT_CODES,
@@ -58,10 +57,15 @@ export {
   pluginsOn,
 } from "./builders.js";
 export {
+  markMachineNoticeShown,
   readMachineUsage,
+  resetMachineUsage,
   saveMachineUsageOff,
+  saveMachineUsageOn,
+  type MachineStoreOptions,
   type MachineUsage,
 } from "./machine.js";
+export type { ExitRequest, FlushOptions } from "./sender.js";
 export {
   openSiteUsage,
   openToolsUsage,

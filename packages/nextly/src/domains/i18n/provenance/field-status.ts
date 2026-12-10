@@ -19,6 +19,7 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 
 import {
+  SOURCE_FINGERPRINT_MOVED,
   TRANSLATION_PROVENANCE_ROW_SEPARATOR,
   TRANSLATION_PROVENANCE_TABLE,
   translationProvenanceTables,
@@ -93,6 +94,7 @@ const UNKNOWN = sql.identifier("nx_provenance_unknown");
 const COVERED = sql.identifier("nx_provenance_covered");
 const CLAIMED = sql.identifier("nx_provenance_claimed");
 const TEXT = sql.identifier("nx_provenance_text");
+const DRAFT = sql.identifier("nx_provenance_draft");
 
 /** One column of a row of the provenance table, under `alias`. */
 function column(alias: Alias, name: string): SQL {
@@ -104,13 +106,20 @@ function column(alias: Alias, name: string): SQL {
  * fingerprint that `differs` from, or `matches`, the one `target` was made from. A row with no
  * source (written originally) or no recorded source value matches neither, by SQL's
  * three-valued logic.
+ *
+ * One that records its source as moved ({@link SOURCE_FINGERPRINT_MOVED}) differs whatever the
+ * source's records say, or say nothing: it was made from a version that is gone, and where no
+ * record of the source can be made, nothing else would ever find it so. A row whose own
+ * fingerprint was never recorded is not one of those — a moved one names the version it was
+ * made from — and COALESCE keeps the answer FALSE where the comparison reads NULL, so such a
+ * row stays in what cannot tell it rather than dropping out of it.
  */
 function sourceValueComparedSql(
   target: Alias,
   answer: "differs" | "matches"
 ): SQL {
   const compare = answer === "differs" ? sql`<>` : sql`=`;
-  return sql`EXISTS (
+  const compared = sql`EXISTS (
     SELECT 1 FROM ${PROVENANCE} ${SOURCE}
     WHERE ${column(SOURCE, "scope_kind")} = ${column(target, "scope_kind")}
     AND ${column(SOURCE, "scope_slug")} = ${column(target, "scope_slug")}
@@ -120,6 +129,9 @@ function sourceValueComparedSql(
     AND ${column(SOURCE, "locale")} = ${column(target, "source_locale")}
     AND ${column(SOURCE, "value_fingerprint")} ${compare} ${column(target, "source_fingerprint")}
   )`;
+  return answer === "differs"
+    ? sql`(COALESCE(${column(target, "source_fingerprint")} = ${SOURCE_FINGERPRINT_MOVED}, FALSE) OR ${compared})`
+    : compared;
 }
 
 /**
@@ -153,18 +165,19 @@ function readByItsTextsSql(alias: Alias): SQL {
   )`;
 }
 
-/** The live rows of one document's language, under `alias`. */
-function liveRowsOfSql(
+/** The rows of one document's language in one part, the live one unless asked, under `alias`. */
+function partRowsOfSql(
   alias: Alias,
   scope: ProvenanceScope,
   entryId: SQL,
-  locale: SQL
+  locale: SQL,
+  part: "live" | "draft" = "live"
 ): SQL {
   return sql`${column(alias, "scope_kind")} = ${scope.scopeKind}
     AND ${column(alias, "scope_slug")} = ${scope.scopeSlug}
     AND ${column(alias, "entry_id")} = ${entryId}
     AND ${column(alias, "locale")} = ${locale}
-    AND ${column(alias, "part_state")} = ${"live"}`;
+    AND ${column(alias, "part_state")} = ${part}`;
 }
 
 /**
@@ -186,15 +199,19 @@ function sourceUnknownSql(alias: Alias): SQL {
  * Whether one of the scope's translatable fields has no live record in one document's language:
  * a value from before origins were recorded, which only the language-level stamp can judge. Field
  * by field, so one field recorded since does not leave the others unjudged.
+ *
+ * Asked of `row`, the language's own. An entity with no translation table of its own has none,
+ * and no field of its own for a value to be unrecorded in: its scope is built of no field, and
+ * nothing is unrecorded there.
  */
 function fieldUnrecordedSql(
   scope: ProvenanceScope,
   entryId: SQL,
   locale: SQL,
-  /** The language's own row, whose columns hold its values. */
-  row: SQL
+  /** The language's own translation row, whose columns hold its values. */
+  row: SQL | undefined
 ): SQL {
-  if (scope.fields.length === 0) return sql`1=0`;
+  if (scope.fields.length === 0 || row === undefined) return sql`1=0`;
   // A field counts only where the language holds a value of it: one made before origins were
   // recorded. A field the language never translated, or cleared, holds none (blank, as every
   // read of a translation counts it); it is missing, not out of date, so a change at its source
@@ -204,7 +221,7 @@ function fieldUnrecordedSql(
     scope.fields.map(
       field => sql`(${nonBlankColumnSql(row, toSnakeCase(field), nonText.has(field))}
     AND NOT EXISTS (SELECT 1 FROM ${PROVENANCE} ${COVERED}
-      WHERE ${liveRowsOfSql(COVERED, scope, entryId, locale)}
+      WHERE ${partRowsOfSql(COVERED, scope, entryId, locale)}
       AND ${column(COVERED, "field_path")} = ${field}))`
     ),
     sql` OR `
@@ -225,7 +242,7 @@ export function stampSourceLocaleSql(args: {
 }): SQL {
   const { scope, entryId, locale } = args;
   return sql`COALESCE((SELECT MAX(${column(CLAIMED, "source_locale")}) FROM ${PROVENANCE} ${CLAIMED}
-    WHERE ${liveRowsOfSql(CLAIMED, scope, entryId, locale)}
+    WHERE ${partRowsOfSql(CLAIMED, scope, entryId, locale)}
     AND ${column(CLAIMED, "source_locale")} IS NOT NULL), ${args.defaultLocale})`;
 }
 
@@ -241,24 +258,48 @@ export function languageOutOfDateSql(args: {
   entryId: SQL;
   /** The language, as the enclosing query has it. */
   locale: SQL;
-  /** The language's own translation row, as the enclosing query has it. */
-  row: SQL;
+  /**
+   * The language's own translation row, as the enclosing query has it. Absent for an entity with
+   * no translation table of its own, whose values are all in its top-level components.
+   */
+  row?: SQL;
   byStamp: SQL;
 }): SQL {
   const { scope, entryId, locale } = args;
   return sql`(EXISTS (
     SELECT 1 FROM ${PROVENANCE} ${TARGET}
-    WHERE ${liveRowsOfSql(TARGET, scope, entryId, locale)}
+    WHERE ${partRowsOfSql(TARGET, scope, entryId, locale)}
     AND ${sourceValueComparedSql(TARGET, "differs")}
     AND NOT ${readByItsTextsSql(TARGET)}
   ) OR (${args.byStamp} AND (NOT EXISTS (
     SELECT 1 FROM ${PROVENANCE} ${RECORDED}
-    WHERE ${liveRowsOfSql(RECORDED, scope, entryId, locale)}
+    WHERE ${partRowsOfSql(RECORDED, scope, entryId, locale)}
   ) OR ${fieldUnrecordedSql(scope, entryId, locale, args.row)} OR EXISTS (
     SELECT 1 FROM ${PROVENANCE} ${UNKNOWN}
-    WHERE ${liveRowsOfSql(UNKNOWN, scope, entryId, locale)}
+    WHERE ${partRowsOfSql(UNKNOWN, scope, entryId, locale)}
     AND ${sourceUnknownSql(UNKNOWN)}
   ))))`;
+}
+
+/**
+ * Whether a held draft of one document's language has a value out of date: one of the draft's
+ * records whose source's live value moved since, by the same comparison the live values are
+ * judged by. A draft is judged by its own records alone, as the per-field answer judges a field
+ * drafted text stands in.
+ */
+export function draftOutOfDateSql(args: {
+  scope: ProvenanceScope;
+  /** The document's id, as the enclosing query has it. */
+  entryId: SQL;
+  /** The language, as the enclosing query has it. */
+  locale: SQL;
+}): SQL {
+  return sql`EXISTS (
+    SELECT 1 FROM ${PROVENANCE} ${DRAFT}
+    WHERE ${partRowsOfSql(DRAFT, args.scope, args.entryId, args.locale, "draft")}
+    AND ${sourceValueComparedSql(DRAFT, "differs")}
+    AND NOT ${readByItsTextsSql(DRAFT)}
+  )`;
 }
 
 /** The surface the per-field read is made through: a Drizzle database. */
@@ -279,12 +320,18 @@ export function documentLanguageKey(entryId: string, locale: string): string {
  * Each document's fields' provenance, by language, for `entryIds` of one collection or Single:
  * one read of the live rows, each field's answer from {@link sourceValueComparedSql}, and each
  * text's beside its own field's.
+ *
+ * `partState` reads the other half of the table instead: a held draft's records, which say what
+ * drafted text stands in a language the live rows know nothing of. The translation queue asks
+ * for that half, to leave a field drafted text stands in out of its missing work, and to judge
+ * the draft by its own answer rather than by the live value that still shows.
  */
 export async function fieldProvenanceOf(
   db: ProvenanceSelectDb,
   dialect: SupportedDialect,
   scope: ProvenanceScope,
-  entryIds: readonly string[]
+  entryIds: readonly string[],
+  partState: "live" | "draft" = "live"
 ): Promise<Map<string, Record<string, FieldProvenance>>> {
   const out = new Map<string, Record<string, FieldProvenance>>();
   if (entryIds.length === 0) return out;
@@ -310,7 +357,7 @@ export async function fieldProvenanceOf(
         eq(table.scopeKind as never, scope.scopeKind),
         eq(table.scopeSlug as never, scope.scopeSlug),
         inArray(table.entryId as never, [...entryIds]),
-        eq(table.partState as never, "live")
+        eq(table.partState as never, partState)
       )
     );
   const textRows: Record<string, unknown>[] = [];

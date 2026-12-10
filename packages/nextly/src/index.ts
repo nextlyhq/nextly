@@ -107,6 +107,16 @@ export {
   type HookWarning,
 } from "./hooks/side-effect-warnings";
 
+// A plugin's own Inbox kinds, declared once and listed in its
+// `contributes.notices`: the declaration core's kinds use, typed for what a
+// plugin may declare. Re-exported by the plugin SDK as `defineNoticeKind`.
+export {
+  definePluginNoticeKind,
+  type NoticeEmailTiming,
+  type NoticeIntent,
+  type PluginNoticeKindDeclaration,
+} from "./domains/notices/notice-kinds";
+
 // ============================================================
 // INITIALIZATION API
 // ============================================================
@@ -1216,7 +1226,7 @@ export type {
 // pull the server graph into a browser bundle.
 export { collectionDraftSplit } from "./domains/versions/draft-split-eligibility";
 
-// Editorial workflows (@experimental): a workflow defined in code, attached
+// Editorial workflows: a workflow defined in code, attached
 // to collections and Singles with their `workflow` option. The same exports as
 // `nextly/config`, which a collection file can import them from.
 export {

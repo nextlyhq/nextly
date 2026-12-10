@@ -326,6 +326,7 @@ export class CollectionEntryService extends BaseService {
     translationStatus?: boolean;
     where?: unknown;
     translations?: "all";
+    otherLanguagesAskedAlone?: boolean;
   }) {
     return readLanguagesFor(
       this.localization,
@@ -376,7 +377,12 @@ export class CollectionEntryService extends BaseService {
       hookExemptRead?: HookExemptRead;
     } /** The sort, offset and hidden fields, as the query service reads them. */ & Pick<
       Parameters<CollectionQueryService["listEntries"]>[0],
-      "sort" | "offset" | "unknownSort" | "hiddenFields" | "countUpTo"
+      | "sort"
+      | "offset"
+      | "unknownSort"
+      | "hiddenFields"
+      | "countUpTo"
+      | "translationQueueFilter"
     >
   ): Promise<CollectionServiceResult<PaginatedResponse<unknown>>> {
     return (
@@ -551,6 +557,14 @@ export class CollectionEntryService extends BaseService {
     translations?: "all";
     /** Attach `_details`; see `CollectionQueryService.getEntry`. */
     details?: boolean;
+    /**
+     * A read of every translation judged in `locale` alone, each other
+     * language asked alone and withheld where refused (`readLanguagesFor`).
+     * The translation page's read only.
+     *
+     * @internal
+     */
+    otherLanguagesAskedAlone?: boolean;
   }) {
     // Rules are judged in the languages the read was asked in, `locale=all`
     // included; the query reads what that request stands for.
@@ -845,6 +859,19 @@ export class CollectionEntryService extends BaseService {
     params: Parameters<CollectionMutationService["judgeEntryUpdate"]>[0]
   ): Promise<EntryUpdateJudgement> {
     return this.mutationService.judgeEntryUpdate(params);
+  }
+
+  /**
+   * Whether this user may update each of these entries, and the same of each
+   * row once a transaction has locked it, read together: the one-entry ask's
+   * answers, keyed by id. See the mutation service.
+   *
+   * @experimental
+   */
+  judgeEntriesUpdate(
+    params: Parameters<CollectionMutationService["judgeEntriesUpdate"]>[0]
+  ): Promise<Map<string, EntryUpdateJudgement>> {
+    return this.mutationService.judgeEntriesUpdate(params);
   }
 
   /**

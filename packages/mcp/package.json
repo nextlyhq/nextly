@@ -1,6 +1,6 @@
 {
   "name": "@nextlyhq/mcp",
-  "version": "0.0.2-alpha.81",
+  "version": "0.0.2-alpha.86",
   "private": true,
   "description": "Experimental: turns the Nextly operations marked for agents into Model Context Protocol tools, with readable answers, hints from each operation's risk level and a checked tool list",
   "license": "MIT",
@@ -30,7 +30,7 @@
     "@modelcontextprotocol/server": "2.4.0"
   },
   "peerDependencies": {
-    "nextly": "0.0.2-alpha.81"
+    "nextly": "0.0.2-alpha.86"
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.4.0",

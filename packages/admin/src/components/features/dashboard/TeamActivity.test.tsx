@@ -11,10 +11,51 @@ import type { CoreListWidgetData } from "nextly/core-widget-data";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { render, screen, within } from "@admin/__tests__/utils";
+import { parseActivityLogAddress } from "@admin/components/features/activity-log/activity-log-address";
 import { inFrame } from "@admin/components/features/widgets/__tests__/in-frame";
 import { CardTierContext } from "@admin/components/features/widgets/frame/tier";
 
 import { TeamActivityCard, type TeamActivityCardProps } from "./TeamActivity";
+
+// The grants the reader holds, and the AI status, set per case: no grant, and
+// the status answered with AI on, by default. `asked` counts the status asks.
+const reader = vi.hoisted(() => ({
+  held: [] as string[],
+  ai: { kind: "answered" } as
+    | { kind: "pending" }
+    | { kind: "answered"; reason?: string }
+    | { kind: "failed" },
+  asked: 0,
+}));
+// Only the grant check is the case's; the rest of the reader's access is the real hook's.
+vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => {
+  const actual =
+    await importOriginal<
+      typeof import("@admin/hooks/useCurrentUserPermissions")
+    >();
+  return {
+    ...actual,
+    useCurrentUserPermissions: () => ({
+      ...actual.useCurrentUserPermissions(),
+      hasPermission: (slug: string) => reader.held.includes(slug),
+    }),
+  };
+});
+vi.mock("@admin/hooks/queries/useAIStatus", () => ({
+  useAIStatus: () => {
+    reader.asked += 1;
+    const { ai } = reader;
+    return {
+      data: ai.kind === "answered" ? { reason: ai.reason } : undefined,
+      isError: ai.kind === "failed",
+    };
+  },
+}));
+afterEach(() => {
+  reader.held = [];
+  reader.ai = { kind: "answered" };
+  reader.asked = 0;
+});
 
 /** One row of the card's data, as JSON carries it. */
 type Row = CoreListWidgetData["items"][number];
@@ -133,15 +174,18 @@ describe("the Team activity card", () => {
     );
   });
 
-  it("draws the rows its reader asked for, and no footer, since the feed has no list to open", () => {
-    // Asked for 3: its `load` asked 4, and the fourth is not drawn. The feed has no list view to
+  it("draws the rows its reader asked for, and no footer for a reader who may not open the Activity log", () => {
+    // Asked for 3: its `load` asked 4, and the fourth is not drawn. This reader has no list to
     // open, and a footer holds a link, never a bare count.
+    reader.held = ["read-posts"];
     const { unmount } = draw(
       [1, 2, 3, 4].map(n => row(n)),
       { limit: 3 }
     );
     expect(titles()).toEqual(["Doc 1", "Doc 2", "Doc 3"]);
     expect(screen.queryByTestId("list-card-footer")).not.toBeInTheDocument();
+    // Nor is it asked whether AI is on, which only View all needs.
+    expect(reader.asked).toBe(0);
     unmount();
 
     // And an answer no longer than the rows drawn draws them all, and no footer either.
@@ -151,6 +195,58 @@ describe("the Team activity card", () => {
     );
     expect(titles()).toEqual(["Doc 1", "Doc 2", "Doc 3"]);
     expect(screen.queryByTestId("list-card-footer")).not.toBeInTheDocument();
+  });
+
+  it("offers a holder of “View activity log” View all, opening the log filtered to what the card shows", () => {
+    reader.held = ["read-activity-log"];
+    draw(
+      [1, 2, 3, 4].map(n => row(n)),
+      { limit: 3 }
+    );
+    expect(titles()).toEqual(["Doc 1", "Doc 2", "Doc 3"]);
+    const footer = screen.getByTestId("list-card-footer");
+    expect(footer).toHaveTextContent("View all (4+)");
+    const opened = new URL(footer.getAttribute("href") ?? "", "http://x");
+    expect(opened.pathname).toBe("/admin/settings/activity-log");
+    expect(parseActivityLogAddress(opened.searchParams)).toMatchObject({
+      types: ["content", "settings"],
+      sources: ["people", "agents"],
+    });
+  });
+
+  it("opens Source People alone from View all while AI is turned off for the site", () => {
+    reader.held = ["read-activity-log"];
+    reader.ai = { kind: "answered", reason: "turned-off" };
+    draw([1, 2].map(n => row(n)));
+    const opened = new URL(
+      screen.getByTestId("list-card-footer").getAttribute("href") ?? "",
+      "http://x"
+    );
+    expect(parseActivityLogAddress(opened.searchParams)).toMatchObject({
+      types: ["content", "settings"],
+      sources: ["people"],
+    });
+  });
+
+  it("draws no View all until the AI status has answered, the rows already there", () => {
+    reader.held = ["read-activity-log"];
+    reader.ai = { kind: "pending" };
+    draw([1, 2].map(n => row(n)));
+    expect(titles()).toEqual(["Doc 1", "Doc 2"]);
+    expect(screen.queryByTestId("list-card-footer")).not.toBeInTheDocument();
+  });
+
+  it("opens Source People alone from View all when the AI status can't be read", () => {
+    reader.held = ["read-activity-log"];
+    reader.ai = { kind: "failed" };
+    draw([1, 2].map(n => row(n)));
+    const opened = new URL(
+      screen.getByTestId("list-card-footer").getAttribute("href") ?? "",
+      "http://x"
+    );
+    expect(parseActivityLogAddress(opened.searchParams).sources).toEqual([
+      "people",
+    ]);
   });
 
   it("links each row to the entry or Single it is about, and a deletion to nothing", () => {
@@ -357,7 +453,7 @@ describe("the Team activity card", () => {
       "Claude Code saved Doc 1",
       // A person's own clauses stay in the title, closed with a comma, so the verb reads as
       // theirs.
-      expect.stringContaining("Ana, from the command line, saved Doc 2"),
+      expect.stringContaining("Ana, on their own machine, saved Doc 2"),
       // A deployment's own commas are inside its name.
       expect.stringContaining(
         "Deployment (Vercel build, commit 3f2a1c9) saved Doc 3"
@@ -399,7 +495,7 @@ describe("the Team activity card", () => {
     );
     expect(rowsSaid().map(r => r.meta)).toEqual([
       "for Ana · approved on phone · AI app · posts",
-      "for Ana · from the command line · approved on phone · posts",
+      "for Ana · on their own machine · approved on phone · posts",
       "for Ana · approved on phone · posts",
       "for Ana · posts",
     ]);
@@ -473,7 +569,7 @@ describe("the Team activity card", () => {
       expect(said.map(r => r.meta)).toEqual([
         // The same order as at every other width.
         "for Ana · approved on phone · Command line · posts",
-        "from the command line · posts",
+        "on their own machine · posts",
         "approved in the admin · posts",
         "posts",
       ]);
@@ -482,7 +578,7 @@ describe("the Team activity card", () => {
       // have said.
       expect(said.map(r => withWhen(r.spoken))).toEqual([
         "Claude Code, for Ana, approved on phone, saved Doc 1, Command line, posts, <when>",
-        "Ana, from the command line, saved Doc 2, posts, <when>",
+        "Ana, on their own machine, saved Doc 2, posts, <when>",
         "Deployment (Vercel build, commit 3f2a1c9), approved in the admin, saved Doc 3, posts, <when>",
         undefined,
       ]);
@@ -492,9 +588,9 @@ describe("the Team activity card", () => {
       draw([row(1, { door: "local", count: 3 })]);
       const [said] = rowsSaid();
       expect(said?.title).toContain("Ana saved Doc 1 · 3 times");
-      expect(said?.meta).toBe("from the command line · posts");
+      expect(said?.meta).toBe("on their own machine · posts");
       expect(said?.spoken).toMatch(
-        /^Ana, from the command line, saved Doc 1, 3 times, posts, \S/
+        /^Ana, on their own machine, saved Doc 1, 3 times, posts, \S/
       );
     });
   });
@@ -514,7 +610,7 @@ describe("the Team activity card", () => {
       });
       expect(cellsSaid().map(cells => cells.slice(0, 2))).toEqual([
         [
-          "AAna, from the command line, approved in the admin, saved Doc 1",
+          "AAna, on their own machine, approved in the admin, saved Doc 1",
           "posts",
         ],
         ["AAna saved Doc 2", "posts"],
@@ -538,7 +634,7 @@ describe("the Team activity card", () => {
           "for Ana · approved on phone · Command line",
           "posts",
         ],
-        ["AAna saved Doc 2", "from the command line", "posts"],
+        ["AAna saved Doc 2", "on their own machine", "posts"],
         ["AAna saved Doc 3", "—", "posts"],
       ]);
       // A table's cells are read one by one, so each title is named by its own text, with no

@@ -8,7 +8,7 @@
  * The server answers only events about what the reader may read, so every row
  * drawn, and the one row more its `load` asks for, is one they may see.
  *
- * ## It shows a fixed page and offers no way past it
+ * ## It shows a fixed page, and "View all" opens the Activity log
  *
  * 🔴 That is the decision, not a gap. The server publishes `{ activities,
  * hasMore }` and deliberately no total -- counting the feed would mean
@@ -26,6 +26,11 @@
  * pagination affordance is the shape nothing else ships and the missing page is
  * a feature to decide on, not a link to point somewhere plausible.
  *
+ * That page is now the Activity log. "View all" opens it filtered to what the
+ * card shows, content and settings changes by people and the agents working
+ * for them, and only for a reader who may open it: the card itself keeps every
+ * reader it had.
+ *
  * @module components/features/dashboard/TeamActivity
  */
 
@@ -37,6 +42,7 @@ import type {
 } from "nextly/widget-result";
 import type React from "react";
 
+import { TeamActivityViewAll } from "@admin/components/features/activity-log/TeamActivityViewAll";
 import {
   actorPhraseParts,
   actorSubject,
@@ -108,7 +114,7 @@ function repeatText(activity: Activity): string {
 /**
  * The width from which a person's row says the whole phrase in its title: Tailwind's `xl`. Below
  * it the title keeps who acted and what they did ("Ana saved Doc 1"), and what stood behind them
- * (from the command line, approved in the admin) moves to the meta line, so the sentence's verb
+ * (on their own machine, approved in the admin) moves to the meta line, so the sentence's verb
  * is not pushed past what the row shows. An agent's row is split at every width (`isAgentRow`).
  */
 const WHOLE_PHRASE_QUERY = "(min-width: 80rem)";
@@ -146,7 +152,7 @@ function isSplit(row: ActivityRow, layout: ActivityLayout): boolean {
 
 /**
  * The door an agent's row came through, in words ("Command line"); nothing on any other row, and
- * nothing where the phrase's clauses already name it: "from the command line", or "with" the key
+ * nothing where the phrase's clauses already name it: "on their own machine", or "with" the key
  * the agent used.
  */
 function doorWordOf(row: ActivityRow): string | undefined {
@@ -220,7 +226,7 @@ function activitySubject(activity: Activity, settings: boolean): string {
 /**
  * What a row's title says: who did what to which document, and how many times. A split row says
  * only the phrase's lead ("Docs Agent saved Doc 1"), the clauses going to the meta line; an
- * unsplit one says the actor with what stood behind them ("Ana, from the command line,") as the
+ * unsplit one says the actor with what stood behind them ("Ana, on their own machine,") as the
  * sentence's subject.
  */
 function activityTitle(row: ActivityRow, layout: ActivityLayout): string {
@@ -327,9 +333,10 @@ const EmptyState: React.FC = () => (
  *
  * It draws the "Number of entries" its reader chose, through the one list card
  * core's lists use, each row leading to the entry or Single it is about. Its `load` asks one row more than the card
- * draws, and that row is not drawn: the feed has no list to open, so the card
- * has no footer, and a footer only ever draws a link. A run of one person's
- * saves is one row.
+ * draws, and that row is not drawn: it says only that more exist, which the
+ * footer's "View all" counts for a reader who may open the Activity log. Anyone
+ * else gets no footer, since a footer only ever draws a link. A run of one
+ * person's saves is one row.
  *
  * The frame draws loading, no permission and error; an empty feed this card
  * reports itself, saying what the feed holds.
@@ -381,15 +388,22 @@ export const TeamActivityCard: React.FC<TeamActivityCardProps> = ({
   });
   if (rows.length === 0) return <EmptyState />;
   const howColumn = rows.slice(0, drawn).some(isAgentRow);
+  // The Activity log, filtered to what the card shows: undefined for a reader
+  // who may not open it, who then gets no footer.
   return (
-    <ListCard
-      model={activityListModel(now, { narrow, table, howColumn })}
-      rows={rows}
-      drawn={drawn}
-      total={listTotal(data)}
-      tier={tier}
-      density={density}
-    />
+    <TeamActivityViewAll>
+      {viewAllHref => (
+        <ListCard
+          model={activityListModel(now, { narrow, table, howColumn })}
+          rows={rows}
+          drawn={drawn}
+          total={listTotal(data)}
+          {...(viewAllHref === undefined ? {} : { viewAllHref })}
+          tier={tier}
+          density={density}
+        />
+      )}
+    </TeamActivityViewAll>
   );
 };
 

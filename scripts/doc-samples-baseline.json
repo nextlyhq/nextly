@@ -57,8 +57,8 @@
       "compiled": 1
     },
     "docs/configuration/nextly-config.mdx": {
-      "samples": 25,
-      "compiled": 8
+      "samples": 27,
+      "compiled": 9
     },
     "docs/configuration/public-addresses.mdx": {
       "samples": 2,
@@ -97,6 +97,10 @@
       "compiled": 3
     },
     "docs/database/support.mdx": {
+      "samples": 1,
+      "compiled": 1
+    },
+    "docs/environments/index.mdx": {
       "samples": 1,
       "compiled": 1
     },
@@ -161,16 +165,16 @@
       "compiled": 1
     },
     "docs/jobs/index.mdx": {
-      "samples": 5,
-      "compiled": 5
+      "samples": 6,
+      "compiled": 6
     },
     "docs/localization/index.mdx": {
       "samples": 9,
       "compiled": 6
     },
     "docs/notices/index.mdx": {
-      "samples": 1,
-      "compiled": 1
+      "samples": 2,
+      "compiled": 2
     },
     "docs/page-builder/compose-through-the-api.mdx": {
       "samples": 4,
@@ -353,8 +357,8 @@
       "compiled": 8
     },
     "docs/workflows/index.mdx": {
-      "samples": 4,
-      "compiled": 2
+      "samples": 5,
+      "compiled": 3
     },
     "packages/adapter-drizzle/README.md": {
       "samples": 1,
@@ -654,7 +658,7 @@
       "reader-file #1 error TS2307: Cannot find module './jobs/send-digest' or its corresponding type declarations.": 1
     },
     "docs/notices/index.mdx": {
-      "reader-file #0 error TS2307: Cannot find module '../../nextly.config' or its corresponding type declarations.": 1
+      "reader-file #1 error TS2307: Cannot find module '../../nextly.config' or its corresponding type declarations.": 1
     },
     "docs/page-builder/contributed-blocks.mdx": {
       "reader-file #1 error TS2307: Cannot find module './blocks' or its corresponding type declarations.": 1,

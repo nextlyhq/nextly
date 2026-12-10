@@ -1004,11 +1004,9 @@ async function restoreShippedNames(
  *
  * Resolution order:
  * 1. Explicit localTemplatePath (--local-template flag, for development)
- * 2. Bundled templates in the package (fallback for blank template)
+ * 2. Bundled templates in the package
  *
- * For content templates (blog, etc.), the CLI downloads templates from
- * GitHub Codeload at runtime. This function is used for bundled/local
- * template resolution only.
+ * Every template a run can start from is bundled; nothing is downloaded.
  *
  * @param localTemplatePath - Optional explicit path (from --local-template flag)
  */
@@ -1886,7 +1884,7 @@ export interface CopyTemplateOptions {
   useYalc?: boolean;
   /** Schema approach for content templates (code-first, visual) */
   approach?: ProjectApproach;
-  /** Explicit paths to base and template directories (from download or --local-template) */
+  /** Explicit paths to base and template directories (from --local-template) */
   templateSource?: { basePath: string; templatePath: string };
   /**
    * The package manager the project will be installed with, which decides
@@ -2230,13 +2228,10 @@ async function copyPluginTemplate(opts: {
     );
   }
 
-  // Copy the whole template tree, minus skip-files and the manifest.
+  // Copy the whole template tree, minus skip-files.
   await fs.copy(typeDir, targetDir, {
     overwrite: true,
-    filter: src => {
-      const basename = path.basename(src);
-      return !SKIP_FILES.has(basename) && basename !== "template.json";
-    },
+    filter: src => !SKIP_FILES.has(path.basename(src)),
   });
 
   const packageJsonContent = await generatePluginPackageJson(

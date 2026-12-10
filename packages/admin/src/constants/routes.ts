@@ -58,9 +58,6 @@ export const ROUTES = {
   BUILDER_FIELD_GROUPS: "/admin/builder/field-groups",
   BUILDER_FIELD_GROUPS_NEW: "/admin/builder/field-groups/new",
   BUILDER_FIELD_GROUPS_EDIT: "/admin/builder/field-groups/[slug]",
-  // The schema-change history. The Builders panel links to it only once a
-  // page is registered here.
-  BUILDER_SCHEMA_CHANGES: "/admin/builder/schema-changes",
 
   // The Content overview: every collection and Single the reader may open, in
   // two tables. The rail's Content item and the Content panel's title lead
@@ -178,6 +175,9 @@ export const ROUTES = {
   // Languages: the languages content is written in, their order and the
   // default, changed here unless the configuration declares them.
   SETTINGS_LANGUAGES: "/admin/settings/languages",
+  // Activity log: every row of the activity and security records the reader
+  // may see, newest first, with its filters kept in the address.
+  SETTINGS_ACTIVITY_LOG: "/admin/settings/activity-log",
 
   // Plugin routes
   PLUGINS: "/admin/plugins",

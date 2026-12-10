@@ -58,7 +58,7 @@ import type {
 import type { ListResult } from "../types/shared";
 
 import type { NextlyContext } from "./context";
-import { accessOptions, mergeConfig } from "./helpers";
+import { accessOptions, mergeConfig, ownCallerOption } from "./helpers";
 
 /**
  * Who the call acts as, and whether its permissions are checked.
@@ -406,14 +406,24 @@ function service(): ReleasesService {
  * call says nothing.
  */
 function actorOf(ctx: NextlyContext, args: ReleaseCallerArgs) {
+  // Each option that carries the caller is read through `ownCallerOption`:
+  // only the call's own keys, and only keys `CALLER_OPTION_KEYS` lists, so a
+  // key inherited from a prototype is never taken for the caller, and no key
+  // is read for identity that a handle naming its caller wouldn't refuse.
+  const userId = ownCallerOption(args, "userId");
+  const override = ownCallerOption(args, "overrideAccess");
+  const scope = ownCallerOption(args, "authenticatedScope");
+  const roles = ownCallerOption(args, "userRoles");
+  const apiKeyId = ownCallerOption(args, "apiKeyId");
+
   // Absent keys are DROPPED before merging, not passed as `undefined`.
   // `mergeConfig` is a spread and a present-but-undefined key wins it, so
   // forwarding `{ overrideAccess: undefined }` from a call that said nothing
   // would erase an instance's configured `false` and silently restore trust.
   // The same trap the jobs content API documents, arriving from the other side.
   const supplied: Record<string, unknown> = {};
-  if (args.overrideAccess !== undefined) {
-    supplied.overrideAccess = args.overrideAccess;
+  if (override.value !== undefined) {
+    supplied.overrideAccess = override.value;
   }
 
   // Read through `accessOptions` rather than off the merged config directly.
@@ -429,17 +439,17 @@ function actorOf(ctx: NextlyContext, args: ReleaseCallerArgs) {
   // user leaves a call made as somebody else — or as nobody — still authorized
   // by a key that was never theirs: `find({ userId: null })` passes the scope
   // check before the anonymous guard is ever reached.
-  const overridesIdentity = "userId" in args;
+  const overridesIdentity = userId.given;
 
   return {
-    // `"userId" in args` rather than `??`, because an explicit `null` MEANS
+    // Whether `userId` was given rather than `??`, because an explicit `null` MEANS
     // anonymous and must survive. A route that turns an absent session into
     // `userId: null` would otherwise be handed the instance's configured user
     // and receive that person's release permissions — the caller asked to be
     // refused and would be authorized instead. Omitted and present-but-null are
     // different questions.
     userId: overridesIdentity
-      ? (args.userId ?? null)
+      ? (userId.value ?? null)
       : (access.user?.id ?? null),
     // Only `true` is trust, as every Direct API call reads it.
     overrideAccess: access.overrideAccess === true,
@@ -447,23 +457,23 @@ function actorOf(ctx: NextlyContext, args: ReleaseCallerArgs) {
     // REST request resolved it for the identity it is serving. An inherited one
     // travels only while the identity does.
     authenticatedScope:
-      args.authenticatedScope ??
+      scope.value ??
       (overridesIdentity ? undefined : access.authenticatedScope),
     // Roles describe the instance's user, so they follow the same rule — a rule
     // evaluated against someone else's roles is worse than one evaluated
     // against none.
     userRoles:
-      args.userRoles ?? (overridesIdentity ? undefined : access.user?.roles),
+      roles.value ?? (overridesIdentity ? undefined : access.user?.roles),
     // Only with the scope supplied by this call: it names the key that scope
     // belongs to, and an inherited scope arrives without one.
-    apiKeyId: args.authenticatedScope === undefined ? undefined : args.apiKeyId,
+    apiKeyId: scope.value === undefined ? undefined : apiKeyId.value,
   };
 }
 
 export function createReleasesNamespace(ctx: NextlyContext): ReleasesNamespace {
   // Every operation hands `actorOf` the ORIGINAL argument bag, never a
   // reconstructed one. Destructuring `{ userId }` out of a call that omitted it
-  // creates the key with value `undefined`, and `"userId" in args` is then true
+  // creates the key with value `undefined`, and the call then gives its own `userId`
   // — so a rebuilt object turns "omitted" into "explicitly nobody" and loses the
   // instance identity. The same present-but-undefined trap the merge below
   // guards against, one layer up.

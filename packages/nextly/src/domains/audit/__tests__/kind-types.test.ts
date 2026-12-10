@@ -10,11 +10,14 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { OPERATION_RUN_ACTIVITY_COLLECTION } from "../../../operations/run/activity";
 import { EMAIL_DELIVERY_ACTIVITY_COLLECTION } from "../../email/address-search-activity";
 import { EMAIL_PROVIDER_ACTIVITY_COLLECTION } from "../../email/provider-activity";
 import { EMAIL_TEMPLATE_ACTIVITY_COLLECTION } from "../../email/template-activity";
 import { PLUGIN_SETTINGS_ACTIVITY_COLLECTION } from "../../plugins/settings-activity";
 import { RELEASE_ACTIVITY_COLLECTION } from "../../releases/release-activity";
+import { SCHEMA_ACTIVITY_COLLECTION } from "../../schema/builder-save/schema-activity";
+import { WEBHOOK_ACTIVITY_COLLECTION } from "../../webhooks/webhook-activity";
 import { WORKFLOW_SETTINGS_ACTIVITY_COLLECTION } from "../../workflows/workflow-settings-api";
 import {
   ACTIVITY_TYPE_LABELS,
@@ -31,6 +34,10 @@ import {
   SETTINGS_ACTIVITY_KINDS,
   SETTINGS_ACTIVITY_NAMESPACES,
 } from "../settings-activity-namespaces";
+import {
+  BACKGROUND_JOB_ACTIVITY_COLLECTION,
+  SYSTEM_RUN_ACTIVITY_COLLECTION,
+} from "../system-run";
 
 /** Every core kind with the declaration it was given, by where it lives. */
 const CORE_KINDS: Array<[string, ActivityKindDeclaration]> = [
@@ -61,8 +68,16 @@ describe("the six Types", () => {
 describe("every core kind declares its Type and label", () => {
   it("walks a kind of every kind of row", () => {
     // The instrument's own control: a walk that found nothing would pass
-    // every case below.
-    expect(CORE_KINDS.length).toBe(Object.keys(SECURITY_KINDS).length + 5 + 2);
+    // every case below. Counted from the merged lists rather than written
+    // down, so a namespace added on another branch needs no edit here; the
+    // floor keeps an empty list from passing.
+    const namespaces = SETTINGS_ACTIVITY_NAMESPACES.length;
+    expect(namespaces).toBeGreaterThanOrEqual(10);
+    expect(CORE_KINDS.length).toBe(
+      Object.keys(SECURITY_KINDS).length +
+        namespaces +
+        Object.keys(CONTENT_ACTIVITY_KINDS).length
+    );
   });
 
   it.each(CORE_KINDS)("%s has one of the six Types and a label", (_, d) => {
@@ -96,6 +111,13 @@ describe("every core kind declares its Type and label", () => {
     expect(SECURITY_KINDS["role-revoked"].type).toBe("people");
     expect(SECURITY_KINDS["user-deleted"].type).toBe("people");
     expect(SECURITY_KINDS["api-key-created"].type).toBe("people");
+    expect(SECURITY_KINDS["user-created"].type).toBe("people");
+    expect(SECURITY_KINDS["role-permissions-changed"].type).toBe("people");
+    expect(SECURITY_KINDS["permission-created"].type).toBe("people");
+    expect(SECURITY_KINDS["permission-updated"].type).toBe("people");
+    expect(SECURITY_KINDS["permission-deleted"].type).toBe("people");
+    expect(SECURITY_KINDS["identity-unlinked"].type).toBe("people");
+    expect(SETTINGS_ACTIVITY_KINDS.webhooks.type).toBe("settings");
     expect(SETTINGS_ACTIVITY_KINDS["email-providers"].type).toBe("settings");
     expect(SETTINGS_ACTIVITY_KINDS["email-deliveries"].type).toBe("data");
     expect(SETTINGS_ACTIVITY_KINDS["content-releases"].type).toBe("content");
@@ -113,6 +135,11 @@ describe("the lists read from the declarations", () => {
       WORKFLOW_SETTINGS_ACTIVITY_COLLECTION,
       RELEASE_ACTIVITY_COLLECTION,
       EMAIL_DELIVERY_ACTIVITY_COLLECTION,
+      WEBHOOK_ACTIVITY_COLLECTION,
+      SCHEMA_ACTIVITY_COLLECTION,
+      SYSTEM_RUN_ACTIVITY_COLLECTION,
+      BACKGROUND_JOB_ACTIVITY_COLLECTION,
+      OPERATION_RUN_ACTIVITY_COLLECTION,
     ]);
     expect([...SETTINGS_ACTIVITY_NAMESPACES].sort()).toEqual(
       [...writers].sort()
@@ -123,9 +150,19 @@ describe("the lists read from the declarations", () => {
   });
 
   it("reserves exactly the declared security kinds that hold a dot", () => {
-    expect([...CORE_DOTTED_AUDIT_KINDS]).toEqual(["file.downloaded"]);
+    expect([...CORE_DOTTED_AUDIT_KINDS]).toEqual([
+      "file.downloaded",
+      "file.uploaded",
+    ]);
   });
 });
+
+/** A person's update, naming no agent: the columns an agent's read is told by. */
+const BY_A_PERSON = {
+  action: "update",
+  agentName: null,
+  agentSessionId: null,
+} as const;
 
 describe("a stored row is placed by its kind's declaration", () => {
   it.each(Object.entries(SECURITY_KINDS))("a security row of %s", (kind, d) => {
@@ -138,25 +175,42 @@ describe("a stored row is placed by its kind's declaration", () => {
       const reading = { type: d.type, label: d.label };
       expect(
         activityRowKindReading({
+          ...BY_A_PERSON,
           subjectKind: "settings",
           collection: namespace,
         })
       ).toEqual(reading);
       expect(
-        activityRowKindReading({ subjectKind: null, collection: namespace })
+        activityRowKindReading({
+          ...BY_A_PERSON,
+          subjectKind: null,
+          collection: namespace,
+        })
       ).toEqual(reading);
     }
   );
 
   it("an entry's row, a Single's, and an older entry row with no subject_kind", () => {
     expect(
-      activityRowKindReading({ subjectKind: "collection", collection: "posts" })
+      activityRowKindReading({
+        ...BY_A_PERSON,
+        subjectKind: "collection",
+        collection: "posts",
+      })
     ).toEqual({ type: "content", label: "Entries" });
     expect(
-      activityRowKindReading({ subjectKind: "single", collection: "footer" })
+      activityRowKindReading({
+        ...BY_A_PERSON,
+        subjectKind: "single",
+        collection: "footer",
+      })
     ).toEqual({ type: "content", label: "Singles" });
     expect(
-      activityRowKindReading({ subjectKind: null, collection: "posts" })
+      activityRowKindReading({
+        ...BY_A_PERSON,
+        subjectKind: null,
+        collection: "posts",
+      })
     ).toEqual({ type: "content", label: "Entries" });
   });
 
@@ -167,13 +221,66 @@ describe("a stored row is placed by its kind's declaration", () => {
     });
     expect(
       activityRowKindReading({
+        ...BY_A_PERSON,
         subjectKind: "settings",
         collection: "not-declared",
       })
     ).toEqual({ type: "data", label: "not-declared" });
     expect(
-      activityRowKindReading({ subjectKind: "media", collection: "uploads" })
+      activityRowKindReading({
+        ...BY_A_PERSON,
+        subjectKind: "media",
+        collection: "uploads",
+      })
     ).toEqual({ type: "data", label: "media" });
+  });
+});
+
+describe("an agent's read is filed under Agents and AI access", () => {
+  it("whatever it read, named by the agent or, without a name, by its session", () => {
+    const agents = { type: "agents", label: "Agent reads" };
+    expect(
+      activityRowKindReading({
+        action: "read",
+        agentName: "Claude Code",
+        agentSessionId: null,
+        subjectKind: "collection",
+        collection: "posts",
+      })
+    ).toEqual(agents);
+    expect(
+      activityRowKindReading({
+        action: "read",
+        agentName: null,
+        agentSessionId: "0b1c2d3e-4f50-4617-8899-aabbccddeeff",
+        subjectKind: "settings",
+        collection: "email-deliveries",
+      })
+    ).toEqual(agents);
+  });
+
+  it("but a person's recorded read keeps its namespace's Type, and an agent's change keeps its own", () => {
+    expect(
+      activityRowKindReading({
+        action: "read",
+        agentName: null,
+        agentSessionId: null,
+        subjectKind: "settings",
+        collection: "email-deliveries",
+      })
+    ).toEqual({
+      type: SETTINGS_ACTIVITY_KINDS["email-deliveries"].type,
+      label: SETTINGS_ACTIVITY_KINDS["email-deliveries"].label,
+    });
+    expect(
+      activityRowKindReading({
+        action: "update",
+        agentName: "Claude Code",
+        agentSessionId: null,
+        subjectKind: "collection",
+        collection: "posts",
+      })
+    ).toEqual({ type: "content", label: "Entries" });
   });
 });
 

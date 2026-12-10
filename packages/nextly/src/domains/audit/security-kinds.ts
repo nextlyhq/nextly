@@ -92,11 +92,14 @@ export const SECURITY_KINDS = {
     label: "Signed in",
     facts: ["strategy", "via"],
   },
-  /** A person changed their password, or set their first one. No facts. */
+  /**
+   * A password was changed: by its person, or set for them by someone else,
+   * who is then named, with `apiKeyId` when a key did it.
+   */
   "password-changed": {
     type: "security",
     label: "Password changed",
-    facts: [],
+    facts: ["apiKeyId"],
   },
   /**
    * A preview link was signed, handing its holder draft read access to one
@@ -210,6 +213,161 @@ export const SECURITY_KINDS = {
     facts: ["collection", "id", "delivery", "apiKeyId"],
   },
   /**
+   * A private file's upload was settled by its confirm: the bytes were
+   * checked and the file made ready, or rejected. Names who confirmed it, as
+   * `file.downloaded` names who opened one, and in metadata `collection`,
+   * `id`, `outcome` (`"ready"` or `"rejected"`), `reason` for a rejection
+   * (`size-mismatch`, `type-mismatch`, `abandoned`), and `apiKeyId` for a
+   * key. Never the file's name, its digest or where it is stored.
+   */
+  "file.uploaded": {
+    type: "security",
+    label: "Private file uploaded",
+    facts: ["collection", "id", "outcome", "reason", "apiKeyId"],
+  },
+  /**
+   * An account was created ready to sign in. Names who created it and the
+   * account, never its address. Facts: `via`, how it came to be (`admin` for
+   * a person or a key in the admin or the API, `signup` for a person
+   * registering themselves, `setup` for the install's first administrator,
+   * `external` for a first sign-in through a login provider, `plugin` for a
+   * plugin's own creation, `server` for the site's own code), and `apiKeyId`
+   * when a key did it. Someone registering themselves, or arriving through a
+   * provider, is named as who did it.
+   */
+  "user-created": {
+    type: "people",
+    label: "User added",
+    facts: ["via", "apiKeyId"],
+  },
+  /**
+   * An account was created without a password, with a link for its person
+   * to set one. Names who invited them and the account, never its address.
+   */
+  "user-invited": {
+    type: "people",
+    label: "User invited",
+    facts: ["apiKeyId"],
+  },
+  /**
+   * An invited person set their password through the link and the account
+   * became usable. Names the person as both who did it and whom it is about.
+   */
+  "user-invite-accepted": {
+    type: "people",
+    label: "Invitation accepted",
+    // Taken up through the link by the person, never by a key; declared as
+    // every kind the people-change writer records is.
+    facts: ["apiKeyId"],
+  },
+  /**
+   * An account's details were changed, by someone else or by its person.
+   * Facts: `changed`, the names of the fields that moved (never a value, and
+   * never the password, roles or activation, which have rows of their own),
+   * and `apiKeyId` when a key did it.
+   */
+  "user-updated": {
+    type: "people",
+    label: "User changed",
+    facts: ["changed", "apiKeyId"],
+  },
+  /** An account was switched off: it can no longer sign in. */
+  "user-deactivated": {
+    type: "people",
+    label: "User deactivated",
+    facts: ["apiKeyId"],
+  },
+  /** A switched-off account was switched on again. */
+  "user-reactivated": {
+    type: "people",
+    label: "User reactivated",
+    facts: ["apiKeyId"],
+  },
+  /**
+   * A role was created. Facts: the role by `roleId` and `role` (its slug),
+   * `permissions` and `inherits`, the slugs it was created holding and the
+   * roles it was created inheriting, and `apiKeyId` when a key did it.
+   */
+  "role-created": {
+    type: "people",
+    label: "Role created",
+    facts: ["roleId", "role", "permissions", "inherits", "apiKeyId"],
+  },
+  /**
+   * A role's own details or the roles it inherits were changed. Facts: the
+   * role, `changed` (the names of the details that moved), `inheritsAdded`
+   * and `inheritsRemoved` (role slugs), and `apiKeyId`.
+   */
+  "role-updated": {
+    type: "people",
+    label: "Role changed",
+    facts: [
+      "roleId",
+      "role",
+      "changed",
+      "inheritsAdded",
+      "inheritsRemoved",
+      "apiKeyId",
+    ],
+  },
+  /**
+   * What a role grants was changed, in one save: one row naming every
+   * permission the save gave (`added`) and took (`removed`), by slug.
+   */
+  "role-permissions-changed": {
+    type: "people",
+    label: "Role's permissions changed",
+    facts: ["roleId", "role", "added", "removed", "apiKeyId"],
+  },
+  /**
+   * A role was deleted, and with it every assignment of it. Facts: the role,
+   * and `holders`, how many people held it.
+   */
+  "role-deleted": {
+    type: "people",
+    label: "Role deleted",
+    facts: ["roleId", "role", "holders", "apiKeyId"],
+  },
+  /**
+   * A permission's own definition was made through the API: one a role can
+   * then be given. Facts: the permission by `permissionId` and `permission`
+   * (its slug), and `apiKeyId` when a key did it. Never its name or
+   * description, which are text a person wrote. The site's own seeding of
+   * the permissions it declares writes none.
+   */
+  "permission-created": {
+    type: "people",
+    label: "Permission created",
+    facts: ["permissionId", "permission", "apiKeyId"],
+  },
+  /**
+   * A permission's own definition was changed through the API. Facts: the
+   * permission, `changed`, the names of the details that moved, and
+   * `apiKeyId`.
+   */
+  "permission-updated": {
+    type: "people",
+    label: "Permission changed",
+    facts: ["permissionId", "permission", "changed", "apiKeyId"],
+  },
+  /** A permission's own definition was deleted through the API. */
+  "permission-deleted": {
+    type: "people",
+    label: "Permission deleted",
+    facts: ["permissionId", "permission", "apiKeyId"],
+  },
+  /**
+   * An account's sign-in through a login provider was unlinked from it.
+   * Names who unlinked it and the account. Facts: `identityId`, the link's
+   * own id, `provider`, the provider's key as the site configures it, and
+   * `apiKeyId`. Never the provider's subject or the address it named.
+   */
+  "identity-unlinked": {
+    type: "people",
+    label: "Sign-in provider unlinked",
+    facts: ["identityId", "provider", "apiKeyId"],
+  },
+  /**
    * An account was deleted. Names who deleted it and the deleted account's
    * id, and nothing that identifies the person; `apiKeyId` when a key did it.
    */
@@ -238,6 +396,20 @@ export const SECURITY_KINDS = {
       "agentReadsBefore",
       "agentReadsAfter",
     ],
+  },
+  /**
+   * A person began exporting the Activity log. Written once, before the
+   * file's first byte leaves, so an export stopped or cut short by its host
+   * still leaves its trace. Names who exported, with the request's IP
+   * address and browser. Facts: the `format` (`csv` or `json`) and the
+   * `filters` the export was made under, as the read parsed them (ids, never
+   * names). No row count and no outcome: the row is written before either is
+   * known, and a written row is never changed.
+   */
+  "activity-log-exported": {
+    type: "data",
+    label: "Activity log exported",
+    facts: ["format", "filters"],
   },
 } as const satisfies Record<string, ActivityKindDeclaration>;
 

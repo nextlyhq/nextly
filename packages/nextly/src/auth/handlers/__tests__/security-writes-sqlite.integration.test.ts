@@ -13,7 +13,7 @@
 
 process.env.NEXTLY_SECRET = "test-secret-must-be-at-least-32-characters-long!!";
 
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { getDialectTables } from "../../../database/index";
@@ -532,10 +532,17 @@ describe.each(SURFACES)(
       const { auditLog } = getDialectTables() as unknown as {
         auditLog: { targetUserId: unknown; kind: unknown };
       };
+      // The account's own creation is recorded too, when it was made; the
+      // entry written during the plugin's transaction is the one asked for.
       const rows = await db
         .select({ kind: auditLog.kind })
         .from(auditLog)
-        .where(eq(auditLog.targetUserId as never, userId));
+        .where(
+          and(
+            eq(auditLog.targetUserId as never, userId),
+            eq(auditLog.kind as never, "login-failed")
+          )
+        );
       expect(await pluginDb.rowsLeft()).toBe(0);
       expect(rows.map(row => row.kind)).toEqual(["login-failed"]);
       expect(writeResolvedAt).toBeGreaterThanOrEqual(threwAt);

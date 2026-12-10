@@ -62,6 +62,11 @@ export const nextlyReviewStatesPg = pgTable(
 
     // The hash of the workflow definition the row was written under.
     definitionHash: text("definition_hash").notNull(),
+    // The slug of the workflow the row was written under: a part whose collection or Single is now
+    // attached to a workflow of another slug is detached, even where the two definitions hash
+    // alike. NULL on a row written before the column existed, which reads as the workflow the
+    // collection or Single has now.
+    workflow: text("workflow"),
     // Raised by one on every write, so a step taken on a row someone changed since is refused.
     revision: integer("revision").notNull(),
 

@@ -8,7 +8,7 @@
  * as package-smoke packs them). For each, the packed manifest is checked:
  * every `types` an `exports` condition names is in the tarball, with the
  * extension its format needs. Then three projects are installed, with every
- * Nextly dependency pointed at its tarball: the blog app and the plugin
+ * Nextly dependency pointed at its tarball: the blank app and the plugin
  * template, scaffolded by the packed `create-nextly-app` from this checkout's
  * templates; and a project depending on every published package, with a file
  * importing the types of every public subpath. Each is type-checked by every
@@ -366,9 +366,9 @@ export function pointAtTarballs(manifest, tarballs, added = []) {
 }
 
 /**
- * Scaffolds `template` with the packed CLI, from this checkout's templates.
- * The CLI would otherwise download the blog template from GitHub, which is
- * main's copy rather than the one under review, and a fetch that can time out.
+ * Scaffolds the start `template` with the packed CLI, from this checkout's
+ * templates (`--local-template`), so the project checked is the one under
+ * review. `--start` is the installer's current spelling of the choice.
  */
 function scaffold(work, cliTarball, template, name) {
   mustRun(
@@ -380,7 +380,7 @@ function scaffold(work, cliTarball, template, name) {
       "--",
       "create-nextly-app",
       name,
-      "--template",
+      "--start",
       template,
       "--local-template",
       TEMPLATES,
@@ -499,7 +499,7 @@ const LEGS = [
 
 // The projects checked, in the order they run. The verdict names them from
 // here, so a project added to the run is named in its ok line too.
-const PROJECT_NAMES = ["blog app", "plugin template", "every package"];
+const PROJECT_NAMES = ["blank app", "plugin template", "every package"];
 
 /** The command line: the tarball folder, the TypeScript versions, and the work folder, made. */
 function parseArgs(args) {
@@ -529,7 +529,9 @@ function prepareProjects(packages, tarballs, work) {
   const cli = tarballs.get("create-nextly-app");
   if (!cli)
     throw new CouldNotAsk("no create-nextly-app tarball to scaffold with");
-  const app = scaffold(work, cli, "blog", "consumer-app");
+  // The blank start: the app every installer run makes today (the website
+  // start makes it too for now), and the blog template it replaced is gone.
+  const app = scaffold(work, cli, "blank", "consumer-app");
   const plugin = scaffold(work, cli, "plugin", "consumer-plugin");
   const everything = everyPackageProject(
     work,

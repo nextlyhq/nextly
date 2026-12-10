@@ -75,6 +75,8 @@ function part(over: Partial<PartReview>): PartReview {
     stageLabel: "Drafting",
     stageColour: null,
     publishable: false,
+    reviewStage: false,
+    removedStage: null,
     enteredAt: null,
     enteredBy: null,
     assignee: null,

@@ -1,6 +1,6 @@
 {
   "name": "nextly",
-  "version": "0.0.2-alpha.84",
+  "version": "0.0.2-alpha.86",
   "description": "Nextly is an open-source CMS and visual page builder for Next.js. Model content, build pages, localize, version and release from your own stack.",
   "license": "MIT",
   "type": "module",
@@ -84,6 +84,10 @@
     "./translation-filter-states": {
       "types": "./dist/domains/i18n/translation-filter-states.d.mts",
       "import": "./dist/domains/i18n/translation-filter-states.mjs"
+    },
+    "./translation-queue-states": {
+      "types": "./dist/domains/i18n/translation-queue-states.d.mts",
+      "import": "./dist/domains/i18n/translation-queue-states.mjs"
     },
     "./reserved-filter-keys": {
       "types": "./dist/domains/collections/query/reserved-filter-keys.d.mts",

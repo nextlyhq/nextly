@@ -12,7 +12,10 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { restoreDryRunChanges } from "../../../cli/commands/i18n-restore";
+import {
+  restoredLanguages,
+  restoreDryRunChanges,
+} from "../../../cli/commands/i18n-restore";
 import { dryRunLines } from "../../../cli/dry-run";
 import { dispatchComponents } from "../../../dispatcher/handlers/component-dispatcher";
 import { dispatchSingles } from "../../../dispatcher/handlers/single-dispatcher";
@@ -497,6 +500,34 @@ onEachSite("the archive's entity kind (%s %s)", (dialect, naming) => {
       expect(plan.locales).toEqual(restored.locales);
       expect(plan.rowsUnattributed).toBe(restored.rowsUnattributed);
       expect(restored.rowsRead).toBe(1);
+    }
+  );
+
+  it.each([
+    { archive: "without the kind column", migrated: false },
+    { archive: "whose rows are of unknown kind", migrated: true },
+  ])(
+    "the languages i18n:restore judges the person on, over an older archive $archive, are the ones the restore then writes",
+    async ({ migrated }) => {
+      const collectionId = await seedCollection();
+      // `hero` created long before its one archived row, so the labelling gives that row to it
+      // without `--kind` being named.
+      await createdLongAgo("dynamic_collections", "hero");
+      await archiveWithoutTheKind();
+      await legacyRow("hero", collectionId, "Antes");
+      if (migrated) await migrateCore();
+
+      const judged = await restoredLanguages(
+        current.adapter as unknown as Parameters<typeof restoredLanguages>[0],
+        "hero",
+        "collection",
+        {}
+      );
+
+      // Read before anything is written: the archive is as it was.
+      const restored = await restoreHero();
+      expect(restored.locales).toEqual(["es"]);
+      expect(judged).toEqual(restored.locales);
     }
   );
 

@@ -149,6 +149,9 @@ function part(over: Partial<PartReview> = {}): PartReview {
     stageLabel: "Drafting",
     stageColour: null,
     publishable: false,
+    // Drafting is not a review stage, and the stage still exists.
+    reviewStage: false,
+    removedStage: null,
     enteredAt: null,
     enteredBy: null,
     assignee: null,

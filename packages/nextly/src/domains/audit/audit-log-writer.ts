@@ -50,8 +50,16 @@ import { env } from "../../lib/env";
 import { getNextlyLogger } from "../../observability/logger";
 import { pluginTransactionInFlow } from "../../plugins/database/plugin-transaction-in-flow";
 import type { PrincipalRef } from "../../plugins/principals/types";
+import { drizzleHandleOf } from "../../shared/lib/drizzle-handle-of";
 import type { RowLockServer } from "../../shared/lib/row-lock";
 import type { SerializingAdapter } from "../../shared/lib/run-adapter-transaction";
+import {
+  mysqlErrorIn,
+  strictRowRefusesChange,
+  writeInContextSavepoint,
+  type SavepointHolder,
+} from "../../shared/lib/under-savepoint";
+import { isWriteIntegrityFailure } from "../../shared/write-integrity";
 import { isValidUUID } from "../auth/services/role/utils";
 import { pluginSettingsSecrets } from "../plugins/settings-service";
 
@@ -386,12 +394,15 @@ export interface AuditEvent {
 /** How one row is written, as opposed to what it records. */
 export interface AuditWriteOptions {
   /**
-   * The transaction of the change the row records. The row is then written
-   * inside it, whoever the actor, so it commits with the change and a change
-   * rolled back leaves no row. A row that cannot be stored is undone alone
-   * and the change goes on; a failure that ended the transaction itself
-   * escapes `write`. Without one, a row is written as it always was: a
-   * sign-in that fails keeps its row although its request fails.
+   * The transaction of the change the row records: the adapter's transaction
+   * context, or a Drizzle handle on it. The row is then written inside it,
+   * whoever the actor, so it commits with the change and a change rolled
+   * back leaves no row. A row that cannot be stored is undone alone and the
+   * change goes on; a failure that ended the transaction itself escapes
+   * `write`. A strict row handed the context takes the context's own
+   * savepoint, or none where the server takes none. Without one, a row is
+   * written as it always was: a sign-in that fails keeps its row although its
+   * request fails.
    */
   tx?: unknown;
   /**
@@ -788,7 +799,8 @@ async function writeRow(
   target: AuditTarget,
   event: AuditEvent,
   tx: unknown,
-  secrets: () => readonly string[]
+  secrets: () => readonly string[],
+  strict = false
 ): Promise<ErasureAwareOutcome> {
   const { adapter, dialect, schema, table, usersTable } = target;
   const input = auditRowInput(event, table, usersTable);
@@ -806,19 +818,30 @@ async function writeRow(
         )
       : insertErasureAware(executor, server, input);
   const joinsCaller = tx !== undefined;
+  // A strict row joined to the caller's transaction is written in it, on
+  // PostgreSQL and MySQL alike, under the savepoint `writeStrictInCaller`
+  // sets where the transaction takes one. A row naming a person is refused
+  // first where it would leave its transaction. SQLite runs its writes one
+  // at a time as it always does (`runLockedWrite`).
+  if (joinsCaller && strict && dialect !== "sqlite") {
+    return writeStrictInCaller(adapter, dialect, tx, namesPerson, write);
+  }
+  // Every other path writes through the Drizzle handle, whether the caller
+  // gave that or the transaction context it belongs to.
+  const handle = joinsCaller ? drizzleHandleOf(tx) : undefined;
   if (
     joinsCaller &&
     dialect === "mysql" &&
-    savepointLandsInTransaction(adapter, tx)
+    savepointLandsInTransaction(adapter, handle)
   ) {
-    return writeInMysqlSavepoint(tx, () => write(tx as ErasureAwareDb));
+    return writeInSavepoint(handle, () => write(handle as ErasureAwareDb));
   }
   if (joinsCaller && namesPerson) {
-    refuseRowLeavingItsTransaction(adapter, dialect, tx);
+    refuseRowLeavingItsTransaction(adapter, dialect, handle);
   }
   return runLockedWrite(
     adapter,
-    joinsCaller ? tx : adapter.getDrizzle(),
+    joinsCaller ? handle : adapter.getDrizzle(),
     dialect,
     write,
     // A row joining the caller's transaction always takes the transaction
@@ -828,6 +851,33 @@ async function writeRow(
     { namesPerson, needsLock: joinsCaller || erasureNeedsLock(input) },
     "audit write"
   );
+}
+
+/**
+ * Write a strict row in the caller's transaction `tx`, refusing first a row
+ * naming a person that would leave its transaction.
+ *
+ * In a savepoint, so a row the writer then absorbs (a log behind the code,
+ * `refusesChange`) is undone alone and the change goes on: on PostgreSQL a
+ * failed insert would otherwise end the whole transaction. Handed the
+ * adapter's transaction context, the row takes the context's own savepoint
+ * where the server takes them, and none where it does not (TiDB,
+ * `takesSavepoints`), where a failed insert undoes only itself. Handed a
+ * Drizzle handle alone, the savepoint is set through it.
+ */
+function writeStrictInCaller<R>(
+  adapter: unknown,
+  dialect: SupportedDialect,
+  tx: unknown,
+  namesPerson: boolean,
+  write: (executor: ErasureAwareDb) => Promise<R>
+): Promise<R> {
+  const handle = drizzleHandleOf(tx);
+  if (namesPerson) refuseRowLeavingItsTransaction(adapter, dialect, handle);
+  const run = () => write(handle as ErasureAwareDb);
+  return handle === tx
+    ? writeInSavepoint(handle, run)
+    : writeInContextSavepoint(tx as SavepointHolder, run);
 }
 
 /**
@@ -944,26 +994,13 @@ const CONNECTION_LOST_CODES: ReadonlySet<string> = new Set([
   "EPIPE",
 ]);
 
-/**
- * Whether `error`, or an error it was caused by, ended the MySQL transaction
- * it happened in. Drizzle wraps the driver's error, and the driver's carries
- * the number.
- */
+/** Whether `error`, or an error it was caused by, ended its MySQL transaction. */
 function endsMysqlTransaction(error: unknown): boolean {
-  let current: unknown = error;
-  for (let depth = 0; depth < 5 && current; depth += 1) {
-    const { errno, code, cause } = current as {
-      errno?: unknown;
-      code?: unknown;
-      cause?: unknown;
-    };
-    if (typeof errno === "number" && MYSQL_TRANSACTION_ENDING_ERRNOS.has(errno))
-      return true;
-    if (typeof code === "string" && CONNECTION_LOST_CODES.has(code))
-      return true;
-    current = cause;
-  }
-  return false;
+  return mysqlErrorIn(
+    error,
+    MYSQL_TRANSACTION_ENDING_ERRNOS,
+    CONNECTION_LOST_CODES
+  );
 }
 
 /** `error`, marked to escape the writer (see {@link endsCallersTransaction}). */
@@ -985,9 +1022,11 @@ interface StatementDb {
 }
 
 /**
- * Run `write` in a savepoint of the caller's MySQL transaction `tx`.
+ * Run `write` in a savepoint of the caller's transaction `tx`, set through
+ * `tx` itself: on MySQL for every joined row, and on PostgreSQL for a strict
+ * one, whose failed insert would otherwise end the whole transaction.
  *
- * A nested transaction joins MySQL's flat, and any failure inside one fails
+ * On MySQL a nested transaction joins flat, and any failure inside one fails
  * the whole change at its commit, so the row is written in a savepoint the
  * writer sets itself. A row that cannot be stored (a missing column, a
  * missing table) is rolled back to the savepoint, alone, and the change
@@ -997,7 +1036,7 @@ interface StatementDb {
  * longer be rolled back to: those escape the writer, so the change fails
  * rather than report success for work that is gone.
  */
-async function writeInMysqlSavepoint<R>(
+async function writeInSavepoint<R>(
   tx: unknown,
   write: () => Promise<R>
 ): Promise<R> {
@@ -1035,6 +1074,19 @@ function escapesWriter(err: unknown): boolean {
   );
 }
 
+/**
+ * Whether a row's failure refuses the change it records: any failure of a
+ * strict write, but one. A security log behind the code, an install whose
+ * `audit_log` lacks a column this code writes because `nextly migrate` has
+ * not run yet, loses the row and keeps the change, as every writer's rows
+ * do, so the upgrade window never stops people being given roles or keys
+ * being revoked. Told by the one reading of a missing column
+ * (`isMissingColumnError`), never by a message's wording.
+ */
+function refusesChange(err: unknown, options: AuditWriteOptions): boolean {
+  return options.strict === true && strictRowRefusesChange(err);
+}
+
 /** Report a row that could not be written, which the change goes on without. */
 function reportWriteFailure(event: AuditEvent, err: unknown): void {
   getNextlyLogger().warn({
@@ -1068,7 +1120,13 @@ export function buildAuditLogWriter(
           }
           return;
         }
-        const outcome = await writeRow(target, event, options.tx, secrets);
+        const outcome = await writeRow(
+          target,
+          event,
+          options.tx,
+          secrets,
+          options.strict === true
+        );
         if (outcome.targetAbsent) reportTargetAbsent(event);
 
         // Offer a retention pass, for the same reason content writes do: there
@@ -1081,9 +1139,17 @@ export function buildAuditLogWriter(
         // must not fail because housekeeping could not run.
         await offerRetentionPass(getService);
       } catch (err) {
-        // The one failure that escapes: the caller's transaction is gone. A
-        // strict write lets every failure escape (`AuditWriteOptions.strict`).
-        if (escapesWriter(err) || options.strict) throw err;
+        // The one failure that escapes: the caller's transaction is gone, or
+        // what is left of it cannot be kept (a write-integrity failure). A
+        // strict write lets every failure escape (`AuditWriteOptions.strict`)
+        // but a log behind the code.
+        if (
+          escapesWriter(err) ||
+          isWriteIntegrityFailure(err) ||
+          refusesChange(err, options)
+        ) {
+          throw err;
+        }
         reportWriteFailure(event, err);
       }
     },

@@ -503,7 +503,10 @@ describe.each(LOCK_DIALECTS)(
         }
       }, 90_000);
 
-      it("refuses a user field update through the user-fields detail route", async () => {
+      // Production refuses every user field change before a save would take
+      // the lock (`user-fields-off-in-production`), so with the lock held the
+      // route answers with that refusal, and still writes nothing.
+      it("refuses a user field update through the user-fields detail route, as production refuses every one", async () => {
         const field = await userFields().createField({
           name: "bslProdUpdated",
           label: "Before",
@@ -511,14 +514,20 @@ describe.each(LOCK_DIALECTS)(
         } as never);
         vi.stubEnv("NODE_ENV", "production");
         try {
-          await routeRefusedWhileHeld(() =>
-            updateUserFieldRoute(
-              jsonRequest("PATCH", `user-fields/${field.id}`, {
-                label: "After",
-              }),
-              { params: Promise.resolve({ id: field.id }) }
-            )
+          await holdTheLock();
+          const before = await databaseState();
+          const response = await updateUserFieldRoute(
+            jsonRequest("PATCH", `user-fields/${field.id}`, {
+              label: "After",
+            }),
+            { params: Promise.resolve({ id: field.id }) }
           );
+          expect(await databaseState()).toEqual(before);
+          expect(response.status).toBe(403);
+          const body = (await response.json()) as {
+            error?: { code?: string };
+          };
+          expect(body.error?.code).toBe("BUILDER_DISABLED");
         } finally {
           vi.stubEnv("NODE_ENV", "development");
         }

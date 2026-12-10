@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import {
   fieldsWrittenPerLanguage,
   translationFields,
+  translationFieldsInOneLanguage,
   valuesPerLanguage,
 } from "../translation-fields";
 
@@ -177,6 +178,81 @@ describe("translationFields", () => {
     ).rows;
     expect(labelled?.label).toBe("Role / Title");
     expect(plain?.label).toBe("Bio");
+  });
+});
+
+describe("translationFieldsInOneLanguage", () => {
+  // A reader refused the read of every language: the schema says what is kept
+  // per language, and the language's own read what they may read.
+  it("writes what the schema keeps per language, and shares the rest", () => {
+    const text = [field("caption", "text")];
+    const set = translationFieldsInOneLanguage(
+      [
+        field("title", "text"),
+        field("name", "text", { localized: false }),
+        field("price", "number"),
+        field("links", "repeater", { fields: text }),
+        field("sizes", "repeater", { fields: [field("width", "number")] }),
+        field("layout", "blocks", { localized: true }),
+        field("footer", "blocks"),
+      ],
+      {
+        title: "Hola",
+        name: "Ada",
+        price: 3,
+        links: [],
+        sizes: [],
+        layout: [],
+        footer: null,
+      }
+    );
+    expect(names(set.rows)).toEqual(["title"]);
+    expect(names(set.nested)).toEqual(["links"]);
+    expect(names(set.written)).toEqual(["title", "links"]);
+    expect(names(set.shared)).toEqual(["name", "price", "sizes", "footer"]);
+    expect(names(set.elsewhere)).toEqual(["layout"]);
+  });
+
+  it("leaves out a field the language's read withheld, translatable or shared", () => {
+    const set = translationFieldsInOneLanguage(
+      [
+        field("title", "text"),
+        field("secret", "text"),
+        field("price", "number"),
+        field("cost", "number"),
+      ],
+      // `secret` and `cost` are not in the answer at all.
+      { title: null, price: 3 }
+    );
+    expect(names(set.rows)).toEqual(["title"]);
+    expect(names(set.shared)).toEqual(["price"]);
+  });
+
+  it("shares what an unnamed group saying it is not translated lays out", () => {
+    const set = translationFieldsInOneLanguage(
+      [
+        {
+          type: "group",
+          localized: false,
+          fields: [field("note", "text")],
+        } as never,
+        field("body", "text"),
+      ],
+      { note: "x", body: "y" }
+    );
+    expect(names(set.rows)).toEqual(["body"]);
+    expect(names(set.shared)).toEqual(["note"]);
+  });
+
+  it("leaves out what the form hides", () => {
+    const set = translationFieldsInOneLanguage(
+      [
+        field("title", "text", { admin: { hidden: true } }),
+        field("body", "text"),
+      ],
+      { title: "x", body: "y" }
+    );
+    expect(names(set.rows)).toEqual(["body"]);
   });
 });
 

@@ -34,6 +34,9 @@ vi.mock("../../next-api", () => ({
     permanentRedirect: (path: string) => {
       throw new Error(`permanent redirect to ${path}`);
     },
+    // A visitor's request, not a preview: the route asks `next/headers`
+    // whether draft mode is on before it reads what to serve.
+    draftMode: async () => ({ isEnabled: false }),
   }),
   requireNextApi: (module: Record<string, unknown>, _: string, name: string) =>
     module[name],

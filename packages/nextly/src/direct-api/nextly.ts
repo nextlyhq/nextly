@@ -276,7 +276,7 @@ import type {
   UpdateUserFieldArgs,
   UploadMediaArgs,
 } from "./types/index";
-import type { JobSlug, QueueJobArgs } from "./types/jobs";
+import type { JobActionArgs, JobSlug, QueueJobArgs } from "./types/jobs";
 import type { ListWebhooksArgs } from "./types/webhooks";
 
 /**
@@ -347,7 +347,7 @@ export class Nextly implements NextlyContext {
   public readonly versions: VersionsNamespace;
   /** A subject's content events: a document's or a release's. */
   public readonly contentEvents: ContentEventsNamespace;
-  /** @experimental Review state under a workflow: read it, take steps, assign, what waits. */
+  /** Review state under a workflow: read it, take steps, assign, what waits. */
   public readonly workflows: WorkflowsNamespace;
   /** @experimental Recognising a plugin's kind of signed-in person. */
   public readonly principals: NextlyPrincipals;
@@ -423,7 +423,10 @@ export class Nextly implements NextlyContext {
       createApiKeysNamespace(this),
       this.defaultConfig
     );
-    this.jobs = withLanguagesPinned(createJobsNamespace());
+    this.jobs = withLanguagesPinned(
+      createJobsNamespace(this),
+      this.defaultConfig
+    );
     this.releases = withLanguagesPinned(
       createReleasesNamespace(this),
       this.defaultConfig
@@ -1294,6 +1297,10 @@ export const nextly = {
   jobs: {
     queue: async <TTask extends JobSlug>(args: QueueJobArgs<TTask>) =>
       (await requireNextlyOnceStarted()).jobs.queue(args),
+    retry: async (args: JobActionArgs) =>
+      (await requireNextlyOnceStarted()).jobs.retry(args),
+    cancel: async (args: JobActionArgs) =>
+      (await requireNextlyOnceStarted()).jobs.cancel(args),
   },
 
   files: {
@@ -1328,6 +1335,16 @@ export const nextly = {
       (await requireNextlyOnceStarted()).notices.count(args),
     kinds: async (args: Parameters<NoticesNamespace["kinds"]>[0]) =>
       (await requireNextlyOnceStarted()).notices.kinds(args),
+    settings: {
+      get: async (args: Parameters<NoticesNamespace["settings"]["get"]>[0]) =>
+        (await requireNextlyOnceStarted()).notices.settings.get(args),
+      update: async (
+        args: Parameters<NoticesNamespace["settings"]["update"]>[0]
+      ) => (await requireNextlyOnceStarted()).notices.settings.update(args),
+      reset: async (
+        args: Parameters<NoticesNamespace["settings"]["reset"]>[0]
+      ) => (await requireNextlyOnceStarted()).notices.settings.reset(args),
+    },
     markRead: async (args: Parameters<NoticesNamespace["markRead"]>[0]) =>
       (await requireNextlyOnceStarted()).notices.markRead(args),
     markUnread: async (args: Parameters<NoticesNamespace["markUnread"]>[0]) =>
@@ -1429,6 +1446,10 @@ export const nextly = {
     // Optional, as the namespace declares it (see `releases` above).
     list: async (args?) =>
       (await requireNextlyOnceStarted()).workflows.list(args),
+    candidates: async (args?) =>
+      (await requireNextlyOnceStarted()).workflows.candidates(args),
+    fallbacks: async (args?) =>
+      (await requireNextlyOnceStarted()).workflows.fallbacks(args),
     settings: {
       read: async args =>
         (await requireNextlyOnceStarted()).workflows.settings.read(args),

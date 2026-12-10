@@ -41,7 +41,9 @@ vi.mock("../../../di/container", () => ({
 
 import { keepDeclaredFacts } from "../activity-types";
 import { buildAuditLogWriter } from "../audit-log-writer";
+import { LockedBaseline } from "../../../shared/lib/locked-baseline";
 import { recordSettingsActivity } from "../record-settings-activity";
+import { safeValueChanges } from "../safe-values";
 
 /** A GitHub token's shape: what no row may ever hold. */
 const TOKEN = "ghp_0123456789abcdefghijABCDEFGHIJ012345";
@@ -193,6 +195,73 @@ describe("the settings recorder keeps a row to its namespace's facts", () => {
       actor: { type: "user", id: "u1" },
     });
     expect(registered.logged[0]).toMatchObject({ metadata: {} });
+  });
+});
+
+describe("the settings recorder takes a safe setting's pair only through its own input", () => {
+  /** The site's name renamed, as a pair the short list admits. */
+  const RENAMED = {
+    applicationName: { before: "Acme", after: "Acme Studio" },
+  };
+  const SITE = {
+    action: "update" as const,
+    collection: "settings" as const,
+    entityId: "site",
+    entityTitle: "Site settings",
+    changedFields: ["applicationName"],
+    actor: { type: "user" as const, id: "u1" },
+  };
+  const loggedMetadata = () =>
+    (registered.logged.at(-1) as { metadata: Record<string, unknown> })
+      .metadata;
+
+  it("stores no pair handed in `metadata`, even one the list admits", async () => {
+    await recordSettingsActivity({
+      ...SITE,
+      metadata: { area: "general", values: RENAMED },
+    });
+    expect(loggedMetadata()).toEqual({
+      area: "general",
+      changedFields: ["applicationName"],
+    });
+    expect(warn).toHaveBeenCalledWith({
+      kind: "activity-fact-dropped",
+      trail: "activity",
+      activityKind: "settings",
+      reason: "undeclared",
+      facts: ["values"],
+    });
+  });
+
+  it("stores the same pair handed through `values`, built from a locked read", async () => {
+    const read = await LockedBaseline.select<unknown>(
+      { select: async <R>() => [{ applicationName: "Acme" }] as R[] },
+      "site_settings",
+      {}
+    );
+    const values = safeValueChanges(
+      { trail: "activity", kind: "settings", area: "general" },
+      [
+        {
+          field: "applicationName",
+          before: LockedBaseline.derive(
+            read,
+            rows => (rows[0] as { applicationName: string }).applicationName
+          ),
+          after: "Acme Studio",
+        },
+      ]
+    );
+    await recordSettingsActivity({
+      ...SITE,
+      metadata: { area: "general" },
+      ...(values ? { values } : {}),
+    });
+    expect(loggedMetadata()).toEqual({
+      area: "general",
+      values: RENAMED,
+      changedFields: ["applicationName"],
+    });
   });
 });
 

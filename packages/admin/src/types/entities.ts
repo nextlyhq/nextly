@@ -4,6 +4,7 @@ import type { SinglePreviewConfig } from "nextly/config";
 
 import type { FieldDefinition } from "./collection";
 import type { RemovedFromCodeMark } from "./removed-from-code";
+import type { WorkflowFallback } from "./workflows";
 
 export interface Permission {
   id: string;
@@ -431,6 +432,12 @@ export interface ApiSingle extends RemovedFromCodeMark {
    */
   webhooks?: { record?: boolean } | null;
 
+  /**
+   * The workflow a Schema Builder Single's definition names that this start could not use, so it
+   * has none; `null` (or absent) where there is none.
+   */
+  workflowFallback?: WorkflowFallback | null;
+
   /** Current migration status */
   migrationStatus?: SingleMigrationStatus;
 
@@ -459,6 +466,8 @@ export type UpdateSinglePayload = Omit<
   versionsMaxPerDoc?: number | false;
   revalidate?: boolean;
   webhooks?: boolean;
+  /** The review workflow it names, by slug; null removes it. */
+  workflow?: string | null;
 };
 
 // ==================== COMPONENT TYPES ====================

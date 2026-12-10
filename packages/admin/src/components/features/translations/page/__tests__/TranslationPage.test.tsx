@@ -982,6 +982,119 @@ describe("who may write", () => {
   });
 });
 
+describe("a translator who may read only this language", () => {
+  /** Spanish as the server answers it for them: no other language's state. */
+  const OWN = { ...WRITTEN, _translations: undefined };
+  const sent = () => api.update.mock.calls[0]?.[2] as Record<string, unknown>;
+
+  beforeEach(() => {
+    reader.readsTranslations = false;
+    // The read of every language is refused them.
+    api.findByID.mockImplementation((_s: string, _i: string, read: Read) =>
+      read.everyLanguage
+        ? Promise.reject(
+            parseApiError(
+              { error: { code: "FORBIDDEN", message: "You may not." } },
+              403
+            )
+          )
+        : Promise.resolve(OWN)
+    );
+    // The list names the sources they may read of a text: here none. Role /
+    // Title it lists nothing of.
+    api.entryUnits.mockResolvedValue([
+      { address: [{ field: "bio" }], path: "bio", canEdit: true, sources: [] },
+    ]);
+  });
+
+  it("opens, with the language's own fields and their values", async () => {
+    renderWithProviders(<TranslationPage document={ENTRY} />);
+    expect(await bio()).toHaveValue("Una pionera");
+    expect(
+      within(await field("Role / Title")).getByRole("textbox")
+    ).toBeInTheDocument();
+    expect(screen.queryByText("You may not.")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Grace Hopper" })
+    ).toBeInTheDocument();
+  });
+
+  it("names the shared fields they may read as shared, and no field withheld", async () => {
+    renderWithProviders(<TranslationPage document={ENTRY} />);
+    const shared = await screen.findByRole("region", { name: "Shared fields" });
+    expect(
+      within(shared)
+        .getAllByRole("listitem")
+        .map(item => item.textContent)
+    ).toEqual(["Name", "Article count"]);
+    expect(screen.queryByText("Secret")).not.toBeInTheDocument();
+  });
+
+  it("writes a text with no source as original content, as the list says", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<TranslationPage document={ENTRY} />);
+    const row = await field("Biography");
+    expect(
+      within(row).getByText(/written here as original Spanish/)
+    ).toBeInTheDocument();
+    expect(within(row).queryByRole("combobox")).not.toBeInTheDocument();
+    expect(screen.getByText(/^Writing/)).toHaveTextContent(
+      "Writing Spanish as original content"
+    );
+    await user.type(await bio(), "!");
+    await user.click(saveButton());
+    await waitFor(() => expect(api.update).toHaveBeenCalledOnce());
+    expect(sent()).toMatchObject({
+      _provenance: { bio: { origin: "original" } },
+    });
+  });
+
+  it("claims nothing of a text whose sources it can't know", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<TranslationPage document={ENTRY} />);
+    const row = await field("Role / Title");
+    expect(
+      row.querySelector('[data-slot="translation-source-value"]')
+    ).toBeNull();
+    await user.type(within(row).getByRole("textbox"), "Almirante");
+    await user.click(saveButton());
+    await waitFor(() => expect(api.update).toHaveBeenCalledOnce());
+    expect(sent()).toEqual({ jobTitle: "Almirante", _rev: "7.es:3" });
+  });
+
+  it("reads the language again without calling the refused read a failure", async () => {
+    const user = userEvent.setup();
+    api.update.mockRejectedValueOnce(
+      parseApiError(
+        {
+          error: {
+            code: "STALE_VERSION",
+            message: "The document changed.",
+            data: { currentVersion: "8.es:3" },
+          },
+        },
+        409
+      )
+    );
+    renderWithProviders(<TranslationPage document={ENTRY} />);
+    await user.type(await bio(), "!");
+    await user.click(saveButton());
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "This document changed since you started editing",
+    });
+    await user.click(
+      within(dialog).getByRole("button", { name: "Load current version" })
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument()
+    );
+    expect(
+      screen.queryByText("The current version couldn't be loaded.")
+    ).not.toBeInTheDocument();
+    expect(await bio()).toHaveValue("Una pionera");
+  });
+});
+
 describe("reviewing a field whose source changed", () => {
   const { get: send, post } = protectedApi;
   /** What the review asks for; everything else is asked as it was. */

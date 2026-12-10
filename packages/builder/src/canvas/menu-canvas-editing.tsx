@@ -31,8 +31,8 @@ import {
 } from "@nextlyhq/blocks-react";
 import * as React from "react";
 
-import type { EditorState } from "../store/editor-state";
 import { CANVAS_ROOT_CLASS } from "../shell-state";
+import type { EditorState } from "../store/editor-state";
 
 import { useCanvasFrame } from "./canvas-frame-context";
 import { watchCanvasFor } from "./canvas-geometry-watch";

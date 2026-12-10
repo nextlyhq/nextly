@@ -156,6 +156,7 @@ const WRITES = [
   "i18n:convert-zoned-dates",
   "i18n:restore",
   "init",
+  "media make-thumbnails",
   "media move-uploads",
   "media reindex-usage",
   "migrate",
@@ -174,6 +175,8 @@ const WRITES = [
   "telemetry enable",
   "telemetry reset",
   "upgrade",
+  "users create",
+  "users create-admin",
   "users:create-admin",
   "webhooks:prune",
   "workflow:move-stranded",
@@ -199,6 +202,8 @@ const READS = [
   "plugins list",
   "telemetry",
   "telemetry status",
+  "users",
+  "whoami",
   "workflow:stranded",
 ];
 

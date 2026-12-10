@@ -259,14 +259,22 @@ function stepInStructure(
   return index === -1 ? "gone" : { value: value[index] as unknown };
 }
 
-/** The way down to an address's last row; none for a text in no row. */
-function stepsToRow(steps: readonly UnitSegment[]): readonly UnitSegment[] {
-  return steps.slice(0, steps.findLastIndex(step => "row" in step) + 1);
+/**
+ * The way down through an address that a held draft is asked to hold: to its last row, and, for a
+ * text in no row (a single component's), to the text itself, so a draft is asked whether it still
+ * holds what the address leads through, as one whose address names a row is whether it holds the
+ * row.
+ */
+function stepsHeld(steps: readonly UnitSegment[]): readonly UnitSegment[] {
+  const lastRow = steps.findLastIndex(step => "row" in step);
+  return lastRow === -1 ? steps : steps.slice(0, lastRow + 1);
 }
 
 /**
- * Whether a held draft holds the row an address leads to: in the rows themselves, or, in a draft of
- * one language's text alone, among the entries kept by row id.
+ * Whether a held draft holds the row an address leads to — or, for a text in no row, every field
+ * the address leads through, so a component the draft cleared to nothing or never held says so: in
+ * the rows themselves, or, in a draft of one language's text alone, among the entries kept by row
+ * id.
  */
 function draftHoldsRow(value: unknown, steps: readonly UnitSegment[]): boolean {
   let from: unknown = value;
@@ -295,7 +303,10 @@ interface HeldDraft {
  * structure every language shares, at any depth, on `db`, the write's own transaction. A removed
  * row takes its text with it in every language, and its suggestions would be for a text no document
  * has. A row moved within its list keeps them: a row is named by its id. So does a row a held draft
- * still holds, as its draft's records are kept; the document's `drafts` are read where one may.
+ * still holds, as its draft's records are kept; the document's `drafts` are read where one may, and
+ * a text in no row (a single component's) is kept the way a held component is, asked of each draft
+ * whether it still holds what the address leads through. A structure written `clearedRemoves` and
+ * as `null` is an instance the write removed, whose every text's suggestion goes.
  */
 export async function forgetRemovedRowsSuggestions(
   db: Pick<SuggestionRowsDb, "select" | "delete">,
@@ -305,12 +316,26 @@ export async function forgetRemovedRowsSuggestions(
     field: string;
     /** The structure written, as stored (JSON text allowed). */
     structure: unknown;
+    /**
+     * Whether a structure written as `null` is an instance the write removed, which then holds
+     * no text. A placed component's is; a container's own structure is `null` where nothing was
+     * ever written in it, and its texts' suggestions stay.
+     */
+    clearedRemoves?: boolean;
   }>,
   drafts: () => Promise<readonly HeldDraft[]> = () => Promise.resolve([])
 ): Promise<void> {
   if (written.length === 0) return;
   const structures = new Map(
     written.map(({ field, structure }) => [field, structure])
+  );
+  const clearedAway = new Set(
+    written
+      .filter(
+        ({ clearedRemoves, structure }) =>
+          clearedRemoves === true && parsedValue(structure ?? null) === null
+      )
+      .map(({ field }) => field)
   );
   const rows = await db.select<{
     id: string;
@@ -329,8 +354,9 @@ export async function forgetRemovedRowsSuggestions(
     const address = parseUnitAddress(parsedValue(unitAddress));
     if (address === null || !structures.has(fieldPath)) return [];
     const [, ...steps] = address;
-    return rowIsGone(structures.get(fieldPath), steps)
-      ? [{ id, steps: stepsToRow(address) }]
+    return clearedAway.has(fieldPath) ||
+      rowIsGone(structures.get(fieldPath), steps)
+      ? [{ id, steps: stepsHeld(address) }]
       : [];
   });
   if (gone.length === 0) return;

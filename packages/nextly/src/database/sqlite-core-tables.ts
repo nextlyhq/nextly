@@ -10,6 +10,7 @@ import { EXTERNAL_IDENTITIES_TABLE } from "../schemas/external-identities/table-
 import { LANGUAGES_TABLE } from "../schemas/languages/table-name";
 import { LIMIT_STORE_TABLE } from "../schemas/limit-store/table-name";
 import { MEDIA_USAGE_TABLE } from "../schemas/media-usage/table-name";
+import { NOTICE_SETTINGS_TABLE } from "../schemas/notice-settings/table-name";
 import { NOTICES_TABLE } from "../schemas/notices/table-name";
 import { RBAC_EPOCH_TABLE } from "../schemas/rbac-epoch/table-name";
 import { SCHEMA_OWNERS_TABLE } from "../schemas/schema-owners/table-name";
@@ -224,7 +225,11 @@ export function generateSqliteCoreTableStatements(): string[] {
       "folder_id" TEXT REFERENCES "media_folders"("id") ON DELETE SET NULL,
       "uploaded_by" TEXT REFERENCES "users"("id") ON DELETE CASCADE,
       "uploaded_at" INTEGER NOT NULL DEFAULT (unixepoch()),
-      "updated_at" INTEGER NOT NULL DEFAULT (unixepoch())
+      "updated_at" INTEGER NOT NULL DEFAULT (unixepoch()),
+      "sha256" TEXT,
+      "thumbnail_96_url" TEXT,
+      "thumbnail_320_url" TEXT,
+      "main_color" TEXT
     )`,
     `CREATE INDEX IF NOT EXISTS "media_uploaded_by_idx"
       ON "media" ("uploaded_by")`,
@@ -234,6 +239,8 @@ export function generateSqliteCoreTableStatements(): string[] {
       ON "media" ("uploaded_at")`,
     `CREATE INDEX IF NOT EXISTS "media_folder_id_idx"
       ON "media" ("folder_id")`,
+    `CREATE INDEX IF NOT EXISTS "media_sha256_idx"
+      ON "media" ("sha256")`,
     // The counter every instance reads to decide whether a cached
     // authorization answer is still current. One row, keyed `global`: the
     // primary key is what makes a second counter unrepresentable, so nothing
@@ -306,6 +313,7 @@ export function generateSqliteCoreTableStatements(): string[] {
       "webhooks" TEXT,
       "admin" TEXT,
       "hooks" TEXT,
+      "workflow" TEXT,
       "source" TEXT NOT NULL DEFAULT 'ui',
       "locked" INTEGER NOT NULL DEFAULT 0,
       "config_path" TEXT,
@@ -337,6 +345,7 @@ export function generateSqliteCoreTableStatements(): string[] {
       "admin" TEXT,
       "source" TEXT NOT NULL DEFAULT 'ui',
       "locked" INTEGER NOT NULL DEFAULT 0,
+      "workflow" TEXT,
       "status" INTEGER NOT NULL DEFAULT 0,
       "localized" INTEGER NOT NULL DEFAULT 0,
       "versions" TEXT,
@@ -479,6 +488,7 @@ export function generateSqliteCoreTableStatements(): string[] {
       "approved_by" TEXT,
       "approved_at" INTEGER,
       "definition_hash" TEXT NOT NULL,
+      "workflow" TEXT,
       "revision" INTEGER NOT NULL,
       "created_at" INTEGER NOT NULL,
       "updated_at" INTEGER NOT NULL
@@ -744,6 +754,9 @@ export function generateSqliteCoreTableStatements(): string[] {
       "locked_by" TEXT,
       "locked_until" INTEGER,
       "last_error" TEXT,
+      "cancel_requested_at" INTEGER,
+      "person_actions" TEXT,
+      "released_dedupe_key" TEXT,
       "created_at" INTEGER NOT NULL,
       "updated_at" INTEGER NOT NULL
     )`,
@@ -971,6 +984,18 @@ export function generateSqliteCoreTableStatements(): string[] {
       ON "${NOTICES_TABLE}" ("user_id", "intent", "done_at", "updated_at", "id")`,
     `CREATE INDEX IF NOT EXISTS "nextly_notices_open_idx"
       ON "${NOTICES_TABLE}" ("user_id", "intent", "resolved_at")`,
+    // What each person changed about how a kind of notice reaches them.
+    // Columns match schemas/notice-settings/sqlite.ts.
+    `CREATE TABLE IF NOT EXISTS "${NOTICE_SETTINGS_TABLE}" (
+      "id" TEXT PRIMARY KEY NOT NULL,
+      "user_id" TEXT NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+      "kind" TEXT NOT NULL,
+      "in_app" INTEGER,
+      "email" INTEGER,
+      "updated_at" INTEGER NOT NULL
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "nextly_notice_settings_user_kind_uidx"
+      ON "${NOTICE_SETTINGS_TABLE}" ("user_id", "kind")`,
     // Each reader's pinned entries and Singles. Columns match
     // schemas/dashboard-pins/sqlite.ts; a Single's `entry_id` is "" so the
     // unique index holds without a partial index.

@@ -52,6 +52,19 @@ export const ACTOR_KINDS = [
 /** One of the eight kinds of actor. */
 export type ActorKind = (typeof ACTOR_KINDS)[number];
 
+/**
+ * The `actor_type` values the machinery that acts on its own is stored with:
+ * the actor kinds stored under their own id (a job or schedule, a scheduled
+ * release, a plugin, a deployment). Every kind but those a request names (a
+ * person, an agent acting for one, an API key) and System, which is stored as
+ * the request actors' `system`. What each keeps in `user_id` is the contract
+ * above.
+ */
+export type MachineActorType = Exclude<
+  ActorKind,
+  "person" | "agent" | "api-key" | "system"
+>;
+
 /** Each kind of actor as a reader is shown it. */
 export const ACTOR_KIND_LABELS: Readonly<Record<ActorKind, string>> =
   Object.freeze({
@@ -105,7 +118,7 @@ export const ACTOR_KIND_SOURCES: Readonly<Record<ActorKind, ActivitySource>> =
   });
 
 /** The columns of a stored row an actor is read from, on either trail. */
-export interface StoredActorColumns {
+interface StoredActorColumnsBase {
   /** `activity_log.actor_type` or `audit_log.actor_kind`; NULL on older rows. */
   actorType: string | null | undefined;
   /**
@@ -114,14 +127,15 @@ export interface StoredActorColumns {
    * System and Deployment `system` or nothing (see the module's contract).
    */
   actorId: string | null | undefined;
-  /**
-   * `audit_log.kind`, for a security row: who a row naming nobody is depends
-   * on it (a failed sign-in is someone who never signed in; any other row
-   * naming nobody recorded no actor). Absent on an activity row.
-   */
-  kind?: string | null;
   /** `audit_log.actor_principal_kind`: a plugin-defined person's kind. */
   actorPrincipalKind?: string | null;
+  /**
+   * `audit_log.actor_principal_id`: that person's id in their plugin, or, once
+   * they are erased, the digest that replaced it.
+   */
+  actorPrincipalId?: string | null;
+  /** Whether the row's actor was erased (`identity_erased_at` is set). */
+  identityErased?: boolean;
   /** The agent that acted for the actor, by name. */
   agentName?: string | null;
   /** Where the approval behind the row was decided: phone, browser or admin. */
@@ -133,6 +147,28 @@ export interface StoredActorColumns {
   /** The commit a pipeline deployment built. */
   deploymentCommit?: string | null;
 }
+
+/** An activity row's actor columns: the activity log records no kind. */
+export interface ActivityActorColumns extends StoredActorColumnsBase {
+  trail?: "activity";
+  kind?: never;
+}
+
+/**
+ * A security row's actor columns, its `kind` REQUIRED: who a row naming
+ * nobody is depends on it (a failed sign-in is someone who never signed in;
+ * any other row naming nobody recorded no actor), so a security row read
+ * without its kind would call a failed sign-in "Unknown (not recorded)".
+ * Required by the type, so a reader that forgets it does not compile.
+ */
+export interface SecurityActorColumns extends StoredActorColumnsBase {
+  trail: "security";
+  /** `audit_log.kind`, as stored. */
+  kind: string | null;
+}
+
+/** The columns of a stored row an actor is read from, by the trail it is on. */
+export type StoredActorColumns = ActivityActorColumns | SecurityActorColumns;
 
 /**
  * How a row's actor is read: its kind and Source, and what it is worded
@@ -146,6 +182,16 @@ export interface RowActor {
   variant: "named" | "anonymous" | "unrecorded";
   /** The stored actor reference: a plugin's name for a plugin actor. */
   actorId: string | null;
+  /**
+   * The plugin-defined person a person's or an agent's row names, where it
+   * names one rather than a user: their kind (`<plugin>:<name>`), their id in
+   * that plugin, and whether they were erased.
+   */
+  principal: {
+    kind: string;
+    id: string | null;
+    erased: boolean;
+  } | null;
   /** The agent, for an agent's row. */
   agentName: string | null;
   /** Whether the agent acted through an API key rather than as a person. */
@@ -159,11 +205,20 @@ export interface RowActor {
 /** The kind a stored actor value names, before attribution is read. */
 type BaseActor = { kind: ActorKind; variant: RowActor["variant"] };
 
-const PERSON: BaseActor = { kind: "person", variant: "named" };
+const PERSON = {
+  kind: "person",
+  variant: "named",
+} as const satisfies BaseActor;
 const UNRECORDED: BaseActor = { kind: "system", variant: "unrecorded" };
 
-/** What each stored actor value names, on either trail. */
-const STORED_ACTOR_VALUES: Readonly<Record<string, BaseActor>> = Object.freeze({
+/**
+ * What each stored actor value names, on either trail. Exported so a reader
+ * that filters rows by Source in the database derives its conditions from
+ * this one table rather than from a list of its own.
+ */
+export const STORED_ACTOR_VALUES: Readonly<
+  Record<string, { readonly kind: ActorKind; readonly variant: "named" }>
+> = Object.freeze({
   user: PERSON,
   staff: PERSON,
   principal: PERSON,
@@ -177,16 +232,16 @@ const STORED_ACTOR_VALUES: Readonly<Record<string, BaseActor>> = Object.freeze({
 });
 
 /** The stored value of a row that identified nobody. */
-const ANONYMOUS_VALUE = "anonymous";
+export const ANONYMOUS_ACTOR_VALUE = "anonymous";
 
 /**
  * The security kinds whose rows naming nobody are someone who tried to sign
  * in and did not: "Someone (not signed in)". Typed against the kinds, so a
  * renamed kind fails to compile here.
  */
-const SIGN_IN_FAILURE_KINDS: ReadonlySet<string> = new Set<SecurityKind>([
-  "login-failed",
-]);
+export const SIGN_IN_FAILURE_KINDS: ReadonlySet<string> = new Set<SecurityKind>(
+  ["login-failed"]
+);
 
 /**
  * Who a row naming nobody is. A failed sign-in is a person who never signed
@@ -215,7 +270,7 @@ function present(value: string | null | undefined): string | null {
  */
 function baseActorOf(stored: StoredActorColumns): BaseActor {
   const value = present(stored.actorType);
-  if (value === ANONYMOUS_VALUE) return anonymousActorOf(stored.kind);
+  if (value === ANONYMOUS_ACTOR_VALUE) return anonymousActorOf(stored.kind);
   if (value === null) {
     return present(stored.actorId) !== null ||
       present(stored.actorPrincipalKind) !== null
@@ -249,6 +304,25 @@ function attributedKind(
   return base;
 }
 
+/**
+ * The plugin-defined person a person's or an agent's row names, from its
+ * principal columns; none for any other actor, or a row naming none.
+ */
+function principalOf(
+  stored: StoredActorColumns,
+  kind: ActorKind
+): RowActor["principal"] {
+  const principalKind = present(stored.actorPrincipalKind);
+  if (principalKind === null || (kind !== "person" && kind !== "agent")) {
+    return null;
+  }
+  return {
+    kind: principalKind,
+    id: present(stored.actorPrincipalId),
+    erased: stored.identityErased === true,
+  };
+}
+
 /** A stored row's actor: its kind, its Source and what it is worded from. */
 export function rowActor(stored: StoredActorColumns): RowActor {
   const base = baseActorOf(stored);
@@ -258,6 +332,7 @@ export function rowActor(stored: StoredActorColumns): RowActor {
     source: ACTOR_KIND_SOURCES[kind],
     variant,
     actorId: present(stored.actorId),
+    principal: principalOf(stored, kind),
     agentName: kind === "agent" ? present(stored.agentName) : null,
     throughKey: kind === "agent" && base.kind === "api-key",
     approvedVia: present(stored.approvedVia),
@@ -284,6 +359,11 @@ export interface ActorNames {
    * key an agent used.
    */
   forPerson?: string | null;
+  /**
+   * For a plugin-defined person, the mark that tells them apart from others
+   * of their kind (`principalMark`), never their id.
+   */
+  principalMark?: string | null;
 }
 
 /** What a person reads as once they no longer exist. */
@@ -323,20 +403,26 @@ function wordFor(
 }
 
 /**
- * ", approved on phone", or nothing for a row no approval stands behind, and
- * nothing for a place or a decision this build has no word for, rather than
- * calling an unknown decision an approval. The admin's history sentence reads
- * the same stored values the same way.
+ * "approved on phone", or null for a row no approval stands behind, and null
+ * for a place or a decision this build has no word for, rather than calling
+ * an unknown decision an approval. The admin's history sentence reads the
+ * same stored values the same way. An export's Approval column says it too.
  */
-function approvalWords(actor: RowActor): string {
-  const place = wordFor(APPROVAL_PLACES, actor.approvedVia);
-  const decided = wordFor(
-    APPROVAL_DECISIONS,
-    actor.approvalDecision ?? "approved"
-  );
+export function approvalWording(
+  approvedVia: string | null,
+  approvalDecision: string | null
+): string | null {
+  const place = wordFor(APPROVAL_PLACES, approvedVia);
+  const decided = wordFor(APPROVAL_DECISIONS, approvalDecision ?? "approved");
   return place !== undefined && decided !== undefined
-    ? `, ${decided} ${place}`
-    : "";
+    ? `${decided} ${place}`
+    : null;
+}
+
+/** ", approved on phone", or nothing: {@link approvalWording} in a phrase. */
+function approvalWords(actor: RowActor): string {
+  const words = approvalWording(actor.approvedVia, actor.approvalDecision);
+  return words === null ? "" : `, ${words}`;
 }
 
 /** The commit as a reader is shown it: its first seven digits. */
@@ -351,14 +437,47 @@ function deploymentWords(actor: RowActor): string {
     : `Deployment (${host}, commit ${commit.slice(0, SHORT_COMMIT)})`;
 }
 
-/** Who an agent acted for: the person, or the key's maker, or the key. */
+/**
+ * A plugin-defined person in words: their kind's name and plugin, with the
+ * mark the read gave them ("Customer 3f2a1c (accounts)"), or "Deleted user"
+ * once they were erased. Their kind names no display name, so none is
+ * claimed, and their id is never shown.
+ */
+function principalWords(
+  principal: NonNullable<RowActor["principal"]>,
+  mark: string | null
+): string {
+  if (principal.erased) return DELETED_USER;
+  const colon = principal.kind.indexOf(":");
+  const plugin = colon > 0 ? principal.kind.slice(0, colon) : null;
+  const name = colon >= 0 ? principal.kind.slice(colon + 1) : principal.kind;
+  const label = name === "" ? "Member" : name[0].toUpperCase() + name.slice(1);
+  return `${label}${mark ? ` ${mark}` : ""}${plugin ? ` (${plugin})` : ""}`;
+}
+
+/** The person a person's row, or an agent acting as one, names. */
+function personWords(actor: RowActor, names: ActorNames): string {
+  if (actor.principal) {
+    return principalWords(actor.principal, present(names.principalMark));
+  }
+  return present(names.name) ?? DELETED_USER;
+}
+
+/**
+ * Who an agent acted for: the person, or the key's maker, or the key. With
+ * neither the maker nor the key left, the key is what is gone, so it reads
+ * "a deleted API key" rather than as a person deleted.
+ */
 function agentPrincipal(actor: RowActor, names: ActorNames): string {
-  if (!actor.throughKey) return present(names.name) ?? DELETED_USER;
+  if (!actor.throughKey) return personWords(actor, names);
   const maker = present(names.forPerson);
   if (maker !== null) return maker;
   const key = present(names.name);
-  return key === null ? DELETED_USER : `API key ${key}`;
+  return key === null ? DELETED_KEY_FOR_AGENT : `API key ${key}`;
 }
+
+/** What an agent acted for through a key whose maker and key are both gone. */
+const DELETED_KEY_FOR_AGENT = "a deleted API key";
 
 /**
  * A row's actor in words, never blank: the person's name; "<agent>, for
@@ -366,7 +485,9 @@ function agentPrincipal(actor: RowActor, names: ActorNames): string {
  * schedule>, for <person who set it up>"; "Plugin <name>"; "Release <name>";
  * "Deployment (<host>, commit <short sha>)"; or "System". A failed sign-in
  * reads "Someone (not signed in)" and a row with no recorded actor "Unknown
- * (not recorded)". A person who no longer exists reads "Deleted user", and an
+ * (not recorded)". A plugin-defined person reads as their kind, with a mark
+ * telling them apart ("Customer 3f2a1c (accounts)"). A person who no longer
+ * exists, or a plugin-defined person erased, reads "Deleted user", and an
  * agent's name stays beside them.
  */
 export function actorWording(actor: RowActor, names: ActorNames = {}): string {
@@ -375,7 +496,7 @@ export function actorWording(actor: RowActor, names: ActorNames = {}): string {
   if (actor.variant === "unrecorded") return UNRECORDED_ACTOR;
   switch (actor.kind) {
     case "person":
-      return name ?? DELETED_USER;
+      return personWords(actor, names);
     case "agent":
       return `${actor.agentName ?? "Agent"}, for ${agentPrincipal(actor, names)}${approvalWords(actor)}`;
     case "api-key":

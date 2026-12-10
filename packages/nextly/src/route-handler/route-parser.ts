@@ -2971,7 +2971,7 @@ const RELEASE_ROUTES: ReleaseRoute[] = [
 ];
 
 /**
- * The workflow routes, by path and verb (@experimental). Documents are named in the query or the
+ * The workflow routes, by path and verb. Documents are named in the query or the
  * body, as an entry of a collection or a Single, so one route serves both.
  */
 const WORKFLOW_ROUTES: readonly {
@@ -2980,6 +2980,20 @@ const WORKFLOW_ROUTES: readonly {
   operation: OperationType;
   method: string;
 }[] = [
+  // The workflows a Schema Builder collection or Single may name, for the Builder's picker.
+  {
+    path: ["candidates", null],
+    verb: "GET",
+    operation: "list",
+    method: "listWorkflowCandidates",
+  },
+  // The Builder collections and Singles whose workflow this start could not use.
+  {
+    path: ["fallbacks", null],
+    verb: "GET",
+    operation: "list",
+    method: "listWorkflowFallbacks",
+  },
   {
     path: ["review-state", null],
     verb: "GET",
@@ -3160,17 +3174,78 @@ function parseReservedWebhookPath(
 }
 
 /**
+ * GET /api/activity-log → one page of the Activity log.
+ * GET /api/activity-log/filters → the filters its reader may use.
+ * POST /api/activity-log/export → the filtered log as a CSV or JSON file. Its
+ * address is matched under every method, so the handler refuses any other
+ * as a method not allowed rather than the address reading as missing.
+ * GET /api/activity-log/:record/:id → one row, `record` being `activity` or
+ * `security`.
+ *
+ * `filters` and `export` take one segment and a row's address two, so they
+ * never meet. Any other shape, or any other method, is no route here.
+ */
+function parseActivityLogRoutes(
+  resource: string | undefined,
+  id: string | undefined,
+  subresource: string | undefined,
+  subId: string | undefined,
+  httpMethod: string,
+  routeParams: Record<string, string>
+): ParsedRoute | null {
+  if (resource !== "activity-log") return null;
+  if (id === "export" && subresource === undefined) {
+    return {
+      service: "activityLogRead",
+      operation: "single",
+      method: "exportActivityLog",
+      routeParams,
+    };
+  }
+  if (httpMethod !== "GET") return null;
+  if (id === undefined) {
+    return {
+      service: "activityLogRead",
+      operation: "list",
+      method: "listActivityLog",
+      routeParams,
+    };
+  }
+  if (id === "filters" && subresource === undefined) {
+    return {
+      service: "activityLogRead",
+      operation: "single",
+      method: "getActivityLogFilters",
+      routeParams,
+    };
+  }
+  if (subresource !== undefined && subId === undefined) {
+    return {
+      service: "activityLogRead",
+      operation: "single",
+      method: "getActivityLogRow",
+      routeParams: { ...routeParams, record: id, id: subresource },
+    };
+  }
+  return null;
+}
+
+/**
  * GET /api/jobs → list the most recently touched jobs.
  * GET or POST /api/jobs/run → run one background job pass.
+ * POST /api/jobs/{id}/retry → queue a failed job again.
+ * POST /api/jobs/{id}/cancel → cancel a job that hasn't finished.
  *
- * `run` is the only path under `jobs`, and it is an operation rather than an
- * id: there is no per-job REST surface yet, so nothing can collide with it.
+ * `run` is an operation rather than an id, and a job's id is a UUID, so the
+ * two cannot collide: `run` with nothing after it is the trigger, and a
+ * person action is always an id followed by its name.
  * GET is accepted because Vercel Cron triggers with a GET; the pass is
  * idempotent under its lease, and the route authorizes either method.
  */
 function parseJobRoutes(
   id: string | undefined,
   subresource: string | undefined,
+  subId: string | undefined,
   httpMethod: string,
   routeParams: Record<string, string>
 ): ParsedRoute | null {
@@ -3184,6 +3259,24 @@ function parseJobRoutes(
       operation: "list",
       method: "listJobs",
       routeParams,
+    };
+  }
+
+  // A person's Retry or Cancel: POST only, as a write, and nothing after its
+  // name, so a longer path is refused rather than read as one of them.
+  const action =
+    subresource === "retry"
+      ? "retryJob"
+      : subresource === "cancel"
+        ? "cancelJob"
+        : undefined;
+  if (id !== undefined && id !== "run" && action !== undefined) {
+    if (httpMethod !== "POST" || subId !== undefined) return null;
+    return {
+      service: "jobs",
+      operation: "update",
+      method: action,
+      routeParams: { ...routeParams, jobId: id },
     };
   }
 
@@ -3456,6 +3549,9 @@ function parseAIRoutes(
  *   GET  /api/notices        → getNotices
  *   GET  /api/notices/count  → getNoticeCount
  *   GET  /api/notices/kinds  → getNoticeKinds (experimental)
+ *   GET    /api/notices/settings → getNoticeSettings (experimental)
+ *   PATCH  /api/notices/settings → updateNoticeSetting (experimental)
+ *   DELETE /api/notices/settings → resetNoticeSettings (experimental)
  *   POST /api/notices/read   → markNoticesRead
  *   POST /api/notices/unread → markNoticesUnread
  *   POST /api/notices/done   → markNoticesDone
@@ -3478,6 +3574,10 @@ function parseNoticeRoutes(
     "GET count": { operation: "count", method: "getNoticeCount" },
     // The kinds the person may receive, for the Inbox page's kind filter.
     "GET kinds": { operation: "list", method: "getNoticeKinds" },
+    // The person's notification settings: read, change one kind, reset.
+    "GET settings": { operation: "list", method: "getNoticeSettings" },
+    "PATCH settings": { operation: "update", method: "updateNoticeSetting" },
+    "DELETE settings": { operation: "delete", method: "resetNoticeSettings" },
     "POST read": { operation: "update", method: "markNoticesRead" },
     "POST unread": { operation: "update", method: "markNoticesUnread" },
     "POST done": { operation: "update", method: "markNoticesDone" },
@@ -3490,16 +3590,21 @@ function parseNoticeRoutes(
 }
 
 /**
- * Parse the translation worklist route.
+ * Parse the translation worklist and queue routes.
  *
- *   GET /api/translations → getTranslationWorklist
+ *   GET /api/translations         → getTranslationWorklist
+ *   GET /api/translations/fields  → getTranslationQueue
  *
  * GET-only and authenticated; the handler owns its own auth, and which rows come
  * back is decided per row by each collection's read rules.
  *
  * Bare rather than nested under a language (`/translations/es`): the language is
  * a filter over one list, not a different resource, and it travels as a query
- * parameter beside the state and the limit it belongs with.
+ * parameter beside the state and the limit it belongs with. `fields` is the one
+ * sub-path: the queue answers per FIELD where the worklist answers per document,
+ * and naming the grain in the path keeps the two answers distinguishable at a
+ * glance. Any other sub-path is refused here rather than answered as the
+ * worklist — an address that names something else must not quietly list.
  */
 function parseTranslationRoutes(
   id: string | undefined,
@@ -3507,13 +3612,23 @@ function parseTranslationRoutes(
   routeParams: Record<string, string>
 ): ParsedRoute | null {
   if (httpMethod !== "GET") return null;
-  if (id !== undefined) return null;
-  return {
-    service: "translations",
-    operation: "list",
-    method: "getTranslationWorklist",
-    routeParams,
-  };
+  if (id === undefined) {
+    return {
+      service: "translations",
+      operation: "list",
+      method: "getTranslationWorklist",
+      routeParams,
+    };
+  }
+  if (id === "fields") {
+    return {
+      service: "translations",
+      operation: "list",
+      method: "getTranslationQueue",
+      routeParams,
+    };
+  }
+  return null;
 }
 
 /**
@@ -3950,6 +4065,19 @@ export function parseRestRoute(
     };
   }
 
+  // The Activity log (`/activity-log`, `/activity-log/filters`,
+  // `/activity-log/export`, `/activity-log/:record/:id`). Read-only but for
+  // the record an export leaves; its handler owns its authorization.
+  const activityLogRoute = parseActivityLogRoutes(
+    resource,
+    id,
+    subresource,
+    subId,
+    httpMethod,
+    routeParams
+  );
+  if (activityLogRoute) return activityLogRoute;
+
   // Whether scheduled work is running, answered by who asks
   // (`/scheduled-work`, optionally naming one document). Its handler owns its
   // authorization.
@@ -4106,7 +4234,7 @@ export function parseRestRoute(
     if (result) return result;
   }
 
-  // Review state, steps, assignments and settings under a workflow (@experimental).
+  // Review state, steps, assignments and settings under a workflow.
   if (resource === "workflows") {
     const result = parseWorkflowRoutes(
       id,
@@ -4159,7 +4287,13 @@ export function parseRestRoute(
 
   // Handle the background job trigger
   if (resource === "jobs") {
-    const result = parseJobRoutes(id, subresource, httpMethod, routeParams);
+    const result = parseJobRoutes(
+      id,
+      subresource,
+      subId,
+      httpMethod,
+      routeParams
+    );
     if (result) return result;
   }
 
@@ -4185,8 +4319,12 @@ export function parseRestRoute(
     if (result) return result;
   }
 
-  // Handle the translation worklist
-  if (resource === "translations") {
+  // Handle the translation worklist and queue. Only a one-segment address is
+  // offered (the bare list, or `fields`): a deeper one names a resource this
+  // service does not have, and must answer not found rather than parse as the
+  // queue — `/api/translations/fields/es` would otherwise quietly serve the
+  // whole queue, the same fall-through the worklist refuses for `/es`.
+  if (resource === "translations" && subresource === undefined) {
     const result = parseTranslationRoutes(id, httpMethod, routeParams);
     if (result) return result;
   }
@@ -4225,6 +4363,38 @@ export function parseRestRoute(
     const method = httpMethod === "GET" ? "getLanguages" : "changeLanguages";
     const operation = httpMethod === "GET" ? "list" : "update";
     return { service: "languages", operation, method, routeParams };
+  }
+
+  // The site's "Share anonymous usage data" switch, for Settings (@experimental). Only the bare
+  // path, as for the languages: a trailing segment is another address, which answers not found.
+  if (resource === "usage-data" && id === undefined) {
+    const method = httpMethod === "GET" ? "getUsageData" : "updateUsageData";
+    const operation = httpMethod === "GET" ? "single" : "update";
+    return { service: "usageData", operation, method, routeParams };
+  }
+
+  // The usage data notice for the person asking (@experimental): `/notice` reads it and
+  // `/notice/dismiss` keeps their dismissal. Named by path, whatever the verb, so the handler
+  // answers a verb it does not serve as not allowed; any other tail is an unknown route.
+  if (
+    resource === "usage-data" &&
+    id === "notice" &&
+    subId === undefined &&
+    (subresource === undefined || subresource === "dismiss")
+  ) {
+    return subresource === undefined
+      ? {
+          service: "usageData",
+          operation: "single",
+          method: "getUsageNotice",
+          routeParams,
+        }
+      : {
+          service: "usageData",
+          operation: "update",
+          method: "dismissUsageNotice",
+          routeParams,
+        };
   }
 
   // Handle General Settings endpoint

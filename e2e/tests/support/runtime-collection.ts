@@ -51,12 +51,19 @@ export async function expectOk(
 /**
  * Create the collection and give it these fields, as the Schema Builder does:
  * the collection first, with none of its own, then an apply of its fields.
+ *
+ * Its migrations are owed to the run's teardown before the first is written,
+ * whether or not the spec that made it owes them too: a collection made here
+ * and owed by no one left its files behind after the run, and the next run's
+ * server, and any server a spec starts on a fresh database, then met a
+ * history written for a database it does not have.
  */
 export async function createRuntimeCollection(
   api: APIRequestContext,
   slug: string,
   fields: readonly Record<string, unknown>[]
 ): Promise<void> {
+  await oweMigrationsOf(slug);
   await expectOk(
     await api.post("/admin/api/collections", {
       data: {

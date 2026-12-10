@@ -132,4 +132,31 @@ describe("webhookApi", () => {
     });
     expect(result).not.toHaveProperty("message");
   });
+
+  it("resends an endpoint's missed events by POST and unwraps the count", async () => {
+    fetcherSpy.mockResolvedValue({
+      message: "Missed events queued.",
+      item: { resent: 3 },
+    });
+    const result = await webhookApi.resendMissedEvents("wh_1");
+    expect(fetcherSpy).toHaveBeenCalledWith(
+      "/webhooks/wh_1/missed-events/resend",
+      { method: "POST" },
+      true
+    );
+    expect(result).toEqual({ resent: 3 });
+  });
+
+  it("declines an endpoint's missed events by POST to its own route", async () => {
+    fetcherSpy.mockResolvedValue({
+      message: "Missed events will not be resent.",
+      id: "wh_1",
+    });
+    await webhookApi.declineMissedEvents("wh_1");
+    expect(fetcherSpy).toHaveBeenCalledWith(
+      "/webhooks/wh_1/missed-events/decline",
+      { method: "POST" },
+      true
+    );
+  });
 });

@@ -25,8 +25,8 @@ import type {
 import { TooltipProvider } from "@nextlyhq/ui";
 import * as React from "react";
 
-import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import { LookSpecimen } from "../../inspector/style-inspector/look-tiles-view";
+import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import {
   BLOCK_STYLE_WORDS,
   type BlockStyleActions,

@@ -1,0 +1,167 @@
+/**
+ * Codes for the refusals of the one path every operation runs through, whichever door asked: the
+ * wrong door, no person to act as, approval rules this version does not have, a plan whose
+ * target changed before its run, and a run stopped at a write whose target changed under it.
+ *
+ * Each ends the run with exit 2: something named has to be fixed or allowed first, and asking
+ * again unchanged gives the same answer. Each comes before anything is changed, except the run
+ * stopped at a changed target, which says what it kept.
+ *
+ * @module cli/errors/areas/operations
+ * @experimental
+ */
+
+import type { Door, RiskLevel } from "../../../operations/definition";
+import { CliError } from "../cli-error";
+import { defineCodes } from "../define";
+
+export const OPERATION_CODES = defineCodes({
+  OPERATION_DOOR_REFUSED: {
+    cause:
+      "The operation was asked for through a door it does not run on, so it was refused before anything was read or changed.",
+  },
+  OPERATION_NEEDS_PERSON: {
+    cause:
+      "The operation reads or changes the site's data and was asked for with no person to act as, so it was refused before anything was read or changed.",
+  },
+  APPROVALS_NOT_AVAILABLE: {
+    cause:
+      "Whether the run may go ahead is for approval rules this version of Nextly does not have yet, so it was refused before anything was changed.",
+  },
+  OPERATION_NOT_TRUSTED: {
+    cause:
+      "The operation declares that it runs without access checks, and it is not one of Nextly's own schema upkeep or project operations, so it was refused before anything was read or changed.",
+  },
+  OPERATION_STOPPED_AT_CHANGED_TARGET: {
+    cause:
+      "A run stopped at a write whose target had changed since the run's plan was made; writes the run made before that one, or had under way beside it, were kept.",
+  },
+  OPERATION_PLAN_CHANGED: {
+    cause:
+      "What a run bound to a plan would change, or set off, has changed since the plan was made, so nothing was changed.",
+  },
+});
+
+/** Where each door is, as a refusal names it. */
+const DOOR_WORDS: Readonly<Record<Door, string>> = {
+  local: "on this machine",
+  deploy: "in a deploy pipeline",
+  site: "through a saved site's command door",
+  chat: "through a chat app",
+};
+
+/** The command line of an operation's command words. */
+function commandLine(command: readonly string[]): string {
+  return `nextly ${command.join(" ")}`;
+}
+
+/** How a person reaches `door` with `command`: the command itself, or where it is run from. */
+function reachingForm(command: readonly string[], door: Door): string {
+  switch (door) {
+    case "local":
+      return `Run \`${commandLine(command)}\` on the machine the database is on.`;
+    case "site":
+      return `Run \`${commandLine(command)} --site <name>\`.`;
+    case "deploy":
+      return `Run \`${commandLine(command)}\` in the deploy pipeline.`;
+    case "chat":
+      return "Ask for it from a chat app connected to the site.";
+  }
+}
+
+/** The doors in the order a refusal names them: this machine first. */
+const DOOR_ORDER: readonly Door[] = ["local", "site", "deploy", "chat"];
+
+/**
+ * `command` was asked for through `asked`, and runs only through `doors`: naming each, and the
+ * command that reaches the first.
+ */
+export function operationDoorRefused(
+  command: readonly string[],
+  asked: Door,
+  doors: readonly Door[]
+): CliError {
+  const runsOn = DOOR_ORDER.filter(door => doors.includes(door));
+  const where = runsOn.map(door => DOOR_WORDS[door]).join(", or ");
+  const first = runsOn[0];
+  return new CliError("OPERATION_DOOR_REFUSED", {
+    what: `\`${commandLine(command)}\` does not run ${DOOR_WORDS[asked]}. Nothing was read or changed.`,
+    why:
+      runsOn.length > 0
+        ? `It runs only ${where}.`
+        : "It runs on none of the doors this run could use.",
+    next:
+      first === undefined
+        ? "Nothing reaches it from here."
+        : reachingForm(command, first),
+    context: { asked, doors: runsOn },
+  });
+}
+
+/** `command` needs a person to act as, and the run came with none. */
+export function operationNeedsPerson(command: readonly string[]): CliError {
+  return new CliError("OPERATION_NEEDS_PERSON", {
+    what: `\`${commandLine(command)}\` reads or changes the site's data, and no person was given to act as. Nothing was read or changed.`,
+    why: "An operation on the site's data runs as a person, held to their permissions; it never runs with access checks off.",
+    next: "On a database on this machine, create the first administrator on the admin's setup page or with `nextly users:create-admin`, then run it again.",
+  });
+}
+
+/**
+ * A run of `command` at `level` through `door`, where whether it may go ahead is for approval
+ * rules this version does not have.
+ */
+export function approvalsNotAvailable(
+  command: readonly string[],
+  level: RiskLevel,
+  door: Door
+): CliError {
+  return new CliError("APPROVALS_NOT_AVAILABLE", {
+    what: `\`${commandLine(command)}\` can't run ${DOOR_WORDS[door]} yet: whether a ${level} run there may go ahead is for approval rules this version of Nextly does not have. Nothing was changed.`,
+    why: "Whether a run goes ahead, waits for a person's approval or is refused is decided by the approval rules, never by the operation; until they exist for this door, only what they already settle runs there.",
+    next: "Run it where the approval rules already let it go ahead, such as on the machine the database is on, or wait for a version of Nextly that has them.",
+    context: { level, door },
+  });
+}
+
+/** `command` declares it runs without access checks, and is not in Nextly's fixed set. */
+export function operationNotTrusted(
+  command: readonly string[],
+  kind: "maintenance" | "project"
+): CliError {
+  return new CliError("OPERATION_NOT_TRUSTED", {
+    what: `\`${commandLine(command)}\` declares that it runs without access checks (${kind}), and only Nextly's own ${kind} operations may. Nothing was read or changed.`,
+    why: "Access checks are never off except for Nextly's fixed set of schema upkeep and project operations; any other operation runs as a person, held to their permissions.",
+    next: "If a plugin declares this operation, update the plugin or remove it from `plugins` in `nextly.config.ts`.",
+    context: { kind },
+  });
+}
+
+/**
+ * A run of `command` bound to a plan found what it would change, or set off, changed since the
+ * plan was made, before it changed anything. The refusal carries the fresh plan wherever the
+ * approval rules would show a dry run of the same request one, and none otherwise.
+ */
+export function operationPlanChanged(command: readonly string[]): CliError {
+  return new CliError("OPERATION_PLAN_CHANGED", {
+    what: `What \`${commandLine(command)}\` would change, or set off, has changed since its plan was made. Nothing was changed.`,
+    why: "A run bound to a plan goes ahead only while its target and what it sets off are as the plan found them, and the plan's fingerprint no longer matches.",
+    next: `Read the fresh plan where one is returned, or ask for one with \`${commandLine(command)} --dry-run\`, and ask for the run again if it is still what you want.`,
+  });
+}
+
+/**
+ * A run of `command` reached a write whose target the owning service found changed since the
+ * plan, and stopped there. Writes the run made before it are kept: the operation's calls don't
+ * share one transaction. The refusal carries the fresh plan wherever the approval rules would
+ * show a dry run of the same request one.
+ */
+export function operationStoppedAtChangedTarget(
+  command: readonly string[]
+): CliError {
+  return new CliError("OPERATION_STOPPED_AT_CHANGED_TARGET", {
+    what: `\`${commandLine(command)}\` stopped at a write whose target had changed since its plan was made. Writes it made before that one, and any it had under way beside it, were kept.`,
+    why: "The service that owns the data checks, inside its own transaction, that what a write changes is still as the plan read it; someone changed it after the plan.",
+    next: `Read the fresh plan where one is returned, or ask for one with \`${commandLine(command)} --dry-run\`, then check what the run already changed before asking for it again.`,
+  });
+}

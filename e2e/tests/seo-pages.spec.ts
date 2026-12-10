@@ -93,7 +93,7 @@ test("lists a page with its title and status, and inspects it from its row", asy
     row.getByText(/^(Good|Error|Warning|Notice|Hidden)$/)
   ).toBeVisible();
 
-  await row.getByRole("button", { name: "Row actions" }).click();
+  await row.getByRole("button", { name: /^Actions for / }).click();
   await page
     .getByRole("menuitem", { name: "Inspect what search engines receive" })
     .click();

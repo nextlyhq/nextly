@@ -41,6 +41,7 @@ import {
   useRecipientDigester,
 } from "../domains/email/queued-send-changes";
 import { pluginKeyScope, scopedSender } from "../domains/email/send-claims";
+import type { SiteEnvironment } from "../domains/environments/environments";
 import type { FieldGroupRegistryService } from "../domains/field-groups/services/field-group-registry-service";
 import type { JobRegistry } from "../domains/jobs/job-registry";
 import type { JobsPassDatabase } from "../domains/jobs/jobs-runner";
@@ -138,6 +139,7 @@ import {
   type PluginJobsNamespace,
 } from "./jobs/plugin-jobs";
 import { createPluginLimits } from "./limits/plugin-limits";
+import { CORE_SECRETS_OWNER } from "./permissions/collect-permissions";
 import { createPluginAudit } from "./plugin-audit-provider";
 import { getPluginAuthApi, getPluginAuthApiFor } from "./plugin-auth-provider";
 import { createPluginCache, type PluginCacheApi } from "./plugin-cache";
@@ -156,6 +158,7 @@ import {
   type PluginFilesApi,
 } from "./plugin-files";
 import { mediaForPlugin, type PluginMediaService } from "./plugin-media";
+import { pluginNoticesOf, type PluginNoticesApi } from "./plugin-notices";
 import {
   pluginPublicAddresses,
   type PluginPublicAddresses,
@@ -850,6 +853,33 @@ function readEventsAs(
   });
 }
 
+/**
+ * @experimental What `ctx.site.read()` answers. Frozen.
+ */
+export interface PluginSiteReading {
+  /** The site's one environment, decided at start from its deploy. */
+  readonly environment: SiteEnvironment;
+  /**
+   * Whether the site started held: its deploy and its database's stamp
+   * disagree (a copied database), or `NEXTLY_ENV` holds no environment. A held
+   * site keeps its outgoing sends waiting until a person says what it is.
+   */
+  readonly held: boolean;
+}
+
+/**
+ * @experimental The read-only `site` view of the plugin context.
+ */
+export interface PluginSiteView {
+  /**
+   * The site's environment and whether it is held: decided once, at the first ask
+   * after the database connects, and the same answer at every later one. A
+   * promise because a plugin's `init` can run before the start decides it;
+   * asking then decides it.
+   */
+  read(): Promise<PluginSiteReading>;
+}
+
 export interface PluginContext {
   /**
    * @public Core services with full TypeScript autocomplete — the managed,
@@ -977,6 +1007,15 @@ export interface PluginContext {
   logger: Logger;
 
   /**
+   * @experimental The site this plugin runs in: its environment and whether it is
+   * held, to read and never to set. A plugin with outgoing side effects of its
+   * own (search pings, a newsletter) holds them outside `production` and while
+   * the site is held; email sent through core's email service follows core's
+   * rules without the plugin asking.
+   */
+  site: PluginSiteView;
+
+  /**
    * @public Post-commit, observe-only, best-effort event bus.
    * Use a hook to modify/abort; use an event to react/notify.
    *
@@ -1101,6 +1140,13 @@ export interface PluginContext {
    * stored would be the worse outcome.
    */
   audit?: PluginAuditApi;
+
+  /**
+   * @experimental Recording and fixing this plugin's own Inbox items.
+   *
+   * Present only when the plugin declares `contributes.notices`.
+   */
+  notices?: PluginNoticesApi;
 
   /**
    * @experimental Storing, reading and deleting files in this plugin's own
@@ -2444,6 +2490,28 @@ function fieldsBySlug<R extends { slug: string }, F>(
   return new Map(records.map(record => [record.slug, fieldsOf(record)]));
 }
 
+/**
+ * The context's `site` view: the environment service's answer, narrowed to
+ * what a plugin reads and frozen, so a plugin can neither set the environment
+ * nor change
+ * the answer another reader gets. The service is loaded on the first read,
+ * so a context that never asks does not load it.
+ */
+function pluginSiteView(): PluginSiteView {
+  return Object.freeze({
+    async read(): Promise<PluginSiteReading> {
+      const { currentSiteEnvironment } = await import(
+        "../domains/environments/current"
+      );
+      const state = await currentSiteEnvironment();
+      return Object.freeze({
+        environment: state.environment,
+        held: state.held,
+      });
+    },
+  });
+}
+
 export function createPluginContext(
   getServiceFn: <T extends PluginServiceName>(
     name: T
@@ -2961,7 +3029,7 @@ export function createPluginContext(
   // core's for a context built without one. The boot-time name, not the
   // mutable one: a plugin renaming itself in `init` onto a listed name must
   // not reach that name's secrets or webhook types.
-  const owner = plugin === undefined ? "nextly" : bootNameOf(plugin);
+  const owner = plugin === undefined ? CORE_SECRETS_OWNER : bootNameOf(plugin);
 
   const filterRegistry = getFilterRegistry();
   filterRegistry.setLogger(logger);
@@ -3295,6 +3363,10 @@ export function createPluginContext(
     // as the secrets helper's is.
     // Under the same name as its webhooks: a plugin expires its own tags.
     cache: createPluginCache(owner),
+    // The site's environment and held state, read-only. A plain frozen object,
+    // as it holds no per-request state; the environment service keeps the one
+    // answer.
+    site: pluginSiteView(),
     webhooks: createPluginWebhooks(
       owner,
       () => asSecretsAdapter(getServiceFn("adapter")),
@@ -3324,6 +3396,12 @@ export function createPluginContext(
       : {}),
     ...(pluginFetch ? { fetch: pluginFetch } : {}),
     ...(plugin?.contributes?.audit ? { audit: createPluginAudit(plugin) } : {}),
+    // Only for a plugin that declares Inbox kinds, bound to them: it records
+    // and fixes its own, never core's or another plugin's.
+    // Bound to the plugin's boot-time name (`owner`), which its kinds were
+    // published under, not the mutable one: a plugin renaming itself in
+    // `init` neither loses its own kinds nor takes another plugin's.
+    ...pluginNoticesOf(plugin, owner),
     // Only for a plugin with a collection of files, bound to the collections
     // `self` names, so `ctx.files` reaches exactly the plugin's own.
     ...(declaresFiles(plugin) ? { files: createPluginFiles(self, owner) } : {}),

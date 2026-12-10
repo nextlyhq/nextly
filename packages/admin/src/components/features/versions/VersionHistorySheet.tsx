@@ -15,6 +15,10 @@ import { X } from "lucide-react";
 import type { JSX } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import {
+  documentFilters,
+  useActivityLogShortcut,
+} from "@admin/components/features/activity-log/activity-log-shortcuts";
 import { useSuppressAdminChrome } from "@admin/components/layout/ChromeSuppression";
 import { useReserveSidePanel } from "@admin/components/layout/SidePanelReservation";
 import {
@@ -30,6 +34,7 @@ import {
   Skeleton,
   toast,
 } from "@admin/components/ui";
+import { Link } from "@admin/components/ui/link";
 import {
   useDocumentEvents,
   useSetVersionLabel,
@@ -184,6 +189,9 @@ export function VersionHistorySheet({
   editingLocale = null,
   retention,
 }: VersionHistorySheetProps): JSX.Element {
+  // The Activity log filtered to this document, for a reader who may open it:
+  // every change recorded about it, beside the versions kept here.
+  const activityHref = useActivityLogShortcut(documentFilters(scope));
   // The version chosen lives in the address beside the panel's own key, so a
   // link names it; the list shows while none is chosen.
   const { version: selected, setVersion: setSelected } = useHistoryAddress();
@@ -934,6 +942,22 @@ export function VersionHistorySheet({
                   same label, and the further one from what it acts on. This
                   component still owns the mutation and its confirmation; the
                   title bar holds the trigger. */}
+            </div>
+          ) : null}
+          {activityHref ? (
+            <div className="px-4 py-3 border-t border-border">
+              <Button
+                asChild
+                variant="link"
+                size="sm"
+                className="h-auto p-0 text-[13px]"
+              >
+                <Link href={activityHref}>
+                  {scope.kind === "single"
+                    ? "See this Single in the Activity log"
+                    : "See this entry in the Activity log"}
+                </Link>
+              </Button>
             </div>
           ) : null}
         </SheetContent>

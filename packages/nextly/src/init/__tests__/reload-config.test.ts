@@ -79,6 +79,14 @@ import {
   publishPrincipalKinds,
 } from "../../plugins/principals/registry";
 import {
+  publishedPluginAuditFilters,
+  publishPluginAuditFilters,
+} from "../../domains/audit/plugin-audit-filters";
+import {
+  publishedPluginAuditKinds,
+  publishPluginAuditKinds,
+} from "../../domains/audit/plugin-audit-kinds";
+import {
   clearPluginDependencies,
   currentDependencies,
   publishPluginDependencies,
@@ -2030,6 +2038,54 @@ describe("reloadNextlyConfig", () => {
     await reloadNextlyConfig({ resolver: buildResolver() });
 
     expect(pipelineApplySpy).not.toHaveBeenCalled();
+  });
+
+  describe("the plugins' audit kinds and Activity log filters", () => {
+    const filter = (name: string) => ({
+      parameter: `acme.${name}`,
+      plugin: "acme",
+      label: name,
+      column: "credentialId" as const,
+    });
+
+    beforeEach(() => {
+      publishPluginAuditKinds(new Map([["acme.kept", {}]]));
+      publishPluginAuditFilters([filter("kept")]);
+      // The real loader resolves the new config's plugins, which publishes
+      // their kinds and filters as it reads them; the mock does the same.
+      loadConfigSpy.mockImplementation(async () => {
+        publishPluginAuditKinds(new Map([["acme.refused", {}]]));
+        publishPluginAuditFilters([filter("refused")]);
+        return {
+          config: {
+            collections: [
+              {
+                slug: "posts",
+                tableName: "dc_posts",
+                fields: [{ name: "body", type: "text" }],
+              },
+            ],
+          },
+        };
+      });
+    });
+
+    afterEach(() => {
+      publishPluginAuditKinds(new Map());
+      publishPluginAuditFilters([]);
+    });
+
+    it("keeps the previous ones when the reload does not land", async () => {
+      const { reloadNextlyConfig } = await import("../reload-config");
+      await reloadNextlyConfig({
+        resolver: buildResolver({ withAdapter: false }),
+      });
+
+      expect([...publishedPluginAuditKinds().keys()]).toEqual(["acme.kept"]);
+      expect(publishedPluginAuditFilters().map(f => f.parameter)).toEqual([
+        "acme.kept",
+      ]);
+    });
   });
 
   describe("plugin-defined kinds of signed-in person", () => {
@@ -4198,7 +4254,8 @@ describe("reloadNextlyConfig", () => {
         new URL("../reload-config.ts", import.meta.url),
         "utf8"
       );
-      const commits = source.match(/^\s*commitReload\(/gm) ?? [];
+      // Awaited at each landing: it brings review state into line with the workflows it lands.
+      const commits = source.match(/^\s*(?:await\s+)?commitReload\(/gm) ?? [];
       // A start's reload with every entity unchanged since the last start,
       // empty targets, the no-DDL branch, and after a successful apply. Two
       // branches deliberately publish nothing: the post-apply localization

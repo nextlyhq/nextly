@@ -910,6 +910,7 @@ export const nextlyTables: TableDefinition[] = [
       { name: "webhooks", type: "jsonb" },
       { name: "admin", type: "jsonb" },
       { name: "hooks", type: "jsonb" },
+      { name: "workflow", type: "text" },
       { name: "source", type: "varchar(50)", nullable: false, default: "ui" },
       { name: "locked", type: "boolean", nullable: false, default: false },
       { name: "config_path", type: "text" },
@@ -1099,8 +1100,17 @@ export const nextlyTables: TableDefinition[] = [
         nullable: false,
         default: { sql: "CURRENT_TIMESTAMP" },
       },
+      {
+        name: "sha256",
+        type: "varchar(64)",
+      },
       { name: "focal_x", type: "integer" },
       { name: "focal_y", type: "integer" },
+      // The admin's library thumbnails and the picture's main color
+      // (`#rrggbb`), last, as the real table adds them.
+      { name: "thumbnail_96_url", type: "text" },
+      { name: "thumbnail_320_url", type: "text" },
+      { name: "main_color", type: "varchar(7)" },
     ],
     indexes: [
       {
@@ -1122,6 +1132,10 @@ export const nextlyTables: TableDefinition[] = [
       {
         name: "media_folder_id_idx",
         columns: ["folder_id"],
+      },
+      {
+        name: "media_sha256_idx",
+        columns: ["sha256"],
       },
     ],
   },

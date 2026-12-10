@@ -239,6 +239,56 @@ export function directApiActor(
 }
 
 /**
+ * Every option of a Direct API call that says who is calling, under which
+ * key, as which plugin person or account, with which roles, or with what
+ * trust: the keys `accessOptions` and `suppliedByCall` read for a call's
+ * access, and those a namespace reads for the account it acts for
+ * (`principal`, `userId`, `userRoles`, `apiKeyId`, `authenticatedScope`),
+ * which it reads only through `ownCallerOption`. The one list of them: a
+ * handle that names its caller itself refuses a call carrying any of these.
+ *
+ * @experimental
+ */
+export const CALLER_OPTION_KEYS = Object.freeze([
+  "user",
+  "overrideAccess",
+  "enforceFieldAccess",
+  "fieldAccessUser",
+  "trusted",
+  "actor",
+  "request",
+  "principal",
+  "userId",
+  "userRoles",
+  "apiKeyId",
+  "authenticatedScope",
+] as const);
+
+/** One of the options that carry a caller (`CALLER_OPTION_KEYS`). */
+export type CallerOptionKey = (typeof CALLER_OPTION_KEYS)[number];
+
+/**
+ * Whether a call gives `key`, one of the options that carry a caller, as its
+ * OWN key, and its value. The one way a namespace reads such an option off a
+ * call's arguments: a key the call inherits from a prototype is not the
+ * call's, so it is never taken for the caller, and a key not in the list
+ * can't be read this way at all.
+ *
+ * @experimental
+ */
+export function ownCallerOption<
+  A extends object,
+  K extends CallerOptionKey & keyof A,
+>(
+  args: A,
+  key: K
+): { readonly given: boolean; readonly value: A[K] | undefined } {
+  return Object.hasOwn(args, key)
+    ? { given: true, value: args[key] }
+    : { given: false, value: undefined };
+}
+
+/**
  * Every field a service needs to decide whether this caller may see a row.
  */
 export interface AccessOptions {

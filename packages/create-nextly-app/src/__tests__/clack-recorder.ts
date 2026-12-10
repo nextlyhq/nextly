@@ -1,5 +1,7 @@
 import { PassThrough, Writable } from "node:stream";
 
+import { vi } from "vitest";
+
 /**
  * A stand-in for `@clack/prompts` that records every line the scaffold shows
  * and every prompt it asks. A prompt with no answer set fails the run, so a
@@ -61,12 +63,65 @@ export function clack() {
   };
 }
 
-export function telemetry() {
+/**
+ * The usage data a run captured, through the real session in debug mode:
+ * each event checked against the catalog as a real run's would be, and
+ * recorded here instead of being sent. The machine's setting is the test's,
+ * never the person's.
+ */
+export const usage = {
+  /** Every event captured, in order, with its properties. */
+  events: [] as { event: string; properties: Record<string, unknown> }[],
+  /** The machine's own setting, as the run reads it. */
+  machineOn: true,
+  /** How many times "off" was saved on the machine. */
+  savedOff: 0,
+  reset(): void {
+    this.events.length = 0;
+    this.machineOn = true;
+    this.savedOff = 0;
+  },
+};
+
+/** The line debug mode prints for an event, read back into the event. */
+const DEBUG_LINE = /^nextly usage data \(debug, not sent\): (\S+) (.*)$/;
+
+/**
+ * `@nextlyhq/telemetry` with the machine's store and the network taken out:
+ * use as `vi.mock("@nextlyhq/telemetry", async () => (await import("./clack-recorder")).telemetry())`.
+ */
+export async function telemetry(): Promise<
+  typeof import("@nextlyhq/telemetry")
+> {
+  const real = await vi.importActual<typeof import("@nextlyhq/telemetry")>(
+    "@nextlyhq/telemetry"
+  );
   return {
-    init: async () => {},
-    capture: () => {},
-    shutdown: async () => {},
-    classifyError: () => "unknown",
+    ...real,
+    readMachineUsage: () => ({
+      enabled: usage.machineOn,
+      anonymousId: "a".repeat(64),
+      noticeVersion: 0,
+    }),
+    saveMachineUsageOff: () => {
+      usage.machineOn = false;
+      usage.savedOff += 1;
+    },
+    openToolsUsage: (
+      options: Parameters<typeof real.openToolsUsage>[0]
+    ): ReturnType<typeof real.openToolsUsage> =>
+      real.openToolsUsage({
+        ...options,
+        // A clean environment, so the test runner's own CI never decides.
+        env: { NEXTLY_TELEMETRY_DEBUG: "1" },
+        debugWrite: line => {
+          const [, event = "", json = "{}"] = DEBUG_LINE.exec(line) ?? [];
+          usage.events.push({
+            event,
+            properties: JSON.parse(json) as Record<string, unknown>,
+          });
+        },
+      }),
   };
 }
 
