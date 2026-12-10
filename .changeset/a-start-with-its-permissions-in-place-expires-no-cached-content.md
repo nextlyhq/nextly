@@ -31,3 +31,5 @@
 ---
 
 A start whose permissions are already in place expires no cached content. Checking a permission outside a transaction takes the cache gate only around a write it makes, so a check that finds the permission right writes nothing: the permission caches stay, no cached read of a collection or Single is expired, and no cache expiry row is written.
+
+The ESLint plugin's plugin SDK stability record now lists the notice kinds plugins can define (`defineNoticeKind`, `NoticeKind`, `NoticeIntent`, `NoticeEmailTiming`, and the `notices` service), so the stability rule judges imports of them as it does every other SDK export.
