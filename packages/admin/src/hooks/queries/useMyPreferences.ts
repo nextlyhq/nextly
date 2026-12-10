@@ -161,15 +161,33 @@ function stillTheirs(session: number): boolean {
 }
 
 /**
- * Read the person's preferences. The answer is kept on the device unless a
- * change was sent while it was on its way (that change's own answer is newer)
- * or the person signed out meanwhile.
+ * The device-memory session in which each page last drew an answer of the
+ * server's, by its query cache: what the page draws is then the server's, not
+ * a change drawn ahead of any answer on defaults or the device's copy. Kept
+ * per session, so a person signing in after another starts with none.
  */
-async function readPreferences(): Promise<MyPreferences> {
+const answeredIn = new WeakMap<QueryClient, number>();
+
+/** Whether the page has drawn an answer of the server's for this person. */
+function hasDrawnAnAnswer(queryClient: QueryClient): boolean {
+  return answeredIn.get(queryClient) === deviceMemorySession();
+}
+
+/**
+ * Read the person's preferences. The answer is kept on the device unless a
+ * change was sent while it was on its way (that change's own answer is newer,
+ * and the read is let go, so it is not drawn) or the person signed out.
+ */
+async function readPreferences(
+  queryClient: QueryClient
+): Promise<MyPreferences> {
   const before = sent;
   const session = deviceMemorySession();
   const answer = await protectedApi.get<MyPreferences>(MY_PREFERENCES_PATH);
-  if (sent === before && stillTheirs(session)) keepAnswer(answer);
+  if (sent === before && stillTheirs(session)) {
+    keepAnswer(answer);
+    answeredIn.set(queryClient, session);
+  }
   return answer;
 }
 
@@ -182,9 +200,10 @@ async function readPreferences(): Promise<MyPreferences> {
  * what this page already has, and sends no read of its own.
  */
 export function useMyPreferences({ read = true }: { read?: boolean } = {}) {
+  const queryClient = useQueryClient();
   return useQuery({
     queryKey: MY_PREFERENCES_KEY,
-    queryFn: readPreferences,
+    queryFn: () => readPreferences(queryClient),
     enabled: read,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
@@ -197,8 +216,6 @@ export function useMyPreferences({ read = true }: { read?: boolean } = {}) {
  * A change made before the server answered builds on what the device kept.
  */
 function sendChange(queryClient: QueryClient, change: MyPreferencesChange) {
-  const answered =
-    queryClient.getQueryData<MyPreferences>(MY_PREFERENCES_KEY) !== undefined;
   // A read still on its way would land after the change and draw it away; the
   // change's own answer carries every preference, so the read is let go.
   void queryClient.cancelQueries(
@@ -214,19 +231,27 @@ function sendChange(queryClient: QueryClient, change: MyPreferencesChange) {
   const mine = ++sent;
   const session = deviceMemorySession();
   inOrder(queryClient, () =>
-    protectedApi.patch<{ item: MyPreferences }>(MY_PREFERENCES_PATH, change)
+    // Waiting its turn, the change may outlive the person who made it: sent
+    // after they signed out, it would change whoever signed in next.
+    stillTheirs(session)
+      ? protectedApi.patch<{ item: MyPreferences }>(MY_PREFERENCES_PATH, change)
+      : Promise.reject(new Error("The person who made this change left."))
   )
     .then(answer => {
       if (mine !== sent || !stillTheirs(session)) return;
       keepAnswer(answer.item);
       queryClient.setQueryData(MY_PREFERENCES_KEY, answer.item);
+      answeredIn.set(queryClient, session);
     })
     .catch(() => {
       // Refused or not sent: the change stays drawn, and is not kept. Nothing
       // to say to the person, who sees what they chose, and nothing to retry.
-      // Where the read was let go for it, the preferences are read once more
-      // and the change drawn on them, so the rest are the server's again.
-      if (answered || mine !== sent || !stillTheirs(session)) return;
+      // Where no answer of the server's is drawn yet (the read was let go for
+      // a change, whose own answer never came or was not the latest), the
+      // preferences are read once more and the change drawn on them, so the
+      // rest are the server's, not defaults or the device's copy.
+      if (hasDrawnAnAnswer(queryClient) || mine !== sent) return;
+      if (!stillTheirs(session)) return;
       protectedApi
         .get<MyPreferences>(MY_PREFERENCES_PATH)
         .then(fresh => {
@@ -236,6 +261,7 @@ function sendChange(queryClient: QueryClient, change: MyPreferencesChange) {
             MY_PREFERENCES_KEY,
             applyPreferencesChange(fresh, change)
           );
+          answeredIn.set(queryClient, session);
         })
         .catch(() => {
           // Not read either: the drawn change stands for the page.

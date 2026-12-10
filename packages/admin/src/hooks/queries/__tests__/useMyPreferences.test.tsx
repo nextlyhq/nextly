@@ -267,6 +267,71 @@ describe("a change", () => {
     expect(result.current.drawn()?.editorPanel).toBe("folded");
   });
 
+  it("sends no waiting change after the person signed out", async () => {
+    const first = deferred<{ item: MyPreferences }>();
+    api.patch.mockReturnValueOnce(first.promise);
+    const { result } = await renderPreferences();
+    act(() => {
+      result.current.change({ editorPanel: "folded" });
+      result.current.change({ editorPanel: "open" });
+    });
+    expect(api.patch).toHaveBeenCalledTimes(1);
+    forgetPerson();
+
+    await act(async () => {
+      first.resolve({ item: { ...SERVER, editorPanel: "folded" } });
+      await first.promise;
+    });
+    await settle();
+    // Fails against sending a waiting change whenever its turn comes: it
+    // would go with the cookies of whoever signed in next, and change theirs.
+    expect(api.patch).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads once more when the latest change fails before any answer of the server's is drawn", async () => {
+    const firstRead = deferred<MyPreferences>();
+    const firstChange = deferred<{ item: MyPreferences }>();
+    const fresh: MyPreferences = {
+      contentFolds: ["group:kept-elsewhere"],
+      contentLastList: "collection:posts",
+      editorPanel: "open",
+    };
+    api.get.mockReturnValueOnce(firstRead.promise).mockResolvedValueOnce(fresh);
+    api.patch
+      .mockReturnValueOnce(firstChange.promise)
+      .mockRejectedValueOnce(new Error("refused"));
+    const { result } = renderHook(
+      () => ({
+        preferences: useMyPreferences(),
+        change: useChangeMyPreferences(),
+        drawn: useDrawnPreferences(),
+      }),
+      { wrapper }
+    );
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      result.current.change({ editorPanel: "folded" });
+      result.current.change({ contentLastList: "single:home" });
+    });
+    // The first change is answered, but it is no longer the latest, so its
+    // answer is not drawn; the latest is then refused.
+    await act(async () => {
+      firstChange.resolve({ item: { ...fresh, editorPanel: "folded" } });
+      await firstChange.promise;
+    });
+    await settle();
+    await settle();
+    // Fails against judging "answered" by the cache holding anything: the
+    // first change put its own drawing there, so no second read was sent,
+    // and the folds kept elsewhere stayed at their defaults for the page.
+    expect(api.get).toHaveBeenCalledTimes(2);
+    expect(result.current.drawn()).toEqual({
+      ...fresh,
+      contentLastList: "single:home",
+    });
+  });
+
   it("drops an answer that arrives after the person signed out", async () => {
     const answer = deferred<{ item: MyPreferences }>();
     api.patch.mockReturnValueOnce(answer.promise);
