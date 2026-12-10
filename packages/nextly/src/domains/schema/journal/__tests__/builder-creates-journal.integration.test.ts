@@ -115,6 +115,50 @@ vi.mock("../../schema-version", async importOriginal => {
   };
 });
 
+// The database's "does this table exist" read, made to reject by the test of a field group create
+// whose check of its new table throws. Armed only once the save writer has returned, so it fails
+// after the create's file has run and committed, never before.
+const tableExistsFails = vi.hoisted(() => ({
+  armOnSave: false,
+  now: false,
+  failures: 0,
+}));
+vi.mock("../../builder-save/collection-save", async importOriginal => {
+  const real =
+    await importOriginal<typeof import("../../builder-save/collection-save")>();
+  return {
+    ...real,
+    writeCollectionSave: async (
+      ...args: Parameters<typeof real.writeCollectionSave>
+    ) => {
+      const written = await real.writeCollectionSave(...args);
+      if (tableExistsFails.armOnSave) tableExistsFails.now = true;
+      return written;
+    },
+  };
+});
+
+/** Make the adapter's `tableExists` reject while armed, where its prototype chain defines it. */
+function failTableExistsWhenArmed(adapter: object): () => void {
+  type Reads = { tableExists(name: string): Promise<boolean> };
+  let owner: object | null = adapter;
+  while (owner !== null && !Object.hasOwn(owner, "tableExists")) {
+    owner = Object.getPrototypeOf(owner) as object | null;
+  }
+  if (owner === null) throw new Error("the adapter has no tableExists");
+  const reads = owner as Reads;
+  const original = reads.tableExists;
+  const spy = vi.spyOn(reads, "tableExists").mockImplementation(function (
+    this: unknown,
+    name: string
+  ) {
+    if (!tableExistsFails.now) return original.call(this, name);
+    tableExistsFails.failures += 1;
+    return Promise.reject(new Error("the table's presence would not read"));
+  });
+  return () => spy.mockRestore();
+}
+
 // The journal's own insert, made to fail by the test of a create whose row
 // cannot be written: every other write of the ledger is the real one.
 const journalInsertFails = vi.hoisted(() => ({ now: false }));
@@ -260,6 +304,9 @@ describe.each(getConfiguredTestDialects())(
       journalInsertFails.now = false;
       registryWriteFails.now = false;
       registryWriteFails.failures = 0;
+      tableExistsFails.armOnSave = false;
+      tableExistsFails.now = false;
+      tableExistsFails.failures = 0;
       await t?.destroy();
       vi.unstubAllEnvs();
       await rm(projectRoot, { recursive: true, force: true });
@@ -572,6 +619,33 @@ describe.each(getConfiguredTestDialects())(
         await onlyFailedRow(kind, slug, "the registry row would not write");
       }
     );
+
+    it("records a field group create whose table check threw after its file ran as one failed row", async () => {
+      const restore = failTableExistsWhenArmed(t.adapter as unknown as object);
+      try {
+        tableExistsFails.armOnSave = true;
+
+        const refused = await attempt("POST", "field-groups", {
+          slug: "seo",
+          label: "SEO",
+          fields: [{ name: "title", type: "text" }],
+        });
+
+        // The control: the check of the table the file built threw, after the file ran, and the
+        // create answers as such a failure always has.
+        expect(refused.status, await refused.clone().text()).toBe(500);
+        expect(tableExistsFails.failures).toBeGreaterThan(0);
+        tableExistsFails.armOnSave = false;
+        tableExistsFails.now = false;
+      } finally {
+        restore();
+      }
+      await onlyFailedRow(
+        "component",
+        "seo",
+        "the table's presence would not read"
+      );
+    });
 
     it("keeps a create whose journal row could not be written", async () => {
       journalInsertFails.now = true;
