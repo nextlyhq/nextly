@@ -1076,6 +1076,29 @@ describe("VersionHistorySheet", () => {
     window.history.pushState({}, "", "/");
   });
 
+  it("still offers Restore… for a handed-over version after its list is cancelled", async () => {
+    spanishVersion("price");
+    const { editor } = englishEditor();
+
+    const { published } = renderPublishing({ canRestore: true }, editor);
+    expect(
+      await screen.findByRole("checkbox", { name: /Price/ })
+    ).toBeChecked();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(screen.queryByText(/Restore from version 3/)).toBeNull()
+    );
+
+    // The document's "Restore…" stays, and asks again for the same field.
+    expect(published()?.canRestore).toBe(true);
+    act(() => published()!.request());
+    expect(
+      await screen.findByRole("checkbox", { name: /Price/ })
+    ).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /Title/ })).not.toBeChecked();
+    window.history.pushState({}, "", "/");
+  });
+
   it("drops a hand-off for a translated field of another language's version", async () => {
     spanishVersion("title");
     const { editor } = englishEditor();
