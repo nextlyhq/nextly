@@ -35,7 +35,11 @@ import {
   Button,
   Skeleton,
 } from "@admin/components/ui";
-import { useVersionDiff } from "@admin/hooks/queries/useVersions";
+import {
+  useBaselineDiff,
+  useVersionDiff,
+  useVersions,
+} from "@admin/hooks/queries/useVersions";
 import { useLocalization } from "@admin/hooks/useLocalization";
 import {
   computeMainFields,
@@ -60,6 +64,7 @@ import {
   type RestoreAffordance,
   type ViewedVersion,
 } from "./document-history-context";
+import { useComparedWithAddress } from "./history-address";
 import { restoreIntoEditor } from "./restore-into-editor";
 import {
   removedFieldsOf,
@@ -83,6 +88,16 @@ import {
   type ChangesState,
   type VersionChanges,
 } from "./version-changes";
+import {
+  baselineOptions,
+  baselineRefusalOf,
+  CANDIDATE_BASELINES,
+  PREVIOUS_BASELINE,
+  sameLocaleVersions,
+  useOfferedBaselines,
+  type Predecessor,
+} from "./version-pairing";
+import type { ComparisonFrom } from "./version-search-params";
 import {
   VersionChangesForm,
   type VersionFieldRestore,
@@ -354,6 +369,8 @@ function phonePositionText(
       return "Reading…";
     case "failed":
       return "Not read";
+    case "refused":
+      return "Nothing to compare";
     case "first":
       return "First version";
     case "ready":
@@ -518,26 +535,134 @@ export function useViewedRemovedFields(
 }
 
 /**
+ * The comparison a version on screen is drawn from: the version it is compared
+ * with (null until the server names it, for a baseline only it resolves), the
+ * two versions oldest first, and the server's reason where it has nothing to
+ * compare with.
+ */
+interface ViewedComparison {
+  /** What the bar compares with, as the history pairs it. */
+  comparedWith: Predecessor;
+  /** The two versions, oldest first, or null until both are known. */
+  pair: { from: number; to: number } | null;
+  /** The baseline whose answer filled the pair's comparison, when one did. */
+  seededBy?: string;
+  /** The server's reason the chosen baseline has nothing to compare with. */
+  refusal?: string;
+  /** Whether asking the server for the chosen baseline failed otherwise. */
+  failed: boolean;
+  retry: () => void;
+}
+
+/**
+ * Resolves the "Compared with" choice to the version it names: the one before
+ * the shown version (the default), a version by number, or the version a
+ * server baseline answered with.
+ */
+function useViewedComparison(
+  viewing: ViewedVersion,
+  compare: ComparisonFrom,
+  offered: ReturnType<typeof useOfferedBaselines>
+): ViewedComparison {
+  const named =
+    typeof compare === "string" && compare !== PREVIOUS_BASELINE
+      ? compare
+      : null;
+  // A baseline the picker does not ask about (one a link names, say) is asked
+  // on its own; the candidates' answers are already in hand.
+  const ownAsk = named !== null && !CANDIDATE_BASELINES.includes(named);
+  const own = useBaselineDiffFor(viewing, ownAsk ? named : null);
+  const answer =
+    named === null ? undefined : ownAsk ? own : offered.answers[named];
+  const shown = viewing.versionNo;
+  const retry = () => void answer?.refetch();
+  // A version compared with itself says nothing: an address that names the
+  // shown version is read as the default.
+  const version =
+    typeof compare === "number" && compare !== shown ? compare : null;
+
+  let baseline: number | null;
+  if (named !== null) {
+    const data = answer?.data;
+    baseline = data !== undefined && data.to === shown ? data.from : null;
+  } else if (version !== null) {
+    baseline = version;
+  } else {
+    baseline =
+      viewing.comparedWith.kind === "version"
+        ? viewing.comparedWith.versionNo
+        : null;
+  }
+  const comparedWith: Predecessor =
+    named === null && version === null
+      ? viewing.comparedWith
+      : baseline !== null
+        ? { kind: "version", versionNo: baseline }
+        : { kind: "unknown" };
+  const refusal =
+    named !== null && answer?.isError
+      ? baselineRefusalOf(answer.error)
+      : undefined;
+  return {
+    comparedWith,
+    // Oldest first, as the comparison page reads a change: a baseline newer
+    // than the version on screen reads as what happened since it.
+    pair:
+      baseline === null
+        ? null
+        : { from: Math.min(baseline, shown), to: Math.max(baseline, shown) },
+    ...(named !== null && baseline !== null && baseline < shown
+      ? { seededBy: named }
+      : {}),
+    ...(refusal !== undefined ? { refusal } : {}),
+    failed: named !== null && answer?.isError === true && refusal === undefined,
+    retry,
+  };
+}
+
+/** One baseline's answer for the version on screen; null asks for nothing. */
+function useBaselineDiffFor(viewing: ViewedVersion, baseline: string | null) {
+  return useBaselineDiff({
+    scope: viewing.scope,
+    baseline,
+    to: viewing.versionNo,
+  });
+}
+
+/**
  * What the version on screen changed against the one it is compared with,
  * read from the same comparison the comparison page draws.
  */
-function useViewedChanges(viewing: ViewedVersion) {
-  const from = baselineOf(viewing);
+function useViewedChanges(
+  viewing: ViewedVersion,
+  comparison: ViewedComparison
+) {
+  const { pair } = comparison;
   const diff = useVersionDiff({
     scope: viewing.scope,
-    from,
-    to: viewing.versionNo,
-    enabled: from !== null,
+    from: pair?.from ?? null,
+    to: pair?.to ?? null,
+    enabled: pair !== null,
+    ...(comparison.seededBy !== undefined
+      ? { seededBy: comparison.seededBy }
+      : {}),
   });
   // Keyed on the pair: a diff kept on screen from the previous pair while
   // the next loads must not mark this version's fields.
-  const data = diffForPair(diff.data, from, viewing.versionNo);
+  const data =
+    pair === null ? undefined : diffForPair(diff.data, pair.from, pair.to);
   const changes = useMemo(() => (data ? versionChangesOf(data) : null), [data]);
   const state = changesStateOf({
-    comparedWith: viewing.comparedWith,
-    failed: diff.isError,
-    retry: () => void diff.refetch(),
+    comparedWith: comparison.comparedWith,
+    failed: diff.isError || comparison.failed,
+    retry: () => {
+      if (comparison.failed) comparison.retry();
+      else void diff.refetch();
+    },
     changes,
+    ...(comparison.refusal !== undefined
+      ? { refusal: comparison.refusal }
+      : {}),
   });
   return { changes, state };
 }
@@ -741,6 +866,38 @@ export function fieldRestoreOf(
 }
 
 /**
+ * The "Compared with" picker's choices for the version on screen: the version
+ * before it (the default), each baseline the server has an answer for, and
+ * every other version in its language the history has loaded.
+ */
+function useCompareChoices(
+  viewing: ViewedVersion,
+  compare: ComparisonFrom,
+  offered: readonly string[]
+) {
+  const list = useVersions({
+    scope: viewing.scope,
+    ...(viewing.locale !== null ? { locale: viewing.locale } : {}),
+  });
+  const versions = useMemo(() => {
+    const rows = list.data?.pages.flatMap(page => page.items) ?? [];
+    return sameLocaleVersions(rows, viewing.versionNo).filter(
+      row => row.versionNo !== viewing.versionNo
+    );
+  }, [list.data, viewing.versionNo]);
+  const baselines = useMemo(
+    () =>
+      baselineOptions({
+        offered,
+        chosen: compare,
+        previousLabel: "The version before it (default)",
+      }),
+    [offered, compare]
+  );
+  return { baselines, versions };
+}
+
+/**
  * One version on screen: its comparison bar, its fields, and on a phone its
  * actions at the bottom. Keyed by the version, so choosing another starts at
  * its first change with its unchanged fields folded.
@@ -760,14 +917,24 @@ function ViewedVersionFrame({
 }) {
   const { restore, editor } = useDocumentHistory();
   const actions = useVersionActions(actionsDisabled);
-  const { changes, state } = useViewedChanges(viewing);
+  // What the version is compared with, as the address keeps it, and the
+  // baselines the server has an answer for.
+  const { compare, setCompare } = useComparedWithAddress();
+  const offered = useOfferedBaselines(viewing.scope, viewing.versionNo);
+  const comparison = useViewedComparison(viewing, compare, offered);
+  const { changes, state } = useViewedChanges(viewing, comparison);
+  const choices = useCompareChoices(viewing, compare, offered.offered);
   const restoreField = useFieldRestore(viewing, editor, restore, changes);
   const layout = useMemo(() => layoutNames(fields), [fields]);
   const order = useMemo(
     () => (changes ? changeOrder(changes, layout) : []),
     [changes, layout]
   );
-  const { position, current, move } = useChangeNavigation(order);
+  // Another baseline starts again at its first change.
+  const { position, current, move } = useChangeNavigation(
+    order,
+    String(compare)
+  );
   // The change the position is on, named as its field is in the list below.
   const currentNode = current ? changes?.byField.get(current) : undefined;
   const currentChangeLabel = currentNode
@@ -778,19 +945,20 @@ function ViewedVersionFrame({
     preference,
     changes?.byField.values() ?? []
   );
-  // The two sides of a split change, named as the bar names them.
-  const sideLabels = useMemo(
-    () => ({
-      before:
-        viewing.comparedWith.kind === "version"
-          ? `Version ${viewing.comparedWith.versionNo}`
-          : "Before",
-      after: viewing.about?.label
-        ? `“${viewing.about.label}”`
-        : `Version ${viewing.versionNo}`,
-    }),
-    [viewing.comparedWith, viewing.about, viewing.versionNo]
-  );
+  // The two sides of a split change, oldest first, named as the bar names
+  // them.
+  const { pair } = comparison;
+  const sideLabels = useMemo(() => {
+    const shownName = viewing.about?.label
+      ? `“${viewing.about.label}”`
+      : `Version ${viewing.versionNo}`;
+    const nameOf = (versionNo: number) =>
+      versionNo === viewing.versionNo ? shownName : `Version ${versionNo}`;
+    return {
+      before: pair ? nameOf(pair.from) : "Before",
+      after: pair ? nameOf(pair.to) : shownName,
+    };
+  }, [pair, viewing.about, viewing.versionNo]);
   return (
     // The reader's remembered layout, for every change drawn below.
     <ChangesLayoutProvider value={changesLayout}>
@@ -817,7 +985,14 @@ function ViewedVersionFrame({
               }
               versionNo={viewing.versionNo}
               about={viewing.about}
-              comparedWith={viewing.comparedWith}
+              comparedWith={comparison.comparedWith}
+              pair={pair}
+              compare={{
+                value: compare,
+                options: choices.baselines,
+                versions: choices.versions,
+                onChange: setCompare,
+              }}
               changes={state}
               position={position}
               currentLabel={currentChangeLabel}

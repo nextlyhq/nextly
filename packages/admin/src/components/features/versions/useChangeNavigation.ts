@@ -15,18 +15,26 @@ import { changeAnchorId } from "./VersionChangesForm";
  * Where the reader is among a version's changes, and the move to the
  * previous or next one. A move brings the change into view and focuses it,
  * so a keyboard or screen reader user lands on it as well as seeing it.
+ *
+ * @param comparison - names what the changes are measured against; another
+ *   one starts again at its first change, in place, so a control that chose
+ *   it keeps the reader's focus
  */
-export function useChangeNavigation(order: readonly string[]): {
+export function useChangeNavigation(
+  order: readonly string[],
+  comparison = ""
+): {
   position: number;
   current: string;
   move: (delta: -1 | 1) => void;
 } {
-  const [position, setPosition] = useState(0);
+  const [state, setState] = useState({ comparison, position: 0 });
+  const position = state.comparison === comparison ? state.position : 0;
   const at = Math.min(position, Math.max(order.length - 1, 0));
   const move = (delta: -1 | 1): void => {
     if (order.length === 0) return;
     const next = (at + delta + order.length) % order.length;
-    setPosition(next);
+    setState({ comparison, position: next });
     const target = document.getElementById(changeAnchorId(order[next]));
     target?.scrollIntoView({ block: "center", behavior: "smooth" });
     target?.focus({ preventScroll: true });
