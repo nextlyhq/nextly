@@ -4,6 +4,7 @@
  * every other entity is listed as before, unmarked.
  */
 import { TooltipProvider } from "@nextlyhq/ui";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import type React from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -32,6 +33,20 @@ const lists = vi.hoisted(() => ({
       },
     },
   ] as Array<Record<string, unknown>>,
+}));
+
+// The person's folds are their preferences: none differ from their default
+// here, and a fold is sent and not waited on.
+vi.mock("@admin/lib/api/protectedApi", () => ({
+  protectedApi: {
+    get: () =>
+      Promise.resolve({
+        contentFolds: [],
+        contentLastList: null,
+        editorPanel: "open",
+      }),
+    patch: () => new Promise<never>(() => {}),
+  },
 }));
 
 vi.mock("@admin/hooks/useSidebarContentLists", () => ({
@@ -197,9 +212,15 @@ describe("the Content panel's Removed fold", () => {
       );
     }
     render(
-      <TooltipProvider>
-        <Panel />
-      </TooltipProvider>
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <TooltipProvider>
+          <Panel />
+        </TooltipProvider>
+      </QueryClientProvider>
     );
 
     // The everyday list holds only what is in the code.

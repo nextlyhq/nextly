@@ -6,16 +6,24 @@
  * the menu has a folded group of its own.
  *
  * Each heading shows how many items it lists for the search, and folds; the
- * folds are remembered for the person (`lib/content-folds`). A heading holding
- * nothing the reader may read is never answered, so it is never drawn.
+ * folds are kept for the person on the server (`lib/content-folds`). A heading
+ * holding nothing the reader may read is never answered, so it is never drawn.
+ * The list, Single or View the person opens from the panel is kept for them
+ * the same way, so another device can open the same one.
  */
-import type { JSX } from "react";
+import { type JSX, type MouseEvent, useCallback } from "react";
 
 import { usePluginMatchCounts } from "@admin/components/features/dashboard/PluginMenuItems";
 import { SectionErrorFallback } from "@admin/components/shared/error-fallbacks/SectionErrorFallback";
 import { Link } from "@admin/components/ui/link";
 import { ROUTES } from "@admin/constants/routes";
 import { useContentMenuGroups } from "@admin/hooks/queries/useContentMenu";
+import {
+  lastListOfHref,
+  useChangeMyPreferences,
+  useDrawnPreferences,
+  useMyPreferences,
+} from "@admin/hooks/queries/useMyPreferences";
 import { useWaitingScope } from "@admin/hooks/queries/useWaitingForMe";
 import {
   useSidebarCollectionList,
@@ -68,18 +76,46 @@ interface ContentPanelProps {
  * The panel's headings as the server arranges them, and whether it leads with
  * "Waiting for my review", known together. The review scope is read beside the
  * arrangement so the panel draws the link and the headings in one go: a link
- * arriving after the headings pushed every one of them down. `arranging` holds
- * while either answer is on its way.
+ * arriving after the headings pushed every one of them down. The person's
+ * folds are read beside them too, so a folded heading is drawn folded the
+ * first time, never open and then closed. `arranging` holds while any of the
+ * answers is on its way; a preferences read that failed draws the folds this
+ * device last had.
  */
 function usePanelArrangement() {
   const groups = useContentMenuGroups();
   const waitingScope = useWaitingScope();
+  const preferences = useMyPreferences();
   return {
     groups,
     arranging:
-      (groups.isPending && !groups.isError) || waitingScope.isPending === true,
+      (groups.isPending && !groups.isError) ||
+      waitingScope.isPending === true ||
+      (preferences.isPending && !preferences.isError),
     leadsWithReviews: waitingScope.data?.reviews === true,
   };
+}
+
+/**
+ * Keep the list, Single or View a link in the panel opens as the person's
+ * last one. Caught once for the whole panel, as the click goes by: it never
+ * stops or delays the link, and only a change is sent.
+ */
+function useKeepLastList(): (event: MouseEvent<HTMLElement>) => void {
+  const change = useChangeMyPreferences();
+  const drawn = useDrawnPreferences();
+  return useCallback(
+    (event: MouseEvent<HTMLElement>) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const href = target.closest("a[href]")?.getAttribute("href");
+      if (!href) return;
+      const lastList = lastListOfHref(href);
+      if (lastList === null || drawn()?.contentLastList === lastList) return;
+      change({ contentLastList: lastList });
+    },
+    [change, drawn]
+  );
 }
 
 export function ContentPanel({
@@ -95,6 +131,7 @@ export function ContentPanel({
   const singles = useSidebarSingleList({ enabled: hasSingles });
   const { groups, arranging, leadsWithReviews } = usePanelArrangement();
   const folds = useContentFolds();
+  const keepLastList = useKeepLastList();
 
   // Counts come from the same search the lists draw with, so a heading's
   // count can never disagree with what it lists.
@@ -136,7 +173,11 @@ export function ContentPanel({
 
       <ContentReadFailure lists={[collections, singles]} />
 
-      <nav aria-label="Content" className="space-y-4">
+      <nav
+        aria-label="Content"
+        className="space-y-4"
+        onClickCapture={keepLastList}
+      >
         {arranging ? (
           // Neutral rows where the headings will be, while the arrangement
           // or the review scope is on its way.

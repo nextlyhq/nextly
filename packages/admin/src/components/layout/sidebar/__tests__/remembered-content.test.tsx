@@ -4,16 +4,33 @@
  * Singles under their headings with their counts, a collection's group under
  * its sub-heading, the remembered icons, and the person's folds from the
  * first paint, so nothing moves when the real panel replaces it.
+ *
+ * The frame is drawn before the session is known, so it never reads the
+ * person's preferences: the folds drawn are the ones the server last answered
+ * on this device. A fold is sent, and the device keeps the server's answer to
+ * it, never the fold as drawn.
  */
-import { render, screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { MyPreferences } from "@admin/hooks/queries/useMyPreferences";
 import {
   resetDeviceMemoryForTests,
   type RememberedMenu,
 } from "@admin/lib/device-memory/device-memory";
+
+/** The preferences read and the change sent, never answered unless set. */
+const api = vi.hoisted(() => ({
+  get: vi.fn<(path: string) => Promise<unknown>>(),
+  patch: vi.fn<(path: string, body: unknown) => Promise<unknown>>(),
+}));
+vi.mock("@admin/lib/api/protectedApi", () => ({ protectedApi: api }));
+
+/** Where the device keeps the server's last answer. */
+const ANSWERED_KEY = "nextly:admin:preferences-answered";
 
 vi.mock("../index", () => ({
   SidebarMenu: ({ children }: { children: React.ReactNode }) => (
@@ -45,8 +62,16 @@ const MENU: RememberedMenu = {
   singles: [{ slug: "homepage", label: "Homepage" }],
 };
 
+/** Drawn as a fresh tab draws it: a new query cache, nothing answered yet. */
 function draw(menu: RememberedMenu = MENU) {
-  return render(<RememberedContentBody menu={menu} pathname="/admin" />);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <RememberedContentBody menu={menu} pathname="/admin" />
+    </QueryClientProvider>
+  );
 }
 
 /** The headings, sub-headings and links drawn, in order. */
@@ -60,6 +85,10 @@ function outline(): string[] {
 beforeEach(() => {
   localStorage.clear();
   resetDeviceMemoryForTests();
+  api.get.mockReset();
+  api.patch.mockReset();
+  api.get.mockReturnValue(new Promise(() => {}));
+  api.patch.mockReturnValue(new Promise(() => {}));
 });
 
 describe("RememberedContentBody", () => {
@@ -84,13 +113,31 @@ describe("RememberedContentBody", () => {
     expect(iconOf("Homepage")).toHaveClass("lucide-panels-top-left");
   });
 
+  // Fails against a frame that draws its folds from the defaults, or from
+  // anything but the server's answer the device kept: the fold is drawn on
+  // the second, fresh tab only because the server answered it.
   it("draws the headings the person folded, folded", async () => {
+    // The server keeps the fold and answers with the person's preferences.
+    const answer: MyPreferences = {
+      contentFolds: ["group:shop"],
+      contentLastList: null,
+      editorPanel: "open",
+    };
+    api.patch.mockResolvedValue({ item: answer });
     const user = userEvent.setup();
     const first = draw();
     await user.click(
       within(screen.getByRole("navigation", { name: "Content" })).getByRole(
         "button",
         { name: "Online shop" }
+      )
+    );
+    expect(api.patch.mock.calls).toStrictEqual([
+      ["/me/preferences", { contentFolds: { "group:shop": true } }],
+    ]);
+    await waitFor(() =>
+      expect(JSON.parse(localStorage.getItem(ANSWERED_KEY) ?? "null")).toEqual(
+        answer
       )
     );
     first.unmount();
@@ -108,6 +155,31 @@ describe("RememberedContentBody", () => {
       "Singles 1",
       "Homepage",
     ]);
+  });
+
+  // Fails against a frame whose folds send the preferences read: it is drawn
+  // before the session is known, and a read sent then could send a signed-out
+  // person elsewhere.
+  it("sends no preferences read", async () => {
+    localStorage.setItem(
+      ANSWERED_KEY,
+      JSON.stringify({
+        contentFolds: ["group:shop"],
+        contentLastList: null,
+        editorPanel: "open",
+      })
+    );
+    draw();
+    await act(async () => {
+      await new Promise(done => setTimeout(done, 0));
+    });
+
+    expect(api.get).not.toHaveBeenCalled();
+    // Control: the frame drew its folds, from the device's copy.
+    expect(screen.getByRole("button", { name: "Online shop" })).toHaveAttribute(
+      "aria-expanded",
+      "false"
+    );
   });
 
   it("draws no heading for a kind the panel did not show", () => {

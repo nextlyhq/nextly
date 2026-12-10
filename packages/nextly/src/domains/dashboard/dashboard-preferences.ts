@@ -33,14 +33,20 @@ import {
  * The keys a dashboard remembers, each owned by the feature that reads it:
  * the New type, and the setup card's (`domains/widgets/setup-reader`):
  * collapsed, dismissed, when it said "You're all set", and one key per
- * skippable step, so two skips never share a row.
+ * skippable step, so two skips never share a row. The admin's own keys follow
+ * the person to any device (`api/me-preferences`, which holds each one's
+ * shape and cap): the Content panel's folds that differ from their default,
+ * the list last opened from that panel, and whether editors show the panel.
  */
 export type DashboardPreferenceKey =
   | "new-type"
   | "setup-collapsed"
   | "setup-dismissed"
   | `setup-skipped-${SkippableSetupStepKind}`
-  | "setup-retired";
+  | "setup-retired"
+  | "content-folds"
+  | "content-last-list"
+  | "editor-panel";
 
 /** The reads and writes a preference takes, on the pool or in a transaction. */
 interface PreferenceStatements {
