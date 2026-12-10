@@ -6,11 +6,13 @@
  *
  * The read is one of the startup request's paths, so a fresh tab has it with
  * the person and the menu, before the panel draws. A change is drawn at once
- * and sent behind it: a read still on its way is let go, so it cannot land
- * after the change and draw it away; the server's answer replaces the drawn
- * state only when it answers the latest change; and a refused or failed
- * change is left as drawn, without a message or a retry, until another
- * change is kept or the page is left.
+ * and sent behind it, once the change before it has been answered, so the
+ * server keeps changes in the order they were made. A read still on its way
+ * is let go, so it cannot land after the change and draw it away; an answer
+ * that arrives after the person signed out is dropped; the server's answer
+ * replaces the drawn state only when it answers the latest change; and a
+ * refused or failed change is left as drawn, without a message or a retry,
+ * until another change is kept or the page is left.
  *
  * The frame the admin draws before the server answers (the menu and the
  * outline of a screen) draws from the last answer the server gave on this
@@ -30,6 +32,7 @@ import { useCallback } from "react";
 import { ROUTES } from "@admin/constants/routes";
 import { protectedApi } from "@admin/lib/api/protectedApi";
 import {
+  deviceMemorySession,
   keepHeldPreference,
   recallHeldPreference,
 } from "@admin/lib/device-memory/device-memory";
@@ -122,13 +125,51 @@ function keepAnswer(answer: MyPreferences): void {
 let sent = 0;
 
 /**
+ * Each page's change on its way, settled either way, by its query cache: a
+ * change is sent once the one before it has been answered, so the server
+ * keeps them in the order the person made them, whatever order requests would
+ * otherwise arrive in. None while nothing is on its way, so a change is sent
+ * at once.
+ */
+const writing = new WeakMap<QueryClient, Promise<void>>();
+
+/** Send `write` after the page's change on its way, or at once. */
+function inOrder<T>(
+  queryClient: QueryClient,
+  write: () => Promise<T>
+): Promise<T> {
+  const before = writing.get(queryClient);
+  const sending = before === undefined ? write() : before.then(write);
+  const settled = sending.then(
+    () => undefined,
+    () => undefined
+  );
+  writing.set(queryClient, settled);
+  void settled.then(() => {
+    if (writing.get(queryClient) === settled) writing.delete(queryClient);
+  });
+  return sending;
+}
+
+/**
+ * Whether an answer asked for in device-memory session `session` is still
+ * this person's: one arriving after they signed out is about someone who has
+ * left, and is neither drawn nor kept.
+ */
+function stillTheirs(session: number): boolean {
+  return session === deviceMemorySession();
+}
+
+/**
  * Read the person's preferences. The answer is kept on the device unless a
- * change was sent while it was on its way: that change's own answer is newer.
+ * change was sent while it was on its way (that change's own answer is newer)
+ * or the person signed out meanwhile.
  */
 async function readPreferences(): Promise<MyPreferences> {
   const before = sent;
+  const session = deviceMemorySession();
   const answer = await protectedApi.get<MyPreferences>(MY_PREFERENCES_PATH);
-  if (sent === before) keepAnswer(answer);
+  if (sent === before && stillTheirs(session)) keepAnswer(answer);
   return answer;
 }
 
@@ -171,10 +212,12 @@ function sendChange(queryClient: QueryClient, change: MyPreferencesChange) {
     )
   );
   const mine = ++sent;
-  protectedApi
-    .patch<{ item: MyPreferences }>(MY_PREFERENCES_PATH, change)
+  const session = deviceMemorySession();
+  inOrder(queryClient, () =>
+    protectedApi.patch<{ item: MyPreferences }>(MY_PREFERENCES_PATH, change)
+  )
     .then(answer => {
-      if (mine !== sent) return;
+      if (mine !== sent || !stillTheirs(session)) return;
       keepAnswer(answer.item);
       queryClient.setQueryData(MY_PREFERENCES_KEY, answer.item);
     })
@@ -183,11 +226,11 @@ function sendChange(queryClient: QueryClient, change: MyPreferencesChange) {
       // to say to the person, who sees what they chose, and nothing to retry.
       // Where the read was let go for it, the preferences are read once more
       // and the change drawn on them, so the rest are the server's again.
-      if (answered || mine !== sent) return;
+      if (answered || mine !== sent || !stillTheirs(session)) return;
       protectedApi
         .get<MyPreferences>(MY_PREFERENCES_PATH)
         .then(fresh => {
-          if (mine !== sent) return;
+          if (mine !== sent || !stillTheirs(session)) return;
           keepAnswer(fresh);
           queryClient.setQueryData(
             MY_PREFERENCES_KEY,

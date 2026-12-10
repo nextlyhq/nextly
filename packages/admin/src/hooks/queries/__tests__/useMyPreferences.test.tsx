@@ -21,7 +21,10 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { resetDeviceMemoryForTests } from "@admin/lib/device-memory/device-memory";
+import {
+  forgetPerson,
+  resetDeviceMemoryForTests,
+} from "@admin/lib/device-memory/device-memory";
 
 const api = vi.hoisted(() => ({
   get: vi.fn(),
@@ -33,6 +36,7 @@ import {
   applyPreferencesChange,
   DEFAULT_PREFERENCES,
   lastListOfHref,
+  MY_PREFERENCES_PATH,
   type MyPreferences,
   useChangeMyPreferences,
   useDrawnPreferences,
@@ -197,7 +201,7 @@ describe("a change", () => {
     expect(api.patch.mock.calls[0]).toStrictEqual(["/me/preferences", change]);
   });
 
-  it("draws the latest change's answer when an earlier answer arrives after it", async () => {
+  it("sends a change once the one before it is answered, and draws only the latest's answer", async () => {
     const first = deferred<{ item: MyPreferences }>();
     const second = deferred<{ item: MyPreferences }>();
     api.patch
@@ -206,14 +210,37 @@ describe("a change", () => {
     const { result } = await renderPreferences();
 
     act(() => {
-      result.current.change({ contentFolds: { collections: true } });
-      result.current.change({ contentFolds: { "group:shop": true } });
+      result.current.change({ editorPanel: "folded" });
+      result.current.change({ editorPanel: "open" });
+    });
+    // Fails against sending both at once: the second would reach the server
+    // while the first is on its way, and could be kept before it.
+    expect(api.patch).toHaveBeenCalledTimes(1);
+    expect(api.patch).toHaveBeenLastCalledWith(MY_PREFERENCES_PATH, {
+      editorPanel: "folded",
     });
 
-    // The server's own state differs from what this page drew (another
-    // device set the last list), so an applied answer is told apart.
+    // The first answer is told apart by a last list this page never drew.
+    await act(async () => {
+      first.resolve({
+        item: { ...SERVER, editorPanel: "folded", contentLastList: "view:x" },
+      });
+      await first.promise;
+    });
+    await settle();
+    expect(api.patch).toHaveBeenCalledTimes(2);
+    expect(api.patch).toHaveBeenLastCalledWith(MY_PREFERENCES_PATH, {
+      editorPanel: "open",
+    });
+    // Not the latest change's answer, so not drawn: the person's last choice
+    // stays drawn while its own answer is on its way.
+    expect(result.current.drawn()?.contentLastList).toBe(
+      SERVER.contentLastList
+    );
+    expect(result.current.drawn()?.editorPanel).toBe("open");
+
     const secondAnswer: MyPreferences = {
-      contentFolds: ["singles", "collections", "group:shop"],
+      ...SERVER,
       contentLastList: "collection:posts",
       editorPanel: "open",
     };
@@ -222,25 +249,46 @@ describe("a change", () => {
       await second.promise;
     });
     await settle();
-    // Control: the latest answer is drawn, so an implementation that drew
-    // no answer at all fails here, not below.
     expect(result.current.drawn()).toEqual(secondAnswer);
+  });
 
-    await act(async () => {
-      first.resolve({
-        item: {
-          contentFolds: ["singles", "collections"],
-          contentLastList: null,
-          editorPanel: "open",
-        },
-      });
-      await first.promise;
+  it("sends the next change after one the server refused", async () => {
+    api.patch
+      .mockRejectedValueOnce(new Error("refused"))
+      .mockResolvedValueOnce({ item: { ...SERVER, editorPanel: "folded" } });
+    const { result } = await renderPreferences();
+    act(() => {
+      result.current.change({ contentFolds: { "group:x": true } });
+      result.current.change({ editorPanel: "folded" });
     });
     await settle();
-    // Fails against drawing every answer as it arrives: the first answer,
-    // arriving last, would fold `group:shop` open again.
-    expect(result.current.drawn()).toEqual(secondAnswer);
-    expect(result.current.preferences.data).toEqual(secondAnswer);
+    // Fails against a queue that stops at a refusal.
+    expect(api.patch).toHaveBeenCalledTimes(2);
+    expect(result.current.drawn()?.editorPanel).toBe("folded");
+  });
+
+  it("drops an answer that arrives after the person signed out", async () => {
+    const answer = deferred<{ item: MyPreferences }>();
+    api.patch.mockReturnValueOnce(answer.promise);
+    const { result } = await renderPreferences();
+    await waitFor(() => expect(keptOnDevice()).toEqual(SERVER));
+    act(() => {
+      result.current.change({ editorPanel: "folded" });
+    });
+    const drawnAtSignOut = result.current.drawn();
+    forgetPerson();
+
+    await act(async () => {
+      answer.resolve({
+        item: { ...SERVER, editorPanel: "folded", contentLastList: "view:x" },
+      });
+      await answer.promise;
+    });
+    await settle();
+    // Fails against keeping every answer of the latest change: the person who
+    // left would be drawn and kept on the device for whoever signs in next.
+    expect(keptOnDevice()).toBeNull();
+    expect(result.current.drawn()).toEqual(drawnAtSignOut);
   });
 
   it("stays drawn when the server refuses it, throws nowhere, and is not sent again", async () => {

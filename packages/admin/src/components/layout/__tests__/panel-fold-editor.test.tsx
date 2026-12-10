@@ -79,6 +79,22 @@ function preferences(editorPanel: "open" | "folded"): MyPreferences {
   return { contentFolds: [], contentLastList: null, editorPanel };
 }
 
+/** A promise settled by the test, for an answer still on its way. */
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve: (value: T) => void = () => {};
+  const promise = new Promise<T>(settle => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+/** Let every settled promise's handlers and the render's effects run. */
+async function settle(): Promise<void> {
+  await act(async () => {
+    await new Promise(done => setTimeout(done, 0));
+  });
+}
+
 function newClient(): QueryClient {
   return new QueryClient({ defaultOptions: { queries: { retry: false } } });
 }
@@ -173,8 +189,9 @@ beforeEach(() => {
   metadata.answered = undefined;
   api.get.mockReset();
   api.patch.mockReset();
-  // A change is drawn before its answer: the answer never comes here, so
-  // what is drawn can only be the change itself.
+  // A change is drawn before its answer: the answer never comes here unless
+  // a test answers it, so what is drawn can only be the change itself. The
+  // next change is sent only once one is answered.
   api.patch.mockReturnValue(new Promise(() => {}));
 });
 afterEach(cleanup);
@@ -300,9 +317,11 @@ describe("an editor's panel before the read answers", () => {
 describe("the bar's toggle on an editor", () => {
   // Fails against a toggle that keeps the choice on the device (no PATCH, a
   // `nextly:panel-open:editor` key) or that waits for the server's answer
-  // before folding (the answer never comes here).
+  // before folding (each answer is held back while the panel is read).
   it("sends the person's choice and folds and opens the panel at once", async () => {
     const client = await settled(preferences("open"));
+    const folded = deferred<{ item: MyPreferences }>();
+    api.patch.mockReturnValueOnce(folded.promise);
     render(
       <Shell client={client}>
         <SingleEditor />
@@ -315,9 +334,18 @@ describe("the bar's toggle on an editor", () => {
       editorPanel: "folded",
     });
     // Drawn from the cache the click changed, handed on the next tick; the
-    // PATCH never answers, so the panel moves on the change alone.
+    // PATCH has not answered, so the panel moves on the change alone.
     await waitFor(() => expect(released()).toBe("true"));
     expect(toggleButton()).toHaveAttribute("aria-pressed", "false");
+
+    // The first change is answered, so the next is sent as soon as it is
+    // made; that one's answer never comes.
+    await act(async () => {
+      folded.resolve({ item: preferences("folded") });
+      await folded.promise;
+    });
+    await settle();
+    expect(released()).toBe("true");
 
     act(() => toggleButton().click());
     expect(api.patch).toHaveBeenCalledTimes(2);
@@ -335,6 +363,8 @@ describe("the bar's toggle on an editor", () => {
   // would be lost.
   it("opens again on a second press made before the panel draws again", async () => {
     const client = await settled(preferences("open"));
+    const folded = deferred<{ item: MyPreferences }>();
+    api.patch.mockReturnValueOnce(folded.promise);
     render(
       <Shell client={client}>
         <SingleEditor />
@@ -345,14 +375,26 @@ describe("the bar's toggle on an editor", () => {
       toggleButton().click();
       toggleButton().click();
     });
+    // The second press is sent once the first is answered.
+    expect(api.patch.mock.calls).toStrictEqual([
+      [MY_PREFERENCES_PATH, { editorPanel: "folded" }],
+    ]);
+
+    await act(async () => {
+      folded.resolve({ item: preferences("folded") });
+      await folded.promise;
+    });
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(2));
+    // What the second press made, not what was drawn when it was pressed:
+    // a stale read would send "folded" again.
     expect(api.patch.mock.calls).toStrictEqual([
       [MY_PREFERENCES_PATH, { editorPanel: "folded" }],
       [MY_PREFERENCES_PATH, { editorPanel: "open" }],
     ]);
 
-    await act(async () => {
-      await new Promise(done => setTimeout(done, 0));
-    });
+    // The first answer is not the latest change's, so it is not drawn, and
+    // the second press stays drawn while its own answer is on its way.
+    await settle();
     expect(released()).toBe("false");
     expect(toggleButton()).toHaveAttribute("aria-pressed", "true");
   });

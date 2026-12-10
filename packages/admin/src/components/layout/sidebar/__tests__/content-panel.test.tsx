@@ -14,7 +14,9 @@
  * stood in here and answering the defaults unless a test says otherwise. The
  * panel keeps its neutral rows until that read answers, so each render waits
  * for the headings. A fold is sent (`PATCH /me/preferences`) and drawn at
- * once; its answer never comes here, so what is drawn is the change itself.
+ * once; its answer never comes here unless a test stands in a server, so
+ * what is drawn is the change itself. A change is sent once the one before it
+ * is answered, so a test that sends several answers them.
  */
 import { TooltipProvider } from "@nextlyhq/ui";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -33,8 +35,10 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  applyPreferencesChange,
   MY_PREFERENCES_PATH,
   type MyPreferences,
+  type MyPreferencesChange,
   useMyPreferences,
 } from "@admin/hooks/queries/useMyPreferences";
 import {
@@ -119,6 +123,32 @@ function deferred<T>(): {
     resolve = settle;
   });
   return { promise, resolve };
+}
+
+/** A change's answer: the preferences the server holds after it. */
+type ChangeAnswer = (path: string, change: unknown) => Promise<unknown>;
+
+/**
+ * A server holding the person's preferences from `start`, standing in for the
+ * change: each change sent is applied to them, and answered with them all.
+ * Returns the answer, for a test that holds one back.
+ */
+function serverKeeping(start: MyPreferences): ChangeAnswer {
+  let held = start;
+  const answer: ChangeAnswer = async (path, change) => {
+    if (path !== MY_PREFERENCES_PATH) throw new Error(`unexpected ${path}`);
+    held = applyPreferencesChange(held, change as MyPreferencesChange);
+    return { item: held };
+  };
+  api.patch.mockImplementation(answer);
+  return answer;
+}
+
+/** Let every settled promise's handlers and the render's effects run. */
+async function settle(): Promise<void> {
+  await act(async () => {
+    await new Promise(done => setTimeout(done, 0));
+  });
 }
 
 function newClient(): QueryClient {
@@ -387,8 +417,9 @@ beforeEach(() => {
   api.get.mockReset();
   api.patch.mockReset();
   preferencesRead(() => Promise.resolve(preferences()));
-  // A change is drawn before its answer: the answer never comes here, so a
-  // second press can only be judged against the change itself.
+  // A change is drawn before its answer: the answer never comes here unless
+  // a test stands in a server, so a press is judged against the change
+  // itself. A test sending several changes answers them.
   api.patch.mockReturnValue(new Promise(() => {}));
 });
 
@@ -703,6 +734,14 @@ describe("ContentPanel", () => {
 
   it("folds a heading by click, Enter or Space, and names what it folds", async () => {
     const user = userEvent.setup();
+    // The first press's answer is held back while its fold is read, so the
+    // fold drawn is the change itself.
+    const answer = serverKeeping(preferences());
+    const firstAnswer = deferred<void>();
+    api.patch.mockImplementationOnce(async (path, change) => {
+      await firstAnswer.promise;
+      return answer(path, change);
+    });
     await renderPanel();
     const collections = heading("Collections");
     const region = document.getElementById(
@@ -719,15 +758,28 @@ describe("ContentPanel", () => {
     expect(screen.queryByRole("link", { name: "Posts" })).toBeNull();
     // The other heading is its own fold.
     expect(screen.getByRole("link", { name: "Homepage" })).toBeVisible();
+    expect(api.patch).toHaveBeenCalledTimes(1);
+
+    // Answered, so each next press is sent as soon as it is made.
+    await act(async () => {
+      firstAnswer.resolve();
+      await firstAnswer.promise;
+    });
+    await settle();
+    expect(collections).toHaveAttribute("aria-expanded", "false");
 
     collections.focus();
     await user.keyboard("{Enter}");
     expect(collections).toHaveAttribute("aria-expanded", "true");
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(2));
     await user.keyboard(" ");
+    expect(collections).toHaveAttribute("aria-expanded", "false");
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(3));
+    await settle();
     expect(collections).toHaveAttribute("aria-expanded", "false");
 
     // Each press sends whether the heading now differs from its default,
-    // from what the page draws at that moment, with no answer yet.
+    // from what the page draws at that moment.
     expect(api.patch).toHaveBeenCalledTimes(3);
     expect(api.patch).toHaveBeenNthCalledWith(1, MY_PREFERENCES_PATH, {
       contentFolds: { collections: true },
@@ -752,9 +804,15 @@ describe("ContentPanel", () => {
       admin: { group: "Shop" },
     });
     const user = userEvent.setup();
+    serverKeeping(preferences());
     const first = await renderPanel();
     await user.click(heading("Singles"));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
     await user.click(heading("Shop"));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(2));
+    // The second answer lands on this page, not on the reload below.
+    await settle();
+    expect(api.patch).toHaveBeenCalledTimes(2);
     expect(api.patch).toHaveBeenNthCalledWith(1, MY_PREFERENCES_PATH, {
       contentFolds: { singles: true },
     });
@@ -915,6 +973,9 @@ describe("ContentPanel — Removed, on one of its pages", () => {
   });
 
   it("is folded again by a press there, and stays folded", async () => {
+    // Answered, so the press is sent after arriving's change, and the
+    // answers drawn cannot open it again either.
+    serverKeeping(preferences());
     await renderPanel({ isActive: href => href === RETIRED_LIST });
     await waitFor(() =>
       expect(heading("Removed")).toHaveAttribute("aria-expanded", "true")
@@ -925,7 +986,8 @@ describe("ContentPanel — Removed, on one of its pages", () => {
     await waitFor(() =>
       expect(heading("Removed")).toHaveAttribute("aria-expanded", "false")
     );
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(2));
+    await settle();
     expect(heading("Removed")).toHaveAttribute("aria-expanded", "false");
     // Arriving sent it opened; the press sent it folded again, and nothing
     // after it opened it once more.

@@ -21,7 +21,11 @@
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { MyPreferences } from "@admin/hooks/queries/useMyPreferences";
+import {
+  applyPreferencesChange,
+  type MyPreferences,
+  type MyPreferencesChange,
+} from "@admin/hooks/queries/useMyPreferences";
 
 const api = vi.hoisted(() => ({
   get: vi.fn(),
@@ -61,6 +65,20 @@ function deferred<T>() {
 
 function preferences(contentFolds: string[]): MyPreferences {
   return { contentFolds, contentLastList: null, editorPanel: "open" };
+}
+
+/**
+ * A server holding the person's preferences from `start`: each change sent
+ * is applied to them, and answered with them all.
+ */
+function serverKeeping(start: MyPreferences): void {
+  let held = start;
+  api.patch.mockImplementation(
+    async (_path: string, change: MyPreferencesChange) => {
+      held = applyPreferencesChange(held, change);
+      return { item: held };
+    }
+  );
 }
 
 /**
@@ -202,6 +220,7 @@ describe("the folds drawn", () => {
 describe("a toggle", () => {
   it("sends a fold not folded as differing, and a folded one as not", async () => {
     api.get.mockResolvedValue(preferences(["singles"]));
+    serverKeeping(preferences(["singles"]));
     const { result, rtl } = await renderFolds();
     await rtl.waitFor(() =>
       expect(result.current.isFolded("singles")).toBe(true)
@@ -209,6 +228,17 @@ describe("a toggle", () => {
 
     rtl.act(() => {
       result.current.toggle("collections");
+    });
+    expect(api.patch.mock.calls).toStrictEqual([
+      ["/me/preferences", { contentFolds: { collections: true } }],
+    ]);
+    // Answered (the device keeps the answer), so the next toggle is sent as
+    // soon as it is made.
+    await rtl.waitFor(() =>
+      expect(foldsOnDevice()).toEqual(["singles", "collections"])
+    );
+    await rtl.act(async () => {
+      await new Promise(done => setTimeout(done, 0));
     });
     rtl.act(() => {
       result.current.toggle("singles");
@@ -227,6 +257,7 @@ describe("a toggle", () => {
 
   it("sends both of two quick toggles of different folds", async () => {
     api.get.mockResolvedValue(preferences([]));
+    serverKeeping(preferences([]));
     const { result, rtl } = await renderFolds();
     await rtl.waitFor(() => expect(foldsOnDevice()).toEqual([]));
 
@@ -236,6 +267,11 @@ describe("a toggle", () => {
       toggle("group:shop");
       toggle("group:blog");
     });
+    // The second is sent once the first is answered.
+    expect(api.patch.mock.calls).toStrictEqual([
+      ["/me/preferences", { contentFolds: { "group:shop": true } }],
+    ]);
+    await rtl.waitFor(() => expect(api.patch).toHaveBeenCalledTimes(2));
 
     // Fails against coalescing quick toggles into one request, or sending
     // the folds of the render the toggle was made in, where the second
@@ -252,6 +288,7 @@ describe("a toggle", () => {
 
   it("unfolds again on a second quick toggle of the same fold", async () => {
     api.get.mockResolvedValue(preferences([]));
+    serverKeeping(preferences([]));
     const { result, rtl } = await renderFolds();
     await rtl.waitFor(() => expect(foldsOnDevice()).toEqual([]));
 
@@ -260,6 +297,11 @@ describe("a toggle", () => {
       toggle("collections");
       toggle("collections");
     });
+    // The second is sent once the first is answered.
+    expect(api.patch.mock.calls).toStrictEqual([
+      ["/me/preferences", { contentFolds: { collections: true } }],
+    ]);
+    await rtl.waitFor(() => expect(api.patch).toHaveBeenCalledTimes(2));
 
     // Fails against reading the folds from the render the toggle was made
     // in: both requests would say `true`, and the second click would be lost.
@@ -268,7 +310,7 @@ describe("a toggle", () => {
       ["/me/preferences", { contentFolds: { collections: false } }],
     ]);
     // Unfolded before the toggles too, so the drawn state is read only once
-    // the cache's notifications have reached the render.
+    // the second answer and the cache's notifications have reached the render.
     await rtl.act(async () => {
       await new Promise(done => setTimeout(done, 0));
     });
