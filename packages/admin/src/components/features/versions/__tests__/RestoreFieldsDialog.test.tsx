@@ -427,6 +427,28 @@ describe("RestoreFieldsDialog, a shared field restored in the document", () => {
     expect(screen.getAllByRole("link")).toHaveLength(1);
   });
 
+  it("says the fields go back into the translation page, not the language's editor", () => {
+    renderInPage(() => undefined);
+
+    expect(
+      screen.getByText(
+        /^Choose the fields to put back into the translation page\. They arrive as unsaved changes/
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Spanish editor/)).toBeNull();
+  });
+
+  it("still names the language's editor where no page provides a way to the document", () => {
+    renderDialog({ language: "Spanish" });
+
+    expect(
+      screen.getByText(
+        /^Choose the fields to put back into the Spanish editor\. They arrive as unsaved changes/
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/translation page/)).toBeNull();
+  });
+
   it("keeps the field's own reason where the editor would not let them change it", () => {
     renderInPage(() => undefined);
 

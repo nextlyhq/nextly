@@ -219,9 +219,12 @@ export function RestoreFieldsDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Restore from version {versionNo}?</AlertDialogTitle>
           <AlertDialogDescription>
-            {language
-              ? `Choose the fields to put back into the ${language} editor.`
-              : "Choose the fields to put back into the editor."}{" "}
+            {/* Only a translation page sends a field to the document. */}
+            {restoreInDocument !== null
+              ? "Choose the fields to put back into the translation page."
+              : language
+                ? `Choose the fields to put back into the ${language} editor.`
+                : "Choose the fields to put back into the editor."}{" "}
             They arrive as unsaved changes, so you can check them before saving.
           </AlertDialogDescription>
         </AlertDialogHeader>
