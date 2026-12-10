@@ -407,6 +407,13 @@ export default defineConfig({
       // second dies before it serves anything. With this, the suite runs
       // while a contributor's dev server keeps going on 3000.
       NEXT_DIST_DIR: SERVER === "production" ? ".next-e2e-start" : ".next-e2e",
+      // A production server's environment, said outright. Its seed runs
+      // outside production mode and `next start` inside it, so with nothing
+      // set the seed stamps the database `local` and the server, starting
+      // `production` on it, is held: it would send no email and show the held
+      // banner on every page. The dev server's `next dev` agrees with the
+      // seed's stamp already.
+      ...(SERVER === "production" ? { NEXTLY_ENV: "production" } : {}),
       // Turns on the playground's brand colors, which admin-branding.spec.ts
       // asserts against. They are off by default so a contributor's admin
       // keeps the monochrome identity a default install has.

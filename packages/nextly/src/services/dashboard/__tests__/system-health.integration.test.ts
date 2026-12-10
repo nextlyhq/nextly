@@ -230,6 +230,8 @@ describe.each(getConfiguredTestDialects())(
         // The stubbed registry's channels are all ahead of the build.
         latest: { status: "update", version: expect.any(String) },
         environment: { production: false },
+        // The suite's site runs on the database it stamped: not held.
+        held: { held: false },
         database: {
           dialect,
           serverVersion: expect.stringMatching(/^\d+\.\d+/),
