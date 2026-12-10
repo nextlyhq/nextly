@@ -5,7 +5,8 @@
  * ranges and only Nextly's own plugins by name.
  *
  * The collections and Singles are counted as the diagnostics report counts
- * them (`readContentCounts`), so the two never give a site different numbers.
+ * them: the length of each registry's own list, the same list the published
+ * documents are counted over, so the numbers never describe different sets.
  *
  * A published document is one a visitor can read live: an entry of a
  * collection with the Draft/Published lifecycle whose status is `published`,
@@ -28,7 +29,6 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import { container } from "../../di/container";
 import { NextlyError } from "../../errors/nextly-error";
-import { readContentCounts } from "../health/content-counts";
 
 /** The counts a site's usage data reads. @experimental */
 export interface SiteCounts {
@@ -45,7 +45,7 @@ interface CountedTable {
 }
 
 /** The adapter's count, which is all counting asks of it. */
-type CountingAdapter = Pick<DrizzleAdapter, "count" | "dialect">;
+type CountingAdapter = Pick<DrizzleAdapter, "count">;
 
 /** Only rows whose status is `published`. */
 const PUBLISHED = {
@@ -83,14 +83,12 @@ async function countOr0(
   }
 }
 
-/** How many published documents the site holds, as above. */
+/** How many published documents the registries' rows hold, as above. */
 async function countPublishedDocuments(
-  adapter: CountingAdapter
+  adapter: CountingAdapter,
+  collections: readonly CountedTable[],
+  singles: readonly CountedTable[]
 ): Promise<number> {
-  const [collections, singles] = await Promise.all([
-    registryRows("collectionRegistryService", "getAllCollections"),
-    registryRows("singleRegistryService", "getAllSingles"),
-  ]);
   let total = 0;
   // One at a time: a site with many collections must not take that many of
   // the pool's connections after a response.
@@ -110,27 +108,26 @@ async function countPublishedDocuments(
 
 /**
  * How many collections, Singles and published documents the site holds.
- * Throws where the collections or Singles cannot be counted: a summary built
- * on a number it could not read would be wrong.
+ * Throws where a registry cannot be listed: a summary built on a number it
+ * could not read would be wrong.
  *
  * @experimental
  */
 export async function readSiteCounts(
-  adapter: CountingAdapter & Pick<DrizzleAdapter, "getDrizzle">
+  adapter: CountingAdapter
 ): Promise<SiteCounts> {
-  const [content, publishedDocuments] = await Promise.all([
-    readContentCounts(adapter.getDrizzle(), adapter.dialect),
-    countPublishedDocuments(adapter),
+  const [collections, singles] = await Promise.all([
+    registryRows("collectionRegistryService", "getAllCollections"),
+    registryRows("singleRegistryService", "getAllSingles"),
   ]);
-  if (content.collections === null || content.singles === null) {
-    throw NextlyError.internal({
-      logContext: { reason: "site-counts-unreadable" },
-    });
-  }
   return {
-    collections: content.collections,
-    singles: content.singles,
-    publishedDocuments,
+    collections: collections.length,
+    singles: singles.length,
+    publishedDocuments: await countPublishedDocuments(
+      adapter,
+      collections,
+      singles
+    ),
   };
 }
 
