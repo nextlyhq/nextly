@@ -39,3 +39,5 @@ Withdrawing the cache refresh queued ahead of a change to roles or permissions n
 A text inside a component placed directly in another component is now recorded and listed as translated work. Saving such a text in another language now records where it came from, so it appears as a unit of translation work and is cleared or kept as the save says, as a text directly in a top-level component already was. Before, the inner component's text was missed whenever the component around it kept no translated text of its own.
 
 The overlay shown while schema changes apply no longer lets one apply's timers act on another. A second apply started within the overlay's minimum display stays visible until it finishes, an apply started twice is no longer reported as timed out after it succeeded, and nothing the overlay started keeps running after the admin unmounts it.
+
+On MySQL, two changes to one notification setting made at the same moment no longer fail one of them: a change the database ends as a deadlock is run again from its read, up to three times.
