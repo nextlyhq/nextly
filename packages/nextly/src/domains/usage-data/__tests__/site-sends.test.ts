@@ -100,6 +100,29 @@ describe("the retry rule", () => {
   });
 });
 
+describe("a run whose later work fails", () => {
+  it("still sends the milestone it recorded before the failure", async () => {
+    const meta = site();
+    const net = recorder();
+    await expect(
+      sendSiteUsage(
+        deps(meta, {
+          counts: async () => {
+            throw new Error("the database refused a count");
+          },
+          session: { fetch: net.fetch },
+        }),
+        { mutating: true, firstAdmin: { heardFrom: "search" } }
+      )
+    ).rejects.toThrow(/refused a count/);
+    // Recorded as sent, so no later run would send it: it went now.
+    expect((await readMilestones(meta))?.admin_first_opened).toMatchObject({
+      outcome: "sent",
+    });
+    expect(net.sent).toEqual([["admin_first_opened"]]);
+  });
+});
+
 describe("when nothing is decided", () => {
   it.each([
     ["a test runner", { VITEST: "true" }],

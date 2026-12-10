@@ -149,6 +149,8 @@ interface Run {
   session: SiteUsageSession;
   /** Whether what passes is sent. */
   sends: boolean;
+  /** Whether today's summary is owed. */
+  owed: boolean;
   at: string;
   milestone: { install_id?: string };
   counts: () => Promise<SiteCounts>;
@@ -259,6 +261,34 @@ async function dailySummary(run: Run, environment: SiteEnvironment) {
 }
 
 /**
+ * Record the milestones that passed, sending those this run recorded while
+ * the site sends; the record as it stands after.
+ */
+async function recordMilestones(
+  run: Run,
+  held: HeldMode
+): Promise<MilestoneRecord | null> {
+  const { deps, ask } = run;
+  let record = await readMilestones(deps.meta);
+  // A held site on a database not its own records nothing there.
+  const mayRecord = !held.held || held.holdsWaiting;
+  if (record === null || !mayRecord || milestonesSettled(record)) {
+    return record;
+  }
+  await firstAdminMilestone(run, record);
+  // Asked after a request that could have changed the site, with the
+  // summary's counts, and on every run while the site is not sending, so a
+  // milestone passed while off (a publish a scheduled job made, with no
+  // request that changed anything) is recorded as such before the site
+  // could be sending again.
+  if (ask.mutating || ask.firstAdmin !== undefined || run.owed || !run.sends) {
+    record = (await readMilestones(deps.meta)) ?? record;
+    await contentMilestones(run, record);
+  }
+  return readMilestones(deps.meta);
+}
+
+/**
  * Send what the site owes after one request, as above. Answers null where
  * nothing could be decided (a test run, no site ID, no administrator yet).
  *
@@ -298,39 +328,33 @@ export async function sendSiteUsage(
     env: deps.env,
     ...deps.session,
   });
+  const sends = sharing && session.decision.on;
+  const owed =
+    sends &&
+    summaryOwed(
+      (await readLastSummary(deps.meta)).summary?.day ?? null,
+      summaryDay(now)
+    );
   const run: Run = {
     deps,
     ask,
     session,
-    sends: sharing && session.decision.on,
+    sends,
+    owed,
     at: now.toISOString(),
     milestone: await installIdOf(deps.meta),
     counts,
   };
 
-  const today = summaryDay(now);
-  const owed =
-    run.sends &&
-    summaryOwed((await readLastSummary(deps.meta)).summary?.day ?? null, today);
-
-  let record = await readMilestones(deps.meta);
-  // A held site on a database not its own records nothing there.
-  const mayRecord = !held.held || held.holdsWaiting;
-  if (record !== null && mayRecord && !milestonesSettled(record)) {
-    await firstAdminMilestone(run, record);
-    // Asked after a request that could have changed the site, with the
-    // summary's counts, and on every run while the site is not sending, so a
-    // milestone passed while off (a publish a scheduled job made, with no
-    // request that changed anything) is recorded as such before the site
-    // could be sending again.
-    if (ask.mutating || ask.firstAdmin !== undefined || owed || !run.sends) {
-      record = (await readMilestones(deps.meta)) ?? record;
-      await contentMilestones(run, record);
-    }
-    record = await readMilestones(deps.meta);
+  // Every event recorded or claimed is sent, even where later work fails:
+  // its record refuses it to every later run, so it is now or never.
+  let record: MilestoneRecord | null = null;
+  try {
+    record = await recordMilestones(run, held);
+    if (owed) await dailySummary(run, environment);
+  } finally {
+    await session.flush();
   }
-  if (owed) await dailySummary(run, environment);
-  await session.flush();
 
   return {
     sharing: run.sends,
