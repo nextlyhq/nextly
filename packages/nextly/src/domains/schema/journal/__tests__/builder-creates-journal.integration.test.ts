@@ -439,6 +439,45 @@ describe.each(getConfiguredTestDialects())(
       }
     });
 
+    // As the Builder's new-collection dialog sends it: labels, and no field yet.
+    it("writes a row for a collection created with no field, then one for its first field", async () => {
+      await send("POST", "collections", {
+        name: "changes_probe",
+        labels: { singular: "Changes probe", plural: "Changes probe" },
+        fields: [],
+      });
+      const schema = await send("GET", "collections/schema/changes_probe");
+      const { schemaVersion } = (await schema.json()) as {
+        schemaVersion: number;
+      };
+      await send("POST", "collections/schema/changes_probe/apply", {
+        fields: [
+          {
+            name: "headline",
+            type: "text",
+            label: "Headline",
+            required: false,
+            unique: false,
+            index: false,
+          },
+        ],
+        confirmed: true,
+        schemaVersion,
+      });
+
+      const rows = (await journalRows()).filter(
+        row =>
+          row.scope?.kind === "collection" && row.scope.slug === "changes_probe"
+      );
+      expect(rows, JSON.stringify(rows)).toHaveLength(2);
+      for (const row of rows) {
+        expect(row).toMatchObject({
+          event: "ui_save",
+          appliedBy: { kind: "person", userId: ownerId },
+        });
+      }
+    });
+
     it("writes no row for an edit that failed after its file ran, whatever the database committed", async () => {
       await send("POST", "collections", {
         name: "authors",

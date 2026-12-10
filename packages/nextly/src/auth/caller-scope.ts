@@ -27,10 +27,29 @@ import type { AuthenticatedScope } from "./authenticated-scope";
 import { currentPrincipal } from "./principal-scope";
 import type { RequestActor } from "./request-actor";
 
-const callerScope = new AsyncLocalStorage<AuthenticatedScope>();
+/**
+ * The store held on `globalThis` under `key`, installed the first time any copy of this module
+ * asks, so every copy in one process pins and reads the same one. A bundler can load this file
+ * more than once: an app's instrumentation and its routes are separate entries, so the services
+ * the boot builds read one copy while the route handler pins the request in another, and a store
+ * of each copy's own left every boot-built reader seeing no caller, no scope and no actor.
+ * Installed once, not writable and not configurable, so no later copy or code can swap it for
+ * another; what it holds stays per async context, so one request still never sees another's.
+ */
+function sharedStore<T>(key: string): AsyncLocalStorage<T> {
+  const slot = Symbol.for(key);
+  if (!Object.prototype.hasOwnProperty.call(globalThis, slot)) {
+    Object.defineProperty(globalThis, slot, {
+      value: new AsyncLocalStorage<T>(),
+    });
+  }
+  return Reflect.get(globalThis, slot) as AsyncLocalStorage<T>;
+}
+
+const callerScope = sharedStore<AuthenticatedScope>("nextly.callerScope");
 // See `RouteActor` below: attribution for a plugin route's request, and
 // nothing a gate reads.
-const routeActor = new AsyncLocalStorage<RouteActor>();
+const routeActor = sharedStore<RouteActor>("nextly.routeActor");
 
 /**
  * Who an authenticated REST request is, as the route handler resolved it.
@@ -63,7 +82,9 @@ export interface RequestCaller {
   readonly routeAction?: string;
 }
 
-const requestCaller = new AsyncLocalStorage<RequestCaller | undefined>();
+const requestCaller = sharedStore<RequestCaller | undefined>(
+  "nextly.requestCaller"
+);
 
 /**
  * Run `operation` with `scope` as the caller scope every service call inside it

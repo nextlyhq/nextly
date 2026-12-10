@@ -118,7 +118,16 @@ async function recordFileRoadOutcome(
 ): Promise<void> {
   if (event === undefined) return;
   const caller = currentRequestCaller();
-  if (caller === undefined) return;
+  if (caller === undefined) {
+    // A create no request made (a plugin's or a seed's) is no Schema Builder save, so it lists
+    // nothing. Said at debug level, so a request whose caller went missing on the way is still
+    // findable without a line for every seed.
+    getNextlyLogger().debug({
+      kind: "schema-journal-create-no-request",
+      slug: save.slug,
+    });
+    return;
+  }
   try {
     await insertFileRoadRow(adapter, save, event, caller, outcome);
   } catch (error) {
