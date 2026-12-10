@@ -2,11 +2,14 @@
  * The Schema changes screen under Builders: its trail and heading, then the
  * recent schema changes (`SchemaChangesList`), or what stands in for them
  * while they load, when they could not be read, or when there are none.
+ * A read that fails once rows are shown keeps them, and says so beside them:
+ * a refresh that failed, above the list, as it may be out of date; a page
+ * that did not load, below it, where "Load more" tries again.
  *
  * @module components/features/schema-changes/SchemaChangesScreen
  */
 
-import { PageHeader } from "@nextlyhq/ui";
+import { Alert, AlertDescription, Button, PageHeader } from "@nextlyhq/ui";
 import type { JSX } from "react";
 
 import { PageContainer } from "@admin/components/layout/page-container";
@@ -58,14 +61,45 @@ export function SchemaChangesScreen(): JSX.Element {
     );
   } else {
     body = (
-      <SchemaChangesList
-        rows={rows}
-        names={names}
-        now={now}
-        hasMore={journal.hasNextPage}
-        loadingMore={journal.isFetchingNextPage}
-        onLoadMore={() => void journal.fetchNextPage()}
-      />
+      <div className="space-y-4">
+        {/* The rows stay, as the last read left them, but not as if current. */}
+        {journal.isRefetchError && (
+          <Alert variant="destructive">
+            <AlertDescription className="flex items-center justify-between gap-3">
+              <span>
+                Couldn&apos;t refresh the schema changes, so this list may be
+                out of date.
+              </span>
+              <Button
+                type="button"
+                size="md"
+                variant="outline"
+                className="shrink-0"
+                onClick={() => void journal.refetch()}
+              >
+                Try again
+              </Button>
+            </AlertDescription>
+          </Alert>
+        )}
+        <SchemaChangesList
+          rows={rows}
+          names={names}
+          now={now}
+          hasMore={journal.hasNextPage}
+          loadingMore={journal.isFetchingNextPage}
+          onLoadMore={() => void journal.fetchNextPage()}
+        />
+        {/* "Load more" stays, and is the way to try the page again. */}
+        {journal.isFetchNextPageError && (
+          <Alert variant="destructive">
+            <AlertDescription>
+              Couldn&apos;t load more schema changes. Use Load more to try
+              again.
+            </AlertDescription>
+          </Alert>
+        )}
+      </div>
     );
   }
 

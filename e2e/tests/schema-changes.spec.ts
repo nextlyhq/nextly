@@ -98,6 +98,17 @@ test.describe("the Schema changes page", () => {
     // One for the create and one for the field, each made in the Builder.
     await expect(rows).toHaveCount(2);
     await expect(rows.first()).toContainText("in the Schema Builder");
+    await expect(rows.last()).toContainText("in the Schema Builder");
+    // Newest first: the field, added after the create, starts later, so the
+    // two rows drawn the other way round fail this.
+    const started = await rows
+      .locator("time")
+      .evaluateAll(times =>
+        times.map(time => Date.parse(time.getAttribute("datetime") ?? ""))
+      );
+    expect(started).toHaveLength(2);
+    expect(started.every(Number.isFinite), JSON.stringify(started)).toBe(true);
+    expect(started[0], JSON.stringify(started)).toBeGreaterThan(started[1]);
     await expect(list).not.toContainText("Schema apply");
     await expect(list).not.toContainText("Global");
   });
