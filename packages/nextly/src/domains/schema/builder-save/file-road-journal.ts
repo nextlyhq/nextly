@@ -127,6 +127,38 @@ export async function recordFileRoadOutcome(
   }
 }
 
+/** A create's journal row as the save writer left it: the create records it (`recordCreateOutcome`). */
+export interface PendingCreateRow {
+  adapter: DrizzleAdapter;
+  save: CollectionSave;
+  event: FileRoadSaveEvent;
+}
+
+/**
+ * Record a create's row under the status its registry row was written with:
+ * failed, with `problem` or a plain account where it gave none, or applied.
+ * Nothing where no row is pending (no file ran here). One place, so each
+ * create maps its status to the row the same way.
+ */
+export async function recordCreateOutcome(
+  pending: PendingCreateRow | undefined,
+  status: string | undefined,
+  problem: string | undefined
+): Promise<void> {
+  if (pending === undefined) return;
+  await recordFileRoadOutcome(
+    pending.adapter,
+    pending.save,
+    pending.event,
+    status === "failed"
+      ? {
+          status: "failed",
+          errorMessage: problem ?? `Creating "${pending.save.slug}" failed`,
+        }
+      : { status: "applied" }
+  );
+}
+
 /** The save's one row, under the id it chose, written once however often it is tried. */
 async function insertFileRoadRow(
   adapter: DrizzleAdapter,

@@ -95,7 +95,7 @@ import type {
   CollectionSaveDeps,
 } from "../../schema/builder-save/collection-save";
 import { entitySaveDeps } from "../../schema/builder-save/entity-save-deps";
-import type { FileRoadSaveEvent } from "../../schema/builder-save/file-road-journal";
+import type { PendingCreateRow } from "../../schema/builder-save/file-road-journal";
 import { entityRelations } from "../../schema/builder-save/single-relations";
 import { singleEntity } from "../../schema/builder-save/stored-entity";
 import {
@@ -141,7 +141,7 @@ const loadFileRoadJournal = () =>
 interface CreateApplied {
   status: SingleMigrationStatus;
   problem?: string;
-  journal?: { save: CollectionSave; event: FileRoadSaveEvent };
+  journal?: PendingCreateRow;
 }
 
 /**
@@ -620,21 +620,12 @@ export class SingleMetadataService {
 
     // 5. The journal's row of a create whose file ran here, now that its status is recorded: one
     // row, done or failed with the reason, never "done" for a create the row above records failed.
-    if (deps !== undefined && applied.journal !== undefined) {
-      const { recordFileRoadOutcome } = await loadFileRoadJournal();
-      await recordFileRoadOutcome(
-        deps.adapter,
-        applied.journal.save,
-        applied.journal.event,
-        migrationStatus === "failed"
-          ? {
-              status: "failed",
-              errorMessage:
-                applied.problem ?? `The Single "${input.slug}" was not created`,
-            }
-          : { status: "applied" }
-      );
-    }
+    const { recordCreateOutcome } = await loadFileRoadJournal();
+    await recordCreateOutcome(
+      applied.journal,
+      migrationStatus,
+      applied.problem
+    );
 
     return { record, migrationStatus };
   }
@@ -3562,7 +3553,10 @@ export class SingleMetadataService {
     const finished = await this.finishCreate(input, plan, deps.adapter);
     return written.journalEvent === undefined
       ? finished
-      : { ...finished, journal: { save, event: written.journalEvent } };
+      : {
+          ...finished,
+          journal: { adapter: deps.adapter, save, event: written.journalEvent },
+        };
   }
 
   private async applyCreateDdl(

@@ -40,7 +40,7 @@ import type {
   CollectionSave,
   CollectionSaveDeps,
 } from "../../schema/builder-save/collection-save";
-import type { FileRoadSaveEvent } from "../../schema/builder-save/file-road-journal";
+import type { PendingCreateRow } from "../../schema/builder-save/file-road-journal";
 import { partWayPush } from "../../schema/builder-save/landing-push";
 import { renamedFieldsOf } from "../../schema/builder-save/schema-change-save";
 import {
@@ -504,7 +504,7 @@ export class CollectionMetadataService extends BaseService {
      * Where the writer ran the create's file here: the journal row it left for the create to
      * record once its check of the table has decided how it went (`recordFileRoadOutcome`).
      */
-    journal?: { save: CollectionSave; event: FileRoadSaveEvent };
+    journal?: PendingCreateRow;
   }> {
     const deps = this.saveDeps();
     if (deps !== undefined && artifacts.manifestEntity !== undefined) {
@@ -534,7 +534,7 @@ export class CollectionMetadataService extends BaseService {
           journal:
             written.journalEvent === undefined
               ? undefined
-              : { save, event: written.journalEvent },
+              : { adapter: deps.adapter, save, event: written.journalEvent },
         };
       } catch (error: unknown) {
         const refused = errorToMetadataResult(
@@ -1035,22 +1035,12 @@ export class CollectionMetadataService extends BaseService {
 
       // The journal's row of a create whose file ran here, now that its status is recorded: one
       // row, done or failed with the reason, never "done" for a create recorded as failed.
-      if (write.journal !== undefined) {
-        const { recordFileRoadOutcome } = await loadFileRoadJournal();
-        await recordFileRoadOutcome(
-          this.adapter,
-          write.journal.save,
-          write.journal.event,
-          artifacts.metadata.migrationStatus === "failed"
-            ? {
-                status: "failed",
-                errorMessage:
-                  problem ??
-                  `The collection "${artifacts.metadata.slug}" was not created`,
-              }
-            : { status: "applied" }
-        );
-      }
+      const { recordCreateOutcome } = await loadFileRoadJournal();
+      await recordCreateOutcome(
+        write.journal,
+        artifacts.metadata.migrationStatus,
+        problem
+      );
 
       // Auto-seed CRUD permissions for the new collection
       await this.seedPermissionsForCollection(artifacts.metadata.slug);

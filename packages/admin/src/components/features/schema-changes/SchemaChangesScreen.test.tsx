@@ -94,9 +94,7 @@ describe("SchemaChangesScreen", () => {
 
     render(<SchemaChangesScreen />);
 
-    expect(
-      screen.getByText("Couldn't load the schema changes")
-    ).toBeInTheDocument();
+    expect(screen.getByText("Couldn't load the schema changes")).toBeTruthy();
     expect(screen.queryByRole("list", { name: "Schema changes" })).toBeNull();
   });
 
@@ -105,11 +103,9 @@ describe("SchemaChangesScreen", () => {
 
     render(<SchemaChangesScreen />);
 
-    expect(
-      screen.getByRole("list", { name: "Schema changes" })
-    ).toBeInTheDocument();
-    expect(screen.getByText("Posts collection changed")).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent(
+    expect(screen.getByRole("list", { name: "Schema changes" })).toBeTruthy();
+    expect(screen.getByText("Posts collection changed")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain(
       "Couldn't load more schema changes. Use Load more to try again."
     );
     // The way to try again is the button the hint names.
@@ -122,8 +118,8 @@ describe("SchemaChangesScreen", () => {
 
     render(<SchemaChangesScreen />);
 
-    expect(screen.getByText("Posts collection changed")).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent(
+    expect(screen.getByText("Posts collection changed")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain(
       "Couldn't refresh the schema changes, so this list may be out of date."
     );
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
@@ -135,7 +131,7 @@ describe("SchemaChangesScreen", () => {
 
     render(<SchemaChangesScreen />);
 
-    expect(screen.getByText("Posts collection changed")).toBeInTheDocument();
+    expect(screen.getByText("Posts collection changed")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });

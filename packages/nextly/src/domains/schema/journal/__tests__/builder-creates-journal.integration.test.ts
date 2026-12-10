@@ -412,7 +412,11 @@ describe.each(getConfiguredTestDialects())(
     /** The journal's rows filed under `kind` and `slug`. */
     const rowsFor = async (kind: string, slug: string) =>
       (await journalRows()).filter(
-        row => row.scope?.kind === kind && row.scope.slug === slug
+        row =>
+          row.scope !== null &&
+          "slug" in row.scope &&
+          row.scope.kind === kind &&
+          row.scope.slug === slug
       );
 
     /** The row of a create that ran its file and then failed, read alone. */
