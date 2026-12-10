@@ -261,6 +261,31 @@ async function dailySummary(run: Run, environment: SiteEnvironment) {
 }
 
 /**
+ * Whether this run may record milestones: the record started, a milestone
+ * still open, and the database the site's own to record in (a held site on
+ * a database not its own records nothing there).
+ */
+function milestonesOpen(
+  record: MilestoneRecord | null,
+  held: HeldMode
+): record is MilestoneRecord {
+  const mayRecord = !held.held || held.holdsWaiting;
+  return record !== null && mayRecord && !milestonesSettled(record);
+}
+
+/**
+ * Whether the content milestones are asked: after a request that could have
+ * changed the site, with the summary's counts, and on every run while the
+ * site is not sending, so a milestone passed while off (a publish a
+ * scheduled job made, with no request that changed anything) is recorded as
+ * such before the site could be sending again.
+ */
+function contentDue(run: Run): boolean {
+  const { ask } = run;
+  return ask.mutating || ask.firstAdmin !== undefined || run.owed || !run.sends;
+}
+
+/**
  * Record the milestones that passed, sending those this run recorded while
  * the site sends; the record as it stands after.
  */
@@ -268,24 +293,16 @@ async function recordMilestones(
   run: Run,
   held: HeldMode
 ): Promise<MilestoneRecord | null> {
-  const { deps, ask } = run;
-  let record = await readMilestones(deps.meta);
-  // A held site on a database not its own records nothing there.
-  const mayRecord = !held.held || held.holdsWaiting;
-  if (record === null || !mayRecord || milestonesSettled(record)) {
-    return record;
-  }
+  const record = await readMilestones(run.deps.meta);
+  if (!milestonesOpen(record, held)) return record;
   await firstAdminMilestone(run, record);
-  // Asked after a request that could have changed the site, with the
-  // summary's counts, and on every run while the site is not sending, so a
-  // milestone passed while off (a publish a scheduled job made, with no
-  // request that changed anything) is recorded as such before the site
-  // could be sending again.
-  if (ask.mutating || ask.firstAdmin !== undefined || run.owed || !run.sends) {
-    record = (await readMilestones(deps.meta)) ?? record;
-    await contentMilestones(run, record);
+  if (contentDue(run)) {
+    await contentMilestones(
+      run,
+      (await readMilestones(run.deps.meta)) ?? record
+    );
   }
-  return readMilestones(deps.meta);
+  return readMilestones(run.deps.meta);
 }
 
 /**
