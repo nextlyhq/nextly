@@ -21,6 +21,7 @@ import {
   anonymousFailure,
   automationRun,
   deployUpgrade,
+  item,
   keyUpdate,
   personSave,
   pluginStart,
@@ -139,12 +140,77 @@ describe("a row's sentence", () => {
     const lines = screen
       .getAllByRole("listitem")
       .map(row => row.textContent ?? "");
-    expect(lines[3]).toContain("from the command line");
+    expect(lines[3]).toContain("on their own machine");
     expect(lines[5]).toContain("for Ada Lovelace");
     expect(lines[5]).toContain("212 read · 3 created · 18 updated");
     expect(lines[5]).toContain("Finished");
     expect(lines[8]).toContain("Vercel build, commit 3f2a1c9");
     expect(lines[8]).toContain("Failed");
+  });
+
+  it("leads the site's own switch-off of a webhook with System, and a person's change with the person", () => {
+    const webhook = {
+      type: { id: "settings", label: "Settings" },
+      kind: { id: "webhooks", label: "Webhooks" },
+      what: { action: "update" },
+      target: { kind: "settings", slug: "webhooks" },
+    } as const;
+    renderList([
+      systemRetention({
+        ...webhook,
+        id: "activity:hook-1",
+        record: "activity",
+        changedFields: ["enabled"],
+        facts: { operation: "switched-off", failures: 5, status: 503 },
+      }),
+      personSave({ ...webhook, changedFields: ["url", "headers"] }),
+    ]);
+    const sentences = screen
+      .getAllByRole("listitem")
+      .map(row => row.querySelector("p")?.textContent);
+    expect(sentences).toEqual([
+      "System switched off a webhook after 5 failed deliveries in a row",
+      "Sara Malik changed a webhook: URL, headers",
+    ]);
+  });
+
+  it("names a webhook and a content type by the names their rows stored", () => {
+    const hook = {
+      type: { id: "settings", label: "Settings" },
+      kind: { id: "webhooks", label: "Webhooks" },
+      what: { action: "update" },
+      target: { kind: "settings", slug: "webhooks", label: "Order sync" },
+    } as const;
+    renderList([
+      systemRetention({
+        ...hook,
+        id: "activity:hook-1",
+        record: "activity",
+        changedFields: ["enabled"],
+        facts: { operation: "switched-off", failures: 5, status: 503 },
+      }),
+      personSave({
+        ...hook,
+        id: "activity:hook-2",
+        changedFields: ["url", "headers"],
+      }),
+      personSave({
+        id: "activity:schema-1",
+        type: { id: "data", label: "Data and system" },
+        kind: { id: "schema", label: "Schema" },
+        what: { action: "create" },
+        target: { kind: "settings", slug: "schema", label: "Posts" },
+        facts: { kind: "collection" },
+      }),
+    ]);
+    const sentences = screen
+      .getAllByRole("listitem")
+      .map(row => row.querySelector("p")?.textContent);
+    expect(sentences).toEqual([
+      "System switched off the webhook Order sync after 5 failed deliveries in a row",
+      "Sara Malik changed the webhook Order sync: URL, headers",
+      "Sara Malik created the collection Posts",
+    ]);
   });
 
   it("splits an automation from the person the read says it ran as, keeping a name that holds “, for ”", () => {
@@ -289,5 +355,29 @@ describe("a row's controls", () => {
     unmount();
     renderList([agentPublish()], { session: "sess-1" });
     expect(screen.queryByRole("button", { name: "This session" })).toBeNull();
+  });
+});
+
+describe("a review of a translation", () => {
+  // A review that wrote no text names what it was, read from the row's
+  // `translation` fact, and never reads as a save of the entry.
+  it("says a suggestion was dismissed, or a translation kept as it is, by field and language", () => {
+    const review = (translation: string) =>
+      item({
+        what: { action: "update" },
+        locale: "es",
+        facts: { changedFields: ["title"], translation },
+      });
+    renderList([review("suggestion-dismissed"), review("kept-as-is")]);
+    const rows = screen.getAllByRole("listitem").map(row => row.textContent);
+    expect(rows[0]).toContain(
+      "Sara Malik dismissed a suggestion for title (ES) in “Spring menu launch”"
+    );
+    expect(rows[1]).toContain(
+      "Sara Malik kept title (ES) as it is in “Spring menu launch”"
+    );
+    for (const text of rows) {
+      expect(text).not.toMatch(/updated|saved/);
+    }
   });
 });

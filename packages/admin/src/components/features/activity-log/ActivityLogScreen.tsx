@@ -189,6 +189,7 @@ function detailContextOf(parts: {
   hrefOf: (ref: TargetRef) => string | undefined;
   collection: (slug: string) => string;
   role: ((id: string) => string | undefined) | undefined;
+  permission: ((id: string) => string | undefined) | undefined;
   choices: ActivityLogFilterChoices | undefined;
   session: string | undefined;
   onWho: (who: string) => void;
@@ -372,6 +373,7 @@ export function ActivityLogScreen({
     hrefOf,
     collection,
     role: rowContext.names.role,
+    permission: row.permission,
     choices,
     session: filters.session,
     onWho: who => filterFromPanel({ ...NO_FILTERS, who }),

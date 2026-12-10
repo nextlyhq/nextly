@@ -448,7 +448,11 @@ jobs:
     env:
       TURBO_TOKEN: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY != '' && secrets.TURBO_TOKEN || '' }}
       TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
-    timeout-minutes: 45
+    # A run with nothing cached tests every package but nextly and admin here. On a busy hosted
+    # runner that took over 45 minutes, `plugin-page-builder` alone 20 of them, and the limit
+    # stopped it with every finished suite passing; 60 leaves room for a cold run while still
+    # ending one that hangs.
+    timeout-minutes: 60
 
     steps:
       - name: Checkout
@@ -979,8 +983,16 @@ jobs:
       # later pull request's selection reads. A package is stamped with this
       # commit only when this run rewrote its records; one turbo replayed keeps
       # the stamp of the run that wrote them.
+      # Records what a later run may narrow by, and nothing else: the lane has
+      # already passed. A package with no records is run once more to gain
+      # them, which on a run whose tests turbo replayed is every package, and
+      # took past the job's limit. So it has a limit of its own, kept inside
+      # what the job has left, and running out of it does not fail the job: a
+      # package it did not reach keeps running in full until a later run records it.
       - name: Stamp unit test records
         if: success() && github.event_name == 'push'
+        timeout-minutes: 5
+        continue-on-error: true
         run: node scripts/ci-unit-lane.mjs stamp lane:test "$NEXTLY_UNIT_TESTS_SINCE"
 
       - name: Save unit test records
@@ -1126,8 +1138,16 @@ jobs:
           path: .turbo
           key: turbo-v2-${{ runner.os }}-${{ github.job }}-${{ github.sha }}
 
+      # Records what a later run may narrow by, and nothing else: the lane has
+      # already passed. A package with no records is run once more to gain
+      # them, which on a run whose tests turbo replayed is every package, and
+      # took past the job's limit. So it has a limit of its own, kept inside
+      # what the job has left, and running out of it does not fail the job: a
+      # package it did not reach keeps running in full until a later run records it.
       - name: Stamp unit test records
         if: success() && github.event_name == 'push'
+        timeout-minutes: 5
+        continue-on-error: true
         run: node scripts/ci-unit-lane.mjs stamp lane:test:nextly "$NEXTLY_UNIT_TESTS_SINCE"
 
       - name: Save unit test records
@@ -1260,8 +1280,16 @@ jobs:
           path: .turbo
           key: turbo-v2-${{ runner.os }}-${{ github.job }}-${{ github.sha }}
 
+      # Records what a later run may narrow by, and nothing else: the lane has
+      # already passed. A package with no records is run once more to gain
+      # them, which on a run whose tests turbo replayed is every package, and
+      # took past the job's limit. So it has a limit of its own, kept inside
+      # what the job has left, and running out of it does not fail the job: a
+      # package it did not reach keeps running in full until a later run records it.
       - name: Stamp unit test records
         if: success() && github.event_name == 'push'
+        timeout-minutes: 5
+        continue-on-error: true
         run: node scripts/ci-unit-lane.mjs stamp lane:test:admin "$NEXTLY_UNIT_TESTS_SINCE"
 
       - name: Save unit test records
@@ -1950,10 +1978,30 @@ jobs:
           - { part: "suite 1 of 3", id: suite-1, specs: without, shard: 1/3 }
           - { part: "suite 2 of 3", id: suite-2, specs: without, shard: 2/3 }
           - { part: "suite 3 of 3", id: suite-3, specs: without, shard: 3/3 }
-          - { part: "page builder 1 of 3", id: page-builder-1, specs: only, shard: 1/3 }
-          - { part: "page builder 2 of 3", id: page-builder-2, specs: only, shard: 2/3 }
-          - { part: "page builder 3 of 3", id: page-builder-3, specs: only, shard: 3/3 }
-          - { part: "dev server and site modes", id: modes, specs: modes, shard: "" }
+          - {
+              part: "page builder 1 of 3",
+              id: page-builder-1,
+              specs: only,
+              shard: 1/3,
+            }
+          - {
+              part: "page builder 2 of 3",
+              id: page-builder-2,
+              specs: only,
+              shard: 2/3,
+            }
+          - {
+              part: "page builder 3 of 3",
+              id: page-builder-3,
+              specs: only,
+              shard: 3/3,
+            }
+          - {
+              part: "dev server and site modes",
+              id: modes,
+              specs: modes,
+              shard: "",
+            }
 
     # Job-wide, so every turbo here reads the cache the Restore step put in
     # `.turbo`, including the one `pnpm dev:app` runs inside the webServer.
@@ -2071,6 +2119,25 @@ jobs:
         run: pnpm --filter @nextlyhq/e2e test:e2e
         env:
           E2E_LANGUAGES_UNLOCKED_ONLY: "1"
+
+      # The specs of a site holding a collection whose blocks fields are all
+      # folded away, which no usage count reaches, by themselves: on such a
+      # site every count is a floor, so the runs above leave the collection
+      # and its specs out (see FOLDED_BLOCKS_SPECS in e2e/playwright.config.ts).
+      - name: Run the browser tests of a site whose blocks fields are folded away
+        if: ${{ !cancelled() && matrix.specs == 'modes' }}
+        run: pnpm --filter @nextlyhq/e2e test:e2e
+        env:
+          E2E_FOLDED_BLOCKS_ONLY: "1"
+
+      # The spec of the site default's first fill, by itself, on a site where
+      # that fill is still to come: every run above spends it as it starts
+      # (see FIRST_FILL_SPECS in e2e/playwright.config.ts).
+      - name: Run the browser test of the site default's first fill
+        if: ${{ !cancelled() && matrix.specs == 'modes' }}
+        run: pnpm --filter @nextlyhq/e2e test:e2e
+        env:
+          E2E_FIRST_FILL_ONLY: "1"
 
       # One report per part, named by it: artifact names are unique in a run.
       - name: Upload report
@@ -2349,9 +2416,24 @@ jobs:
           - { part: "suite 1 of 3", id: suite-1, specs: without, shard: 1/3 }
           - { part: "suite 2 of 3", id: suite-2, specs: without, shard: 2/3 }
           - { part: "suite 3 of 3", id: suite-3, specs: without, shard: 3/3 }
-          - { part: "page builder 1 of 3", id: page-builder-1, specs: only, shard: 1/3 }
-          - { part: "page builder 2 of 3", id: page-builder-2, specs: only, shard: 2/3 }
-          - { part: "page builder 3 of 3", id: page-builder-3, specs: only, shard: 3/3 }
+          - {
+              part: "page builder 1 of 3",
+              id: page-builder-1,
+              specs: only,
+              shard: 1/3,
+            }
+          - {
+              part: "page builder 2 of 3",
+              id: page-builder-2,
+              specs: only,
+              shard: 2/3,
+            }
+          - {
+              part: "page builder 3 of 3",
+              id: page-builder-3,
+              specs: only,
+              shard: 3/3,
+            }
           - { part: "dev server", id: dev-server, specs: modes, shard: "" }
     env:
       TURBO_TOKEN: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY != '' && secrets.TURBO_TOKEN || '' }}

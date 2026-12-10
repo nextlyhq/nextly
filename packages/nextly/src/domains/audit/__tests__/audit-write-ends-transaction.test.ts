@@ -34,6 +34,7 @@ vi.mock("../principal-digest", async importOriginal => ({
   }),
 }));
 
+import { isWriteIntegrityFailure } from "../../../shared/write-integrity";
 import { buildAuditLogWriter, type AuditEvent } from "../audit-log-writer";
 import { markHoldsDeletionLock } from "../principal-digest";
 
@@ -357,5 +358,133 @@ describe("a security row naming a person, joined to the caller's transaction, in
     expect(inserted).toEqual([
       expect.objectContaining({ kind: "role-assigned", actorKind: "core" }),
     ]);
+  });
+});
+
+/**
+ * A handle on a server that refuses `SAVEPOINT` (TiDB): any statement sent
+ * through it that sets one fails, as the server answers it.
+ */
+function refusingSavepoints(insertError?: Error) {
+  const h = handle(insertError);
+  const execute = h.tx.execute;
+  h.tx.execute = async (query: SQL) => {
+    if (statementOf(query).startsWith("SAVEPOINT")) {
+      throw driverError(
+        1235,
+        "This version of TiDB doesn't yet support 'SAVEPOINT'"
+      );
+    }
+    return execute(query);
+  };
+  return h;
+}
+
+/**
+ * The transaction context the adapter hands a change's work, over `h`'s
+ * handle: with its own savepoint methods, kept in `calls`, where the server
+ * takes them, and none where it does not, as the MySQL adapter builds it.
+ */
+function contextOver(h: { tx: object }, takesSavepoints: boolean) {
+  const calls: string[] = [];
+  const own = takesSavepoints
+    ? {
+        savepoint: async () => {
+          calls.push("savepoint");
+        },
+        rollbackToSavepoint: async () => {
+          calls.push("rollback");
+        },
+        releaseSavepoint: async () => {
+          calls.push("release");
+        },
+      }
+    : {};
+  return { context: { getDrizzle: () => h.tx, ...own }, calls };
+}
+
+describe("a strict row handed a transaction that takes no savepoints (TiDB)", () => {
+  it("is written as it is, setting no savepoint", async () => {
+    const h = refusingSavepoints();
+    const { context } = contextOver(h, false);
+
+    await expect(
+      writer(h.tx).write(CORE_ROW, { tx: context, strict: true })
+    ).resolves.toBeUndefined();
+    expect(h.inserted).toEqual([STORED_ROW]);
+    expect(h.sent).toEqual([]);
+  });
+
+  it("keeps the change without a row the log behind the code cannot store", async () => {
+    // A failed insert undoes only itself there: the transaction goes on.
+    const unknownColumn = driverError(1054, "Unknown column 'agent_name'");
+    const h = refusingSavepoints(unknownColumn);
+    const { context } = contextOver(h, false);
+
+    await expect(
+      writer(h.tx).write(CORE_ROW, { tx: context, strict: true })
+    ).resolves.toBeUndefined();
+    expect(h.sent).toEqual([]);
+  });
+
+  it("fails the change for any other refusal of the row", async () => {
+    const tooLong = driverError(1406, "Data too long for column 'reason'");
+    const h = refusingSavepoints(tooLong);
+    const { context } = contextOver(h, false);
+
+    const failed = await writer(h.tx)
+      .write(CORE_ROW, { tx: context, strict: true })
+      .then(
+        () => undefined,
+        (error: unknown) => error
+      );
+    expect(failed).toBe(tooLong);
+    expect(isWriteIntegrityFailure(failed)).toBe(false);
+  });
+
+  it.each([
+    [1213, "Deadlock found"],
+    [1205, "Lock wait timeout exceeded"],
+  ])(
+    "fails the change as a write that cannot be kept on a %s, which may have ended the transaction",
+    async (errno, message) => {
+      const ended = driverError(errno, message);
+      const h = refusingSavepoints(ended);
+      const { context } = contextOver(h, false);
+
+      const failed = await writer(h.tx)
+        .write(CORE_ROW, { tx: context, strict: true })
+        .then(
+          () => undefined,
+          (error: unknown) => error
+        );
+      expect(failed).toBe(ended);
+      expect(isWriteIntegrityFailure(failed)).toBe(true);
+    }
+  );
+});
+
+describe("a strict row handed a transaction that takes savepoints", () => {
+  it("is written in the context's own savepoint, sending none through the handle", async () => {
+    const h = handle();
+    const { context, calls } = contextOver(h, true);
+
+    await expect(
+      writer(h.tx).write(CORE_ROW, { tx: context, strict: true })
+    ).resolves.toBeUndefined();
+    expect(h.inserted).toEqual([STORED_ROW]);
+    expect(calls).toEqual(["savepoint", "release"]);
+    expect(h.sent).toEqual([]);
+  });
+
+  it("rolls the row a log behind the code cannot store back to that savepoint, keeping the change", async () => {
+    const unknownColumn = driverError(1054, "Unknown column 'agent_name'");
+    const h = handle(unknownColumn);
+    const { context, calls } = contextOver(h, true);
+
+    await expect(
+      writer(h.tx).write(CORE_ROW, { tx: context, strict: true })
+    ).resolves.toBeUndefined();
+    expect(calls).toEqual(["savepoint", "rollback", "release"]);
   });
 });

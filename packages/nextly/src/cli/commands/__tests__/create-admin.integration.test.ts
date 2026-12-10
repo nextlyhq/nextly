@@ -28,11 +28,11 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
-import type { SetupTokenMeta } from "../../../auth/setup-token/setup-token";
 import {
   createFirstAdministrator,
   firstAdminSetupFor,
   previewFirstAdministrator,
+  type FirstAdminMeta,
 } from "../create-admin";
 
 const ORIGIN = "http://localhost:3000";
@@ -86,7 +86,7 @@ describe.each(getConfiguredTestDialects())(
     function setupOf(t: TestNextly) {
       return firstAdminSetupFor(
         t.adapter as unknown as DrizzleAdapter,
-        t.getService("metaService") as SetupTokenMeta
+        t.getService("metaService") as FirstAdminMeta
       );
     }
 
@@ -126,6 +126,7 @@ describe.each(getConfiguredTestDialects())(
         email: "ada@example.com",
         name: "Ada",
         password: PASSWORD,
+        shareUsageData: true,
       });
       expect(outcome).toBe("created");
       expect(
@@ -155,6 +156,7 @@ describe.each(getConfiguredTestDialects())(
         email: "ada@example.com",
         name: "Ada",
         password: PASSWORD,
+        shareUsageData: true,
       });
 
       expect(claimed).toBe(false);
@@ -179,12 +181,14 @@ describe.each(getConfiguredTestDialects())(
         email: "ada@example.com",
         name: "Ada",
         password: PASSWORD,
+        shareUsageData: true,
       });
 
       const plan = await previewFirstAdministrator(setupOf(t), {
         email: "eve@example.com",
         name: "Eve",
         password: PASSWORD,
+        shareUsageData: true,
       });
 
       expect(plan.changes).toEqual([]);
@@ -198,12 +202,14 @@ describe.each(getConfiguredTestDialects())(
         email: "ada@example.com",
         name: "Ada",
         password: PASSWORD,
+        shareUsageData: true,
       });
       const before = await emails(t);
       const outcome = await createFirstAdministrator(setup, {
         email: "eve@example.com",
         name: "Eve",
         password: PASSWORD,
+        shareUsageData: true,
       });
       expect(outcome).toBe("administrator-exists");
       expect(await emails(t)).toEqual(before);
@@ -222,6 +228,7 @@ describe.each(getConfiguredTestDialects())(
         email: "Visitor@Example.com",
         name: "Visitor",
         password: PASSWORD,
+        shareUsageData: true,
       });
       expect(outcome).toBe("email-in-use");
       expect(await administrators(t)).toBe(0);
@@ -241,6 +248,7 @@ describe.each(getConfiguredTestDialects())(
         email: "ada@example.com",
         name: "Ada",
         password: PASSWORD,
+        shareUsageData: true,
       });
       expect(outcome).toBe("created");
       expect(await emails(t)).toEqual([
@@ -256,6 +264,7 @@ describe.each(getConfiguredTestDialects())(
         email: "ada@example.com",
         name: "Ada",
         password: PASSWORD,
+        shareUsageData: true,
       });
       // As if the check ran before the other administrator's grant landed:
       // creation itself must still refuse, inside its own transaction.
@@ -264,6 +273,7 @@ describe.each(getConfiguredTestDialects())(
         email: "late@example.com",
         name: "Late",
         password: PASSWORD,
+        shareUsageData: true,
       });
       expect(outcome).toBe("administrator-exists");
       expect(await emails(t)).toEqual(["ada@example.com"]);
@@ -299,6 +309,7 @@ describe.each(getConfiguredTestDialects())(
             email,
             name: "Web",
             password: PASSWORD,
+            shareUsageData: true,
           }),
         }),
         deps
@@ -312,6 +323,7 @@ describe.each(getConfiguredTestDialects())(
           email: "cli@example.com",
           name: "Cli",
           password: PASSWORD,
+          shareUsageData: true,
         }),
         webSetup(t, "web@example.com"),
       ]);

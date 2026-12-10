@@ -102,8 +102,9 @@ async function openSavedSections(page: Page): Promise<void> {
   ).toBeVisible();
 }
 
+/** A saved section's tile, named by its title and the Copy mark it draws. */
 function tile(page: Page, title: string): Locator {
-  return page.getByRole("option", { name: title, exact: true });
+  return page.getByRole("option", { name: `${title}, Copy`, exact: true });
 }
 
 /** The drawn page in a tile's picture. */

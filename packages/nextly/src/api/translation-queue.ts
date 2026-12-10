@@ -14,7 +14,9 @@
  * read: the coarse read gate narrows the sources before anything is queried, each
  * collection's own read rules run per row inside `listEntries`, and a field whose read
  * rule refuses it in a language is absent from that language's values (`_allLocales` is
- * stripped per language), so the queue names no field its caller may not see.
+ * stripped per language), so the queue names no field its caller may not see. A held
+ * draft's record is used only for a document the caller may update in the language, as a
+ * read is given a held draft only there: for any other document the live record stands.
  *
  * The pure parts — the cursor, the merge order, the per-field classification — live in
  * `domains/i18n/services/translation-queue-service`. This module is the fan-out around
@@ -29,6 +31,11 @@ import { isBlank } from "../domains/i18n/blank-value";
 import { COMPANION_UPDATED_AT_COLUMN } from "../domains/i18n/companion-columns";
 import { appLocalization } from "../domains/i18n/configured-locales";
 import {
+  mayUpdateInEach,
+  type TranslatedDocument,
+} from "../domains/i18n/pipeline/document-access";
+import {
+  documentLanguageKey,
   fieldProvenanceOf,
   provenanceFieldsOf,
 } from "../domains/i18n/provenance/field-status";
@@ -71,6 +78,7 @@ import {
   anyFieldGroupHasAccessRule,
   hasFieldAccessRule,
 } from "../shared/lib/field-level-registry";
+import { rowsReadOf } from "../types/pagination";
 
 import { readCaller, PRIVATE_NO_STORE_HEADERS } from "./authenticated-read";
 import { respondList, type PaginationMeta } from "./response-shapes";
@@ -258,8 +266,11 @@ function fieldsOfDocument(args: {
   /** The document, as the read carried it. */
   doc: Record<string, unknown>;
   /**
-   * The held drafts of `locale` in the document, by field. Undefined where none
-   * were read, and then the language's own answer stands in for them.
+   * The held drafts of `locale` in the document, by field. Undefined where
+   * none were read, and then the language's own answer stands in for them; an
+   * empty record where a draft was read but its check refused the caller — no
+   * record of it is used, and the language's own answer does not stand in for
+   * a draft the caller may not see.
    */
   drafted: Record<string, FieldAnswer> | undefined;
   /** Each field's label, by name, from its schema. */
@@ -417,6 +428,14 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
     adapter !== undefined && provenancePresent
       ? adapter.getDrizzle<never>()
       : undefined;
+  // Whether a collection's own count can name a document whose only match is
+  // a held draft: the queue's condition asks held drafts wherever origins are
+  // recorded and the work is not `missing`. Such a match is work the caller
+  // is shown only where they may update the document, and one standing on a
+  // later page is beyond what this page's equalities can see — so where the
+  // condition asks for drafts at all, the count is refused below and this
+  // page's documents stand in for it.
+  const countMayNameHeldDrafts = work !== "missing" && provenancePresent;
 
   const perCollection = await inBoundedBatches(
     queried,
@@ -486,6 +505,11 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
         };
       }
       const docs = (result.data.docs ?? []) as Record<string, unknown>[];
+      // The rows the query returned, before the read's hooks had them. Where
+      // the next page starts and whether the read filled its limit are read
+      // off these, so a hook that turns the page around or hands back fewer
+      // rows moves neither.
+      const rowsRead = result.data.rowsRead ?? rowsReadOf(docs);
       // A count that contradicts its own rows did not run, as on the worklist:
       // the source is named as unconsulted and its rows are left out, so
       // `notConsulted` keeps ONE meaning.
@@ -532,6 +556,25 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
           remaining: null,
         };
       }
+      // A held draft is shown only to a caller who may update the document in
+      // this language, so its record is used only there. For any other
+      // document the live record stands.
+      const shown = await draftsShownTo(
+        { kind: "collection", slug: coll.slug },
+        caller,
+        locale,
+        docs.map(doc => worklistId(doc)),
+        drafted
+      );
+      if (shown === null) {
+        return {
+          slug: coll.slug,
+          failed: true,
+          documents: [],
+          readCount: 0,
+          remaining: null,
+        };
+      }
       const documents: QueueDocument[] = [];
       for (const doc of docs) {
         const id = worklistId(doc);
@@ -540,7 +583,7 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
           locale,
           defaultLocale,
           doc,
-          drafted: drafted.get(`${id}::${locale}`),
+          drafted: shown.get(documentLanguageKey(id, locale)),
           labelOf: name => labelOfField(record?.fields, name),
         });
         // A document whose only work is in fields the caller may not read has
@@ -559,29 +602,41 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
           fields,
         });
       }
-      const lastRow = docs.length > 0 ? docs[docs.length - 1] : undefined;
+      const last = rowsRead.last;
       return {
         slug: coll.slug,
         failed: false,
         documents,
-        readCount: docs.length,
+        readCount: rowsRead.count,
         // The collection's own count, where every document it finds holds
-        // work the caller is shown. Otherwise the documents this page found,
-        // which the caller is shown: the count would also find documents
-        // whose only work is in a field the caller may not read. The rest of
-        // such a collection's work is counted as each later page finds it.
+        // work the caller is shown, and this page kept every row it read: a
+        // row the read's own rules left no readable field of is left out
+        // here while the count still finds it, and its count would say work
+        // is left that no page offers. Otherwise the documents this page
+        // found, which the caller is shown: the count would also find
+        // documents whose only work is in a field the caller may not read.
+        // The rest of such a collection's work is counted as each later page
+        // finds it. A count whose condition asks held drafts is refused the
+        // same way, whatever the caller: its condition matches a document
+        // through a held draft alone, and a held draft is shown only to a
+        // caller who may update the document — one standing on a later page
+        // is beyond these equalities, and counted, the total would name work
+        // no page offers this caller.
         remaining:
           typeof result.data.totalDocs !== "number"
             ? null
-            : countShowsOnlyReadableWork(coll.slug)
+            : countShowsOnlyReadableWork(coll.slug) &&
+                !countMayNameHeldDrafts &&
+                documents.length === docs.length &&
+                docs.length === rowsRead.count
               ? result.data.totalDocs
               : documents.length,
-        ...(lastRow === undefined
+        ...(last === undefined
           ? {}
           : {
               lastRead: [
-                worklistUpdatedAt(lastRow.updatedAt ?? lastRow.updated_at),
-                worklistId(lastRow),
+                worklistUpdatedAt(last.updatedAt),
+                worklistId({ id: last.id }),
               ] as [string, string],
             }),
       };
@@ -771,6 +826,44 @@ function positionOf(
 }
 
 /**
+ * `read`, the held drafts of `locale` in the documents of `source`, kept to
+ * the documents the caller may update in that language. A held draft is shown
+ * only to such a caller, as `showsHeldDraft` decides for the source change
+ * shown beside a field; a draft whose check refused the caller is answered
+ * with an empty record — no record of it is used, and the language's own
+ * pending-change answer must not stand in for what it may not see, so the
+ * live record stands for the document as it would had no draft been read.
+ *
+ * Asked only of the documents a draft stands in, so a page with none asks
+ * nothing, and asked together, so a page's answers cost a pair of reads
+ * rather than a pair a document. Null where the answer could not be had: an
+ * undecidable caller is not one who may see every draft.
+ */
+async function draftsShownTo(
+  source: Pick<TranslatedDocument, "kind" | "slug">,
+  caller: ReadCaller,
+  locale: string,
+  ids: readonly string[],
+  read: ReadonlyMap<string, Record<string, FieldAnswer>>
+): Promise<Map<string, Record<string, FieldAnswer>> | null> {
+  const shown = new Map<string, Record<string, FieldAnswer>>();
+  const withDraft = ids.filter(id => read.has(documentLanguageKey(id, locale)));
+  try {
+    const mayUpdate = await mayUpdateInEach(source, caller, locale, withDraft);
+    for (const id of withDraft) {
+      const key = documentLanguageKey(id, locale);
+      const record = read.get(key);
+      if (mayUpdate.get(id) === true && record !== undefined)
+        shown.set(key, record);
+      else shown.set(key, {});
+    }
+    return shown;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * One language's outstanding work in Singles, classified per field like a
  * collection's: read in the worked-on language with every language's values and
  * the overview beside them, judged, and either offered or remembered as served.
@@ -931,12 +1024,25 @@ async function singleWork(args: {
         failed.push(single.slug);
         return "failed";
       }
+      // And a draft's record is used only where the caller may update the
+      // Single in this language, as for a collection's document.
+      const shown = await draftsShownTo(
+        { kind: "single", slug: single.slug },
+        caller,
+        locale,
+        [id],
+        drafted
+      );
+      if (shown === null) {
+        failed.push(single.slug);
+        return "failed";
+      }
       const fields = fieldsOfDocument({
         work,
         locale,
         defaultLocale,
         doc,
-        drafted: drafted.get(`${id}::${locale}`),
+        drafted: shown.get(documentLanguageKey(id, locale)),
         labelOf: name => labelOfField(single.fields, name),
       });
       if (fields.length === 0) return null;

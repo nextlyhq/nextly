@@ -7,7 +7,9 @@
  *   try again;
  * - the order of its precondition: a caller who may not manage background
  *   jobs is refused before the job is even read, through the one decision
- *   every door asks.
+ *   every door asks;
+ * - a write that finds the job changed writes no activity row: the row
+ *   records what happened, never what was asked.
  */
 import { describe, expect, it, vi } from "vitest";
 
@@ -28,6 +30,7 @@ vi.mock("../../../auth/middleware", async importOriginal => {
   };
 });
 
+import { container } from "../../../di/container";
 import { NextlyError } from "../../../errors";
 import {
   cancelJob,
@@ -86,6 +89,11 @@ function changing(
     update: async <T>() => [] as T[],
     delete: async () => 0,
     updateCount,
+    // These cases never reach a write that needs the Drizzle handle: every
+    // write in them matches nothing. A read of it fails the case loudly.
+    getDrizzle: <T>(): T => {
+      throw new Error("this fake has no Drizzle handle");
+    },
   };
   const deps: JobPersonActionDeps = {
     db: {
@@ -185,4 +193,61 @@ describe("the lock on who acted", () => {
       }
     });
   }
+});
+
+describe("the person's activity row", () => {
+  /** The activity log the host registered, recording every row it is handed. */
+  function activityLog() {
+    const rows: unknown[] = [];
+    container.register("activityLogService", () => ({
+      logActivityInTx: async (_tx: unknown, row: unknown) => {
+        rows.push(row);
+      },
+    }));
+    return rows;
+  }
+
+  const person = {
+    id: "j1",
+    caller: null,
+    actor: { type: "user" as const, id: "u1" },
+  };
+
+  for (const [name, action, state] of [
+    ["Retry", retryJob, "failed"],
+    ["Cancel", cancelJob, "pending"],
+  ] as const) {
+    it(`is not written by a ${name} whose every write found the job changed`, async () => {
+      const rows = activityLog();
+      try {
+        const { deps, updateCount } = changing(state);
+        await expect(action(deps, person)).rejects.toMatchObject({
+          publicData: { reason: "changed" },
+        });
+        expect(updateCount).toHaveBeenCalled();
+        expect(rows).toEqual([]);
+      } finally {
+        container.clear();
+      }
+    });
+  }
+
+  it("is written once by a Retry whose write lands, the control", async () => {
+    const rows = activityLog();
+    try {
+      const { deps, updateCount } = changing("failed");
+      updateCount.mockResolvedValueOnce(1);
+      const handle = await deps.db.transaction(async tx => tx);
+      Object.assign(handle, { getDrizzle: <T>(): T => ({}) as T });
+      await retryJob(deps, person);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        collection: "background-jobs",
+        entryId: "j1",
+        metadata: { operation: "retried", attempts: 1 },
+      });
+    } finally {
+      container.clear();
+    }
+  });
 });

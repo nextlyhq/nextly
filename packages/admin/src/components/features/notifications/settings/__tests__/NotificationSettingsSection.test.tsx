@@ -82,6 +82,7 @@ function row(
     emailTiming: "ifUnread",
     locked: { inApp: false, email: false },
     siteEmail: "on",
+    source: null,
     ...options,
     // A switch away from its default is the person's own choice.
     overridden:
@@ -184,6 +185,46 @@ describe("the Notifications section", () => {
     }
   );
 
+  it("lists a plugin's kinds under the plugin's name, after core's, each saying where it shows and its defaults", async () => {
+    const billing = { plugin: "@acme/billing", label: "Billing" };
+    const paid = row("acme-billing.invoice-paid", "Invoice paid", {
+      source: billing,
+      email: false,
+      defaults: { inApp: true, email: false },
+    });
+    const failing = row("acme-billing.payments-failing", "Payments failing", {
+      tab: "alerts",
+      source: billing,
+    });
+    renderSection([ASSIGNED, paid, STOPPED, failing]);
+    // Core's kinds keep their groups, without the plugin's.
+    expect(await kindsIn("For you")).toEqual(["Assigned to you"]);
+    expect(await kindsIn("Alerts")).toEqual(["Release stopped(critical)"]);
+    // The plugin's, under its name, each saying which tab it is listed in.
+    expect(await kindsIn("Billing")).toEqual([
+      "Invoice paid(For you)",
+      "Payments failing(Alerts)",
+    ]);
+    const tables = screen.getAllByRole("table");
+    expect(
+      tables.map(table => table.querySelector("caption")?.textContent)
+    ).toEqual(["For you", "Alerts", "Billing"]);
+    // Its defaults, as the person's switches now: in the app on, email off.
+    const group = screen.getByRole("table", { name: "Billing" });
+    expect(
+      within(group).getByRole("switch", { name: "Invoice paid: In the app" })
+    ).toBeChecked();
+    expect(
+      within(group).getByRole("switch", { name: "Invoice paid: Email" })
+    ).not.toBeChecked();
+  });
+
+  it("lists a row from a server that sends no source as core's", async () => {
+    const { source: _omitted, ...withoutSource } = ASSIGNED;
+    renderSection([withoutSource]);
+    expect(await kindsIn("For you")).toEqual(["Assigned to you"]);
+  });
+
   it("says under Email how each kind is sent, in words", async () => {
     renderSection([ASSIGNED, STOPPED, JOBS, TRANSLATIONS]);
     for (const words of [
@@ -242,6 +283,38 @@ describe("the Notifications section", () => {
     expect(
       screen.getByRole("switch", { name: "Release stopped: Email" })
     ).toBeEnabled();
+  });
+
+  it("locks the Webhook disabled email on, with its own short reason, and keeps In the app free", async () => {
+    renderSection([
+      row("webhooks.disabled", "Webhook disabled", {
+        tab: "alerts",
+        emailTiming: "immediate",
+        locked: { inApp: false, email: true },
+        emailAlwaysReason:
+          "Always sent: a disabled webhook's missed events can expire before they're resent.",
+      }),
+    ]);
+    const email = await screen.findByRole("switch", {
+      name: "Webhook disabled: Email",
+    });
+    expect(email).toBeChecked();
+    expect(email).toBeDisabled();
+    expect(
+      screen.getByText(
+        "Always sent: a disabled webhook's missed events can expire before they're resent."
+      )
+    ).toBeVisible();
+    // Not the critical kinds' reason: this one is a warning.
+    expect(
+      screen.queryByText("Critical alerts always reach you one way")
+    ).toBeNull();
+    const inApp = screen.getByRole("switch", {
+      name: "Webhook disabled: In the app",
+    });
+    expect(inApp).toBeEnabled();
+    await userEvent.click(email);
+    expect(server.asked.filter(each => each.startsWith("PATCH"))).toEqual([]);
   });
 
   it("shows a kind that can't be emailed as always in the app, with no switch to press", async () => {

@@ -7,17 +7,17 @@ description: "What a run bound to a plan would change, or set off, has changed s
 
 What a run bound to a plan would change, or set off, has changed since the plan was made, so nothing was changed.
 
-A run bound to a plan, such as an approved one, goes ahead only while what it would change, and what it would set off (webhooks, emails, search updates), are as the plan found them. Before it runs, Nextly makes a fresh plan and compares its fingerprint with the plan's. They differ, so nothing was changed and the run ended with exit code 2. The refusal carries no plan: a fresh one comes from a dry run, which is judged like any other run.
+A run bound to a plan, such as an approved one, goes ahead only while what it would change, and what it would set off (webhooks, emails, search updates), are as the plan found them. Before it runs, Nextly makes a fresh plan and compares its fingerprint with the plan's. They differ, so nothing was changed and the run ended with exit code 2. The refusal carries the fresh plan wherever the approval rules would show a dry run of the same request one.
 
 ## Fix
 
-- Ask for a fresh plan with `--dry-run`, and if it is still what you want, ask for the run again so it is approved against what is there now.
+- Read the fresh plan, where one is returned, or ask for one with `--dry-run`, and if it is still what you want, ask for the run again so it is approved against what is there now.
 
 ## Example
 
 ```text
 ✗ What `nextly events abandon` would change, or set off, has changed since its plan was made. Nothing was changed.
   Why:  A run bound to a plan goes ahead only while its target and what it sets off are as the plan found them, and the plan's fingerprint no longer matches.
-  Next: Ask for a fresh plan with `nextly events abandon --dry-run`, and for the run again if it is still what you want.
+  Next: Read the fresh plan where one is returned, or ask for one with `nextly events abandon --dry-run`, and ask for the run again if it is still what you want.
   Docs: https://nextlyhq.com/docs/cli/errors/operation-plan-changed  (OPERATION_PLAN_CHANGED)
 ```

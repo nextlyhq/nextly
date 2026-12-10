@@ -307,7 +307,9 @@ test("at the narrowest panel a long value or variable ends in an ellipsis, whole
       );
       if (cut.overflows) {
         await sideField(box, side).hover();
-        await expect(page.getByRole("tooltip")).toHaveText(whole);
+        // The tooltip leads with what the setting does and ends with the
+        // CSS it writes; the whole value is between them.
+        await expect(page.getByRole("tooltip")).toContainText(whole);
         await page.mouse.move(0, 0);
       }
     }

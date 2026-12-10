@@ -10,8 +10,14 @@
   gap: 0.375rem;
 }
 
+/*
+ * The field takes the room the rest of the box leaves, from none up: grown
+ * from its full width (its \`w-full\`) it would overflow the box by everything
+ * beside it, and the in-field tag, which gives way first, would be shrunk
+ * to nothing however wide the box. Its own minimum below still holds.
+ */
 .nx-style-inspector__numeric > :first-child {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
 }
 
@@ -1107,6 +1113,19 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   text-align: start;
+}
+
+/*
+ * In a style row, a list's chosen value counts for nothing in the least room
+ * its row needs: it fills the room the list is given and is cut there. Its
+ * words counted whole ("Semibold 600", or a font weight a role names) made
+ * the list as wide as them at the panel's narrowest, and the row's label
+ * beside it was cut instead. A label names the row; the value reads whole in
+ * the list it opens.
+ */
+.nx-style-inspector__select [data-slot="select-value"] {
+  flex: 1 1 0;
+  inline-size: 0;
 }
 
 /*

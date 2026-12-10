@@ -18,6 +18,7 @@ import type {
   OperationRunContext,
   RiskLevel,
 } from "../definition";
+import type { OperationRunActivity, OperationRunRow } from "../run/activity";
 import type {
   ApprovalAnswer,
   ApprovalDecider,
@@ -26,6 +27,25 @@ import type {
 import type { RunCaller } from "../run/request";
 
 import { readOperation, writeOperation } from "./fixtures";
+
+/** A stand-in for the Activity log, for the tests that don't read it. */
+export const NO_ROWS: OperationRunActivity = Object.freeze({
+  record: () => Promise.resolve(),
+});
+
+/** A stand-in for the Activity log that keeps each row it is handed. */
+export function rowsKept(): OperationRunActivity & {
+  readonly rows: OperationRunRow[];
+} {
+  const rows: OperationRunRow[] = [];
+  return {
+    rows,
+    record: row => {
+      rows.push(row);
+      return Promise.resolve();
+    },
+  };
+}
 
 /** A post as the publish fixture reads it. */
 export interface StoredPost {
@@ -128,6 +148,9 @@ export function runFixtures(world: RunWorld) {
           status: post?.status ?? null,
           title: post?.title ?? null,
         },
+        // The entry the run writes, so a write of it through the handle is
+        // held to this plan.
+        version: { collection: "posts", id, rev: "1" },
       };
     },
     input => {

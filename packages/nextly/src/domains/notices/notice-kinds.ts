@@ -106,11 +106,18 @@ export type NoticeEmailTiming = "immediate" | "ifUnread" | "hourly" | "daily";
 interface NoticeChannels {
   inApp?: boolean;
   /**
-   * Whether its email goes by default, or `"never"` for a kind that is never
+   * Whether its email goes by default, `"never"` for a kind that is never
    * emailed, such as one reporting that email itself is not sending: nobody
-   * can turn its email on.
+   * can turn its email on; or `"always"` for one whose email always goes,
+   * such as a disabled webhook's, whose missed events can expire: nobody
+   * can turn its email off.
    */
-  email?: boolean | "never";
+  email?: boolean | "never" | "always";
+  /**
+   * Why a kind whose email always goes cannot have it turned off, in a few
+   * words shown beside its locked Email switch. Only with `email: "always"`.
+   */
+  emailAlwaysReason?: string;
   emailTiming?: NoticeEmailTiming;
 }
 
@@ -251,6 +258,10 @@ export interface ActivityNoticeKind<TData = unknown>
   critical?: false;
   /** Only alerts are fixed. */
   resolve?: never;
+  /** Only alerts are critical, repeat quietly, or are checked on read. */
+  criticalWhen?: never;
+  quietRepeat?: never;
+  check?: never;
 }
 
 /**
@@ -266,6 +277,33 @@ export interface OperationalNoticeKind<TData = unknown>
    * its email goes at once, and a person cannot turn off both its channels.
    */
   critical?: boolean;
+  /**
+   * For a critical kind whose items are critical only some of the time:
+   * whether this item is, from its snapshot, such as scheduled work that is
+   * late (a warning) or has missed a release (critical). Omitted, every item
+   * of a critical kind is critical. The kind stays critical in a person's
+   * settings either way: it can become critical, so it always reaches them.
+   */
+  criticalWhen?: (data: TData) => boolean;
+  /**
+   * Whether a changed repeat of an open alert only updates what it says,
+   * such as a count that moved while the problem stays the same: the item's
+   * text is rewritten in place, and it keeps its read state and its place.
+   * Asked with the snapshot standing and the one reported. Omitted, or
+   * answering false, a changed repeat reports the problem anew: back on top,
+   * unread again.
+   */
+  quietRepeat?: (standing: TData, next: TData) => boolean;
+  /**
+   * Work out whether the kind's problem stands now and record or fix its
+   * alerts accordingly: asked before a person's alerts are read, for a
+   * problem that is only ever found by reading, such as a runner that has
+   * stopped and so cannot report itself. It records for the kind's whole
+   * audience, never only for the reader, and may answer from a recent check
+   * rather than read again. A check that throws is logged, and the read goes
+   * on with the alerts as they stand.
+   */
+  check?: () => Promise<void>;
   /**
    * Of these subjects with open alerts, the ones whose problem is over now,
    * a subject that no longer exists included: asked when a person's open
@@ -286,12 +324,149 @@ export type NoticeKind<TData = unknown> =
   | ActivityNoticeKind<TData>
   | OperationalNoticeKind<TData>;
 
+/** What a plugin's kind declares, whatever its intent. */
+interface PluginNoticeKindFields<TData>
+  extends Omit<NoticeKindFields<TData>, "audience" | "channels" | "siteEmail"> {
+  /**
+   * The permission a person must hold to receive the kind. Required of a
+   * plugin's kind, so no item of a plugin's reaches someone without it.
+   */
+  audience: NoticeAudience;
+  /** Only core's alerts can be critical: one can't be turned off. */
+  critical?: never;
+  /**
+   * As core's kinds' ({@link NoticeChannels}), with one email timing: core
+   * sends a plugin's item an hour after it if it is still unread.
+   */
+  channels?: PluginNoticeChannels;
+  /**
+   * Core's areas report a site switch they apply where they send. Core sends
+   * a plugin's item itself, and keeps no such switch for a plugin, so a
+   * plugin's kind has none to report.
+   */
+  siteEmail?: never;
+  /**
+   * Core's alerts alone run a check before a person's alerts are read, rewrite
+   * a repeat in place, or say which items are critical: each acts on what
+   * every person sees, so a plugin's kind has none of them.
+   */
+  check?: never;
+  quietRepeat?: never;
+  criticalWhen?: never;
+}
+
+/** How a plugin's kind reaches people by default. @experimental */
+interface PluginNoticeChannels
+  extends Omit<NoticeChannels, "email" | "emailAlwaysReason" | "emailTiming"> {
+  /**
+   * Whether its email goes by default, or `"never"`. Never `"always"`: an
+   * email nobody can turn off is core's alone, like a critical alert, so a
+   * person can always turn a plugin's email off.
+   */
+  email?: boolean | "never";
+  emailAlwaysReason?: never;
+  emailTiming?: "ifUnread";
+}
+
+/**
+ * A plugin's kind that reports what a person did, addressed to the people
+ * the plugin names who hold its audience: listed in "For you".
+ *
+ * @experimental
+ */
+export interface PluginActivityNoticeKind<TData = unknown>
+  extends PluginNoticeKindFields<TData> {
+  intent: "activity";
+  /** Only alerts are fixed. */
+  resolve?: never;
+}
+
+/**
+ * A plugin's kind that reports a problem: an alert, addressed to everyone who
+ * holds its audience and open until fixed.
+ *
+ * @experimental
+ */
+export interface PluginOperationalNoticeKind<TData = unknown>
+  extends PluginNoticeKindFields<TData> {
+  intent: "operational";
+  /** As an alert of core's ({@link OperationalNoticeKind}). */
+  resolve?: OperationalNoticeKind<TData>["resolve"];
+}
+
+/**
+ * A kind a plugin declares in `contributes.notices`: the declaration core's
+ * kinds use, with an audience always and never critical.
+ *
+ * @experimental
+ */
+export type PluginNoticeKindDeclaration<TData = unknown> =
+  | PluginActivityNoticeKind<TData>
+  | PluginOperationalNoticeKind<TData>;
+
+/**
+ * Any plugin's kind, whatever its snapshot, as `contributes.notices` lists
+ * them. Its `render` is a method, which TypeScript compares both ways, so a
+ * kind typed for its own snapshot fits the list without a cast; only core
+ * renders a listed kind, with the snapshot its schema read.
+ *
+ * @experimental
+ */
+export interface AnyPluginNoticeKind {
+  key: string;
+  intent: NoticeIntent;
+  label: string;
+  subjectType: string;
+  audience: NoticeAudience;
+  critical?: never;
+  channels?: PluginNoticeChannels;
+  siteEmail?: never;
+  check?: never;
+  quietRepeat?: never;
+  criticalWhen?: never;
+  data: z.ZodType<unknown>;
+  render(data: unknown, context: NoticeRenderContext): NoticeText;
+}
+
+/**
+ * Declare a plugin's kind: the same checks as {@link defineNoticeKind}, typed
+ * for what a plugin may declare. The plugin SDK exports it as
+ * `defineNoticeKind`.
+ *
+ * @experimental
+ */
+export function definePluginNoticeKind<TData>(
+  kind: PluginActivityNoticeKind<TData>
+): PluginActivityNoticeKind<TData>;
+export function definePluginNoticeKind<TData>(
+  kind: PluginOperationalNoticeKind<TData>
+): PluginOperationalNoticeKind<TData>;
+export function definePluginNoticeKind<TData>(
+  kind: PluginNoticeKindDeclaration<TData>
+): PluginNoticeKindDeclaration<TData> {
+  defineNoticeKind<TData>(kind);
+  return kind;
+}
+
 /**
  * Whether a kind is critical: an alert its area marks so. The one answer the
  * stored notice's flag and a person's settings rules both read.
  */
 export function isCriticalKind<TData>(kind: NoticeKind<TData>): boolean {
   return kind.intent === "operational" && kind.critical === true;
+}
+
+/**
+ * Whether one item is critical: an item of a critical kind, unless the kind
+ * says this one is not ({@link OperationalNoticeKind.criticalWhen}). The one
+ * answer the stored notice's flag is written from.
+ */
+export function isCriticalItem<TData>(
+  kind: NoticeKind<TData>,
+  data: TData
+): boolean {
+  if (kind.intent !== "operational" || kind.critical !== true) return false;
+  return kind.criticalWhen === undefined || kind.criticalWhen(data);
 }
 
 /**
@@ -326,28 +501,12 @@ export function defineNoticeKind<TData>(
 export function defineNoticeKind<TData>(
   kind: NoticeKind<TData>
 ): NoticeKind<TData> {
-  // Bounded as well as shaped: the key and subject type are stored in columns
-  // of NOTICE_NAME_MAX characters on MySQL, and are refused here on every
-  // dialect so one cannot store what another truncates.
-  if (
-    !KIND_KEY.test(kind.key) ||
-    kind.key.length > NOTICE_NAME_MAX ||
-    kind.subjectType.length > NOTICE_NAME_MAX
-  ) {
-    throw NextlyError.internal({
-      logContext: {
-        detail: `Notice kind key "${kind.key}" must be "<feature>.<name>" in lowercase, such as "releases.stopped", and it and its subject type at most ${NOTICE_NAME_MAX} characters.`,
-        reason: "invalid-notice-kind-key",
-        key: kind.key,
-      },
-    });
-  }
-  const problem = declarationProblem(kind);
+  const problem = noticeKindProblem(kind);
   if (problem !== null) {
     throw NextlyError.internal({
       logContext: {
-        detail: `Notice kind "${kind.key}": ${problem}`,
-        reason: "invalid-notice-kind",
+        detail: `Notice kind "${String(kind.key)}": ${problem.detail}`,
+        reason: problem.reason,
         key: kind.key,
       },
     });
@@ -356,10 +515,66 @@ export function defineNoticeKind<TData>(
 }
 
 /**
+ * A declaration as its checks read it: each field as a value, since one can
+ * be cast past its type. Every kind, core's or a plugin's, is one.
+ */
+interface DeclaredShape {
+  key: unknown;
+  subjectType: unknown;
+  intent: unknown;
+  label: unknown;
+  critical?: unknown;
+  siteEmail?: unknown;
+  resolve?: unknown;
+  channels?: { email?: unknown; emailAlwaysReason?: unknown };
+  criticalWhen?: unknown;
+  quietRepeat?: unknown;
+  check?: unknown;
+}
+
+/** What is wrong with a kind's declaration, and the reason it is logged under. */
+interface NoticeKindProblem {
+  reason: "invalid-notice-kind-key" | "invalid-notice-kind";
+  detail: string;
+}
+
+/**
+ * What is wrong with a kind's declaration, or `null`: the one answer
+ * `defineNoticeKind` throws on and a plugin's startup check names the plugin
+ * with. Read off the value rather than the type, since a value can be cast
+ * past the type.
+ */
+export function noticeKindProblem(
+  kind: DeclaredShape
+): NoticeKindProblem | null {
+  // Bounded as well as shaped: the key and subject type are stored in columns
+  // of NOTICE_NAME_MAX characters on MySQL, and are refused here on every
+  // dialect so one cannot store what another truncates.
+  const key: unknown = kind.key;
+  const subjectType: unknown = kind.subjectType;
+  if (
+    typeof key !== "string" ||
+    typeof subjectType !== "string" ||
+    !KIND_KEY.test(key) ||
+    key.length > NOTICE_NAME_MAX ||
+    subjectType.length > NOTICE_NAME_MAX
+  ) {
+    return {
+      reason: "invalid-notice-kind-key",
+      detail: `its key must be "<feature>.<name>" in lowercase, such as "releases.stopped", and it and its subject type at most ${NOTICE_NAME_MAX} characters.`,
+    };
+  }
+  const problem = declarationProblem(kind);
+  return problem === null
+    ? null
+    : { reason: "invalid-notice-kind", detail: problem };
+}
+
+/**
  * What is wrong with a kind's declaration beyond its key, or `null`. Read off
  * the value rather than the type, since a value can be cast past the type.
  */
-function declarationProblem<TData>(kind: NoticeKind<TData>): string | null {
+function declarationProblem(kind: DeclaredShape): string | null {
   const intent: unknown = kind.intent;
   if (!NOTICE_INTENTS.some(each => each === intent)) {
     return `its intent must be one of ${NOTICE_INTENTS.join(", ")}.`;
@@ -376,16 +591,236 @@ function declarationProblem<TData>(kind: NoticeKind<TData>): string | null {
   if (critical === true && kind.siteEmail !== undefined) {
     return "a critical alert always reaches people, so it has no site email switch.";
   }
-  if (intent !== "operational") {
-    if (critical === true) return "only an alert can be critical.";
-    if ((kind as { resolve?: unknown }).resolve !== undefined) {
-      return "only an alert is fixed, so only an operational kind has resolve.";
-    }
+  return emailRuleProblem(kind) ?? alertOnlyProblem(kind, intent, critical);
+}
+
+/** What is wrong with a kind's email that always goes, or `null`. */
+function emailRuleProblem(kind: DeclaredShape): string | null {
+  const always = kind.channels?.email === "always";
+  const reason = kind.channels?.emailAlwaysReason;
+  if (reason !== undefined && !always) {
+    return "only a kind whose email always goes says why it does.";
+  }
+  if (always && reason === undefined) {
+    return "a kind whose email always goes must say why, in emailAlwaysReason.";
   }
   return null;
 }
 
+/**
+ * What is wrong with the fields only an alert may have, or `null`: being
+ * critical, fixed, critical for some items, repeating quietly, or checked.
+ */
+function alertOnlyProblem(
+  kind: DeclaredShape,
+  intent: unknown,
+  critical: unknown
+): string | null {
+  if (intent !== "operational") {
+    if (critical === true) return "only an alert can be critical.";
+    if (kind.resolve !== undefined) {
+      return "only an alert is fixed, so only an operational kind has resolve.";
+    }
+    const field = (["criticalWhen", "quietRepeat", "check"] as const).find(
+      each => kind[each] !== undefined
+    );
+    if (field !== undefined) return `only an alert has ${field}.`;
+  }
+  if (kind.criticalWhen !== undefined && critical !== true) {
+    return "criticalWhen says which items of a critical kind are critical, so the kind must be critical.";
+  }
+  return null;
+}
+
+/**
+ * The namespaces core's own kinds are declared in: the part of a key before
+ * its first dot. A plugin's kind may never use one, whatever the plugin is
+ * called, so a plugin named `releases` cannot record what reads as core's
+ * release alert. Listed rather than read from the registry, because plugins'
+ * kinds are checked before core's areas have registered theirs; a test holds
+ * every core kind to this list. The areas still to declare kinds are
+ * reserved with them.
+ *
+ * @experimental
+ */
+export const CORE_NOTICE_NAMESPACES: readonly string[] = [
+  "api-keys",
+  "auth",
+  "core",
+  "document-lock",
+  "email",
+  "i18n",
+  "jobs",
+  "nextly",
+  "notices",
+  "plugin-events",
+  "releases",
+  "schema",
+  "webhooks",
+  "workflows",
+];
+
+/** The namespace of a kind's key: everything before its first dot. */
+export function noticeNamespaceOf(key: string): string {
+  const dot = key.indexOf(".");
+  return dot < 0 ? key : key.slice(0, dot);
+}
+
 const kinds = new Map<string, NoticeKind<unknown>>();
+
+/**
+ * A kind a plugin declared, with the plugin that declared it, by the name it
+ * booted under.
+ *
+ * @experimental
+ */
+export interface PluginNoticeKind {
+  plugin: string;
+  kind: AnyPluginNoticeKind;
+}
+
+/**
+ * Plugins' kinds, kept apart from core's: replaced whole each time the
+ * plugins are resolved, so a plugin removed or turned off takes its kinds
+ * with it, and each kind keeps the plugin it belongs to.
+ */
+let pluginKinds = new Map<
+  string,
+  { plugin: string; kind: NoticeKind<unknown> }
+>();
+
+/**
+ * Make the plugins' kinds known, replacing those made known before. Called
+ * once the plugins' declarations are checked (`validate-notice-kinds`): there
+ * is no other way for a plugin to register a kind.
+ *
+ * @experimental
+ */
+export function publishPluginNoticeKinds(
+  declared: readonly PluginNoticeKind[]
+): void {
+  const next = new Map<string, { plugin: string; kind: NoticeKind<unknown> }>();
+  for (const { plugin, kind } of declared) {
+    // Checked already, so this refuses nothing a start let through; it is
+    // what lets the registry hold the kind as core's own without a cast.
+    if (!isNoticeKind(kind)) {
+      throw NextlyError.internal({
+        logContext: {
+          detail: `Plugin "${plugin}" declares the Inbox kind "${kind.key}", which was published without passing its checks.`,
+          reason: "plugin-notice-kind-unchecked",
+          plugin,
+          key: kind.key,
+        },
+      });
+    }
+    // A key is permanent once notices of it exist, and so is what they are
+    // about: stored notices keep the subject type they were written with, and
+    // fixing and reconciling them asks it. A reload that keeps the key and
+    // changes the subject type is refused, as `registerNoticeKind` refuses it,
+    // so the reload is abandoned and the kind stays as it was.
+    const existing = kinds.get(kind.key) ?? pluginKinds.get(kind.key)?.kind;
+    if (existing !== undefined && existing.subjectType !== kind.subjectType) {
+      throw NextlyError.internal({
+        logContext: {
+          detail: `Plugin "${plugin}" declares the Inbox kind "${kind.key}" about "${kind.subjectType}", but it is registered about "${existing.subjectType}". Give the new subject a new key.`,
+          reason: "notice-kind-key-taken",
+          plugin,
+          key: kind.key,
+        },
+      });
+    }
+    next.set(kind.key, { plugin, kind });
+  }
+  // Held while a dev reload runs (`stagePluginNoticeKinds`): installed only
+  // when it commits, so a reload that is refused leaves the kinds as they were.
+  if (pluginKindsStage !== null) {
+    pluginKindsStage.next = next;
+    return;
+  }
+  pluginKinds = next;
+}
+
+/** The plugins' kinds a running dev reload has read, held until it commits. */
+let pluginKindsStage: {
+  next?: Map<string, { plugin: string; kind: NoticeKind<unknown> }>;
+} | null = null;
+
+/**
+ * Hold publication for the length of a dev reload, as webhook event types
+ * and kinds of signed-in person are held.
+ *
+ * Reading the reloaded config publishes its plugins' kinds long before the
+ * reload is accepted, and items are recorded and read while it runs. Without
+ * the hold, a reload that is then refused would have removed a kind the
+ * running plugins still record, or added one no plugin running has. Each
+ * settles once; whichever comes second does nothing.
+ *
+ * @experimental
+ */
+export function stagePluginNoticeKinds(): {
+  commit: () => void;
+  abandon: () => void;
+} {
+  const held: {
+    next?: Map<string, { plugin: string; kind: NoticeKind<unknown> }>;
+  } = {};
+  pluginKindsStage = held;
+  let settled = false;
+  const settle = (install: boolean): void => {
+    if (settled) return;
+    settled = true;
+    if (pluginKindsStage === held) pluginKindsStage = null;
+    if (install && held.next !== undefined) pluginKinds = held.next;
+  };
+  return { commit: () => settle(true), abandon: () => settle(false) };
+}
+
+/**
+ * Where a kind comes from, as a person is shown it: the plugin that declared
+ * it, by its name and the label the admin's sidebar gives it.
+ *
+ * @experimental
+ */
+export interface NoticeSource {
+  plugin: string;
+  label: string;
+}
+
+/**
+ * The plugin a kind comes from, as the admin names it, or `null` for one of
+ * core's. The label is the one the alert for a plugin's abandoned events
+ * names it by (`pluginLabelOf`), loaded only for a plugin's kind: that module
+ * reads the booted plugins and the route's config.
+ *
+ * @experimental
+ */
+export async function noticeKindSource(
+  key: string
+): Promise<NoticeSource | null> {
+  const plugin = noticeKindPlugin(key);
+  if (plugin === undefined) return null;
+  const { pluginLabelOf } = await import(
+    "../plugin-events/delivery-abandoned-notice"
+  );
+  return { plugin, label: pluginLabelOf(plugin) };
+}
+
+/** Whether a declaration passes every kind's checks. */
+function isNoticeKind(
+  kind: AnyPluginNoticeKind
+): kind is AnyPluginNoticeKind & NoticeKind<unknown> {
+  return noticeKindProblem(kind) === null;
+}
+
+/**
+ * The plugin a registered kind belongs to, or `undefined` for one of core's
+ * or a key nothing registered.
+ *
+ * @experimental
+ */
+export function noticeKindPlugin(key: string): string | undefined {
+  return pluginKinds.get(key)?.plugin;
+}
 
 /**
  * Make a kind known, so notices of it can be written and shown.
@@ -398,7 +833,7 @@ const kinds = new Map<string, NoticeKind<unknown>>();
  */
 export function registerNoticeKind<TData>(kind: NoticeKind<TData>): void {
   defineNoticeKind(kind);
-  const existing = kinds.get(kind.key);
+  const existing = kinds.get(kind.key) ?? pluginKinds.get(kind.key)?.kind;
   if (existing !== undefined && existing.subjectType !== kind.subjectType) {
     throw NextlyError.internal({
       logContext: {
@@ -415,15 +850,20 @@ export function registerNoticeKind<TData>(kind: NoticeKind<TData>): void {
 export function registeredNoticeKind(
   key: string
 ): NoticeKind<unknown> | undefined {
-  return kinds.get(key);
+  return kinds.get(key) ?? pluginKinds.get(key)?.kind;
 }
 
-/** Every registered kind. */
+/** Every registered kind: core's, then the plugins'. */
 export function registeredNoticeKinds(): NoticeKind<unknown>[] {
-  return [...kinds.values()];
+  return [
+    ...kinds.values(),
+    ...[...pluginKinds.values()].map(entry => entry.kind),
+  ];
 }
 
-/** Forget every kind. For tests only. */
+/** Forget every kind, core's and the plugins'. For tests only. */
 export function clearNoticeKindsForTests(): void {
   kinds.clear();
+  pluginKinds = new Map();
+  pluginKindsStage = null;
 }

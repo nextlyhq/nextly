@@ -25,6 +25,7 @@ import { mintPendingToken } from "../../pipeline/pending-token";
 import type { AuthLimitAnswer, AuthStrategy } from "../../pipeline/types";
 import { buildAuthRouterDeps } from "../deps-bridge";
 import { routeAuthRequest, type AuthRouterDeps } from "../router";
+import type { SetupUsageData } from "../setup";
 import type { RateLimitStore } from "../../../middleware/rate-limit";
 
 const W = 3_600_000;
@@ -1111,6 +1112,13 @@ describe("setup with its token", () => {
       validUntil: undefined,
     });
     h.deps.storeRefreshToken = async () => {};
+    // A stand-in for the usage-data switch setup stores: these requests are
+    // about the limit, and the site's own switch needs the service container.
+    const usageData: SetupUsageData = {
+      start: async () => ({ startsOn: true, lockedBy: null }),
+      save: async () => ({ undo: async () => {} }),
+    };
+    Object.assign(h.deps, { usageData });
     return h;
   }
 

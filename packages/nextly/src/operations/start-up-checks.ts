@@ -179,9 +179,11 @@ function isAbsentOrFalse(value: unknown): boolean {
  * Whether `name` is spelled as a stored permission: an action, a hyphen,
  * then the slug it acts on, in the one shape a slug takes, no longer than the
  * column that stores it. A spelling such as `posts:read` matches no stored
- * permission, so an operation declaring it could never be allowed.
+ * permission, so an operation declaring it could never be allowed. The one
+ * rule: the list's check and the local door's reading of a permission both
+ * ask it.
  */
-function isStoredPermission(name: string): boolean {
+export function isStoredPermission(name: string): boolean {
   return (
     SLUG_PATTERN.test(name) &&
     name.indexOf("-") > 0 &&

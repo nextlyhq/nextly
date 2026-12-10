@@ -49,7 +49,6 @@ import {
   apiKeyScopeAllows,
   type AuthenticatedScope,
 } from "../../../auth/authenticated-scope";
-import type { RequestActor } from "../../../auth/request-actor";
 import { NextlyError } from "../../../errors";
 import type { ReleaseNotDeletablePublicData } from "../../../errors/public-data";
 import {
@@ -105,7 +104,6 @@ import {
   type ScannedLinks,
   type UnpublishedLinksReport,
 } from "../readiness/unpublished-links";
-import type { ReleaseActivityEntry } from "../release-activity";
 import {
   planDocumentSchedule,
   planMemberBatch,
@@ -340,22 +338,11 @@ export interface ReleasesServiceDeps {
     scopes: ReadonlyArray<{ scopeKind: VersionScopeKind; scopeSlug: string }>
   ) => Promise<ReadonlyMap<string, ReleaseScopeLabels>>;
   /**
-   * Where Publish now reports a drain it could not start, and a rename or
-   * delete reports an activity entry it could not record. Optional: without
+   * Where Publish now reports a drain it could not start. Optional: without
    * one the failure goes unreported, and the operation still answers as it
    * stands.
    */
   logger?: Pick<Logger, "warn">;
-  /**
-   * Record a rename or a deletion in the activity log (`release-activity`),
-   * after the write has committed.
-   *
-   * Injected, as the permission questions are, because the log is reached
-   * through the container the wiring holds. Optional: a service built without
-   * one records nothing, which is what a test that is not about the log
-   * wants.
-   */
-  recordActivity?: (entry: ReleaseActivityEntry) => Promise<void>;
   /**
    * What the link check reads of content: what each document links to as it
    * would go live, with the document it was read from, and which linked
@@ -708,23 +695,6 @@ function notDeletableRefusal(
       state: release.state,
     },
   });
-}
-
-/**
- * Who a rename or deletion is recorded as.
- *
- * An API key is named as a key and never as the person who owns it: the
- * release actor carries the owner's id so the key can be authorized, and a
- * person's name against a change they did not make is a worse record than
- * none. The key's own id is not on the actor, so the entry names the kind
- * alone, which the trail records nothing for (`recordableActor`) — the same
- * answer the Direct API gives a key's content write (`directApiActor`).
- */
-function activityActor(actor: ReleaseActor): RequestActor | null {
-  if (actor.authenticatedScope?.actorType === "apiKey") {
-    return { type: "apiKey" };
-  }
-  return actor.userId === null ? null : { type: "user", id: actor.userId };
 }
 
 /** Whether a row satisfies the qualifiers a list query carries beside `containing`. */
@@ -4513,20 +4483,12 @@ export class ReleasesService {
       },
       releaseEventActorOf(actor)
     );
+    // Its activity row, naming the details that moved, is written in the
+    // repository's transaction with the change (`updateReleaseDetails`).
     if (written === null) {
       throw NextlyError.notFound({
         logContext: { reason: "release-not-found", releaseId: id },
       });
-    }
-    if (written.changed.length > 0) {
-      await this.recordActivity(
-        {
-          action: "update",
-          release: written.row,
-          changedFields: written.changed,
-        },
-        actor
-      );
     }
     return written.row;
   }
@@ -4567,29 +4529,8 @@ export class ReleasesService {
         logContext: { reason: "release-moved-before-delete", releaseId: id },
       });
     }
-    await this.recordActivity({ action: "delete", release: deleted }, actor);
+    // Recorded in the delete's own transaction, beside its history event.
     return deleted;
-  }
-
-  /**
-   * Record a rename or deletion, never failing the operation it describes:
-   * the write has committed, and a failure here is reported to the logger
-   * instead of to the caller.
-   */
-  private async recordActivity(
-    entry: Omit<ReleaseActivityEntry, "actor">,
-    actor: ReleaseActor
-  ): Promise<void> {
-    if (this.deps.recordActivity === undefined) return;
-    try {
-      await this.deps.recordActivity({ ...entry, actor: activityActor(actor) });
-    } catch (error) {
-      this.deps.logger?.warn("A release change could not be recorded", {
-        releaseId: entry.release.id,
-        action: entry.action,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
   }
 
   private async authorizeDocumentAction(

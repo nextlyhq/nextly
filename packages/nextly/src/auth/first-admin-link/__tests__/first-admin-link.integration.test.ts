@@ -23,6 +23,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createFirstAdministrator,
   firstAdminSetupFor,
+  type FirstAdminMeta,
 } from "../../../cli/commands/create-admin";
 import { generateSqliteCoreTableStatements } from "../../../database/sqlite-core-tables";
 import { superAdminRoleHeld } from "../../../domains/users/services/last-super-admin";
@@ -38,7 +39,6 @@ import { buildAuthRouterDeps } from "../../handlers/deps-bridge";
 import { handleFirstAdminLink } from "../../handlers/first-admin-link";
 import { handleLogin } from "../../handlers/login";
 import { makeSuperAdmin } from "../../../cli/__tests__/helpers/local-people";
-import type { SetupTokenMeta } from "../../setup-token/setup-token";
 import {
   FIRST_ADMIN_LINK_LIFETIME_MS,
   firstAdminLinkSecrets,
@@ -75,7 +75,7 @@ describe.each(getConfiguredTestDialects())(
     function setupOf(t: TestNextly) {
       return firstAdminSetupFor(
         adapterOf(t),
-        t.getService("metaService") as SetupTokenMeta
+        t.getService("metaService") as FirstAdminMeta
       );
     }
 
@@ -87,6 +87,7 @@ describe.each(getConfiguredTestDialects())(
           email: EMAIL,
           name: "sara",
           password: null,
+          shareUsageData: true,
         })
       ).toBe("created");
       const userId = await setup.pendingFirstAdmin(EMAIL);
@@ -332,6 +333,7 @@ describe.each(getConfiguredTestDialects())(
           email: EMAIL,
           name: "sara",
           password: null,
+          shareUsageData: true,
         });
         const userId = await setup.pendingFirstAdmin(EMAIL);
         await setup.issueLink(userId as string);

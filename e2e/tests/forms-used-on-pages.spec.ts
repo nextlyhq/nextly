@@ -13,6 +13,10 @@ import { expect, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
 import { test } from "./support/test";
+import { deleteFormsAfterThisFile } from "./support/made-forms";
+
+// The forms this file makes go when it ends (`support/made-forms`).
+const made = deleteFormsAfterThisFile();
 
 const API = "/admin/api";
 
@@ -26,7 +30,9 @@ async function seedForm(page: Page, stamp: string): Promise<string> {
     },
   });
   expect(form.ok(), `seeding the form: ${form.status()}`).toBe(true);
-  return String(((await form.json()) as { item: { id: string } }).item.id);
+  const id = String(((await form.json()) as { item: { id: string } }).item.id);
+  made.add(id);
+  return id;
 }
 
 async function seedPage(

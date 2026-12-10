@@ -204,9 +204,10 @@ test("folds a plugin under its name and saves its collections' levels and its ow
   page,
 }) => {
   // The form builder contributes forms, submissions, their sends and resends,
-  // the files sent with them and the private files visitors upload, and
-  // declares an export permission of its own, outside every collection. A
-  // role that may read each of them holds one level across the plugin.
+  // the files sent with them, the private files visitors upload and the
+  // Visitor words Single, and declares an export permission of its own,
+  // outside every collection. A role that may read each of them holds one
+  // level across the plugin.
   const roleId = await roleHolding([
     "read-forms",
     "read-form-submissions",
@@ -214,6 +215,7 @@ test("folds a plugin under its name and saves its collections' levels and its ow
     "read-form-submission-resends",
     "read-form-uploads",
     "read-form-files",
+    "read-form-visitor-words",
   ]);
 
   await gotoAdmin(page, `/security/roles/edit/${roleId}`);

@@ -7,8 +7,15 @@
  * @module operations/run/request
  * @experimental
  */
-import type { Door, OperationPlan, RunPerson } from "../definition";
+import type {
+  Door,
+  OperationAccess,
+  OperationPlan,
+  OperationSite,
+  RunPerson,
+} from "../definition";
 
+import type { OperationRunActivity } from "./activity";
 import type { ApprovalDecider, ApprovalRequestRef } from "./approval";
 
 /**
@@ -29,7 +36,12 @@ export type RunCaller =
   /** A deploy pipeline acting as itself, holding no person's permissions. */
   | { readonly kind: "deployment"; readonly name: string }
   /** No one: a database on this machine that has no administrator yet. */
-  | { readonly kind: "none" };
+  | { readonly kind: "none" }
+  /**
+   * A door that could not settle who asks: refused whatever the operation,
+   * never taken for no one.
+   */
+  | { readonly kind: "unresolved" };
 
 /**
  * A request to run one operation.
@@ -60,6 +72,28 @@ export interface OperationRunRequest {
 export interface OperationRunDependencies {
   /** The approval rules, which decide whether a run goes ahead. */
   readonly approval: ApprovalDecider;
+  /**
+   * Where each run that is not a read, and not a dry run, is recorded:
+   * required, so no door can leave its runs out of the Activity log.
+   */
+  readonly activity: OperationRunActivity;
+  /**
+   * How the door reaches the site's data, as the access the run path decided
+   * allows. Asked only once that access is decided, and never for project
+   * work. Left out by a door that gives an operation's code no data.
+   */
+  readonly site?: SiteHandles;
+}
+
+/**
+ * A door's way to the site's data, for one access at a time.
+ *
+ * @experimental
+ */
+export interface SiteHandles {
+  forAccess(
+    access: Exclude<OperationAccess, { kind: "project" }>
+  ): OperationSite;
 }
 
 /**

@@ -25,6 +25,7 @@ import { drizzleHandleOf } from "../../../shared/lib/drizzle-handle-of";
 import { LockedBaseline } from "../../../shared/lib/locked-baseline";
 import type { LockableRead, RowLockServer } from "../../../shared/lib/row-lock";
 import { rowLockServer } from "../../audit/audit-log-writer";
+import { safeValueChanges } from "../../audit/safe-values";
 
 import { recordPeopleChange } from "./people-change-row";
 import type { SecurityActor } from "./security-actor";
@@ -288,7 +289,9 @@ export async function recordRoleCreated(
  * edit wrote are compared with `details.before`, and what the role inherits
  * now with `inheritsBefore`: both read under the role's lock in this
  * transaction, so no other edit of the role sits between them and the
- * write. Nothing moved writes nothing.
+ * write. Nothing moved writes nothing. A new name keeps its before and
+ * after (`values.name`), as the short list of safe settings allows; every
+ * other detail keeps its name only.
  */
 export async function recordRoleUpdated(
   tx: unknown,
@@ -318,10 +321,25 @@ export async function recordRoleUpdated(
   const removed = gained(after, before);
   if (changed.length === 0 && added.length === 0 && removed.length === 0)
     return;
+  // The name before, read under the role's lock with the other details.
+  const values =
+    change.details && changed.includes("name")
+      ? safeValueChanges({ trail: "audit", kind: "role-updated" }, [
+          {
+            field: "name",
+            before: LockedBaseline.derive(
+              change.details.before,
+              details => details?.name ?? null
+            ),
+            after: change.details.written.name,
+          },
+        ])
+      : undefined;
   await recordPeopleChange(tx, "role-updated", by ?? undefined, {
     metadata: {
       ...(await roleNamed(db, tables, roleId)),
       ...(changed.length > 0 ? { changed } : {}),
+      ...(values ? { values: values.pairs } : {}),
       ...(added.length > 0
         ? {
             inheritsAdded: await slugsOf(

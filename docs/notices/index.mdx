@@ -71,6 +71,8 @@ Each switch starts at the kind's default and saves at once, for that person only
 | Assigned to you, Approved, Changes requested        | on         | on, at once          |
 | Release stopped, Release missed its time (critical) | on         | on, at once          |
 | API key expiring                                    | on         | can't email this one |
+| Webhook disabled                                    | on         | always, at once      |
+| Scheduled work isn't running (critical)             | on         | off; at once if on   |
 | Someone took over your edit, Invite accepted        | on         | can't email this one |
 
 - **In the app off** hides that kind's notices from your Inbox and its counts. They are still kept,
@@ -80,6 +82,9 @@ Each switch starts at the kind's default and saves at once, for that person only
 - **A critical alert always reaches you one way.** Turn one of its switches off and the other is
   locked on, with the reason. A kind that can never be emailed shows "can't email this one"; if it
   is also critical, In the app is always on.
+- **The Webhook disabled email is always on.** Its Email switch is locked on, with the reason: a
+  disabled webhook's missed events can expire before they're resent (they're kept 30 days by
+  default, or as long as your webhook retention says), so everyone who may manage webhooks is told.
 - **A workflow email also follows the site's own switch** in that workflow's settings. It is sent
   only when both are on. Where the site has turned it off in every workflow, the row says "Turned
   off for this site"; where in some, "Turned off for some workflows".
@@ -136,11 +141,19 @@ alert. Email isn't going out when:
   can't be reached, or refuses the site's key or login. One address the provider refuses, a
   template that can't be shown, or a queued email the site can no longer read doesn't count, since it
   says nothing about the provider; or
-- an email has waited more than 15 minutes past its time, which means the queue is behind: usually the
-  site's jobs aren't running (call `/api/jobs/run` every few minutes), or a backlog is more than they
-  get through; or
+- an email has waited more than 15 minutes past its time, which means the queue is behind: a
+  backlog is more than the jobs get through, or the jobs aren't running where the scheduled work
+  alert says nothing (under `next dev`, or on a site started less than an hour ago that has never
+  run them); or
 - in production, no email provider is set up, so emails are only written to the server log. In
   development that is the intended setup, and no alert is shown.
+
+Email that is only waiting because the site's jobs aren't running is told by the [scheduled work
+alert](#who-a-scheduled-work-alert-reaches) instead, so a stopped queue gives one alert, not two. If
+"Email isn't sending" was already open for waiting email when the jobs stop, it is fixed and the
+scheduled work alert takes over; if the jobs run again and email still waits past its time, "Email
+isn't sending" is raised again as a new alert. A provider that fails is still "Email isn't sending",
+whether or not the jobs are running.
 
 The alert says roughly how many emails haven't been sent: "Emails haven't been sent", then "10 or
 more" and "100 or more". It is shown again, unread, only when the number passes 10 or 100, not with
@@ -218,6 +231,47 @@ someone opens their alerts. It is not critical.
 Both alerts also declare email, at most once an hour, for when notice emails follow each kind's
 settings; until then, neither is emailed.
 
+### Who a disabled webhook alert reaches
+
+When every delivery to a webhook endpoint has failed for good for a day, the site disables it. Every
+super admin and everyone who may manage webhooks (the endpoint's creator among them while they
+still may) get one alert per endpoint, each their own, at warning level, never critical:
+"Webhook disabled: Orders". It names the address's host, since when it has failed, the last error
+and how many events it has missed since, and offers **Enable**, which opens the endpoint, where
+turning it back on offers to resend the missed events. Its one email is the one sent when the site
+disables the endpoint; the alert sends no other.
+
+From twelve hours into the run of failures, before it is disabled, the same alert reads "Webhook
+failing: Orders", "Will be disabled on 28 Nov, 18:30 UTC unless a delivery succeeds". That is in the
+app only. When the site disables the endpoint, the same alert says so, back at the top and unread
+again, and the endpoint's open failed delivery alerts are fixed at the same moment, since this one
+stands for them. More failures, or more missed events, only change its counts: it keeps its place
+and its read state.
+
+The alert can't be marked Done while it is open. It is fixed for everyone when the endpoint is
+enabled, when it is deleted, or, while it is only failing, when a delivery to it arrives.
+
+### Who a scheduled work alert reaches
+
+Scheduled publishing, releases, queued email and webhook deliveries run only when something calls
+the site's jobs trigger (see [When scheduled work stops](/docs/jobs#when-scheduled-work-stops)). When no pass has run for more than 15
+minutes and work is waiting, every super admin and everyone who may manage background jobs get one
+alert for the site, each their own: "Scheduled work is late", a warning, saying when the queue last
+ran. Once a scheduled release or publish is missed, it becomes "Scheduled work isn't running: a
+scheduled release was missed", critical, back at the top and unread again. It is still one alert.
+If queued email is waiting on the same queue, the alert says how many emails are waiting, rather
+than a second alert about email: "Email isn't sending" isn't raised for email that is only waiting
+on the stopped queue, and one already open for it is fixed. Nothing is said on a site that started less than an hour ago and
+has never run a pass, or under `next dev`.
+
+The alert offers **Run now**, to people who may run background jobs, and the setup guide. It is
+worked out whenever the admin is read, since a stopped queue can't report itself. It can't be marked
+Done while it is open, and it is fixed for everyone once a pass runs and nothing due is left over.
+
+Its email is off by default. Turn it on in Notification settings and you get one email when the
+alert first reaches you for an incident, sent straight through the site's email provider, never the
+job queue, which is the thing that has stopped.
+
 ### Who an abandoned plugin event alert reaches
 
 When core gives up delivering a plugin's durable event (the subscriber failed every attempt, so it
@@ -294,6 +348,117 @@ them, so a site that keeps its activity log forever (`audit.retention: false`), 
 days, still has its Inbox cleaned up on these windows. A notice brought back from Done counts as
 recorded at that moment, so its 90 days start again: it shows the time it was brought back and
 moves to the top of its tab. A person's notices are deleted with their account.
+
+## A plugin's own kinds
+
+A plugin adds its own kinds of notice. It declares each one with `defineNoticeKind` from
+`@nextlyhq/plugin-sdk`, lists them in `contributes.notices`, and records and fixes them from its
+server code through `ctx.notices`. These are experimental.
+
+```ts
+import { defineNoticeKind, definePlugin } from "@nextlyhq/plugin-sdk";
+import { z } from "nextly/zod";
+
+// For you: told to the people the plugin names.
+export const invoicePaid = defineNoticeKind({
+  key: "acme-billing.invoice-paid",
+  intent: "activity",
+  label: "Invoice paid",
+  subjectType: "invoice",
+  data: z.object({ number: z.string() }),
+  render: data => ({ title: `Invoice ${data.number} was paid` }),
+  audience: { action: "update", resource: "settings" },
+  channels: { inApp: true, email: true, emailTiming: "ifUnread" },
+});
+
+// Alerts: told to everyone who holds the audience, open until fixed.
+export const paymentsFailing = defineNoticeKind({
+  key: "acme-billing.payments-failing",
+  intent: "operational",
+  label: "Payments failing",
+  subjectType: "gateway",
+  data: z.object({ gateway: z.string() }),
+  render: data => ({ title: `Payments through ${data.gateway} are failing` }),
+  audience: { action: "update", resource: "settings" },
+  channels: { inApp: true, email: false },
+});
+
+export default definePlugin({
+  name: "@acme/billing",
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+  contributes: { notices: [invoicePaid, paymentsFailing] },
+  init(ctx) {
+    // Told once an invoice is paid. Recorded from `afterCommit`, once the
+    // write is over: a record is refused inside the write's transaction.
+    ctx.hooks.on<{ id: string; number: string; ownerId: string; status: string }>(
+      "afterUpdate",
+      "invoices",
+      async hook => {
+        const invoice = hook.data;
+        if (invoice?.status !== "paid" || hook.originalData?.status === "paid") return;
+        await hook.afterCommit?.(() =>
+          ctx.notices?.record(invoicePaid, {
+            to: [invoice.ownerId],
+            actor: hook.user?.id ?? null,
+            subjectId: invoice.id,
+            occurrence: "paid",
+            data: { number: invoice.number },
+          })
+        );
+      }
+    );
+  },
+});
+```
+
+Each kind says:
+
+- **What it is for**, `intent`: `activity`, listed in For you, or `operational`, an alert listed in
+  Alerts until it is fixed. There is no other intent: a kind that advertises has nothing to declare.
+- **Who may receive it**, `audience`: the permission a person must hold. A plugin's kind always
+  names one. A For-you item goes only to the people the plugin names who hold it (and whom the
+  kind's `visible` lets see it); an alert goes to everyone who holds it, and the plugin names
+  nobody. The person whose act it reports (`actor`) is never told.
+- **How it reaches people by default**, `channels`: in the app on or off, and email on, off or
+  `"never"`. Each person can change both in their settings, where the plugin's kinds are listed
+  under the plugin's name. A plugin's item is emailed once, an hour after it was first recorded,
+  and only if the person hasn't read it, marked it Done, or seen the alert fixed by then
+  (`emailTiming: "ifUnread"`, the one timing a plugin's kind may use). A repeat that changes it
+  brings it back unread in the Inbox, without a second email.
+- **What it is about**, `subjectType`, such as `invoice`. A kind's key and subject type are permanent
+  once items of it exist: stored items keep both, and are fixed by both. A different subject needs a
+  new key, and a dev reload that changes a kind's subject type under the same key is refused.
+- **Its words**: `label`, the name people choose it by, and `render`, its text. In the Inbox its
+  items carry the plugin's name as their source.
+- **For an alert, how it is fixed**: the plugin calls `ctx.notices.resolve(kind, { subjectId })`
+  when the problem is over, and may give `resolve` in the kind, asked when someone opens their
+  alerts, for a subject fixed some other way.
+
+The site refuses to start, naming the plugin and the kind, when a plugin declares a kind with any
+other intent (`promotional` included), a key that doesn't start with the plugin's slug and a dot
+(`acme-billing.` for `@acme/billing`) or that uses one of core's namespaces, a key declared twice,
+an audience permission the site doesn't have (a Schema Builder collection's included, as one can
+be deleted while the site runs), a kind that sets `critical`, an email timing other than
+`ifUnread`, an email that always goes (`email: "always"` or `emailAlwaysReason`), an alert with
+`check`, `quietRepeat` or `criticalWhen` (core's alerts alone have those), or more than 10 kinds.
+A plugin's kind is never critical and its email is never locked on, so a person can always turn
+either off.
+
+`ctx.notices` records and fixes only the plugin's own kinds. A call that fails (another plugin's
+kind, data its schema refuses, the database) rejects and is logged with the plugin and the kind;
+nothing else is undone. Each person's item is written on its own, so the plugin's own write stands.
+
+A record is never made inside a transaction: it reads whom it reaches first, and writes each
+person's item on its own. Inside one, a record is refused: a `ctx.db.transaction` callback, an
+`onInTransaction` hook, and an ordinary hook that runs inside the write's own transaction, such as
+`beforeCreate` or `afterUpdate` before the write commits. Record once the transaction is over: from
+the hook's `afterCommit`, as the example above does, or from a subscriber to an event the plugin
+emitted with `tx`, which runs then. A fix may be made inside one: pass `tx`, the handle the callback or in-transaction hook
+receives, to `ctx.notices.resolve`, and the fix stands or falls with that transaction; without
+`tx`, a fix inside a transaction is refused. A
+plugin's items follow every rule on this page: read state, settings, repeats and groups, Done and how
+long they are kept.
 
 ## Reading notices
 

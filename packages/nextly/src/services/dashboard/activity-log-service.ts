@@ -17,13 +17,21 @@ import type { WhereClause } from "@nextlyhq/adapter-drizzle/types";
 import { and, eq, gte, inArray, type Column, type Table } from "drizzle-orm";
 import { z } from "zod";
 
+import {
+  callerIsSuperAdmin,
+  readAccessCaller,
+} from "../../auth/entity-read-access";
 import type { RequestActorType } from "../../auth/request-actor";
 import { toDbError } from "../../database/errors";
 // PR 4 migration: switched from ServiceError.fromDatabaseError to
 // NextlyError.fromDatabaseError. Public message stays generic per §13.8;
 // the underlying DbError is preserved as `cause` and rich DB context
 // (kind, dialect, code) flows into logContext automatically.
-import { keptHistoryOfRemovedDocuments } from "../../domains/audit/activity-log-access";
+import {
+  keptHistoryOfRemovedDocuments,
+  settingsRowAsShown,
+  settingsRowDocumentNeed,
+} from "../../domains/audit/activity-log-access";
 import {
   statedKindOf,
   stringOr,
@@ -77,13 +85,17 @@ export type { ActivitySubjectKind };
  * What an activity-log entry records was done: the three mutations, `read`
  * for a read worth recording, such as a search of the delivery log by address
  * (`address-search-activity`), and `run` for one row standing for a whole
- * system run (`domains/audit/system-run`).
+ * run: a system run's (`domains/audit/system-run`), or an operation's run,
+ * written through the settings seam (`operations/run/activity`).
  */
 export type ActivityLogAction = "create" | "update" | "delete" | "read" | "run";
 
 /**
- * What the per-document and settings recorders record: every action but a
- * run's, which only a system run's own row writes.
+ * What the per-document recorders record, and what a settings change records:
+ * every action but a run's. A run's row is written by a system run itself,
+ * or, for an operation's run, through the settings seam
+ * (`recordSettingsActivity`), which takes the whole `ActivityLogAction` and
+ * always writes a run as its own row.
  */
 export type RecordedActivityAction = Exclude<ActivityLogAction, "run">;
 
@@ -1664,15 +1676,30 @@ export class ActivityLogService extends BaseService {
     const subjects = new Map(
       page.map(row => [row, subjectOf(row, scope.kinds)] as const)
     );
+    // What an install-level row needs beyond its namespace's read, by the
+    // Activity log's own decision (`settingsRowDocumentNeed`): a release's
+    // member row is shown only to a reader who may also read the document.
+    const settingsNeeds = new Map(
+      page.flatMap(row =>
+        subjects.get(row)?.kind === "install-level"
+          ? [[row, settingsRowDocumentNeed(row, scope)] as const]
+          : []
+      )
+    );
     const documentRows = page.filter(
       row => subjects.get(row)?.kind === "document"
     );
+    const namingRows = page.filter(
+      row => settingsNeeds.get(row)?.kind === "document"
+    );
     const readable = new Set(
       await visibleDocuments(
-        documentRows,
+        [...documentRows, ...namingRows],
         row => {
           const subject = subjects.get(row);
-          return subject?.kind === "document" ? subject.ref : null;
+          if (subject?.kind === "document") return subject.ref;
+          const need = settingsNeeds.get(row);
+          return need?.kind === "document" ? need.ref : null;
         },
         caller,
         scope
@@ -1685,11 +1712,29 @@ export class ActivityLogService extends BaseService {
       caller,
       scope
     );
+    // Whether the caller is an owner, asked only where a settings row's
+    // document was refused or cannot be judged: an owner is shown such a row
+    // without the document's id, as the Activity log shows it.
+    const refusedNaming = page.some(row => {
+      const need = settingsNeeds.get(row)?.kind ?? "none";
+      return need !== "none" && !readable.has(row);
+    });
+    const owner = refusedNaming
+      ? await callerIsSuperAdmin(readAccessCaller(caller))
+      : false;
     return page.flatMap(row => {
       const subject = subjects.get(row);
-      // An install-level event has no document to authorize, and the caller's
-      // scope already admitted its namespace.
-      if (subject?.kind === "install-level") return [row];
+      // An install-level event's namespace is admitted by the caller's
+      // scope; one naming a document is judged by the Activity log's own
+      // decision (`settingsRowAsShown`) from that document's read verdict.
+      if (subject?.kind === "install-level") {
+        const need = settingsNeeds.get(row)?.kind ?? "none";
+        const shown = settingsRowAsShown(row, {
+          readable: need === "none" || readable.has(row),
+          owner,
+        });
+        return shown === undefined ? [] : [shown];
+      }
       // Nothing here can judge it, and admitting what cannot be judged is the
       // inversion this pass exists to remove.
       if (subject?.kind !== "document") return [];

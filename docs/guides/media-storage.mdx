@@ -407,11 +407,80 @@ You can also register **multiple plugins** in the `storage` array if different c
 
 ## Images and thumbnails
 
-An uploaded image is stored as two files: the original, and one thumbnail for
-the admin. The thumbnail is the whole image fitted inside 480 by 480 pixels,
-keeping its proportions and never enlarged, so a wide or tall picture keeps its
-edges. Both are made with `sharp`, which your app installs (see [Limits](#limits)).
-Nothing else is cut from an upload.
+An uploaded image is stored as four files: the original, its thumbnail, and two
+small thumbnails for the media library. The thumbnail is the whole image fitted
+inside 480 by 480 pixels, keeping its proportions and never enlarged, so a wide
+or tall picture keeps its edges. The two library thumbnails are the same whole
+image fitted inside 96 by 96 pixels and inside 320 by 320, as WebP with
+transparency kept, and the upload also records the picture's main color.
+Replacing an item's file makes them again for the new file, and deleting the
+item, replacing its file, and `nextly media orphans` cover them as they cover
+the thumbnail. Every thumbnail of a new upload, the 480 px one included, is
+turned upright as the photo's EXIF orientation says. Nothing else is cut from
+an upload.
+
+The library thumbnails and the main color are stored now for the media library
+to load in place of the 480 px thumbnail; until it does, it shows images as it
+did before. They are the admin's own: no setting sizes them, and they are not
+part of a media file as your site reads it (a populated relationship,
+`media.findByID()`, `GET /api/media/:id` or a webhook's payload). They are not
+image sizes for a website; for a page, use `url` or the
+[resized copies](#resized-copies).
+
+### Library thumbnails for images uploaded earlier
+
+Images uploaded before this release have no library thumbnails or main color.
+Once `nextly migrate` has run, make them from each image's original:
+
+```bash
+npx nextly media make-thumbnails --dry-run   # how many images lack them
+npx nextly media make-thumbnails
+```
+
+It reads the library 50 items at a time and works through one image at a time,
+so its memory stays flat however many there are. For each image it reads the
+original back from your storage, makes the two library thumbnails and the main
+color as an upload makes them, stores them beside the original, and records
+them on the item. An image that already has one of the two is given only the
+other, and an image that has both is not touched, so its main color is
+filled in only alongside a missing thumbnail. The 480 px thumbnail is never
+remade. An image replaced or deleted while
+it runs keeps nothing of the run.
+
+An image it cannot do is named in its output with why (its original is missing
+from storage or cannot be read, or its thumbnails could not be stored or
+recorded), left as it was, and the run goes on; the command then ends with exit
+code 1. An image whose file itself stops it is listed apart as skipped, and
+does not change the exit code, since the same file would stop every later run:
+one `sharp` cannot read (such as an icon, or a HEIC file without HEIC support),
+one over the 50-megapixel limit for thumbnails, and one that cannot be decoded
+(a truncated or corrupt file). The first line counts the skips of each kind.
+An upload makes thumbnails for images up to `sharp`'s own limit of about 268
+megapixels, so an image between the two has them if uploaded again, but this
+command, holding one decoded image at a time in the CLI, skips it.
+
+If 20 files in a row cannot be read from storage, it stops and says the storage
+looks misconfigured: check its bucket, address and credentials, then run it
+again. Each list prints its first 50 images and counts the rest. Running it
+again does only the images still lacking them, so it is safe to stop and run
+again. Without `sharp` it refuses to start and says how to add it; `--dry-run`
+still counts, and says a real run needs `sharp` first.
+
+### What image processing gives the library
+
+Every thumbnail and the main color are made with `sharp`, which your app
+installs (see [Limits](#limits)). A site without it still stores every upload,
+but makes no thumbnails, and the server logs one warning at the first image
+upload after it starts, saying so and how to add it (`npm install sharp`, then
+restart). Images uploaded before `sharp` was added keep no thumbnails, until
+`nextly media make-thumbnails` gives them their library thumbnails (above).
+
+The columns that record the two library thumbnails and the main color arrive
+with this release's schema change: run `nextly migrate` (or let a development
+boot apply it) before serving the new version. Until it has run, every read of
+media fails with an unknown column: the media library, every page that
+populates an upload field, folders, deletes and `nextly media orphans` answer
+with an error, and an upload fails after storing its files.
 
 A media file carries both URLs, however you read it: populated as a relationship
 on an entry or a single, fetched on its own with `media.findByID()`, or returned

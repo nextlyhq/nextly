@@ -33,7 +33,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
   BLOCK_SERVICE,
@@ -68,6 +68,12 @@ import {
   type SourceSite,
 } from "./transfer-harness";
 import { withoutStarterValues } from "./site-without-starter";
+
+// Every case starts one or two sites and imports into them. On MySQL under
+// a loaded runner a case takes 7 to 30 s, against about 5 s on SQLite, so
+// the config's 30 s budget failed the first MySQL case twice running while
+// nothing in it was wrong.
+vi.setConfig({ testTimeout: 90_000 });
 
 /** Everything an import of the source site's items writes. */
 const WRITES_EVERYTHING = [

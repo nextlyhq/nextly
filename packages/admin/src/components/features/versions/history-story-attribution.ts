@@ -1,6 +1,6 @@
 /**
  * Who acted, in words, with who stood behind them: "Claude Code, for Sara
- * Malik, approved on phone", "Sara Malik, from the command line",
+ * Malik, approved on phone", "Sara Malik, on their own machine",
  * "Deployment (Vercel build, commit 3f2a1c9)".
  *
  * The one wording for it. The Team activity card and the entry history both
@@ -78,8 +78,9 @@ export function approvalClause(
 
 /**
  * The door an agent came through, as a row's quiet line names it. `local`
- * has none here: the phrase already says "from the command line" for it, and
- * a `deploy` row is a deployment's, not an agent's.
+ * has none here: the phrase already says "on their own machine" for it, as
+ * the Door filter names it, and a `deploy` row is a deployment's, not an
+ * agent's.
  */
 const AGENT_DOOR_WORDS: Readonly<Record<string, string>> = {
   command: "Command line",
@@ -130,7 +131,7 @@ export interface ActorPhraseParts {
   lead: string;
   /**
    * What stood behind the lead, in order: "for <person>" (or "with <person>"
-   * for a key), "from the command line" when it ran there, then the approval
+   * for a key), "on their own machine" when it ran there, then the approval
    * clause.
    */
   clauses: string[];
@@ -155,7 +156,9 @@ export function actorPhraseParts(
   if (attribution.agentName) {
     clauses.push(`${attribution.actorIsKey ? "with" : "for"} ${actor}`);
   }
-  if (attribution.door === "local") clauses.push("from the command line");
+  // The words the Door filter offers this door with, so a reader who sees
+  // them on a row finds the row by choosing them.
+  if (attribution.door === "local") clauses.push("on their own machine");
   if (approval) clauses.push(approval);
   return { lead: attribution.agentName || actor, clauses };
 }
@@ -174,7 +177,7 @@ function phraseOf(
 
 /**
  * Who acted, as one phrase: the actor, or the agent for the person (with the
- * key), then "from the command line" when it ran there, then where an
+ * key), then "on their own machine" when it ran there, then where an
  * approval was given. A deployment is named in place of the actor. A door or
  * a place this build has no words for says nothing rather than printing its
  * code.

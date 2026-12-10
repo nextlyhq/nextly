@@ -21,6 +21,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { FORMS_PROVIDER_ID } from "../form-provider/provider";
 import { formBuilder } from "../plugin";
+import { OTHER_ANSWER_LIMIT } from "../utils/other-choice";
 
 /** The providers registered with the stand-in page builder, this boot. */
 const registered: FormProvider[] = [];
@@ -146,6 +147,8 @@ describe.each(getConfiguredTestDialects())(
         placeholder: "Please say",
         value: "__other",
         textName: "extras:other",
+        // The page's box stops an answer longer than the one it is kept with.
+        maxLength: OTHER_ANSWER_LIMIT,
       });
     });
 

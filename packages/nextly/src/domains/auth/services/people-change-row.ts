@@ -1,20 +1,21 @@
 /**
  * The security row for a change to people or their access: an account made,
  * invited, changed, switched off or on, a role given or taken, a role made,
- * changed or deleted.
+ * changed or deleted, a permission's definition made, changed or deleted, a
+ * sign-in provider unlinked from an account.
  *
  * One writer for all of them, so every such row names its actor alike: a
  * person, a key by its maker with the key's id in the metadata, or core for
  * trusted server code (`securityActorColumns`). Written in the change's
  * transaction, so it commits with the change and a change rolled back leaves
- * none. A row that cannot be stored never fails the change: the writer
- * absorbs its own failures.
+ * none. A row that cannot be stored fails the change, on every dialect, so
+ * no change made by a person commits without its row.
  *
  * @module domains/auth/services/people-change-row
  */
 
 import { getService } from "../../../di";
-import { drizzleHandleOf } from "../../../shared/lib/drizzle-handle-of";
+import { container } from "../../../di/container";
 import {
   buildAuditLogWriter,
   type AuditEvent,
@@ -44,6 +45,10 @@ export const PEOPLE_CHANGE_KINDS = [
   "role-updated",
   "role-permissions-changed",
   "role-deleted",
+  "permission-created",
+  "permission-updated",
+  "permission-deleted",
+  "identity-unlinked",
 ] as const satisfies readonly AuditEventKind[];
 
 /** A kind {@link recordPeopleChange} records. */
@@ -76,21 +81,17 @@ export async function recordPeopleChange(
     ...securityActorColumns(by, metadata),
   };
   if (Object.keys(metadata).length > 0) event.metadata = metadata;
+  // A host assembled with no database adapter has no log to write into, as
+  // it has none for the change either: nothing is refused, and nothing is
+  // written, as a site without the activity log writes no activity row.
+  if (!container.has("adapter")) return;
+  // Strict, in the change's own transaction, handed as it was given: the row
+  // commits with the change, and a row that cannot be stored fails the
+  // change, on every dialect alike, rather than letting it commit
+  // unrecorded. Handed the transaction's context, the row takes the
+  // context's own savepoint, or none where the server takes none.
   await buildAuditLogWriter(getService as (name: string) => unknown).write(
     event,
-    { tx: writerHandleOf(tx) }
+    { tx, strict: true }
   );
-}
-
-/**
- * The handle the security writer joins `tx` through. A Drizzle transaction is
- * handed over as it is. The adapter's transaction context is not: its own
- * Drizzle handle is Drizzle's, whose `transaction` sends a second BEGIN down
- * the connection and commits the change with it, so the adapter's pooled
- * handle is handed over instead, whose `transaction` joins the one the flow
- * has open, as a service's own transactions join it (`withTransaction`).
- */
-function writerHandleOf(tx: unknown): unknown {
-  if (drizzleHandleOf(tx) === tx) return tx;
-  return (getService("adapter") as { getDrizzle(): unknown }).getDrizzle();
 }

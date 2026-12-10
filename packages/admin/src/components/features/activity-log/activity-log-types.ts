@@ -147,11 +147,22 @@ export interface ActivityLogSingleTarget {
 
 /**
  * A collection itself, or an entry the read left out (named by its
- * collection), or a settings area.
+ * collection).
  */
 export interface ActivityLogAreaTarget {
-  kind: "collection" | "settings";
+  kind: "collection";
   slug: string;
+}
+
+/**
+ * A settings area, with the name its row stored for what it is about (a
+ * webhook's name, a content type's label), kept once that thing is gone.
+ * Absent on a row that stored none.
+ */
+export interface ActivityLogSettingsTarget {
+  kind: "settings";
+  slug: string;
+  label?: string;
 }
 
 /** A person or an API key, by id and name, and whether it still exists. */
@@ -168,6 +179,7 @@ export type ActivityLogTarget =
   | ActivityLogGoneEntry
   | ActivityLogSingleTarget
   | ActivityLogAreaTarget
+  | ActivityLogSettingsTarget
   | ActivityLogAccountTarget;
 
 /** A row's choice, by its id and label: its Type, or its kind. */
@@ -203,7 +215,10 @@ export interface ActivityLogItem extends ActivityLogOwnerDetails {
   /** `<record>:<row id>`. */
   id: string;
   record: ActivityLogRecord;
-  /** The names of the fields a change touched, never their values. */
+  /**
+   * The names of the fields a change touched, never their values; a safe
+   * setting's before and after travel in `facts.values`.
+   */
   changedFields?: string[];
   /** The row's declared facts. */
   facts?: Record<string, unknown>;

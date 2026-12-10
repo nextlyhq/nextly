@@ -51,16 +51,16 @@ describe("who acted, with who stood behind them", () => {
     );
   });
 
-  it("says the person worked from the command line, with any agent named", () => {
+  it("says the person worked on their own machine, with any agent named", () => {
     expect(attributedActorName("Sara Malik", { door: "local" })).toBe(
-      "Sara Malik, from the command line"
+      "Sara Malik, on their own machine"
     );
     expect(
       attributedActorName("Sara Malik", {
         agentName: "Claude Code",
         door: "local",
       })
-    ).toBe("Claude Code, for Sara Malik, from the command line");
+    ).toBe("Claude Code, for Sara Malik, on their own machine");
   });
 
   it("names a deployment by its host and short commit, in place of the actor", () => {
@@ -170,7 +170,7 @@ describe("an actor as a sentence's subject", () => {
       })
     ).toBe("Claude Code, for Ana, approved on phone,");
     expect(actorSubject("Ana", { door: "local" })).toBe(
-      "Ana, from the command line,"
+      "Ana, on their own machine,"
     );
   });
 
@@ -204,7 +204,7 @@ describe("the phrase in parts, for a row that shows them apart", () => {
   it("leads with the agent, then who it acted for, where it ran and the approval", () => {
     expect(actorPhraseParts("Ana", agentOnPhone)).toEqual({
       lead: "Claude Code",
-      clauses: ["for Ana", "from the command line", "approved on phone"],
+      clauses: ["for Ana", "on their own machine", "approved on phone"],
     });
     expect(
       actorPhraseParts("Ana", { agentName: "Claude Code", actorIsKey: true })
@@ -234,7 +234,7 @@ describe("the door an agent came through, in words", () => {
   });
 
   it("says nothing for a door the phrase already says, or that is not an agent's", () => {
-    // "from the command line" is the phrase's own clause; a deploy row is a deployment's.
+    // "on their own machine" is the phrase's own clause; a deploy row is a deployment's.
     expect(agentDoorWord("local")).toBeUndefined();
     expect(agentDoorWord("deploy")).toBeUndefined();
     expect(agentDoorWord(null)).toBeUndefined();

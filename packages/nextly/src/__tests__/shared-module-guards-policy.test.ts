@@ -18,9 +18,10 @@ import {
 const changed = (key: string, label = key) => ({ key, label });
 
 describe("which changed singletons fail a file", () => {
-  it("exempts exactly the loaded-dialect cache and the role version", () => {
+  it("exempts exactly the loaded-dialect cache, the snapshot placements and the role version", () => {
     expect([...RESTORED_QUIETLY]).toEqual([
       "__nextly_dialectTables",
+      "__nextly_placedBySnapshot",
       "__nextly_rbacEpoch",
     ]);
   });

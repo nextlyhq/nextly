@@ -162,10 +162,12 @@ export function InboxPopover({
         </Root>
       )}
       <div className="flex items-center border-t border-border px-4 py-2">
+        {/* In the text's own colour, not the brand's: a site's primary
+            colour is its own choice, and need not read at AA as small text. */}
         <Link
           href={ROUTES.INBOX}
           onClick={onFollowLink}
-          className="rounded-sm text-sm font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          className="rounded-sm text-sm font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
           Open Inbox <span aria-hidden="true">→</span>
         </Link>

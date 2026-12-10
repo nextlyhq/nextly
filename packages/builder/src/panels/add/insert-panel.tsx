@@ -85,7 +85,7 @@ import { isElement } from "../../canvas/dom-kind";
 import { entryContentRefusal } from "../../canvas/entry-content-rules";
 import { usePreviewedCollection } from "../../canvas/previewed-entry";
 import { EDITOR_WORDS } from "../../glossary/editor-words";
-import { VERB_WORDS } from "../../glossary/words";
+import { REUSE_FAMILY_WORDS, VERB_WORDS } from "../../glossary/words";
 import { BlockIconMark, ReuseMark } from "../../shared/block-icon";
 
 import {
@@ -217,7 +217,8 @@ export function InsertPanel({
    */
   const [touchPressed, setTouchPressed] = React.useState(false);
   // The tile chosen last, by a click or Enter: its hover card hides until
-  // another tile is pointed at, so it never covers the block just added.
+  // another tile is pointed at, or the pointer leaves the tiles, so it never
+  // covers the block just added.
   const [picked, setPicked] = React.useState<TilePick | null>(null);
   // The panel's own element, which the popover anchors inside and treats as
   // "not outside".
@@ -374,9 +375,15 @@ export function InsertPanel({
       <CommandList
         className="nx-insert-panel__list"
         // A pointer that leaves the tiles returns the panel to rest; a
-        // keyboard highlight stays where the author left it.
+        // keyboard highlight stays where the author left it. At rest, the
+        // tile chosen last is no longer the one under the pointer, so the
+        // pointer coming back to it is pointing at it anew, and its card
+        // shows: hidden for good, the card of a tile that can't be added a
+        // second time (one Entry content per template) never said why.
         onPointerLeave={() => {
-          setMoved(current => (current === "pointer" ? null : current));
+          if (moved !== "pointer") return;
+          setMoved(null);
+          setPicked(null);
         }}
       >
         <CommandEmpty>{emptyStateText(tab, query)}</CommandEmpty>
@@ -404,12 +411,14 @@ export function InsertPanel({
               // A saved section's picture, drawn in place of the mark.
               const picture = tilePicture(entry, renderPicture);
               // Linked for a component, Copy for a saved section: said on
-              // the tile, and to a screen reader after what it is.
+              // the tile, and to a screen reader after what it is, as part
+              // of the tile's name, which holds every word the tile draws
+              // (WCAG 2.5.3, label in name).
               const family = familyOf(entry);
-              const markId =
-                family === undefined || token === undefined
-                  ? undefined
-                  : `${token}-family`;
+              const named =
+                family === undefined
+                  ? entry.label
+                  : `${entry.label}, ${REUSE_FAMILY_WORDS[family]}`;
               return (
                 <CommandItem
                   // `value` is what cmdk reports on selection. The entry id is
@@ -449,14 +458,14 @@ export function InsertPanel({
                    *
                    * Stating both removes the guess: the block's name, then its
                    * sentence, in that order and as two separate things. The
-                   * label is exactly the visible text, so a spoken command
-                   * still matches what is written on the tile.
+                   * label is exactly the visible text, the name and its family
+                   * mark, so a spoken command still matches what is written
+                   * on the tile.
                    */
-                  aria-label={entry.label}
+                  aria-label={named}
                   aria-describedby={[
                     aside === undefined ? undefined : why,
                     token,
-                    markId,
                   ]
                     .filter(part => part !== undefined)
                     .join(" ")}
@@ -527,7 +536,10 @@ export function InsertPanel({
                       <span className="nx-insert-panel__label">
                         {entry.label}
                       </span>
-                      <ReuseMark family={family} id={markId} />
+                      {/* A space between the two words, which the stacked
+                          layout does not draw, so their text reads as two
+                          words to whatever reads it, as the name says them. */}{" "}
+                      <ReuseMark family={family} />
                     </span>
                   )}
                   {/* Kept in the tile and not drawn: `aria-describedby`

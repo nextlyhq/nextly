@@ -1004,6 +1004,22 @@ export type {
 } from "nextly";
 
 /**
+ * @experimental The site a plugin runs in, to read and never to set:
+ * `ctx.site` (`PluginSiteView`), whose `read()` answers the site's environment
+ * and whether it is held (`PluginSiteReading`), the environment being one of
+ * `local`, `staging` and `production` (`SiteEnvironment`). A plugin holds its
+ * own outgoing side effects outside `production` and while the site is held. Read
+ * off the context's own type, so these cannot drift from what core hands a
+ * plugin. Experimental until held mode and adopting a copy are finished: the
+ * reading may gain fields.
+ */
+export type PluginSiteView = PluginContext["site"];
+/** @experimental What `ctx.site.read()` answers. */
+export type PluginSiteReading = Awaited<ReturnType<PluginSiteView["read"]>>;
+/** @experimental One of the three environments a site can be in. */
+export type SiteEnvironment = PluginSiteReading["environment"];
+
+/**
  * @experimental Review state for the person or API key a plugin acts for:
  * `ctx.services.workflows` (`PluginWorkflowsService`), reading a document's review state
  * (`PluginWorkflowReview`), what waits for the caller (`PluginWorkflowWaitingQuery`,
@@ -1558,6 +1574,28 @@ export type {
  * ```
  */
 export { recordAdvisoryNotice, type AdvisoryNotice } from "nextly";
+/**
+ * @experimental `defineNoticeKind(kind)` — declare one of the plugin's own
+ * Inbox kinds, and list it in `contributes.notices`. A kind says what it is
+ * for (`intent`, a `NoticeIntent`: `activity`, listed in a person's For you,
+ * or `operational`, an alert listed in Alerts until it is fixed), the
+ * permission a person must hold to receive it (`audience`), its default
+ * channels (`channels`: in the app, email, and its `NoticeEmailTiming`,
+ * `ifUnread`, the one a plugin's kind may use), its words (`label` and
+ * `render`), and for an alert, how it is found fixed (`resolve`). Its key
+ * starts with the plugin's admin slug and a dot. There is no `promotional`
+ * intent and a plugin's kind is never critical; startup refuses either, a key
+ * outside the plugin's namespace or in core's, a key declared twice, an
+ * audience the site doesn't have, and more than 10 kinds. `NoticeKind` is the
+ * declaration's type. The plugin records and fixes its own items through
+ * `ctx.notices`.
+ */
+export {
+  definePluginNoticeKind as defineNoticeKind,
+  type NoticeEmailTiming,
+  type NoticeIntent,
+  type PluginNoticeKindDeclaration as NoticeKind,
+} from "nextly";
 
 /**
  * Event bus (D8/D51) — `ctx.events` surface + types. A plugin's `ctx.events`

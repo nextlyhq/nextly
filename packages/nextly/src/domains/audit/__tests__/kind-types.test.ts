@@ -10,6 +10,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { OPERATION_RUN_ACTIVITY_COLLECTION } from "../../../operations/run/activity";
 import { EMAIL_DELIVERY_ACTIVITY_COLLECTION } from "../../email/address-search-activity";
 import { EMAIL_PROVIDER_ACTIVITY_COLLECTION } from "../../email/provider-activity";
 import { EMAIL_TEMPLATE_ACTIVITY_COLLECTION } from "../../email/template-activity";
@@ -67,8 +68,16 @@ describe("the six Types", () => {
 describe("every core kind declares its Type and label", () => {
   it("walks a kind of every kind of row", () => {
     // The instrument's own control: a walk that found nothing would pass
-    // every case below. Nine settings namespaces, two content kinds.
-    expect(CORE_KINDS.length).toBe(Object.keys(SECURITY_KINDS).length + 9 + 2);
+    // every case below. Counted from the merged lists rather than written
+    // down, so a namespace added on another branch needs no edit here; the
+    // floor keeps an empty list from passing.
+    const namespaces = SETTINGS_ACTIVITY_NAMESPACES.length;
+    expect(namespaces).toBeGreaterThanOrEqual(10);
+    expect(CORE_KINDS.length).toBe(
+      Object.keys(SECURITY_KINDS).length +
+        namespaces +
+        Object.keys(CONTENT_ACTIVITY_KINDS).length
+    );
   });
 
   it.each(CORE_KINDS)("%s has one of the six Types and a label", (_, d) => {
@@ -104,6 +113,10 @@ describe("every core kind declares its Type and label", () => {
     expect(SECURITY_KINDS["api-key-created"].type).toBe("people");
     expect(SECURITY_KINDS["user-created"].type).toBe("people");
     expect(SECURITY_KINDS["role-permissions-changed"].type).toBe("people");
+    expect(SECURITY_KINDS["permission-created"].type).toBe("people");
+    expect(SECURITY_KINDS["permission-updated"].type).toBe("people");
+    expect(SECURITY_KINDS["permission-deleted"].type).toBe("people");
+    expect(SECURITY_KINDS["identity-unlinked"].type).toBe("people");
     expect(SETTINGS_ACTIVITY_KINDS.webhooks.type).toBe("settings");
     expect(SETTINGS_ACTIVITY_KINDS["email-providers"].type).toBe("settings");
     expect(SETTINGS_ACTIVITY_KINDS["email-deliveries"].type).toBe("data");
@@ -126,6 +139,7 @@ describe("the lists read from the declarations", () => {
       SCHEMA_ACTIVITY_COLLECTION,
       SYSTEM_RUN_ACTIVITY_COLLECTION,
       BACKGROUND_JOB_ACTIVITY_COLLECTION,
+      OPERATION_RUN_ACTIVITY_COLLECTION,
     ]);
     expect([...SETTINGS_ACTIVITY_NAMESPACES].sort()).toEqual(
       [...writers].sort()
@@ -136,7 +150,10 @@ describe("the lists read from the declarations", () => {
   });
 
   it("reserves exactly the declared security kinds that hold a dot", () => {
-    expect([...CORE_DOTTED_AUDIT_KINDS]).toEqual(["file.downloaded"]);
+    expect([...CORE_DOTTED_AUDIT_KINDS]).toEqual([
+      "file.downloaded",
+      "file.uploaded",
+    ]);
   });
 });
 

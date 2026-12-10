@@ -12,6 +12,8 @@
  * @module operations/definition
  * @experimental
  */
+import type { Nextly } from "../direct-api/nextly";
+
 import type {
   SchemaInput,
   SchemaOutput,
@@ -249,7 +251,30 @@ export interface OperationPlanDraft {
    * depends on.
    */
   readonly target: Readonly<Record<string, unknown>>;
+  /**
+   * The entry or Single the run writes, and the version (`_rev`) the plan
+   * read of it. The run's handle hands that version to its update (or
+   * publish, of an entry) and refuses one that asks to overwrite, so the
+   * owning service refuses the write, inside its own transaction, when the
+   * target changed since the plan; an operation need not pass it itself. A
+   * delete takes no version.
+   */
+  readonly version?: OperationPlanVersion;
 }
+
+/**
+ * What a plan read the version of, and that version: an entry of a
+ * collection, or a Single.
+ *
+ * @experimental
+ */
+export type OperationPlanVersion =
+  | {
+      readonly collection: string;
+      readonly id: string;
+      readonly rev: string;
+    }
+  | { readonly single: string; readonly rev: string };
 
 /**
  * A run's plan: what the run would do and set off, the run's level, an ID,
@@ -272,14 +297,35 @@ export interface OperationPlan extends OperationPlanDraft {
 }
 
 /**
- * What an operation's own code is given: the door the run came through and
- * how it may reach the site's data.
+ * How an operation's own code reaches the site's data: the Direct API, as
+ * the access the run path decided allows, made by the door the run came
+ * through.
+ *
+ * @experimental
+ */
+export interface OperationSite {
+  /**
+   * Checked as the person for `person` access; trusted only for
+   * `maintenance`, the one kind that runs without access checks and reaches
+   * site data.
+   */
+  readonly nextly: Nextly;
+}
+
+/**
+ * What an operation's own code is given: the door the run came through, how
+ * it may reach the site's data, and the handle to reach it with.
  *
  * @experimental
  */
 export interface OperationContext {
   readonly door: Door;
   readonly access: OperationAccess;
+  /**
+   * The site's data, or null for project work, which reaches none, and on a
+   * door that gives none.
+   */
+  readonly site: OperationSite | null;
 }
 
 /**

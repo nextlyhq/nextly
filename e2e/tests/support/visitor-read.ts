@@ -1,7 +1,8 @@
 /**
- * Reading a collection made at runtime as a visitor: it starts closed to the
- * Public role, and its entries are served to visitors only once that role
- * may read it.
+ * What a visitor may read: the Public role's reads, changed for a test and put
+ * back. A collection made at runtime starts closed to the Public role, and its
+ * entries are served to visitors only once that role may read it; Media starts
+ * open to it, and a test of a refused read takes that away.
  *
  * @module tests/support/visitor-read
  */
@@ -10,13 +11,14 @@ import type { APIRequestContext } from "@playwright/test";
 import { expectOk } from "./runtime-collection";
 
 /**
- * Give the public role read of `collection`, as a runtime collection starts
- * closed to visitors and its entries are served to them. Answers how to take
- * it back.
+ * Change the Public role's reads: `change` gets the permission ids it holds
+ * and the id of `read-<resource>`, and answers the ids it should hold. Answers
+ * how to put back what it held.
  */
-export async function letVisitorsRead(
+async function changeVisitorRead(
   api: APIRequestContext,
-  collection: string
+  resource: string,
+  change: (held: string[], read: string) => string[]
 ): Promise<() => Promise<void>> {
   const roles = await api.get("/admin/api/roles?limit=100");
   await expectOk(roles, "listing the roles");
@@ -34,14 +36,39 @@ export async function letVisitorsRead(
   await expectOk(list, "listing the permissions");
   const read = (
     (await list.json()) as { items: { id: string; slug: string }[] }
-  ).items.find(permission => permission.slug === `read-${collection}`);
-  if (!read) throw new Error(`[e2e] No read permission for ${collection}.`);
+  ).items.find(permission => permission.slug === `read-${resource}`);
+  if (!read) throw new Error(`[e2e] No read permission for ${resource}.`);
   const store = async (permissionIds: string[]): Promise<void> => {
     const stored = await api.patch(`/admin/api/roles/${publicRole.id}`, {
       data: { permissionIds },
     });
     await expectOk(stored, "changing the Public role");
   };
-  await store([...before, read.id]);
+  await store(change(before, read.id));
   return () => store(before);
+}
+
+/**
+ * Give the public role read of `collection`, as a runtime collection starts
+ * closed to visitors and its entries are served to them. Answers how to take
+ * it back.
+ */
+export function letVisitorsRead(
+  api: APIRequestContext,
+  collection: string
+): Promise<() => Promise<void>> {
+  return changeVisitorRead(api, collection, (held, read) => [...held, read]);
+}
+
+/**
+ * Take `read-<resource>` from the Public role, so a signed-out read of it is
+ * refused. Answers how to give it back.
+ */
+export function keepFromVisitors(
+  api: APIRequestContext,
+  resource: string
+): Promise<() => Promise<void>> {
+  return changeVisitorRead(api, resource, (held, read) =>
+    held.filter(id => id !== read)
+  );
 }

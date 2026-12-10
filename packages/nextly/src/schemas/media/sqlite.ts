@@ -73,6 +73,16 @@ export function mediaColumns() {
     // Last, as `nextly migrate` adds it to an existing table, so a new install
     // and an upgraded one hold the same columns in the same order.
     sha256: text("sha256"),
+
+    // The admin-only thumbnails, the whole image fitted inside a 96 and a 320
+    // px square in WebP, and the picture's main color as `#rrggbb`, made at
+    // upload and on Replace for the library's rows and tiles. Never offered to
+    // the website. Null where no image processing made them, and for a record
+    // stored before they were made. Last, as `nextly migrate` adds them to an
+    // existing table.
+    thumbnail96Url: text("thumbnail_96_url"),
+    thumbnail320Url: text("thumbnail_320_url"),
+    mainColor: text("main_color"),
   };
 }
 

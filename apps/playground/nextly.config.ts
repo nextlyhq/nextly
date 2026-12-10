@@ -47,7 +47,7 @@ import { FoldedBlocksPages } from "./src/collections/folded-blocks-pages";
 import { EntryArticles } from "./src/collections/entry-articles";
 import { ContributionStories } from "./src/collections/contribution-stories";
 import { ListStories } from "./src/collections/list-stories";
-import { e2eRateLimit } from "./src/e2e-rate-limit";
+import { e2eFormSends, e2eRateLimit } from "./src/e2e-rate-limit";
 import { E2E_NAMED_QUERIES } from "./src/named-queries";
 import { E2E_STARTER_PAGES } from "./src/starter-pages";
 import { Categories } from "./src/collections/categories";
@@ -298,6 +298,9 @@ const speedExtraCollections = Array.from(
  */
 export const pageBuilderPlugin = pageBuilder({
   siteStyle: SITE_STYLE_DEFAULTS,
+  // The browser suite's server counts ten times the form sends a minute, by
+  // the same switch as its REST limits: its workers share one address.
+  ...e2eFormSends(process.env.NEXTLY_E2E_RATE_LIMIT),
   // A site that draws its header and footer in code, for the browser tests
   // of that mode alone (`NEXTLY_E2E_SITE_HEADER_FOOTER=code`); the Page
   // Builder's own sets otherwise, as a default install has.
@@ -422,9 +425,12 @@ export default definePlaygroundConfig({
       ? [BuilderFirstPages]
       : []),
     // A collection whose blocks fields are all folded out of sight, for the
-    // browser test of the publish question asked about fields not drawn;
-    // registered for the e2e run only, by the same switch.
-    ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
+    // browser test of the publish question asked about fields not drawn.
+    // Registered only for that test's own run (`NEXTLY_E2E_FOLDED_BLOCKS=1`):
+    // no usage count reaches such a field, so on a site holding it every
+    // count is a floor and no shared style can be removed, which every other
+    // run's specs would meet.
+    ...(process.env.NEXTLY_E2E_FOLDED_BLOCKS === "1"
       ? [FoldedBlocksPages]
       : []),
     // A collection embedding field groups that hold a relationship and an

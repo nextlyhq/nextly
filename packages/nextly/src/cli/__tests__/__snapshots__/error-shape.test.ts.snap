@@ -861,6 +861,13 @@ exports[`each code, as a command ends with it > DATABASE_NOT_BASELINED 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/database-not-baselined  (DATABASE_NOT_BASELINED)"
 `;
 
+exports[`each code, as a command ends with it > DATABASE_SETTINGS_DISAGREE 1`] = `
+"✗ \`DB_DIALECT\` is \`sqlite\`, and \`DATABASE_URL\` is a PostgreSQL address. Nothing was opened or created.
+  Why:  The two settings name different databases. Opened as SQLite, the address would be read as the name of a file to create.
+  Next: To use the PostgreSQL database, set \`DB_DIALECT=postgresql\`. To use SQLite, set \`DATABASE_URL\` to its address, such as \`file:./data/nextly.db\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/database-settings-disagree  (DATABASE_SETTINGS_DISAGREE)"
+`;
+
 exports[`each code, as a command ends with it > DATABASE_UNREACHABLE 1`] = `
 "✗ The command could not connect to the PostgreSQL database.
   Why:  connect ECONNREFUSED 127.0.0.1:5432
@@ -1565,8 +1572,15 @@ exports[`each code, as a command ends with it > OPERATION_NOT_TRUSTED 1`] = `
 exports[`each code, as a command ends with it > OPERATION_PLAN_CHANGED 1`] = `
 "✗ What \`nextly events abandon\` would change, or set off, has changed since its plan was made. Nothing was changed.
   Why:  A run bound to a plan goes ahead only while its target and what it sets off are as the plan found them, and the plan's fingerprint no longer matches.
-  Next: Ask for a fresh plan with \`nextly events abandon --dry-run\`, and for the run again if it is still what you want.
+  Next: Read the fresh plan where one is returned, or ask for one with \`nextly events abandon --dry-run\`, and ask for the run again if it is still what you want.
   Docs: https://nextlyhq.com/docs/cli/errors/operation-plan-changed  (OPERATION_PLAN_CHANGED)"
+`;
+
+exports[`each code, as a command ends with it > OPERATION_STOPPED_AT_CHANGED_TARGET 1`] = `
+"✗ \`nextly events abandon\` stopped at a write whose target had changed since its plan was made. Writes it made before that one, and any it had under way beside it, were kept.
+  Why:  The service that owns the data checks, inside its own transaction, that what a write changes is still as the plan read it; someone changed it after the plan.
+  Next: Read the fresh plan where one is returned, or ask for one with \`nextly events abandon --dry-run\`, then check what the run already changed before asking for it again.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-stopped-at-changed-target  (OPERATION_STOPPED_AT_CHANGED_TARGET)"
 `;
 
 exports[`each code, as a command ends with it > OWNER_RECORD_UNREADABLE 1`] = `
