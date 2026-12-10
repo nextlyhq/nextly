@@ -8,6 +8,7 @@ import {
   copyFileSync,
   linkSync,
   mkdtempSync,
+  renameSync,
   rmSync,
   statSync,
   utimesSync,
@@ -88,6 +89,15 @@ describe("a migration file read through readUnchanged", () => {
     } finally {
       rmSync(other, { recursive: true, force: true });
     }
+  });
+
+  it("is read again once renamed, though it is the same file", async () => {
+    const file = join(dir, "0001_a.sql");
+    settled(file, "-- one");
+    await readUnchanged("test", file, text => `${text} as 0001_a`);
+    renameSync(file, join(dir, "0002_a.sql"));
+    await readUnchanged("test", join(dir, "0002_a.sql"), lengthOf);
+    expect(reads).toBe(1);
   });
 
   it("is read every time while it was modified a moment ago", async () => {

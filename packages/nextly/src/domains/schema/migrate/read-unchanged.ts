@@ -8,8 +8,8 @@
  * and a snapshot of the whole schema to that history, so read again every
  * time, each save grew slower with every migration written. A file is written
  * once and not edited, so what a reader takes from it is kept and handed back
- * while the file is the same file, unchanged: the same device and inode, size
- * and modification time to the nanosecond. A file edited or replaced reads
+ * while the file is the same file, unchanged and under the same name: the same
+ * device and inode, size, modification time to the nanosecond, and name. A file edited or replaced reads
  * anew, and so does one modified within the last {@link SETTLED_MS}, whose
  * time a second write in the same tick of a coarse file system clock would not
  * move. A save's preview links the history into its scratch folder, so the
@@ -22,8 +22,9 @@
  * @module domains/schema/migrate/read-unchanged
  */
 import { readFile, stat } from "node:fs/promises";
+import { basename } from "node:path";
 
-/** What one reader kept of each file, by `device:inode:size:modification time`. */
+/** What one reader kept of each file, by `device:inode:size:modification time:name`. */
 type Kept<T> = Map<string, T>;
 
 /**
@@ -66,7 +67,9 @@ export async function readUnchanged<T>(
   const { dev, ino, size, mtimeNs, mtimeMs } = await stat(path, {
     bigint: true,
   });
-  const key = `${dev}:${ino}:${size}:${mtimeNs}`;
+  // With the file's name: a reader may take the migration's name from it, and a file renamed in
+  // place keeps its inode, size and time.
+  const key = `${dev}:${ino}:${size}:${mtimeNs}:${basename(path)}`;
   const kept = keptBy<T>(reader);
   if (kept.has(key)) return kept.get(key) as T;
   const value = read(await readFile(path, "utf-8"));
