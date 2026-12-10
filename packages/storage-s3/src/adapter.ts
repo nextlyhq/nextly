@@ -93,24 +93,38 @@ import type { S3ObjectACL, S3StorageConfig, ResolvedS3Config } from "./types";
 const PRIVATE_CACHE_CONTROL = "private, no-store";
 
 /**
+ * Directives by which a setting asks caches to revalidate a file, or not to
+ * keep it at all. An operator who sets one (so a CDN never holds a deleted
+ * object, say) keeps it for every file, thumbnails included.
+ */
+const REVALIDATING_DIRECTIVES = new Set([
+  "no-store",
+  "no-cache",
+  "must-revalidate",
+  "proxy-revalidate",
+  "s-maxage",
+]);
+
+/**
  * The Cache-Control a file whose address never names other bytes is stored
  * with: a year, `immutable`, in the scope the adapter's own setting gives.
- * A setting that says `private` stays private, since widening it to `public`
- * would let a CDN keep a copy of a file the bucket keeps out of shared caches,
- * and one that says `no-store` is kept as it is, since it lets no cache keep
- * a copy at all.
+ * Only a setting that names nothing but a lifetime and a scope is replaced:
+ * one that says `private` stays private, since widening it to `public` would
+ * let a CDN keep a copy the bucket keeps out of shared caches, and one that
+ * asks caches to revalidate, or is empty, is kept as it is.
  *
  * @param configured - The adapter's Cache-Control for originals
  */
 function immutableCacheControl(configured: string): string {
   // Each directive by its name alone, so `private="Set-Cookie"` reads as
-  // `private`.
+  // `private` and `s-maxage=0` as `s-maxage`.
   const names = configured
     .split(",")
     .map(directive => directive.split("=")[0].trim().toLowerCase());
-  // An empty setting stores no header at all, and `no-store` lets no cache
-  // keep a copy: neither is widened.
-  if (configured.trim() === "" || names.includes("no-store")) {
+  if (
+    configured.trim() === "" ||
+    names.some(name => REVALIDATING_DIRECTIVES.has(name))
+  ) {
     return configured;
   }
   const scope = names.includes("private") ? "private" : "public";

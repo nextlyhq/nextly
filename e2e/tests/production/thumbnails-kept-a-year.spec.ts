@@ -39,6 +39,10 @@ const PRIVATE_FOR_A_YEAR = "private, max-age=31536000, immutable";
 /** The gated mount's base, which the admin puts before a stored address. */
 const GATED_FILE_BASE = "/admin/api/media/file";
 
+// Each test signs in through the form first, and the first may meet a server
+// that has only just started, so the default 30 s is too tight.
+test.describe.configure({ timeout: 120_000 });
+
 /** A media item as the admin's gated mount answers it, thumbnails included. */
 interface AdminMediaItem {
   originalFilename: string;

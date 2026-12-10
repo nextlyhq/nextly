@@ -527,9 +527,24 @@ describe("S3StorageAdapter.upload — how long a stored file may be kept", () =>
       "private, max-age=31536000, immutable"
     );
     uploaded.length = 0;
-    expect(await cacheHeaderOf("no-cache, Private", true)).toBe(
+    expect(await cacheHeaderOf("max-age=600, Private", true)).toBe(
       "private, max-age=31536000, immutable"
     );
+  });
+
+  it("keeps a setting that asks caches to revalidate, as it is, so a CDN never holds a deleted file", async () => {
+    for (const configured of [
+      "no-cache",
+      "no-cache, Private",
+      "public, max-age=60, must-revalidate",
+      "public, max-age=60, proxy-revalidate",
+      "public, s-maxage=0, max-age=60",
+    ]) {
+      uploaded.length = 0;
+      expect(await cacheHeaderOf(configured, true), configured).toBe(
+        configured
+      );
+    }
   });
 
   it("reads a private directive that names fields as private too", async () => {

@@ -276,7 +276,7 @@ s3Storage({
 | `acl`               | `string`  | `"private"`                      | Object ACL: `"private"`, `"public-read"`, `"bucket-owner-full-control"`, etc. |
 | `signedDownloads`   | `boolean` | `false`                          | Issue signed URLs for downloads of private objects.                     |
 | `signedUrlExpiresIn`| `number`  | `3600`                           | Signed URL expiry in seconds.                                          |
-| `cacheControl`      | `string`  | `"public, max-age=31536000"`     | Cache-Control header on uploaded objects. Thumbnails are stored with a year and `immutable` instead, in the same `public` or `private` scope; a `no-store` setting is kept as it is (see [How thumbnails are cached](#how-thumbnails-are-cached)). |
+| `cacheControl`      | `string`  | `"public, max-age=31536000"`     | Cache-Control header on uploaded objects. Thumbnails are stored with a year and `immutable` instead, in the same `public` or `private` scope, unless the setting asks caches to revalidate (see [How thumbnails are cached](#how-thumbnails-are-cached)). |
 | `contentDisposition`| `string`  | --                               | `"inline"` or `"attachment"`. Sets the Content-Disposition header.     |
 
 > **Note:** Default ACL is `"private"`. If you want objects to be world-readable directly from S3 (rather than via signed URLs), set `acl: "public-read"` and verify your bucket policy permits it. R2 ignores ACL settings -- configure public access in the R2 dashboard instead.
@@ -447,10 +447,13 @@ back to it, downloads none of the thumbnails it already showed.
   itself, with `max-age=0`, until you
   [move it out](#moving-uploads-out-of-public-on-an-existing-site).
 - **S3 and S3-compatible storage.** Thumbnails are stored with
-  `public, max-age=31536000, immutable`, whatever `cacheControl` says for
-  originals. If `cacheControl` is `private`, they are stored as
-  `private, max-age=31536000, immutable` instead, so a shared cache never keeps
-  them, and if it is `no-store`, they keep it. Originals keep `cacheControl`.
+  `public, max-age=31536000, immutable` when `cacheControl` names only a
+  lifetime and a scope, as the default does, and with
+  `private, max-age=31536000, immutable` when it is `private`, so a shared
+  cache never keeps them. A setting that asks caches to revalidate, or not to
+  keep the file (`no-store`, `no-cache`, `must-revalidate`,
+  `proxy-revalidate` or `s-maxage`), is kept as it is, for example so a CDN
+  never holds a deleted file. Originals keep `cacheControl`.
 - **Vercel Blob.** Thumbnails are stored with `cacheControlMaxAge` of a year,
   whatever it is set to for originals. With `addRandomSuffix: false`, a file's
   path is its name, which a later upload can reuse, so thumbnails keep
