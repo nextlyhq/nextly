@@ -51,9 +51,11 @@ import { storesPerLanguage } from "../../i18n/per-language-storage";
 import type { StructuredField } from "../../i18n/shared-structure";
 import type {
   BuilderSaveSetup,
+  CollectionSave,
   CollectionSaveDeps,
 } from "../../schema/builder-save/collection-save";
 import { entitySaveDeps } from "../../schema/builder-save/entity-save-deps";
+import type { FileRoadSaveEvent } from "../../schema/builder-save/file-road-journal";
 import { fieldGroupEntity } from "../../schema/builder-save/stored-entity";
 import { writeRegistryRowsWith } from "../../schema/schema-version";
 import { identifierBytes } from "../../schema/services/index-name";
@@ -79,6 +81,8 @@ import { recordStrandedTransition } from "./record-stranded-transition";
 const loadEntitySave = () => import("../../schema/builder-save/entity-save");
 const loadCollectionSave = () =>
   import("../../schema/builder-save/collection-save");
+const loadFileRoadJournal = () =>
+  import("../../schema/builder-save/file-road-journal");
 
 /**
  * 🔴 The schema service and the table provisioning are loaded on demand, NOT at the top of this
@@ -104,6 +108,17 @@ const loadCollectionSave = () =>
  * distinct from `failed` because the two call for OPPOSITE actions: `failed` means the change did
  * not happen and retrying is the repair; `diverged` means half of it did and retrying compounds it.
  */
+/**
+ * How a create through the Builder save writer ended: its status, the reason it failed where it
+ * did, and, where the writer ran its file here, the journal row it left for the create to record
+ * once that status is known (`recordFileRoadOutcome`).
+ */
+interface FieldGroupCreateApplied {
+  status: FieldGroupMigrationStatus;
+  problem?: string;
+  journal?: { save: CollectionSave; event: FileRoadSaveEvent };
+}
+
 export type FieldGroupMigrationStatus = Extract<
   SchemaFieldGroupMigrationStatus,
   "pending" | "applied" | "failed" | "diverged"
@@ -350,10 +365,11 @@ export class FieldGroupMetadataService {
     // The direct apply never throws (a failure is a status the row records); the writer refuses
     // a save it could not write, leaving neither file nor table.
     const deps = this.saveDeps();
-    const migrationStatus =
+    const created: FieldGroupCreateApplied =
       deps === undefined
-        ? await this.applyCreateDdl(input, migrationSQL)
+        ? { status: await this.applyCreateDdl(input, migrationSQL) }
         : await this.writeCreate(deps, input);
+    const migrationStatus = created.status;
 
     // 3. RECORD, with the outcome already known.
     // The row and the stored schema version in one transaction, so the
@@ -371,6 +387,25 @@ export class FieldGroupMetadataService {
           })
         : this.registry.registerComponent({ ...input, migrationStatus })
     );
+
+    // The journal's row of a create whose file ran here, now that its status is recorded: one
+    // row, done or failed with the reason, never "done" for a create the row above records failed.
+    if (deps !== undefined && created.journal !== undefined) {
+      const { recordFileRoadOutcome } = await loadFileRoadJournal();
+      await recordFileRoadOutcome(
+        deps.adapter,
+        created.journal.save,
+        created.journal.event,
+        migrationStatus === "failed"
+          ? {
+              status: "failed",
+              errorMessage:
+                created.problem ??
+                `The field group "${input.slug}" was not created`,
+            }
+          : { status: "applied" }
+      );
+    }
 
     // 4. BIND the runtime schema, and only now.
     //
@@ -1524,22 +1559,30 @@ export class FieldGroupMetadataService {
   private async writeCreate(
     deps: CollectionSaveDeps,
     input: CreateFieldGroupInput
-  ): Promise<FieldGroupMigrationStatus> {
+  ): Promise<FieldGroupCreateApplied> {
     const { writeCollectionSave } = await loadCollectionSave();
-    await writeCollectionSave(deps, {
+    const save: CollectionSave = {
       kind: "fieldGroup",
       slug: input.slug,
       previous: null,
       entity: fieldGroupEntity(input),
       change: "create",
+    };
+    // The create's journal row is this service's to write, once the checks below have decided
+    // how the create went.
+    const written = await writeCollectionSave(deps, save, {
+      journal: "caller",
     });
-    if (!deps.applies) return "pending";
+    if (!deps.applies) return { status: "pending" };
+    const journal =
+      written.journalEvent === undefined
+        ? undefined
+        : { save, event: written.journalEvent };
     // Observed, not assumed, as the direct apply observes it.
     if (!(await deps.adapter.tableExists(input.tableName))) {
-      this.logger.error(
-        `[FieldGroups] Table "${input.tableName}" was not created by its migration`
-      );
-      return "failed";
+      const problem = `Table "${input.tableName}" was not created by its migration`;
+      this.logger.error(`[FieldGroups] ${problem}`);
+      return { status: "failed", problem, journal };
     }
     const { reconcileComponentCompanion } = await import(
       "./field-group-table-provisioning"
@@ -1555,14 +1598,13 @@ export class FieldGroupMetadataService {
         adapter: deps.adapter,
       });
     } catch (error) {
-      this.logger.error(
-        `[FieldGroups] Companion provisioning failed for "${input.tableName}": ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      );
-      return "failed";
+      const problem = `Companion provisioning failed for "${input.tableName}": ${
+        error instanceof Error ? error.message : String(error)
+      }`;
+      this.logger.error(`[FieldGroups] ${problem}`);
+      return { status: "failed", problem, journal };
     }
-    return "applied";
+    return { status: "applied", journal };
   }
 
   /**

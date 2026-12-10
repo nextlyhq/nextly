@@ -16,6 +16,16 @@
  * change failing: reported twice, and kept for an entity never created,
  * since no later save of it would clear it.
  *
+ * A create is the exception (`recordFileRoadOutcome`): its caller checks the
+ * table the file built, and its companion, after the save returns, and can
+ * record the create failed then. Its row is written once that check has
+ * decided, with that outcome, so the journal never lists as done a create the
+ * registry records as failed. It is written after the file's transaction has
+ * committed, in one of its own, so a process that stops between the two
+ * leaves that create with no row: chosen over a row that could say "done" for
+ * a create that failed. A row that cannot be written is said in the log and
+ * leaves the create as it is.
+ *
  * Only a save a request made is a Schema Builder save, and only it names who
  * made it: one a plugin's collections service or the site's own code makes
  * writes no row, as it writes no activity row (`recordSchemaSave`).
@@ -29,7 +39,11 @@ import { currentRequestCaller } from "../../../auth/caller-scope";
 import { getNextlyLogger } from "../../../observability/logger";
 import type { SchemaEventScopeKind } from "../../../schemas/schema-events/types";
 import { STORAGE_FORMAT } from "../../../schemas/storage-format";
-import { SchemaEventsRepository } from "../events/schema-events-repository";
+import { errorForLog } from "../../media/remove-stored-files";
+import {
+  SchemaEventsRepository,
+  truncateErrorMessage,
+} from "../events/schema-events-repository";
 import { appliedByOfCaller } from "../journal/applied-by";
 
 import type { CollectionSave } from "./collection-save";
@@ -53,6 +67,11 @@ export interface FileRoadSaveEvent {
   startedAt: number;
 }
 
+/** How a save that ran its file ended, as its row records it. */
+export type FileRoadOutcome =
+  | { status: "applied" }
+  | { status: "failed"; errorMessage: string };
+
 /**
  * Record `save`, which ran its file, as landed, in the transaction the
  * calling flow has open on `adapter` (the file's own), joined through the
@@ -74,6 +93,48 @@ export async function recordFileRoadSave(
     });
     return;
   }
+  await insertFileRoadRow(adapter, save, event, caller, { status: "applied" });
+}
+
+/**
+ * Record how a create that ran its file ended, once its caller's own check
+ * has decided (`journal: "caller"` on the save): one row, applied or failed
+ * with the reason the caller logs. Written in a transaction of its own, as the
+ * file's has committed by then. Never throws: the row records the create and
+ * is no part of it, so a row that cannot be written is said in the log and the
+ * create's own result stands.
+ *
+ * No row where the save ran no file here (`event` undefined: outside
+ * development, where the deploy runs it) or no request made it.
+ */
+export async function recordFileRoadOutcome(
+  adapter: DrizzleAdapter,
+  save: CollectionSave,
+  event: FileRoadSaveEvent | undefined,
+  outcome: FileRoadOutcome
+): Promise<void> {
+  if (event === undefined) return;
+  const caller = currentRequestCaller();
+  if (caller === undefined) return;
+  try {
+    await insertFileRoadRow(adapter, save, event, caller, outcome);
+  } catch (error) {
+    getNextlyLogger().error({
+      kind: "schema-journal-file-road-outcome-not-recorded",
+      slug: save.slug,
+      error: errorForLog(error),
+    });
+  }
+}
+
+/** The save's one row, under the id it chose, written once however often it is tried. */
+async function insertFileRoadRow(
+  adapter: DrizzleAdapter,
+  save: CollectionSave,
+  event: FileRoadSaveEvent,
+  caller: NonNullable<ReturnType<typeof currentRequestCaller>>,
+  outcome: FileRoadOutcome
+): Promise<void> {
   const dialect = adapter.getCapabilities().dialect;
   await adapter.transaction(async tx => {
     const repo = new SchemaEventsRepository(tx.getDrizzle(), dialect);
@@ -84,7 +145,12 @@ export async function recordFileRoadSave(
       id: event.id,
       eventType: "ui_save",
       source: "admin-ui",
-      status: "applied",
+      status: outcome.status,
+      // Clamped to the column's bound, so a long reason cannot fail the write recording it.
+      errorMessage:
+        outcome.status === "failed"
+          ? truncateErrorMessage(outcome.errorMessage)
+          : null,
       scopeKind: scopeKindOf(save),
       scopeSlug: save.slug,
       // Who saved, as the pipeline's row for an edit names them.

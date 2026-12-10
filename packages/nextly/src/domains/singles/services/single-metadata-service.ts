@@ -95,6 +95,7 @@ import type {
   CollectionSaveDeps,
 } from "../../schema/builder-save/collection-save";
 import { entitySaveDeps } from "../../schema/builder-save/entity-save-deps";
+import type { FileRoadSaveEvent } from "../../schema/builder-save/file-road-journal";
 import { entityRelations } from "../../schema/builder-save/single-relations";
 import { singleEntity } from "../../schema/builder-save/stored-entity";
 import {
@@ -129,6 +130,19 @@ import type {
 const loadEntitySave = () => import("../../schema/builder-save/entity-save");
 const loadCollectionSave = () =>
   import("../../schema/builder-save/collection-save");
+const loadFileRoadJournal = () =>
+  import("../../schema/builder-save/file-road-journal");
+
+/**
+ * How a create's statements ended: its status, the reason it failed where it did, and, where the
+ * Builder save writer ran its file here, the journal row the save left for the create to record
+ * once that status is known (`recordFileRoadOutcome`).
+ */
+interface CreateApplied {
+  status: SingleMigrationStatus;
+  problem?: string;
+  journal?: { save: CollectionSave; event: FileRoadSaveEvent };
+}
 
 /**
  * 🔴 The schema generators, the runtime-schema builder and the companion reconcile are loaded on
@@ -573,10 +587,11 @@ export class SingleMetadataService {
     // The direct apply never throws (a failure is a status the row records); the writer refuses
     // a save it could not write, leaving neither file nor table.
     const deps = this.saveDeps();
-    const migrationStatus =
+    const applied =
       deps === undefined
         ? await this.applyCreateDdl(input, plan)
         : await this.writeCreate(deps, input, plan);
+    const migrationStatus = applied.status;
 
     // 4. RECORD, with the outcome already known.
     //
@@ -602,6 +617,24 @@ export class SingleMetadataService {
           { ...input, migrationStatus },
           { writeRow: write => writeRegistryRowsWith(this.adapter, write) }
         );
+
+    // 5. The journal's row of a create whose file ran here, now that its status is recorded: one
+    // row, done or failed with the reason, never "done" for a create the row above records failed.
+    if (deps !== undefined && applied.journal !== undefined) {
+      const { recordFileRoadOutcome } = await loadFileRoadJournal();
+      await recordFileRoadOutcome(
+        deps.adapter,
+        applied.journal.save,
+        applied.journal.event,
+        migrationStatus === "failed"
+          ? {
+              status: "failed",
+              errorMessage:
+                applied.problem ?? `The Single "${input.slug}" was not created`,
+            }
+          : { status: "applied" }
+      );
+    }
 
     return { record, migrationStatus };
   }
@@ -3502,9 +3535,9 @@ export class SingleMetadataService {
     deps: CollectionSaveDeps,
     input: CreateSingleInput,
     plan: CreateDdlPlan
-  ): Promise<SingleMigrationStatus> {
+  ): Promise<CreateApplied> {
     const { writeCollectionSave } = await loadCollectionSave();
-    await writeCollectionSave(deps, {
+    const save: CollectionSave = {
       kind: "single",
       slug: input.slug,
       previous: null,
@@ -3519,22 +3552,30 @@ export class SingleMetadataService {
         [],
         plan.fields
       )),
+    };
+    // The create's journal row is this service's to write, once the check below has decided how
+    // the create went.
+    const written = await writeCollectionSave(deps, save, {
+      journal: "caller",
     });
-    if (!deps.applies) return "pending";
-    return this.finishCreate(input, plan, deps.adapter);
+    if (!deps.applies) return { status: "pending" };
+    const finished = await this.finishCreate(input, plan, deps.adapter);
+    return written.journalEvent === undefined
+      ? finished
+      : { ...finished, journal: { save, event: written.journalEvent } };
   }
 
   private async applyCreateDdl(
     input: CreateSingleInput,
     plan: CreateDdlPlan
-  ): Promise<SingleMigrationStatus> {
+  ): Promise<CreateApplied> {
     const { migrationSQL } = plan;
     const adapter = this.adapter;
     if (!adapter) {
       this.logger.warn(
         "[Singles] No adapter registered, migration not executed"
       );
-      return "pending";
+      return { status: "pending" };
     }
 
     try {
@@ -3546,12 +3587,11 @@ export class SingleMetadataService {
         this.busyTableWait(adapter)
       );
     } catch (error) {
-      this.logger.error(
-        `[Singles] Migration execution failed for "${input.tableName}": ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      );
-      return "failed";
+      const problem = `Migration execution failed for "${input.tableName}": ${
+        error instanceof Error ? error.message : String(error)
+      }`;
+      this.logger.error(`[Singles] ${problem}`);
+      return { status: "failed", problem };
     }
 
     return this.finishCreate(input, plan, adapter);
@@ -3566,7 +3606,7 @@ export class SingleMetadataService {
     input: CreateSingleInput,
     plan: CreateDdlPlan,
     adapter: DrizzleAdapter
-  ): Promise<SingleMigrationStatus> {
+  ): Promise<CreateApplied> {
     const { fields, isLocalized, hasStatus } = plan;
     // Observed, not assumed. "Applied" has to mean the table is there, holding every requested
     // column as the type asked for: the desired table a push compares the live one with, built as
@@ -3592,18 +3632,16 @@ export class SingleMetadataService {
         })
       );
     } catch (error) {
-      this.logger.error(
-        `[Singles] Could not read the columns of "${input.tableName}" after migration: ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      );
-      return "failed";
+      const problem = `Could not read the columns of "${input.tableName}" after migration: ${
+        error instanceof Error ? error.message : String(error)
+      }`;
+      this.logger.error(`[Singles] ${problem}`);
+      return { status: "failed", problem };
     }
     if (leftOut.length > 0) {
-      this.logger.error(
-        `[Singles] Table "${input.tableName}" was not created as requested: ${describeColumnsLeftOut(leftOut)}`
-      );
-      return "failed";
+      const problem = `Table "${input.tableName}" was not created as requested: ${describeColumnsLeftOut(leftOut)}`;
+      this.logger.error(`[Singles] ${problem}`);
+      return { status: "failed", problem };
     }
 
     await this.registerRuntimeSchema(
@@ -3639,15 +3677,14 @@ export class SingleMetadataService {
         adapter,
       });
     } catch (error) {
-      this.logger.error(
-        `[Singles] Companion provisioning failed for "${input.tableName}": ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      );
-      return "failed";
+      const problem = `Companion provisioning failed for "${input.tableName}": ${
+        error instanceof Error ? error.message : String(error)
+      }`;
+      this.logger.error(`[Singles] ${problem}`);
+      return { status: "failed", problem };
     }
 
-    return "applied";
+    return { status: "applied" };
   }
 
   /**

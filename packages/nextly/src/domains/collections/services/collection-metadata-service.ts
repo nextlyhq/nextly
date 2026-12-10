@@ -37,8 +37,10 @@ import type { CompanionSchema } from "../../i18n/runtime/companion-io";
 import type {
   PreparedCollectionSave,
   BuilderSaveSetup,
+  CollectionSave,
   CollectionSaveDeps,
 } from "../../schema/builder-save/collection-save";
+import type { FileRoadSaveEvent } from "../../schema/builder-save/file-road-journal";
 import { partWayPush } from "../../schema/builder-save/landing-push";
 import { renamedFieldsOf } from "../../schema/builder-save/schema-change-save";
 import {
@@ -83,6 +85,8 @@ interface DeletedCollectionRow {
  */
 const loadCollectionSave = () =>
   import("../../schema/builder-save/collection-save");
+const loadFileRoadJournal = () =>
+  import("../../schema/builder-save/file-road-journal");
 
 /**
  * The schema pipeline that applies a collection's change (the push, its
@@ -496,6 +500,11 @@ export class CollectionMetadataService extends BaseService {
     refused?: MetadataServiceResult;
     /** Whether the migration that ran wrote the registry row already. */
     rowWritten: boolean;
+    /**
+     * Where the writer ran the create's file here: the journal row it left for the create to
+     * record once its check of the table has decided how it went (`recordFileRoadOutcome`).
+     */
+    journal?: { save: CollectionSave; event: FileRoadSaveEvent };
   }> {
     const deps = this.saveDeps();
     if (deps !== undefined && artifacts.manifestEntity !== undefined) {
@@ -507,15 +516,26 @@ export class CollectionMetadataService extends BaseService {
           artifacts.metadata.fields
         );
         const { writeCollectionSave } = await loadCollectionSave();
-        await writeCollectionSave(deps, {
+        const save: CollectionSave = {
           slug: artifacts.metadata.slug,
           previous: null,
           entity: artifacts.manifestEntity,
           change: "create",
           junctions: relations.junctions,
           keys: relations.keys,
+        };
+        // The create's journal row is this service's to write, once its check of the table has
+        // decided how the create went.
+        const written = await writeCollectionSave(deps, save, {
+          journal: "caller",
         });
-        return { rowWritten: this.isDevelopment() };
+        return {
+          rowWritten: this.isDevelopment(),
+          journal:
+            written.journalEvent === undefined
+              ? undefined
+              : { save, event: written.journalEvent },
+        };
       } catch (error: unknown) {
         const refused = errorToMetadataResult(
           error,
@@ -941,6 +961,8 @@ export class CollectionMetadataService extends BaseService {
       const write = await this.writeCreate(artifacts);
       if (write.refused !== undefined) return write.refused;
 
+      // Why the create failed after its file ran, where it did: its journal row's reason.
+      let problem: string | undefined;
       if (this.isDevelopment()) {
         try {
           // Applied only when the table holds every requested column as the type asked for: a
@@ -970,15 +992,13 @@ export class CollectionMetadataService extends BaseService {
             );
           } else {
             artifacts.metadata.migrationStatus = "failed";
-            this.logger.error(
-              `Table "${artifacts.tableName}" was not created as requested: ${leftOut}`
-            );
+            problem = `Table "${artifacts.tableName}" was not created as requested: ${leftOut}`;
+            this.logger.error(problem);
           }
         } catch (migrationError: unknown) {
           artifacts.metadata.migrationStatus = "failed";
-          this.logger.error(
-            `Migration execution failed: ${migrationError instanceof Error ? migrationError.message : String(migrationError)}`
-          );
+          problem = `Migration execution failed: ${migrationError instanceof Error ? migrationError.message : String(migrationError)}`;
+          this.logger.error(problem);
         }
       }
 
@@ -1010,6 +1030,25 @@ export class CollectionMetadataService extends BaseService {
             defaultMessage: "Failed to save collection to database",
           },
           this.dialect
+        );
+      }
+
+      // The journal's row of a create whose file ran here, now that its status is recorded: one
+      // row, done or failed with the reason, never "done" for a create recorded as failed.
+      if (write.journal !== undefined) {
+        const { recordFileRoadOutcome } = await loadFileRoadJournal();
+        await recordFileRoadOutcome(
+          this.adapter,
+          write.journal.save,
+          write.journal.event,
+          artifacts.metadata.migrationStatus === "failed"
+            ? {
+                status: "failed",
+                errorMessage:
+                  problem ??
+                  `The collection "${artifacts.metadata.slug}" was not created`,
+              }
+            : { status: "applied" }
         );
       }
 

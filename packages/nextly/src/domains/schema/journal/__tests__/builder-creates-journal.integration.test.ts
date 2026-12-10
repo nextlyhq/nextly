@@ -34,19 +34,82 @@ import { dispatchCollections } from "../../../../dispatcher/handlers/collection-
 import { readSchemaProblems } from "../../events/schema-problems";
 import { readJournal, type JournalRowApi } from "../read-journal";
 
-// The save's activity row, made to fail by the one test that needs its last
-// transaction rolled back: every other test writes the real one.
-const activityFails = vi.hoisted(() => ({ now: false }));
+// The save's activity row, made to fail by the tests that need its last
+// transaction rolled back: every other test writes the real one. Each failure
+// it makes is counted with whether a transaction was open, so a test can tell
+// the failure it injected from a request refused for another reason.
+const activityFails = vi.hoisted(() => ({
+  now: false,
+  failures: [] as Array<{ inTransaction: boolean }>,
+}));
 vi.mock("../../builder-save/schema-activity", async importOriginal => {
   const real =
     await importOriginal<typeof import("../../builder-save/schema-activity")>();
   return {
     ...real,
-    recordSchemaSave: (...args: Parameters<typeof real.recordSchemaSave>) =>
-      activityFails.now
-        ? Promise.reject(new Error("the activity row would not write"))
-        : real.recordSchemaSave(...args),
+    recordSchemaSave: (...args: Parameters<typeof real.recordSchemaSave>) => {
+      if (!activityFails.now) return real.recordSchemaSave(...args);
+      activityFails.failures.push({ inTransaction: args[0].inTransaction() });
+      return Promise.reject(new Error("the activity row would not write"));
+    },
   };
+});
+
+// The check a collection's or a Single's create makes of the table its file
+// built, made to fail by the tests of a create that ran its file and then
+// failed: the registry then records the create as failed.
+const tableCheckFails = vi.hoisted(() => ({ now: false }));
+vi.mock("../../services/created-table-shape", async importOriginal => {
+  const real =
+    await importOriginal<typeof import("../../services/created-table-shape")>();
+  return {
+    ...real,
+    columnsTheCreateLeftOut: (
+      ...args: Parameters<typeof real.columnsTheCreateLeftOut>
+    ) =>
+      tableCheckFails.now
+        ? Promise.reject(new Error("the table's columns would not read"))
+        : real.columnsTheCreateLeftOut(...args),
+  };
+});
+
+// A field group's companion, the step after its file, made to fail the same way.
+const companionFails = vi.hoisted(() => ({ now: false }));
+vi.mock(
+  "../../../field-groups/services/field-group-table-provisioning",
+  async importOriginal => {
+    const real =
+      await importOriginal<
+        typeof import("../../../field-groups/services/field-group-table-provisioning")
+      >();
+    return {
+      ...real,
+      reconcileComponentCompanion: (
+        ...args: Parameters<typeof real.reconcileComponentCompanion>
+      ) =>
+        companionFails.now
+          ? Promise.reject(new Error("the companion would not provision"))
+          : real.reconcileComponentCompanion(...args),
+    };
+  }
+);
+
+// The journal's own insert, made to fail by the test of a create whose row
+// cannot be written: every other write of the ledger is the real one.
+const journalInsertFails = vi.hoisted(() => ({ now: false }));
+vi.mock("../../events/schema-events-repository", async importOriginal => {
+  const real =
+    await importOriginal<
+      typeof import("../../events/schema-events-repository")
+    >();
+  class SchemaEventsRepository extends real.SchemaEventsRepository {
+    override insertEvent(values: Record<string, unknown>): Promise<string> {
+      return journalInsertFails.now
+        ? Promise.reject(new Error("the journal row would not write"))
+        : super.insertEvent(values);
+    }
+  }
+  return { ...real, SchemaEventsRepository };
 });
 
 let projectRoot: string;
@@ -170,6 +233,10 @@ describe.each(getConfiguredTestDialects())(
 
     afterEach(async () => {
       activityFails.now = false;
+      activityFails.failures = [];
+      tableCheckFails.now = false;
+      companionFails.now = false;
+      journalInsertFails.now = false;
       await t?.destroy();
       vi.unstubAllEnvs();
       await rm(projectRoot, { recursive: true, force: true });
@@ -239,8 +306,10 @@ describe.each(getConfiguredTestDialects())(
         fields: [{ name: "name", type: "text" }],
       });
 
-      // The control: the save did fail, in its last transaction.
+      // The control: the save did fail, in its last transaction, at the
+      // activity row this test made fail and not for another reason.
       expect(refused.status).toBeGreaterThanOrEqual(400);
+      expect(activityFails.failures).toEqual([{ inTransaction: true }]);
       const rows = await journalRows();
       expect(
         rows.filter(row => row.scope?.kind === "collection"),
@@ -254,7 +323,9 @@ describe.each(getConfiguredTestDialects())(
 
     /** Add a field to `authors` as the Schema Builder's Save does. */
     async function addSummary(send: typeof attempt): Promise<Response> {
+      // Read as Owner and answered: the edit below is the Save, not a refusal of its read.
       const schema = await attempt("GET", "collections/schema/authors");
+      expect(schema.status, await schema.clone().text()).toBe(200);
       const { schemaVersion } = (await schema.json()) as {
         schemaVersion: number;
       };
@@ -308,8 +379,10 @@ describe.each(getConfiguredTestDialects())(
       activityFails.now = true;
       const refused = await addSummary(attempt);
 
-      // The control: the edit did fail, after its file.
+      // The control: the edit did fail, after its file, at the activity row
+      // this test made fail, in the transaction that records the file.
       expect(refused.status).toBeGreaterThanOrEqual(400);
+      expect(activityFails.failures).toEqual([{ inTransaction: true }]);
       const rows = await authorsRows();
       // The create's row alone.
       expect(rows, JSON.stringify(rows)).toHaveLength(1);
@@ -334,6 +407,108 @@ describe.each(getConfiguredTestDialects())(
         rows.filter(row => row.scope?.kind === "collection"),
         JSON.stringify(rows)
       ).toEqual([]);
+    });
+
+    /** The journal's rows filed under `kind` and `slug`. */
+    const rowsFor = async (kind: string, slug: string) =>
+      (await journalRows()).filter(
+        row => row.scope?.kind === kind && row.scope.slug === slug
+      );
+
+    /** The row of a create that ran its file and then failed, read alone. */
+    async function onlyFailedRow(kind: string, slug: string, reason: string) {
+      const rows = await rowsFor(kind, slug);
+      const seen = JSON.stringify(rows, null, 2);
+      // One row, the outcome the create's own check decided: never a
+      // success for a create the registry records as failed.
+      expect(rows, seen).toHaveLength(1);
+      expect(rows[0], seen).toMatchObject({
+        event: "ui_save",
+        status: "failed",
+        appliedBy: { kind: "person", userId: ownerId },
+      });
+      expect(rows[0].errorMessage, seen).toContain(reason);
+    }
+
+    it("records a Single create whose table check failed after its file ran as one failed row", async () => {
+      tableCheckFails.now = true;
+
+      await attempt("POST", "singles", {
+        slug: "notice",
+        label: "Notice",
+        fields: [{ name: "heading", type: "text" }],
+      });
+
+      await onlyFailedRow(
+        "single",
+        "notice",
+        "the table's columns would not read"
+      );
+    });
+
+    it("records a collection create whose table check failed after its file ran as one failed row", async () => {
+      tableCheckFails.now = true;
+
+      await attempt("POST", "collections", {
+        name: "authors",
+        label: "Author",
+        fields: [{ name: "name", type: "text" }],
+      });
+
+      await onlyFailedRow(
+        "collection",
+        "authors",
+        "the table's columns would not read"
+      );
+    });
+
+    it("records a field group create whose companion failed after its file ran as one failed row", async () => {
+      companionFails.now = true;
+
+      await attempt("POST", "field-groups", {
+        slug: "seo",
+        label: "SEO",
+        fields: [{ name: "title", type: "text" }],
+      });
+
+      await onlyFailedRow(
+        "component",
+        "seo",
+        "the companion would not provision"
+      );
+    });
+
+    it("records a field group create that landed as one row, naming who made it", async () => {
+      await send("POST", "field-groups", {
+        slug: "seo",
+        label: "SEO",
+        fields: [{ name: "title", type: "text" }],
+      });
+
+      const rows = await rowsFor("component", "seo");
+      expect(rows, JSON.stringify(rows)).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        event: "ui_save",
+        status: "success",
+        appliedBy: { kind: "person", userId: ownerId },
+      });
+    });
+
+    it("keeps a create whose journal row could not be written", async () => {
+      journalInsertFails.now = true;
+
+      // The create stands: its row is a record of it, not part of it.
+      await send("POST", "collections", {
+        name: "authors",
+        label: "Author",
+        fields: [{ name: "name", type: "text" }],
+      });
+
+      journalInsertFails.now = false;
+      const schema = await attempt("GET", "collections/schema/authors");
+      expect(schema.status, await schema.clone().text()).toBe(200);
+      const rows = await rowsFor("collection", "authors");
+      expect(rows, JSON.stringify(rows)).toEqual([]);
     });
   }
 );
