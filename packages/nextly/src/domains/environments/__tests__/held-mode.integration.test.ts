@@ -608,6 +608,19 @@ describe.each(getConfiguredTestDialects())(
         })
       ).toEqual({ success: true, held: true });
       expect(await countHeldQueuedEmails(adapter)).toBe(7);
+      // Sends with one key at once keep it once: the rest are repeats.
+      const together = await Promise.all(
+        Array.from({ length: 5 }, () =>
+          plugin.send({
+            to: "visitor@example.com",
+            subject: "Sent together",
+            html: "<p>Together</p>",
+            idempotencyKey: "together-1",
+          })
+        )
+      );
+      expect(together.filter(sent => sent.repeat === true)).toHaveLength(4);
+      expect(await countHeldQueuedEmails(adapter)).toBe(8);
       await forgetPluginSends(
         "plugin:hm-forms",
         { idempotencyKeys: ["submission-1"] },
@@ -618,7 +631,7 @@ describe.each(getConfiguredTestDialects())(
           }),
         }
       );
-      expect(await countHeldQueuedEmails(adapter)).toBe(6);
+      expect(await countHeldQueuedEmails(adapter)).toBe(7);
       const queued = await email.queue({
         to: "someone@example.com",
         subject: "Welcome",
@@ -635,10 +648,10 @@ describe.each(getConfiguredTestDialects())(
         { status: "held", lastError: "held" },
         { status: "held", lastError: "held" },
       ]);
-      expect(await countHeldQueuedEmails(adapter)).toBe(7);
+      expect(await countHeldQueuedEmails(adapter)).toBe(8);
       expect(await emailDeliveries(adapter)).toBe(0);
       expect(await countHeldWaiting(adapter)).toEqual([
-        { kind: "email", count: 7 },
+        { kind: "email", count: 8 },
         { kind: "webhook-delivery", count: 3 },
       ]);
 
@@ -719,7 +732,7 @@ describe.each(getConfiguredTestDialects())(
       const again = recordingTransport();
       await drain(again.transport);
       expect(again.calls).toEqual([]);
-      expect(await countHeldQueuedEmails(getService("adapter"))).toBe(8);
+      expect(await countHeldQueuedEmails(getService("adapter"))).toBe(9);
 
       // The deploy that agrees with the stamp ends held mode, and sends none
       // of what was held: that waits for a person's choice.
@@ -745,7 +758,7 @@ describe.each(getConfiguredTestDialects())(
         { status: "held", lastError: "held" },
         { status: "held", lastError: "held" },
       ]);
-      expect(await countHeldQueuedEmails(released)).toBe(8);
+      expect(await countHeldQueuedEmails(released)).toBe(9);
       expect(await emailDeliveries(released)).toBe(0);
     }, 300_000);
 
@@ -871,8 +884,10 @@ describe.each(getConfiguredTestDialects())(
         })
       );
       expect(early.state).toBe("waiting");
-      await vi.waitFor(async () =>
-        expect(await queuedEmailState(adapter, early.id)).toBe("held")
+      await vi.waitFor(
+        async () =>
+          expect(await queuedEmailState(adapter, early.id)).toBe("held"),
+        { timeout: 15_000 }
       );
       // What it sends itself is held.
       const email = getService("emailService") as EmailService;
@@ -889,8 +904,17 @@ describe.each(getConfiguredTestDialects())(
       // preview's held email.
       await start(live, LIVE);
       const sent = recordingTransport();
-      await drain(sent.transport);
       // Its two events' deliveries, the one fanned out before and the one not.
+      // The second is made by this drain's fan-out, and where the database
+      // keeps whole seconds it can fall due just after the pass looked, so
+      // the next pass sends it: drained until both have gone.
+      await vi.waitFor(
+        async () => {
+          await drain(sent.transport);
+          expect(sent.calls.length).toBeGreaterThanOrEqual(2);
+        },
+        { timeout: 15_000, interval: 1_100 }
+      );
       expect(sent.calls).toEqual([
         "https://receiver.example.com/hook",
         "https://receiver.example.com/hook",

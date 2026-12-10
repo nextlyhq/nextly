@@ -16,6 +16,7 @@ import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import type { RequestActor } from "../../../auth/request-actor";
 import { toDbError } from "../../../database/errors";
+import { getDialectTables } from "../../../database/index";
 import { getStaticRelations } from "../../../database/static-relations";
 import { NextlyError } from "../../../errors";
 import {
@@ -46,6 +47,11 @@ import { runReadsInTransaction } from "../../../shared/lib/read-transaction-scop
 import { requireFilterValue } from "../../../shared/lib/require-filter-value";
 import { runAdapterTransaction } from "../../../shared/lib/run-adapter-transaction";
 import { rowLockServer } from "../../audit/audit-log-writer";
+import {
+  type PrincipalDigestDb,
+  principalDigestTablesOf,
+  readPrincipalDigests,
+} from "../../audit/principal-digest";
 import type { HeldGate } from "../../environments/held/gate";
 import { pluginSettingsSecrets } from "../../plugins/settings-service";
 import { warnQuietly } from "../../retention/safe-log";
@@ -80,6 +86,7 @@ import {
   type HeldPageDb,
   holdQueuedEmail,
   type QueuedEmail,
+  type QueuedEmailInput,
   type QueuedEmailState,
   type QueuedMessage,
   queuedEmailState,
@@ -2385,40 +2392,96 @@ export class EmailService extends BaseService {
     assertNoOpenTransaction(this.adapter, "email.send");
     if (checks.idempotencyKey !== undefined) {
       assertIdempotencyKey(checks.idempotencyKey);
-      const repeated = await this.heldRepeat(checks.idempotencyKey, message);
-      if (repeated) return repeated;
+      return this.keepHeldKeyed(message, checks, checks.idempotencyKey);
     }
     await this.store(message, checks, undefined, "email.send", true);
     return { success: true, held: true };
   }
 
   /**
-   * A keyed send a held site already kept: the same message is a repeat,
-   * answered as one and stored once; another message under the key is
-   * refused, as a send's claim refuses it. Undefined where the key is new.
+   * Keep a keyed send a held site was asked for, as its claim would when the
+   * site is not held: the key's message is kept once. The same message again
+   * is a repeat, answered as one and not stored; another message under the
+   * key is refused. The check and the store are one step: both run in one
+   * transaction under the digest key's lock, taken exclusive, so two sends
+   * with one key at once cannot both find it new.
    */
-  private async heldRepeat(
-    key: string,
-    message: QueuedMessage
-  ): Promise<EmailSendOutcome | undefined> {
-    const met = await heldKeyMeets(
-      this.adapter.getDrizzle<HeldPageDb>(),
-      emailQueueTableFor(this.dialect),
-      { scope: this.keyScope, dialect: this.dialect },
-      key,
-      // As it would be stored: a template's copies taken, so a retry of the
-      // same send compares equal to the one kept.
-      await this.sealed(message),
-      pluginSettingsSecrets(env)
+  private async keepHeldKeyed(
+    message: QueuedMessage,
+    checks: QueueChecks,
+    key: string
+  ): Promise<EmailSendOutcome> {
+    this.assertAttachable(message);
+    // As it is stored: a template's copies taken, so a retry of the same send
+    // compares equal to the one kept.
+    const sealed = await this.sealed(message);
+    const person = await this.assertQueueable(checks);
+    const secrets = pluginSettingsSecrets(env);
+    return runAdapterTransaction<EmailSendOutcome, TransactionContext>(
+      run => this.adapter.transaction(ctx => run(ctx)),
+      async tx => {
+        await readPrincipalDigests(
+          tx.getDrizzle<PrincipalDigestDb>(),
+          rowLockServer(this.adapter, this.dialect),
+          principalDigestTablesOf(getDialectTables(this.dialect)),
+          "exclusive",
+          secrets
+        );
+        const met = await heldKeyMeets(
+          tx.getDrizzle<HeldPageDb>(),
+          emailQueueTableFor(this.dialect),
+          { scope: this.keyScope, dialect: this.dialect },
+          key,
+          sealed,
+          secrets
+        );
+        if (met === "repeat") {
+          return { success: true, held: true, repeat: true };
+        }
+        if (met === "different-message") {
+          throw new NextlyError({
+            code: "CONFLICT",
+            publicMessage:
+              "This idempotency key was already used for a different message.",
+            logContext: { reason: "idempotency-key-reused" },
+          });
+        }
+        await storeQueuedEmail(tx, this.queuedInput(sealed, person, true));
+        return { success: true, held: true };
+      }
     );
-    if (met === "none") return undefined;
-    if (met === "repeat") return { success: true, held: true, repeat: true };
-    throw new NextlyError({
-      code: "CONFLICT",
-      publicMessage:
-        "This idempotency key was already used for a different message.",
-      logContext: { reason: "idempotency-key-reused" },
-    });
+  }
+
+  /**
+   * Refuse a private file this view may not attach before the email is
+   * queued: the attempt that sends it runs in the queue's own view, which no
+   * longer knows whose send it was.
+   */
+  private assertAttachable(message: QueuedMessage): void {
+    assertAttachableFiles(
+      message.kind === "template"
+        ? message.options.attachments
+        : message.send.attachments,
+      this.attachableFiles
+    );
+  }
+
+  /** What storing `sealed` for `person` writes, held or not. */
+  private queuedInput(
+    sealed: QueuedMessage,
+    person: PrincipalRef | null,
+    held: boolean
+  ): QueuedEmailInput {
+    return {
+      scope: this.keyScope,
+      message: sealed,
+      person,
+      secrets: pluginSettingsSecrets(env),
+      lockServer: rowLockServer(this.adapter, this.dialect),
+      dialect: this.dialect,
+      now: new Date(),
+      held,
+    };
   }
 
   /**
@@ -2432,25 +2495,9 @@ export class EmailService extends BaseService {
     operation: string,
     held: boolean
   ): Promise<QueuedEmail> {
-    // A private file this view may not attach is refused before it is
-    // queued: the attempt that sends it runs in the queue's own view, which
-    // no longer knows whose send it was.
-    assertAttachableFiles(
-      message.kind === "template"
-        ? message.options.attachments
-        : message.send.attachments,
-      this.attachableFiles
-    );
-    const input = (sealed: QueuedMessage, person: PrincipalRef | null) => ({
-      scope: this.keyScope,
-      message: sealed,
-      person,
-      secrets: pluginSettingsSecrets(env),
-      lockServer: rowLockServer(this.adapter, this.dialect),
-      dialect: this.dialect,
-      now: new Date(),
-      held,
-    });
+    this.assertAttachable(message);
+    const input = (sealed: QueuedMessage, person: PrincipalRef | null) =>
+      this.queuedInput(sealed, person, held);
     if (tx !== undefined) {
       const link = linkedTransaction(tx, operation);
       const stored = await link.run(async adapterTx => {

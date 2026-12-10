@@ -56,7 +56,11 @@ import { EMAIL_QUEUE_TABLE } from "../../schemas/email-queue/table-name";
 import type { emailQueueRecipientsMysql } from "../../schemas/email-queue-recipients/mysql";
 import type { emailQueueRecipientsPg } from "../../schemas/email-queue-recipients/postgres";
 import type { emailQueueRecipientsSqlite } from "../../schemas/email-queue-recipients/sqlite";
-import { rowLockStrength, type RowLockServer } from "../../shared/lib/row-lock";
+import {
+  rowLockStrength,
+  type RowLockServer,
+  type RowLockStrength,
+} from "../../shared/lib/row-lock";
 import { runAdapterTransaction } from "../../shared/lib/run-adapter-transaction";
 import {
   type PrincipalDigestDb,
@@ -1463,7 +1467,7 @@ const HELD_KEY_BATCH = 500;
 async function visitHeldMessages(
   db: HeldPageDb,
   queue: EmailQueueTables["queue"],
-  owner: { scope: string; dialect: string },
+  owner: HeldOwner,
   secrets: readonly string[],
   visit: (id: string, message: QueuedMessage | undefined) => boolean
 ): Promise<void> {
@@ -1493,7 +1497,7 @@ async function visitHeldMessages(
 export async function heldQueuedIdsWithKeys(
   db: HeldPageDb,
   queue: EmailQueueTables["queue"],
-  owner: { scope: string; dialect: string },
+  owner: HeldOwner,
   keys: readonly string[],
   secrets: readonly string[]
 ): Promise<string[]> {
@@ -1519,7 +1523,7 @@ export async function heldQueuedIdsWithKeys(
 export async function heldKeyMeets(
   db: HeldPageDb,
   queue: EmailQueueTables["queue"],
-  owner: { scope: string; dialect: string },
+  owner: HeldOwner,
   key: string,
   message: QueuedMessage,
   secrets: readonly string[]
@@ -1536,6 +1540,12 @@ export async function heldKeyMeets(
   return met;
 }
 
+/** Whose held emails a read is of: the caller's scope, on its database. */
+export interface HeldOwner {
+  scope: string;
+  dialect: RowLockServer["dialect"];
+}
+
 /** A held email's id and sealed message. */
 interface HeldMessageRow {
   id: string;
@@ -1548,7 +1558,10 @@ export interface HeldPageDb {
     from(table: unknown): {
       where(condition: unknown): {
         orderBy(order: unknown): {
-          limit(count: number): PromiseLike<unknown[]>;
+          limit(count: number): PromiseLike<unknown[]> & {
+            /** A locking read: on the Postgres and MySQL builders. */
+            for?(strength: RowLockStrength): PromiseLike<unknown[]>;
+          };
         };
       };
     };
@@ -1561,14 +1574,19 @@ export interface HeldPageDb {
  * scope is matched byte for byte, as every read of a caller's own emails is:
  * MySQL's default collation would match another caller's whose name differs
  * only by an accent or a case.
+ *
+ * A locking read where the server takes one: its readers run in a
+ * transaction that must see every held email committed before it, and on
+ * MySQL a plain read answers from the snapshot the transaction's first read
+ * took, which can predate one stored while it waited for its lock.
  */
 async function heldPage(
   db: HeldPageDb,
   queue: EmailQueueTables["queue"],
-  owner: { scope: string; dialect: string },
+  owner: HeldOwner,
   after: string | undefined
 ): Promise<HeldMessageRow[]> {
-  return (await db
+  const read = db
     .select({ id: queue.id, message: queue.message })
     .from(queue)
     .where(
@@ -1583,7 +1601,14 @@ async function heldPage(
       )
     )
     .orderBy(asc(queue.id))
-    .limit(HELD_KEY_BATCH)) as HeldMessageRow[];
+    .limit(HELD_KEY_BATCH);
+  const strength = rowLockStrength(
+    { dialect: owner.dialect },
+    "existence-check"
+  );
+  return (await (strength !== null && read.for
+    ? read.for(strength)
+    : read)) as HeldMessageRow[];
 }
 
 /**
