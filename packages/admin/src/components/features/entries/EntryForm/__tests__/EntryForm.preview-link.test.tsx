@@ -76,8 +76,13 @@ beforeEach(() => {
   reads = holdMountReads();
 });
 afterEach(async () => {
-  await reads.settle();
-  reads.restore();
+  try {
+    await reads.settle();
+  } finally {
+    // Even when settling gives up, so the next test wraps the setup's `fetch`
+    // rather than this one's leftover hold.
+    reads.restore();
+  }
 });
 
 function renderForm(children?: ReactNode) {
