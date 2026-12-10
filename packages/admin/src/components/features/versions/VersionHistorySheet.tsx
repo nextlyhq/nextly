@@ -383,6 +383,8 @@ export function VersionHistorySheet({
       // The version's language, so one that holds none restores only its
       // shared fields on a translated document.
       versionLocale: detail.data.locale,
+      // And so does another language's, handed over for a shared field.
+      ...(editor.locale ? { editorLocale: editor.locale } : {}),
     });
   }, [confirmingRestore, editor, detail.data, viewedWithheld, removedFields]);
 
@@ -405,10 +407,18 @@ export function VersionHistorySheet({
     );
     if (!asked) return;
     setSearchParams({ [RESTORE_PARAM]: null }, { replace: true });
-    if (!offersRestore) return;
+    // A translation page hands over another language's version for one shared
+    // field, which changes every language and so is restored here; its
+    // translated fields stay listed and can't be chosen.
+    const sharedHandOff =
+      canRestore &&
+      editor !== undefined &&
+      asked.kind === "field" &&
+      !editor.translatable?.has(asked.name);
+    if (!offersRestore && !sharedHandOff) return;
     setRestoreOnly(asked.kind === "field" ? asked.name : undefined);
     setConfirmingRestore(true);
-  }, [open, selected, detail.data, offersRestore]);
+  }, [open, selected, detail.data, offersRestore, canRestore, editor]);
 
   const restoreChosen = useCallback(
     (names: string[]) => {

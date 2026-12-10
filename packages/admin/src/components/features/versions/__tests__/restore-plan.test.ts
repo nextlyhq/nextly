@@ -331,6 +331,43 @@ describe("restorePlan, a version that holds no language on a translated document
   });
 });
 
+describe("restorePlan, another language's version in this editor", () => {
+  it("restores its shared fields only, its translated ones staying with its language", () => {
+    const rows = restorePlan(
+      input({
+        translatable: new Set(["title"]),
+        versionLocale: "es",
+        editorLocale: "en",
+      })
+    );
+
+    // The Spanish title is never put into the English editor's title.
+    expect(rows.find(row => row.name === "title")).toMatchObject({
+      chosen: false,
+      disabled: "other-language",
+      reason: "Restored on its language's translation page",
+    });
+    expect(rows.find(row => row.name === "title")?.value).toBeUndefined();
+    expect(rows.find(row => row.name === "views")).toMatchObject({
+      chosen: true,
+      shared: true,
+      value: 1,
+    });
+  });
+
+  it("restores a version of the editor's own language in full", () => {
+    const rows = restorePlan(
+      input({
+        translatable: new Set(["title"]),
+        versionLocale: "en",
+        editorLocale: "en",
+      })
+    );
+
+    expect(rows.every(row => row.chosen)).toBe(true);
+  });
+});
+
 describe("restoresInEditor", () => {
   it("restores a version of the language being edited", () => {
     expect(restoresInEditor("es", "es")).toBe(true);

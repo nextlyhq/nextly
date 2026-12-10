@@ -29,7 +29,8 @@ export type RestoreRowDisabled =
   | "hidden"
   | "read-only"
   | "removed"
-  | "no-language";
+  | "no-language"
+  | "other-language";
 
 /** One field the version holds differently from the editor. */
 export interface RestoreRow {
@@ -78,6 +79,12 @@ export interface RestorePlanInput {
    * restore of it does.
    */
   versionLocale?: string | null;
+  /**
+   * The language the editor writes. A version of another language is restored
+   * here only for its shared fields (a translation page hands one over), as
+   * its translated values belong to that language.
+   */
+  editorLocale?: string;
 }
 
 /** The reasons R-8 gives the person, as they read them. */
@@ -86,6 +93,7 @@ const REASONS: Record<RestoreRowDisabled, string> = {
   "read-only": "You can't edit this field",
   removed: "No longer in this content type",
   "no-language": "This version holds no language for this field",
+  "other-language": "Restored on its language's translation page",
 };
 
 export function restorePlan(input: RestorePlanInput): RestoreRow[] {
@@ -156,6 +164,16 @@ function rowFor(
   // language, so it is never put into the language being edited.
   if (input.versionLocale === null && input.translatable?.has(name) === true) {
     return { ...base, ...disabledAs("no-language") };
+  }
+  // Likewise a translated value of another language's version: it belongs to
+  // that language, never to the one this editor writes.
+  if (
+    typeof input.versionLocale === "string" &&
+    input.editorLocale !== undefined &&
+    input.versionLocale !== input.editorLocale &&
+    input.translatable?.has(name) === true
+  ) {
+    return { ...base, ...disabledAs("other-language") };
   }
   // A field the person may read but not change now keeps the version's value:
   // what stops the change (another editor holding the document, a condition)
