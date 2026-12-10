@@ -175,8 +175,8 @@ test.describe("moving fields in the Builder outline", () => {
   });
 
   // In afterEach, so it runs when a test fails too. The migration files the
-  // writes leave stay in the playground's ignored migrations folder: the
-  // server's ledger records them as applied.
+  // writes leave stay until the run ends, owed to its teardown by
+  // `createRuntimeCollection`: the server's ledger records them as applied.
   test.afterEach(async ({ page }) => {
     await removeRuntimeCollection(page.request, slug);
   });

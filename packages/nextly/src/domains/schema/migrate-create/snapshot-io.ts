@@ -483,15 +483,24 @@ export async function recordedSnapshotNames(
     .filter(f => f.endsWith(".snapshot.json"))
     .sort();
   if (snapshots.length === 0) return [];
-  const migrations = (await filesIn(dirname(metaDir))).filter(f =>
-    f.endsWith(".sql")
+  // Every name a `.sql` file can be the migration file of: each part of its
+  // name before a dot (`<name>.sql`, `<name>.<dialect>.sql`), so each snapshot
+  // is looked up once rather than compared with every file, which grew with
+  // the square of the history.
+  const written = new Set<string>();
+  for (const file of await filesIn(dirname(metaDir))) {
+    if (!file.endsWith(".sql")) continue;
+    for (
+      let dot = file.indexOf(".");
+      dot !== -1;
+      dot = file.indexOf(".", dot + 1)
+    ) {
+      written.add(file.slice(0, dot));
+    }
+  }
+  return snapshots.filter(snapshot =>
+    written.has(snapshot.slice(0, -".snapshot.json".length))
   );
-  return snapshots.filter(snapshot => {
-    const base = snapshot.slice(0, -".snapshot.json".length);
-    return migrations.some(
-      file => file === `${base}.sql` || file.startsWith(`${base}.`)
-    );
-  });
 }
 
 /**

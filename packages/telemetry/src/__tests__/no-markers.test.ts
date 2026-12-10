@@ -142,7 +142,7 @@ describe("no marker leaves in any payload", () => {
     cli.capture("command_run", {
       command: "migrate",
       alias: false,
-      role: "local",
+      environment: "local",
       exit_code: 1,
       error_code: m(markedError.message),
       duration_ms: 31,
@@ -150,7 +150,7 @@ describe("no marker leaves in any payload", () => {
     cli.capture("command_run", {
       command: m(project.path),
       alias: false,
-      role: "local",
+      environment: "local",
     });
     running.capture("admin_first_opened", {
       heard_from: m(project.email),

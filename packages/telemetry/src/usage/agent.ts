@@ -6,11 +6,13 @@ import { isMarkerSet, type Env } from "./env-flags.js";
 // Who ran the installer or the CLI: a person, or a coding agent and which.
 //
 // `AI_AGENT` comes first: it is the variable agents set to name themselves,
-// so when it names an agent that name wins over any other marker. Then each
-// known agent's own variables, in the order `@vercel/detect-agent` 1.2.7
-// checks them (read 2026-11-27), so Nextly reports the same agent that
-// library would. A name not on the catalog's fixed list is sent as `other`:
-// `AI_AGENT` is free text, and free text never leaves the machine.
+// so when it names an agent on the list that name wins over any other marker.
+// Agents may add a version to the name (Claude Code sends
+// `claude-code_2-1-337_agent`), so the part before the first `_` is read too.
+// Then each known agent's own variables, in the order `@vercel/detect-agent`
+// 1.2.7 checks them (read 2026-11-27). A run with an `AI_AGENT` name not on
+// the catalog's fixed list and no known marker is sent as `other`: `AI_AGENT`
+// is free text, and free text never leaves the machine.
 
 export interface RunBy {
   run_by: "person" | "agent";
@@ -65,20 +67,34 @@ const AGENT_MARKERS: readonly AgentMarker[] = [
   },
 ];
 
+/** Claude Code's Cowork names itself as Claude Code and adds its own marker. */
+function coworkOrSelf(agent: AgentName, env: Env): AgentName {
+  return agent === "claude" && isMarkerSet(env.CLAUDE_CODE_IS_COWORK)
+    ? "cowork"
+    : agent;
+}
+
 /** Devin marks its machines with this file rather than a variable. */
 const DEVIN_MARKER_FILE = "/opt/.devin";
 
 /** `AI_AGENT`'s spellings that mean an agent on the list under another name. */
 const AI_AGENT_ALIASES: Readonly<Record<string, AgentName>> = {
   "github-copilot-cli": "github-copilot",
+  "claude-code": "claude",
 };
 
-function knownAgent(name: string): AgentName {
-  const normalised = name.trim().toLowerCase();
-  const alias = AI_AGENT_ALIASES[normalised];
+function listedName(name: string): AgentName | undefined {
+  const alias = AI_AGENT_ALIASES[name];
   if (alias) return alias;
-  const found = AGENT_NAMES.find(known => known === normalised);
-  return found ?? "other";
+  return AGENT_NAMES.find(known => known !== "other" && known === name);
+}
+
+/** The listed agent `AI_AGENT` names, whole or before its first `_`. */
+function knownAgent(name: string): AgentName | undefined {
+  const normalised = name.trim().toLowerCase();
+  return (
+    listedName(normalised) ?? listedName(normalised.split("_", 1)[0] ?? "")
+  );
 }
 
 export interface DetectAgentOptions {
@@ -90,13 +106,14 @@ export interface DetectAgentOptions {
 export function detectAgent(env: Env, opts: DetectAgentOptions = {}): RunBy {
   // Read like any marker: `0`, `false` or nothing means no agent.
   const named = env.AI_AGENT;
-  if (named !== undefined && isMarkerSet(named)) {
-    return { run_by: "agent", agent: knownAgent(named) };
-  }
+  const namesAgent = named !== undefined && isMarkerSet(named);
+  const listed = namesAgent ? knownAgent(named) : undefined;
+  if (listed) return { run_by: "agent", agent: coworkOrSelf(listed, env) };
 
   for (const marker of AGENT_MARKERS) {
     if (marker.matches(env)) return { run_by: "agent", agent: marker.agent };
   }
+  if (namesAgent) return { run_by: "agent", agent: "other" };
 
   const fileExists = opts.fileExists ?? existsSync;
   try {

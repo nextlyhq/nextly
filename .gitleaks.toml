@@ -50,4 +50,8 @@ paths = [
   '''packages/nextly/src/domains/audit/__tests__/kind-facts\.test\.ts$''',
   '''packages/nextly/src/domains/audit/__tests__/no-values-in-rows\.integration\.test\.ts$''',
   '''packages/nextly/src/api/dashboard\.test\.ts$''',
+  # The thumbnail command's tests put a signed-URL-shaped query string on a
+  # fake storage address, to show the command never prints or keeps it. The
+  # shape is the point of the tests; it is not a real credential.
+  '''packages/nextly/src/cli/commands/__tests__/media-make-thumbnails\.test\.ts$''',
 ]

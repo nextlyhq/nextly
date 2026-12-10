@@ -1,4 +1,10 @@
-import type { ErrorCode } from "./events.js";
+import type { INSTALL_ERROR_CODES } from "./usage/catalog.js";
+
+/** The installer's fixed error codes for a failure; a cancel is not one. */
+export type ErrorCode = Exclude<
+  (typeof INSTALL_ERROR_CODES)[number],
+  "cancelled"
+>;
 
 export type ClassifyScope =
   | "install"
