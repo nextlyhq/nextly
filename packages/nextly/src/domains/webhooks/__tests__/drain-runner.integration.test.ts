@@ -27,10 +27,17 @@ import { recordEvent } from "../record-event";
 import type { ResolvedWebhookRetentionConfig } from "../retention-config";
 import type { RetentionGateStore } from "../../../domains/retention/gate";
 import { runWebhookDrain } from "../drain-runner";
+import type { HeldGate } from "../../environments/held/gate";
 
 process.env.DB_DIALECT = "sqlite";
 
 const NOW = new Date("2026-07-19T12:00:00.000Z");
+// A site that is not held: these drains are about delivery, and this
+// suite registers no environment to decide one.
+const NOT_HELD: HeldGate = {
+  now: async () => ({ held: false, holdsWaiting: false, knownCopy: false }),
+  known: () => ({ held: false, holdsWaiting: false, knownCopy: false }),
+};
 // A Standard Webhooks secret shape; stored verbatim here because the test
 // injects an identity `decryptSecret`, so no NEXTLY_SECRET is needed.
 const SECRET = `whsec_${Buffer.from("secretkey").toString("base64")}`;
@@ -129,6 +136,7 @@ describe("runWebhookDrain (real SQLite)", () => {
       transport,
       now: () => NOW,
       decryptSecret: ct => ct,
+      held: NOT_HELD,
     });
 
     expect(result.deliveriesCreated).toBe(1);
@@ -152,6 +160,7 @@ describe("runWebhookDrain (real SQLite)", () => {
       transport,
       now: () => NOW,
       decryptSecret: ct => ct,
+      held: NOT_HELD,
       maxRounds: 1,
       deliverBatchSize: 2,
     });
@@ -165,6 +174,7 @@ describe("runWebhookDrain (real SQLite)", () => {
       transport,
       now: () => NOW,
       decryptSecret: ct => ct,
+      held: NOT_HELD,
       deliverBatchSize: 2,
     });
 
@@ -187,6 +197,7 @@ describe("runWebhookDrain (real SQLite)", () => {
       transport,
       now: () => NOW,
       decryptSecret: ct => ct,
+      held: NOT_HELD,
       maxRounds: 1,
       fanOutBatchSize: 2,
     });
@@ -218,6 +229,7 @@ describe("runWebhookDrain (real SQLite)", () => {
       transport,
       now: clock,
       decryptSecret: ct => ct,
+      held: NOT_HELD,
       maxDurationMs: 25_000,
     });
 
@@ -256,6 +268,7 @@ describe("runWebhookDrain (real SQLite)", () => {
       transport,
       now: () => NOW,
       decryptSecret: ct => ct,
+      held: NOT_HELD,
       retention: { policy, prune: { adapter, now: () => NOW }, gate },
     });
 
@@ -290,6 +303,7 @@ describe("runWebhookDrain (real SQLite)", () => {
       transport,
       now: () => NOW,
       decryptSecret: ct => ct,
+      held: NOT_HELD,
     });
 
     expect(result.pruned).toEqual({
@@ -316,6 +330,7 @@ describe("runWebhookDrain (real SQLite)", () => {
       transport,
       now: () => NOW,
       decryptSecret: ct => ct,
+      held: NOT_HELD,
     });
 
     // The event is marked fanned out, but with no subscriber no delivery is

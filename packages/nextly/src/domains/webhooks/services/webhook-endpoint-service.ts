@@ -1059,7 +1059,8 @@ export class WebhookEndpointService extends BaseService {
       .where(
         and(
           eq(this.deliveries.webhookId, webhookId),
-          inArray(this.deliveries.status, ["pending", "retrying"])
+          // A held delivery too: turned off, it must not go out later.
+          inArray(this.deliveries.status, ["pending", "retrying", "held"])
         )
       );
   }

@@ -30,6 +30,9 @@ export type ServiceType =
   // The site's "Share anonymous usage data" switch; its handler owns its auth
   // (@experimental).
   | "usageData"
+  // Whether the site is held, for the admin's held banner; its handler owns
+  // its auth (@experimental).
+  | "environment"
   | "languages"
   | "pluginSettings"
   | "previewLinks"

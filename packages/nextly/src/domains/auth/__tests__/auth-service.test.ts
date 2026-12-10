@@ -10,6 +10,7 @@ import {
 } from "../../../__tests__/fixtures/db";
 import { userFactory } from "../../../__tests__/fixtures/users";
 import { hashPassword } from "../../../auth/password";
+import type { EmailService } from "../../email/services/email-service";
 import { AuthService } from "../services/auth-service";
 
 // Test constants
@@ -431,6 +432,29 @@ describe("AuthService", () => {
       expect(tokens).toHaveLength(1);
       expect(tokens[0].expires).toBeInstanceOf(Date);
       expect(tokens[0].expires.getTime()).toBeGreaterThan(Date.now());
+    });
+
+    it("treats a reset email a held site kept unsent as not delivered, and returns the token outside production", async () => {
+      const email = "held@test.com";
+      await testDb.db
+        .insert(testDb.schema.users)
+        .values(userFactory({ email }));
+      // The send service as a held site answers it: taken, and held.
+      const heldSend = {
+        sendPasswordResetEmail: async () => ({ success: true, held: true }),
+      } as unknown as EmailService;
+      const held = new AuthService(testDb.adapter, testLogger, heldSend);
+      expect((await held.generatePasswordResetToken(email)).token).toHaveLength(
+        EXPECTED_TOKEN_LENGTH
+      );
+      // The control: a delivered email keeps the token off the response.
+      const sent = {
+        sendPasswordResetEmail: async () => ({ success: true }),
+      } as unknown as EmailService;
+      const delivered = new AuthService(testDb.adapter, testLogger, sent);
+      expect(
+        (await delivered.generatePasswordResetToken(email)).token
+      ).toBeUndefined();
     });
 
     it("should not reveal if email doesn't exist (security)", async () => {

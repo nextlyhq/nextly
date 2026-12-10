@@ -163,6 +163,14 @@ function storedTokenHash(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
+/**
+ * Whether a send reached its recipient: it succeeded, and was not kept
+ * unsent by a held site, which takes the email and sends nothing.
+ */
+function reachedRecipient(result: { success: boolean; held?: true }): boolean {
+  return result.success && result.held !== true;
+}
+
 export class AuthService extends BaseService {
   readonly emailService?: EmailService;
 
@@ -669,7 +677,7 @@ export class AuthService extends BaseService {
             // Names the staff user on the delivery records.
             { path: options?.redirectPath, staffUserId: String(user.id) }
           );
-          delivered = result.success;
+          delivered = reachedRecipient(result);
           if (!delivered) {
             this.logger.error("Password reset email was not delivered", {
               event: "auth.password_reset.email_failed",
@@ -993,7 +1001,7 @@ export class AuthService extends BaseService {
         // Names the staff user on the delivery records.
         { path: redirectPath, staffUserId: recipient.id }
       );
-      delivered = result.success;
+      delivered = reachedRecipient(result);
       if (!delivered) {
         this.logger.error("Email verification message was not delivered", {
           event: "auth.email_verification.email_failed",

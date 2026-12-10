@@ -138,6 +138,7 @@ export {
   MoreHorizontal,
   MoreVertical,
   Music,
+  OctagonAlert, // The held banner: the site is held
   Package, // Collection Settings: icon picker
   Paintbrush, // Rich text editor: background color
   PanelLeft,

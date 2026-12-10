@@ -208,6 +208,8 @@ export const WEBHOOK_DELIVERY_STATUSES = [
   "processing",
   "delivered",
   "retrying",
+  // Kept unsent while the site is held.
+  "held",
   "failed",
 ] as const;
 

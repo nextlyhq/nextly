@@ -644,7 +644,10 @@ const EMAIL_TEMPLATE_METHODS: Record<
         variables ?? {},
         draft
       );
-      return respondAction(sendOutcomeMessage(result.success), { ...result });
+      return respondAction(
+        sendOutcomeMessage(result.success, result.held === true),
+        { ...result }
+      );
     },
   },
   testSendTarget: {

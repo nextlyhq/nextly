@@ -67,6 +67,7 @@ const HEALTHY: SystemHealthData = {
   version: "1.2.3",
   latest: { status: "latest", version: "1.2.3" },
   environment: { production: false },
+  held: { held: false },
   database: { dialect: "sqlite", encryption: "not-applicable", exposed: false },
   migrations: { status: "ok", failed: 0, pending: 0 },
   schemaChanges: { failed: [], more: 0 },

@@ -188,6 +188,15 @@ async function decideSiteEnvironmentAtStart(): Promise<void> {
       "../domains/environments/current"
     );
     await currentSiteEnvironment();
+    // A held site on a copy of a database holds what the copy brought with
+    // it waiting, before a jobs pass or a drain could reach it. Asking the
+    // gate settles a database a held copy marked, on a site that is not held.
+    const [{ holdWaitingAtStart, siteHeldWork }, { siteHeldGate }] =
+      await Promise.all([
+        import("../domains/environments/held/at-start"),
+        import("../domains/environments/held/gate"),
+      ]);
+    await holdWaitingAtStart(siteHeldGate, siteHeldWork());
   } catch (error) {
     try {
       getService("logger").warn(
