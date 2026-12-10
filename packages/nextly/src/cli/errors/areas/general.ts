@@ -75,6 +75,17 @@ export const GENERAL_CODES = defineCodes({
         },
       },
       {
+        // A built command's input flags that can't be taken as the operation's input: `--data`
+        // that is not one JSON object, a field the input does not take, or one given twice.
+        code: "INVALID_INPUT",
+        reason: "operation-input-flags",
+        describe: error => ({
+          what: error.publicMessage,
+          why: "A command from the operation list takes its input from `--data` and from a flag per field, and the two together must make one JSON object of fields the operation takes.",
+          next: "Correct the input as the message says, then run the command again; its `--help` lists the flags it takes.",
+        }),
+      },
+      {
         // What is left of INVALID_INPUT once every code reading a reason or a shape has had it:
         // still a refusal of the input, never a fault in Nextly.
         code: "INVALID_INPUT",
