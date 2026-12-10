@@ -532,6 +532,16 @@ describe("S3StorageAdapter.upload — how long a stored file may be kept", () =>
     );
   });
 
+  it("reads a private directive that names fields as private too", async () => {
+    expect(await cacheHeaderOf('private="Set-Cookie", max-age=0', true)).toBe(
+      "private, max-age=31536000, immutable"
+    );
+  });
+
+  it("keeps an empty setting, which stores no header, as it is", async () => {
+    expect(await cacheHeaderOf("", true)).toBe("");
+  });
+
   it("keeps a setting that lets no cache store the file, as it is", async () => {
     expect(await cacheHeaderOf("no-store", true)).toBe("no-store");
     uploaded.length = 0;

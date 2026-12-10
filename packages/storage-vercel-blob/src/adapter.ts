@@ -948,17 +948,6 @@ export class VercelBlobStorageAdapter implements IStorageAdapter {
   // ============================================================
 
   /**
-   * Build pathname for Vercel Blob upload.
-   *
-   * Creates pathname in format: {folder}/{filename}
-   * If no folder is provided, uses the filename directly.
-   *
-   * @param filename - Original filename (will be sanitized)
-   * @param folder - Optional folder/prefix for organizing uploads
-   * @returns Generated pathname
-   * @throws Error if folder fails sanitization
-   */
-  /**
    * How long, in seconds, browsers and the CDN may keep an upload. A file
    * that is never rewritten is kept a year, whatever the setting for
    * originals, but only when its path is unique: without the random suffix
@@ -971,6 +960,17 @@ export class VercelBlobStorageAdapter implements IStorageAdapter {
       : this.resolvedConfig.cacheControlMaxAge;
   }
 
+  /**
+   * Build pathname for Vercel Blob upload.
+   *
+   * Creates pathname in format: {folder}/{filename}
+   * If no folder is provided, uses the filename directly.
+   *
+   * @param filename - Original filename (will be sanitized)
+   * @param folder - Optional folder/prefix for organizing uploads
+   * @returns Generated pathname
+   * @throws Error if folder fails sanitization
+   */
   private buildPathname(filename: string, folder?: string): string {
     const sanitized = this.sanitizeFilename(filename);
     if (!folder) return sanitized;

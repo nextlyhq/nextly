@@ -103,11 +103,17 @@ const PRIVATE_CACHE_CONTROL = "private, no-store";
  * @param configured - The adapter's Cache-Control for originals
  */
 function immutableCacheControl(configured: string): string {
-  const directives = configured
+  // Each directive by its name alone, so `private="Set-Cookie"` reads as
+  // `private`.
+  const names = configured
     .split(",")
-    .map(directive => directive.trim().toLowerCase());
-  if (directives.includes("no-store")) return configured;
-  const scope = directives.includes("private") ? "private" : "public";
+    .map(directive => directive.split("=")[0].trim().toLowerCase());
+  // An empty setting stores no header at all, and `no-store` lets no cache
+  // keep a copy: neither is widened.
+  if (configured.trim() === "" || names.includes("no-store")) {
+    return configured;
+  }
+  const scope = names.includes("private") ? "private" : "public";
   return `${scope}, max-age=31536000, immutable`;
 }
 
