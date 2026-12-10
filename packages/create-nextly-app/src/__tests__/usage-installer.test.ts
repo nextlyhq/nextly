@@ -602,19 +602,18 @@ describe("--no-telemetry", () => {
     expect(env).not.toContain("NEXTLY_TELEMETRY_DISABLED");
   });
 
-  it("keeps the next `nextly` command off on the same machine: neither client makes a request", async () => {
+  it("keeps the next `nextly` command off on the same machine: it makes no request", async () => {
     await runWith([...YES, "--no-telemetry"]);
     const machine = telemetry.readMachineUsage({ cwd: settings });
     expect(machine.enabled).toBe(false);
-    // Every request either client could make goes through the global fetch
-    // (posthog-node, which today's `nextly` sends through, calls it too),
-    // answered here so nothing leaves the machine.
+    // Every request the CLI's client could make goes through the global
+    // fetch, answered here so nothing leaves the machine.
     const requests = vi
       .spyOn(globalThis, "fetch")
       .mockImplementation(async () => new Response("{}"));
     vi.spyOn(process.stderr, "write").mockImplementation(() => true);
 
-    /** One `nextly` command's usage data, as each client sends it. */
+    /** One `nextly` command's usage data, as the CLI sends it. */
     async function nextlyCommand(folder: string): Promise<void> {
       const stored = telemetry.readMachineUsage({ cwd: folder });
       const cli = telemetry.openToolsUsage({
@@ -627,45 +626,25 @@ describe("--no-telemetry", () => {
       cli.capture("command_run", {
         command: "dev",
         alias: false,
-        role: "none",
+        environment: "none",
       });
       await cli.flush();
-      await telemetry.init({
-        cliName: "nextly",
-        cliVersion: "0.0.2-alpha.84",
-        env: {},
-        isTty: true,
-        cwdOverride: folder,
-      });
-      telemetry.capture("command_started", { command: "dev", flags_count: 0 });
-      await telemetry.shutdown();
     }
 
     await nextlyCommand(settings);
     expect(requests).not.toHaveBeenCalled();
 
-    // The control: the same command on a machine left on reaches the network
-    // through both clients, so the zero above is the setting's doing.
+    // The control: the same command on a machine left on reaches the
+    // network, so the zero above is the setting's doing.
     await nextlyCommand(await settingsIn(path.join(dir, "elsewhere")));
-    const hosts = requests.mock.calls.map(([url]) => new URL(String(url)).host);
-    // One request from each client at least.
-    expect(hosts.length).toBeGreaterThanOrEqual(2);
+    expect(requests).toHaveBeenCalled();
   });
 });
 
 describe("after `nextly telemetry disable` on this machine", () => {
   it("the installer stays off until `nextly telemetry enable`", async () => {
-    vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     // What `nextly telemetry disable` runs, on the same settings folder.
-    await telemetry.init({
-      cliName: "nextly",
-      cliVersion: "0.0.2-alpha.84",
-      env: {},
-      isTty: true,
-      cwdOverride: settings,
-    });
-    telemetry.setEnabled(false);
-    vi.mocked(process.stderr.write).mockRestore();
+    telemetry.saveMachineUsageOff({ cwd: settings });
 
     const off = await runWith([...YES, "--json"]);
     expect(off.code, off.stderr).toBe(0);
@@ -676,7 +655,8 @@ describe("after `nextly telemetry disable` on this machine", () => {
       await readFile(path.join(work, "my-site", ".env"), "utf8")
     ).toContain("NEXTLY_USAGE_DATA_START=off");
 
-    telemetry.setEnabled(true);
+    // What `nextly telemetry enable` runs.
+    telemetry.saveMachineUsageOn({ cwd: settings });
     const on = await runWith([
       "again",
       "--yes",
