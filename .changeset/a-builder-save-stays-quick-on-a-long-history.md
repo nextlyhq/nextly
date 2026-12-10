@@ -30,4 +30,4 @@
 "@nextlyhq/mcp": patch
 ---
 
-A Schema Builder save stays quick on a long migration history. The running server reads each migration file once while it stays as it was, rather than on every save, and a save's preview links the history into its scratch folder rather than copying every snapshot. Under `next dev`, the worker Next.js starts to compute a page's static params no longer applies pending migrations at its start, holding the schema lock while the server's Builder saves needed it.
+A Schema Builder save stays quick on a long migration history. The running server reads each migration file once while it stays as it was, rather than on every save, and a save's preview links the history into its scratch folder rather than copying every snapshot.

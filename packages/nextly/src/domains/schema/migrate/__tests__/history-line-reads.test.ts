@@ -2,11 +2,12 @@
  * How often the history's line reads each snapshot. Every Schema Builder save
  * reads the line, and every migration adds a snapshot of the whole schema to
  * it, so a snapshot read again on every save made each save slower than the
- * one before it. Each is read once while it stays as it was, and again once it
- * changes.
+ * one before it. Each is read once while it stays the same settled file, and
+ * again once it changes.
  */
 import {
   cpSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -52,8 +53,17 @@ afterEach(() => {
 const snapshotPath = (base: string) =>
   join(dir, "meta", `${base}.snapshot.json`);
 
-/** A written migration and its snapshot, recording `parent`. */
-function migration(base: string, parent: string | null, pad = ""): void {
+/**
+ * A written migration and its snapshot, recording `parent`, its snapshot
+ * modified `ago` milliseconds back (on a whole second): settled, as a file
+ * read is kept only once it is.
+ */
+function migration(
+  base: string,
+  parent: string | null,
+  pad = "",
+  ago = 60_000
+): void {
   writeFileSync(join(dir, `${base}.sql`), "");
   writeFileSync(
     snapshotPath(base),
@@ -65,6 +75,8 @@ function migration(base: string, parent: string | null, pad = ""): void {
       pad,
     })
   );
+  const then = new Date(Math.floor((Date.now() - ago) / 1_000) * 1_000);
+  utimesSync(snapshotPath(base), then, then);
 }
 
 const snapshotReads = () => reads.filter(path => path.endsWith(".json"));
@@ -118,43 +130,49 @@ describe("the snapshots the history's line reads", () => {
       "20260103_000000_000_c",
     ]);
 
-    // Rewritten at the same size, back onto b: told apart by its change time.
+    // Rewritten at the same size, back onto b: told apart by its modification time.
     const before = statSync(snapshotPath("20260103_000000_000_c"));
-    migration("20260103_000000_000_c", "20260102_000000_000_b", "abcdef");
+    migration(
+      "20260103_000000_000_c",
+      "20260102_000000_000_b",
+      "abcdef",
+      30_000
+    );
     expect(statSync(snapshotPath("20260103_000000_000_c")).size).toBe(
       before.size
     );
-    const later = new Date(before.mtimeMs + 5_000);
-    utimesSync(snapshotPath("20260103_000000_000_c"), later, later);
     expect(await unrecordedMerges(dir)).toEqual([]);
   });
 
-  it("answers a copy of the folder made keeping change times from what it read", async () => {
+  it("answers a hard-linked folder from what it read, and reads a copied one anew", async () => {
     migration("20260101_000000_000_a", null);
     migration("20260102_000000_000_b", "20260101_000000_000_a");
     expect(await unrecordedMerges(dir)).toEqual([]);
     const first = snapshotReads();
     expect(first).toHaveLength(2);
 
-    // As a save's preview copies the folder to generate into.
-    const kept = mkdtempSync(join(tmpdir(), "nextly-history-copy-"));
-    const fresh = mkdtempSync(join(tmpdir(), "nextly-history-copy-"));
+    // As a save's preview links the history into its scratch folder.
+    const linked = mkdtempSync(join(tmpdir(), "nextly-history-linked-"));
+    const copied = mkdtempSync(join(tmpdir(), "nextly-history-copied-"));
     try {
-      cpSync(dir, kept, { recursive: true, preserveTimestamps: true });
-      expect(await unrecordedMerges(kept)).toEqual([]);
+      mkdirSync(join(linked, "meta"));
+      for (const name of ["20260101_000000_000_a", "20260102_000000_000_b"]) {
+        linkSync(join(dir, `${name}.sql`), join(linked, `${name}.sql`));
+        linkSync(
+          snapshotPath(name),
+          join(linked, "meta", `${name}.snapshot.json`)
+        );
+      }
+      expect(await unrecordedMerges(linked)).toEqual([]);
       expect(snapshotReads()).toEqual(first);
 
-      // The control: a copy with new change times is read anew.
-      cpSync(dir, fresh, { recursive: true });
-      const later = new Date(Date.now() + 5_000);
-      for (const name of ["20260101_000000_000_a", "20260102_000000_000_b"]) {
-        utimesSync(join(fresh, "meta", `${name}.snapshot.json`), later, later);
-      }
-      expect(await unrecordedMerges(fresh)).toEqual([]);
+      // The control: a copy, even one keeping each file's times, is other files.
+      cpSync(dir, copied, { recursive: true, preserveTimestamps: true });
+      expect(await unrecordedMerges(copied)).toEqual([]);
       expect(snapshotReads()).toHaveLength(4);
     } finally {
-      rmSync(kept, { recursive: true, force: true });
-      rmSync(fresh, { recursive: true, force: true });
+      rmSync(linked, { recursive: true, force: true });
+      rmSync(copied, { recursive: true, force: true });
     }
   });
 });

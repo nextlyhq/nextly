@@ -30,8 +30,8 @@ import {
 // before each test, so a test that moved the hook never decides the next one's layout.
 startTestFile();
 beforeEach(() => startTest());
-// Each test reads its migration fixtures anew: they are written under the same names, sizes and
-// change times, to the millisecond, in folder after folder (`domains/schema/migrate/read-unchanged`).
+// Each test reads its migration fixtures anew: a fixture removed and another written in its place
+// may take its inode, at the same size and time (`domains/schema/migrate/read-unchanged`).
 // Through the global rather than that module, which a file may load with `node:fs/promises` mocked.
 beforeEach(() => {
   delete (globalThis as { __nextly_readUnchanged?: unknown })

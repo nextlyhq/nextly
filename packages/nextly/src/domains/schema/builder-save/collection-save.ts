@@ -1711,23 +1711,22 @@ async function unappliedFileChanges(
  * project's history. Copying every snapshot, each a copy of the whole schema,
  * took most of a preview's time on a long history; a link is a name, not a
  * copy. Safe because generating never writes into a file that exists: it
- * creates new ones (`wx`, a rename over a temporary) and removes its own. The
- * linked file is the same file, so the history's readers answer it from what
- * they read of the folder itself (`readUnchanged`), as they do a copy that
- * kept its change time.
+ * creates new ones (`wx`, a rename over a temporary) and removes its own. A
+ * link is the same file, so the history's readers answer it from what they
+ * read of the folder itself (`readUnchanged`). A symbolic link and a folder are
+ * copied as before: a hard link to a symbolic link with a relative target would
+ * resolve that target from the scratch folder, where it does not lead.
  */
 async function mirrorFiles(
   from: string,
   to: string,
   names?: readonly string[]
 ): Promise<void> {
-  const entries =
-    names === undefined
-      ? await readdir(from, { withFileTypes: true })
-      : names.map(name => ({ name, isDirectory: () => false }));
-  for (const entry of entries) {
+  const wanted = names === undefined ? undefined : new Set(names);
+  for (const entry of await readdir(from, { withFileTypes: true })) {
+    if (wanted !== undefined && !wanted.has(entry.name)) continue;
     const [source, target] = [join(from, entry.name), join(to, entry.name)];
-    if (entry.isDirectory()) {
+    if (!entry.isFile()) {
       await cp(source, target, { recursive: true, preserveTimestamps: true });
       continue;
     }

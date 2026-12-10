@@ -1,10 +1,12 @@
 /**
- * What a reader takes from a migration file is kept while the file stays as
- * it was: read again only once its size or change time differs, and answered
- * for a copy of the file that keeps its change time.
+ * What a reader takes from a migration file is kept while the file is the same
+ * file, unchanged and settled: read again once it is rewritten, at any size or
+ * time; answered for a hard link to it, which is the same file; read anew for a
+ * copy, which is not; and read every time while it was modified a moment ago.
  */
 import {
-  cpSync,
+  copyFileSync,
+  linkSync,
   mkdtempSync,
   rmSync,
   statSync,
@@ -25,6 +27,14 @@ const lengthOf = (text: string) => {
   return text.length;
 };
 
+/** Writes `text` to `file`, modified a minute ago: long settled. */
+function settled(file: string, text: string, ago = 60_000): void {
+  writeFileSync(file, text);
+  // On a whole second, so two calls with the same `ago` in one test set the same time.
+  const then = new Date(Math.floor((Date.now() - ago) / 1_000) * 1_000);
+  utimesSync(file, then, then);
+}
+
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "nextly-read-unchanged-"));
   reads = 0;
@@ -37,47 +47,60 @@ afterEach(() => {
 describe("a migration file read through readUnchanged", () => {
   it("is read once while it stays as it was", async () => {
     const file = join(dir, "0001_a.sql");
-    writeFileSync(file, "-- one");
+    settled(file, "-- one");
     expect(await readUnchanged("test", file, lengthOf)).toBe(6);
     expect(await readUnchanged("test", file, lengthOf)).toBe(6);
     expect(reads).toBe(1);
   });
 
-  it("is read again once rewritten at another size, or at the same size later", async () => {
+  it("is read again once rewritten, at another size or the same size", async () => {
     const file = join(dir, "0001_a.sql");
-    writeFileSync(file, "-- one");
+    settled(file, "-- one", 60_000);
     await readUnchanged("test", file, lengthOf);
 
-    writeFileSync(file, "-- three");
+    // Another size at the very same modification time.
+    settled(file, "-- three", 60_000);
     expect(await readUnchanged("test", file, lengthOf)).toBe(8);
 
-    const before = statSync(file);
-    writeFileSync(file, "-- 3333");
-    const later = new Date(before.mtimeMs + 5_000);
-    utimesSync(file, later, later);
-    expect(await readUnchanged("test", file, text => text)).toBe("-- 3333");
+    settled(file, "-- thre3", 40_000);
+    expect(await readUnchanged("test", file, text => text)).toBe("-- thre3");
     expect(reads).toBe(2);
   });
 
-  it("answers a copy that keeps its change time without reading it", async () => {
+  it("answers a hard link to it without a read, and reads a copy anew", async () => {
+    const file = join(dir, "0001_a.sql");
+    settled(file, "-- one");
+    await readUnchanged("test", file, lengthOf);
+    const other = mkdtempSync(join(tmpdir(), "nextly-read-unchanged-other-"));
+    try {
+      linkSync(file, join(other, "0001_a.sql"));
+      expect(
+        await readUnchanged("test", join(other, "0001_a.sql"), lengthOf)
+      ).toBe(6);
+      expect(reads).toBe(1);
+
+      // Another file of the same name, size and time: not the same file.
+      copyFileSync(file, join(other, "0002_a.sql"));
+      const { atime, mtime } = statSync(file);
+      utimesSync(join(other, "0002_a.sql"), atime, mtime);
+      await readUnchanged("test", join(other, "0002_a.sql"), lengthOf);
+      expect(reads).toBe(2);
+    } finally {
+      rmSync(other, { recursive: true, force: true });
+    }
+  });
+
+  it("is read every time while it was modified a moment ago", async () => {
     const file = join(dir, "0001_a.sql");
     writeFileSync(file, "-- one");
     await readUnchanged("test", file, lengthOf);
-    const copy = mkdtempSync(join(tmpdir(), "nextly-read-unchanged-copy-"));
-    try {
-      cpSync(file, join(copy, "0001_a.sql"), { preserveTimestamps: true });
-      expect(
-        await readUnchanged("test", join(copy, "0001_a.sql"), lengthOf)
-      ).toBe(6);
-      expect(reads).toBe(1);
-    } finally {
-      rmSync(copy, { recursive: true, force: true });
-    }
+    await readUnchanged("test", file, lengthOf);
+    expect(reads).toBe(2);
   });
 
   it("keeps each reader's answers apart", async () => {
     const file = join(dir, "0001_a.sql");
-    writeFileSync(file, "-- one");
+    settled(file, "-- one");
     expect(await readUnchanged("lengths", file, lengthOf)).toBe(6);
     expect(await readUnchanged("texts", file, text => text)).toBe("-- one");
   });

@@ -18,8 +18,8 @@
  *   when it was read. A file that depends on its starting value resets it
  *   (`resetEpochForTests`), as it did while the version was module state.
  * - What the migration files read say (`domains/schema/migrate/read-unchanged`),
- *   kept by each file's name, size and change time, so an entry answers only
- *   for the file exactly as it was. Any file reading a history fills it; a
+ *   kept by each file's device, inode, size and modification time, so an entry
+ *   answers only for the file exactly as it was. Any file reading a history fills it; a
  *   later file gets the same answer from it as from reading its own files.
  *
  * Named exactly, not by pattern: a change to any other `__nextly*` singleton,

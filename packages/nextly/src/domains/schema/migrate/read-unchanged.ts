@@ -8,12 +8,12 @@
  * and a snapshot of the whole schema to that history, so read again every
  * time, each save grew slower with every migration written. A file is written
  * once and not edited, so what a reader takes from it is kept and handed back
- * while the file's name, size and change time are the ones it was read at; a
- * file edited or replaced by hand reads anew.
- *
- * Keyed by the file's name rather than its folder, so a save's preview, which
- * generates into a copy of the folder made with each file's change time kept,
- * reads the copy from what was read of the original.
+ * while the file is the same file, unchanged: the same device and inode, size
+ * and modification time to the nanosecond. A file edited or replaced reads
+ * anew, and so does one modified within the last {@link SETTLED_MS}, whose
+ * time a second write in the same tick of a coarse file system clock would not
+ * move. A save's preview links the history into its scratch folder, so the
+ * links are the same files and are answered from what was read of the folder.
  *
  * Kept on `globalThis`, as the HMR listener keeps its state: `next dev`
  * evaluates a module again whenever it rebuilds a route, which a module
@@ -22,10 +22,17 @@
  * @module domains/schema/migrate/read-unchanged
  */
 import { readFile, stat } from "node:fs/promises";
-import { basename } from "node:path";
 
-/** What one reader kept of each file, by `name|size|change time`. */
+/** What one reader kept of each file, by `device:inode:size:modification time`. */
 type Kept<T> = Map<string, T>;
+
+/**
+ * How long ago a file must have been modified for what was read of it to be
+ * kept: a file system whose clock ticks coarsely gives two writes in one tick
+ * the same modification time, so a file read within a tick of its last write
+ * may yet be written again without its time moving.
+ */
+const SETTLED_MS = 2_000;
 
 /** At most this many files per reader: each new migration adds one, so a long session is bounded. */
 const MOST_KEPT = 20_000;
@@ -47,22 +54,23 @@ function keptBy<T>(reader: string): Kept<T> {
 
 /**
  * What `read` takes from the text of the file at `path`, read from disk only
- * when the file's name, size or change time differ from a read `reader` made
- * before. `read` must answer from the text alone: what it is handed back is
- * shared by every later read of the same file.
+ * when it is not the same unchanged file a read by `reader` was made of.
+ * `read` must answer from the text alone: what it is handed back is shared by
+ * every later read of the same file.
  */
 export async function readUnchanged<T>(
   reader: string,
   path: string,
   read: (text: string) => T
 ): Promise<T> {
-  const { size, mtimeMs } = await stat(path);
-  // To the millisecond: a copy that keeps a file's change time sets it in whole milliseconds,
-  // rounded from the original's finer time.
-  const key = `${basename(path)}|${size}|${Math.round(mtimeMs)}`;
+  const { dev, ino, size, mtimeNs, mtimeMs } = await stat(path, {
+    bigint: true,
+  });
+  const key = `${dev}:${ino}:${size}:${mtimeNs}`;
   const kept = keptBy<T>(reader);
   if (kept.has(key)) return kept.get(key) as T;
   const value = read(await readFile(path, "utf-8"));
+  if (Date.now() - Number(mtimeMs) < SETTLED_MS) return value;
   if (kept.size >= MOST_KEPT) {
     // The oldest go first: a Map iterates in the order its keys were set.
     const oldest = kept.keys().next();
