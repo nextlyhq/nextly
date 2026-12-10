@@ -101,24 +101,26 @@ async function recordHeadingStates(page: Page): Promise<void> {
       node.hasAttribute("aria-expanded") &&
       node.closest('nav[aria-label="Content"]') !== null &&
       node.querySelector("span")?.textContent === label;
+    // An attribute change on the heading: the value replaced first, then the
+    // value now held, so a flip and back within one batch still shows both.
+    const recordChange = (record: MutationRecord): void => {
+      if (!isHeading(record.target)) return;
+      seen.push(record.oldValue ?? "none");
+      seen.push(record.target.getAttribute("aria-expanded") ?? "none");
+    };
+    // A heading inserted, alone or inside what was added: the value drawn.
+    const recordInserted = (added: Node): void => {
+      if (!(added instanceof Element)) return;
+      for (const button of [added, ...added.querySelectorAll("button")]) {
+        if (isHeading(button)) {
+          seen.push(button.getAttribute("aria-expanded") ?? "none");
+        }
+      }
+    };
     new MutationObserver(records => {
       for (const record of records) {
-        if (record.type === "attributes") {
-          if (!isHeading(record.target)) continue;
-          // The value replaced first, then the value now held, so a flip and
-          // back within one batch still shows both.
-          seen.push(record.oldValue ?? "none");
-          seen.push(record.target.getAttribute("aria-expanded") ?? "none");
-          continue;
-        }
-        for (const added of record.addedNodes) {
-          if (!(added instanceof Element)) continue;
-          for (const button of [added, ...added.querySelectorAll("button")]) {
-            if (isHeading(button)) {
-              seen.push(button.getAttribute("aria-expanded") ?? "none");
-            }
-          }
-        }
+        if (record.type === "attributes") recordChange(record);
+        else record.addedNodes.forEach(recordInserted);
       }
     }).observe(document, {
       subtree: true,
