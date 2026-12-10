@@ -28,6 +28,11 @@ export interface FieldSourceReviewProps {
   document: TranslatedDocument;
   /** The field, by its name in the form and by its label, and its kind. */
   field: { name: string; label: string; field?: { type: string } };
+  /**
+   * The path the text's record is kept by, where it isn't the field's name: a
+   * text inside a container is reviewed by it (`slides#<row id>.caption`).
+   */
+  recordPath?: string;
   /** The language being written. */
   target: ReviewLanguage;
   /** Any of the site's languages, or one no longer among them by its code. */
@@ -146,7 +151,7 @@ export function FieldSourceReview(props: FieldSourceReviewProps): JSX.Element {
   const review = useSourceReview({
     document,
     locale: target.code,
-    field: field.name,
+    field: props.recordPath ?? field.name,
     fieldLabel: field.label,
     open,
     onKept: async () => {

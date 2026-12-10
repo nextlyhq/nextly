@@ -424,3 +424,34 @@ describe("a source that can't be shown", () => {
     ).toBeNull();
   });
 });
+
+describe("a text inside a container", () => {
+  /** A slide's caption: placed by its row in the form, kept by its row's id. */
+  const CAPTION = {
+    name: "slides.1.caption",
+    defaults: { slides: [{ caption: "Uno" }, { caption: "El zorro" }] },
+    recordPath: "slides#r2.caption",
+  };
+
+  it("is read and kept by the path its record is kept by", async () => {
+    const review = await open(CAPTION);
+
+    expect(get).toHaveBeenCalledWith(
+      "/collections/authors/entries/a%201/source-change?locale=es&field=slides%23r2.caption"
+    );
+    // The text shown is the form's, read at its place there.
+    expect(review.getByText("El zorro")).toBeInTheDocument();
+    await userEvent.click(keep()!);
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        "/collections/authors/entries/a%201/keep-current",
+        {
+          locale: "es",
+          field: "slides#r2.caption",
+          valueFingerprint: VALUE,
+          sourceFingerprint: SOURCE,
+        }
+      )
+    );
+  });
+});

@@ -41,11 +41,15 @@ export type SourceChange = ReviewFingerprints &
       }
   );
 
-/** One translated field of a document. */
+/** One translated field of a document, or one text inside it. */
 export interface TranslatedFieldRef {
   document: TranslatedDocument;
   /** The translation's language. */
   locale: string;
+  /**
+   * The field's name, or, for a text inside a container, the path its record
+   * is kept by (`slides#<row id>.caption`).
+   */
   field: string;
 }
 
