@@ -13,9 +13,9 @@
  * and the logs a backup carries. Exact sets, so a filter that drops too much
  * fails as surely as one that drops too little.
  *
- * The first assertion is that the seeders cover every place labelled
- * credential or secret: one labelled later without a seeder here fails rather
- * than going untested.
+ * Each run also checks, from the seeds it actually wrote, that every place
+ * labelled credential or secret has one: a place labelled later without a
+ * seeder here fails rather than going untested.
  */
 
 import { randomBytes, randomUUID } from "node:crypto";
@@ -426,11 +426,6 @@ async function seedMeta(insert: Insert): Promise<Seed[]> {
   return [...seeds, marker];
 }
 
-/** The table a place names. */
-function tableOf(place: string): string {
-  return place.split(/[.[]/)[0];
-}
-
 /**
  * Every place labelled credential or secret: each such column, each table
  * whose whole row is, each plugin setting marked secret, and each secret
@@ -508,30 +503,6 @@ function placesLabelled(seeds: Seed[], labels: Seed["expect"][]): string[] {
 }
 
 describe("the outgoing filter over every core table", () => {
-  it("seeds every place labelled credential or secret", () => {
-    // Seeded by name: the seeders' places, as each would be written.
-    const seededPlaces = new Set([
-      "users.password_hash",
-      "password_reset_tokens",
-      "user_invite_tokens",
-      "email_verification_tokens",
-      "refresh_tokens",
-      "api_keys",
-      "nextly_cli_credentials",
-      "nextly_one_time_secrets",
-      "nextly_external_identities.key_digest",
-      "nextly_plugin_settings",
-      "email_providers",
-      "nextly_webhooks",
-      ...META_KEYS.map(key => `nextly_meta[${key}]`),
-    ]);
-    expect(homePlaces().filter(place => !seededPlaces.has(place))).toEqual([]);
-    // And every core table a seed names is one the labels know.
-    for (const place of seededPlaces) {
-      expect(Object.hasOwn(CORE_LABELS, tableOf(place))).toBe(true);
-    }
-  });
-
   it.each(availableDialects())(
     "%s: an export and a backup each carry exactly what their labels allow",
     async dialect => {
@@ -542,6 +513,17 @@ describe("the outgoing filter over every core table", () => {
           await buildCurrentCoreSchema(fresh);
           const seeds = await seedEverything(fresh);
           const every = [...new Set(seeds.map(s => s.label))].sort();
+
+          // Coverage from the seeds actually written: every place labelled
+          // credential or secret has one, labelled so by hand. With the
+          // control below, each of them was stored and found.
+          const written = new Map(seeds.map(each => [each.label, each.expect]));
+          expect(homePlaces().filter(place => !written.has(place))).toEqual([]);
+          for (const place of homePlaces()) {
+            expect(["credential", "secret"], place).toContain(
+              written.get(place)
+            );
+          }
 
           // The control: unfiltered, every seed is there to be found.
           const raw = await dumpCoreTables(fresh, (_table, rows) => rows);

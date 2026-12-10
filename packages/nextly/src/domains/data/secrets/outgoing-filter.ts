@@ -239,8 +239,8 @@ export function createOutgoingFilter(
   }
 
   /**
-   * A column's label: a plugin's own for a column it added (warning when it
-   * gave none), else the table's.
+   * A column's label: a plugin's own for a column it added, else the
+   * table's. A column with none stays home, and the writer is told.
    */
   function columnLabel(
     table: string,
@@ -248,9 +248,18 @@ export function createOutgoingFilter(
     labels: TableLabels
   ): DataLabel | undefined {
     const extra = contributed.get(table)?.find(each => each.name === column);
-    if (extra === undefined) return labelOfColumn(labels, column);
-    if (extra.label === undefined) warn(table, column);
-    return extra.label;
+    const label =
+      extra === undefined ? labelOfColumn(labels, column) : extra.label;
+    if (label === undefined) warn(table, column);
+    return label;
+  }
+
+  /** Whether a column describes this site, and so never goes to another. */
+  function staysWithThisSite(column: string, labels: TableLabels): boolean {
+    return (
+      profile.kind === "export" &&
+      labels.siteSpecific?.includes(column) === true
+    );
   }
 
   /** Whether one column of a row goes, under this profile. */
@@ -260,9 +269,7 @@ export function createOutgoingFilter(
     labels: TableLabels
   ): boolean {
     // What describes this site (its address, its admin) never goes to another.
-    if (profile.kind === "export" && labels.siteSpecific?.includes(column)) {
-      return false;
-    }
+    if (staysWithThisSite(column, labels)) return false;
     const label = columnLabel(table, column, labels);
     return (
       label !== undefined &&
@@ -283,8 +290,16 @@ export function createOutgoingFilter(
     assertColumnNames(table, input, known.get(table) ?? new Set());
     const whole = rowLabel(table, input, labels);
     if (whole !== undefined) {
-      const goes = labelLeaves(whole, profile, labels.keptInBackups === true);
-      return goes ? { ...input } : null;
+      // The row's label stands for its columns, but never sends what
+      // describes this site to another one.
+      if (!labelLeaves(whole, profile, labels.keptInBackups === true)) {
+        return null;
+      }
+      return Object.fromEntries(
+        Object.entries(input).filter(
+          ([column]) => !staysWithThisSite(column, labels)
+        )
+      );
     }
     const out: Record<string, unknown> = {};
     for (const [column, value] of Object.entries(input)) {

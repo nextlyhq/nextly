@@ -346,8 +346,8 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
     "which plugin owns which table or column on this database"
   ),
   nextly_widget_layout: {
-    why: "how dashboards are laid out",
-    columns: each("settings", [
+    why: "how each person's dashboard is laid out, keyed by who it belongs to",
+    columns: each("personal", [
       "id",
       "scope_kind",
       "scope_id",

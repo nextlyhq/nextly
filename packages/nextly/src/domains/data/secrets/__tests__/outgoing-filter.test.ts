@@ -250,6 +250,56 @@ describe("createOutgoingFilter", () => {
     ).toEqual({ id: "s1", form: "contact" });
   });
 
+  it("keeps an unlabelled column of a plugin's own table home, and warns", () => {
+    const filter = createOutgoingFilter({
+      dialect: "postgresql",
+      profile: BACKUP,
+      otherTables: {
+        forms_submissions: {
+          columns: ["id", "answers"],
+          labels: { why: "fixture", columns: { id: "content" } },
+        },
+      },
+    });
+    expect(filter.row("forms_submissions", { id: "1", answers: "{}" })).toEqual(
+      { id: "1" }
+    );
+    expect(filter.warnings()).toEqual([
+      { table: "forms_submissions", column: "answers" },
+    ]);
+  });
+
+  it("leaves site-specific columns out of an export even when a row's own label lets it go", () => {
+    const filter = createOutgoingFilter({
+      dialect: "postgresql",
+      profile: EXPORT,
+      otherTables: {
+        shop_settings: {
+          columns: ["key", "value", "site_address"],
+          labels: {
+            why: "fixture",
+            rest: "runtime",
+            rows: { decidedBy: "key", labelFor: () => "settings" },
+            siteSpecific: ["site_address"],
+          },
+        },
+      },
+    });
+    expect(
+      filter.row("shop_settings", {
+        key: "theme",
+        value: "dark",
+        site_address: "https://shop.example.test",
+      })
+    ).toEqual({ key: "theme", value: "dark" });
+  });
+
+  it("keeps each person's dashboard layout out of an export without people", () => {
+    const row = { id: "l1", scope_kind: "user", scope_id: "u1", layout: "[]" };
+    expect(exportFilter.row("nextly_widget_layout", row)).toBeNull();
+    expect(peopleFilter.row("nextly_widget_layout", row)).toEqual(row);
+  });
+
   it("refuses a plugin table's row keyed by property names", () => {
     const filter = createOutgoingFilter({
       dialect: "postgresql",
