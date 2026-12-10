@@ -455,3 +455,31 @@ describe("a text inside a container", () => {
     );
   });
 });
+
+describe("where the text shown came from", () => {
+  it("says what the read names, a held draft's, over what the page has", async () => {
+    get.mockResolvedValue({ ...CHANGE, origin: "machine" });
+    const review = await open({ origin: "person" });
+
+    expect(
+      review.getByText("Machine translated. Not edited by a person.")
+    ).toBeInTheDocument();
+    expect(review.queryByText("Last edited by a person.")).toBeNull();
+  });
+
+  it("says it isn't known where the read names no record", async () => {
+    get.mockResolvedValue({ ...CHANGE, origin: null });
+    const review = await open({ origin: "person" });
+
+    expect(
+      review.getByText("It isn't known whether a person edited this.")
+    ).toBeInTheDocument();
+    expect(review.queryByText("Last edited by a person.")).toBeNull();
+  });
+
+  it("keeps the page's word where an older server names none", async () => {
+    const review = await open({ origin: "person" });
+
+    expect(review.getByText("Last edited by a person.")).toBeInTheDocument();
+  });
+});

@@ -37,7 +37,11 @@ export interface FieldSourceReviewProps {
   target: ReviewLanguage;
   /** Any of the site's languages, or one no longer among them by its code. */
   languageOf: (code: string) => ReviewLanguage;
-  /** Where the translation came from, as recorded. */
+  /**
+   * Where the translation came from, as the page has it recorded. The review's
+   * own read names the record of the text it shows, a held draft's among them,
+   * and is said in its place where it names one.
+   */
   origin: string | undefined;
   /** Whether a suggestion is held for the field; absent where it isn't known. */
   suggested?: boolean;
@@ -125,7 +129,12 @@ function Comparison({
         translation={{
           language: shown.target,
           text: fieldText(changed ? stored : value, type),
-          origin: shown.origin,
+          // The read's, of the text shown; the page's only where an older
+          // server names none. `null` is a text with no record.
+          origin:
+            change.origin === undefined
+              ? shown.origin
+              : (change.origin ?? undefined),
         }}
         onKeepCurrent={review.keep}
         onEdit={shown.focusField}

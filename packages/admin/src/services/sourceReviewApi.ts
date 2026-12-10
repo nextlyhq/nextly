@@ -23,8 +23,18 @@ interface ReviewFingerprints {
   sourceFingerprint?: string;
 }
 
+/** What is told of the translation shown, beside what changed in its source. */
+interface TranslationShown extends ReviewFingerprints {
+  /**
+   * Where the translation shown came from, as its record says: a held draft's
+   * where that is what is shown, `null` where it has no record. Absent where an
+   * older server answers.
+   */
+  origin?: string | null;
+}
+
 /** The source as the translation was made, and as it is now, as stored. */
-export type SourceChange = ReviewFingerprints &
+export type SourceChange = TranslationShown &
   (
     | {
         available: true;
