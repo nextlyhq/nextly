@@ -10,7 +10,7 @@
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import { render, screen, within } from "@admin/__tests__/utils";
+import { render, screen, waitFor, within } from "@admin/__tests__/utils";
 
 import {
   RestoreFieldsDialog,
@@ -279,6 +279,25 @@ describe("RestoreFieldsDialog", () => {
     ).toBeEnabled();
   });
 
+  it("tells a screen reader that the one field asked for is chosen alone", async () => {
+    renderDialog({ only: "views" });
+
+    const status = screen.getByRole("status");
+    expect(status).toHaveAttribute("aria-live", "polite");
+    // Said into the region after it is there, so it is read.
+    await waitFor(() =>
+      expect(status).toHaveTextContent("Views. Only this field is chosen.")
+    );
+  });
+
+  it("says nothing of one field where none, or one that can't be chosen, was asked for", async () => {
+    renderDialog({ only: "secret" });
+    // Longer than the message waits, so a late one would have arrived.
+    await new Promise(resolve => setTimeout(resolve, 300));
+
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+  });
+
   it("never calls putting back a structure it cannot quote a clearing", () => {
     renderDialog({
       rows: [
@@ -409,12 +428,15 @@ describe("RestoreFieldsDialog, a shared field restored in the document", () => {
       )
     ).toBeInTheDocument();
     expect(within(row).queryByText("You can't edit this field")).toBeNull();
-    expect(
-      within(row).getByRole("link", { name: "Restore in the document" })
-    ).toHaveAttribute(
+    // In a new tab, so the page's unsaved work stays where it is.
+    const link = within(row).getByRole("link", {
+      name: "Restore in the document (opens in a new tab)",
+    });
+    expect(link).toHaveAttribute(
       "href",
       "/admin/collections/posts/e1?history=1&version=3&restore=price"
     );
+    expect(link).toHaveAttribute("target", "_blank");
     // Only for a field the page can't take: a hidden one keeps its reason and
     // gets no link, and a chosen one is restored right here.
     const cost = screen

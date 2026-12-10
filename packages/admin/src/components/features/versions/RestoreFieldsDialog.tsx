@@ -8,7 +8,9 @@
  * with an unsaved edit says the restore replaces it. On a translated document
  * the dialog names the language the restore changes, and each shared field
  * says it changes every language. On a page that writes one language, a shared
- * field leads to the document's editor, where it is restored.
+ * field leads to the document's editor, in a new tab, where it is restored.
+ * Opened for one field asked for by name, the dialog says so to a screen
+ * reader.
  *
  * Each field is named as the editor lays it out, with the value it puts back,
  * so the person checks what they choose without leaving the dialog. Under the
@@ -43,7 +45,7 @@ import {
   type JSX,
 } from "react";
 
-import { Link, prefersNativeNavigation } from "@admin/components/ui/link";
+import { Link } from "@admin/components/ui/link";
 
 import type { RestoreRow } from "./restore-plan";
 import { restoreValueText } from "./restore-value-text";
@@ -186,6 +188,24 @@ export function RestoreFieldsDialog({
     wasOpen.current = open;
   }, [open, rows, only]);
 
+  // Opened for one field by name, a screen reader is told which, once the
+  // dialog has taken focus: said after a moment into a region already there,
+  // as a message put in with the region itself is not read.
+  const asked = rows.find(row => row.name === only && row.chosen);
+  const askedLabel = open && asked ? placedLabel(asked) : undefined;
+  const [announced, setAnnounced] = useState("");
+  useEffect(() => {
+    if (askedLabel === undefined) {
+      setAnnounced("");
+      return;
+    }
+    const timer = window.setTimeout(
+      () => setAnnounced(`${askedLabel}. Only this field is chosen.`),
+      150
+    );
+    return () => window.clearTimeout(timer);
+  }, [askedLabel]);
+
   const toggle = (name: string, on: boolean) =>
     setChosen(previous => {
       const next = new Set(previous);
@@ -228,6 +248,9 @@ export function RestoreFieldsDialog({
             They arrive as unsaved changes, so you can check them before saving.
           </AlertDialogDescription>
         </AlertDialogHeader>
+        <p role="status" aria-live="polite" className="sr-only">
+          {announced}
+        </p>
         {rows.length === 0 ? (
           // A version the editor already matches field for field: said, so
           // an empty list and "Restore 0 fields" are not left to explain it.
@@ -315,13 +338,10 @@ export function RestoreFieldsDialog({
                   {inDocument !== undefined ? (
                     <Link
                       href={inDocument}
-                      // Closed on the way out, so a question about unsaved work
-                      // is not asked under it; kept open for a new tab.
-                      onClick={event => {
-                        if (!prefersNativeNavigation(event, undefined)) {
-                          onOpenChange(false);
-                        }
-                      }}
+                      // In a new tab, so the page's unsaved work stays where
+                      // it is, and so does this list.
+                      target="_blank"
+                      rel="noreferrer"
                       className="mt-1 inline-flex items-center gap-1.5 text-xs font-medium text-foreground underline underline-offset-[3px]"
                     >
                       <ExternalLink
@@ -329,6 +349,7 @@ export function RestoreFieldsDialog({
                         aria-hidden="true"
                       />
                       Restore in the document
+                      <span className="sr-only"> (opens in a new tab)</span>
                     </Link>
                   ) : null}
                 </div>

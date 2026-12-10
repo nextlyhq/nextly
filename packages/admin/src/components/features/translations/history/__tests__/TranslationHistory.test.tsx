@@ -613,7 +613,9 @@ describe("restoring on a translation page", () => {
     // The way to the document's own restore of it: the editor's history on
     // the same version, its restore list open with Price alone chosen.
     expect(
-      dialog.getByRole("link", { name: "Restore in the document" })
+      dialog.getByRole("link", {
+        name: "Restore in the document (opens in a new tab)",
+      })
     ).toHaveAttribute("href", `${DOCUMENT}?history=1&version=3&restore=price`);
 
     // The same in the version and on the page: not listed at all.
@@ -640,7 +642,7 @@ describe("restoring on a translation page", () => {
     expect(price).toBeDisabled();
     expect(price).toHaveAccessibleDescription("You can't edit this field");
     expect(
-      dialog.queryByRole("link", { name: "Restore in the document" })
+      dialog.queryByRole("link", { name: /^Restore in the document/ })
     ).toBeNull();
   });
 
