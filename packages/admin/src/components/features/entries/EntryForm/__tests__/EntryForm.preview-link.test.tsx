@@ -21,6 +21,7 @@ import {
   clearRegistry,
   registerComponent,
 } from "@admin/lib/plugins/component-registry";
+import { holdMountReads, type MountReads } from "@admin/test-utils/mount-reads";
 
 const { headerProps, localization, settings } = vi.hoisted(() => ({
   headerProps: vi.fn(),
@@ -61,6 +62,23 @@ const collection = {
 } as never;
 
 const entry = { id: "e1", title: "Hello" } as never;
+
+/*
+ * The form asks the server two things as it mounts: whether there is work to
+ * recover, and for the document's claim. Their answers arrive after these
+ * synchronous assertions, and left alone they land outside the test, update
+ * state outside `act`, and log about it while the file is closing. So every
+ * test asserts with both still held, and they are answered and waited for
+ * here, before the form unmounts.
+ */
+let reads: MountReads;
+beforeEach(() => {
+  reads = holdMountReads();
+});
+afterEach(async () => {
+  await reads.settle();
+  reads.restore();
+});
 
 function renderForm(children?: ReactNode) {
   return render(
@@ -272,7 +290,11 @@ describe("EntryForm hands its preview to what it draws", () => {
     settings.current = { siteUrl: "https://site.example" };
     registerComponent(PROBE, Probe);
   });
-  afterEach(() => {
+  afterEach(async () => {
+    // Answered while the view is still registered: this hook runs before the
+    // file's own, and a render after the clear would look up a view that has
+    // gone.
+    await reads.settle();
     clearRegistry();
   });
 
