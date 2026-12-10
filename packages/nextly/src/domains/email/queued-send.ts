@@ -1578,7 +1578,10 @@ export interface HeldPageDb {
  * A locking read where the server takes one: its readers run in a
  * transaction that must see every held email committed before it, and on
  * MySQL a plain read answers from the snapshot the transaction's first read
- * took, which can predate one stored while it waited for its lock.
+ * took, which can predate one stored while it waited for its lock. Taken
+ * exclusive, since each reader writes on what it read: a forget cancels the
+ * emails it found, and under a shared lock two forgets of one scope would
+ * each wait for the other's to cancel its own.
  */
 async function heldPage(
   db: HeldPageDb,
@@ -1602,10 +1605,7 @@ async function heldPage(
     )
     .orderBy(asc(queue.id))
     .limit(HELD_KEY_BATCH);
-  const strength = rowLockStrength(
-    { dialect: owner.dialect },
-    "existence-check"
-  );
+  const strength = rowLockStrength({ dialect: owner.dialect }, "exclusive");
   return (await (strength !== null && read.for
     ? read.for(strength)
     : read)) as HeldMessageRow[];

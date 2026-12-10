@@ -801,6 +801,52 @@ describe.each(getConfiguredTestDialects())(
       expect(await countHeldQueuedEmails(adapter)).toBe(0);
     }, 300_000);
 
+    it("forgetting different keys of one plugin at once reaches each, none refused", async () => {
+      const { copy } = await liveAndCopy();
+      await start(copy, { NEXTLY_ENV: "staging" });
+      const adapter = getService("adapter");
+      const secrets = pluginSettingsSecrets({
+        NEXTLY_SECRET: process.env.NEXTLY_SECRET,
+      });
+      const keys = ["race-0", "race-1", "race-2", "race-3"];
+      await adapter.transaction(async tx => {
+        for (const key of keys) {
+          await storeQueuedEmail(tx as TransactionContext, {
+            scope: "plugin:hm-race",
+            message: {
+              kind: "message",
+              send: {
+                to: `${key}@example.com`,
+                subject: "Your submission",
+                html: "<p>Thanks</p>",
+                idempotencyKey: key,
+              },
+            },
+            person: null,
+            secrets,
+            lockServer: rowLockServer(adapter, dialect),
+            dialect,
+            now: new Date(),
+            held: true,
+          });
+        }
+      });
+      // Each forget reads every held email of the plugin, then cancels its
+      // own: reading them under a shared lock, each would wait for the
+      // others' to cancel its own, and the server would refuse all but one.
+      const forgets = await Promise.allSettled(
+        keys.map(key =>
+          forgetPluginSends(
+            "plugin:hm-race",
+            { idempotencyKeys: [key] },
+            { adapter: container.get<ForgettingAdapter>("adapter"), secrets }
+          )
+        )
+      );
+      expect(forgets.filter(f => f.status === "rejected")).toEqual([]);
+      expect(await countHeldQueuedEmails(adapter)).toBe(0);
+    }, 120_000);
+
     it("a held site on the stamped database itself leaves the live site's waiting sends alone, and keeps its own held", async () => {
       const live = await newSite("hm_shared");
       await start(live, LIVE);
