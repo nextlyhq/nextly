@@ -125,6 +125,8 @@ function directResult(result: EmailSendOutcome): SendEmailResult {
       : {}),
     ...(result.refused ? { refused: result.refused } : {}),
     ...(result.repeat ? { repeat: result.repeat } : {}),
+    // Taken and kept unsent by a held site: a caller can tell it from sent.
+    ...(result.held ? { held: result.held } : {}),
     ...(result.partlyDelivered
       ? {
           partlyDelivered: result.partlyDelivered,

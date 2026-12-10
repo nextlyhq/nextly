@@ -589,7 +589,11 @@ accepts a repeat after that horizon.
 A keyed send cannot run inside an open database transaction: send before
 opening it or after it has finished.
 
-`idempotencyKey`, `repeat`, `partlyDelivered`, `recipients` and
+On a [held](/docs/environments/held-mode) site a send answers
+`{ success: true, held: true }`: the email was kept in the queue, unsent, and
+nothing went to the provider.
+
+`idempotencyKey`, `repeat`, `held`, `partlyDelivered`, `recipients` and
 `failure.unknown` are `@experimental`.
 
 ### Changing a send before it goes out
