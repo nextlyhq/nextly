@@ -115,7 +115,12 @@ export const HELD_TITLE = "This site is held: nothing is sent";
  */
 export function heldSentence(
   reason: HeldReason,
-  deploy: { environment: HeldEnvironment; source: HeldSource }
+  deploy: {
+    environment: HeldEnvironment;
+    source: HeldSource;
+    /** How the site was started, where the database's place decided. */
+    runMode?: "next dev" | "next start" | null;
+  }
 ): HeldWords {
   switch (reason.kind) {
     case "unknown-environment-value":
@@ -128,6 +133,16 @@ export function heldSentence(
       const stamped = `This database was stamped ${environmentWord(reason.stamped)}.`;
       const said = environmentWord(reason.environment);
       if (deploy.source === "database-location") {
+        // Live from where the database is, under `next dev`: the database is
+        // not on this machine, which is what said live.
+        if (
+          reason.environment === "production" &&
+          deploy.runMode === "next dev"
+        ) {
+          return [
+            `${stamped} Its database is not on this machine, so the site says ${said}.`,
+          ];
+        }
         const command =
           reason.environment === "local" ? "next dev" : "next start";
         return [
@@ -188,31 +203,36 @@ export const MOVED_LINE =
   "The live site moved to a new project and kept its database. Adopting keeps it live and updates the stamp's project; the old one is kept as “adopted from”.";
 
 /**
- * What the banner says of a staging site on the live site's own database: it
- * can't be adopted, and what to do instead. A Vercel preview (the host's own
- * signal) is named a preview; a site set to staging another way, a staging
- * site.
+ * What the banner says of a site on another environment's own database: it
+ * can't be adopted, since that would re-stamp that environment's database,
+ * and what to do instead. A Vercel preview on live's (the host's own signal)
+ * is named a preview, as drawn; any other, by its environment.
  */
-export function sharedLiveDatabaseLine(source: HeldSource): string {
-  return source === "host"
-    ? "This staging preview runs on the live site's own database, not a copy of it, so it can't be adopted: that would re-stamp the live database. Give the preview its own database (a copy of live), then adopt that."
-    : "This staging site runs on the live site's own database, not a copy of it, so it can't be adopted: that would re-stamp the live database. Give it its own database (a copy of live), then adopt that.";
+export function sharedDatabaseLine(
+  reason: Extract<HeldReason, { kind: "differs-from-stamp" }>,
+  source: HeldSource
+): string {
+  if (reason.stamped === "production" && reason.environment === "staging") {
+    return source === "host"
+      ? "This staging preview runs on the live site's own database, not a copy of it, so it can't be adopted: that would re-stamp the live database. Give the preview its own database (a copy of live), then adopt that."
+      : "This staging site runs on the live site's own database, not a copy of it, so it can't be adopted: that would re-stamp the live database. Give it its own database (a copy of live), then adopt that.";
+  }
+  const owner = environmentWord(reason.stamped);
+  return `This site runs on the ${owner} site's own database, not a copy of it, so it can't be adopted: that would re-stamp the ${owner} database. Give it its own database (a copy of ${owner}), then adopt that.`;
 }
 
 /**
- * Whether the reason is a staging site on the live site's own database,
- * which can't be adopted, whatever set its environment.
+ * The reason, where it is an environment that differs from the stamp on that
+ * environment's own database, which can't be adopted whatever set it; else
+ * undefined.
  */
-export function isStagingOnLiveDatabase(
+export function onStampedDatabase(
   reason: HeldReason,
   deploy: { sameDatabase: boolean }
-): boolean {
-  return (
-    reason.kind === "differs-from-stamp" &&
-    reason.stamped === "production" &&
-    reason.environment === "staging" &&
-    deploy.sameDatabase
-  );
+): Extract<HeldReason, { kind: "differs-from-stamp" }> | undefined {
+  return reason.kind === "differs-from-stamp" && deploy.sameDatabase
+    ? reason
+    : undefined;
 }
 
 /**

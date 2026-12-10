@@ -56,7 +56,7 @@ import { EMAIL_QUEUE_TABLE } from "../../schemas/email-queue/table-name";
 import type { emailQueueRecipientsMysql } from "../../schemas/email-queue-recipients/mysql";
 import type { emailQueueRecipientsPg } from "../../schemas/email-queue-recipients/postgres";
 import type { emailQueueRecipientsSqlite } from "../../schemas/email-queue-recipients/sqlite";
-import type { RowLockServer } from "../../shared/lib/row-lock";
+import { rowLockStrength, type RowLockServer } from "../../shared/lib/row-lock";
 import { runAdapterTransaction } from "../../shared/lib/run-adapter-transaction";
 import {
   type PrincipalDigestDb,
@@ -783,6 +783,13 @@ export interface QueuedAttemptDeps {
   held?: HeldGate;
 }
 
+/**
+ * What an attempt reads of its job's run: which attempt it is, its instant,
+ * and the job's id, which a run always has and a hand-back is fenced on.
+ */
+type AttemptContext = Pick<JobContext, "attempt" | "now"> &
+  Partial<Pick<JobContext, "jobId">>;
+
 /** The job's input: the queued email's id, and nothing of its message. */
 export type QueuedEmailJobInput = { queuedId: string };
 
@@ -1178,7 +1185,7 @@ async function awaitRetry(
 export async function attemptQueuedEmail(
   deps: QueuedAttemptDeps,
   input: QueuedEmailJobInput,
-  context: Pick<JobContext, "attempt" | "now">
+  context: AttemptContext
 ): Promise<void> {
   const db = deps.adapter.getDrizzle<QueueDb>();
   const table = emailQueueTableFor(deps.adapter.getCapabilities().dialect);
@@ -1301,7 +1308,7 @@ const HAND_BACK_DELAY_MS = 5 * 60_000;
 async function keptByHeldSite(
   deps: QueuedAttemptDeps,
   id: string,
-  context: Pick<JobContext, "attempt" | "now">
+  context: AttemptContext
 ): Promise<boolean> {
   const mode = await deps.held?.now();
   if (mode?.held !== true) return false;
@@ -1347,13 +1354,30 @@ export async function holdQueuedEmail(
 async function handBackQueuedEmail(
   adapter: DrizzleAdapter,
   id: string,
-  context: Pick<JobContext, "attempt" | "now">
+  context: AttemptContext
 ): Promise<void> {
-  const table = emailQueueTableFor(adapter.getCapabilities().dialect);
+  const dialect = adapter.getCapabilities().dialect;
+  const table = emailQueueTableFor(dialect);
   const at = context.now;
   await runAdapterTransaction<void, TransactionContext>(
     run => adapter.transaction(ctx => run(ctx)),
     async tx => {
+      // Once per job: a run of this job replayed after its hand-back
+      // committed finds the email on the new job already, and makes no
+      // second one. Read under the row's lock, so two runs cannot both pass.
+      const read = tx
+        .getDrizzle<QueueDb>()
+        .select({ jobId: table.jobId })
+        .from(table)
+        .where(eq(table.id, id))
+        .limit(1);
+      const strength = rowLockStrength({ dialect }, "exclusive");
+      const [current] = (await (strength !== null && read.for
+        ? read.for(strength)
+        : read)) as Array<{ jobId: string | null }>;
+      if (context.jobId !== undefined && current?.jobId !== context.jobId) {
+        return;
+      }
       const { id: jobId } = await enqueueInTransaction(tx, {
         slug: QUEUED_EMAIL_JOB,
         input: { queuedId: id },
@@ -1370,7 +1394,15 @@ async function handBackQueuedEmail(
         .getDrizzle<QueueDb>()
         .update(table)
         .set({ jobId, updatedAt: at.getTime() })
-        .where(and(eq(table.id, id), inArray(table.state, ATTEMPTABLE)));
+        .where(
+          and(
+            eq(table.id, id),
+            context.jobId === undefined
+              ? undefined
+              : eq(table.jobId, context.jobId),
+            inArray(table.state, ATTEMPTABLE)
+          )
+        );
     }
   );
 }

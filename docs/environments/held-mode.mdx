@@ -25,8 +25,9 @@ both.
 | Webhook deliveries  | Kept unsent in the delivery log, status **held**, reason `held`. Each webhook's deliveries list it. |
 
 Every email counts: a password reset, an invitation, a template's test send and a plugin's email
-all wait. The email provider's own connection test, which sends a fixed message to an address you
-type, still sends, and so does a webhook's test ping: neither carries the site's data.
+all wait. A provider's **Send a test**, which sends a fixed message to your own address, still
+sends, and so does a webhook's test ping: neither carries the site's data. A provider's connection
+check sends nothing.
 
 Not held yet: newsletters and scheduled sends, the SEO plugin's search pings, and plugins' own side
 effects. Each is held by its own feature as it learns held mode; until then, a held site with the
@@ -67,7 +68,9 @@ Environment line as a problem, and the start-up log says why the site is held.
 Held mode ends in two ways only:
 
 - **A deploy that agrees with the stamp again**, such as `NEXTLY_ENV=production` set back on
-  production's own project. The next start isn't held.
+  production's own project. The next start isn't held. This needs a stamp the site can read: a
+  stamp this version of Nextly can't read keeps the site held whatever the deploy says, until a
+  version that reads it runs, or the database is adopted.
 - **Adopting the database** as this deploy's environment, which re-stamps it. Adopting is not in
   this release yet: until it is, a deploy that agrees with the stamp is the way out.
 

@@ -19,6 +19,7 @@
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
+import { isProductionStart } from "../../../init/production-start";
 import {
   isSuperAdmin,
   resolveUserRoles,
@@ -44,6 +45,11 @@ export interface HeldSiteView {
   held: true;
   environment: SiteEnvironment;
   source: EnvironmentSource;
+  /**
+   * How the site was started, where the environment came from where the
+   * database is: `next dev` or `next start`. Null otherwise.
+   */
+  runMode: "next dev" | "next start" | null;
   reason: HeldReasonView;
   /** Whether the site runs on the very database its stamp was written in. */
   sameDatabase: boolean;
@@ -210,6 +216,12 @@ export async function readHeldAnswer(
     held: true,
     environment: state.environment,
     source: state.source,
+    runMode:
+      state.source === "database-location"
+        ? isProductionStart()
+          ? "next start"
+          : "next dev"
+        : null,
     reason,
     sameDatabase: !mode.holdsWaiting,
     waiting: await countHeldWaiting(deps.adapter),

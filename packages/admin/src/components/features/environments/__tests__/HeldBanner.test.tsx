@@ -242,6 +242,48 @@ describe("the held banner", () => {
     }
   );
 
+  it("live from a database that is not on this machine, under next dev, says so rather than naming next start", () => {
+    const banner = view({
+      held: true,
+      environment: "production",
+      source: "database-location",
+      runMode: "next dev",
+      reason: {
+        kind: "differs-from-stamp",
+        stamped: "staging",
+        environment: "production",
+      },
+      sameDatabase: false,
+      waiting: [],
+      adopt: { may: true, ask: [] },
+    });
+    expect(banner).toHaveTextContent(
+      "This database was stamped staging. Its database is not on this machine, so the site says live."
+    );
+    expect(banner).not.toHaveTextContent("next start");
+  });
+
+  it("any environment on another's own database: why it can't be adopted, and nobody to ask", () => {
+    const banner = view({
+      held: true,
+      environment: "local",
+      source: "database-location",
+      runMode: "next dev",
+      reason: {
+        kind: "differs-from-stamp",
+        stamped: "production",
+        environment: "local",
+      },
+      sameDatabase: true,
+      waiting: [],
+      adopt: { may: false, ask: ["Sara Malik"] },
+    });
+    expect(banner).toHaveTextContent(
+      "This site runs on the live site's own database, not a copy of it, so it can't be adopted: that would re-stamp the live database."
+    );
+    expect(banner).not.toHaveTextContent(/Ask /);
+  });
+
   it("a stamp this version can't read", () => {
     const banner = view({
       held: true,

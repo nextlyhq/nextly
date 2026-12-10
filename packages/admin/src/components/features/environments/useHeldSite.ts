@@ -25,10 +25,10 @@ import {
   heldSentence,
   isHeldEnvironment,
   isHeldSource,
-  isStagingOnLiveDatabase,
+  onStampedDatabase,
   MOVED_LINE,
   parseHeldReason,
-  sharedLiveDatabaseLine,
+  sharedDatabaseLine,
   waitingLine,
   type HeldWaiting,
   type HeldWords,
@@ -70,6 +70,11 @@ function waitingOf(value: unknown): HeldWaiting[] {
   );
 }
 
+/** How the site was started, where the answer says, read defensively. */
+function runModeOf(value: unknown): "next dev" | "next start" | null {
+  return value === "next dev" || value === "next start" ? value : null;
+}
+
 /** The names the answer gives to ask, read defensively. */
 function namesOf(value: unknown): string[] {
   return Array.isArray(value)
@@ -97,13 +102,15 @@ export function heldBannerModel(answer: unknown): HeldBannerModel | null {
     environment,
     source,
     sameDatabase: answer.sameDatabase === true,
+    runMode: runModeOf(answer.runMode),
   };
   const adopt = isRecord(answer.adopt) ? answer.adopt : {};
   const mayAdopt = adopt.may === true;
   const notes: string[] = [];
-  if (isStagingOnLiveDatabase(reason, deploy)) {
+  const shared = onStampedDatabase(reason, deploy);
+  if (shared) {
     // It can't be adopted at all, so nobody is offered it or told to ask.
-    notes.push(sharedLiveDatabaseLine(deploy.source));
+    notes.push(sharedDatabaseLine(shared, deploy.source));
     return {
       title: HELD_TITLE,
       sentence: heldSentence(reason, deploy),

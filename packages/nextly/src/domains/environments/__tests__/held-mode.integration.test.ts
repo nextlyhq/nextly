@@ -62,6 +62,7 @@ import {
   type ForgettingAdapter,
 } from "../../email/plugin-send-forgetting";
 import {
+  attemptQueuedEmail,
   countHeldQueuedEmails,
   queuedEmailState,
   storeQueuedEmail,
@@ -443,6 +444,22 @@ describe.each(getConfiguredTestDialects())(
       return row?.jobId ?? null;
     }
 
+    /** How many email jobs were ever made for the queued email `queuedId`. */
+    async function jobsFor(
+      adapter: DrizzleAdapter,
+      queuedId: string
+    ): Promise<number> {
+      const jobs = await adapter.select<{ input: unknown }>("nextly_jobs", {
+        columns: ["input"],
+        where: { and: [{ column: "slug", op: "=", value: "email:send" }] },
+      });
+      return jobs.filter(job => {
+        const input =
+          typeof job.input === "string" ? JSON.parse(job.input) : job.input;
+        return (input as { queuedId?: unknown } | null)?.queuedId === queuedId;
+      }).length;
+    }
+
     /** One pass of the running site's jobs, as its trigger runs it. */
     async function jobsPass(): Promise<void> {
       await runJobsPass(
@@ -818,6 +835,26 @@ describe.each(getConfiguredTestDialects())(
         }
       );
       expect(Number(job?.attemptCount)).toBe(2);
+      // The first job's run replayed (its worker stopped after the hand-back
+      // committed) hands nothing back a second time: no second job is made.
+      const jobsBefore = await jobsFor(adapter, liveEmail);
+      expect(jobsBefore).toBe(2);
+      await attemptQueuedEmail(
+        {
+          adapter,
+          sender: () => {
+            throw new Error("a held site sends nothing");
+          },
+          secrets: pluginSettingsSecrets({
+            NEXTLY_SECRET: process.env.NEXTLY_SECRET,
+          }),
+          held: siteHeldGate,
+        },
+        { queuedId: liveEmail },
+        { attempt: 3, now: new Date(), jobId: String(before) }
+      );
+      expect(await jobOf(adapter, liveEmail)).toBe(after);
+      expect(await jobsFor(adapter, liveEmail)).toBe(jobsBefore);
       expect(await emailDeliveries(adapter)).toBe(0);
       // An email it queues inside a transaction before it knows it is held
       // (its held answer forgotten here, as at a start before it is asked)

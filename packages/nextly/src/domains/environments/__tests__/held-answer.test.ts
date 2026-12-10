@@ -200,6 +200,20 @@ describe("who may adopt a held site, and whom to ask", () => {
     });
   });
 
+  it("says how the site was started only where the database's place decided", async () => {
+    expect(await answer(STAGING_COPY, "sara")).toMatchObject({ runMode: null });
+    const local = {
+      ...state("local", {
+        kind: "differs-from-stamp",
+        stamped: "production",
+        environment: "local",
+      }),
+      source: "database-location" as const,
+    };
+    // Not a production start here: `next dev`.
+    expect(await answer(local, "sara")).toMatchObject({ runMode: "next dev" });
+  });
+
   it("an API key is offered nothing", async () => {
     expect(await answer(STAGING_COPY, null)).toMatchObject({
       adopt: { may: false },
