@@ -109,14 +109,28 @@ async function decideHeldMode(): Promise<HeldMode> {
     "../current"
   );
   const state = await currentSiteEnvironment();
-  if (!state.held) return NOT_HELD;
+  if (!state.held) {
+    // What a held copy left in a database it marked is held before this
+    // answer lets anything be sent: every sender asks it first. A failure
+    // fails the answer, so nothing is sent and the next ask settles again.
+    const { settleHeldCopy, siteHeldWork } = await import("./at-start");
+    await settleHeldCopy(siteHeldWork());
+    return NOT_HELD;
+  }
   const stamped = state.stamp?.databaseFingerprint ?? null;
   const current = stamped === null ? null : await thisDatabaseFingerprint();
-  return Object.freeze({
+  const mode: HeldMode = Object.freeze({
     held: true,
     holdsWaiting: !sameDatabase(stamped, current),
     knownCopy: stamped !== null && current !== null && stamped !== current,
   });
+  // A known copy is marked as it is found held, before anything it records
+  // could wait on a drain (`copy-mark`).
+  if (mode.knownCopy) {
+    const { markHeldCopy } = await import("./copy-mark");
+    await markHeldCopy(getService("metaService"), new Date());
+  }
+  return mode;
 }
 
 /**

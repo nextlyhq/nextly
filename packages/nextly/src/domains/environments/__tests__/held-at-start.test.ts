@@ -1,10 +1,10 @@
 /**
- * What a start does about held work, by what the gate answers and whether a
- * held copy marked the database: a known copy is marked and holds; a copy
- * that can't be told apart holds but leaves no mark; the stamped database
- * itself is left alone; a site that is not held holds what a marked database
- * left waiting, through a drain that holds, and removes the mark only once
- * every event was fanned out.
+ * Holding at start, and settling a database a held copy marked. A held copy
+ * holds what waits in it, through a drain asking its own gate; the stamped
+ * database itself is left alone. On a site that is not held, a marked
+ * database's waiting work is held through a drain that holds, and the mark is
+ * removed only once the database has no event left to fan out: a pass that
+ * fanned out nothing is not taken for that.
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,7 +23,11 @@ vi.mock("../../webhooks/deliver", () => ({
   },
 }));
 
-import { holdWaitingAtStart } from "../held/at-start";
+import {
+  holdWaitingAtStart,
+  settleHeldCopy,
+  type HeldWork,
+} from "../held/at-start";
 import type { HeldGate, HeldMode } from "../held/gate";
 
 /** A meta store holding at most the one key the mark uses. */
@@ -46,42 +50,40 @@ function metaStore(initial: unknown = null) {
 }
 
 const gateOf = (mode: HeldMode): HeldGate => ({
-  now: async () => mode,
+  now: () => Promise.resolve(mode),
   known: () => mode,
 });
 
-const NOT_HELD = gateOf({ held: false, holdsWaiting: false, knownCopy: false });
 const KNOWN_COPY = gateOf({ held: true, holdsWaiting: true, knownCopy: true });
-const UNKNOWN_COPY = gateOf({
-  held: true,
-  holdsWaiting: true,
-  knownCopy: false,
-});
 const STAMPED = gateOf({ held: true, holdsWaiting: false, knownCopy: false });
+const NOT_HELD = gateOf({ held: false, holdsWaiting: false, knownCopy: false });
 
 const NOW = new Date("2026-12-10T00:00:00.000Z");
+const MARK = { since: "2026-12-09T00:00:00.000Z" };
 
-/** Runs the start's hold, its drain fanning out `passes` in turn. */
-async function start(
-  gate: HeldGate,
+/** The database work, its drain fanning out `passes` in turn. */
+function work(
   meta: ReturnType<typeof metaStore>,
-  passes: number[] = [0]
-) {
+  passes: number[] = [0],
+  eventsLeft = false
+): { work: HeldWork; asked: HeldMode[] } {
   const asked: HeldMode[] = [];
   const fannedOut = [...passes];
-  await holdWaitingAtStart({
-    gate,
-    adapter: {} as DrizzleAdapter,
-    meta,
-    deliveries: { update: vi.fn() } as never,
-    drainHeld: async drainGate => {
-      asked.push(await drainGate.now());
-      return fannedOut.shift() ?? 0;
+  return {
+    asked,
+    work: {
+      adapter: {} as DrizzleAdapter,
+      meta,
+      deliveries: { update: vi.fn() } as never,
+      drainHeld: async (gate: HeldGate) => {
+        asked.push(await gate.now());
+        return fannedOut.shift() ?? 0;
+      },
+      eventsLeft: () => Promise.resolve(eventsLeft),
+      logger: { warn: vi.fn() },
+      now: NOW,
     },
-    logger: { warn: vi.fn() },
-    now: NOW,
-  });
-  return asked;
+  };
 }
 
 beforeEach(() => {
@@ -90,39 +92,36 @@ beforeEach(() => {
 });
 
 describe("holding at start", () => {
-  it("marks a known copy and holds what waits in it", async () => {
-    const meta = metaStore();
-    const asked = await start(KNOWN_COPY, meta);
-    expect(meta.value).toEqual({ since: NOW.toISOString() });
+  it("holds what waits on a held copy, through a drain asking its gate", async () => {
+    const { work: w, asked } = work(metaStore(), [2, 0]);
+    await holdWaitingAtStart(KNOWN_COPY, w);
     expect(held).toEqual({ emails: 1, deliveries: 1 });
-    expect(asked).toEqual([
-      { held: true, holdsWaiting: true, knownCopy: true },
-    ]);
+    expect(asked).toHaveLength(2);
   });
 
-  it("holds on a database it can't tell from a copy, but leaves no mark there", async () => {
-    const meta = metaStore();
-    await start(UNKNOWN_COPY, meta);
-    expect(meta.insertIfAbsent).not.toHaveBeenCalled();
-    expect(held).toEqual({ emails: 1, deliveries: 1 });
+  it("leaves the stamped database alone, and does nothing on a site that is not held", async () => {
+    for (const gate of [STAMPED, NOT_HELD]) {
+      const { work: w, asked } = work(metaStore());
+      await holdWaitingAtStart(gate, w);
+      expect(asked).toEqual([]);
+    }
+    expect(held).toEqual({ emails: 0, deliveries: 0 });
   });
+});
 
-  it("leaves the stamped database alone", async () => {
+describe("settling a database a held copy marked", () => {
+  it("does nothing where there is no mark", async () => {
     const meta = metaStore();
-    expect(await start(STAMPED, meta)).toEqual([]);
-    expect(meta.insertIfAbsent).not.toHaveBeenCalled();
+    const { work: w, asked } = work(meta);
+    await settleHeldCopy(w);
+    expect(asked).toEqual([]);
     expect(held).toEqual({ emails: 0, deliveries: 0 });
   });
 
-  it("does nothing on a site that is not held, on a database with no mark", async () => {
-    const meta = metaStore();
-    expect(await start(NOT_HELD, meta)).toEqual([]);
-    expect(held).toEqual({ emails: 0, deliveries: 0 });
-  });
-
-  it("holds what a marked database left waiting on a site that is not held, through a drain that holds, then removes the mark", async () => {
-    const meta = metaStore({ since: "2026-12-09T00:00:00.000Z" });
-    const asked = await start(NOT_HELD, meta, [3, 0]);
+  it("holds what the copy left through a drain that holds, then removes the mark", async () => {
+    const meta = metaStore(MARK);
+    const { work: w, asked } = work(meta, [3, 0]);
+    await settleHeldCopy(w);
     expect(held).toEqual({ emails: 1, deliveries: 1 });
     expect(asked).toEqual([
       { held: true, holdsWaiting: true, knownCopy: true },
@@ -131,14 +130,12 @@ describe("holding at start", () => {
     expect(meta.value).toBeNull();
   });
 
-  it("keeps the mark while events are still left to fan out", async () => {
-    const mark = { since: "2026-12-09T00:00:00.000Z" };
-    const meta = metaStore(mark);
-    await start(
-      NOT_HELD,
-      meta,
-      Array.from({ length: 20 }, () => 1)
-    );
-    expect(meta.value).toEqual(mark);
+  it("keeps the mark and refuses while the database still has events to fan out, though a pass fanned out none", async () => {
+    const meta = metaStore(MARK);
+    const { work: w } = work(meta, [0], true);
+    await expect(settleHeldCopy(w)).rejects.toMatchObject({
+      code: "INTERNAL_ERROR",
+    });
+    expect(meta.value).toEqual(MARK);
   });
 });
