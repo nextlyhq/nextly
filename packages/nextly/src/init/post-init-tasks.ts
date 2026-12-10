@@ -193,7 +193,8 @@ async function decideSiteEnvironmentAtStart(): Promise<void> {
     );
     await currentSiteEnvironment();
     // A held site on a copy of a database holds what the copy brought with
-    // it waiting, before a jobs pass or a drain could reach it.
+    // it waiting, before a jobs pass or a drain could reach it; a site that
+    // is not held holds what a held copy left in its database.
     const [{ holdWaitingAtStart }, { siteHeldGate }] = await Promise.all([
       import("../domains/environments/held/at-start"),
       import("../domains/environments/held/gate"),
@@ -201,16 +202,17 @@ async function decideSiteEnvironmentAtStart(): Promise<void> {
     await holdWaitingAtStart({
       gate: siteHeldGate,
       adapter: getService("adapter"),
+      meta: getService("metaService"),
       // The same adapter, as the webhook drain reads it.
       deliveries: container.get<DeliverDatabase>("adapter"),
-      drainHeld: async () => {
+      drainHeld: async gate => {
         const { runWebhookDrain } = await import(
           "../domains/webhooks/drain-runner"
         );
         const result = await runWebhookDrain(
           container.get<WebhookDrainDatabase>("adapter"),
           container.get<WebhookEndpointRegistry>("webhookEndpointRegistry"),
-          { held: siteHeldGate }
+          { held: gate }
         );
         return result.eventsProcessed;
       },

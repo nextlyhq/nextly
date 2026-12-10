@@ -42,10 +42,22 @@ export interface HeldMode {
    * told apart from a copy. Never true for a site that is not held.
    */
   readonly holdsWaiting: boolean;
+  /**
+   * Whether the database is known to be a copy: the stamp's fingerprint and
+   * this database's are both known, and differ. Narrower than `holdsWaiting`,
+   * which takes a database that can't be told apart as a copy too; only a
+   * known copy may leave a mark in its database that outlasts held mode
+   * (`copy-mark`), since an unknown one may be the stamped database itself.
+   */
+  readonly knownCopy: boolean;
 }
 
 /** The answer for a site that is not held. */
-const NOT_HELD: HeldMode = Object.freeze({ held: false, holdsWaiting: false });
+const NOT_HELD: HeldMode = Object.freeze({
+  held: false,
+  holdsWaiting: false,
+  knownCopy: false,
+});
 
 /**
  * The held gate a sender asks: the answer, decided on the first ask, and the
@@ -103,6 +115,7 @@ async function decideHeldMode(): Promise<HeldMode> {
   return Object.freeze({
     held: true,
     holdsWaiting: !sameDatabase(stamped, current),
+    knownCopy: stamped !== null && current !== null && stamped !== current,
   });
 }
 

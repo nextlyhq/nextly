@@ -127,8 +127,8 @@ describe("WebhookFastDrainScheduler (real SQLite)", () => {
   // A site that is not held: these drains are about the fast path, and this
   // suite registers no environment to decide one.
   const NOT_HELD: HeldGate = {
-    now: async () => ({ held: false, holdsWaiting: false }),
-    known: () => ({ held: false, holdsWaiting: false }),
+    now: async () => ({ held: false, holdsWaiting: false, knownCopy: false }),
+    known: () => ({ held: false, holdsWaiting: false, knownCopy: false }),
   };
 
   function drainOptions(transport: DeliverTransport): RunWebhookDrainOptions {

@@ -71,8 +71,12 @@ const adapter = {
   },
 } as unknown as DrizzleAdapter;
 
-const COPY: HeldMode = { held: true, holdsWaiting: true };
-const SAME_DATABASE: HeldMode = { held: true, holdsWaiting: false };
+const COPY: HeldMode = { held: true, holdsWaiting: true, knownCopy: true };
+const SAME_DATABASE: HeldMode = {
+  held: true,
+  holdsWaiting: false,
+  knownCopy: false,
+};
 
 /** A held state of `environment`, held for `heldReason`. */
 function state(
@@ -146,7 +150,11 @@ describe("why a site is held, as the admin reads it", () => {
   it("is nothing for a site that is not held", () => {
     expect(heldReasonOf(state("production", null), COPY)).toBeNull();
     expect(
-      heldReasonOf(STAGING_COPY, { held: false, holdsWaiting: false })
+      heldReasonOf(STAGING_COPY, {
+        held: false,
+        holdsWaiting: false,
+        knownCopy: false,
+      })
     ).toBeNull();
   });
 });
@@ -251,6 +259,7 @@ describe("who may adopt a held site, and whom to ask", () => {
       await answer(state("production", null), "sara", {
         held: false,
         holdsWaiting: false,
+        knownCopy: false,
       })
     ).toEqual({ held: false });
   });

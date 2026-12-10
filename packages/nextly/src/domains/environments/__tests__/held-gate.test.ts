@@ -48,6 +48,7 @@ describe("the held gate", () => {
     expect(await siteHeldGate.now()).toEqual({
       held: false,
       holdsWaiting: false,
+      knownCopy: false,
     });
   });
 
@@ -59,6 +60,7 @@ describe("the held gate", () => {
     expect(await siteHeldGate.now()).toEqual({
       held: true,
       holdsWaiting: true,
+      knownCopy: true,
     });
   });
 
@@ -70,6 +72,7 @@ describe("the held gate", () => {
     expect(await siteHeldGate.now()).toEqual({
       held: true,
       holdsWaiting: false,
+      knownCopy: false,
     });
   });
 
@@ -82,9 +85,11 @@ describe("the held gate", () => {
       stamp: { databaseFingerprint: stamped },
     };
     environment.fingerprint = current;
+    // Held as a copy, but not known to be one.
     expect(await siteHeldGate.now()).toEqual({
       held: true,
       holdsWaiting: true,
+      knownCopy: false,
     });
   });
 

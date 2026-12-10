@@ -35,8 +35,8 @@ const NOW = new Date("2026-07-19T12:00:00.000Z");
 // A site that is not held: these drains are about delivery, and this
 // suite registers no environment to decide one.
 const NOT_HELD: HeldGate = {
-  now: async () => ({ held: false, holdsWaiting: false }),
-  known: () => ({ held: false, holdsWaiting: false }),
+  now: async () => ({ held: false, holdsWaiting: false, knownCopy: false }),
+  known: () => ({ held: false, holdsWaiting: false, knownCopy: false }),
 };
 // A Standard Webhooks secret shape; stored verbatim here because the test
 // injects an identity `decryptSecret`, so no NEXTLY_SECRET is needed.

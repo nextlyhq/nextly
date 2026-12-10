@@ -96,6 +96,7 @@ import { fanOutDueEvents } from "../../webhooks/fan-out";
 import { recordEvent } from "../../webhooks/record-event";
 import { currentSiteEnvironment } from "../current";
 import { readHeldAnswer } from "../held/answer";
+import { readHeldCopyMark } from "../held/copy-mark";
 import { siteHeldGate } from "../held/gate";
 import { countHeldWaiting } from "../held/waiting";
 import type { SiteStamp } from "../stamp/shape";
@@ -387,6 +388,17 @@ describe.each(getConfiguredTestDialects())(
       );
     }
 
+    /** How many webhook events wait to be fanned out. */
+    async function eventsNotFannedOut(
+      adapter: DrizzleAdapter
+    ): Promise<number> {
+      const rows = await adapter.select<{ id: string }>("nextly_events", {
+        columns: ["id"],
+        where: { and: [{ column: "fannedOutAt", op: "IS NULL", value: null }] },
+      });
+      return rows.length;
+    }
+
     /** How many sends the email delivery log recorded. */
     async function emailDeliveries(adapter: DrizzleAdapter): Promise<number> {
       const table = deliveriesTableFor(dialect);
@@ -498,6 +510,7 @@ describe.each(getConfiguredTestDialects())(
         expect(await siteHeldGate.now()).toEqual({
           held: true,
           holdsWaiting: true,
+          knownCopy: true,
         });
       }
       // The control: the project that stamped it, on its own database.
@@ -733,9 +746,25 @@ describe.each(getConfiguredTestDialects())(
       await drain(again.transport);
       expect(again.calls).toEqual([]);
       expect(await countHeldQueuedEmails(getService("adapter"))).toBe(9);
+      // The copy is marked in its own database as one a held site ran on.
+      expect(await readHeldCopyMark(getService("metaService"))).not.toBeNull();
+
+      // A change made after the last held drain, outside a request, leaves
+      // its event waiting to be fanned out by the next drain.
+      const restarted = await getNextly({
+        config: sanitizeConfig(CONFIG()) as never,
+      });
+      await restarted.update({
+        collection: "hm_posts",
+        id: String(created.item.id),
+        data: { title: "Changed after the last drain", _overwrite: true },
+        overrideAccess: true,
+      });
+      expect(await eventsNotFannedOut(getService("adapter"))).toBe(1);
 
       // The deploy that agrees with the stamp ends held mode, and sends none
-      // of what was held: that waits for a person's choice.
+      // of what was held, that change's event included: that waits for a
+      // person's choice.
       await start(copy, LIVE);
       expect(await siteHeldGate.now()).toMatchObject({ held: false });
       const released = getService("adapter");
@@ -751,15 +780,20 @@ describe.each(getConfiguredTestDialects())(
       const live = recordingTransport();
       await drain(live.transport);
       expect(live.calls).toEqual([]);
-      // The copied delivery, the copied event's, the change's, and the publish's.
+      // The copied delivery, the copied event's, the change's, the
+      // publish's, and the change made after the last held drain.
       expect(await deliveries(released)).toEqual([
         { status: "held", lastError: "held" },
         { status: "held", lastError: "held" },
         { status: "held", lastError: "held" },
         { status: "held", lastError: "held" },
+        { status: "held", lastError: "held" },
       ]);
+      expect(await eventsNotFannedOut(released)).toBe(0);
       expect(await countHeldQueuedEmails(released)).toBe(9);
       expect(await emailDeliveries(released)).toBe(0);
+      // Its work held, the mark is gone: the next start is an ordinary one.
+      expect(await readHeldCopyMark(getService("metaService"))).toBeNull();
     }, 300_000);
 
     it("forgetting sends by key reaches every held email a plugin has, past one page", async () => {
@@ -863,7 +897,10 @@ describe.each(getConfiguredTestDialects())(
       expect(await siteHeldGate.now()).toEqual({
         held: true,
         holdsWaiting: false,
+        knownCopy: false,
       });
+      // The stamped database is never marked: its own site starts on it.
+      expect(await readHeldCopyMark(getService("metaService"))).toBeNull();
       expect(await queuedEmailState(adapter, liveEmail)).toBe("waiting");
       expect(await queuedEmailState(adapter, liveSending)).toBe("sending");
       const network = recordingTransport();

@@ -78,7 +78,11 @@ Time passing never ends it, and neither does a restart: the site decides whether
 start, from the stamp and the deploy, and the stamp doesn't change on its own.
 
 What was held stays held when held mode ends. Nothing that waited is sent by the end of held mode:
-a person chooses what happens to it. A held email can be cancelled but not tried again, from any
+a person chooses what happens to it. A held site on a known copy marks the copy, so the first start
+that isn't held also holds what that site left waiting, such as a change made outside a request
+whose webhook event no drain had reached yet, before anything is sent, and then removes the mark. A
+copy whose database can't be told apart from the stamped one isn't marked, since it may be that
+database itself. A held email can be cancelled but not tried again, from any
 site: a retry would make it ordinary waiting work, which a site that isn't held would send.
 
 ## For plugins

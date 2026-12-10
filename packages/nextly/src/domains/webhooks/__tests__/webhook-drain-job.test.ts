@@ -25,8 +25,8 @@ import { WEBHOOK_DRAIN_JOB, createWebhookDrainJob } from "../webhook-drain-job";
 // A site that is not held: this suite is about the job, and registers no
 // environment to decide one.
 const NOT_HELD: HeldGate = {
-  now: async () => ({ held: false, holdsWaiting: false }),
-  known: () => ({ held: false, holdsWaiting: false }),
+  now: async () => ({ held: false, holdsWaiting: false, knownCopy: false }),
+  known: () => ({ held: false, holdsWaiting: false, knownCopy: false }),
 };
 
 /**
