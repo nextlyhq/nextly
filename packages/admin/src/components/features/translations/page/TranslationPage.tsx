@@ -914,6 +914,13 @@ function RowAt({
                 target={props.target}
                 languageOf={languageOf}
                 origin={view.originOf(path)}
+                // The server says `null` where it holds none; an older one
+                // says nothing, and neither does the review then.
+                suggested={
+                  unit?.suggestion === undefined
+                    ? undefined
+                    : unit.suggestion !== null
+                }
                 isSaving={view.editing.isSaving}
                 reload={props.reload}
                 {...row}

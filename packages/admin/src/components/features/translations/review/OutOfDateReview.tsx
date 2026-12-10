@@ -63,6 +63,12 @@ export interface OutOfDateReviewProps {
    * nothing stands in their place.
    */
   suggestionActions?: ReactNode;
+  /**
+   * Whether a suggested translation is held for the field. `false` says there
+   * is none yet, so the review never leaves its place blank; absent, where it
+   * isn't known, nothing is said.
+   */
+  suggested?: boolean;
 }
 
 /** Whether a person edited the translation, from its recorded origin. */
@@ -133,6 +139,7 @@ export function OutOfDateReview({
   readOnly = false,
   busy = false,
   suggestionActions,
+  suggested,
 }: OutOfDateReviewProps): JSX.Element {
   const { before, after } = source;
   const segments = useMemo(
@@ -182,6 +189,15 @@ export function OutOfDateReview({
       <p className="text-xs text-muted-foreground">
         {ORIGIN_SENTENCES.get(translation.origin ?? "") ?? ORIGIN_NOT_KNOWN}
       </p>
+      {suggested === false && (
+        // The third version a translator weighs, said even where there is
+        // none, to a reader too.
+        <dl className="border-t border-border pt-4">
+          <Version name="Suggestion">
+            <p className="text-muted-foreground">No suggestion yet</p>
+          </Version>
+        </dl>
+      )}
       {!readOnly && (
         <div className="flex flex-wrap items-center gap-2">
           {/* Named for the field: read out of context, a page of these would

@@ -443,3 +443,30 @@ describe("OutOfDateReview, the actions", () => {
     expect(editButton()).toBeInTheDocument();
   });
 });
+
+describe("OutOfDateReview, the suggestion", () => {
+  const suggestion = () => screen.queryByText("No suggestion yet");
+
+  it("says there is no suggestion yet where none is held", () => {
+    renderReview({ suggested: false });
+    expect(screen.getByText("Suggestion")).toBeInTheDocument();
+    expect(screen.getByText("No suggestion yet")).toBeInTheDocument();
+    // Said beside the versions, not as an action.
+    expect(screen.getAllByRole("button")).toHaveLength(2);
+  });
+
+  it("says it to someone who may only read the translation too", () => {
+    renderReview({ suggested: false, readOnly: true });
+    expect(screen.getByText("No suggestion yet")).toBeInTheDocument();
+  });
+
+  it("says nothing of a suggestion where it isn't known", () => {
+    renderReview();
+    expect(suggestion()).toBeNull();
+  });
+
+  it("says no such thing where a suggestion is held", () => {
+    renderReview({ suggested: true });
+    expect(suggestion()).toBeNull();
+  });
+});

@@ -34,6 +34,8 @@ export interface FieldSourceReviewProps {
   languageOf: (code: string) => ReviewLanguage;
   /** Where the translation came from, as recorded. */
   origin: string | undefined;
+  /** Whether a suggestion is held for the field; absent where it isn't known. */
+  suggested?: boolean;
   /** Whether the reader may only look at this field. */
   readOnly: boolean;
   /** The page is storing the language: nothing else is. */
@@ -119,6 +121,9 @@ function Comparison({
         onEdit={shown.focusField}
         readOnly={shown.readOnly || changed}
         busy={review.isKeeping || shown.isSaving}
+        {...(shown.suggested === undefined
+          ? {}
+          : { suggested: shown.suggested })}
       />
       {changed && !shown.readOnly ? (
         <p className="mt-3 text-xs text-muted-foreground">
