@@ -366,7 +366,9 @@ describe.each(getConfiguredTestDialects())(
           headers: credential,
         });
         expect(byHand.status).toBe(200);
-        expect(byHand.headers.get("cache-control")).toBe("private, no-cache");
+        expect(byHand.headers.get("cache-control")).toBe(
+          "private, max-age=0, must-revalidate"
+        );
 
         // An upload an earlier version kept in public/uploads, under the
         // generated key it was given then, is still a generated key.
