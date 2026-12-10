@@ -92,6 +92,25 @@ import type { S3ObjectACL, S3StorageConfig, ResolvedS3Config } from "./types";
  */
 const PRIVATE_CACHE_CONTROL = "private, no-store";
 
+/**
+ * The Cache-Control a file whose address never names other bytes is stored
+ * with: a year, `immutable`, in the scope the adapter's own setting gives.
+ * A setting that says `private` stays private, since widening it to `public`
+ * would let a CDN keep a copy of a file the bucket keeps out of shared caches,
+ * and one that says `no-store` is kept as it is, since it lets no cache keep
+ * a copy at all.
+ *
+ * @param configured - The adapter's Cache-Control for originals
+ */
+function immutableCacheControl(configured: string): string {
+  const directives = configured
+    .split(",")
+    .map(directive => directive.trim().toLowerCase());
+  if (directives.includes("no-store")) return configured;
+  const scope = directives.includes("private") ? "private" : "public";
+  return `${scope}, max-age=31536000, immutable`;
+}
+
 /** What a signed direct upload writes, besides its key and type. */
 interface PresignedPut {
   cacheControl: string;
@@ -272,7 +291,9 @@ export class S3StorageAdapter implements IStorageAdapter {
       Key: key,
       Body: buffer,
       ContentType: options.contentType || options.mimeType,
-      CacheControl: this.resolvedConfig.cacheControl,
+      CacheControl: options.immutable
+        ? immutableCacheControl(this.resolvedConfig.cacheControl)
+        : this.resolvedConfig.cacheControl,
     };
 
     // Add ACL if not R2 (R2 ignores ACL settings)

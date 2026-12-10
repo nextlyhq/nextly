@@ -496,3 +496,52 @@ describe("VercelBlobStorageAdapter.uploadAt", () => {
     expect(vi.mocked(put)).not.toHaveBeenCalled();
   });
 });
+
+describe("VercelBlobStorageAdapter.upload — how long a stored file may be kept", () => {
+  const adapter = new VercelBlobStorageAdapter({
+    token: "vercel_blob_rw_test_dummy_token_for_unit_tests",
+    collections: { media: true },
+    cacheControlMaxAge: 3600,
+  });
+
+  /** The cache lifetime `put` was given for one upload. */
+  async function maxAgeOf(immutable: boolean): Promise<unknown> {
+    vi.mocked(put).mockClear();
+    await adapter.upload(Buffer.from("thumb"), {
+      filename: "photo.webp",
+      mimeType: "image/webp",
+      ...(immutable ? { immutable: true } : {}),
+    });
+    expect(vi.mocked(put)).toHaveBeenCalledTimes(1);
+    return (
+      vi.mocked(put).mock.calls[0]?.[2] as { cacheControlMaxAge?: number }
+    ).cacheControlMaxAge;
+  }
+
+  it("keeps an original by the adapter's setting", async () => {
+    expect(await maxAgeOf(false)).toBe(3600);
+  });
+
+  it("keeps a file whose address never names other bytes for a year, whatever the setting for originals", async () => {
+    expect(await maxAgeOf(true)).toBe(31536000);
+  });
+
+  it("keeps the setting for originals when names are not made unique, since a later upload can reuse the address", async () => {
+    const reusing = new VercelBlobStorageAdapter({
+      token: "vercel_blob_rw_test_dummy_token_for_unit_tests",
+      collections: { media: true },
+      cacheControlMaxAge: 3600,
+      addRandomSuffix: false,
+    });
+    vi.mocked(put).mockClear();
+    await reusing.upload(Buffer.from("thumb"), {
+      filename: "thumb_96_photo.webp",
+      mimeType: "image/webp",
+      immutable: true,
+    });
+    expect(
+      (vi.mocked(put).mock.calls[0]?.[2] as { cacheControlMaxAge?: number })
+        .cacheControlMaxAge
+    ).toBe(3600);
+  });
+});

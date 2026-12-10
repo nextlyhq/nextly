@@ -11,6 +11,8 @@ import {
 import { addRetiredImageSizes } from "../../__tests__/helpers/retired-image-sizes";
 import { resetNoImageProcessingWarningForTests } from "../../storage/image-processor";
 import { MediaService } from "../media";
+import { storeAdminThumbnails } from "../media/upload-derivatives";
+import type { UploadOptions } from "../../storage/types";
 
 const mockStorageUpload = vi.fn().mockResolvedValue({
   url: "https://test.com/test-image.jpg",
@@ -333,6 +335,30 @@ describe("MediaService", () => {
       expect(mockIsValidImage).toHaveBeenCalledWith(buffer);
       expect(mockGetDimensions).toHaveBeenCalledWith(buffer);
       expect(mockUploadDerivatives).toHaveBeenCalledWith(buffer);
+    });
+
+    it("asks the storage to keep the three thumbnails as immutable, and the original as it is configured", async () => {
+      await mediaService.uploadMedia({
+        file: Buffer.from("fake-image-data"),
+        filename: "photo.jpg",
+        mimeType: "image/jpeg",
+        size: 1024000,
+        uploadedBy: testUserId,
+      });
+
+      // Every stored file by name, with what it asked of the storage.
+      const asked = Object.fromEntries(
+        mockStorageUpload.mock.calls.map(call => {
+          const options = call[1] as { filename: string; immutable?: boolean };
+          return [options.filename, options.immutable];
+        })
+      );
+      expect(asked).toEqual({
+        "photo.jpg": undefined,
+        "thumb_photo.jpg": true,
+        "thumb_96_photo.webp": true,
+        "thumb_320_photo.webp": true,
+      });
     });
 
     it("should upload non-image files without thumbnail", async () => {
@@ -1019,6 +1045,32 @@ describe("MediaService", () => {
       const storageType = mediaService.getStorageType();
 
       expect(storageType).toBe("local");
+    });
+  });
+});
+
+describe("storeAdminThumbnails, as a later fill stores the squares an item lacks", () => {
+  it("asks the storage to keep each one as immutable", async () => {
+    const upload = vi.fn(async (_buffer: Buffer, options: UploadOptions) => ({
+      url: `https://test.com/${options.filename}`,
+      path: options.filename,
+    }));
+    const square = (side: number) => ({
+      buffer: Buffer.from(`thumbnail-${side}`),
+      metadata: { width: side, height: side, format: "webp", size: 12 },
+    });
+    await storeAdminThumbnails(
+      { storage: { upload }, logger: testLogger },
+      { adminThumbnails: { 96: square(96), 320: square(320) } },
+      "photo.jpg",
+      "item-1",
+      { boxes: [96] }
+    );
+
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(upload.mock.calls[0][1]).toMatchObject({
+      filename: "thumb_96_photo.webp",
+      immutable: true,
     });
   });
 });

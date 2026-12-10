@@ -57,7 +57,7 @@ The route:
 - sends an `ETag` and `Last-Modified`, and answers `304` to a client whose copy is current. Uploaded files get unique names that are never rewritten, so while visitors may read media those are cached as `public, max-age=31536000, immutable`: a CDN in front of your site keeps each one for a year, and your server sends it once per CDN location. A file you put in the folder yourself is revalidated on each use.
 - lives outside `/admin`, so the admin's rate limits don't apply to it.
 
-The admin's session cookie is scoped to `/admin`, so it never reaches `/uploads/...`. The admin therefore draws local media through its own media route instead: `/admin/api/media/file/uploads/...`. That route asks what the uploads route asks, whether the signed-in person may read the file's collection, and its answers are kept by their browser alone (`Cache-Control: private, no-cache`). The media library, upload fields, rich-text images, avatars and the other admin screens show images this way, even on a site whose visitors may not read media. A plugin's admin screen does the same with `adminMediaSrc(item.url)` from `@nextlyhq/plugin-sdk/admin`. Keep storing the item's own address, and use the helper only for drawing.
+The admin's session cookie is scoped to `/admin`, so it never reaches `/uploads/...`. The admin therefore draws local media through its own media route instead: `/admin/api/media/file/uploads/...`. That route asks what the uploads route asks, whether the signed-in person may read the file's collection, and its answers are kept by their browser alone: a file under the unique name an upload gives it for a year (`Cache-Control: private, max-age=31536000, immutable`), so reloading the media library downloads none of its thumbnails again, and a file you put in the folder yourself revalidated on each use (`private, no-cache`). Someone whose permission to read media is taken away, or who signs out of a shared computer, leaves what their browser already holds there until its cache is cleared; no shared cache or CDN ever keeps these answers. The media library, upload fields, rich-text images, avatars and the other admin screens show images this way, even on a site whose visitors may not read media. A plugin's admin screen does the same with `adminMediaSrc(item.url)` from `@nextlyhq/plugin-sdk/admin`. Keep storing the item's own address, and use the helper only for drawing.
 
 > **Note:** A CDN keeps what it cached. If you take `read-media` away from the Public role, purge your CDN's cache for `/uploads/` so it stops serving files it fetched before.
 
@@ -276,7 +276,7 @@ s3Storage({
 | `acl`               | `string`  | `"private"`                      | Object ACL: `"private"`, `"public-read"`, `"bucket-owner-full-control"`, etc. |
 | `signedDownloads`   | `boolean` | `false`                          | Issue signed URLs for downloads of private objects.                     |
 | `signedUrlExpiresIn`| `number`  | `3600`                           | Signed URL expiry in seconds.                                          |
-| `cacheControl`      | `string`  | `"public, max-age=31536000"`     | Cache-Control header on uploaded objects.                              |
+| `cacheControl`      | `string`  | `"public, max-age=31536000"`     | Cache-Control header on uploaded objects. Thumbnails are stored with a year and `immutable` instead, in the same `public` or `private` scope; a `no-store` setting is kept as it is (see [How thumbnails are cached](#how-thumbnails-are-cached)). |
 | `contentDisposition`| `string`  | --                               | `"inline"` or `"attachment"`. Sets the Content-Disposition header.     |
 
 > **Note:** Default ACL is `"private"`. If you want objects to be world-readable directly from S3 (rather than via signed URLs), set `acl: "public-read"` and verify your bucket policy permits it. R2 ignores ACL settings -- configure public access in the R2 dashboard instead.
@@ -324,6 +324,8 @@ export default defineConfig({
 ```
 
 If `token` is omitted, the adapter uses `storeId` with the short-lived identity token Vercel gives each deployment, then `BLOB_READ_WRITE_TOKEN`, then the `BLOB_STORE_ID` Vercel adds to a project when a store is connected to it. So on Vercel a connected store needs no token at all.
+
+`cacheControlMaxAge` (seconds, default a year) is how long browsers and Vercel's CDN keep an uploaded file. Thumbnails are stored with a year whatever it is set to, unless `addRandomSuffix` is `false`; see [How thumbnails are cached](#how-thumbnails-are-cached).
 
 A Blob store is public or private from the day it is created, and this store is public. Collections of private files go in a second, private store (`access: "private"`): see [Private Files](/docs/guides/private-files#vercel-blob).
 
@@ -426,6 +428,45 @@ part of a media file as your site reads it (a populated relationship,
 `media.findByID()`, `GET /api/media/:id` or a webhook's payload). They are not
 image sizes for a website; for a page, use `url` or the
 [resized copies](#resized-copies).
+
+### How thumbnails are cached
+
+Every thumbnail is stored under a new, unique name each time it is made
+(on Vercel Blob, while `addRandomSuffix` is left on), and replacing an item's
+file makes new ones rather than rewriting the old, so a thumbnail's address
+never names different bytes. That lets browsers keep each
+one for a year without asking again, so reloading the media library, or coming
+back to it, downloads none of the thumbnails it already showed.
+
+- **Local disk.** The admin draws thumbnails through its own media route, which
+  sends `Cache-Control: private, max-age=31536000, immutable` for a file with a
+  unique upload name, whether it is in `.nextly/uploads` or an earlier release
+  left it in `public/uploads`. Your visitors read them at `/uploads/...`, which
+  sends `public, max-age=31536000, immutable` while visitors may read media.
+  A file still in `public/uploads` that a visitor asks for is served by Next.js
+  itself, with `max-age=0`, until you
+  [move it out](#moving-uploads-out-of-public-on-an-existing-site).
+- **S3 and S3-compatible storage.** Thumbnails are stored with
+  `public, max-age=31536000, immutable`, whatever `cacheControl` says for
+  originals. If `cacheControl` is `private`, they are stored as
+  `private, max-age=31536000, immutable` instead, so a shared cache never keeps
+  them, and if it is `no-store`, they keep it. Originals keep `cacheControl`.
+- **Vercel Blob.** Thumbnails are stored with `cacheControlMaxAge` of a year,
+  whatever it is set to for originals. With `addRandomSuffix: false`, a file's
+  path is its name, which a later upload can reuse, so thumbnails keep
+  `cacheControlMaxAge` like any other file. Vercel Blob takes only a lifetime, not a
+  whole header, so it can't mark them `immutable`. Chrome doesn't ask again for
+  a fresh image on a normal reload, but Firefox still sends a conditional
+  request for each one (answered `304`).
+- **UploadThing** sets its own headers, and Nextly leaves them as they are.
+
+If a CDN in front of your storage, or in front of `/uploads/`, sets its own
+`Cache-Control`, have it pass on the header the storage sends, or set
+`max-age=31536000, immutable` for thumbnails yourself. Thumbnails are the files
+named `thumb_96_…`, `thumb_320_…` or `thumb_…` (the 480 px one); on local disk
+and S3 that part follows the unique ID at the start of the name. Don't set
+`immutable` for other files: an original you put in the storage by hand can
+change under the same name.
 
 ### Library thumbnails for images uploaded earlier
 

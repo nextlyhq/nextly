@@ -11,8 +11,8 @@ process.env.NEXTLY_SECRET =
   "test-secret-must-be-at-least-32-characters-long!!";
 
 import { existsSync } from "node:fs";
-import { mkdir, readdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readdir, rename, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -95,6 +95,9 @@ function getThroughMount(
 
 /** The year a generated key's answer is kept, by any cache. */
 const KEPT_A_YEAR = "public, max-age=31536000, immutable";
+
+/** The year a generated key's answer is kept on the admin's mount, by the browser alone. */
+const KEPT_A_YEAR_PRIVATELY = "private, max-age=31536000, immutable";
 
 /** A signed-out GET of an item's raw address on the public mount. */
 function getRaw(id: string): Promise<Response> {
@@ -319,7 +322,7 @@ describe.each(getConfiguredTestDialects())(
     });
 
     describe("drawn by the admin through its gated mount", () => {
-      it("serves a signed-in reader a local file by its address, kept privately, though visitors may not read media", async () => {
+      it("serves a signed-in reader a local file by its address, kept privately for a year, though visitors may not read media", async () => {
         const item = await uploadPdf("admin-draws");
         await withoutPublicMedia(async () => {
           const credential = await sessionOf(reader.id, [reader.roleId]);
@@ -328,7 +331,11 @@ describe.each(getConfiguredTestDialects())(
             headers: credential,
           });
           expect(answer.status).toBe(200);
-          expect(answer.headers.get("cache-control")).toBe("private, no-cache");
+          // A generated key never names other bytes, so a reload asks for
+          // none of a page's files again; never public, so no shared cache.
+          expect(answer.headers.get("cache-control")).toBe(
+            KEPT_A_YEAR_PRIVATELY
+          );
           expect(answer.headers.get("content-type")).toBe("application/pdf");
           const again = await getThroughMount(item.url, {
             gated: true,
@@ -338,6 +345,77 @@ describe.each(getConfiguredTestDialects())(
             },
           });
           expect(again.status).toBe(304);
+        });
+      });
+
+      it("keeps revalidating a file placed by hand, and keeps a year a generated file an earlier version left in public/uploads", async () => {
+        const credential = await sessionOf(reader.id, [reader.roleId]);
+
+        // Placed by hand under a name no upload generates: its address can
+        // name other bytes tomorrow.
+        const placed = "2025/02/placed-by-hand.pdf";
+        await mkdir(join(t.basePath, ".nextly/uploads/2025/02"), {
+          recursive: true,
+        });
+        await writeFile(
+          join(t.basePath, ".nextly/uploads", placed),
+          pdfDocument("placed")
+        );
+        const byHand = await getThroughMount(`/uploads/${placed}`, {
+          gated: true,
+          headers: credential,
+        });
+        expect(byHand.status).toBe(200);
+        expect(byHand.headers.get("cache-control")).toBe("private, no-cache");
+
+        // An upload an earlier version kept in public/uploads, under the
+        // generated key it was given then, is still a generated key.
+        const item = await uploadPdf("kept-in-public");
+        const stored = item.url.replace(/^\/uploads\//, "");
+        const before = join(t.basePath, "public/uploads", stored);
+        await mkdir(dirname(before), { recursive: true });
+        await rename(join(t.basePath, ".nextly/uploads", stored), before);
+        const fromBefore = await getThroughMount(item.url, {
+          gated: true,
+          headers: credential,
+        });
+        expect(fromBefore.status).toBe(200);
+        expect(fromBefore.headers.get("cache-control")).toBe(
+          KEPT_A_YEAR_PRIVATELY
+        );
+      });
+
+      it("never keeps a refusal, a missing file or a span past the end as immutable", async () => {
+        const item = await uploadPdf("admin-errors");
+        const credential = await sessionOf(reader.id, [reader.roleId]);
+        const strangerSession = await sessionOf(stranger.id, [stranger.roleId]);
+        await withoutPublicMedia(async () => {
+          const answers = [
+            // Refused: a person who may not read media, and a visitor.
+            await getThroughMount(item.url, {
+              gated: true,
+              headers: strangerSession,
+            }),
+            await getThroughMount(item.url, { gated: true }),
+            // Missing, under a key of the generated shape.
+            await getThroughMount(item.url.replace(/\.pdf$/, "-gone.pdf"), {
+              gated: true,
+              headers: credential,
+            }),
+            // A span past the end of a file that is there.
+            await getThroughMount(item.url, {
+              gated: true,
+              headers: { ...credential, range: "bytes=99999999-" },
+            }),
+          ];
+          expect(answers.map(answer => answer.status)).toEqual([
+            404, 404, 404, 416,
+          ]);
+          for (const answer of answers) {
+            expect(answer.headers.get("cache-control") ?? "").not.toMatch(
+              /immutable|max-age=31536000/
+            );
+          }
         });
       });
 
