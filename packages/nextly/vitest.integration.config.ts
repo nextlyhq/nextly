@@ -34,10 +34,12 @@ export default defineConfig({
     environment: "node",
     setupFiles: ["./src/__tests__/setup.ts"],
     // Prints the run's transaction escapes, grouped by call site, at its end;
-    // and holds each worker to a database of its own.
+    // holds each worker to a database of its own; and fails the run on any
+    // request a test made to Nextly's usage-data ingest address.
     globalSetup: [
       "./src/__tests__/transaction-escapes-inventory.ts",
       "./src/__tests__/worker-database-guard.ts",
+      "./src/__tests__/usage-ingest-guard.ts",
     ],
     exclude: ["node_modules", "dist", ".turbo", "**/*.d.ts"],
     // Why longer timeouts: integration tests do real DB I/O, schema setup,

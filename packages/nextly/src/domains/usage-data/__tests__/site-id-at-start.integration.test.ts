@@ -55,6 +55,9 @@ import { sanitizeConfig } from "../../../shared/types/config";
 import { MetaService } from "../../meta/services/meta-service";
 import { USAGE_META_KEYS } from "../keys";
 import { ensureSiteId } from "../site-id";
+import { sendSiteUsage } from "../site-sends";
+
+import { startReceiver, type Received } from "./usage-receiver";
 
 const POSTS = defineCollection({
   slug: "usid_posts",
@@ -320,6 +323,109 @@ describe.each(getConfiguredTestDialects())(
       const otherId = await storedIn(other.url, USAGE_META_KEYS.siteId);
       expect(otherId).toMatch(HEX_128);
       expect(otherId).not.toBe(siteId);
+    }, 240_000);
+
+    /**
+     * One day's run after a request on the site at `url`, in `environment`,
+     * sent to `endpoint`: what the after-response run gives a site, with the
+     * site's counts and its administrator answered here, since the summary's
+     * site ID and environment are what is compared.
+     */
+    async function summaryRun(
+      url: string,
+      environment: "production" | "staging",
+      day: string,
+      endpoint: string
+    ): Promise<void> {
+      const site = await adapterFor(url);
+      try {
+        await sendSiteUsage(
+          {
+            meta: new MetaService(site, consoleLogger),
+            env: {},
+            now: () => new Date(`${day}T08:00:00.000Z`),
+            nextlyVersion: "1.2.3",
+            database: site.dialect,
+            hasAdministrator: async () => true,
+            held: async () => ({
+              held: false,
+              holdsWaiting: false,
+              knownCopy: false,
+            }),
+            environment: async () => environment,
+            counts: async () => ({
+              collections: 1,
+              singles: 0,
+              publishedDocuments: 0,
+            }),
+            plugins: () => [],
+            session: { endpoint },
+          },
+          { mutating: false }
+        );
+      } finally {
+        await site.disconnect().catch(() => undefined);
+      }
+    }
+
+    it("a restored copy's next summary carries the site's ID with the copy's own environment, claimed in its own database", async () => {
+      const receiver = await startReceiver();
+      try {
+        const original = await database("usid");
+        deployedAt(original.url, "http://localhost:3000");
+        await migrated(original.url);
+        await boot("getNextly");
+        const siteId = await storedIn(original.url, USAGE_META_KEYS.siteId);
+        expect(siteId).toMatch(HEX_128);
+        await summaryRun(
+          original.url,
+          "production",
+          "2026-12-10",
+          receiver.endpoint
+        );
+
+        // A dump of the whole database restored as another site, started as
+        // staging.
+        const copy = await copyOf(dialect, original);
+        own.push(copy);
+        deployedAt(copy.url, "https://staging.example.com");
+        await boot("getNextly");
+        // The same day: the copy carries the original's claim for it.
+        await summaryRun(copy.url, "staging", "2026-12-10", receiver.endpoint);
+        const summaries = () =>
+          receiver.events.filter(
+            (event: Received) => event.event === "daily_summary"
+          );
+        expect(summaries()).toHaveLength(1);
+
+        // The next day each claims its own summary, in its own database.
+        await summaryRun(copy.url, "staging", "2026-12-11", receiver.endpoint);
+        await summaryRun(
+          original.url,
+          "production",
+          "2026-12-11",
+          receiver.endpoint
+        );
+        expect(
+          summaries().map(event => [
+            event.distinct_id,
+            event.properties.environment,
+          ])
+        ).toEqual([
+          [siteId, "production"],
+          [siteId, "staging"],
+          [siteId, "production"],
+        ]);
+        expect(
+          (
+            (await storedIn(copy.url, USAGE_META_KEYS.lastSummary)) as {
+              properties: { environment: string };
+            }
+          ).properties.environment
+        ).toBe("staging");
+      } finally {
+        await receiver.close();
+      }
     }, 240_000);
 
     it("two instances making the first site ID together end with one, which both answer", async () => {

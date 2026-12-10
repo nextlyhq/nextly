@@ -5,6 +5,7 @@ import { defineConfig, devices } from "@playwright/test";
 
 import { e2eDatabase } from "./support/e2e-database.mjs";
 import { FONT_CATALOGUE_ORIGIN } from "./support/font-catalogue-server.mjs";
+import { interceptUsageData } from "./support/usage-strays.mjs";
 import { EVERY_DIALECT } from "./tests/support/every-dialect";
 import { E2E_NEXTLY_SECRET } from "./tests/support/preview-links";
 
@@ -17,6 +18,13 @@ const NEXTLY_ROOT = path.resolve(HERE, "..");
  * the database they are working in. 3001 is taken often enough to matter too.
  */
 const PORT = Number(process.env.E2E_PORT) || 3100;
+
+// Every process of the run loads the ingest preload, with one file for the
+// run to record each usage-data request in, refused: the suite's server
+// through `webServer.env`, the workers and what they start through this
+// process's own environment. The run's teardown judges the file
+// (`support/usage-strays.mjs`).
+const USAGE_STRAYS = interceptUsageData();
 
 /**
  * `localhost`, not `127.0.0.1`, and the difference is not cosmetic: the
@@ -397,6 +405,10 @@ export default defineConfig({
     stderr: "pipe",
     env: {
       PORT: String(PORT),
+      // Usage data from the suite's server is recorded and refused, never
+      // sent (`USAGE_STRAYS`).
+      NEXTLY_TEST_USAGE_STRAYS: USAGE_STRAYS.file,
+      NODE_OPTIONS: USAGE_STRAYS.nodeOptions,
       // A known signing secret, so share-preview-links.spec.ts can sign a link
       // as an earlier version minted it. It wins over the playground's `.env`.
       NEXTLY_SECRET: E2E_NEXTLY_SECRET,

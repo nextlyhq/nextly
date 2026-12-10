@@ -14,9 +14,6 @@
  * service's and the held gate's answers, so a held site can be shown. The
  * receiver is a local HTTP server standing in for the ingest address.
  */
-import { createServer, type IncomingMessage, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
-
 import { afterEach, describe, expect, it } from "vitest";
 
 import { buildAuthRouterDeps } from "../../../auth/handlers/deps-bridge";
@@ -49,6 +46,8 @@ import {
 } from "../site-sends";
 import { storeFirstAdminSwitch } from "../switch";
 
+import { startReceiver, type Received, type Receiver } from "./usage-receiver";
+
 const ORIGIN = "http://localhost:3000";
 const NOT_HELD: HeldMode = {
   held: false,
@@ -57,54 +56,6 @@ const NOT_HELD: HeldMode = {
 };
 const DAY_ONE = "2026-12-10T08:00:00.000Z";
 const DAY_TWO = "2026-12-11T08:00:00.000Z";
-
-/** One event as the receiver took it. */
-interface Received {
-  event: string;
-  distinct_id: string;
-  properties: Record<string, unknown>;
-}
-
-/** A local stand-in for the ingest address: answers, or never does. */
-interface Receiver {
-  endpoint: string;
-  events: Received[];
-  /** When each request arrived, by `performance.now()`. */
-  arrivals: number[];
-  close(): Promise<void>;
-}
-
-async function bodyOf(request: IncomingMessage): Promise<string> {
-  let raw = "";
-  for await (const chunk of request) raw += String(chunk);
-  return raw;
-}
-
-async function startReceiver(answer: "ok" | "never" = "ok"): Promise<Receiver> {
-  const events: Received[] = [];
-  const arrivals: number[] = [];
-  const open = new Set<import("node:http").ServerResponse>();
-  const server: Server = createServer((request, response) => {
-    arrivals.push(performance.now());
-    void bodyOf(request).then(raw => {
-      events.push(...(JSON.parse(raw) as { batch: Received[] }).batch);
-      if (answer === "ok") response.end("{}");
-      else open.add(response);
-    });
-  });
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
-  return {
-    endpoint: `http://127.0.0.1:${port}/`,
-    events,
-    arrivals,
-    close: async () => {
-      for (const response of open) response.destroy();
-      server.closeAllConnections();
-      await new Promise<void>(resolve => server.close(() => resolve()));
-    },
-  };
-}
 
 const FIRST_PARTY = definePlugin({
   name: "@nextlyhq/plugin-usage-probe",
