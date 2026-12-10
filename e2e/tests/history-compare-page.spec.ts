@@ -133,4 +133,36 @@ test.describe("the comparison page", () => {
       summary: "published again",
     });
   });
+
+  test("opened with no versions named, compares what is published with the current draft", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // Version 1 published; versions 2 to 4 drafts saved since.
+    const stamp = Date.now();
+    const created = await page.request.post(ENTRIES, {
+      data: {
+        title: `Opening note ${stamp}`,
+        summary: "published",
+        status: "published",
+      },
+    });
+    expect(created.ok(), await created.text()).toBe(true);
+    const { item } = (await created.json()) as { item: { id: string } };
+    for (const summary of ["draft one", "draft two", "draft three"]) {
+      const saved = await page.request.patch(`${ENTRIES}/${item.id}`, {
+        data: { summary, status: "draft", _overwrite: true },
+      });
+      expect(saved.ok(), await saved.text()).toBe(true);
+    }
+
+    await gotoAdmin(page, `/collections/history-notes/${item.id}/versions`);
+    const comparison = page.getByRole("region", { name: "Comparison" });
+    await expect(comparison).toBeVisible({ timeout: 30_000 });
+    // What is live against the current draft, not the last two drafts.
+    await expect(
+      comparison.getByText(/Compared with what is published \(version 1\)/)
+    ).toBeVisible({ timeout: 30_000 });
+    await expectNoAxeViolations(page);
+  });
 });

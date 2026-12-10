@@ -163,11 +163,24 @@ describe("VersionComparePage, its choices", () => {
       fetchNextPage: vi.fn(),
       refetch: vi.fn(),
     });
-    baselineMock.mockReturnValue({
-      data: undefined,
-      isLoading: false,
-      isError: false,
-    });
+    // The server has an answer for every baseline of a version named, so the
+    // choices offer each; the page's own baseline, unless a test says
+    // otherwise, is still being read.
+    baselineMock.mockImplementation(
+      (ask: { baseline: string | null; to?: number }) =>
+        ask.baseline !== null && ask.to !== undefined
+          ? {
+              data: {
+                from: 3,
+                to: ask.to,
+                fields: [],
+                baseline: { name: ask.baseline, versionNo: 3 },
+              },
+              isLoading: false,
+              isError: false,
+            }
+          : { data: undefined, isLoading: false, isError: false }
+    );
   });
 
   it("compares with a baseline the server resolves, and draws the versions it chose", () => {

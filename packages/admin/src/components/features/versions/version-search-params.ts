@@ -13,7 +13,9 @@ import { isComparisonBaselineName } from "nextly/comparison-baseline-name";
 
 import {
   defaultPair,
+  openingPair,
   pairEndingAt,
+  PREVIOUS_BASELINE,
   type PairableVersion,
   type PairResolution,
   type ServerBaseline,
@@ -24,7 +26,7 @@ import {
  * before `to` in its own language, for a link that knows the change it wants
  * to show but not the number of the version before it.
  */
-export const PREVIOUS_VERSION = "previous";
+export const PREVIOUS_VERSION = PREVIOUS_BASELINE;
 
 /**
  * A comparison's start: a version number, the one before `to`
@@ -82,11 +84,13 @@ export function readVersionParam(
 }
 
 /**
- * The pair to compare: the one the URL names, or the two newest versions.
+ * The pair to compare: the one the URL names, or, where it names none, the
+ * current draft against what is live, else the two newest versions.
  *
  * Defaulting rather than refusing, because arriving without a pair is the
  * ordinary case — from the history panel, or from a bookmark of the history
- * itself — and "the most recent change" is what that reader came for. Null only
+ * itself — and what is about to go live, or else "the most recent change", is
+ * what that reader came for. Null only
  * when there is genuinely nothing to compare, which the page states in words
  * rather than showing as an empty comparison.
  *
@@ -136,6 +140,11 @@ export function resolvePair(
   }
   if (typeof from === "number" && to !== undefined) {
     return { kind: "pair", from, to };
+  }
+  // Opened with no versions named: the current draft against what is live,
+  // where the language has both (see `openingPair`).
+  if (from === undefined && to === undefined) {
+    return openingPair(versions, hasMore);
   }
   // The default pair is derived rather than read off the top of the list: on a
   // localized document the two newest rows are routinely different languages,

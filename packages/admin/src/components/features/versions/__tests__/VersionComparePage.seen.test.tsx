@@ -287,20 +287,35 @@ describe("VersionComparePage, a baseline comparison it marks as seen", () => {
         ],
       },
     });
-    baselineDiffMock
-      .mockResolvedValueOnce({
-        from: 3,
-        to: 5,
-        locale: null,
-        hasChanges: true,
-        fields: [],
-        baseline: { name: "last-viewed", versionNo: 3 },
-      })
-      .mockRejectedValue(refusal);
+    // Version 3 until version 5 is marked, refused after; every other
+    // baseline the choices ask about has nothing to compare with.
+    let marked = false;
+    markSeenMock.mockImplementation(() => {
+      marked = true;
+      return Promise.resolve({ message: "Marked as seen.", item: {} });
+    });
+    baselineDiffMock.mockImplementation((_scope: unknown, baseline: string) =>
+      baseline === "last-viewed" && !marked
+        ? Promise.resolve({
+            from: 3,
+            to: 5,
+            locale: null,
+            hasChanges: true,
+            fields: [],
+            baseline: { name: "last-viewed", versionNo: 3 },
+          })
+        : Promise.reject(refusal)
+    );
+    const askedLastViewed = () =>
+      baselineDiffMock.mock.calls.filter(call => call[1] === "last-viewed")
+        .length;
 
     render(baselinePage(scope, "last-viewed"));
     await waitFor(() => expect(markSeenMock).toHaveBeenCalledWith(scope, 5));
     expect(comparisonLine()).toBeInTheDocument();
+    // The choices' own reads settle before the reader leaves the tab.
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const before = askedLastViewed();
 
     // The reader returns to the tab, and then the network comes back.
     act(() => {
@@ -312,7 +327,7 @@ describe("VersionComparePage, a baseline comparison it marks as seen", () => {
 
     // Given the chance to refetch: a refetch would have asked again by now.
     await new Promise(resolve => setTimeout(resolve, 20));
-    expect(baselineDiffMock).toHaveBeenCalledTimes(1);
+    expect(askedLastViewed()).toBe(before);
     expect(comparisonLine()).toBeInTheDocument();
     expect(
       screen.queryByText("There is no earlier visit to compare with.")
