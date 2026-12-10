@@ -53,7 +53,7 @@ export interface JournalListResponse {
   hasMore: boolean;
 }
 
-export interface ListJournalParams {
+interface ListJournalParams {
   limit?: number;
   /** Only changes started before this instant (ISO 8601): the next page. */
   before?: string;

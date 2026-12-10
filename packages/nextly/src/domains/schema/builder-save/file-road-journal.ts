@@ -71,7 +71,7 @@ export interface FileRoadSaveEvent {
 }
 
 /** How a save that ran its file ended, as its row records it. */
-export type FileRoadOutcome =
+type FileRoadOutcome =
   | { status: "applied" }
   | { status: "failed"; errorMessage: string };
 
@@ -110,7 +110,7 @@ export async function recordFileRoadSave(
  * No row where the save ran no file here (`event` undefined: outside
  * development, where the deploy runs it) or no request made it.
  */
-export async function recordFileRoadOutcome(
+async function recordFileRoadOutcome(
   adapter: DrizzleAdapter,
   save: CollectionSave,
   event: FileRoadSaveEvent | undefined,

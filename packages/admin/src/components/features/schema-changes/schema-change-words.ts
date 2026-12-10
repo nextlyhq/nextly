@@ -57,24 +57,38 @@ function changedThing(row: JournalRow, names: EntityNames): string | null {
   }
 }
 
+/**
+ * Each state's headline: for a change to one collection, Single or field group
+ * (`of`), and for a change to the whole schema (`whole`). One entry per state,
+ * so a state added to `SchemaChangeState` does not compile without its words.
+ */
+const TITLES: Record<
+  SchemaChangeState,
+  { of: (thing: string) => string; whole: string }
+> = {
+  done: { of: thing => `${thing} changed`, whole: "Schema changed" },
+  failed: {
+    of: thing => `Couldn't change the ${thing}`,
+    whole: "Couldn't change the schema",
+  },
+  running: {
+    of: thing => `Changing the ${thing}…`,
+    whole: "Changing the schema…",
+  },
+  interrupted: {
+    of: thing => `Change to the ${thing} was interrupted`,
+    whole: "Schema change was interrupted",
+  },
+  undone: {
+    of: thing => `Change to the ${thing} undone`,
+    whole: "Schema change undone",
+  },
+};
+
 /** The row's headline, for how it ended. */
 function titleOf(thing: string | null, state: SchemaChangeState): string {
-  switch (state) {
-    case "done":
-      return thing ? `${thing} changed` : "Schema changed";
-    case "failed":
-      return thing
-        ? `Couldn't change the ${thing}`
-        : "Couldn't change the schema";
-    case "running":
-      return thing ? `Changing the ${thing}…` : "Changing the schema…";
-    case "interrupted":
-      return thing
-        ? `Change to the ${thing} was interrupted`
-        : "Schema change was interrupted";
-    case "undone":
-      return thing ? `Change to the ${thing} undone` : "Schema change undone";
-  }
+  const title = TITLES[state];
+  return thing ? title.of(thing) : title.whole;
 }
 
 /**

@@ -17,18 +17,16 @@ import {
   type JournalListResponse,
 } from "@admin/services/journalApi";
 
-export const JOURNAL_QUERY_KEY = ["schema", "journal"] as const;
+const JOURNAL_QUERY_KEY = ["schema", "journal"] as const;
 
 /** How many changes a page shows. */
-export const JOURNAL_PAGE_SIZE = 20;
+const JOURNAL_PAGE_SIZE = 20;
 
 /**
  * Where the page after `last` starts: before its oldest change, while the
  * read says there are more.
  */
-export function nextJournalCursor(
-  last: JournalListResponse
-): string | undefined {
+function nextJournalCursor(last: JournalListResponse): string | undefined {
   if (!last.hasMore) return undefined;
   return last.rows[last.rows.length - 1]?.startedAt;
 }
