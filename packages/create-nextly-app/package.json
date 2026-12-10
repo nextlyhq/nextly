@@ -38,17 +38,17 @@
   },
   "dependencies": {
     "@babel/parser": "^7.29.7",
-    "@clack/core": "1.1.0",
-    "@clack/prompts": "^1.1.0",
+    "@clack/core": "1.6.0",
+    "@clack/prompts": "^1.9.0",
     "commander": "^14.0.2",
     "dotenv-expand": "10.0.0",
     "execa": "^9.6.0",
-    "fs-extra": "^11.3.0",
-    "mysql2": "^3.23.1",
-    "pg": "^8.16.3",
+    "fs-extra": "^11.4.1",
+    "mysql2": "^3.26.1",
+    "pg": "^8.23.1",
     "picocolors": "^1.1.1",
     "picomatch": "^4.0.5",
-    "yaml": "^2.8.3"
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@babel/types": "^7.29.7",
@@ -56,21 +56,21 @@
     "@nextlyhq/module-specifiers": "workspace:*",
     "@nextlyhq/telemetry": "workspace:*",
     "@nextlyhq/tsconfig": "workspace:*",
-    "@testing-library/react": "^16.3.0",
+    "@testing-library/react": "^16.3.3",
     "@types/fs-extra": "^11.0.4",
     "@types/node": "^22.20.5",
-    "@types/pg": "^8.15.5",
+    "@types/pg": "^8.23.1",
     "@types/picomatch": "^4.0.3",
-    "@vitest/coverage-v8": "^5.0.5",
-    "@vitest/ui": "^5.0.5",
+    "@vitest/coverage-v8": "^5.1.2",
+    "@vitest/ui": "^5.1.2",
     "jsdom": "^27.1.0",
-    "oxc-parser": "^0.155.0",
+    "oxc-parser": "^0.162.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "tsdown": "^0.23.1",
+    "tsdown": "^0.23.8",
     "typescript": "7.0.2",
     "vite-tsconfig-paths": "^5.1.4",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.2"
   },
   "engines": {
     "node": "^22.12.0 || >=24.0.0"
