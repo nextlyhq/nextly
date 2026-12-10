@@ -1,0 +1,24 @@
+---
+title: OPERATION_DOOR_NOT_AVAILABLE
+description: "The operation runs through a door this version of Nextly can't reach from the command line yet, so nothing was read or changed."
+---
+
+## Cause
+
+The operation runs through a door this version of Nextly can't reach from the command line yet, so nothing was read or changed.
+
+A command from the operation list runs on this machine against its own database, through a saved site's command door with `--site`, or in a deploy pipeline as the deployment. This version reaches only the first from the command line: `--site` on a command whose operation runs through the site's command door, and a command run in a deploy pipeline against a live database, are stopped before anything is read. The run ends with exit code 1, because nothing you can change makes it run in this version.
+
+## Fix
+
+- Where the command also runs on this machine, run it there: without `--site`, against a database on this machine.
+- Otherwise, wait for a version of Nextly that reaches saved sites and deploy pipelines from the command line.
+
+## Example
+
+```text
+✗ `nextly media orphans` can't run through a saved site's command door from this version of Nextly's command line yet. Nothing was read or changed.
+  Why:  Reaching a saved site through its command door needs the site door, which this version does not have.
+  Next: Where `nextly media orphans` also runs on this machine, run it there without --site; otherwise wait for a version of Nextly that reaches saved sites.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-door-not-available  (OPERATION_DOOR_NOT_AVAILABLE)
+```

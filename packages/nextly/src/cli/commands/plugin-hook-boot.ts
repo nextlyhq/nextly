@@ -33,6 +33,7 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import type { SanitizedNextlyConfig } from "../../collections/config/define-config";
+import type { RegistrationMode } from "../../di/registration-mode";
 import { NextlyError } from "../../errors/nextly-error";
 import type { PluginConsent } from "../../plugins/plugin-consent";
 import type { PluginContext } from "../../plugins/plugin-context";
@@ -56,6 +57,11 @@ export interface PluginHookBootInputs {
   logger: CommandContext["logger"];
   /** The project `--cwd` names, whose Next.js and React the start judges. */
   projectRoot: string;
+  /**
+   * How the site starts: `plan-only` for a dry run, which serves the schema as stored and makes
+   * no schema or review-state write of its own (`RegistrationMode`); `full` otherwise.
+   */
+  mode?: RegistrationMode;
   /** Wraps the boot, as the lifecycle command's install-state gate does. */
   wrapBoot?: (boot: () => Promise<void>) => Promise<void>;
   /**
@@ -123,23 +129,27 @@ export async function withBootedPlugins<T>(
     // throws after that point leaves their `init()` work running with the
     // registered flag never set.
     const boot = async (): Promise<void> => {
-      await registerServices({
-        ...buildServiceConfig({
-          // The config as the app wrote it. The boot runs every `setup`
-          // transformer and contribution fold itself; booting from a config
-          // that holds their result ran each twice.
-          config: {
-            ...inputs.appConfig,
-            db: { ...inputs.appConfig.db, runMigrationsOnBoot: false },
-          },
-          pluginConsent: inputs.pluginConsent,
-          adapter: inputs.adapter,
-          imageProcessor: getImageProcessor(),
-          hookRegistry: getHookRegistry(),
-          logger: inputs.logger,
-        }),
-        appRoot: inputs.projectRoot,
-      });
+      await registerServices(
+        {
+          ...buildServiceConfig({
+            // The config as the app wrote it. The boot runs every `setup`
+            // transformer and contribution fold itself; booting from a config
+            // that holds their result ran each twice.
+            config: {
+              ...inputs.appConfig,
+              db: { ...inputs.appConfig.db, runMigrationsOnBoot: false },
+            },
+            pluginConsent: inputs.pluginConsent,
+            adapter: inputs.adapter,
+            imageProcessor: getImageProcessor(),
+            hookRegistry: getHookRegistry(),
+            logger: inputs.logger,
+          }),
+          appRoot: inputs.projectRoot,
+        },
+        // `full` unless the command asks for a start that writes nothing of its own.
+        { mode: inputs.mode ?? "full" }
+      );
     };
     await (inputs.wrapBoot === undefined ? boot() : inputs.wrapBoot(boot));
     const value = await work(name => getInitializedPluginContext(name));

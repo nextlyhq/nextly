@@ -1,5 +1,6 @@
 /**
- * Cases for the refusals of the one path every operation runs through. Each is raised through its
+ * Cases for the refusals of the one path every operation runs through, and of the command line's
+ * runner before it. Each is raised through its
  * helper in `cli/errors/areas/operations.ts`, with the values the run path and the approval rules
  * pass it.
  *
@@ -7,7 +8,10 @@
  */
 import {
   approvalsNotAvailable,
+  operationDoorNotAvailable,
   operationDoorRefused,
+  operationLiveDatabaseRefused,
+  operationOutsideProject,
   operationNeedsPerson,
   operationNotTrusted,
   operationPlanChanged,
@@ -27,4 +31,18 @@ export const OPERATION_CASES = {
   OPERATION_PLAN_CHANGED: () => operationPlanChanged(["events", "abandon"]),
   OPERATION_STOPPED_AT_CHANGED_TARGET: () =>
     operationStoppedAtChangedTarget(["events", "abandon"]),
+  OPERATION_LIVE_DATABASE_REFUSED: () =>
+    operationLiveDatabaseRefused(
+      ["media", "orphans"],
+      "db.example.com:5432/shop · PostgreSQL",
+      true
+    ),
+  OPERATION_DOOR_NOT_AVAILABLE: () =>
+    operationDoorNotAvailable(["media", "orphans"], "site"),
+  OPERATION_OUTSIDE_PROJECT: () =>
+    operationOutsideProject(
+      ["media", "orphans"],
+      "/srv/projects/shop",
+      "/srv/projects/blog"
+    ),
 } satisfies ErrorCases;
