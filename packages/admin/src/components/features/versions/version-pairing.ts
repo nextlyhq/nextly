@@ -22,6 +22,12 @@
  * @module components/features/versions/version-pairing
  */
 
+import type { UseQueryResult } from "@tanstack/react-query";
+
+import { useBaselineDiff } from "@admin/hooks/queries/useVersions";
+import { validationIssues } from "@admin/lib/api/parseApiError";
+import type { VersionDiff, VersionScope } from "@admin/services/versionApi";
+
 /** The least a row must carry to be paired. */
 export interface PairableVersion {
   versionNo: number | null;
@@ -149,7 +155,17 @@ export type PairResolution =
    * draft, the version this person last looked at), against `to`, or against
    * the server's default target when the address names none.
    */
-  | { kind: "baseline"; baseline: ServerBaseline; to?: number };
+  | {
+      kind: "baseline";
+      baseline: ServerBaseline;
+      to?: number;
+      /**
+       * What to compare instead where the server says the baseline has
+       * nothing to compare with: set only on a page's own opening pair,
+       * never on one the address names, whose refusal is the answer.
+       */
+      fallback?: PairResolution;
+    };
 
 /**
  * A baseline the server resolves by name, spelled as it names it.
@@ -210,4 +226,178 @@ export function pairEndingAt(
   return comparable <= 1
     ? { kind: "only-version" }
     : { kind: "only-in-locale" };
+}
+
+/**
+ * The baseline that is a version's own change: the version before it, in its
+ * own language. What a past version is compared with until the reader
+ * chooses another, and the one choice that needs no answer from the server.
+ */
+export const PREVIOUS_BASELINE = "previous";
+
+/**
+ * The baselines a version can be compared with besides the one before it, in
+ * the order a picker offers them: core's own, then those Workflows registers.
+ * The server has no read that lists its registry, so these are the names it
+ * registers today; each is offered only where the server answers for it (see
+ * `useOfferedBaselines`), so one that is not registered, as Workflows' are not
+ * where Workflows is off, is never offered.
+ */
+export const CANDIDATE_BASELINES: readonly ServerBaseline[] = [
+  "published",
+  "draft",
+  "last-viewed",
+  "since-submitted",
+  "since-approved",
+];
+
+/** How a picker names core's baselines; another reads by its name. */
+const CHOICE_LABEL: Readonly<Record<string, string>> = {
+  [PREVIOUS_BASELINE]: "The version before it",
+  published: "Currently published",
+  draft: "Current draft",
+  "last-viewed": "The version you last looked at",
+};
+
+/** A baseline as a picker names it: "Current draft", "Since approved". */
+export function baselineChoiceLabel(name: ServerBaseline): string {
+  return CHOICE_LABEL[name] ?? baselineLabel(name);
+}
+
+/** One choice in a "Compared with" picker. */
+export interface ComparisonOption {
+  /** A baseline's name, or a version's number as text. */
+  value: string;
+  label: string;
+}
+
+/**
+ * The baselines a "Compared with" picker offers, in its order: the version
+ * before it first (`previousLabel`, which says whether it is the default),
+ * then each baseline the server answered for, in `CANDIDATE_BASELINES` order
+ * with any other it answered for after them. A baseline the reader already
+ * chose is kept, named as itself, even where the server has nothing for it,
+ * so the picker says what the bar compares with rather than another choice.
+ */
+export function baselineOptions(input: {
+  offered: readonly ServerBaseline[];
+  chosen?: ServerBaseline | number | undefined;
+  previousLabel: string;
+}): ComparisonOption[] {
+  const offered = new Set(input.offered);
+  const names = [
+    ...CANDIDATE_BASELINES.filter(name => offered.has(name)),
+    ...input.offered.filter(
+      name => !CANDIDATE_BASELINES.includes(name) && name !== PREVIOUS_BASELINE
+    ),
+  ];
+  const chosen = input.chosen;
+  if (
+    typeof chosen === "string" &&
+    chosen !== PREVIOUS_BASELINE &&
+    !names.includes(chosen)
+  ) {
+    names.push(chosen);
+  }
+  return [
+    { value: PREVIOUS_BASELINE, label: input.previousLabel },
+    ...names.map(name => ({ value: name, label: baselineChoiceLabel(name) })),
+  ];
+}
+
+/**
+ * Why the server refused a baseline, in its words: nothing to compare with
+ * (no current draft, nothing published, no earlier visit), or a name it does
+ * not know, which it answers with the ones it does. Undefined for any other
+ * failure, which is a comparison that did not load.
+ */
+export function baselineRefusalOf(error: unknown): string | undefined {
+  return validationIssues(error).find(issue => issue.path === "baseline")
+    ?.message;
+}
+
+/** What the server answered for each candidate baseline of one version. */
+export interface OfferedBaselines {
+  /** The baselines with something to compare `to` with, in picker order. */
+  offered: ServerBaseline[];
+  /** Each candidate's answer, by name: the comparison itself, once read. */
+  answers: Readonly<Record<string, UseQueryResult<VersionDiff, Error>>>;
+}
+
+/**
+ * Which baselines version `to` can be compared with, asked of the server.
+ *
+ * There is no read that says which baselines a document has (a draft, what
+ * is live, the version this reader last looked at, a Workflows review), so
+ * each candidate is asked for the comparison itself: an answer is a
+ * baseline offered, and already the comparison a choice of it shows; a
+ * refusal (nothing to compare with, or a name the server does not register)
+ * is a baseline not offered. A baseline that resolves to `to` itself is
+ * refused by the server too, so the published version is not offered
+ * "Currently published". The answers are cached by the comparison's own key,
+ * and "the version you last looked at" is asked once per visit.
+ *
+ * A fixed set of reads rather than one per name in a loop, so the hooks run
+ * in the same order on every render.
+ */
+export function useOfferedBaselines(
+  scope: VersionScope,
+  to: number | null,
+  enabled = true
+): OfferedBaselines {
+  const ask = (baseline: ServerBaseline) => ({
+    scope,
+    baseline: enabled && to !== null ? baseline : null,
+    ...(to !== null ? { to } : {}),
+  });
+  const published = useBaselineDiff(ask("published"));
+  const draft = useBaselineDiff(ask("draft"));
+  const lastViewed = useBaselineDiff(ask("last-viewed"));
+  const sinceSubmitted = useBaselineDiff(ask("since-submitted"));
+  const sinceApproved = useBaselineDiff(ask("since-approved"));
+  const answers: Record<string, UseQueryResult<VersionDiff, Error>> = {
+    published,
+    draft,
+    "last-viewed": lastViewed,
+    "since-submitted": sinceSubmitted,
+    "since-approved": sinceApproved,
+  };
+  return {
+    offered: CANDIDATE_BASELINES.filter(name => {
+      const data = answers[name]?.data;
+      // An answer kept on screen from another version's is not this one's.
+      return data !== undefined && data.to === to && data.from !== to;
+    }),
+    answers,
+  };
+}
+
+/**
+ * The pair a comparison page opens on when the address names none: the
+ * current draft against what is live, where the language has both, otherwise
+ * the newest version against the one before it, or the reason there is no
+ * pair.
+ *
+ * Which version is live is the server's to say (a withdrawn language has
+ * none, and a document without Draft and Published has no draft), so where
+ * the language holds two versions to compare, the server is asked for what
+ * is published against the newest: the current draft is the newest version
+ * whenever there is one. Where it answers that there is nothing published to
+ * compare with, or that the newest IS what is published, the page compares
+ * the newest with the one before it instead (`fallback`). Asked with the
+ * newest named, so the server pairs in that version's own language, the one
+ * the page lists.
+ */
+export function openingPair(
+  versions: readonly PairableVersion[],
+  hasMore: boolean
+): PairResolution {
+  const latest = defaultPair(versions, hasMore);
+  if (latest.kind !== "pair") return latest;
+  return {
+    kind: "baseline",
+    baseline: "published",
+    to: latest.to,
+    fallback: latest,
+  };
 }
