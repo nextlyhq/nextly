@@ -53,7 +53,8 @@ import {
   SITE_ACTIVITY_LOG,
 } from "../run/activity";
 import { LOCAL_AND_DEPLOY_APPROVALS } from "../run/approval";
-import { LOCAL_SITE, localCaller } from "../run/local-door";
+import { localCaller } from "../run/local-door";
+import { LOCAL_SITE } from "../run/local-site";
 import type { OperationRunOutcome, RunCaller } from "../run/request";
 
 import {
