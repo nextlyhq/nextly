@@ -1,0 +1,425 @@
+/**
+ * The "New form submissions" Inbox kind: what it declares, the words and
+ * group it gives an item, where an item links, and when and for whom a stored
+ * submission records one.
+ *
+ * Recording runs against a fake server context whose collection reads answer
+ * from a map, so each case decides what the stored rows say and watches the
+ * one `notices.record` call that results, or its absence beside a positive
+ * control that does record.
+ */
+import { pluginAdminSlug } from "@nextlyhq/plugin-sdk";
+import { describe, expect, it, vi } from "vitest";
+
+import type { ResolvedFormBuilderConfig } from "../types";
+
+import {
+  NEW_SUBMISSIONS_KIND_KEY,
+  newSubmissionsKind,
+  newSubmissionWords,
+  registerSubmissionInbox,
+  tellNamedPeople,
+} from "./submission-inbox";
+
+type InboxContext = Parameters<typeof tellNamedPeople>[0];
+type Row = Record<string, unknown>;
+
+/**
+ * A resolved configuration with the collection names given. A new object each
+ * call: kinds are kept per configuration, so a test that installs a renamed
+ * collection never leaks it into another.
+ */
+function config(
+  slugs: { forms?: string; submissions?: string } = {}
+): ResolvedFormBuilderConfig {
+  return {
+    formOverrides: {
+      slug: slugs.forms ?? "forms",
+      labels: { singular: "Form", plural: "Forms" },
+    },
+    formSubmissionOverrides: {
+      slug: slugs.submissions ?? "form-submissions",
+      labels: { singular: "Submission", plural: "Submissions" },
+    },
+  } as unknown as ResolvedFormBuilderConfig;
+}
+
+/** The collections as this site installed them, unlike the defaults. */
+const SLUGS = { forms: "site-forms", submissions: "site-submissions" };
+
+/** A value that must be present, or the test fails here rather than later. */
+function present<T>(value: T | undefined, what: string): T {
+  if (value === undefined) throw new Error(`${what} is missing`);
+  return value;
+}
+
+/**
+ * A stored submission carrying a visitor's answers, and the form that names
+ * two people; each case changes only what it is about.
+ */
+function storedRows(
+  submission: Row = {},
+  form: Row = {}
+): Record<string, Record<string, Row>> {
+  return {
+    [SLUGS.submissions]: {
+      s1: {
+        id: "s1",
+        form: "f1",
+        status: "new",
+        data: { email: "x@y", message: "secret answer" },
+        ...submission,
+      },
+    },
+    [SLUGS.forms]: {
+      f1: {
+        id: "f1",
+        name: "Contact form",
+        settings: { inboxRecipients: ["u1", "u2"] },
+        ...form,
+      },
+    },
+  };
+}
+
+/** A server context reading `rows`, with its recorder, logger and hooks. */
+function inboxContext(
+  rows: Record<string, Record<string, Row>>,
+  options: {
+    record?: (...args: unknown[]) => Promise<unknown>;
+    withoutNotices?: boolean;
+  } = {}
+) {
+  const findEntryById = vi.fn(
+    async (slug: string, id: string) => rows[slug]?.[id] ?? null
+  );
+  const record = vi.fn(
+    options.record ?? (async (..._args: unknown[]) => ({ recorded: 2 }))
+  );
+  const error = vi.fn();
+  const on = vi.fn(
+    (_event: string, _slug: string, _handler: (context: unknown) => unknown) =>
+      undefined
+  );
+  const ctx = {
+    services: { ownCollections: { findEntryById } },
+    logger: { error, warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
+    hooks: { on },
+    ...(options.withoutNotices ? {} : { notices: { record } }),
+  } as unknown as InboxContext;
+  return { ctx, record, error, on, findEntryById };
+}
+
+/** The input of the one `record` call, checked to be the one. */
+function onlyRecorded(record: { mock: { calls: unknown[][] } }) {
+  expect(record).toHaveBeenCalledTimes(1);
+  const [kind, input] = present(record.mock.calls[0], "the record call");
+  return { kind, input: input as Record<string, unknown> };
+}
+
+/** Let every pending promise settle. */
+const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+
+describe("the new-submissions kind's declaration", () => {
+  it("is keyed in the plugin's own namespace", () => {
+    const kind = newSubmissionsKind(config());
+    expect(kind.key).toBe("nextlyhq-plugin-form-builder.new-submissions");
+    expect(kind.key).toBe(NEW_SUBMISSIONS_KIND_KEY);
+    expect(
+      kind.key.startsWith(
+        `${pluginAdminSlug("@nextlyhq/plugin-form-builder")}.`
+      )
+    ).toBe(true);
+  });
+
+  it("is an activity item about a form", () => {
+    const kind = newSubmissionsKind(config());
+    expect(kind.intent).toBe("activity");
+    expect(kind.subjectType).toBe("form");
+  });
+
+  it("reaches only people who may read the submissions collection", () => {
+    expect(newSubmissionsKind(config()).audience).toStrictEqual({
+      action: "read",
+      resource: "form-submissions",
+    });
+    expect(
+      newSubmissionsKind(config({ submissions: "leads" })).audience
+    ).toStrictEqual({ action: "read", resource: "leads" });
+  });
+
+  it("shows in the app and sends no email by default", () => {
+    const kind = newSubmissionsKind(config());
+    expect(kind.channels).toStrictEqual({ inApp: true, email: false });
+    expect(kind.channels?.email).toBe(false);
+  });
+
+  it("is one kind per configuration", () => {
+    const first = config();
+    expect(newSubmissionsKind(first)).toBe(newSubmissionsKind(first));
+    expect(newSubmissionsKind(config())).not.toBe(newSubmissionsKind(first));
+  });
+});
+
+describe("an item's words", () => {
+  const data = { formId: "f1", formName: "Contact form" };
+
+  it("names the form of one submission", () => {
+    expect(newSubmissionWords(data, undefined)).toStrictEqual({
+      title: "New submission on Contact form",
+    });
+    expect(newSubmissionWords(data, 1)).toStrictEqual({
+      title: "New submission on Contact form",
+    });
+  });
+
+  it("counts a form's submissions shown together", () => {
+    expect(newSubmissionWords(data, 3)).toStrictEqual({
+      title: "3 new submissions on Contact form",
+    });
+  });
+
+  it("says 'a form' for a form with no name", () => {
+    expect(
+      newSubmissionWords({ formId: "f1", formName: "   " }, undefined)
+    ).toStrictEqual({ title: "New submission on a form" });
+  });
+
+  it("is what the kind renders", () => {
+    const kind = newSubmissionsKind(config());
+    expect(kind.render(data, { subjectGone: false })).toStrictEqual(
+      newSubmissionWords(data, undefined)
+    );
+    expect(kind.render(data, { subjectGone: false, grouped: 4 })).toStrictEqual(
+      { title: "4 new submissions on Contact form" }
+    );
+  });
+
+  it("groups a person's items by form", () => {
+    const group = present(newSubmissionsKind(config()).group, "group");
+    expect(group({ formId: "f1", formName: "Contact form" })).toBe("f1");
+    expect(group({ formId: "f1", formName: "Renamed" })).toBe(
+      group({ formId: "f1", formName: "Contact form" })
+    );
+    expect(group({ formId: "f2", formName: "Contact form" })).not.toBe(
+      group({ formId: "f1", formName: "Contact form" })
+    );
+  });
+});
+
+describe("an item's link", () => {
+  it("leads to the form's Submissions page, each id encoded", async () => {
+    const link = present(newSubmissionsKind(config()).link, "link");
+    const links = await link(["f1", "a b"]);
+    expect(links.get("f1")).toBe("/admin/collections/forms/f1/submissions");
+    expect(links.get("a b")).toBe("/admin/collections/forms/a%20b/submissions");
+  });
+
+  it("follows the forms collection's configured name", async () => {
+    const link = present(
+      newSubmissionsKind(config({ forms: "intake" })).link,
+      "link"
+    );
+    expect((await link(["f1"])).get("f1")).toBe(
+      "/admin/collections/intake/f1/submissions"
+    );
+  });
+
+  it("follows the name the forms collection was installed under", async () => {
+    const installed = config();
+    const { ctx } = inboxContext({});
+    registerSubmissionInbox(ctx, installed, {
+      forms: "renamed-forms",
+      submissions: "s",
+    });
+    const link = present(newSubmissionsKind(installed).link, "link");
+    expect((await link(["f1"])).get("f1")).toBe(
+      "/admin/collections/renamed-forms/f1/submissions"
+    );
+  });
+});
+
+describe("telling the people a form names", () => {
+  it("records one item for everyone named, carrying no answers", async () => {
+    const { ctx, record, findEntryById } = inboxContext(storedRows());
+    const kind = newSubmissionsKind(config());
+    await tellNamedPeople(ctx, kind, SLUGS, "s1", "u7");
+
+    const recorded = onlyRecorded(record);
+    expect(recorded.kind).toBe(kind);
+    expect(recorded.input).toStrictEqual({
+      to: ["u1", "u2"],
+      subjectId: "f1",
+      occurrence: "s1",
+      data: { formId: "f1", formName: "Contact form" },
+      actor: "u7",
+    });
+    expect(Object.keys(recorded.input.data as Row).sort()).toEqual([
+      "formId",
+      "formName",
+    ]);
+    expect(JSON.stringify(recorded.input)).not.toContain("x@y");
+    expect(JSON.stringify(recorded.input)).not.toContain("secret answer");
+    // The rows are read from the collections as installed.
+    expect(findEntryById).toHaveBeenCalledWith(SLUGS.submissions, "s1");
+    expect(findEntryById).toHaveBeenCalledWith(SLUGS.forms, "f1");
+  });
+
+  it("records nothing for a submission stored as spam", async () => {
+    const { ctx, record } = inboxContext(storedRows({ status: "spam" }));
+    await tellNamedPeople(ctx, newSubmissionsKind(config()), SLUGS, "s1", null);
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  it("records nothing when the form names no one", async () => {
+    const withoutSettings = inboxContext(storedRows({}, { settings: null }));
+    await tellNamedPeople(
+      withoutSettings.ctx,
+      newSubmissionsKind(config()),
+      SLUGS,
+      "s1",
+      null
+    );
+    expect(withoutSettings.record).not.toHaveBeenCalled();
+
+    const namingNoOne = inboxContext(
+      storedRows({}, { settings: { inboxRecipients: [] } })
+    );
+    await tellNamedPeople(
+      namingNoOne.ctx,
+      newSubmissionsKind(config()),
+      SLUGS,
+      "s1",
+      null
+    );
+    expect(namingNoOne.record).not.toHaveBeenCalled();
+  });
+
+  it("finds the form when the submission holds it as an object", async () => {
+    const { ctx, record } = inboxContext(storedRows({ form: { id: "f1" } }));
+    await tellNamedPeople(ctx, newSubmissionsKind(config()), SLUGS, "s1", null);
+    expect(onlyRecorded(record).input).toMatchObject({
+      to: ["u1", "u2"],
+      subjectId: "f1",
+    });
+  });
+
+  it("does nothing, and logs nothing, without the Inbox", async () => {
+    const { ctx, error } = inboxContext(storedRows(), {
+      withoutNotices: true,
+    });
+    await expect(
+      tellNamedPeople(ctx, newSubmissionsKind(config()), SLUGS, "s1", null)
+    ).resolves.toBeUndefined();
+    // Reaching for a missing recorder would throw and be logged here.
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("logs a failed record without the answers, and never throws", async () => {
+    const { ctx, record, error } = inboxContext(storedRows(), {
+      record: async () => {
+        throw new Error("database is down");
+      },
+    });
+    await expect(
+      tellNamedPeople(ctx, newSubmissionsKind(config()), SLUGS, "s1", "u7")
+    ).resolves.toBeUndefined();
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledTimes(1);
+    const [, logged] = present(error.mock.calls[0], "the logged call");
+    expect(logged).toMatchObject({
+      kind: "form-submission-inbox-not-recorded",
+      submissionId: "s1",
+      formId: "f1",
+      error: "database is down",
+    });
+    expect(JSON.stringify(error.mock.calls)).not.toContain("x@y");
+    expect(JSON.stringify(error.mock.calls)).not.toContain("secret answer");
+  });
+
+  it("passes the submitting person through as the actor", async () => {
+    const signedIn = inboxContext(storedRows());
+    await tellNamedPeople(
+      signedIn.ctx,
+      newSubmissionsKind(config()),
+      SLUGS,
+      "s1",
+      "u2"
+    );
+    expect(onlyRecorded(signedIn.record).input.actor).toBe("u2");
+
+    const visitor = inboxContext(storedRows());
+    await tellNamedPeople(
+      visitor.ctx,
+      newSubmissionsKind(config()),
+      SLUGS,
+      "s1",
+      null
+    );
+    expect(onlyRecorded(visitor.record).input.actor).toBeNull();
+  });
+});
+
+describe("recording each new submission once it commits", () => {
+  /** Register, and answer the one hook it added. */
+  function registered(rows = storedRows()) {
+    const installed = config();
+    const context = inboxContext(rows);
+    registerSubmissionInbox(context.ctx, installed, SLUGS);
+    expect(context.on).toHaveBeenCalledTimes(1);
+    const [event, slug, handler] = present(
+      context.on.mock.calls[0],
+      "the hook registration"
+    );
+    return { ...context, installed, event, slug, handler };
+  }
+
+  /** An `afterCommit` that keeps its effect for the test to run. */
+  function commitLater() {
+    const effects: (() => unknown)[] = [];
+    const afterCommit = vi.fn(async (effect: () => unknown) => {
+      effects.push(effect);
+    });
+    return { afterCommit, effects };
+  }
+
+  it("hooks after-create on the installed submissions collection", () => {
+    const { event, slug } = registered();
+    expect(event).toBe("afterCreate");
+    expect(slug).toBe(SLUGS.submissions);
+  });
+
+  it("records only once the write has committed", async () => {
+    const { handler, record, installed } = registered();
+    const { afterCommit, effects } = commitLater();
+
+    await handler({ data: { id: "s1" }, user: { id: "u9" }, afterCommit });
+    await settle();
+    expect(afterCommit).toHaveBeenCalledTimes(1);
+    expect(record).not.toHaveBeenCalled();
+
+    await present(effects[0], "the committed effect")();
+    const recorded = onlyRecorded(record);
+    expect(recorded.kind).toBe(newSubmissionsKind(installed));
+    expect(recorded.input).toMatchObject({
+      occurrence: "s1",
+      subjectId: "f1",
+      actor: "u9",
+    });
+  });
+
+  it("records nothing for a write with no commit to wait for", async () => {
+    const { handler, record } = registered();
+    expect(handler({ data: { id: "s1" }, user: { id: "u9" } })).toBeUndefined();
+    await settle();
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  it("gives no actor for a visitor's submission", async () => {
+    const { handler, record } = registered();
+    const { afterCommit, effects } = commitLater();
+    await handler({ data: { id: "s1" }, afterCommit });
+    await present(effects[0], "the committed effect")();
+    expect(onlyRecorded(record).input.actor).toBeNull();
+  });
+});

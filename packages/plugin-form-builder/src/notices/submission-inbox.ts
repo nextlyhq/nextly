@@ -1,0 +1,209 @@
+/**
+ * New submissions in the Inbox: the kind this plugin declares, its words and
+ * its group, and the hook that records one item for each person a form names
+ * once a submission is stored.
+ *
+ * The Inbox belongs to core and the kind to this plugin: core decides who may
+ * see an item (the kind's audience), groups a person's unread items and keeps
+ * read state; this file decides what a submission says and when it records.
+ *
+ * @module notices/submission-inbox
+ */
+import { defineNoticeKind, type PluginContext } from "@nextlyhq/plugin-sdk";
+import { z } from "zod";
+
+import { FORM_PAGES } from "../form-pages";
+import { formIdOf } from "../handlers/form-closing-hold";
+import type { ResolvedFormBuilderConfig } from "../types";
+import { normalizeFormSettings } from "../utils/form-settings";
+
+/** The kind's key, in this plugin's own namespace. */
+export const NEW_SUBMISSIONS_KIND_KEY =
+  "nextlyhq-plugin-form-builder.new-submissions";
+
+/**
+ * What an item records: the form, by id and by the name it had when the
+ * submission arrived. Nothing a visitor typed, so neither the Inbox nor its
+ * email ever carries a submission's answers.
+ */
+const newSubmissionData = z.object({
+  formId: z.string().min(1),
+  formName: z.string(),
+});
+type NewSubmissionData = z.infer<typeof newSubmissionData>;
+
+/** The page of a form that lists its submissions, as the form editor names it. */
+const SUBMISSIONS_PAGE = FORM_PAGES.find(
+  page => page.label === "Submissions"
+)?.path;
+
+/** The words of one item, or of a person's unread items of one form together. */
+export function newSubmissionWords(
+  data: NewSubmissionData,
+  grouped: number | undefined
+): { title: string } {
+  const form = data.formName.trim() === "" ? "a form" : data.formName.trim();
+  return {
+    title:
+      grouped !== undefined && grouped > 1
+        ? `${grouped} new submissions on ${form}`
+        : `New submission on ${form}`,
+  };
+}
+
+function buildKind(
+  config: ResolvedFormBuilderConfig,
+  formsSlugNow: () => string
+) {
+  return defineNoticeKind({
+    key: NEW_SUBMISSIONS_KIND_KEY,
+    intent: "activity",
+    label: "New form submissions",
+    subjectType: "form",
+    data: newSubmissionData,
+    render: (data, { grouped }) => newSubmissionWords(data, grouped),
+    // Collapsed per form: "8 new submissions on Contact form".
+    group: data => data.formId,
+    // The form's own Submissions page. An item's subject is its form, so a
+    // form deleted since shows as gone.
+    link: ids =>
+      Promise.resolve(
+        new Map(
+          ids.map(id => [
+            id,
+            `/admin/collections/${encodeURIComponent(formsSlugNow())}/${encodeURIComponent(id)}/${SUBMISSIONS_PAGE ?? "submissions"}`,
+          ])
+        )
+      ),
+    // Only people who may read this site's submissions are ever told, however
+    // a form names them; core checks it when recording and again when reading.
+    audience: { action: "read", resource: config.formSubmissionOverrides.slug },
+    // In the app by default, and no email unless a person turns it on: the
+    // form's own notification emails are the team's way to hear by email.
+    channels: { inApp: true, email: false },
+  });
+}
+
+/** The kind, as this plugin declares it. */
+export type NewSubmissionsKind = ReturnType<typeof buildKind>;
+
+/**
+ * The forms collection as this site installed it, once `init` knows it: the
+ * kind is declared before then, and its links follow a renamed collection.
+ */
+const installedFormsSlug = new WeakMap<NewSubmissionsKind, string>();
+
+/** One kind per configuration, so the declaration and the recorder share it. */
+const kinds = new WeakMap<ResolvedFormBuilderConfig, NewSubmissionsKind>();
+
+/** The "New form submissions" kind for this configuration of the plugin. */
+export function newSubmissionsKind(
+  config: ResolvedFormBuilderConfig
+): NewSubmissionsKind {
+  const held = kinds.get(config);
+  if (held !== undefined) return held;
+  const kind: NewSubmissionsKind = buildKind(
+    config,
+    () => installedFormsSlug.get(kind) ?? config.formOverrides.slug
+  );
+  kinds.set(config, kind);
+  return kind;
+}
+
+/** The parts of an after-create hook's context this file reads. */
+interface CreatedSubmission {
+  data?: { id?: unknown };
+  user?: { id?: unknown } | null;
+  afterCommit?: (effect: () => unknown) => Promise<void>;
+}
+
+/** The submitting person's id, when someone signed in submitted it. */
+function submitterOf(user: CreatedSubmission["user"]): string | null {
+  const id = user?.id;
+  if (typeof id === "string" && id !== "") return id;
+  if (typeof id === "number") return String(id);
+  return null;
+}
+
+/** What recording needs from the plugin's server context. */
+type InboxContext = Pick<PluginContext, "hooks" | "logger" | "services"> & {
+  notices?: PluginContext["notices"];
+};
+
+/**
+ * Record one item for each person the submission's form names. Read from the
+ * stored rows once the submission has committed: a submission stored as spam,
+ * or a form naming no one, records nothing. Never throws: the item tells
+ * people about the submission and is no part of it, so a failure is logged,
+ * without anything the visitor sent, and the submission stands.
+ */
+export async function tellNamedPeople(
+  ctx: InboxContext,
+  kind: NewSubmissionsKind,
+  slugs: { forms: string; submissions: string },
+  submissionId: string,
+  actor: string | null
+): Promise<void> {
+  let formId: string | undefined;
+  try {
+    const notices = ctx.notices;
+    if (notices === undefined) return;
+    const submission = (await ctx.services.ownCollections.findEntryById(
+      slugs.submissions,
+      submissionId
+    )) as unknown as Record<string, unknown> | null;
+    if (!submission || submission.status === "spam") return;
+    formId = formIdOf(submission.form);
+    if (formId === undefined) return;
+    const form = (await ctx.services.ownCollections.findEntryById(
+      slugs.forms,
+      formId
+    )) as unknown as Record<string, unknown> | null;
+    if (!form) return;
+    const to = normalizeFormSettings(form.settings).inboxRecipients ?? [];
+    if (to.length === 0) return;
+    await notices.record(kind, {
+      to,
+      subjectId: formId,
+      occurrence: submissionId,
+      data: {
+        formId,
+        formName: typeof form.name === "string" ? form.name : "",
+      },
+      // Nobody is told of a submission they made themselves.
+      actor,
+    });
+  } catch (error) {
+    ctx.logger.error("A new submission could not be added to the Inbox", {
+      kind: "form-submission-inbox-not-recorded",
+      submissionId,
+      formId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+/**
+ * Record each new submission in the Inbox of the people its form names, once
+ * the write that stored it has committed. An after-create hook covers every
+ * way a submission arrives (the public route, `nextly.forms.submit`, the page
+ * builder's form block, an editor's own create), and core refuses a record
+ * made inside the write's transaction, so it waits for the commit and a
+ * submission that rolls back records nothing.
+ */
+export function registerSubmissionInbox(
+  ctx: InboxContext,
+  config: ResolvedFormBuilderConfig,
+  slugs: { forms: string; submissions: string }
+): void {
+  const kind = newSubmissionsKind(config);
+  installedFormsSlug.set(kind, slugs.forms);
+  ctx.hooks.on("afterCreate", slugs.submissions, (context: unknown) => {
+    const hook = context as CreatedSubmission;
+    // `formIdOf` reads any stored id, a number or a string, as text.
+    const id = formIdOf(hook.data?.id);
+    if (id === undefined || !hook.afterCommit) return undefined;
+    const actor = submitterOf(hook.user);
+    return hook.afterCommit(() => tellNamedPeople(ctx, kind, slugs, id, actor));
+  });
+}

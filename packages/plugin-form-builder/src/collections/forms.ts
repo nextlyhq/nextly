@@ -983,6 +983,20 @@ export function formsCollection(
       access: { read: readableByFormEditors(slug) },
     }),
 
+    // The ids of the admin users told in their Inbox about each new
+    // submission. Who is told is for the people who manage the form, and the
+    // Public role may read forms, so the ids are withheld from anyone who
+    // cannot edit them. One list for every language, so `localized: false`.
+    json({
+      name: "inboxRecipients",
+      localized: false,
+      label: "Tell in the Inbox",
+      admin: {
+        description: "People told in their Inbox about each new submission.",
+      },
+      access: { read: readableByFormEditors(slug) },
+    }),
+
     // A key the captcha service issued: never translated, so it says
     // `localized: false` and its column stays on the main table.
     text({

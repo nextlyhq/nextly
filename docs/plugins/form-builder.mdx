@@ -878,6 +878,21 @@ const fb = formBuilder({
 });
 ```
 
+## Tell people in the Inbox
+
+A form can also tell people about each new submission in their [Inbox](/docs/notices). Choose them in the form's **Settings › After someone submits › Tell in the Inbox**: search by name or email and add up to 25 people. No one is chosen by default.
+
+Each person chosen gets an item under **For you**, linked to the form's **Submissions** page. Unread items of one form are grouped: "New submission on Contact form", then "3 new submissions on Contact form". An item names the form only, never what the visitor sent. It is added once the submission is stored, and a submission marked as spam adds none.
+
+Some people are never told, even when chosen:
+
+- people who may not read the form's submissions
+- the person who sent the submission, when they were signed in
+
+The item shows in the app only. Each person can turn its email on in their [Notification settings](/docs/notices#notification-settings), where it is listed under this plugin's name as **New form submissions**. This is separate from the form's [notification emails](#email-notifications), which are unchanged.
+
+Choosing people needs permission to see users. Someone who may edit forms but not see users sees how many people are chosen, and can't change them.
+
 ## Spam Protection
 
 Three layers of protection: a honeypot and a rate limit, both on by default, and a bot check (Google reCAPTCHA v3 or Cloudflare Turnstile) once you configure its keys.
