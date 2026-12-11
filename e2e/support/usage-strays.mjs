@@ -90,7 +90,13 @@ async function siteTestRun(env) {
 export async function judgeStrays(file, env = process.env) {
   const strays = readStrays(file);
   rmSync(file, { force: true });
-  if (strays.length === 0) return;
+  if (strays.length === 0) {
+    // Said either way, so a run's log shows the check ran and found nothing.
+    console.log(
+      "usage data: no request of this run reached for Nextly's ingest address."
+    );
+    return;
+  }
   const lines = strays.map(
     stray =>
       `  process ${stray.pid}: ${stray.path} (${stray.events.join(", ") || "no events read"})`
