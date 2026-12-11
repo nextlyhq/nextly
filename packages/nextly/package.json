@@ -316,6 +316,8 @@
   ],
   "scripts": {
     "build": "rimraf dist .dts-tmp && tsc -p tsconfig.dts.json && tsdown && tsdown -c tsdown.dts.config.ts && node scripts/postbuild.cjs",
+    "prepublishOnly": "node ../../scripts/release/stamp-usage-build.mjs stamp",
+    "postpublish": "node ../../scripts/release/stamp-usage-build.mjs unstamp",
     "dev": "node scripts/dev.mjs",
     "check-types": "node ../../scripts/tsc.mjs --noEmit -p tsconfig.tests.json",
     "clean": "rimraf dist .dts-tmp",

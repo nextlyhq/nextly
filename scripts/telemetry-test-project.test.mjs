@@ -1,13 +1,21 @@
 /**
- * Working on Nextly never counts as a real install: every way this
- * repository starts the playground, or runs the `nextly` CLI or
- * `create-nextly-app`, marks the run's usage data for the test project.
+ * Working on Nextly never counts as a real install. A build from this
+ * repository carries no release stamp, so its usage data goes to the test
+ * project however it is started (`scripts/release/stamp-usage-build.test.mjs`).
+ * As a second layer, every script under `scripts/` that starts the playground,
+ * or runs the `nextly` CLI or `create-nextly-app`, also marks the run's usage
+ * data for the test project.
  *
  * The mark is `NEXTLY_TELEMETRY_PROJECT=test`, set by one helper
  * (`usage-data-test-project.mjs`) on the launcher's own environment. The
  * sender reads it; its own tests show the mark picks the test project. These
  * tests run each launcher and read the environment its first child really
  * gets, and they fail when a new launcher is not sorted.
+ *
+ * The playground's package.json scripts carry no mark: a wrapper process that
+ * set it stood between pnpm and `next dev`, and stopping it left the server
+ * running. They run the workspace's unstamped build, which the stamp rule
+ * already sends to the test project.
  *
  * @module telemetry-test-project.test
  */
@@ -30,7 +38,6 @@ const scriptsOf = file => JSON.parse(read(file)).scripts;
 const LAUNCHING_COMMANDS = new Set(["next", "nextly", "tsx", "create-nextly-app"]);
 /** `next` subcommands that run no site: they only write files. */
 const NEXT_WITHOUT_A_SITE = new Set(["typegen", "lint", "info", "telemetry"]);
-const RUNNER = "node ../../scripts/as-test-project.mjs ";
 
 /** Each command of a package.json script: `a && b` is two. */
 function commandsOf(script) {
@@ -58,56 +65,7 @@ describe("the mark", () => {
   });
 });
 
-describe("as-test-project.mjs", () => {
-  const run = (args, env = process.env) =>
-    spawnSync(process.execPath, [path.join(ROOT, "scripts/as-test-project.mjs"), ...args], {
-      cwd: ROOT,
-      env,
-      encoding: "utf8",
-    });
-
-  it("gives the command it runs the mark, even when the shell names production", () => {
-    const result = run(
-      ["node", "-e", "process.stdout.write(String(process.env.NEXTLY_TELEMETRY_PROJECT))"],
-      { ...process.env, NEXTLY_TELEMETRY_PROJECT: "production" }
-    );
-    expect(result.status).toBe(0);
-    expect(result.stdout).toBe("test");
-  });
-
-  it("ends with the command's own exit code", () => {
-    expect(run(["node", "-e", "process.exit(3)"]).status).toBe(3);
-  });
-
-  it("refuses to run nothing", () => {
-    expect(run([]).status).toBe(64);
-  });
-});
-
 describe("package.json scripts", () => {
-  it("every playground script that starts the site or a CLI goes through the runner", () => {
-    const unmarked = [];
-    for (const [name, script] of Object.entries(scriptsOf("apps/playground/package.json"))) {
-      for (const command of commandsOf(script)) {
-        if (launches(command)) unmarked.push(`${name}: ${command}`);
-        else if (command.startsWith(RUNNER) && !launches(command.slice(RUNNER.length))) {
-          unmarked.push(`${name}: runs nothing that needs the runner: ${command}`);
-        }
-      }
-    }
-    expect(unmarked).toEqual([]);
-  });
-
-  it("the playground scripts this covers are the ones that run Nextly", () => {
-    const viaRunner = Object.entries(scriptsOf("apps/playground/package.json"))
-      .filter(([, script]) => script.includes("as-test-project.mjs"))
-      .map(([name]) => name)
-      .sort();
-    expect(viaRunner).toEqual(
-      ["build", "ci", "db:seed", "db:seed:dev-user", "dev", "dev:reset", "nextly", "plugins:install", "start", "upgrade-gate:record"]
-    );
-  });
-
   it("no root script starts the site or a CLI except through a marked launcher", () => {
     const direct = [];
     for (const [name, script] of Object.entries(scriptsOf("package.json"))) {
@@ -128,7 +86,6 @@ describe("package.json scripts", () => {
  * data off.
  */
 const LAUNCHERS = {
-  "scripts/as-test-project.mjs": "marks", // the playground's package.json scripts
   "scripts/dev-playground.mjs": "marks", // the seed and `next dev`
   "scripts/visual-check/server.mjs": "marks", // the playground's production server
   "scripts/check-scaffold-cli-scripts.mjs": "marks", // `nextly help <command>`
@@ -261,8 +218,7 @@ describe("launchers under scripts/", () => {
   it("every launcher that marks is run below", () => {
     const marking = Object.entries(LAUNCHERS)
       .filter(([, how]) => how === "marks")
-      .map(([file]) => file)
-      .filter(file => file !== "scripts/as-test-project.mjs"); // run directly above
+      .map(([file]) => file);
     expect(Object.keys(RUNS).sort()).toEqual(marking.sort());
   });
 
