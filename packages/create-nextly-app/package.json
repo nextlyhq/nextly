@@ -29,6 +29,8 @@
   ],
   "scripts": {
     "build": "tsdown --config-loader tsx",
+    "prepublishOnly": "node ../../scripts/release/stamp-usage-build.mjs stamp",
+    "postpublish": "node ../../scripts/release/stamp-usage-build.mjs unstamp",
     "dev": "tsdown --config-loader tsx --watch",
     "check-types": "node ../../scripts/tsc.mjs --noEmit && node ../../scripts/tsc.mjs --noEmit -p tsconfig.tests.json",
     "test": "vitest run --passWithNoTests",

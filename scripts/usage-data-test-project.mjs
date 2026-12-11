@@ -3,10 +3,13 @@
  * test PostHog project.
  *
  * The usage-data sender reads `NEXTLY_TELEMETRY_PROJECT`: `test` sends a run's
- * events to the test project instead of production. Every script in this
- * repository that starts the playground, or runs the `nextly` CLI or
- * `create-nextly-app`, calls `markTestProject()` before it starts anything, so
- * the team's own runs never count as real installs.
+ * events to the test project instead of production. Only a published release
+ * sends to production at all: a build from this repository carries no
+ * release stamp, so it sends to the test project however it is started. The
+ * mark is a second layer for the scripts under `scripts/` that start the
+ * playground, or run the `nextly` CLI or `create-nextly-app`: each calls
+ * `markTestProject()` before it starts anything, which also covers a build
+ * left stamped by a publish that stopped before restoring it.
  *
  * The mark goes on this process's own environment rather than on each spawn's
  * options: children inherit it however their spawn is written, so a launcher
@@ -15,8 +18,7 @@
  * switches it off stays off.
  *
  * Its own module, free of side effects until called, so launchers and tests
- * can import it. `as-test-project.mjs` is the command-line form for
- * package.json scripts.
+ * can import it.
  *
  * @module usage-data-test-project
  */

@@ -1,13 +1,23 @@
 /**
- * Working on Nextly never counts as a real install: every way this
- * repository starts the playground, or runs the `nextly` CLI or
- * `create-nextly-app`, marks the run's usage data for the test project.
+ * Working on Nextly never counts as a real install. A build from this
+ * repository carries no release stamp, so its usage data goes to the test
+ * project however it is started (`scripts/release/stamp-usage-build.test.mjs`).
+ * As a second layer, every script under `scripts/` that starts the playground,
+ * or runs the `nextly` CLI or `create-nextly-app`, also marks the run's usage
+ * data for the test project.
  *
  * The mark is `NEXTLY_TELEMETRY_PROJECT=test`, set by one helper
  * (`usage-data-test-project.mjs`) on the launcher's own environment. The
  * sender reads it; its own tests show the mark picks the test project. These
  * tests run each launcher and read the environment its first child really
  * gets, and they fail when a new launcher is not sorted.
+ *
+ * The playground's package.json scripts carry no mark: a wrapper process that
+ * set it stood between pnpm and `next dev`, and stopping it left the server
+ * running. They run the workspace's unstamped build, which the stamp rule
+ * already sends to the test project. The one exception, the upgrade-gate
+ * recorder, runs a published release, so it marks its own environment
+ * (tested below).
  *
  * @module telemetry-test-project.test
  */
@@ -30,7 +40,6 @@ const scriptsOf = file => JSON.parse(read(file)).scripts;
 const LAUNCHING_COMMANDS = new Set(["next", "nextly", "tsx", "create-nextly-app"]);
 /** `next` subcommands that run no site: they only write files. */
 const NEXT_WITHOUT_A_SITE = new Set(["typegen", "lint", "info", "telemetry"]);
-const RUNNER = "node ../../scripts/as-test-project.mjs ";
 
 /** Each command of a package.json script: `a && b` is two. */
 function commandsOf(script) {
@@ -58,56 +67,7 @@ describe("the mark", () => {
   });
 });
 
-describe("as-test-project.mjs", () => {
-  const run = (args, env = process.env) =>
-    spawnSync(process.execPath, [path.join(ROOT, "scripts/as-test-project.mjs"), ...args], {
-      cwd: ROOT,
-      env,
-      encoding: "utf8",
-    });
-
-  it("gives the command it runs the mark, even when the shell names production", () => {
-    const result = run(
-      ["node", "-e", "process.stdout.write(String(process.env.NEXTLY_TELEMETRY_PROJECT))"],
-      { ...process.env, NEXTLY_TELEMETRY_PROJECT: "production" }
-    );
-    expect(result.status).toBe(0);
-    expect(result.stdout).toBe("test");
-  });
-
-  it("ends with the command's own exit code", () => {
-    expect(run(["node", "-e", "process.exit(3)"]).status).toBe(3);
-  });
-
-  it("refuses to run nothing", () => {
-    expect(run([]).status).toBe(64);
-  });
-});
-
 describe("package.json scripts", () => {
-  it("every playground script that starts the site or a CLI goes through the runner", () => {
-    const unmarked = [];
-    for (const [name, script] of Object.entries(scriptsOf("apps/playground/package.json"))) {
-      for (const command of commandsOf(script)) {
-        if (launches(command)) unmarked.push(`${name}: ${command}`);
-        else if (command.startsWith(RUNNER) && !launches(command.slice(RUNNER.length))) {
-          unmarked.push(`${name}: runs nothing that needs the runner: ${command}`);
-        }
-      }
-    }
-    expect(unmarked).toEqual([]);
-  });
-
-  it("the playground scripts this covers are the ones that run Nextly", () => {
-    const viaRunner = Object.entries(scriptsOf("apps/playground/package.json"))
-      .filter(([, script]) => script.includes("as-test-project.mjs"))
-      .map(([name]) => name)
-      .sort();
-    expect(viaRunner).toEqual(
-      ["build", "ci", "db:seed", "db:seed:dev-user", "dev", "dev:reset", "nextly", "plugins:install", "start", "upgrade-gate:record"]
-    );
-  });
-
   it("no root script starts the site or a CLI except through a marked launcher", () => {
     const direct = [];
     for (const [name, script] of Object.entries(scriptsOf("package.json"))) {
@@ -128,7 +88,6 @@ describe("package.json scripts", () => {
  * data off.
  */
 const LAUNCHERS = {
-  "scripts/as-test-project.mjs": "marks", // the playground's package.json scripts
   "scripts/dev-playground.mjs": "marks", // the seed and `next dev`
   "scripts/visual-check/server.mjs": "marks", // the playground's production server
   "scripts/check-scaffold-cli-scripts.mjs": "marks", // `nextly help <command>`
@@ -204,7 +163,7 @@ async function freePort() {
 }
 
 /** What the first child a launcher starts would receive, run under the recorder. */
-function firstChild(nodeArgs, name) {
+function firstChild(nodeArgs, name, extraEnv = {}) {
   const record = path.join(scratch, `${name}.json`);
   // A file URL, not a path: on Windows Node reads `C:\...` as a URL scheme.
   const run = spawnSync(process.execPath, ["--import", pathToFileURL(RECORDER).href, ...nodeArgs], {
@@ -212,7 +171,7 @@ function firstChild(nodeArgs, name) {
     encoding: "utf8",
     timeout: 60_000,
     // The shell names production: the launcher must override it.
-    env: { ...process.env, NEXTLY_TELEMETRY_PROJECT: "production", RECORD_FIRST_CHILD: record },
+    env: { ...process.env, ...extraEnv, NEXTLY_TELEMETRY_PROJECT: "production", RECORD_FIRST_CHILD: record },
   });
   let recorded;
   try {
@@ -261,8 +220,7 @@ describe("launchers under scripts/", () => {
   it("every launcher that marks is run below", () => {
     const marking = Object.entries(LAUNCHERS)
       .filter(([, how]) => how === "marks")
-      .map(([file]) => file)
-      .filter(file => file !== "scripts/as-test-project.mjs"); // run directly above
+      .map(([file]) => file);
     expect(Object.keys(RUNS).sort()).toEqual(marking.sort());
   });
 
@@ -294,5 +252,21 @@ describe("launchers under scripts/", () => {
       file => !files.has(file) || !(SPAWNS.test(read(file)) && NAMES_A_LAUNCH_TARGET.test(read(file)))
     );
     expect(stale).toEqual([]);
+  });
+});
+
+// The one launcher outside scripts/ that runs a published release, whose
+// stamp would otherwise send its CLI's usage data to production.
+describe("the playground's upgrade-gate recorder", () => {
+  it("gives its first child the mark, over the shell's production", () => {
+    const child = firstChild(
+      ["--import", "tsx", "apps/playground/upgrade-gate/record.ts"],
+      "upgrade-gate-record",
+      // Unreachable addresses: the run is stopped at its first child,
+      // before anything connects.
+      { TEST_POSTGRES_URL: "postgresql://127.0.0.1:1/none", TEST_MYSQL_URL: "mysql://127.0.0.1:1/none" }
+    );
+    expect(child.call).toBe("execFile");
+    expect(child.project).toBe("test");
   });
 });

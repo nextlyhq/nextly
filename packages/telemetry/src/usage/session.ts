@@ -1,6 +1,7 @@
 import { detectArch, detectOs, detectPackageManager } from "../environment.js";
 
 import { detectAgent, type DetectAgentOptions } from "./agent.js";
+import { buildProject } from "./build-stamp.js";
 import { nodeMajor } from "./builders.js";
 import {
   type SITE_ENVIRONMENTS,
@@ -34,8 +35,9 @@ import { basePropertiesFor, checkEvent } from "./validate.js";
 //
 // `NEXTLY_TELEMETRY_DEBUG=1` prints each event that would be sent and sends
 // nothing: to standard error from the installer and the CLI, to the server
-// log from a site. `NEXTLY_TELEMETRY_PROJECT=test` marks the run's events for
-// the test project.
+// log from a site. Only a published release sends to the production project,
+// and `NEXTLY_TELEMETRY_PROJECT=test` sends even a release's run to the test
+// project; every other build sends to the test project (`build-stamp.ts`).
 
 export interface UsageSession<E extends string, D> {
   /** Whether usage data is on for this run, and if not, which rule said so. */
@@ -111,6 +113,19 @@ function debugLine(event: string, properties: object): string {
   return `nextly usage data (debug, not sent): ${event} ${JSON.stringify(properties)}`;
 }
 
+/**
+ * The PostHog project a run's events go to: the one place that decides it.
+ * Production only from a published release (`build-stamp.ts`), and the test
+ * project from every other build. `NEXTLY_TELEMETRY_PROJECT=test` sends even
+ * a release's run to the test project; no value of it sends an unreleased
+ * build's events to production.
+ */
+function usageProject(env: Env): UsageProject {
+  return env.NEXTLY_TELEMETRY_PROJECT?.trim().toLowerCase() === "test"
+    ? "test"
+    : buildProject();
+}
+
 function inertSession<D>(decision: D): UsageSession<never, D> {
   return {
     decision,
@@ -130,12 +145,8 @@ function inertSession<D>(decision: D): UsageSession<never, D> {
  */
 function senderFor(env: Env, opts: CommonOptions): Sender | null {
   if (isSwitchedOn(env.NEXTLY_TELEMETRY_DEBUG)) return null;
-  const project: UsageProject =
-    env.NEXTLY_TELEMETRY_PROJECT?.trim().toLowerCase() === "test"
-      ? "test"
-      : "production";
   return createSender({
-    project,
+    project: usageProject(env),
     ...(opts.endpoint ? { endpoint: opts.endpoint } : {}),
     ...(opts.fetch ? { fetch: opts.fetch } : {}),
     ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
