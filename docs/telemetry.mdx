@@ -77,7 +77,7 @@ The code for releases up to now: [`packages/telemetry/src/events.ts`](https://gi
 
 ## Still to come
 
-From the release that adds the new usage data, the installer, the CLI and a running site send only the events and properties below. Anything not on these lists is dropped before it is sent. Each event also carries the time it was made. Each batch of events also says which of Nextly's two PostHog projects should receive it: `production`, or `test` for the Nextly team's own development runs, which set `NEXTLY_TELEMETRY_PROJECT=test`. This release has not shipped yet.
+From the release that adds the new usage data, the installer, the CLI and a running site send only the events and properties below. Anything not on these lists is dropped before it is sent. Each event also carries the time it was made. Each batch of events also says which of Nextly's two PostHog projects should receive it: `production` only from a release published to npm, and `test` from every other build (one built from Nextly's own repository, packed or linked from it) and from any run with `NEXTLY_TELEMETRY_PROJECT=test` set, which the Nextly team sets for its own runs of a release. This release has not shipped yet.
 
 ### Installer and CLI usage data
 
@@ -140,7 +140,7 @@ Every event is sent under your machine's random ID, 64 hexadecimal characters, m
 | Property | Sent | Values | What it is |
 | --- | --- | --- | --- |
 | `source` | Always | One of `installer`, `cli`. | Which tool sent the event. |
-| `catalog_version` | Always | `4`. | The version of this list the event was sent under. |
+| `catalog_version` | Always | `5`. | The version of this list the event was sent under. |
 | `nextly_version` | Always | A version number, such as `0.0.2-alpha.83`. | The version of Nextly that sent it. |
 | `run_by` | Always | One of `person`, `agent`. | Whether a person or a coding agent ran it. |
 | `os` | Always | One of `darwin`, `linux`, `win32`, `freebsd`, `other`. | The operating system. |
@@ -194,7 +194,7 @@ Sent when an install fails, or is cancelled after the notice.
 | Property | Sent | Values | What it is |
 | --- | --- | --- | --- |
 | `step` | Always | One of `project`, `hosting_and_data`, `features`, `coding_tools`, `review`, `create_files`, `install_dependencies`, `set_up_database`, `finish`. | The step it stopped at. |
-| `error_code` | Always | One of `cancelled`, `install_failed`, `install_network`, `install_permission`, `install_disk_full`, `template_download_failed`, `template_parse_failed`, `config_generation_failed`, `db_connection_failed`, `migration_conflict`, `unknown`. | Why it failed, as a fixed code: `cancelled` when it was cancelled. |
+| `error_code` | Always | One of `cancelled`, `answers_missing`, `install_failed`, `install_network`, `install_permission`, `install_disk_full`, `template_download_failed`, `template_parse_failed`, `config_generation_failed`, `db_connection_failed`, `migration_conflict`, `unknown`. | Why it failed, as a fixed code: `cancelled` when it was cancelled, `answers_missing` when there was no terminal to ask on and answers it needed were not given. |
 | `duration_ms` | Always | A whole number from 0 to 2,147,483,647. | How long it took, in milliseconds. |
 | `install_id` | When it applies | A random ID of 32 hexadecimal characters. | The project's random install ID, made when the installer creates the project and kept in the project outside git. |
 
@@ -242,7 +242,7 @@ Every event is sent under the site's random ID, 32 hexadecimal characters, made 
 | Property | Sent | Values | What it is |
 | --- | --- | --- | --- |
 | `source` | Always | `site`. | Always `site`. |
-| `catalog_version` | Always | `4`. | The version of this list the event was sent under. |
+| `catalog_version` | Always | `5`. | The version of this list the event was sent under. |
 | `nextly_version` | Always | A version number, such as `0.0.2-alpha.83`. | The version of Nextly that sent it. |
 | `environment` | Always | One of `local`, `staging`, `production`. | The site's environment, as its own environment rule gives it: local, staging (a host's preview deployments included) or production. |
 
@@ -311,7 +311,7 @@ The installer's and the CLI's notice is shown again on each machine when its ver
 
 | What | Version |
 | --- | --- |
-| This list of events and properties | 4 |
+| This list of events and properties | 5 |
 | The installer's and the CLI's notice | 2 |
 | A site's notice in the admin | 1 |
 

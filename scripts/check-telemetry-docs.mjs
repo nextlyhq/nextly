@@ -116,7 +116,7 @@ const PROPERTY_WORDS = {
   duration_ms: "How long it took, in milliseconds.",
   step: "The step it stopped at.",
   "install_failed.error_code":
-    "Why it failed, as a fixed code: `cancelled` when it was cancelled.",
+    "Why it failed, as a fixed code: `cancelled` when it was cancelled, `answers_missing` when there was no terminal to ask on and answers it needed were not given.",
   command:
     "The command's name, such as `schema pull`, or as typed for a command not renamed yet, such as `migrate:status`. A command made from your schema is sent by its general shape, such as `content create`; a plugin's command by the package name for Nextly's own plugins and as `plugin command` for any other; a mistyped command as `unknown`.",
   alias: "Whether the command was called by an older name or an alias.",

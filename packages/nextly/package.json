@@ -1,6 +1,6 @@
 {
   "name": "nextly",
-  "version": "0.0.2-alpha.86",
+  "version": "0.0.2-alpha.87",
   "description": "Nextly is an open-source CMS and visual page builder for Next.js. Model content, build pages, localize, version and release from your own stack.",
   "license": "MIT",
   "type": "module",
@@ -316,6 +316,8 @@
   ],
   "scripts": {
     "build": "rimraf dist .dts-tmp && tsc -p tsconfig.dts.json && tsdown && tsdown -c tsdown.dts.config.ts && node scripts/postbuild.cjs",
+    "prepublishOnly": "node ../../scripts/release/stamp-usage-build.mjs stamp",
+    "postpublish": "node ../../scripts/release/stamp-usage-build.mjs unstamp",
     "dev": "node scripts/dev.mjs",
     "check-types": "node ../../scripts/tsc.mjs --noEmit -p tsconfig.tests.json",
     "clean": "rimraf dist .dts-tmp",

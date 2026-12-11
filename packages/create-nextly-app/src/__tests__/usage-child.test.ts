@@ -107,6 +107,49 @@ describe("with no terminal", () => {
   }, 60_000);
 });
 
+/** The properties of the one `install_failed` debug mode printed. */
+function failedProperties(stderr: string): Record<string, unknown> {
+  const failed = stderr
+    .split("\n")
+    .filter(line => line.startsWith(`${DEBUG}install_failed `));
+  expect(failed, stderr).toHaveLength(1);
+  const json = (failed[0] ?? "").slice(`${DEBUG}install_failed `.length);
+  return JSON.parse(json) as Record<string, unknown>;
+}
+
+describe("a stop with no terminal", () => {
+  it("records a refusal for missing answers as answers_missing at the review, not as a failure", async () => {
+    // No --start, --db or --agents, and no --yes: the run cannot ask for
+    // them, so it refuses before anything is written.
+    const result = await runChild(["my-site", ...HERMETIC], {
+      cwd: work,
+      env,
+    });
+    expect(result.code).toBe(1);
+    // The refusal itself, so the event below is the one it recorded.
+    expect(`${result.stdout}${result.stderr}`).toContain(
+      "There is no terminal to ask on, and these answers were not given:"
+    );
+    expect(failedProperties(result.stderr)).toMatchObject({
+      step: "review",
+      error_code: "answers_missing",
+    });
+    expect(printedEvents(result.stderr)).not.toContain("install_completed");
+  }, 60_000);
+
+  it("still records a failed dependency install with its own code", async () => {
+    const result = await runChild(YES, {
+      cwd: work,
+      env: { ...env, FAKE_PM_FAIL_WITH: "no registry" },
+    });
+    expect(result.code).toBe(1);
+    expect(failedProperties(result.stderr)).toMatchObject({
+      step: "install_dependencies",
+      error_code: "install_failed",
+    });
+  }, 60_000);
+});
+
 describe("Ctrl+C while the dependencies install", () => {
   it("records the cancel at that step, then exits with 130", async () => {
     let interrupted = false;
