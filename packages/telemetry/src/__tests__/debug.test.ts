@@ -79,7 +79,9 @@ describe("debug mode", () => {
       const printed = stderr.mock.calls.map(([chunk]) => String(chunk));
       expect(printed).toHaveLength(source === "installer" ? 2 : 1);
       for (const line of printed) {
-        expect(line).toMatch(/^nextly usage data \(debug, not sent\): \w+ \{/);
+        expect(line).toMatch(
+          /^nextly usage data \(debug, not sent, project production\): \w+ \{/
+        );
         expect(line).toContain(`"source":"${source}"`);
       }
     }
@@ -114,7 +116,7 @@ describe("debug mode", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(log).toHaveBeenCalledTimes(1);
     expect(String(log.mock.calls[0]?.[0])).toMatch(
-      /^nextly usage data \(debug, not sent\): daily_summary \{.*"plugins_other":1/
+      /^nextly usage data \(debug, not sent, project production\): daily_summary \{.*"plugins_other":1/
     );
   });
 
@@ -136,6 +138,35 @@ describe("debug mode", () => {
     });
     expect(lines).toHaveLength(1);
     expect(lines[0]).not.toContain("error_code");
+  });
+
+  // The project the run's mark names, so the mark can be checked where the
+  // line is printed: the same answer the sender's project comes from.
+  it.each([
+    [{}, "production"],
+    [{ NEXTLY_TELEMETRY_PROJECT: "test" }, "test"],
+    [{ NEXTLY_TELEMETRY_PROJECT: " TEST " }, "test"],
+    [{ NEXTLY_TELEMETRY_PROJECT: "staging" }, "production"],
+  ])("names the project %j would send to: %s", (mark, project) => {
+    const lines: string[] = [];
+    const session = openToolsUsage({
+      source: "cli",
+      nextlyVersion: "1.2.3",
+      distinctId: MACHINE_ID,
+      machineEnabled: true,
+      env: { ...DEBUG, ...mark },
+      debugWrite: line => lines.push(line),
+    });
+    session.capture("command_run", {
+      command: "schema pull",
+      alias: false,
+      environment: "none",
+    });
+    expect(lines[0]).toMatch(
+      new RegExp(
+        `^nextly usage data \\(debug, not sent, project ${project}\\): command_run \\{`
+      )
+    );
   });
 
   it("prints nothing while usage data is off, since nothing would be sent", () => {

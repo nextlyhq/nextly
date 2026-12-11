@@ -35,6 +35,7 @@ import {
   openSiteUsage,
   pluginsOn,
   siteTestRun,
+  usageDebug,
   type HEARD_FROM,
   type SiteUsageOptions,
   type SiteUsageSession,
@@ -55,6 +56,7 @@ import {
   type MilestoneMark,
   type MilestoneRecord,
   type SiteMilestone,
+  type WaitingMilestone,
 } from "./milestones";
 import type { SiteCounts } from "./site-facts";
 import {
@@ -151,6 +153,12 @@ interface Run {
   sends: boolean;
   /** Whether today's summary is owed. */
   owed: boolean;
+  /**
+   * Debug mode: every event is printed as it would be sent, and nothing is
+   * recorded, settled or claimed, so a later run that sends finds all of it
+   * still to send.
+   */
+  dry: boolean;
   at: string;
   milestone: { install_id?: string };
   counts: () => Promise<SiteCounts>;
@@ -161,12 +169,22 @@ function markOf(run: Run): MilestoneMark {
   return { at: run.at, outcome: run.sends ? "sent" : "not-sent" };
 }
 
+/**
+ * Record `name`, which the record read showed open, as passing now: true when
+ * this run recorded it, so it alone sends it. A dry run records nothing and
+ * answers true, so the event is printed as it would be sent.
+ */
+function recordPassing(run: Run, name: SiteMilestone): Promise<boolean> {
+  if (run.dry) return Promise.resolve(true);
+  return recordMilestone(run.deps.meta, name, markOf(run));
+}
+
 /** Record `name` as passing now, and send it where this run recorded it. */
 async function passMilestone(
   run: Run,
   name: Exclude<SiteMilestone, "admin_first_opened">
 ): Promise<void> {
-  const recorded = await recordMilestone(run.deps.meta, name, markOf(run));
+  const recorded = await recordPassing(run, name);
   if (recorded && run.sends) run.session.capture(name, run.milestone);
 }
 
@@ -175,11 +193,7 @@ async function answeredFirstAdmin(
   run: Run,
   heardFrom: HeardFrom
 ): Promise<void> {
-  const recorded = await recordMilestone(
-    run.deps.meta,
-    "admin_first_opened",
-    markOf(run)
-  );
+  const recorded = await recordPassing(run, "admin_first_opened");
   if (!recorded || !run.sends) return;
   const by = detectAgent(run.deps.env);
   run.session.capture("admin_first_opened", {
@@ -190,13 +204,22 @@ async function answeredFirstAdmin(
   });
 }
 
-/** The first administrator made headless, waiting for the site to send it. */
-async function waitingFirstAdmin(run: Run): Promise<void> {
-  const waiting = await settleWaitingMilestone(
-    run.deps.meta,
-    "admin_first_opened",
-    run.sends ? "sent" : "not-sent"
-  );
+/**
+ * The first administrator made headless, `mark` as the record read it,
+ * waiting for the site to send it: settled by this run, or, in a dry run,
+ * left waiting.
+ */
+async function waitingFirstAdmin(
+  run: Run,
+  mark: WaitingMilestone
+): Promise<void> {
+  const waiting = run.dry
+    ? mark
+    : await settleWaitingMilestone(
+        run.deps.meta,
+        "admin_first_opened",
+        run.sends ? "sent" : "not-sent"
+      );
   if (waiting === null || !run.sends) return;
   const agent = agentNamed(waiting.agent);
   run.session.capture("admin_first_opened", {
@@ -217,7 +240,7 @@ async function firstAdminMilestone(
   if (answer && mark === undefined) {
     await answeredFirstAdmin(run, answer.heardFrom);
   } else if (mark?.outcome === "waiting") {
-    await waitingFirstAdmin(run);
+    await waitingFirstAdmin(run, mark);
   }
 }
 
@@ -255,9 +278,10 @@ async function dailySummary(run: Run, environment: SiteEnvironment) {
   const now = new Date(run.at);
   // What the summary says is kept with its claim, the environment beside it,
   // for `nextly telemetry status` to show what was last sent.
-  if (await claimSummary(run.deps.meta, now, { ...properties, environment })) {
-    run.session.capture("daily_summary", properties);
-  }
+  const claimed =
+    run.dry ||
+    (await claimSummary(run.deps.meta, now, { ...properties, environment }));
+  if (claimed) run.session.capture("daily_summary", properties);
 }
 
 /**
@@ -322,13 +346,17 @@ export async function sendSiteUsage(
 
   let counted: Promise<SiteCounts> | undefined;
   const counts = () => (counted ??= deps.counts());
+  // Debug mode changes no stored usage state (`Run.dry`).
+  const dry = usageDebug(deps.env);
   // Started by the first start of this release; begun here only where that
   // start could not write it, and then as an existing site's.
-  await keepMilestoneBaseline(
-    deps.meta,
-    () => milestonesAlreadyPassed(deps.hasAdministrator, counts),
-    now
-  );
+  if (!dry) {
+    await keepMilestoneBaseline(
+      deps.meta,
+      () => milestonesAlreadyPassed(deps.hasAdministrator, counts),
+      now
+    );
+  }
 
   const [held, environment, switchState] = await Promise.all([
     deps.held(),
@@ -358,6 +386,7 @@ export async function sendSiteUsage(
     session,
     sends,
     owed,
+    dry,
     at: now.toISOString(),
     milestone: await installIdOf(deps.meta),
     counts,

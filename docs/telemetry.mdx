@@ -290,7 +290,7 @@ Sent at most once a day, and not on a day the site received no requests.
 
 ### See what would be sent
 
-With `NEXTLY_TELEMETRY_DEBUG=1`, the installer and the CLI print each event they would send to standard error, and a site prints it to its server log. Nothing is sent while it is set. `nextly telemetry status` says whether usage data is on and which rule decided it, and in a project shows the site's ID and the last daily summary it sent.
+With `NEXTLY_TELEMETRY_DEBUG=1`, the installer and the CLI print each event they would send to standard error, and a site prints it to its server log. Each line names the project the event would go to, `production` or `test`. Nothing is sent while it is set, and a site records nothing either: its milestones and the day's summary are still sent once debug mode is off. `nextly telemetry status` says whether usage data is on and which rule decided it, and in a project shows the site's ID and the last daily summary it sent.
 
 ### Every event
 

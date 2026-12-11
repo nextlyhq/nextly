@@ -84,7 +84,8 @@ export const usage = {
 };
 
 /** The line debug mode prints for an event, read back into the event. */
-const DEBUG_LINE = /^nextly usage data \(debug, not sent\): (\S+) (.*)$/;
+const DEBUG_LINE =
+  /^nextly usage data \(debug, not sent, project (?:test|production)\): (\S+) (.*)$/;
 
 /**
  * `@nextlyhq/telemetry` with the machine's store and the network taken out:

@@ -241,8 +241,21 @@ describe("a site not sending", () => {
 });
 
 describe("debug mode", () => {
-  it("prints each event, sends nothing, and still records and claims", async () => {
-    const meta = site();
+  /** The event each debug line names. */
+  const printed = (lines: string[]) =>
+    lines.map(line => line.replace(/^[^:]*: /, "").split(" ")[0]);
+
+  it("prints what would be sent, sends nothing, and changes no stored usage state", async () => {
+    const meta = site({
+      [USAGE_META_KEYS.milestones]: {
+        admin_first_opened: {
+          at: "2026-12-09T08:00:00.000Z",
+          outcome: "waiting",
+          runBy: "person",
+        },
+      },
+    });
+    const before = new Map(meta.rows);
     const net = recorder();
     const lines: string[] = [];
     await sendSiteUsage(
@@ -253,10 +266,31 @@ describe("debug mode", () => {
       { mutating: true }
     );
     expect(net.calls).not.toHaveBeenCalled();
-    expect(lines.map(line => line.split(" ")[6])).toEqual([
+    expect(printed(lines)).toEqual([
+      "admin_first_opened",
       "first_collection_created",
       "daily_summary",
     ]);
-    expect(meta.rows.has(USAGE_META_KEYS.lastSummary)).toBe(true);
+    // Nothing recorded, settled or claimed: every row as it was.
+    expect(meta.rows).toEqual(before);
+  });
+
+  it("leaves a later live run everything to send", async () => {
+    const meta = site();
+    await sendSiteUsage(
+      deps(meta, {
+        env: { NEXTLY_TELEMETRY_DEBUG: "1" },
+        session: { debugWrite: () => undefined },
+      }),
+      { mutating: true, firstAdmin: { heardFrom: "search" } }
+    );
+    const net = recorder();
+    await sendSiteUsage(deps(meta, { session: { fetch: net.fetch } }), {
+      mutating: true,
+      firstAdmin: { heardFrom: "search" },
+    });
+    expect(net.sent).toEqual([
+      ["admin_first_opened", "first_collection_created", "daily_summary"],
+    ]);
   });
 });
