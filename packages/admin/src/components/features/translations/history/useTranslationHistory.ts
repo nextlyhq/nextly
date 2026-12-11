@@ -19,9 +19,9 @@ import type { FieldValues, Path, UseFormReturn } from "react-hook-form";
 
 import { viewFieldRefusal } from "@admin/components/features/entries/EntryForm/document-view-field-refusal";
 import {
-  fieldAdminGates,
   OPEN_GATE,
   type FieldGate,
+  unconditionalFieldGate,
 } from "@admin/components/features/entries/fields/field-admin-gates";
 import type { EditorRestoreSurface } from "@admin/components/features/versions/document-history-context";
 import type { EditorRestore } from "@admin/components/features/versions/editor-restore";
@@ -219,21 +219,15 @@ export function useTranslationHistory<T extends FieldValues>({
   // own values. This page's form holds another language's, so a gate whose
   // answer depends on values is not this page's to answer — judged here, it
   // hid the way where the restore would have worked, and offered it where it
-  // would have been refused.
+  // would have been refused. The fold is the form's own implementation, with
+  // the condition left out.
   const heldInDocument = useMemo(() => {
     const { named, around } = namedLayoutOf(fields);
     return (name: string) => {
       const field = named.get(name);
       if (!field) return true;
       const gate = [...(around.get(name) ?? []), field].reduce<FieldGate>(
-        (inherited, step) => {
-          const own = fieldAdminGates(step);
-          return {
-            shown: inherited.shown && !own.hidden,
-            readOnly: inherited.readOnly || own.readOnly,
-            disabled: inherited.disabled || own.disabled,
-          };
-        },
+        (inherited, step) => unconditionalFieldGate(step, inherited),
         OPEN_GATE
       );
       return !gate.shown || gate.readOnly || gate.disabled;
