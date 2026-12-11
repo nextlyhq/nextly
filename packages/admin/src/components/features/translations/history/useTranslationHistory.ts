@@ -26,7 +26,7 @@ import {
 import type { EditorRestoreSurface } from "@admin/components/features/versions/document-history-context";
 import type { EditorRestore } from "@admin/components/features/versions/editor-restore";
 import { useHistoryOffered } from "@admin/components/features/versions/history-offered";
-import { formFieldsWithin } from "@admin/components/features/versions/snapshot-to-form-values";
+import { namedLayoutOf } from "@admin/components/features/versions/snapshot-to-form-values";
 import { useEditorRestoreSurface } from "@admin/components/features/versions/useEditorRestoreSurface";
 import {
   useViewedVersion,
@@ -221,11 +221,7 @@ export function useTranslationHistory<T extends FieldValues>({
   // hid the way where the restore would have worked, and offered it where it
   // would have been refused.
   const heldInDocument = useMemo(() => {
-    const placed = formFieldsWithin(fields);
-    const named = new Map(placed.map(({ field }) => [field.name, field]));
-    const around = new Map(
-      placed.map(({ field, within }) => [field.name, within])
-    );
+    const { named, around } = namedLayoutOf(fields);
     return (name: string) => {
       const field = named.get(name);
       if (!field) return true;

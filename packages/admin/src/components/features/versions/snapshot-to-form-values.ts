@@ -48,6 +48,21 @@ export function formFieldsOf(fields: FieldConfig[]): NamedField[] {
  * container's gates down to its fields (a read-only row makes them all
  * read-only), so whatever judges a field as the form does folds them in.
  */
+/**
+ * The fields a form addresses, by name, with the unnamed groups around each:
+ * the one walk both the restore surface and the history's hand-off read.
+ */
+export function namedLayoutOf(fields: FieldConfig[]): {
+  named: Map<string, NamedField>;
+  around: Map<string, readonly FieldConfig[]>;
+} {
+  const placed = formFieldsWithin(fields);
+  return {
+    named: new Map(placed.map(({ field }) => [field.name, field])),
+    around: new Map(placed.map(({ field, within }) => [field.name, within])),
+  };
+}
+
 export function formFieldsWithin(
   fields: FieldConfig[]
 ): { field: NamedField; within: readonly FieldConfig[] }[] {
