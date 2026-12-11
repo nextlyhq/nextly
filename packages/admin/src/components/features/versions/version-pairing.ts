@@ -407,9 +407,27 @@ export function useOfferedBaselines(
  */
 export function openingPair(
   versions: readonly PairableVersion[],
-  hasMore: boolean
+  hasMore: boolean,
+  /**
+   * The language the address names. Its history lists the shared versions
+   * too, and the newest of those is not this language's change: the pair is
+   * found among this language's own versions.
+   */
+  locale?: string
 ): PairResolution {
-  const latest = defaultPair(versions, hasMore);
+  const inLanguage =
+    locale === undefined
+      ? versions
+      : versions.filter(v => (v.locale ?? null) === locale);
+  const latest = defaultPair(inLanguage, hasMore);
+  // One version of this language among others listed: there is somewhere
+  // else to look, so it is not "the only version".
+  if (
+    latest.kind === "only-version" &&
+    versions.filter(v => v.versionNo !== null).length > 1
+  ) {
+    return { kind: "only-in-locale" };
+  }
   if (latest.kind !== "pair") return latest;
   return {
     kind: "baseline",

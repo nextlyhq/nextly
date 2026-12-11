@@ -125,7 +125,9 @@ export function resolvePair(
   versions: readonly PairableVersion[],
   from: ComparisonFrom | undefined,
   to: number | undefined,
-  hasMore: boolean
+  hasMore: boolean,
+  /** The language the address names, for the opening pair. */
+  locale?: string
 ): PairResolution {
   // Only the server knows what is published, drafted or last looked at.
   if (typeof from === "string" && namesServerBaseline(from)) {
@@ -144,7 +146,7 @@ export function resolvePair(
   // Opened with no versions named: the current draft against what is live,
   // where the language has both (see `openingPair`).
   if (from === undefined && to === undefined) {
-    return openingPair(versions, hasMore);
+    return openingPair(versions, hasMore, locale);
   }
   // The default pair is derived rather than read off the top of the list: on a
   // localized document the two newest rows are routinely different languages,

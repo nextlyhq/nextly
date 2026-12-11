@@ -241,6 +241,23 @@ describe("openingPair", () => {
     expect(openingPair([], false)).toEqual({ kind: "no-history" });
   });
 
+  it("asks in the address's language, past the shared rows its history lists too", () => {
+    // ?locale=es lists the Spanish versions and the shared ones: the opening
+    // target is the newest Spanish version, never a shared one.
+    const listed = rows([7, null], [6, "es"], [3, null], [2, "es"]);
+    expect(openingPair(listed, false, "es")).toEqual({
+      kind: "baseline",
+      baseline: "published",
+      to: 6,
+      fallback: { kind: "pair", from: 2, to: 6 },
+    });
+    // One version in that language, with others listed: there is somewhere
+    // else to look, so it is not "the only version".
+    expect(openingPair(rows([7, null], [6, "es"]), false, "es")).toEqual({
+      kind: "only-in-locale",
+    });
+  });
+
   it("asks in the language the page lists, never pairing across languages", () => {
     // The Spanish history: published Spanish 2, Spanish draft 6; English's
     // own versions are not in it.

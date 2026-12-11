@@ -416,7 +416,13 @@ export function VersionComparePage({
     () => list.data?.pages.flatMap(page => page.items) ?? [],
     [list.data]
   );
-  const asked = resolvePair(versions, from, to, list.hasNextPage ?? false);
+  const asked = resolvePair(
+    versions,
+    from,
+    to,
+    list.hasNextPage ?? false,
+    locale
+  );
   // Derived once and given to BOTH surfaces. An infinite query flips to
   // `isError` when a LATER page fails while keeping the pages it already holds,
   // so the aggregate state says "this failed" about a page nobody asked for.
