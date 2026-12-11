@@ -8,9 +8,17 @@
  * as the list does, once per column for the releases that have something to
  * check, never for Done.
  */
+import { QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { render, screen, waitFor, within } from "@admin/__tests__/utils";
+import {
+  createTestQueryClient,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@admin/__tests__/utils";
 import type { ReleaseReadinessListResponse } from "@admin/services/releaseApi";
 import type {
   Release,
@@ -40,6 +48,7 @@ vi.mock("../release-timezone", async importOriginal => ({
 
 import { useReleaseZoneChoice } from "../release-calendar-zones";
 import { ReleaseBoard } from "../ReleaseBoard";
+import { usePageReadiness } from "../ReleaseList";
 import { ReleaseDocumentsCell } from "../ReleaseListCells";
 
 function release(
@@ -326,6 +335,115 @@ describe("a board tile's readiness", () => {
       expect(
         within(upcoming).getByRole("link", { name: /Catalogue/ })
       ).toHaveTextContent("Open to check");
+    });
+  });
+});
+
+describe("the readiness lookup while the next answer loads", () => {
+  /**
+   * The column's read holds its previous answer while the next one loads.
+   * A release the new question gained is named by no entry in it, which is
+   * not the same as a check that failed: its line waits.
+   */
+  it("holds a newly gained release as pending, not 'Could not check'", async () => {
+    const entryOf = (id: string): ReleaseReadinessEntry =>
+      checked(id, [finding("m1", "REQUIRED_FIELD_MISSING")]);
+    let answerTheNextLoad!: (answer: ReleaseReadinessListResponse) => void;
+    fetchReleasesReadiness.mockReset();
+    fetchReleasesReadiness
+      .mockImplementationOnce(async ids => ({
+        items: (ids as string[])
+          .filter(id => id === "r-autumn")
+          .map(id => entryOf(id)),
+        meta: { total: 1 },
+      }))
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            answerTheNextLoad = resolve;
+          })
+      );
+
+    const client = createTestQueryClient();
+    const { result, rerender } = renderHook(
+      ({
+        rows,
+        readAt,
+      }: {
+        rows: readonly Release[] | undefined;
+        readAt: number;
+      }) => usePageReadiness("upcoming", { rows, readAt, placeholder: false }),
+      {
+        initialProps: { rows: [AUTUMN], readAt: 1_000 },
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      }
+    );
+    await waitFor(() =>
+      expect(result.current("r-autumn")).toEqual({
+        status: "known",
+        entry: entryOf("r-autumn"),
+      })
+    );
+
+    // The poll's question now asks about Spring launch as well; the answer
+    // held while it loads is the previous one, which has no entry for it.
+    rerender({ rows: [AUTUMN, SPRING], readAt: 1_000 });
+    expect(result.current("r-spring")).toEqual({ status: "pending" });
+    // The entry the held answer does name stays visible.
+    expect(result.current("r-autumn")).toEqual({
+      status: "known",
+      entry: entryOf("r-autumn"),
+    });
+
+    // And when the new answer lands, the new release's line is its words.
+    answerTheNextLoad({
+      items: [entryOf("r-autumn"), entryOf("r-spring")],
+      meta: { total: 2 },
+    });
+    await waitFor(() =>
+      expect(result.current("r-spring")).toEqual({
+        status: "known",
+        entry: entryOf("r-spring"),
+      })
+    );
+  });
+
+  it("says a completed answer without an entry could not be checked", async () => {
+    fetchReleasesReadiness.mockReset();
+    fetchReleasesReadiness.mockImplementation(async ids => ({
+      items: (ids as string[])
+        .filter(id => id === "r-autumn")
+        .map(id => checked(id)),
+      meta: { total: 1 },
+    }));
+    const client = createTestQueryClient();
+    const { result } = renderHook(
+      ({ rows }: { rows: readonly Release[] | undefined }) =>
+        usePageReadiness("upcoming", {
+          rows,
+          readAt: 1_000,
+          placeholder: false,
+        }),
+      {
+        initialProps: { rows: [AUTUMN, SPRING] },
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      }
+    );
+    await waitFor(() =>
+      expect(result.current("r-autumn")).toEqual({
+        status: "known",
+        entry: checked("r-autumn"),
+      })
+    );
+    // The completed answer names no entry for Spring launch, and nothing is
+    // still loading: the check genuinely has no answer for it.
+    expect(result.current("r-spring")).toEqual({
+      status: "known",
+      entry: undefined,
     });
   });
 });

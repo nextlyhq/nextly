@@ -571,11 +571,18 @@ export function usePageReadiness(
     const byId = new Map(
       read.data.items.map(entry => [entry.releaseId, entry])
     );
-    return (releaseId: string) => ({
-      status: "known",
-      entry: byId.get(releaseId),
-    });
-  }, [read.isError, read.data]);
+    return (releaseId: string) => {
+      const entry = byId.get(releaseId);
+      if (entry !== undefined) return { status: "known", entry };
+      // While the answer shown is the previous question's, an id it has
+      // nothing for is one the new question newly gained: its check is on
+      // its way, not made and empty. Only a completed answer with no entry
+      // means the check itself gave nothing back.
+      return read.isPlaceholderData
+        ? { status: "pending" }
+        : { status: "known", entry: undefined };
+    };
+  }, [read.isError, read.data, read.isPlaceholderData]);
 }
 
 export interface ReleaseListProps {
