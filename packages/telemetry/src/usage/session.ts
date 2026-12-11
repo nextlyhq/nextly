@@ -113,6 +113,19 @@ function debugLine(event: string, properties: object): string {
   return `nextly usage data (debug, not sent): ${event} ${JSON.stringify(properties)}`;
 }
 
+/**
+ * The PostHog project a run's events go to: the one place that decides it.
+ * Production only from a published release (`build-stamp.ts`), and the test
+ * project from every other build. `NEXTLY_TELEMETRY_PROJECT=test` sends even
+ * a release's run to the test project; no value of it sends an unreleased
+ * build's events to production.
+ */
+function usageProject(env: Env): UsageProject {
+  return env.NEXTLY_TELEMETRY_PROJECT?.trim().toLowerCase() === "test"
+    ? "test"
+    : buildProject();
+}
+
 function inertSession<D>(decision: D): UsageSession<never, D> {
   return {
     decision,
@@ -132,15 +145,8 @@ function inertSession<D>(decision: D): UsageSession<never, D> {
  */
 function senderFor(env: Env, opts: CommonOptions): Sender | null {
   if (isSwitchedOn(env.NEXTLY_TELEMETRY_DEBUG)) return null;
-  // The variable can only move a release's events to the test project. No
-  // value of it sends an unreleased build's to production: that is the
-  // build's stamp alone (`build-stamp.ts`).
-  const project: UsageProject =
-    env.NEXTLY_TELEMETRY_PROJECT?.trim().toLowerCase() === "test"
-      ? "test"
-      : buildProject();
   return createSender({
-    project,
+    project: usageProject(env),
     ...(opts.endpoint ? { endpoint: opts.endpoint } : {}),
     ...(opts.fetch ? { fetch: opts.fetch } : {}),
     ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
