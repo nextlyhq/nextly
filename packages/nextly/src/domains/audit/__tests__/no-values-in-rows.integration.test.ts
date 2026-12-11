@@ -58,7 +58,7 @@ import type { OperationRunContext } from "../../../operations/definition";
 import { assembleOperationList } from "../../../operations/list";
 import { SITE_ACTIVITY_LOG } from "../../../operations/run/activity";
 import { LOCAL_AND_DEPLOY_APPROVALS } from "../../../operations/run/approval";
-import { LOCAL_SITE } from "../../../operations/run/local-door";
+import { LOCAL_SITE } from "../../../operations/run/local-site";
 import type { RunCaller } from "../../../operations/run/request";
 import {
   EXTERNAL_IDENTITIES_TABLE,
