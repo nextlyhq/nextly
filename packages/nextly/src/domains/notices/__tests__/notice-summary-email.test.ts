@@ -1,23 +1,34 @@
 /**
  * What a summary's job does when its send fails: an attempt a retry can still
- * follow throws, so the queue tries again; the last attempt logs the failure,
- * naming the person, the kind and the window, and ends without failing, so a
- * failed summary raises no "Background job failed" alert whose own summary
- * would fail the same way while the provider is down.
+ * follow throws, so the queue tries again. The failed-job alert's own summary
+ * logs its last failure, naming the person, the kind and the window, and ends
+ * without failing, so it raises no "Background job failed" alert whose own
+ * summary would fail the same way while the provider is down. Every other
+ * summary fails its last attempt as any job does, and is alerted.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 import * as loggerModule from "../../../observability/logger";
 import { QUEUED_EMAIL_MAX_ATTEMPTS } from "../../email/queued-email-job";
+import { JOB_FAILED_NOTICE } from "../../jobs/job-failed-notice";
 import type { JobContext } from "../../jobs/job-registry";
 import type { NoticeEmailDeps } from "../notice-email";
-import { createNoticeSummaryEmailJob } from "../notice-summary-email";
+import {
+  clearNoticeKindsForTests,
+  defineNoticeKind,
+  registerNoticeKind,
+} from "../notice-kinds";
+import {
+  createNoticeSummaryEmailJob,
+  JOB_FAILED_KIND,
+} from "../notice-summary-email";
 import type { NoticeSummaryJobInput } from "../notice-summary-queue";
 
-/** A window's summary, as a notice's record queues it. */
+/** A window's summary of the failed-job alert, as a notice's record queues it. */
 const input: NoticeSummaryJobInput = {
   userId: "user-1",
-  kind: "test-summary.hourly",
+  kind: JOB_FAILED_KIND,
   windowStart: "2030-03-04T10:00:00.000Z",
   windowEnd: "2030-03-04T11:00:00.000Z",
   zone: null,
@@ -55,6 +66,8 @@ function watchWarnings() {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.useRealTimers();
+  clearNoticeKindsForTests();
 });
 
 describe("a summary's job whose send fails", () => {
@@ -70,7 +83,23 @@ describe("a summary's job whose send fails", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it("logs the person, kind and window on the last attempt, and ends without failing", async () => {
+  it("names the failed-job alert's kind as the jobs area declares it", () => {
+    expect(JOB_FAILED_KIND).toBe(JOB_FAILED_NOTICE.key);
+  });
+
+  it("fails the last attempt of any other kind's summary, as any job does", async () => {
+    const warn = watchWarnings();
+    const job = createNoticeSummaryEmailJob(providerDown);
+    await expect(
+      job.handler(
+        { ...input, kind: "webhooks.delivery-failed" },
+        attempt(QUEUED_EMAIL_MAX_ATTEMPTS)
+      )
+    ).rejects.toThrow();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("logs the failed-job alert's summary on its last attempt, and ends without failing", async () => {
     const warn = watchWarnings();
     const job = createNoticeSummaryEmailJob(providerDown);
 
@@ -87,6 +116,83 @@ describe("a summary's job whose send fails", () => {
         noticeKind: input.kind,
         window: input.windowStart,
       })
+    );
+  });
+});
+
+/** An hourly kind whose items say only what their snapshot says. */
+const hourly = defineNoticeKind<{ title: string }>({
+  key: "test-summary.hourly",
+  intent: "activity",
+  label: "Hourly",
+  subjectType: "thing",
+  data: z.object({ title: z.string() }),
+  render: data => ({ title: data.title }),
+  channels: { inApp: true, email: true, emailTiming: "hourly" },
+});
+
+/**
+ * A database holding one window's two unread notices of `hourly` for one
+ * active person, with no settings stored: what a summary job reads.
+ */
+function oneWindow(): NoticeEmailDeps["db"] {
+  const rows: Record<string, unknown[]> = {
+    nextly_notices: [
+      {
+        id: "n1",
+        userId: "user-1",
+        kind: hourly.key,
+        subjectId: "a",
+        data: { title: "First" },
+      },
+      {
+        id: "n2",
+        userId: "user-1",
+        kind: hourly.key,
+        subjectId: "b",
+        data: { title: "Second" },
+      },
+    ],
+    users: [{ email: "user-1@example.com" }],
+  };
+  return {
+    dialect: "sqlite",
+    tableExists: async () => true,
+    select: async <T>(table: string) => (rows[table] ?? []) as T[],
+  } as unknown as NoticeEmailDeps["db"];
+}
+
+describe("a window's summary sent at different times", () => {
+  it("is the same message under the same key, so duplicate jobs send it once", async () => {
+    registerNoticeKind(hourly);
+    const keys: string[] = [];
+    const bodies: string[] = [];
+    const deps = (): NoticeEmailDeps => ({
+      db: oneWindow(),
+      email: {
+        isConfigured: async () => true,
+        send: async message => {
+          keys.push(String(message.idempotencyKey));
+          bodies.push(
+            `${message.subject}\n${message.html}\n${message.plainText}`
+          );
+          return { success: true, messageId: "m" } as never;
+        },
+      },
+    });
+    const job = createNoticeSummaryEmailJob(deps);
+    const window = { ...input, kind: hourly.key };
+    vi.useFakeTimers({ toFake: ["Date"] });
+    // One job runs a minute after the window, the other hours later.
+    vi.setSystemTime(new Date("2030-03-04T11:01:00.000Z"));
+    await job.handler(window, attempt(1));
+    vi.setSystemTime(new Date("2030-03-04T17:43:12.345Z"));
+    await job.handler(window, attempt(1));
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]).toBe(bodies[0]);
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[0]).toMatch(
+      /^notice-summary:user-1:test-summary\.hourly:2030-03-04T10:00:00\.000Z:[0-9a-f]{16}$/
     );
   });
 });

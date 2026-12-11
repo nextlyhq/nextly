@@ -13,13 +13,17 @@
  * kind, their access and an active account are asked as it goes, as for a
  * single notice's email.
  *
- * Sent under a key of the person, the kind and the window's start, so the
- * window's summary goes once: a second job of the same window finds the key
- * already sent and sends nothing.
+ * Sent under a key of the person, the kind, the window's start and a digest
+ * of the message itself. A second job of the same window that would send the
+ * same message finds the key already sent and sends nothing; a message that
+ * changed since a failed attempt, an item read or fixed in between, goes
+ * under its own key, so a failed attempt never keeps the window's summary
+ * from going. Two jobs of one window that see different notices can each send.
  *
  * @module domains/notices/notice-summary-email
  */
-import { NextlyError } from "../../errors";
+import { createHash } from "node:crypto";
+
 import { NOTICES_TABLE } from "../../schemas/notices/table-name";
 import { getPublicOrigin } from "../../shared/lib/get-base-url";
 import { QUEUED_EMAIL_MAX_ATTEMPTS } from "../email/queued-email-job";
@@ -54,9 +58,28 @@ const NOTICE_SUMMARY_LISTED_MAX = 20;
 /** The most notices a summary reads for one window: a bound on one job's work. */
 const NOTICE_SUMMARY_READ_MAX = 500;
 
-/** The key a window's summary is sent under: the same for every job of the window. */
-function noticeSummaryKey(input: NoticeSummaryJobInput): string {
-  return `notice-summary:${input.userId}:${input.kind}:${input.windowStart}`;
+/**
+ * The kind whose alert a failed summary job raises: a job that fails for good
+ * is reported as a "Background job failed" alert. Named here rather than
+ * imported from the jobs area, which reaches this module; a test holds it to
+ * that kind's key.
+ */
+export const JOB_FAILED_KIND = "jobs.failed";
+
+/**
+ * The key a window's summary is sent under: the person, the kind and the
+ * window's start, then a digest of the message, so a repeat of the same
+ * message is the same send and a changed one is a send of its own.
+ */
+function noticeSummaryKey(
+  input: NoticeSummaryJobInput,
+  message: NoticeEmailMessage
+): string {
+  const digest = createHash("sha256")
+    .update(JSON.stringify([message.subject, message.html, message.plainText]))
+    .digest("hex")
+    .slice(0, 16);
+  return `notice-summary:${input.userId}:${input.kind}:${input.windowStart}:${digest}`;
 }
 
 /** The job, registered with core's other jobs. */
@@ -77,11 +100,14 @@ export function createNoticeSummaryEmailJob(
         sendNoticeSummary(deps(), input)
       );
       if (failure === undefined) return;
-      // The last attempt is logged and ends the job rather than failing it:
-      // a failed job raises a "Background job failed" alert, whose own email
-      // is a summary sent by this job, so while the provider is down each
-      // hour's failures would queue the next hour's, failing the same way.
-      const last = context.attempt >= QUEUED_EMAIL_MAX_ATTEMPTS;
+      // The failed-job alert's own summary ends its last attempt with a log
+      // rather than failing: a failed job raises that alert, whose email is
+      // this summary, so while the provider is down each hour's failures
+      // would queue the next hour's, failing the same way. Every other
+      // summary fails as any job does, and its failure is alerted.
+      const last =
+        input.kind === JOB_FAILED_KIND &&
+        context.attempt >= QUEUED_EMAIL_MAX_ATTEMPTS;
       reportNoticeEmailFailure(
         "summary",
         {
@@ -96,10 +122,10 @@ export function createNoticeSummaryEmailJob(
 }
 
 /**
- * Send a window's summary, or nothing: the site sends no email, the kind is
- * not registered or no longer summed up, its person may no longer see it, has
- * turned its email off, is deactivated or has no address, or nothing in the
- * window is left to tell them. Asked afresh on every call.
+ * Send a window's summary, or nothing: the site sends no email, the kind may
+ * no longer be summed up for this person ({@link summedKindFor}), they are
+ * deactivated or have no address, or nothing in the window is left to tell
+ * them. Asked afresh on every call.
  *
  * @returns the send's outcome, or `null` when nothing was sent
  */
@@ -109,48 +135,55 @@ async function sendNoticeSummary(
 ): Promise<EmailSendOutcome | null> {
   const { db, email: sender } = deps;
   if (sender === null || !(await sender.isConfigured())) return null;
-  const kind = registeredNoticeKind(input.kind);
-  if (kind === undefined || summaryTiming(kind) === null) return null;
-  // The same questions a single notice's email asks: the kind's audience and
-  // `visible`, then the person's own Email setting, as it goes.
-  if (!(await kindVisibleTo(kind, input.userId))) return null;
-  const service = new NoticesService({ db });
-  if (!(await service.emailWanted(input.userId, kind))) return null;
+  const kind = await summedKindFor(db, input);
+  if (kind === null) return null;
   const { items, capped } = await toldItems(db, kind, input);
   if (items.length === 0) return null;
   const to = await activeAddress(db, input.userId);
   if (to === null) return null;
   const message = summaryMessage(kind, input, items, capped);
-  try {
-    return await sender.send({
-      to,
-      subject: message.subject,
-      html: message.html,
-      plainText: message.plainText,
-      person: { kind: "staff", id: input.userId },
-      idempotencyKey: noticeSummaryKey(input),
-    });
-  } catch (error) {
-    // Another job of this window sent its summary first, of what the window
-    // held then: the window's summary has gone, and this one is not sent.
-    if (keyAlreadyUsed(error)) return null;
-    throw error;
-  }
+  return sender.send({
+    to,
+    subject: message.subject,
+    html: message.html,
+    plainText: message.plainText,
+    person: { kind: "staff", id: input.userId },
+    idempotencyKey: noticeSummaryKey(input, message),
+  });
 }
 
-/** Whether a send was refused because its key already sent a different message. */
-function keyAlreadyUsed(error: unknown): boolean {
-  return (
-    error instanceof NextlyError &&
-    error.code === "CONFLICT" &&
-    error.logContext?.reason === "idempotency-key-reused"
-  );
+/**
+ * The summary's kind, while it is still summed up and its person may be sent
+ * it: the same questions a single notice's email asks, the kind's audience
+ * and `visible`, then the person's own Email setting. For an alert, their
+ * open alerts are first settled as a read of their Inbox settles them, so an
+ * alert whose problem is over, by a path that did not say so, is not told.
+ */
+async function summedKindFor(
+  db: NoticesDb,
+  input: NoticeSummaryJobInput
+): Promise<NoticeKind<unknown> | null> {
+  const kind = registeredNoticeKind(input.kind);
+  if (kind === undefined || summaryTiming(kind) === null) return null;
+  if (!(await kindVisibleTo(kind, input.userId))) return null;
+  const service = new NoticesService({ db });
+  if (!(await service.emailWanted(input.userId, kind))) return null;
+  if (kind.intent === "operational") {
+    await service.settleAlertsOf(input.userId);
+  }
+  return kind;
 }
 
 /** One notice a summary names: its title, and its page where it has one. */
 interface SummaryItem {
   title: string;
   url: string | null;
+}
+
+/** One stored notice of the window, with its snapshot as its kind reads it. */
+interface WindowNotice {
+  row: StoredNotice;
+  data: unknown;
 }
 
 /**
@@ -163,7 +196,37 @@ async function toldItems(
   kind: NoticeKind<unknown>,
   input: NoticeSummaryJobInput
 ): Promise<{ items: SummaryItem[]; capped: boolean }> {
-  const rows = await db.select<StoredNotice>(NOTICES_TABLE, {
+  const rows = await windowRows(db, input);
+  const notices = rows.flatMap(row => {
+    const data = kind.data.safeParse(row.data);
+    return data.success ? [{ row, data: data.data }] : [];
+  });
+  const links =
+    kind.link === undefined
+      ? null
+      : await kind.link([...new Set(notices.map(each => each.row.subjectId))]);
+  const shown = await shownToPerson(kind, input.userId, notices);
+  const origin = getPublicOrigin();
+  const items = notices.flatMap(({ row, data }) => {
+    const path = links === null ? null : (links.get(row.subjectId) ?? null);
+    const subjectGone = links !== null && path === null;
+    // A notice the person may not read, or whose subject is gone where the
+    // kind judges readers, is left out, as a single notice's email is.
+    if (shown !== null && (subjectGone || !shown.has(row.id))) return [];
+    const text = kind.render(shown?.get(row.id) ?? data, { subjectGone });
+    const url = path === null || origin === null ? null : `${origin}${path}`;
+    return [{ title: text.title, url }];
+  });
+  // A window that held more than one job reads is counted as at least that many.
+  return { items, capped: rows.length >= NOTICE_SUMMARY_READ_MAX };
+}
+
+/** The window's notices of this person and kind not yet dealt with, oldest first. */
+function windowRows(
+  db: NoticesDb,
+  input: NoticeSummaryJobInput
+): Promise<StoredNotice[]> {
+  return db.select<StoredNotice>(NOTICES_TABLE, {
     columns: ["id", "userId", "kind", "subjectId", "data"],
     where: {
       and: [
@@ -182,40 +245,26 @@ async function toldItems(
     ],
     limit: NOTICE_SUMMARY_READ_MAX,
   });
-  const parsed = rows.flatMap(row => {
-    const data = kind.data.safeParse(row.data);
-    return data.success ? [{ row, data: data.data }] : [];
-  });
-  const links =
-    kind.link === undefined
-      ? null
-      : await kind.link([...new Set(parsed.map(each => each.row.subjectId))]);
-  const shown =
-    kind.readable === undefined
-      ? null
-      : await kind.readable(
-          input.userId,
-          parsed.map(each => ({
-            id: each.row.id,
-            subjectId: each.row.subjectId,
-            data: each.data,
-          }))
-        );
-  const origin = getPublicOrigin();
-  // A window that held more than one job reads is counted as at least that many.
-  const capped = rows.length >= NOTICE_SUMMARY_READ_MAX;
-  const items = parsed.flatMap(({ row, data }) => {
-    const path = links === null ? null : (links.get(row.subjectId) ?? null);
-    const subjectGone = links !== null && path === null;
-    // A notice the person may not read, or whose subject is gone where the
-    // kind judges readers, is left out, as a single notice's email is.
-    if (shown !== null && (subjectGone || !shown.has(row.id))) return [];
-    const told = shown?.get(row.id) ?? data;
-    const text = kind.render(told, { subjectGone });
-    const url = path === null || origin === null ? null : `${origin}${path}`;
-    return [{ title: text.title, url }];
-  });
-  return { items, capped };
+}
+
+/**
+ * Of these notices, the ones the person may be told about and what each may
+ * say, for a kind that judges its readers; `null` for a kind that doesn't.
+ */
+function shownToPerson(
+  kind: NoticeKind<unknown>,
+  userId: string,
+  notices: readonly WindowNotice[]
+): Promise<ReadonlyMap<string, unknown>> | null {
+  if (kind.readable === undefined) return null;
+  return kind.readable(
+    userId,
+    notices.map(each => ({
+      id: each.row.id,
+      subjectId: each.row.subjectId,
+      data: each.data,
+    }))
+  );
 }
 
 /** The Inbox, where every notice a summary counts is. */
@@ -233,48 +282,78 @@ function summaryMessage(
   /** More notices were in the window than one summary reads. */
   capped: boolean
 ): NoticeEmailMessage {
-  // The window by its own times, not "the last hour": the job may run well
-  // after its hour, when scheduled work runs late or an attempt is retried.
-  const when =
-    input.zone === null
-      ? `between ${utcClock(input.windowStart)} and ${utcClock(input.windowEnd)} UTC`
-      : `on ${dayWords(input.windowStart, input.zone)}${input.utcFallback ? " (UTC)" : ""}`;
+  const plus = capped ? "+" : "";
   // One line: a label carrying a line break must not become a second header.
-  const count = `${items.length}${capped ? "+" : ""}`;
-  const subject = `${kind.label}: ${count} new ${when}`
-    .replace(/\s+/g, " ")
-    .trim();
+  const subject =
+    `${kind.label}: ${items.length}${plus} new ${windowWords(input)}`
+      .replace(/\s+/g, " ")
+      .trim();
   const listed = items.slice(0, NOTICE_SUMMARY_LISTED_MAX);
   const more = items.length - listed.length;
+  const lines: SummaryLines = {
+    subject,
+    listed,
+    more: more > 0 ? `And ${more}${plus} more in your Inbox.` : null,
+    inbox: inboxUrl(),
+  };
+  return { subject, html: summaryHtml(lines), plainText: summaryText(lines) };
+}
+
+/** What a summary says, before it is written as HTML or as plain text. */
+interface SummaryLines {
+  subject: string;
+  listed: readonly SummaryItem[];
+  more: string | null;
+  inbox: string | null;
+}
+
+/**
+ * The window by its own times, not "the last hour": the job may run well
+ * after its hour, when scheduled work runs late or an attempt is retried.
+ */
+function windowWords(input: NoticeSummaryJobInput): string {
+  if (input.zone === null) {
+    return `between ${utcClock(input.windowStart)} and ${utcClock(input.windowEnd)} UTC`;
+  }
+  return `on ${dayWords(input.windowStart, input.zone)}${input.utcFallback ? " (UTC)" : ""}`;
+}
+
+/** The Inbox's address, or `null` where no public origin is set. */
+function inboxUrl(): string | null {
   const origin = getPublicOrigin();
-  const inbox = origin === null ? null : `${origin}${INBOX_PATH}`;
-  const moreLine =
-    more > 0 ? `And ${more}${capped ? "+" : ""} more in your Inbox.` : null;
-  const html = [
-    `<p>${escapeHtml(subject)}</p>`,
+  return origin === null ? null : `${origin}${INBOX_PATH}`;
+}
+
+/** The summary as HTML. */
+function summaryHtml(lines: SummaryLines): string {
+  return [
+    `<p>${escapeHtml(lines.subject)}</p>`,
     "<ul>",
-    ...listed.map(item =>
+    ...lines.listed.map(item =>
       item.url === null
         ? `<li>${escapeHtml(item.title)}</li>`
         : `<li><a href="${escapeHtml(item.url)}">${escapeHtml(item.title)}</a></li>`
     ),
     "</ul>",
-    ...(moreLine === null ? [] : [`<p>${escapeHtml(moreLine)}</p>`]),
-    ...(inbox === null
+    ...(lines.more === null ? [] : [`<p>${escapeHtml(lines.more)}</p>`]),
+    ...(lines.inbox === null
       ? []
-      : [`<p><a href="${escapeHtml(inbox)}">Open your Inbox</a></p>`]),
+      : [`<p><a href="${escapeHtml(lines.inbox)}">Open your Inbox</a></p>`]),
   ].join("\n");
-  const plainText = [
-    subject,
-    listed
+}
+
+/** The summary as plain text. */
+function summaryText(lines: SummaryLines): string {
+  return [
+    lines.subject,
+    lines.listed
       .map(item =>
         item.url === null ? `- ${item.title}` : `- ${item.title}: ${item.url}`
       )
       .join("\n"),
-    ...(moreLine === null ? [] : [moreLine]),
-    ...(inbox === null ? [] : [`Open your Inbox: ${inbox}`]),
+    ...(lines.more === null ? [] : [lines.more]),
+    ...(lines.inbox === null ? [] : [`Open your Inbox: ${lines.inbox}`]),
   ].join("\n\n");
-  return { subject, html, plainText };
 }
 
 /** An instant's UTC clock time, such as "10:00". */

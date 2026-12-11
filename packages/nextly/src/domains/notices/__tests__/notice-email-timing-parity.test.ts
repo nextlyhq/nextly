@@ -7,10 +7,11 @@
  * Each kind is recorded the way its area records it, on a fake database that
  * keeps what is written: a workflow's notice through the workflow's telling
  * (`tellNamedPeople`, which records the notice and queues its email), a
- * release's through the notices service and then the releases' own enqueue
- * (as the releases repository does), and every other kind through the notices
- * service alone, which is where a summed-up kind's summary is queued. A
- * plugin's kind goes through the plugins' enqueue.
+ * release's through the releases repository itself, both ways it tells
+ * anyone (its creator, by the stop or the overdue pass, and its publishers, by
+ * the job the first queues), and every other kind through the notices service
+ * alone, which is where a summed-up kind's summary is queued. A plugin's kind
+ * goes through the plugins' enqueue.
  */
 import { z } from "zod";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -21,6 +22,7 @@ import { INVITE_ACCEPTED_NOTICE } from "../../auth/invite-accepted-notice";
 import { DOCUMENT_TAKEOVER_NOTICE } from "../../document-lock/takeover-notice";
 import { EMAIL_NOT_SENDING_NOTICE } from "../../email/email-not-sending";
 import { JOB_FAILED_NOTICE } from "../../jobs/job-failed-notice";
+import type { JobContext } from "../../jobs/job-registry";
 import { JOBS_TABLE } from "../../jobs/jobs-table";
 import { PLUGIN_EVENT_ABANDONED_NOTICE } from "../../plugin-events/delivery-abandoned-notice";
 import {
@@ -28,7 +30,17 @@ import {
   RELEASE_NOTICE_EMAIL_JOB,
 } from "../../releases/release-notice-email";
 import { RELEASE_OVERDUE_NOTICE } from "../../releases/release-overdue-notice";
+import {
+  createReleasePublisherAlertsJob,
+  RELEASE_PUBLISHER_ALERTS_JOB,
+  type ReleasePublisherAlertsInput,
+} from "../../releases/release-publisher-alerts";
 import { RELEASE_STOPPED_NOTICE } from "../../releases/release-stopped-notice";
+import { RELEASES_TABLE } from "../../releases/release-tables";
+import {
+  ReleasesRepository,
+  type ReleasesDbApi,
+} from "../../releases/releases-repository";
 import { WEBHOOK_DELIVERY_FAILED_NOTICE } from "../../webhooks/delivery-failed-notice";
 import {
   tellNamedPeople,
@@ -84,19 +96,26 @@ const NOW = new Date("2026-12-10T10:17:00.000Z");
 /** The one person every notice here is for. */
 const PERSON = "019b0000-0000-7000-8000-0000000000a1";
 
+/** The one release the releases' kinds are about. */
+const RELEASE = "019b0000-0000-7000-8000-0000000000b1";
+
+/**
+ * The release as every read of it answers: scheduled, made by {@link PERSON}.
+ * Every read of it is given the whole row, whatever columns it asked for.
+ */
+const RELEASE_ROW = {
+  id: RELEASE,
+  revision: 3,
+  kind: "release",
+  state: "scheduled",
+  title: "Spring launch",
+  createdBy: PERSON,
+  timezone: null,
+  scheduledAt: NOW,
+};
+
 /** A snapshot each kind's schema accepts, for the kinds recorded through the notices service. */
 const RECORDED_DATA: Record<string, unknown> = {
-  [RELEASE_STOPPED_NOTICE.key]: {
-    title: "Spring launch",
-    scheduledAt: NOW.toISOString(),
-    timezone: null,
-  },
-  [RELEASE_OVERDUE_NOTICE.key]: {
-    title: "Spring launch",
-    scheduledAt: NOW.toISOString(),
-    timezone: null,
-    ranAt: null,
-  },
   [WEBHOOK_DISABLED_NOTICE.key]: {
     state: "failing",
     name: "Orders",
@@ -136,7 +155,7 @@ const WORKFLOW_TRIGGER: Record<string, NamedNotice["trigger"]> = {
   [WORKFLOW_CHANGES_REQUESTED_NOTICE.key]: "changesRequested",
 };
 
-/** The releases' kinds, whose email the releases' own enqueue queues. */
+/** The releases' kinds, told through the releases repository and emailed under its slug. */
 const RELEASE_KEYS = new Set([
   RELEASE_STOPPED_NOTICE.key,
   RELEASE_OVERDUE_NOTICE.key,
@@ -166,8 +185,9 @@ const emptySettings: NoticeSettingsDb = {
 
 /**
  * A database that keeps the notices and jobs written to it, and holds nothing
- * else: the person told exists, and there is no earlier notice, review state
- * or site setting. Its transaction runs on itself.
+ * else but the person told and {@link RELEASE_ROW}: there is no earlier
+ * notice, review state or site setting. A release's move matches its one row,
+ * and its row locks are held by nobody else. Its transaction runs on itself.
  */
 function recordingDb() {
   const jobs: Record<string, unknown>[] = [];
@@ -176,7 +196,11 @@ function recordingDb() {
     dialect: "postgresql" as const,
     tableExists: async () => true,
     select: async <T>(table: string): Promise<T[]> =>
-      (table === "users" ? [{ id: PERSON }] : []) as unknown as T[],
+      (table === "users"
+        ? [{ id: PERSON }]
+        : table === RELEASES_TABLE
+          ? [RELEASE_ROW]
+          : []) as unknown as T[],
     upsert: async <T>(table: string, row: Record<string, unknown>) => {
       if (table === NOTICES_TABLE) notices.push(row);
       // The row just made is the one that stands: a first write.
@@ -186,7 +210,8 @@ function recordingDb() {
       if (table === JOBS_TABLE) jobs.push(row);
       return [];
     },
-    updateCount: async () => 0,
+    lockRow: async () => {},
+    updateCount: async (table: string) => (table === RELEASES_TABLE ? 1 : 0),
     count: async () => 0,
     delete: async () => 0,
     getDrizzle: <T>(): T => {
@@ -209,8 +234,75 @@ async function readyService(db: ReturnType<typeof recordingDb>["db"]) {
   return service;
 }
 
-/** Record one notice of `kind` as its area does, and the jobs that queued. */
-async function recordAsItsAreaDoes(kind: NoticeKind<unknown>) {
+/** One way an area tells a person, on a recording of its own. */
+type Telling = ReturnType<typeof recordingDb> & { way: string };
+
+/** A releases repository on `db`, as the install wires it: {@link PERSON} may publish. */
+function releasesOn(db: ReturnType<typeof recordingDb>["db"]) {
+  return new ReleasesRepository(
+    db as unknown as ReleasesDbApi,
+    undefined,
+    undefined,
+    async () => [PERSON]
+  );
+}
+
+/**
+ * How the releases repository tells a release's creator of each kind: a stop
+ * (`blockReleases`) for a stopped release, the drain's overdue pass
+ * (`recordOverdueReleases`) for one that missed its time.
+ */
+const TELL_CREATOR: Record<
+  string,
+  (repository: ReleasesRepository) => Promise<unknown>
+> = {
+  [RELEASE_STOPPED_NOTICE.key]: async repository =>
+    expect(
+      await repository.blockReleases([{ id: RELEASE, scheduledAt: NOW }])
+    ).toEqual([RELEASE]),
+  [RELEASE_OVERDUE_NOTICE.key]: async repository =>
+    expect(await repository.recordOverdueReleases(NOW)).toBe(1),
+};
+
+/**
+ * A release's kind, both ways the releases repository tells anyone of it: its
+ * creator, in the change's own transaction, then its publishers, by running
+ * the publishers' job that change queued with the input it queued. Each on a
+ * recording of its own, so each way's notice and email are its own.
+ */
+async function tellOfRelease(kind: NoticeKind<unknown>): Promise<Telling[]> {
+  const creator = recordingDb();
+  await TELL_CREATOR[kind.key](releasesOn(creator.db));
+  // The change queued the publishers' job once; it is not an email, and is
+  // run below as the jobs pass would run it.
+  const fanOut = creator.jobs.filter(
+    job => job.slug === RELEASE_PUBLISHER_ALERTS_JOB
+  );
+  expect(fanOut).toHaveLength(1);
+  creator.jobs.splice(creator.jobs.indexOf(fanOut[0]), 1);
+
+  const publishers = recordingDb();
+  await createReleasePublisherAlertsJob(() =>
+    releasesOn(publishers.db)
+  ).handler(
+    // The job's own guard reads the stored input before it tells anyone.
+    fanOut[0].input as ReleasePublisherAlertsInput,
+    {} as JobContext
+  );
+  return [
+    { way: "the creator's", ...creator },
+    { way: "the publishers'", ...publishers },
+  ];
+}
+
+/**
+ * Record one notice of `kind` as its area does: each way it tells a person,
+ * with the notices and jobs that way wrote.
+ */
+async function recordAsItsAreaDoes(
+  kind: NoticeKind<unknown>
+): Promise<Telling[]> {
+  if (RELEASE_KEYS.has(kind.key)) return tellOfRelease(kind);
   const recording = recordingDb();
   const service = await readyService(recording.db);
   const trigger = WORKFLOW_TRIGGER[kind.key];
@@ -243,7 +335,7 @@ async function recordAsItsAreaDoes(kind: NoticeKind<unknown>) {
       },
     ]);
   } else {
-    const recorded = await service.record(
+    await service.record(
       {
         kind,
         userId: PERSON,
@@ -253,17 +345,8 @@ async function recordAsItsAreaDoes(kind: NoticeKind<unknown>) {
       },
       recording.db as never
     );
-    // The releases repository queues the email of a notice it created.
-    if (RELEASE_KEYS.has(kind.key) && recorded.created && recorded.id) {
-      await enqueueReleaseNoticeEmail(
-        recording.db as never,
-        kind,
-        recorded.id,
-        NOW
-      );
-    }
   }
-  return recording;
+  return [{ way: "its area's", ...recording }];
 }
 
 /** The kind's timing as a person's settings say it, at their defaults. */
@@ -314,47 +397,58 @@ describe("a kind's email timing, as the settings say it and as the email goes", 
     async (_key, kind) => {
       // The words a person reads beside the switch, from the settings read.
       const timing = await settingTiming(kind);
-      const { jobs, notices } = await recordAsItsAreaDoes(kind);
-      // The recording reached the write: a kind that queues nothing does so
-      // with its notice stored, not because nothing ran.
-      expect(notices.map(row => row.kind)).toEqual([kind.key]);
-      const summaries = jobs.filter(
-        job => job.slug === NOTICE_SUMMARY_EMAIL_JOB
-      );
-      const items = jobs.filter(job => job.slug !== NOTICE_SUMMARY_EMAIL_JOB);
-      switch (timing) {
-        case null:
-          expect(jobs).toEqual([]);
-          // Nor does any area's own enqueue queue it.
-          expect(await perItemEnqueuersQueue(kind)).toEqual([]);
-          break;
-        case "immediate":
-          if (SENT_DIRECTLY.has(kind.key)) {
-            expect(jobs).toEqual([]);
+      for (const { way, jobs, notices } of await recordAsItsAreaDoes(kind)) {
+        // The recording reached the write: a kind that queues nothing does so
+        // with its notice stored, not because nothing ran.
+        expect(
+          notices.map(row => row.kind),
+          way
+        ).toEqual([kind.key]);
+        const summaries = jobs.filter(
+          job => job.slug === NOTICE_SUMMARY_EMAIL_JOB
+        );
+        const items = jobs.filter(job => job.slug !== NOTICE_SUMMARY_EMAIL_JOB);
+        switch (timing) {
+          case null:
+            expect(jobs, way).toEqual([]);
+            // Nor does any area's own enqueue queue it.
+            expect(await perItemEnqueuersQueue(kind)).toEqual([]);
+            break;
+          case "immediate":
+            if (SENT_DIRECTLY.has(kind.key)) {
+              expect(jobs, way).toEqual([]);
+              break;
+            }
+            expect(
+              items.map(job => [job.slug, job.run_at]),
+              way
+            ).toEqual([[itemJobSlug(kind), null]]);
+            expect(summaries, way).toEqual([]);
+            break;
+          case "ifUnread":
+            expect(
+              items.map(job => [job.slug, job.run_at]),
+              way
+            ).toEqual([
+              [
+                itemJobSlug(kind),
+                new Date(NOW.getTime() + NOTICE_EMAIL_UNREAD_DELAY_MS),
+              ],
+            ]);
+            expect(summaries, way).toEqual([]);
+            break;
+          case "hourly":
+          case "daily": {
+            expect(items, way).toEqual([]);
+            const window = noticeSummaryWindow(timing, NOW, null);
+            expect(
+              summaries.map(job => job.run_at),
+              way
+            ).toEqual([
+              new Date(window.end.getTime() + NOTICE_SUMMARY_SEND_DELAY_MS),
+            ]);
             break;
           }
-          expect(items.map(job => [job.slug, job.run_at])).toEqual([
-            [itemJobSlug(kind), null],
-          ]);
-          expect(summaries).toEqual([]);
-          break;
-        case "ifUnread":
-          expect(items.map(job => [job.slug, job.run_at])).toEqual([
-            [
-              itemJobSlug(kind),
-              new Date(NOW.getTime() + NOTICE_EMAIL_UNREAD_DELAY_MS),
-            ],
-          ]);
-          expect(summaries).toEqual([]);
-          break;
-        case "hourly":
-        case "daily": {
-          expect(items).toEqual([]);
-          const window = noticeSummaryWindow(timing, NOW, null);
-          expect(summaries.map(job => job.run_at)).toEqual([
-            new Date(window.end.getTime() + NOTICE_SUMMARY_SEND_DELAY_MS),
-          ]);
-          break;
         }
       }
     }

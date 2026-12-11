@@ -9,9 +9,12 @@
  * when it may run; that a run before then sends nothing and a run after sends
  * once; that what was read, marked Done, fixed, turned off or no longer
  * visible by then is not sent; that a summary window sends one email
- * however its jobs were queued, erased or raced; and that a notice is in the
- * window it was last reported anew in, its `updatedAt`, which a repeat that
- * reports it again moves and marking it read, unread or Done does not.
+ * however its jobs were queued or erased, and when two of its jobs see the
+ * same notices, while two that see different notices send one each; that a
+ * failed attempt never keeps a window's summary from going; and that a
+ * notice is in the window it was last reported anew in, its `updatedAt`,
+ * which a repeat that reports it again moves and marking it read, unread or
+ * Done does not.
  *
  * Time is the test's: only `Date` is faked (timers stay real, so the drivers
  * and the runner's lease keep working), set before each record so a notice's
@@ -50,6 +53,7 @@ import { NOTICES_TABLE } from "../../../schemas/notices/table-name";
 import type { GeneralSettingsService } from "../../../services/general-settings/general-settings-service";
 import { isSuperAdmin } from "../../../services/lib/permissions";
 import { configuredTimezone } from "../../../shared/lib/date-formatting";
+import { httpFailure, withEmailFailure } from "../../email/failure";
 import { defineEmailProvider } from "../../email/provider-definition";
 import type { EmailService } from "../../email/services/email-service";
 import type { EmailProviderAdapter } from "../../email/types";
@@ -101,6 +105,19 @@ type Titled = z.infer<typeof titled>;
 /** People whose `visible` answers no for the ifUnread kind. */
 const hidden = new Set<string>();
 
+/**
+ * Subjects whose problem is over for the fixable alert kinds' `resolve`,
+ * though nothing told the notices service: a fix by a path that did not say so.
+ */
+const fixedSubjects = new Set<string>();
+
+/** The fixable kinds' `resolve`: of these subjects, the ones in `fixedSubjects`. */
+async function fixedOf(
+  subjectIds: readonly string[]
+): Promise<ReadonlySet<string>> {
+  return new Set(subjectIds.filter(id => fixedSubjects.has(id)));
+}
+
 /** A critical alert whose email goes at once. */
 const CRITICAL_NOW = defineNoticeKind<Titled>({
   key: "test-timing.critical-now",
@@ -137,6 +154,23 @@ const IF_UNREAD_ALERT = defineNoticeKind<Titled>({
   channels: { inApp: true, email: true, emailTiming: "ifUnread" },
 });
 
+/**
+ * An alert emailed an hour on if still unread and not fixed, whose kind can
+ * tell when its problem is over (`resolve`). Apart from IF_UNREAD_ALERT so
+ * the other cases' alerts are never asked whether they are fixed.
+ */
+const IF_UNREAD_FIXABLE_ALERT = defineNoticeKind<Titled>({
+  key: "test-timing.if-unread-fixable-alert",
+  intent: "operational",
+  critical: false,
+  label: "If unread fixable alert",
+  subjectType: "thing",
+  data: titled,
+  render: data => ({ title: data.title }),
+  resolve: fixedOf,
+  channels: { inApp: true, email: true, emailTiming: "ifUnread" },
+});
+
 /** An activity summed up once an hour. */
 const HOURLY = defineNoticeKind<Titled>({
   key: "test-timing.hourly",
@@ -157,6 +191,23 @@ const HOURLY_ALERT = defineNoticeKind<Titled>({
   subjectType: "thing",
   data: titled,
   render: data => ({ title: data.title }),
+  channels: { inApp: true, email: true, emailTiming: "hourly" },
+});
+
+/**
+ * An alert summed up once an hour whose kind can tell when its problem is
+ * over (`resolve`). Apart from HOURLY_ALERT so the other cases' alerts are
+ * never asked whether they are fixed.
+ */
+const HOURLY_FIXABLE_ALERT = defineNoticeKind<Titled>({
+  key: "test-timing.hourly-fixable-alert",
+  intent: "operational",
+  critical: false,
+  label: "Hourly fixable alert",
+  subjectType: "thing",
+  data: titled,
+  render: data => ({ title: data.title }),
+  resolve: fixedOf,
   channels: { inApp: true, email: true, emailTiming: "hourly" },
 });
 
@@ -191,8 +242,10 @@ const TEST_KINDS: NoticeKind<Titled>[] = [
   CRITICAL_NOW,
   IF_UNREAD,
   IF_UNREAD_ALERT,
+  IF_UNREAD_FIXABLE_ALERT,
   HOURLY,
   HOURLY_ALERT,
+  HOURLY_FIXABLE_ALERT,
   HOURLY_QUIET_ALERT,
   DAILY,
 ];
@@ -218,8 +271,16 @@ const TEST_EMAIL: NoticeEmail = {
 
 type ProviderMessage = Parameters<EmailProviderAdapter["send"]>[0];
 
-/** Every message the provider was handed, in order. */
+/** Every message the provider was handed and accepted, in order. */
 const handed: ProviderMessage[] = [];
+
+/**
+ * How many of the provider's next sends fail, as a provider that is down
+ * answers: a server error, which a retry can help. Each refused message is
+ * kept in `refused`, so a case can see the attempt reached the provider.
+ */
+const outage = { next: 0 };
+const refused: ProviderMessage[] = [];
 
 const capturing = defineEmailProvider<Record<string, never>>({
   type: "capturing-notice-timing",
@@ -228,6 +289,14 @@ const capturing = defineEmailProvider<Record<string, never>>({
   parseConfig: () => ({}),
   createAdapter: () => ({
     send: async options => {
+      if (outage.next > 0) {
+        outage.next -= 1;
+        refused.push(options);
+        throw withEmailFailure(
+          new Error("provider unavailable"),
+          httpFailure(503)
+        );
+      }
       handed.push(options);
       return { success: true, messageId: `captured-${handed.length}` };
     },
@@ -269,7 +338,10 @@ afterEach(async () => {
   booted = undefined;
   current = undefined;
   handed.length = 0;
+  outage.next = 0;
+  refused.length = 0;
   hidden.clear();
+  fixedSubjects.clear();
   sending.none = false;
   clearNoticeKindsForTests();
 });
@@ -689,6 +761,37 @@ describe.each(getConfiguredTestDialects())(
           await expectAllDone();
         }
       );
+
+      // Proves an alert whose problem is over by a path that never told the
+      // notices service is not emailed: before the "still unread and not
+      // fixed" check, the email settles its person's open alerts as a read of
+      // their Inbox does, asking the kind's `resolve`. Nothing reads the Inbox
+      // here, so the alert is still open in storage when the job runs, and
+      // only the job's settling can fix it; that it ends fixed shows the
+      // settling ran. Bea's alert, whose problem stands, is sent in the same
+      // pass: the run did send, and only the fixed one was held back.
+      it("sends nothing for an alert whose kind finds its problem over, and fixes it", async () => {
+        const s = await boot(dialect);
+        at("2030-03-04T10:05:00.000Z");
+        const fixed = await recordQueued(
+          IF_UNREAD_FIXABLE_ALERT,
+          s.ada.id,
+          "s1"
+        );
+        await recordQueued(IF_UNREAD_FIXABLE_ALERT, s.bea.id, "s2");
+
+        at("2030-03-04T10:35:00.000Z");
+        fixedSubjects.add("s1");
+        expect((await storedTimes(fixed)).fixed).toBe(false);
+
+        const result = await runAt("2030-03-04T11:06:00.000Z");
+        expect(result.failed).toBe(0);
+        expect(mails()).toEqual([
+          { to: s.bea.email, subject: "s2", items: [] },
+        ]);
+        expect((await storedTimes(fixed)).fixed).toBe(true);
+        await expectAllDone();
+      });
     });
 
     describe("summed up hourly", () => {
@@ -811,6 +914,38 @@ describe.each(getConfiguredTestDialects())(
             items: ["Bea one"],
           },
         ]);
+        await expectAllDone();
+      });
+
+      // Proves an alert summary leaves out an alert whose problem is over by
+      // a path that never told the notices service: before the window is
+      // read, the summary settles its person's open alerts as a read of their
+      // Inbox does, asking the kind's `resolve`. Nothing reads the Inbox here,
+      // so s1 is still open in storage when the job runs, and only the job's
+      // settling can fix it; that it ends fixed shows the settling ran. s2,
+      // whose problem stands, is still listed, so the summary did go.
+      it("leaves out an alert whose kind finds its problem over, and fixes it", async () => {
+        const { ada } = await boot(dialect);
+        at("2030-03-04T10:05:00.000Z");
+        const s1 = await recordSummed(HOURLY_FIXABLE_ALERT, ada.id, "s1");
+        at("2030-03-04T10:20:00.000Z");
+        const s2 = await recordSummed(HOURLY_FIXABLE_ALERT, ada.id, "s2");
+
+        at("2030-03-04T10:40:00.000Z");
+        fixedSubjects.add("s1");
+        expect((await storedTimes(s1)).fixed).toBe(false);
+
+        const result = await runAt("2030-03-04T11:01:30.000Z");
+        expect(result.failed).toBe(0);
+        expect(mails()).toEqual([
+          {
+            to: ada.email,
+            subject: "Hourly fixable alert: 1 new between 10:00 and 11:00 UTC",
+            items: ["s2"],
+          },
+        ]);
+        expect((await storedTimes(s1)).fixed).toBe(true);
+        expect((await storedTimes(s2)).fixed).toBe(false);
         await expectAllDone();
       });
     });
@@ -1342,10 +1477,11 @@ describe.each(getConfiguredTestDialects())(
         await expectAllDone();
       });
 
-      // Proves the second job of a window sends nothing, and does not fail,
-      // when what the window holds changed after the first one sent: its
-      // message differs, the key refuses it, and that counts as sent.
-      it("counts the window sent when its second job's message differs", async () => {
+      // Proves the second job of a window, run after a notice the first one
+      // sent was read, sends what is still unread and does not fail: its
+      // message differs, so it goes under a key of its own. The person gets
+      // two summaries, never more, and the second names only the unread one.
+      it("sends a second job's summary of what is still unread when the window changed after the first sent", async () => {
         const { t, service, ada } = await boot(dialect);
         const recordedAt = at("2030-03-04T10:05:00.000Z");
         const id = await recordSummed(HOURLY, ada.id, "Raced one");
@@ -1361,16 +1497,85 @@ describe.each(getConfiguredTestDialects())(
 
         await runOneAt(one!.id, "2030-03-04T11:01:30.000Z");
         expect(mails()).toHaveLength(1);
-        await service.markRead({ userId: ada.id, ids: [id] });
+        expect(await service.markRead({ userId: ada.id, ids: [id] })).toBe(1);
         const second = await runOneAt(two!.id, "2030-03-04T11:02:00.000Z");
         expect(second).toMatchObject({ claimed: 1, done: 1, failed: 0 });
+        expect(mails()).toEqual(
+          sorted([
+            {
+              to: ada.email,
+              subject: "Hourly: 2 new between 10:00 and 11:00 UTC",
+              items: ["Raced one", "Raced two"],
+            },
+            {
+              to: ada.email,
+              subject: "Hourly: 1 new between 10:00 and 11:00 UTC",
+              items: ["Raced two"],
+            },
+          ])
+        );
+        await expectAllDone();
+      });
+
+      // Proves an attempt that failed at the provider never keeps the
+      // window's summary from going, even when what the window holds changed
+      // before the retry: the retry's message, without the notice read in
+      // between, goes under its own key and is sent once, listing only what
+      // is still unread, and the job ends done. Were the retry sent under
+      // the failed attempt's key, the claim, holding the first message,
+      // would refuse a different one, and the window would send nothing.
+      it("sends the window's summary on a retry after a failed attempt, when a notice was read in between", async () => {
+        const { service, ada } = await boot(dialect);
+        at("2030-03-04T10:05:00.000Z");
+        const first = await recordSummed(HOURLY, ada.id, "Item A");
+        at("2030-03-04T10:20:00.000Z");
+        await recordSummed(HOURLY, ada.id, "Item B");
+        at("2030-03-04T10:40:00.000Z");
+        await recordSummed(HOURLY, ada.id, "Item C");
+        const [job, ...others] = await jobsOf(NOTICE_SUMMARY_EMAIL_JOB);
+        expect(others).toEqual([]);
+
+        // The provider is down for the first attempt.
+        outage.next = 1;
+        const failed = await runAt("2030-03-04T11:01:30.000Z");
+        expect(failed).toMatchObject({
+          claimed: 1,
+          retried: 1,
+          done: 0,
+          failed: 0,
+        });
+        // The attempt reached the provider, with all three, and nothing went.
+        expect(
+          refused.map(message =>
+            [...message.html.matchAll(/<li[^>]*>([^<]*)<\/li>/g)].map(
+              match => match[1]
+            )
+          )
+        ).toEqual([["Item A", "Item B", "Item C"]]);
+        expect(mails()).toEqual([]);
+        const waiting = (await jobsOf(NOTICE_SUMMARY_EMAIL_JOB))[0];
+        expect(waiting?.id).toBe(job?.id);
+        expect(waiting?.state).toBe("pending");
+        expect(waiting?.lastError).not.toBeNull();
+
+        at("2030-03-04T11:02:00.000Z");
+        expect(await service.markRead({ userId: ada.id, ids: [first] })).toBe(
+          1
+        );
+
+        // Past the first retry's backoff, which is at most a second.
+        const retried = await runAt("2030-03-04T11:05:00.000Z");
+        expect(retried).toMatchObject({ claimed: 1, done: 1, failed: 0 });
         expect(mails()).toEqual([
           {
             to: ada.email,
             subject: "Hourly: 2 new between 10:00 and 11:00 UTC",
-            items: ["Raced one", "Raced two"],
+            items: ["Item B", "Item C"],
           },
         ]);
+        await runAt("2030-03-04T13:00:00.000Z");
+        expect(mails()).toHaveLength(1);
+        expect(refused).toHaveLength(1);
         await expectAllDone();
       });
     });
@@ -1424,7 +1629,12 @@ describe.each(getConfiguredTestDialects())(
         return s;
       }
 
-      /** Three of the plugin's deliveries given up on within one clock hour. */
+      /**
+       * Three of the plugin's deliveries given up on within one clock hour:
+       * each stored as failed, as core leaves a delivery it gave up on, so
+       * the kind's own check finds the problem still standing when the
+       * summary settles the person's alerts before it goes.
+       */
       async function threeGivenUp(): Promise<void> {
         const alerts = abandonedDeliveryAlerts();
         for (const [id, iso] of [
@@ -1432,6 +1642,17 @@ describe.each(getConfiguredTestDialects())(
           ["delivery-2", "2030-03-04T10:20:00.000Z"],
           ["delivery-3", "2030-03-04T10:40:00.000Z"],
         ] as const) {
+          await site().t.adapter.insert("nextly_plugin_event_deliveries", {
+            id,
+            event_id: `event-${id}`,
+            subscriber: `${BILLING_PLUGIN}:invoice-settled`,
+            subscriber_key: `${BILLING_PLUGIN}:invoice-settled`,
+            status: "failed",
+            attempt_count: 5,
+            next_attempt_at: new Date(iso),
+            created_at: new Date(iso),
+            finished_at: new Date(iso),
+          });
           await alerts.failed({
             id,
             subscriber: `${BILLING_PLUGIN}:invoice-settled`,

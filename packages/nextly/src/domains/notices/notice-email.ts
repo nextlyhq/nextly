@@ -292,8 +292,13 @@ export async function sendNoticeEmail(
   const shown = await stillShown(db, noticeId);
   if (shown === null) return null;
   // An email that waited for its notice to be read is not sent once it was,
-  // or marked Done, or fixed. Its kind says whether it waited.
+  // or marked Done, or fixed. Its kind says whether it waited. An alert's
+  // problem may be over by a path that did not say so: its person's open
+  // alerts are settled first, as a read of their Inbox settles them.
   const waited = waitsToBeRead(shown.kind);
+  if (waited && shown.kind.intent === "operational") {
+    await new NoticesService({ db }).settleAlertsOf(shown.notice.userId);
+  }
   if (waited && !(await stillUnread(db, noticeId))) return null;
   const to = await activeAddress(db, shown.notice.userId);
   if (to === null) return null;

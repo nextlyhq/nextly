@@ -529,20 +529,22 @@ export class NoticesService {
       return { created: true, id: row.id };
     }
     if (input.onRepeat === "keep") return { created: false, id: stored.id };
-    const replaced = await this.replaceIfChanged(
+    const reportedAt = await this.replaceIfChanged(
       writer,
       stored.id,
       { data, groupKey, updatedAt: now, critical: row.critical },
       { kind: input.kind, reopen: input.onRepeat === "reopen" }
     );
+    const replaced = reportedAt !== null;
     // A repeat that reported it anew, unread and open again, is new to the
-    // summary of the window it now stands in; a quiet one is not.
-    if (replaced) {
+    // summary of the window it now stands in, by the time written on it; a
+    // quiet one is not.
+    if (reportedAt !== null) {
       await queueNoticeSummary(writer, {
         kind: input.kind,
         userId: input.userId,
         id: stored.id,
-        recordedAt: now,
+        recordedAt: reportedAt,
       });
     }
     return { created: false, id: stored.id, ...(replaced ? { replaced } : {}) };
@@ -1133,6 +1135,9 @@ export class NoticesService {
    * says, keeping its read state, time and place. With `reopen`, an
    * identical repeat of an alert already fixed opens it again.
    *
+   * @returns the time written on a notice reported anew, or `null` when the
+   *   repeat changed nothing or only rewrote what it says
+   *
    * The write asks that the row is still as it was read, by its last write
    * time and whether it was fixed: when another repeat replaced it in
    * between, or a close fixed it (which moves no write time), the row is
@@ -1151,7 +1156,7 @@ export class NoticesService {
       critical: boolean;
     },
     repeat: { kind: NoticeKind<TData>; reopen: boolean }
-  ): Promise<boolean> {
+  ): Promise<Date | null> {
     for (let attempt = 0; attempt < REPLACE_ATTEMPTS; attempt += 1) {
       const [current] = await writer.select<{
         data: unknown;
@@ -1162,10 +1167,12 @@ export class NoticesService {
         where: { and: [{ column: "id", op: "=", value: id }] },
         limit: 1,
       });
-      if (current === undefined) return false;
+      if (current === undefined) return null;
       const how = repeatOf(current, next.data, repeat);
-      if (how === "unchanged") return false;
+      if (how === "unchanged") return null;
       const quiet = how === "quiet";
+      // The time a report anew writes, past the one standing on the row.
+      const reportedAt = writtenAfter(next.updatedAt, current.updatedAt);
       const changed = await writer.updateCount(
         NOTICES_TABLE,
         {
@@ -1177,7 +1184,7 @@ export class NoticesService {
           ...(quiet
             ? {}
             : {
-                updatedAt: writtenAfter(next.updatedAt, current.updatedAt),
+                updatedAt: reportedAt,
                 readAt: null,
                 doneAt: null,
                 resolvedAt: null,
@@ -1199,9 +1206,9 @@ export class NoticesService {
         }
       );
       // A quiet rewrite is not a replacement: nothing was reported anew.
-      if (changed > 0) return !quiet;
+      if (changed > 0) return quiet ? null : reportedAt;
     }
-    return false;
+    return null;
   }
 
   /**
@@ -1213,6 +1220,17 @@ export class NoticesService {
   ): Promise<void> {
     if (query.tab === "for-you") return;
     await this.settleOpenAlerts(query.userId);
+  }
+
+  /**
+   * Settle this person's open alerts as a read of their Inbox does
+   * ({@link settleOpenAlerts}): for an email about to tell them of an alert,
+   * so it tells only of what their Inbox would still show open.
+   *
+   * @experimental
+   */
+  async settleAlertsOf(userId: string): Promise<void> {
+    await this.settleOpenAlerts(userId);
   }
 
   /**

@@ -21,8 +21,9 @@
  * person, kind and hour. A daily notice always queues its own day's job: its
  * day depends on the site's time zone as it was recorded, and an earlier
  * notice recorded under another zone may have queued a different day's, which
- * would leave this one in no summary. The jobs of one window send once
- * between them, under the window's key.
+ * would leave this one in no summary. The jobs of one window that would send
+ * the same message send it once between them, under one key
+ * (`notice-summary-email`).
  *
  * The site's zone is read through the notice's transaction, not the pool: a
  * pool whose one connection the transaction holds would wait for it forever.
