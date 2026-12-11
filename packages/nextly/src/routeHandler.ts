@@ -86,6 +86,7 @@ import { listJobsRoute } from "./api/jobs-list-route";
 import { runJobsRoute } from "./api/jobs-run-route";
 import { withLanguageCodeDeprecation } from "./api/language-code-deprecation";
 import { changeLanguages, getLanguages } from "./api/languages";
+import { getMyPreferences, patchMyPreferences } from "./api/me-preferences";
 import {
   getNoticeCount,
   getNoticeKinds,
@@ -2993,6 +2994,9 @@ async function handleGet(req: Request, params: string[]): Promise<Response> {
   ) {
     return withinBuiltInLimit(() => getContentMenu(req));
   }
+  if (isMyPreferencesPath(params)) {
+    return withinBuiltInLimit(() => getMyPreferences(req));
+  }
   if (params[0] === "admin-meta") {
     return withinBuiltInLimit(() => handleAdminMetaRequest());
   }
@@ -3003,6 +3007,17 @@ async function handleGet(req: Request, params: string[]): Promise<Response> {
     return withinBuiltInLimit(() => widgetPreviewsRead(req));
   }
   return handleServiceRequest(req, params, "GET");
+}
+
+/**
+ * Whether the path is exactly `/me/preferences`, the signed-in person's own
+ * preferences. Answered by its own handler, which signs the person in and
+ * refuses an API key itself, before the `/me` routes' parser.
+ */
+function isMyPreferencesPath(params: string[]): boolean {
+  return (
+    params.length === 2 && params[0] === "me" && params[1] === "preferences"
+  );
 }
 
 /**
@@ -3084,6 +3099,9 @@ async function handlePut(req: Request, params: string[]) {
 async function handlePatch(req: Request, params: string[]) {
   if (params[0] === "admin-meta" && params[1] === "sidebar-groups") {
     return withinBuiltInLimit(() => handleAdminMetaSidebarGroups(req));
+  }
+  if (isMyPreferencesPath(params)) {
+    return withinBuiltInLimit(() => patchMyPreferences(req));
   }
   return handleServiceRequest(req, params, "PATCH");
 }

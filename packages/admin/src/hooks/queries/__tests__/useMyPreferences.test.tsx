@@ -1,0 +1,693 @@
+/**
+ * The person's preferences, read from and written to `/me/preferences`.
+ *
+ * A change is drawn at once and sent behind it. The server's answer replaces
+ * what is drawn only when it answers the latest change, so an answer arriving
+ * out of order never draws a state the person has already moved past; a
+ * refused or failed change stays drawn, is not retried, and throws nowhere.
+ * A change made while the first read is on its way lets that read go; if
+ * the server refuses it, the preferences are read once more and the change
+ * drawn on them. The requests are asserted as they leave the page, through the mocked
+ * `protectedApi`.
+ *
+ * The device keeps the server's last answer, for the frame drawn before the
+ * next read answers: written only from an answer (a read no change overtook,
+ * the latest change's answer, or the read after a refusal), never from a
+ * drawn change. A change made before the read answered builds on that copy.
+ * It is read here as stored, not through the hook's own lenient reader.
+ */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  confirmLabels,
+  forgetPerson,
+  resetDeviceMemoryForTests,
+} from "@admin/lib/device-memory/device-memory";
+
+const api = vi.hoisted(() => ({
+  get: vi.fn(),
+  patch: vi.fn(),
+}));
+vi.mock("@admin/lib/api/protectedApi", () => ({ protectedApi: api }));
+
+import {
+  applyPreferencesChange,
+  DEFAULT_PREFERENCES,
+  lastListOfHref,
+  MY_PREFERENCES_PATH,
+  type MyPreferences,
+  preferencesAnsweredOnDevice,
+  useChangeMyPreferences,
+  useDrawnPreferences,
+  useMyPreferences,
+} from "../useMyPreferences";
+
+/** What the server answers the read with. */
+const SERVER: MyPreferences = {
+  contentFolds: ["singles"],
+  contentLastList: null,
+  editorPanel: "open",
+};
+
+/** Where the device keeps the server's last answer. */
+const ANSWERED_KEY = "nextly:admin:preferences-answered";
+
+/** The answer the device keeps, as stored, or null when none is. */
+function keptOnDevice(): unknown {
+  return JSON.parse(localStorage.getItem(ANSWERED_KEY) ?? "null");
+}
+
+/** Keep `answer` on the device, as an earlier page's server answer would. */
+function keepOnDevice(answer: MyPreferences): void {
+  localStorage.setItem(ANSWERED_KEY, JSON.stringify(answer));
+}
+
+/** A promise settled by the test, for an answer still on its way. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
+function wrapper({ children }: { children: ReactNode }) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+}
+
+/** The read, the change and the drawn state, on one page's cache. */
+async function renderPreferences() {
+  const view = renderHook(
+    () => ({
+      preferences: useMyPreferences(),
+      change: useChangeMyPreferences(),
+      drawn: useDrawnPreferences(),
+    }),
+    { wrapper }
+  );
+  await waitFor(() =>
+    expect(view.result.current.preferences.data).toEqual(SERVER)
+  );
+  return view;
+}
+
+/** Let every settled promise's handlers run. */
+async function settle() {
+  await act(async () => {
+    await new Promise(done => setTimeout(done, 0));
+  });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  localStorage.clear();
+  sessionStorage.clear();
+  resetDeviceMemoryForTests();
+  api.get.mockResolvedValue(SERVER);
+});
+
+describe("applyPreferencesChange", () => {
+  it("lets a fold that no longer differs go, keeps one that now differs last, and keeps the others", () => {
+    const current: MyPreferences = {
+      contentFolds: ["collections", "singles", "group:shop"],
+      contentLastList: null,
+      editorPanel: "open",
+    };
+
+    const next = applyPreferencesChange(current, {
+      contentFolds: { singles: false, "group:blog": true },
+    });
+
+    // Fails against a merge that replaces the list with the change's keys,
+    // or prepends what now differs: the untouched folds keep their order and
+    // the new one is last.
+    expect(next.contentFolds).toEqual([
+      "collections",
+      "group:shop",
+      "group:blog",
+    ]);
+    expect(next.contentLastList).toBeNull();
+    expect(next.editorPanel).toBe("open");
+    // The current preferences are not changed in place.
+    expect(current.contentFolds).toEqual([
+      "collections",
+      "singles",
+      "group:shop",
+    ]);
+  });
+
+  it("sets the values a change names and leaves the folds alone when it names none", () => {
+    const next = applyPreferencesChange(
+      { ...DEFAULT_PREFERENCES, contentFolds: ["singles"] },
+      { contentLastList: "single:home", editorPanel: "folded" }
+    );
+
+    // Fails against a merge that resets the folds whenever the change has
+    // no `contentFolds`.
+    expect(next).toEqual({
+      contentFolds: ["singles"],
+      contentLastList: "single:home",
+      editorPanel: "folded",
+    });
+  });
+
+  it("keeps a fold named like an inherited property when the change does not name it", () => {
+    const next = applyPreferencesChange(
+      { ...DEFAULT_PREFERENCES, contentFolds: ["constructor", "group:a"] },
+      { contentFolds: { "group:b": true } }
+    );
+
+    // Fails against a lookup with `in`, which finds `constructor` on every
+    // object's prototype and so drops a fold the change never named.
+    expect(next.contentFolds).toEqual(["constructor", "group:a", "group:b"]);
+  });
+});
+
+describe("lastListOfHref", () => {
+  // Fails against a match that is not anchored at the end: an entry's page
+  // or its create page would be kept as the collection's list.
+  it.each([
+    ["/admin/collections/posts", "collection:posts"],
+    ["/admin/singles/home", "single:home"],
+    ["/admin/content/waiting", "view:waiting"],
+    ["/admin/collections/posts?page=2&sort=title", "collection:posts"],
+    ["/admin/collections/posts/create", null],
+    ["/admin/collections/posts/123", null],
+    ["/admin/media", null],
+    ["https://elsewhere.example/x", null],
+  ])("keeps %s as %s", (href, kept) => {
+    expect(lastListOfHref(href)).toBe(kept);
+  });
+});
+
+describe("a change", () => {
+  it("is drawn at once, before the server answers, and sends exactly the change", async () => {
+    const answer = deferred<{ item: MyPreferences }>();
+    api.patch.mockReturnValueOnce(answer.promise);
+    const { result } = await renderPreferences();
+    expect(api.get).toHaveBeenCalledWith("/me/preferences");
+
+    const change = { contentFolds: { collections: true } };
+    act(() => {
+      result.current.change(change);
+    });
+
+    // Fails against a change drawn only from the server's answer: the answer
+    // is still on its way here.
+    const drawn = {
+      ...SERVER,
+      contentFolds: ["singles", "collections"],
+    };
+    expect(result.current.drawn()).toEqual(drawn);
+    await waitFor(() => expect(result.current.preferences.data).toEqual(drawn));
+    // Fails against a write that sends the whole drawn state rather than the
+    // change, which would undo another device's folds on the server.
+    expect(api.patch).toHaveBeenCalledTimes(1);
+    expect(api.patch.mock.calls[0]).toStrictEqual(["/me/preferences", change]);
+  });
+
+  it("sends a change once the one before it is answered, and draws only the latest's answer", async () => {
+    const first = deferred<{ item: MyPreferences }>();
+    const second = deferred<{ item: MyPreferences }>();
+    api.patch
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const { result } = await renderPreferences();
+
+    act(() => {
+      result.current.change({ editorPanel: "folded" });
+      result.current.change({ editorPanel: "open" });
+    });
+    // Fails against sending both at once: the second would reach the server
+    // while the first is on its way, and could be kept before it.
+    expect(api.patch).toHaveBeenCalledTimes(1);
+    expect(api.patch).toHaveBeenLastCalledWith(MY_PREFERENCES_PATH, {
+      editorPanel: "folded",
+    });
+
+    // The first answer is told apart by a last list this page never drew.
+    await act(async () => {
+      first.resolve({
+        item: { ...SERVER, editorPanel: "folded", contentLastList: "view:x" },
+      });
+      await first.promise;
+    });
+    await settle();
+    expect(api.patch).toHaveBeenCalledTimes(2);
+    expect(api.patch).toHaveBeenLastCalledWith(MY_PREFERENCES_PATH, {
+      editorPanel: "open",
+    });
+    // Not the latest change's answer, so not drawn: the person's last choice
+    // stays drawn while its own answer is on its way.
+    expect(result.current.drawn()?.contentLastList).toBe(
+      SERVER.contentLastList
+    );
+    expect(result.current.drawn()?.editorPanel).toBe("open");
+
+    const secondAnswer: MyPreferences = {
+      ...SERVER,
+      contentLastList: "collection:posts",
+      editorPanel: "open",
+    };
+    await act(async () => {
+      second.resolve({ item: secondAnswer });
+      await second.promise;
+    });
+    await settle();
+    expect(result.current.drawn()).toEqual(secondAnswer);
+  });
+
+  it("sends the next change after one the server refused", async () => {
+    api.patch
+      .mockRejectedValueOnce(new Error("refused"))
+      .mockResolvedValueOnce({ item: { ...SERVER, editorPanel: "folded" } });
+    const { result } = await renderPreferences();
+    act(() => {
+      result.current.change({ contentFolds: { "group:x": true } });
+      result.current.change({ editorPanel: "folded" });
+    });
+    await settle();
+    // Fails against a queue that stops at a refusal.
+    expect(api.patch).toHaveBeenCalledTimes(2);
+    expect(result.current.drawn()?.editorPanel).toBe("folded");
+  });
+
+  it("sends no waiting change after the person signed out", async () => {
+    const first = deferred<{ item: MyPreferences }>();
+    api.patch.mockReturnValueOnce(first.promise);
+    const { result } = await renderPreferences();
+    act(() => {
+      result.current.change({ editorPanel: "folded" });
+      result.current.change({ editorPanel: "open" });
+    });
+    expect(api.patch).toHaveBeenCalledTimes(1);
+    forgetPerson();
+
+    await act(async () => {
+      first.resolve({ item: { ...SERVER, editorPanel: "folded" } });
+      await first.promise;
+    });
+    await settle();
+    // Fails against sending a waiting change whenever its turn comes: it
+    // would go with the cookies of whoever signed in next, and change theirs.
+    expect(api.patch).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads once more when the latest change fails before any answer of the server's is drawn", async () => {
+    const firstRead = deferred<MyPreferences>();
+    const firstChange = deferred<{ item: MyPreferences }>();
+    const fresh: MyPreferences = {
+      contentFolds: ["group:kept-elsewhere"],
+      contentLastList: "collection:posts",
+      editorPanel: "open",
+    };
+    api.get.mockReturnValueOnce(firstRead.promise).mockResolvedValueOnce(fresh);
+    api.patch
+      .mockReturnValueOnce(firstChange.promise)
+      .mockRejectedValueOnce(new Error("refused"));
+    const { result } = renderHook(
+      () => ({
+        preferences: useMyPreferences(),
+        change: useChangeMyPreferences(),
+        drawn: useDrawnPreferences(),
+      }),
+      { wrapper }
+    );
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      result.current.change({ editorPanel: "folded" });
+      result.current.change({ contentLastList: "single:home" });
+    });
+    // The first change is answered, but it is no longer the latest, so its
+    // answer is not drawn; the latest is then refused.
+    await act(async () => {
+      firstChange.resolve({ item: { ...fresh, editorPanel: "folded" } });
+      await firstChange.promise;
+    });
+    await settle();
+    await settle();
+    // Fails against judging "answered" by the cache holding anything: the
+    // first change put its own drawing there, so no second read was sent,
+    // and the folds kept elsewhere stayed at their defaults for the page.
+    expect(api.get).toHaveBeenCalledTimes(2);
+    expect(result.current.drawn()).toEqual({
+      ...fresh,
+      contentLastList: "single:home",
+    });
+  });
+
+  it("drops an answer that arrives after the person signed out", async () => {
+    const answer = deferred<{ item: MyPreferences }>();
+    api.patch.mockReturnValueOnce(answer.promise);
+    const { result } = await renderPreferences();
+    await waitFor(() => expect(keptOnDevice()).toEqual(SERVER));
+    act(() => {
+      result.current.change({ editorPanel: "folded" });
+    });
+    const drawnAtSignOut = result.current.drawn();
+    forgetPerson();
+
+    await act(async () => {
+      answer.resolve({
+        item: { ...SERVER, editorPanel: "folded", contentLastList: "view:x" },
+      });
+      await answer.promise;
+    });
+    await settle();
+    // Fails against keeping every answer of the latest change: the person who
+    // left would be drawn and kept on the device for whoever signs in next.
+    expect(keptOnDevice()).toBeNull();
+    expect(result.current.drawn()).toEqual(drawnAtSignOut);
+  });
+
+  it("stays drawn when the server refuses it, throws nowhere, and is not sent again", async () => {
+    api.patch.mockRejectedValueOnce(new Error("refused"));
+    const { result } = await renderPreferences();
+
+    act(() => {
+      expect(() =>
+        result.current.change({ contentFolds: { collections: true } })
+      ).not.toThrow();
+    });
+    await settle();
+    await settle();
+
+    // Fails against rolling the change back on a refusal.
+    const drawn = {
+      ...SERVER,
+      contentFolds: ["singles", "collections"],
+    };
+    expect(result.current.drawn()).toEqual(drawn);
+    expect(result.current.preferences.data).toEqual(drawn);
+    // Fails against keeping the drawn change on the device: the server never
+    // kept it, so the device keeps the read's answer.
+    expect(keptOnDevice()).toEqual(SERVER);
+    // Fails against retrying from the refusal. A refusal left uncaught fails
+    // the run as an unhandled rejection.
+    expect(api.patch).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads nothing more when the server refuses it after the read answered", async () => {
+    api.patch.mockRejectedValueOnce(new Error("refused"));
+    const { result } = await renderPreferences();
+
+    act(() => {
+      result.current.change({ contentFolds: { collections: true } });
+    });
+    await settle();
+    await settle();
+
+    // Fails against reading the preferences again after every refusal: the
+    // read answered before this change, so the drawn state is the server's
+    // apart from the refused fold.
+    expect(api.get).toHaveBeenCalledTimes(1);
+    expect(result.current.drawn()).toEqual({
+      ...SERVER,
+      contentFolds: ["singles", "collections"],
+    });
+  });
+
+  // Fails against keeping the device copy from an effect over the drawn
+  // preferences, or from anything but the change's own answer: an answer
+  // equal to what is drawn leaves the query's data as it was (structural
+  // sharing keeps the drawn object), so such an effect never runs again and
+  // the device would keep the read's answer, without the change.
+  it("keeps on the device the latest change's answer, even one equal to what is drawn", async () => {
+    const answer = deferred<{ item: MyPreferences }>();
+    api.patch.mockReturnValueOnce(answer.promise);
+    const { result } = await renderPreferences();
+    await waitFor(() => expect(keptOnDevice()).toEqual(SERVER));
+
+    act(() => {
+      result.current.change({ contentFolds: { collections: true } });
+    });
+    await settle();
+    const drawn: MyPreferences = {
+      ...SERVER,
+      contentFolds: ["singles", "collections"],
+    };
+    expect(result.current.drawn()).toEqual(drawn);
+    // Control: the drawn change alone is not kept, so the copy below is the
+    // answer's.
+    expect(keptOnDevice()).toEqual(SERVER);
+
+    await act(async () => {
+      answer.resolve({
+        item: { ...drawn, contentFolds: [...drawn.contentFolds] },
+      });
+      await answer.promise;
+    });
+    await settle();
+    expect(result.current.drawn()).toEqual(drawn);
+    expect(keptOnDevice()).toEqual(drawn);
+  });
+
+  // Fails against keeping every change's answer on the device as it arrives,
+  // even where only the latest one's is drawn: an older answer arriving after
+  // a newer change was sent knows nothing of that change.
+  it("keeps on the device no answer to a change older than the latest sent", async () => {
+    const first = deferred<{ item: MyPreferences }>();
+    const second = deferred<{ item: MyPreferences }>();
+    api.patch
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const { result } = await renderPreferences();
+    await waitFor(() => expect(keptOnDevice()).toEqual(SERVER));
+
+    act(() => {
+      result.current.change({ contentFolds: { collections: true } });
+      result.current.change({ editorPanel: "folded" });
+    });
+
+    await act(async () => {
+      first.resolve({
+        item: { ...SERVER, contentFolds: ["singles", "collections"] },
+      });
+      await first.promise;
+    });
+    await settle();
+    expect(keptOnDevice()).toEqual(SERVER);
+
+    // Control: the latest change's answer is kept, so the absence above is
+    // the older answer's, not a device copy that is never written again.
+    const secondAnswer: MyPreferences = {
+      contentFolds: ["singles", "collections"],
+      contentLastList: null,
+      editorPanel: "folded",
+    };
+    await act(async () => {
+      second.resolve({ item: secondAnswer });
+      await second.promise;
+    });
+    await settle();
+    expect(keptOnDevice()).toEqual(secondAnswer);
+  });
+});
+
+describe("another person confirmed with no sign-out between", () => {
+  /** The labels the server's answer gives, for the person named. */
+  function labelsFor(user: string) {
+    return { user, schemaVersion: "1", permissionVersion: "p1" };
+  }
+
+  /** The first person's answer, kept: no preference at its default. */
+  const FIRST: MyPreferences = {
+    contentFolds: ["group:shop"],
+    contentLastList: "collection:posts",
+    editorPanel: "folded",
+  };
+
+  it("draws the next person's first change on the defaults, not the last person's copy", async () => {
+    confirmLabels(labelsFor("user-a"));
+    keepOnDevice(FIRST);
+    // Control: the first person's copy is what the frame would draw.
+    expect(preferencesAnsweredOnDevice()).toEqual(FIRST);
+
+    confirmLabels(labelsFor("user-b"));
+    // Fails against a confirm that sweeps only the labelled entries: the
+    // copy carries no labels, and would be drawn for the next person.
+    expect(preferencesAnsweredOnDevice()).toBeUndefined();
+    expect(keptOnDevice()).toBeNull();
+
+    api.get.mockReturnValueOnce(new Promise(() => {}));
+    api.patch.mockReturnValueOnce(new Promise(() => {}));
+    const { result } = renderHook(
+      () => ({
+        preferences: useMyPreferences(),
+        change: useChangeMyPreferences(),
+        drawn: useDrawnPreferences(),
+      }),
+      { wrapper }
+    );
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      result.current.change({ contentFolds: { collections: true } });
+    });
+    expect(result.current.drawn()).toEqual({
+      ...DEFAULT_PREFERENCES,
+      contentFolds: ["collections"],
+    });
+  });
+
+  it("sends no change of the last person's still waiting its turn", async () => {
+    confirmLabels(labelsFor("user-a"));
+    const first = deferred<{ item: MyPreferences }>();
+    api.patch.mockReturnValueOnce(first.promise);
+    const { result } = await renderPreferences();
+    act(() => {
+      result.current.change({ editorPanel: "folded" });
+      result.current.change({ editorPanel: "open" });
+    });
+    expect(api.patch).toHaveBeenCalledTimes(1);
+
+    confirmLabels(labelsFor("user-b"));
+    await act(async () => {
+      first.resolve({ item: { ...SERVER, editorPanel: "folded" } });
+      await first.promise;
+    });
+    await settle();
+    // Fails against a confirm that leaves the session as it was: the waiting
+    // change would go with the next person's cookies, and change theirs.
+    expect(api.patch).toHaveBeenCalledTimes(1);
+    expect(keptOnDevice()).toBeNull();
+  });
+});
+
+describe("a change made while the first read is on its way", () => {
+  /** The read, the change and the drawn state, the read not yet answered. */
+  async function renderBeforeRead() {
+    const view = renderHook(
+      () => ({
+        preferences: useMyPreferences(),
+        change: useChangeMyPreferences(),
+        drawn: useDrawnPreferences(),
+      }),
+      { wrapper }
+    );
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
+    return view;
+  }
+
+  it("is not drawn away when that read answers after it", async () => {
+    const device: MyPreferences = {
+      ...DEFAULT_PREFERENCES,
+      contentFolds: ["group:shop"],
+    };
+    keepOnDevice(device);
+    const read = deferred<MyPreferences>();
+    api.get.mockReturnValueOnce(read.promise);
+    api.patch.mockReturnValueOnce(new Promise(() => {}));
+    const { result } = await renderBeforeRead();
+
+    act(() => {
+      result.current.change({ contentFolds: { collections: true } });
+    });
+    // Built on the server's last answer the device kept.
+    const drawn: MyPreferences = {
+      ...DEFAULT_PREFERENCES,
+      contentFolds: ["group:shop", "collections"],
+    };
+    expect(result.current.drawn()).toEqual(drawn);
+
+    await act(async () => {
+      read.resolve(SERVER);
+      await read.promise;
+    });
+    await settle();
+
+    // Fails against leaving the read in flight: its answer, which knows
+    // nothing of the change, would land last and unfold `collections`.
+    expect(result.current.drawn()).toEqual(drawn);
+    expect(result.current.preferences.data).toEqual(drawn);
+    expect(api.get).toHaveBeenCalledTimes(1);
+    // Fails against keeping every read's answer on the device: this one was
+    // overtaken by the change, whose own answer (never come here) is newer.
+    expect(keptOnDevice()).toEqual(device);
+  });
+
+  it("is drawn on a fresh read when the server refuses it, read once more only", async () => {
+    const read = deferred<MyPreferences>();
+    // The server's own state differs from the defaults in every preference,
+    // so a change drawn on the fresh read is told apart from one drawn on
+    // what the page drew before.
+    const fresh: MyPreferences = {
+      contentFolds: ["singles"],
+      contentLastList: "collection:posts",
+      editorPanel: "folded",
+    };
+    keepOnDevice({ ...DEFAULT_PREFERENCES, contentFolds: ["group:shop"] });
+    api.get.mockReturnValueOnce(read.promise).mockResolvedValueOnce(fresh);
+    api.patch.mockRejectedValueOnce(new Error("refused"));
+    const { result } = await renderBeforeRead();
+
+    act(() => {
+      result.current.change({ contentFolds: { collections: true } });
+    });
+    await settle();
+    await settle();
+
+    // Fails against leaving the refused change drawn on the defaults: the
+    // read let go for it never answers, so the other preferences would stay
+    // the page's guesses for the whole page.
+    const drawn: MyPreferences = {
+      ...fresh,
+      contentFolds: ["singles", "collections"],
+    };
+    expect(api.get).toHaveBeenCalledTimes(2);
+    expect(result.current.drawn()).toEqual(drawn);
+    // The fresh read is the server's answer and is kept; the refused change
+    // drawn on it is not.
+    expect(keptOnDevice()).toEqual(fresh);
+
+    // The read let go for the change answers last, and is still not drawn.
+    await act(async () => {
+      read.resolve(SERVER);
+      await read.promise;
+    });
+    await settle();
+    expect(result.current.drawn()).toEqual(drawn);
+    // Fails against retrying the read or the change.
+    expect(api.get).toHaveBeenCalledTimes(2);
+    expect(api.patch).toHaveBeenCalledTimes(1);
+    expect(keptOnDevice()).toEqual(fresh);
+  });
+
+  // Fails against building the change on the device's folds alone, the rest
+  // at their defaults: the last list would be drawn on the defaults, and the
+  // editors' panel drawn open where the person had folded it.
+  it("keeps the device copy's other preferences drawn", async () => {
+    const device: MyPreferences = {
+      contentFolds: ["group:shop"],
+      contentLastList: "collection:posts",
+      editorPanel: "folded",
+    };
+    keepOnDevice(device);
+    api.get.mockReturnValueOnce(new Promise(() => {}));
+    api.patch.mockReturnValueOnce(new Promise(() => {}));
+    const { result } = await renderBeforeRead();
+
+    act(() => {
+      result.current.change({ contentLastList: "single:home" });
+    });
+
+    expect(result.current.drawn()).toEqual({
+      ...device,
+      contentLastList: "single:home",
+    });
+    expect(api.patch.mock.calls).toStrictEqual([
+      ["/me/preferences", { contentLastList: "single:home" }],
+    ]);
+    // The drawn change is not kept; the device keeps the server's answer.
+    expect(keptOnDevice()).toEqual(device);
+  });
+});

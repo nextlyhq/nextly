@@ -17,6 +17,7 @@ import {
 } from "nextly/config";
 
 import { NAV_COLLECTIONS_PARAMS } from "@admin/hooks/queries/useCollections";
+import { MY_PREFERENCES_PATH } from "@admin/hooks/queries/useMyPreferences";
 import { NAV_SINGLES_PARAMS } from "@admin/hooks/queries/useSingles";
 import { BASE_URL } from "@admin/lib/api/fetcher";
 import {
@@ -41,6 +42,7 @@ export function adminStartupPaths(): string[] {
     "/me",
     "/me/permissions",
     "/me/capabilities",
+    MY_PREFERENCES_PATH,
     "/general-settings",
     collectionsListPath(NAV_COLLECTIONS_PARAMS),
     singlesListPath(NAV_SINGLES_PARAMS),

@@ -11,6 +11,10 @@
  *   compared only some of them keeps the entry for the one it skipped.
  * - **Forgetting the person.** Everything goes but the public branding, and
  *   only the admin's own keys are touched.
+ * - **Another person confirmed.** With no sign-out between, what was kept for
+ *   the last person goes as a sign-out removes it, the branding and the
+ *   sign-in record stay, and a new session begins; the same person confirmed
+ *   again, or a device with no record of anyone, forgets nothing.
  * - **The off switch.** What was kept is removed and nothing more is written,
  *   of any kind.
  * - **A plugin's preference store.** The same rules reach a preference kept
@@ -25,14 +29,19 @@ import {
   buildLabel,
   confirmLabels,
   DEVICE_MEMORY_PREFIX,
+  deviceMemorySession,
   forgetPerson,
   hasSignedInHere,
   isRememberedSchemaPath,
+  keepHeldPreference,
+  onDeviceMemoryChange,
   recallBranding,
+  recallHeldPreference,
   recallLayout,
   recallMenu,
   recallPreference,
   recallSchema,
+  recallTabPreference,
   remember,
   rememberBranding,
   rememberLayout,
@@ -40,6 +49,7 @@ import {
   rememberPreference,
   rememberSchema,
   rememberSignedInHere,
+  rememberTabPreference,
   REMEMBERED_BRANDING_KEY,
   resetDeviceMemoryForTests,
   SIGNED_IN_HERE_KEY,
@@ -65,6 +75,12 @@ const MENU: RememberedMenu = {
 };
 
 const SCHEMA_PATH = "/collections/posts";
+
+/**
+ * The record of whom the server last confirmed here: the one key a confirm
+ * itself writes, so "writes nothing" below means nothing beside it.
+ */
+const CONFIRMED_PERSON_KEY = "nextly:admin:confirmed-person";
 const SCHEMA_BODY = { name: "posts", fields: [{ name: "title" }] };
 
 /** Every key the admin left in this browser's storage, both kinds. */
@@ -125,7 +141,7 @@ describe("what the device memory keeps", () => {
     confirmLabels(LABELS);
     expect(remember(kind, "", data)).toBe(false);
     expect(remember(kind, "1", data)).toBe(false);
-    expect(storedKeys()).toEqual([]);
+    expect(storedKeys()).toEqual([CONFIRMED_PERSON_KEY]);
   });
 
   it.each([
@@ -142,7 +158,7 @@ describe("what the device memory keeps", () => {
     confirmLabels(LABELS);
     expect(isRememberedSchemaPath(path)).toBe(false);
     expect(rememberSchema(path, 'W/"tag"', { id: "1" })).toBe(false);
-    expect(storedKeys()).toEqual([]);
+    expect(storedKeys()).toEqual([CONFIRMED_PERSON_KEY]);
   });
 
   it.each([
@@ -202,7 +218,10 @@ describe("how the admin's parts were drawn", () => {
     expect(recallLayout("list-rows:posts")).toBe(10);
     expect(recallLayout("list-rows:users")).toBe(3);
     expect(recallLayout("list-rows:tags")).toBeUndefined();
-    expect(storedKeys()).toEqual([`${DEVICE_MEMORY_PREFIX}layout`]);
+    expect(storedKeys()).toEqual([
+      CONFIRMED_PERSON_KEY,
+      `${DEVICE_MEMORY_PREFIX}layout`,
+    ]);
   });
 
   it.each([
@@ -219,7 +238,7 @@ describe("how the admin's parts were drawn", () => {
     confirmLabels(LABELS);
     expect(remember("layout", "", { "list-rows:posts": "Hello" })).toBe(false);
     expect(remember("layout", "posts", { "list-rows:posts": 3 })).toBe(false);
-    expect(storedKeys()).toEqual([]);
+    expect(storedKeys()).toEqual([CONFIRMED_PERSON_KEY]);
   });
 
   it("is forgotten with the person, and by the site's off switch", () => {
@@ -363,6 +382,131 @@ describe("forgetting the person", () => {
     expect(forgetPerson()).toBe(true);
     // Forgotten, there is no one left to forget.
     expect(forgetPerson()).toBe(false);
+  });
+});
+
+describe("another person confirmed with no sign-out between", () => {
+  /** The device copy of the server's preferences answer. */
+  const ANSWERED_KEY = "nextly:admin:preferences-answered";
+  /** An older per-person preference, of the admin's own spelling. */
+  const PANEL_KEY = "nextly:panel-open:forms";
+
+  /** Keep the first person's preferences, the branding and the sign-in record. */
+  function keepForFirstPerson(): void {
+    rememberBranding({ logoText: "Acme" });
+    rememberSignedInHere();
+    keepHeldPreference(ANSWERED_KEY, '{"editorPanel":"folded"}');
+    keepHeldPreference(PANEL_KEY, "1");
+    rememberTabPreference("nextly:recovery-not-now:posts/1", "x");
+    rememberMenu(MENU);
+  }
+
+  it.each([
+    ["on a later page", true],
+    ["on the same page", false],
+  ])(
+    "forgets the last person's preferences %s, keeping the branding and the sign-in record",
+    (_when, newPage) => {
+      confirmLabels(LABELS);
+      keepForFirstPerson();
+      // Control: everything was kept, so what is absent below was forgotten.
+      expect(recallHeldPreference(ANSWERED_KEY)).not.toBeNull();
+      expect(recallHeldPreference(PANEL_KEY)).toBe("1");
+      expect(recallMenu()).toEqual(MENU);
+      if (newPage) resetDeviceMemoryForTests();
+      const sessionBefore = deviceMemorySession();
+      const heard = vi.fn();
+      const stop = onDeviceMemoryChange(heard);
+
+      confirmLabels({ ...LABELS, user: "user-2" });
+      stop();
+
+      // Fails against sweeping only the labelled entries: the preferences
+      // carry no labels, and the next person would be drawn the last one's.
+      expect(recallHeldPreference(ANSWERED_KEY)).toBeNull();
+      expect(recallHeldPreference(PANEL_KEY)).toBeNull();
+      expect(recallTabPreference("nextly:recovery-not-now:posts/1")).toBeNull();
+      expect(recallMenu()).toBeUndefined();
+      expect(storedKeys()).toEqual([
+        CONFIRMED_PERSON_KEY,
+        REMEMBERED_BRANDING_KEY,
+        SIGNED_IN_HERE_KEY,
+      ]);
+      expect(recallBranding()).toEqual({ logoText: "Acme" });
+      expect(hasSignedInHere()).toBe(true);
+      // A new session begins, so an answer asked for by the last person
+      // labels and keeps nothing; and whoever draws the preferences is told.
+      expect(deviceMemorySession()).toBe(sessionBefore + 1);
+      expect(heard).toHaveBeenCalledTimes(1);
+      // What the new person learns is kept under their labels.
+      expect(rememberMenu(MENU)).toBe(true);
+      expect(recallMenu()).toEqual(MENU);
+    }
+  );
+
+  it("forgets a preference held for the page alone where storage refuses it", () => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException(
+        "The quota has been exceeded.",
+        "QuotaExceededError"
+      );
+    });
+    confirmLabels(LABELS);
+    keepHeldPreference(PANEL_KEY, "1");
+    expect(recallHeldPreference(PANEL_KEY)).toBe("1");
+
+    // No record could be written: the page's own memory of the person tells.
+    confirmLabels({ ...LABELS, user: "user-2" });
+    expect(recallHeldPreference(PANEL_KEY)).toBeNull();
+  });
+
+  it.each([
+    ["on a later page", true],
+    ["on the same page", false],
+  ])(
+    "keeps everything when the same person is confirmed again %s",
+    (_when, newPage) => {
+      confirmLabels(LABELS);
+      keepForFirstPerson();
+      if (newPage) resetDeviceMemoryForTests();
+      const sessionBefore = deviceMemorySession();
+
+      confirmLabels(LABELS);
+
+      expect(recallHeldPreference(ANSWERED_KEY)).toBe(
+        '{"editorPanel":"folded"}'
+      );
+      expect(recallHeldPreference(PANEL_KEY)).toBe("1");
+      expect(recallTabPreference("nextly:recovery-not-now:posts/1")).toBe("x");
+      expect(recallMenu()).toEqual(MENU);
+      expect(deviceMemorySession()).toBe(sessionBefore);
+    }
+  );
+
+  it("forgets nothing on a device with no record of a confirmed person", () => {
+    // As kept by a build that wrote no such record, or before any confirm.
+    keepForFirstPerson();
+    confirmLabels(LABELS);
+    expect(recallHeldPreference(ANSWERED_KEY)).not.toBeNull();
+    expect(recallHeldPreference(PANEL_KEY)).toBe("1");
+    expect(deviceMemorySession()).toBe(0);
+
+    // Control: the first confirm recorded the person, so another is told
+    // apart from them on the next page.
+    resetDeviceMemoryForTests();
+    confirmLabels({ ...LABELS, user: "user-2" });
+    expect(recallHeldPreference(PANEL_KEY)).toBeNull();
+  });
+
+  it("keeps a choice made after signing out when the next person is confirmed", () => {
+    confirmLabels(LABELS);
+    keepForFirstPerson();
+    forgetPerson();
+    // Chosen on the sign-in page, by whoever signs in next.
+    keepHeldPreference(PANEL_KEY, "1");
+
+    confirmLabels({ ...LABELS, user: "user-2" });
+    expect(recallHeldPreference(PANEL_KEY)).toBe("1");
   });
 });
 

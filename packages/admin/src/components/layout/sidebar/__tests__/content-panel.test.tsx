@@ -3,18 +3,29 @@
  * then Singles under a Singles heading, each with its count, under one
  * search. These pin what a person relies on: the order and the counts, the
  * Content menu group sub-headings, the search across both headings and its empty
- * line, folds remembered for the person, the icons, and that a kind the
- * reader may not read has no heading.
+ * line, folds kept for the person on the server, the icons, and that a kind
+ * the reader may not read has no heading.
  *
  * The lists are the real ones, fed from mocked data through the real filter
  * and sort, so a list that stopped applying the search the heading counts
  * with, or the group order the panel draws, fails here.
+ *
+ * The person's preferences are read from the server (`GET /me/preferences`),
+ * stood in here and answering the defaults unless a test says otherwise. The
+ * panel keeps its neutral rows until that read answers, so each render waits
+ * for the headings. A fold is sent (`PATCH /me/preferences`) and drawn at
+ * once; its answer never comes here unless a test stands in a server, so
+ * what is drawn is the change itself. A change is sent once the one before it
+ * is answered, so a test that sends several answers them.
  */
 import { TooltipProvider } from "@nextlyhq/ui";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
@@ -23,6 +34,13 @@ import userEvent from "@testing-library/user-event";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  applyPreferencesChange,
+  MY_PREFERENCES_PATH,
+  type MyPreferences,
+  type MyPreferencesChange,
+  useMyPreferences,
+} from "@admin/hooks/queries/useMyPreferences";
 import {
   forgetPerson,
   resetDeviceMemoryForTests,
@@ -66,6 +84,79 @@ const lists = vi.hoisted(() => ({
   /** The slugs the reader has pinned. */
   pinned: [] as string[],
 }));
+
+/** The preferences read and the change sent, as the server answers them. */
+const api = vi.hoisted(() => ({
+  get: vi.fn<(path: string) => Promise<unknown>>(),
+  patch: vi.fn<(path: string, body: unknown) => Promise<unknown>>(),
+}));
+vi.mock("@admin/lib/api/protectedApi", () => ({ protectedApi: api }));
+
+function preferences(change: Partial<MyPreferences> = {}): MyPreferences {
+  return {
+    contentFolds: [],
+    contentLastList: null,
+    editorPanel: "open",
+    ...change,
+  };
+}
+
+/**
+ * The preferences read answers with what `answer` gives, made when the read
+ * is sent, so a refusal is never left unhandled before then.
+ */
+function preferencesRead(answer: () => Promise<unknown>): void {
+  api.get.mockImplementation(path =>
+    path === MY_PREFERENCES_PATH
+      ? answer()
+      : Promise.reject(new Error(`unexpected ${path}`))
+  );
+}
+
+/** A promise settled from outside, for a read still on its way. */
+function deferred<T>(): {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+} {
+  let resolve: (value: T) => void = () => {};
+  const promise = new Promise<T>(settle => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+/** A change's answer: the preferences the server holds after it. */
+type ChangeAnswer = (path: string, change: unknown) => Promise<unknown>;
+
+/**
+ * A server holding the person's preferences from `start`, standing in for the
+ * change: each change sent is applied to them, and answered with them all.
+ * Returns the answer, for a test that holds one back.
+ */
+function serverKeeping(start: MyPreferences): ChangeAnswer {
+  let held = start;
+  const answer: ChangeAnswer = async (path, change) => {
+    if (path !== MY_PREFERENCES_PATH) throw new Error(`unexpected ${path}`);
+    held = applyPreferencesChange(held, change as MyPreferencesChange);
+    return { item: held };
+  };
+  api.patch.mockImplementation(answer);
+  return answer;
+}
+
+/** Let every settled promise's handlers and the render's effects run. */
+async function settle(): Promise<void> {
+  await act(async () => {
+    await new Promise(done => setTimeout(done, 0));
+  });
+}
+
+function newClient(): QueryClient {
+  return new QueryClient({ defaultOptions: { queries: { retry: false } } });
+}
+
+/** The page's query client; a reload replaces it. */
+let client: QueryClient;
 
 /**
  * The headings a server arranging these fixtures answers, for the cases that
@@ -236,28 +327,55 @@ function Panel(
 ): React.JSX.Element {
   const [search, setSearch] = React.useState(props.search ?? "");
   return (
-    <TooltipProvider>
-      <ContentPanel
-        hasCollections
-        hasSingles
-        isActive={() => false}
-        {...props}
-        search={search}
-        onSearchChange={setSearch}
-      />
-    </TooltipProvider>
+    <QueryClientProvider client={client}>
+      <TooltipProvider>
+        <ContentPanel
+          hasCollections
+          hasSingles
+          isActive={() => false}
+          {...props}
+          search={search}
+          onSearchChange={setSearch}
+        />
+      </TooltipProvider>
+    </QueryClientProvider>
   );
 }
 
-function renderPanel(
+/**
+ * The panel, once its headings are drawn: it keeps its neutral rows until the
+ * preferences read has answered (or failed).
+ */
+async function renderPanel(
   props: Partial<React.ComponentProps<typeof ContentPanel>> = {}
 ) {
-  return render(<Panel {...props} />);
+  const view = render(<Panel {...props} />);
+  await waitFor(() => expect(ghostRows()).toHaveLength(0));
+  return view;
+}
+
+/**
+ * Settle the page client's preferences read before the panel draws, as the
+ * startup request has it, so the read is not what the panel waits for.
+ */
+async function preferencesKnown(): Promise<void> {
+  const { result, unmount } = renderHook(() => useMyPreferences(), {
+    wrapper: ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+  await waitFor(() => expect(result.current.isPending).toBe(false));
+  unmount();
 }
 
 /** The panel's navigation, where its headings and links are. */
 function contentNav() {
   return screen.getByRole("navigation", { name: "Content" });
+}
+
+/** The neutral rows the panel draws where its headings will be. */
+function ghostRows() {
+  return within(contentNav()).queryAllByTestId("panel-ghost-row");
 }
 
 /** A heading's button, found by its label (its name also holds its count). */
@@ -295,14 +413,22 @@ beforeEach(() => {
   lists.branding = {};
   scope.reviews = false;
   scope.pending = false;
+  client = newClient();
+  api.get.mockReset();
+  api.patch.mockReset();
+  preferencesRead(() => Promise.resolve(preferences()));
+  // A change is drawn before its answer: the answer never comes here unless
+  // a test stands in a server, so a press is judged against the change
+  // itself. A test sending several changes answers them.
+  api.patch.mockReturnValue(new Promise(() => {}));
 });
 
 afterEach(cleanup);
 
 describe("ContentPanel — Waiting for my review", () => {
-  it("leads with Waiting for my review where anything can wait for the reader, opening the waiting view", () => {
+  it("leads with Waiting for my review where anything can wait for the reader, opening the waiting view", async () => {
     scope.reviews = true;
-    renderPanel();
+    await renderPanel();
 
     expect(outline()[0]).toBe("Waiting for my review");
     expect(
@@ -310,17 +436,18 @@ describe("ContentPanel — Waiting for my review", () => {
     ).toHaveAttribute("href", "/admin/content/waiting");
   });
 
-  it("holds its headings back while the review scope is on its way, then draws the link above them in one go", () => {
+  it("holds its headings back while the review scope is on its way, then draws the link above them in one go", async () => {
     // The headings first and the link a moment later moved every heading down
     // by the link's height: the panel keeps its neutral rows until both are known.
+    // The preferences are known before the panel draws, so its neutral rows
+    // here wait on the review scope alone.
+    await preferencesKnown();
     scope.reviews = true;
     scope.pending = true;
-    const { rerender } = renderPanel();
+    const { rerender } = render(<Panel />);
 
     expect(outline()).toEqual([]);
-    expect(
-      within(contentNav()).getAllByTestId("panel-ghost-row").length
-    ).toBeGreaterThan(0);
+    expect(ghostRows().length).toBeGreaterThan(0);
 
     scope.pending = false;
     rerender(<Panel />);
@@ -332,9 +459,9 @@ describe("ContentPanel — Waiting for my review", () => {
     ).toHaveLength(0);
   });
 
-  it("draws no Waiting for my review where nothing can wait for the reader", () => {
+  it("draws no Waiting for my review where nothing can wait for the reader", async () => {
     scope.reviews = false;
-    renderPanel();
+    await renderPanel();
 
     expect(
       within(contentNav()).queryByRole("link", {
@@ -345,8 +472,8 @@ describe("ContentPanel — Waiting for my review", () => {
 });
 
 describe("ContentPanel", () => {
-  it("lists Collections, then Singles, each heading with its count, and no segmented control", () => {
-    renderPanel();
+  it("lists Collections, then Singles, each heading with its count, and no segmented control", async () => {
+    await renderPanel();
 
     expect(outline()).toEqual([
       "Collections 2",
@@ -368,7 +495,7 @@ describe("ContentPanel", () => {
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
   });
 
-  it("draws the server's headings in its order, each group's collections and Singles together", () => {
+  it("draws the server's headings in its order, each group's collections and Singles together", async () => {
     lists.collections = [
       { id: "1", name: "posts", label: "Posts" },
       { id: "2", name: "pages", label: "Pages" },
@@ -400,7 +527,7 @@ describe("ContentPanel", () => {
       },
       { kind: "singles", items: [{ kind: "single", slug: "footer" }] },
     ];
-    renderPanel();
+    await renderPanel();
 
     // A Single says so in words beside its name, among the collections.
     expect(outline()).toEqual([
@@ -451,7 +578,7 @@ describe("ContentPanel", () => {
       },
     ];
     const user = userEvent.setup();
-    renderPanel();
+    await renderPanel();
 
     expect(heading("Shop")).toHaveAttribute("aria-expanded", "false");
     expect(outline()).toEqual(["Collections 1", "Posts", "Shop 2"]);
@@ -464,9 +591,15 @@ describe("ContentPanel", () => {
       "Products",
       "Orders",
     ]);
+    // A plugin's group starts folded, so opening it is what differs from its
+    // default, and that is what is sent.
+    expect(api.patch).toHaveBeenCalledTimes(1);
+    expect(api.patch).toHaveBeenCalledWith(MY_PREFERENCES_PATH, {
+      contentFolds: { "plugin:@acme/shop:open": true },
+    });
   });
 
-  it("lifts a pinned row to the top of its heading, the rest in the server's order", () => {
+  it("lifts a pinned row to the top of its heading, the rest in the server's order", async () => {
     lists.collections = [
       { id: "1", name: "posts", label: "Posts" },
       { id: "2", name: "pages", label: "Pages" },
@@ -484,12 +617,12 @@ describe("ContentPanel", () => {
       },
     ];
     lists.pinned = ["authors"];
-    renderPanel();
+    await renderPanel();
 
     expect(outline()).toEqual(["Collections 3", "Authors", "Posts", "Pages"]);
   });
 
-  it("draws no heading for a group whose types the reader's lists do not hold", () => {
+  it("draws no heading for a group whose types the reader's lists do not hold", async () => {
     lists.collections = [{ id: "1", name: "posts", label: "Posts" }];
     lists.singles = [];
     lists.groups = [
@@ -501,14 +634,14 @@ describe("ContentPanel", () => {
       },
       { kind: "collections", items: [{ kind: "collection", slug: "posts" }] },
     ];
-    renderPanel();
+    await renderPanel();
 
     expect(outline()).toEqual(["Collections 1", "Posts"]);
   });
 
   it("filters both headings with the one search, and counts what each lists", async () => {
     const user = userEvent.setup();
-    renderPanel();
+    await renderPanel();
 
     // "ho" is in Authors and in Homepage, and in neither Posts nor Footer.
     await user.type(
@@ -527,7 +660,7 @@ describe("ContentPanel", () => {
 
   it("says so in one line when nothing matches under either heading", async () => {
     const user = userEvent.setup();
-    renderPanel();
+    await renderPanel();
 
     await user.type(
       screen.getByRole("textbox", { name: "Search content" }),
@@ -543,8 +676,8 @@ describe("ContentPanel", () => {
   // Label in Name: the heading draws its label and its count in two spans,
   // and the check joins their text with nothing between, so "Collections"
   // and "2" would read "Collections2", a word the name never says.
-  it("names each heading with the words it draws, its count apart from its label", () => {
-    renderPanel();
+  it("names each heading with the words it draws, its count apart from its label", async () => {
+    await renderPanel();
     for (const label of ["Collections", "Singles"]) {
       const button = heading(label);
       const name = button.getAttribute("aria-label") ?? "";
@@ -555,9 +688,9 @@ describe("ContentPanel", () => {
     }
   });
 
-  it("draws no count on a heading whose list is still arriving, and names it without one", () => {
+  it("draws no count on a heading whose list is still arriving, and names it without one", async () => {
     lists.singlesComplete = false;
-    const arriving = renderPanel();
+    const arriving = await renderPanel();
 
     // Named by its label alone, not "Singles, 0" while its pages arrive.
     const singles = within(contentNav()).getByRole("button", {
@@ -572,7 +705,7 @@ describe("ContentPanel", () => {
     // The same for collections still arriving.
     lists.singlesComplete = true;
     lists.collectionsComplete = false;
-    const collectionsArriving = renderPanel();
+    const collectionsArriving = await renderPanel();
     expect(
       within(contentNav()).getByRole("button", { name: "Collections" })
     ).toHaveTextContent(/^Collections$/);
@@ -580,20 +713,20 @@ describe("ContentPanel", () => {
 
     // POPULATION CONTROL: once every page is in, the counts are drawn.
     lists.collectionsComplete = true;
-    renderPanel();
+    await renderPanel();
     expect(heading("Singles")).toHaveAccessibleName("Singles, 2");
     expect(heading("Collections")).toHaveAccessibleName("Collections, 2");
   });
 
-  it("doesn't say nothing matched while Singles are still arriving", () => {
+  it("doesn't say nothing matched while Singles are still arriving", async () => {
     lists.singlesComplete = false;
-    const first = renderPanel({ search: "pricing" });
+    const first = await renderPanel({ search: "pricing" });
 
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
     // POPULATION CONTROL: once every page is in, it does say so.
     first.unmount();
     lists.singlesComplete = true;
-    renderPanel({ search: "pricing" });
+    await renderPanel({ search: "pricing" });
     expect(screen.getByRole("status")).toHaveTextContent(
       "Nothing matches “pricing”."
     );
@@ -601,7 +734,15 @@ describe("ContentPanel", () => {
 
   it("folds a heading by click, Enter or Space, and names what it folds", async () => {
     const user = userEvent.setup();
-    renderPanel();
+    // The first press's answer is held back while its fold is read, so the
+    // fold drawn is the change itself.
+    const answer = serverKeeping(preferences());
+    const firstAnswer = deferred<void>();
+    api.patch.mockImplementationOnce(async (path, change) => {
+      await firstAnswer.promise;
+      return answer(path, change);
+    });
+    await renderPanel();
     const collections = heading("Collections");
     const region = document.getElementById(
       collections.getAttribute("aria-controls") ?? ""
@@ -617,15 +758,45 @@ describe("ContentPanel", () => {
     expect(screen.queryByRole("link", { name: "Posts" })).toBeNull();
     // The other heading is its own fold.
     expect(screen.getByRole("link", { name: "Homepage" })).toBeVisible();
+    expect(api.patch).toHaveBeenCalledTimes(1);
+
+    // Answered, so each next press is sent as soon as it is made.
+    await act(async () => {
+      firstAnswer.resolve();
+      await firstAnswer.promise;
+    });
+    await settle();
+    expect(collections).toHaveAttribute("aria-expanded", "false");
 
     collections.focus();
     await user.keyboard("{Enter}");
     expect(collections).toHaveAttribute("aria-expanded", "true");
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(2));
     await user.keyboard(" ");
     expect(collections).toHaveAttribute("aria-expanded", "false");
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(3));
+    await settle();
+    expect(collections).toHaveAttribute("aria-expanded", "false");
+
+    // Each press sends whether the heading now differs from its default,
+    // from what the page draws at that moment.
+    expect(api.patch).toHaveBeenCalledTimes(3);
+    expect(api.patch).toHaveBeenNthCalledWith(1, MY_PREFERENCES_PATH, {
+      contentFolds: { collections: true },
+    });
+    expect(api.patch).toHaveBeenNthCalledWith(2, MY_PREFERENCES_PATH, {
+      contentFolds: { collections: false },
+    });
+    expect(api.patch).toHaveBeenNthCalledWith(3, MY_PREFERENCES_PATH, {
+      contentFolds: { collections: true },
+    });
   });
 
-  it("remembers the person's folds across a reload, and forgets them when they sign out", async () => {
+  // Fails against folds kept on the device alone (the reload's read answers
+  // them and the device keeps nothing, so they would be drawn open), against
+  // still reading the device's folds of before (Collections would be drawn
+  // folded), and against a device copy of the folds that outlives the person.
+  it("draws the person's folds from the server after a reload, never the device's folds of before, and forgets its copy when they sign out", async () => {
     lists.collections.push({
       id: "c3",
       name: "products",
@@ -633,14 +804,47 @@ describe("ContentPanel", () => {
       admin: { group: "Shop" },
     });
     const user = userEvent.setup();
-    const first = renderPanel();
+    serverKeeping(preferences());
+    const first = await renderPanel();
     await user.click(heading("Singles"));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
     await user.click(heading("Shop"));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(2));
+    // The second answer lands on this page, not on the reload below.
+    await settle();
+    expect(api.patch).toHaveBeenCalledTimes(2);
+    expect(api.patch).toHaveBeenNthCalledWith(1, MY_PREFERENCES_PATH, {
+      contentFolds: { singles: true },
+    });
+    expect(api.patch).toHaveBeenNthCalledWith(2, MY_PREFERENCES_PATH, {
+      contentFolds: { "group:shop": true },
+    });
     first.unmount();
 
-    // A reload: the page's memory is gone, the device's preferences stay.
+    // A reload on a device that keeps nothing of these folds: a new page
+    // client, whose read answers what the server kept. The device holds only
+    // the folds it alone kept before the server kept them, which are not
+    // the person's any more.
     resetDeviceMemoryForTests();
-    const second = renderPanel();
+    localStorage.removeItem("nextly:admin:preferences-answered");
+    localStorage.setItem(
+      "nextly:admin:content-panel-folds",
+      JSON.stringify(["collections"])
+    );
+    client = newClient();
+    const read = deferred<MyPreferences>();
+    preferencesRead(() => read.promise);
+    const second = render(<Panel />);
+    // No heading is drawn before the read answers, so none is drawn open
+    // and then folded.
+    expect(
+      within(contentNav()).queryByRole("button", { name: /^Singles/ })
+    ).toBeNull();
+
+    await act(async () =>
+      read.resolve(preferences({ contentFolds: ["singles", "group:shop"] }))
+    );
+    await waitFor(() => expect(ghostRows()).toHaveLength(0));
     expect(heading("Singles")).toHaveAttribute("aria-expanded", "false");
     expect(heading("Shop")).toHaveAttribute("aria-expanded", "false");
     expect(heading("Collections")).toHaveAttribute("aria-expanded", "true");
@@ -654,14 +858,24 @@ describe("ContentPanel", () => {
     ]);
     second.unmount();
 
-    // Signing out forgets them with the person: the next one starts open.
+    // The device keeps the folds the server answered, drawn where the read
+    // fails: the control that the copy is there before signing out.
+    resetDeviceMemoryForTests();
+    client = newClient();
+    preferencesRead(() => Promise.reject(new Error("offline")));
+    const third = await renderPanel();
+    expect(heading("Singles")).toHaveAttribute("aria-expanded", "false");
+    third.unmount();
+
+    // Signing out forgets that copy with the person: the next one starts open.
     forgetPerson();
     resetDeviceMemoryForTests();
-    renderPanel();
+    client = newClient();
+    await renderPanel();
     expect(heading("Singles")).toHaveAttribute("aria-expanded", "true");
   });
 
-  it("draws the kind's default icon where none is set, and a set icon where one is", () => {
+  it("draws the kind's default icon where none is set, and a set icon where one is", async () => {
     lists.collections = [
       { id: "c1", name: "posts", label: "Posts" },
       {
@@ -675,7 +889,7 @@ describe("ContentPanel", () => {
       { id: "s1", slug: "homepage", label: "Homepage" },
       { id: "s2", slug: "alerts", label: "Alerts", admin: { icon: "Bell" } },
     ];
-    renderPanel();
+    await renderPanel();
 
     const iconOf = (name: string) =>
       screen.getByRole("link", { name }).querySelector("svg");
@@ -701,8 +915,8 @@ describe("ContentPanel", () => {
     expect(iconOf("Alerts")).not.toHaveClass("lucide-panels-top-left");
   });
 
-  it("shows a reader of Singles alone no Collections heading", () => {
-    renderPanel({ hasCollections: false });
+  it("shows a reader of Singles alone no Collections heading", async () => {
+    await renderPanel({ hasCollections: false });
 
     expect(outline()).toEqual([
       "Singles 2",
@@ -711,15 +925,15 @@ describe("ContentPanel", () => {
     ]);
   });
 
-  it("shows a reader of collections alone no Singles heading", () => {
-    renderPanel({ hasSingles: false });
+  it("shows a reader of collections alone no Singles heading", async () => {
+    await renderPanel({ hasSingles: false });
 
     expect(outline()).toEqual(["Collections 2", "Authors", "Posts"]);
   });
 
-  it("drops a heading whose kind turned out to list nothing", () => {
+  it("drops a heading whose kind turned out to list nothing", async () => {
     lists.singles = [];
-    renderPanel();
+    await renderPanel();
 
     expect(outline()).toEqual(["Collections 2", "Authors", "Posts"]);
   });
@@ -744,14 +958,14 @@ describe("ContentPanel — Removed, on one of its pages", () => {
   const retiredLink = () =>
     within(contentNav()).queryByRole("link", { name: /^Retired/ });
 
-  it("stays folded on any other page", () => {
-    renderPanel();
+  it("stays folded on any other page", async () => {
+    await renderPanel();
     expect(heading("Removed")).toHaveAttribute("aria-expanded", "false");
     expect(retiredLink()).toBeNull();
   });
 
   it("opens on arriving at one of its collections, showing where the reader is", async () => {
-    renderPanel({ isActive: href => href === RETIRED_LIST });
+    await renderPanel({ isActive: href => href === RETIRED_LIST });
     await waitFor(() =>
       expect(heading("Removed")).toHaveAttribute("aria-expanded", "true")
     );
@@ -759,13 +973,30 @@ describe("ContentPanel — Removed, on one of its pages", () => {
   });
 
   it("is folded again by a press there, and stays folded", async () => {
-    renderPanel({ isActive: href => href === RETIRED_LIST });
+    // Answered, so the press is sent after arriving's change, and the
+    // answers drawn cannot open it again either.
+    serverKeeping(preferences());
+    await renderPanel({ isActive: href => href === RETIRED_LIST });
     await waitFor(() =>
       expect(heading("Removed")).toHaveAttribute("aria-expanded", "true")
     );
     fireEvent.click(heading("Removed"));
+    // The fold is drawn from the person's preferences, which the query hands
+    // to the panel on the next tick, not within the click.
+    await waitFor(() =>
+      expect(heading("Removed")).toHaveAttribute("aria-expanded", "false")
+    );
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(2));
+    await settle();
     expect(heading("Removed")).toHaveAttribute("aria-expanded", "false");
-    await new Promise(resolve => setTimeout(resolve, 0));
-    expect(heading("Removed")).toHaveAttribute("aria-expanded", "false");
+    // Arriving sent it opened; the press sent it folded again, and nothing
+    // after it opened it once more.
+    expect(api.patch).toHaveBeenCalledTimes(2);
+    expect(api.patch).toHaveBeenNthCalledWith(1, MY_PREFERENCES_PATH, {
+      contentFolds: { "removed:open": true },
+    });
+    expect(api.patch).toHaveBeenNthCalledWith(2, MY_PREFERENCES_PATH, {
+      contentFolds: { "removed:open": false },
+    });
   });
 });
