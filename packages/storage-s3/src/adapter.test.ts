@@ -547,6 +547,21 @@ describe("S3StorageAdapter.upload — how long a stored file may be kept", () =>
     }
   });
 
+  it("keeps a setting with any directive besides a lifetime and a scope, as it is", async () => {
+    for (const configured of [
+      "public, max-age=3600, no-transform",
+      "public, max-age=3600, stale-while-revalidate=60",
+      "max-age=3600, immutable",
+      "public, max-age=3600, stale-if-error=600",
+      "public, max-age=3600, x-cdn-hint=edge",
+    ]) {
+      uploaded.length = 0;
+      expect(await cacheHeaderOf(configured, true), configured).toBe(
+        configured
+      );
+    }
+  });
+
   it("reads a private directive that names fields as private too", async () => {
     expect(await cacheHeaderOf('private="Set-Cookie", max-age=0', true)).toBe(
       "private, max-age=31536000, immutable"
