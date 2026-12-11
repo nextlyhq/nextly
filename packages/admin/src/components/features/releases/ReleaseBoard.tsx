@@ -355,7 +355,9 @@ function BoardTile({
       </span>{" "}
       {/* The space keeps the readiness words apart from the owner's name in
           the link's name, as the one after the title does. */}
-      <TileReadiness readiness={releaseBoardReadiness(release, tab, readiness)} />
+      <TileReadiness
+        readiness={releaseBoardReadiness(release, tab, readiness)}
+      />
     </Link>
   );
 }

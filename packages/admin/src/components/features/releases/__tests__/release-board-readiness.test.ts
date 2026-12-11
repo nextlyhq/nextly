@@ -87,7 +87,13 @@ describe("a board tile's readiness line", () => {
   it("counts a problem in a document the reader can't view as one to fix", () => {
     const readiness = checked([], {
       hidden: [
-        { scopeKind: "collection", scopeSlug: "pages", count: 2, hard: 2, soft: 0 },
+        {
+          scopeKind: "collection",
+          scopeSlug: "pages",
+          count: 2,
+          hard: 2,
+          soft: 0,
+        },
       ],
     });
     expect(line("scheduled", "upcoming", readiness)).toMatchObject({
@@ -236,9 +242,9 @@ describe("why a stopped release stopped", () => {
     ["NO_AUTHOR", "No author was recorded for 1 document"],
     ["LOCALE_SCOPED", "1 document names a single language"],
   ])("says %s in words", (code, words) => {
-    expect(describeStopReason({ hard: [finding({ memberId: "m1", code })] })).toBe(
-      words
-    );
+    expect(
+      describeStopReason({ hard: [finding({ memberId: "m1", code })] })
+    ).toBe(words);
   });
 
   it("has no one reason for several kinds of problem, a hidden one, an unknown code, or none", () => {
@@ -254,7 +260,13 @@ describe("why a stopped release stopped", () => {
       describeStopReason({
         hard: [finding({ memberId: "m1", code: "NOT_APPROVED" })],
         hidden: [
-          { scopeKind: "collection", scopeSlug: "pages", count: 1, hard: 1, soft: 0 },
+          {
+            scopeKind: "collection",
+            scopeSlug: "pages",
+            count: 1,
+            hard: 1,
+            soft: 0,
+          },
         ],
       })
     ).toBeNull();

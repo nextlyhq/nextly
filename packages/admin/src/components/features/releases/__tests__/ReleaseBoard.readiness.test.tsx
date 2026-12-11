@@ -182,7 +182,9 @@ beforeEach(() => {
 });
 
 function Board() {
-  return <ReleaseBoard onShowTab={() => {}} zoneChoice={useReleaseZoneChoice()} />;
+  return (
+    <ReleaseBoard onShowTab={() => {}} zoneChoice={useReleaseZoneChoice()} />
+  );
 }
 
 const tile = (name: RegExp) => screen.findByRole("link", { name });
@@ -268,7 +270,9 @@ describe("a board tile's readiness", () => {
   it("reads readiness once per column, only for releases with something to check", async () => {
     render(<Board />);
 
-    await waitFor(() => expect(fetchReleasesReadiness).toHaveBeenCalledTimes(3));
+    await waitFor(() =>
+      expect(fetchReleasesReadiness).toHaveBeenCalledTimes(3)
+    );
     const asked = fetchReleasesReadiness.mock.calls.map(([ids]) =>
       [...(ids as string[])].sort()
     );
@@ -313,12 +317,12 @@ describe("a board tile's readiness", () => {
     render(<Board />);
     const upcoming = await screen.findByRole("region", { name: /^Scheduled$/ });
     await waitFor(() => {
-      expect(within(upcoming).getByRole("link", { name: /Autumn/ })).toHaveTextContent(
-        "All 14 ready"
-      );
-      expect(within(upcoming).getByRole("link", { name: /Spring/ })).toHaveTextContent(
-        "1 needs a fix"
-      );
+      expect(
+        within(upcoming).getByRole("link", { name: /Autumn/ })
+      ).toHaveTextContent("All 14 ready");
+      expect(
+        within(upcoming).getByRole("link", { name: /Spring/ })
+      ).toHaveTextContent("1 needs a fix");
       expect(
         within(upcoming).getByRole("link", { name: /Catalogue/ })
       ).toHaveTextContent("Open to check");

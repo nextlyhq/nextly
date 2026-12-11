@@ -370,7 +370,8 @@ const STOP_WORDS: Record<
       "has a field that isn't valid",
       "have fields that aren't valid"
     ),
-  NOT_APPROVED: count => documentsAre(count, "isn't approved", "aren't approved"),
+  NOT_APPROVED: count =>
+    documentsAre(count, "isn't approved", "aren't approved"),
   DOCUMENT_GONE: count =>
     documentsAre(count, "no longer exists", "no longer exist"),
   ENTITY_REMOVED_FROM_CODE: count =>
@@ -388,11 +389,7 @@ const STOP_WORDS: Record<
     `The author of ${documentCount(count)} was deleted or deactivated`,
   NO_AUTHOR: count => `No author was recorded for ${documentCount(count)}`,
   LOCALE_SCOPED: count =>
-    documentsAre(
-      count,
-      "names a single language",
-      "name a single language"
-    ),
+    documentsAre(count, "names a single language", "name a single language"),
 };
 
 /**
