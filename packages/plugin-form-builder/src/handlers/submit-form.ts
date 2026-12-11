@@ -43,6 +43,28 @@ import { checkSpam, type SpamCheckResult } from "./spam-detection";
 // ============================================================
 
 /**
+ * How the submission is created: as `access` says, with the request it
+ * arrived on when there is one, and the signed-in sender named to the
+ * submissions hooks when a public door read one.
+ */
+function createOptions(
+  access: SubmissionAccess,
+  request: Request | undefined,
+  submittedBy: string | undefined
+): SubmissionAccess & {
+  request?: Request;
+  context?: Record<string, string>;
+} {
+  return {
+    ...access,
+    ...(request ? { request } : {}),
+    ...(submittedBy
+      ? { context: { [SUBMITTED_BY_CONTEXT]: submittedBy } }
+      : {}),
+  };
+}
+
+/**
  * Options for submitting a form.
  */
 export interface SubmitFormOptions {
@@ -654,13 +676,7 @@ export async function submitForm(
         // host that closed public submissions configured that on the
         // collection, and a write elevated past it reports a 201 for a
         // submission they had refused.
-        {
-          ...access,
-          ...(request ? { request } : {}),
-          ...(options.submittedBy
-            ? { context: { [SUBMITTED_BY_CONTEXT]: options.submittedBy } }
-            : {}),
-        }
+        createOptions(access, request, options.submittedBy)
       );
     } catch (error) {
       // The form's closing is held again where the submission is stored, the
