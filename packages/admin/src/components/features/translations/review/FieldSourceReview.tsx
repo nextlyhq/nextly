@@ -21,7 +21,11 @@ import type { TranslatedDocument } from "@admin/lib/navigation/translation-addre
 import type { SourceChange } from "@admin/services/sourceReviewApi";
 
 import { fieldText } from "./field-text";
-import { OutOfDateReview, type ReviewLanguage } from "./OutOfDateReview";
+import {
+  OutOfDateReview,
+  type OutOfDateReviewProps,
+  type ReviewLanguage,
+} from "./OutOfDateReview";
 import { useSourceReview, type SourceReview } from "./useSourceReview";
 
 export interface FieldSourceReviewProps {
@@ -110,6 +114,36 @@ function ReviewState({ review }: { review: SourceReview }): JSX.Element {
   );
 }
 
+/**
+ * Whether the translation shown has moved since the read landed: the read
+ * fingerprints the translation as it stood when it landed, so where the
+ * form's stored value moves under an open review (another editor's save
+ * reaching the page), keeping waits for a read that names what is shown now.
+ * A person's own typing moves the value, not the stored one.
+ */
+function useMovedSinceRead(review: SourceReview, stored: unknown): boolean {
+  const readAt = useRef<{ at: unknown; landedAt: number } | undefined>(
+    undefined
+  );
+  const [moved, setMoved] = useState(false);
+  useEffect(() => {
+    if (review.change === undefined) return;
+    if (readAt.current?.landedAt !== review.landedAt) {
+      // A read landed: it names the stored value as it stands now.
+      readAt.current = { at: stored, landedAt: review.landedAt };
+      setMoved(false);
+      return;
+    }
+    if (readAt.current.at !== stored) {
+      // What is shown moved since the read: re-read, so keeping names it.
+      readAt.current = { ...readAt.current, at: stored };
+      setMoved(true);
+      review.retry();
+    }
+  }, [review, stored]);
+  return moved;
+}
+
 /** The versions side by side, with what can be done about them. */
 function Comparison({
   change,
@@ -130,39 +164,12 @@ function Comparison({
   // Stored, whatever is being typed over it: read through the field's path,
   // as the form keeps a container's values nested.
   const stored: unknown = get(formState.defaultValues, name);
-  // What the read named and what is shown must be the same thing: the read
-  // fingerprints the translation as it stood when it landed, so where the
-  // form's stored value moves under an open review (another editor's save
-  // reaching the page), keeping waits for a read that names what is shown
-  // now. A person's own typing moves the value, not the stored one.
-  const readAt = useRef<{ at: unknown; landedAt: number } | undefined>(
-    undefined
-  );
-  const [moved, setMoved] = useState(false);
-  useEffect(() => {
-    if (review.change === undefined) return;
-    if (readAt.current?.landedAt !== review.landedAt) {
-      // A read landed: it names the stored value as it stands now.
-      readAt.current = { at: stored, landedAt: review.landedAt };
-      setMoved(false);
-      return;
-    }
-    if (readAt.current.at !== stored) {
-      // What is shown moved since the read: re-read, so keeping names it.
-      readAt.current = { ...readAt.current, at: stored };
-      setMoved(true);
-      review.retry();
-    }
-  }, [review, stored]);
+  const moved = useMovedSinceRead(review, stored);
   return (
     <>
       <OutOfDateReview
         fieldLabel={label}
-        source={{
-          language: shown.languageOf(change.sourceLocale),
-          before: change.available ? fieldText(change.before, type) : null,
-          after: fieldText(change.after, type),
-        }}
+        source={sourceSides(change, type, shown)}
         translation={{
           language: shown.target,
           text: fieldText(changed ? stored : value, type),
@@ -176,12 +183,31 @@ function Comparison({
           ? {}
           : { suggested: shown.suggested })}
       />
-      {changed && !shown.readOnly ? (
-        <p className="mt-3 text-xs text-muted-foreground">
-          You&apos;ve changed this translation. Saving it marks it up to date.
-        </p>
-      ) : null}
+      <ChangedNote show={changed && !shown.readOnly} />
     </>
+  );
+}
+
+/** The source as it was and as it is now, in its language's words. */
+function sourceSides(
+  change: SourceChange & { sourceLocale: string },
+  type: string | undefined,
+  shown: FieldSourceReviewProps
+): OutOfDateReviewProps["source"] {
+  return {
+    language: shown.languageOf(change.sourceLocale),
+    before: change.available ? fieldText(change.before, type) : null,
+    after: fieldText(change.after, type),
+  };
+}
+
+/** What saving does, said to a person whose translation the panel holds back. */
+function ChangedNote({ show }: { show: boolean }): JSX.Element | null {
+  if (!show) return null;
+  return (
+    <p className="mt-3 text-xs text-muted-foreground">
+      You&apos;ve changed this translation. Saving it marks it up to date.
+    </p>
   );
 }
 
