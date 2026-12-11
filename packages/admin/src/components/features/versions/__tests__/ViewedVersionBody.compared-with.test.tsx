@@ -17,13 +17,22 @@ import type { FieldDiff, VersionDiff } from "@admin/services/versionApi";
 
 import {
   DocumentHistoryContext,
+  type RestoreAffordance,
   type ViewedVersion,
 } from "../document-history-context";
 
-const { diffMock, baselineMock, listMock } = vi.hoisted(() => ({
+const { diffMock, baselineMock, listMock, navigateMock } = vi.hoisted(() => ({
   diffMock: vi.fn(),
   baselineMock: vi.fn(),
   listMock: vi.fn(),
+  navigateMock: vi.fn(),
+}));
+
+// The address the picker keeps is the real one; leaving for another page is
+// recorded instead.
+vi.mock("@admin/lib/navigation", async importOriginal => ({
+  ...(await importOriginal<typeof import("@admin/lib/navigation")>()),
+  navigateTo: (...a: unknown[]) => navigateMock(...a),
 }));
 
 vi.mock("@admin/services/versionApi", async importOriginal => {
@@ -46,6 +55,7 @@ vi.mock(
 );
 
 import { ViewedVersionBody } from "../viewed-version-host";
+import { versionsHref } from "../versions-href";
 
 const scope = { kind: "collection" as const, slug: "posts", entryId: "e1" };
 
@@ -168,13 +178,13 @@ function at(address: string) {
 }
 const search = () => new URLSearchParams(window.location.search);
 
-function renderVersion() {
+function renderVersion(restore: RestoreAffordance | null = null) {
   return render(
     <DocumentHistoryContext.Provider
       value={{
         viewing,
         setViewing: () => {},
-        restore: null,
+        restore,
         setRestore: () => {},
       }}
     >
@@ -215,6 +225,7 @@ const changedCards = () =>
     .filter(label => label?.endsWith(", changed"));
 
 beforeEach(() => {
+  navigateMock.mockReset();
   diffMock.mockReset();
   baselineMock.mockReset();
   listMock.mockReset();
@@ -438,6 +449,50 @@ describe("a past version's Compared with picker", () => {
       expect.stringMatching(/^Version 1 · /),
     ]);
     expect(all).not.toContain("Load older versions");
+  });
+
+  it("opens the full comparison of the pair on screen, the chosen baseline's included", async () => {
+    // Where the history steps aside, the bar carries its links; its own one
+    // knows the version before.
+    const historyLink = vi.fn();
+    renderVersion({
+      canRestore: false,
+      request: () => {},
+      returnToCurrent: () => {},
+      backToHistory: () => {},
+      compare: historyLink,
+    });
+    await screen.findByText("2 of 4 fields changed");
+    const open = () =>
+      within(comparisonBar()).getByRole("button", {
+        name: "Open full comparison",
+      });
+
+    await userEvent.click(open());
+    expect(historyLink).toHaveBeenCalledTimes(1);
+    expect(navigateMock).not.toHaveBeenCalled();
+
+    await openChoices("Currently published");
+    await userEvent.click(
+      screen.getByRole("option", { name: "Currently published" })
+    );
+    await screen.findByText("3 of 4 fields changed");
+    await userEvent.click(open());
+    expect(navigateMock).toHaveBeenLastCalledWith(
+      versionsHref(scope, { from: 1, to: 4 }, null)
+    );
+
+    // A newer baseline: oldest first, as the bar reads it.
+    await openChoices("Current draft");
+    await userEvent.click(
+      screen.getByRole("option", { name: "Current draft" })
+    );
+    await screen.findByText("1 of 4 fields changed");
+    await userEvent.click(open());
+    expect(navigateMock).toHaveBeenLastCalledWith(
+      versionsHref(scope, { from: 4, to: 6 }, null)
+    );
+    expect(historyLink).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the baseline across a reload: the address names it", async () => {

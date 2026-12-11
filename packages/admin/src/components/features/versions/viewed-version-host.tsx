@@ -46,6 +46,7 @@ import {
   computeMainFields,
   type TakeoverType,
 } from "@admin/lib/builder/takeoverLayout";
+import { navigateTo } from "@admin/lib/navigation";
 import { cn } from "@admin/lib/utils";
 import type { VersionDiff, VersionScope } from "@admin/services/versionApi";
 
@@ -104,6 +105,7 @@ import {
   type VersionFieldRestore,
 } from "./VersionChangesForm";
 import { VersionComparisonBar } from "./VersionComparisonBar";
+import { versionsHref } from "./versions-href";
 import { WithheldFieldsProvider } from "./withheld-fields-context";
 
 /**
@@ -957,6 +959,25 @@ function useCompareChoices(
 }
 
 /**
+ * "Open full comparison": the comparison on screen, on its own page. With the
+ * version before it compared, the history's own link (which knows that pair
+ * even before the bar does); with another baseline chosen, the pair the bar
+ * shows, oldest first, so the page opens on what the reader was reading.
+ * Offered only where the history offers it.
+ */
+function fullComparisonOf(
+  viewing: ViewedVersion,
+  compare: ComparisonFrom,
+  pair: { from: number; to: number } | null,
+  historyLink: (() => void) | undefined
+): (() => void) | undefined {
+  if (historyLink === undefined) return undefined;
+  if (compare === PREVIOUS_BASELINE || pair === null) return historyLink;
+  const href = versionsHref(viewing.scope, pair, viewing.locale);
+  return () => navigateTo(href);
+}
+
+/**
  * One version on screen: its comparison bar, its fields, and on a phone its
  * actions at the bottom. Keyed by the version, so choosing another starts at
  * its first change with its unchanged fields folded.
@@ -1058,7 +1079,12 @@ function ViewedVersionFrame({
               currentLabel={currentChangeLabel}
               onMove={move}
               onBackToHistory={restore?.backToHistory}
-              onOpenComparison={restore?.compare}
+              onOpenComparison={fullComparisonOf(
+                viewing,
+                compare,
+                pair,
+                restore?.compare
+              )}
               onCompareCurrent={restore?.compareCurrent}
             />
           </VersionBanner>
