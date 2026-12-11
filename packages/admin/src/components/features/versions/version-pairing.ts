@@ -260,7 +260,7 @@ const CHOICE_LABEL: Readonly<Record<string, string>> = {
 };
 
 /** A baseline as a picker names it: "Current draft", "Since approved". */
-export function baselineChoiceLabel(name: ServerBaseline): string {
+function baselineChoiceLabel(name: ServerBaseline): string {
   return CHOICE_LABEL[name] ?? baselineLabel(name);
 }
 

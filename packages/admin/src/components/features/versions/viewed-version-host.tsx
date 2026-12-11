@@ -16,6 +16,7 @@
  * @module components/features/versions/viewed-version-host
  */
 
+import type { UseQueryResult } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import type { FieldConfig } from "nextly/config";
 import { useMemo, useState, type ReactNode, type JSX } from "react";
@@ -46,7 +47,7 @@ import {
   type TakeoverType,
 } from "@admin/lib/builder/takeoverLayout";
 import { cn } from "@admin/lib/utils";
-import type { VersionScope } from "@admin/services/versionApi";
+import type { VersionDiff, VersionScope } from "@admin/services/versionApi";
 
 import { ChangeMoveStatus } from "./ChangeNav";
 import {
@@ -555,6 +556,75 @@ interface ViewedComparison {
   retry: () => void;
 }
 
+/** The server baseline a choice names, or null for the default or a number. */
+function namedBaselineOf(compare: ComparisonFrom): string | null {
+  return typeof compare === "string" && compare !== PREVIOUS_BASELINE
+    ? compare
+    : null;
+}
+
+/**
+ * The version a choice names by number, or null. A version compared with
+ * itself says nothing, so an address naming the shown version reads as the
+ * default.
+ */
+function chosenVersionOf(
+  compare: ComparisonFrom,
+  shown: number
+): number | null {
+  return typeof compare === "number" && compare !== shown ? compare : null;
+}
+
+/** The version the server's answer compares the shown one with, once it is in. */
+function answeredVersionOf(
+  answer: UseQueryResult<VersionDiff, Error> | undefined,
+  shown: number
+): number | null {
+  const data = answer?.data;
+  return data !== undefined && data.to === shown ? data.from : null;
+}
+
+/** The version before the shown one, where the history knows it. */
+function predecessorVersionOf(viewing: ViewedVersion): number | null {
+  return viewing.comparedWith.kind === "version"
+    ? viewing.comparedWith.versionNo
+    : null;
+}
+
+/** What the bar says it compares with, as the history pairs it. */
+function comparedWithOf(
+  viewing: ViewedVersion,
+  chosen: boolean,
+  baseline: number | null
+): Predecessor {
+  if (!chosen) return viewing.comparedWith;
+  return baseline !== null
+    ? { kind: "version", versionNo: baseline }
+    : { kind: "unknown" };
+}
+
+/**
+ * Two versions oldest first, as the comparison page reads a change: a
+ * baseline newer than the version on screen reads as what happened since it.
+ */
+function oldestFirst(
+  baseline: number | null,
+  shown: number
+): { from: number; to: number } | null {
+  return baseline === null
+    ? null
+    : { from: Math.min(baseline, shown), to: Math.max(baseline, shown) };
+}
+
+/** Why the server has nothing for a named baseline, or whether it failed. */
+function answerTroubleOf(
+  answer: UseQueryResult<VersionDiff, Error> | undefined
+): { refusal?: string; failed: boolean } {
+  if (answer?.isError !== true) return { failed: false };
+  const refusal = baselineRefusalOf(answer.error);
+  return refusal !== undefined ? { refusal, failed: false } : { failed: true };
+}
+
 /**
  * Resolves the "Compared with" choice to the version it names: the one before
  * the shown version (the default), a version by number, or the version a
@@ -565,59 +635,33 @@ function useViewedComparison(
   compare: ComparisonFrom,
   offered: ReturnType<typeof useOfferedBaselines>
 ): ViewedComparison {
-  const named =
-    typeof compare === "string" && compare !== PREVIOUS_BASELINE
-      ? compare
-      : null;
+  const shown = viewing.versionNo;
+  const named = namedBaselineOf(compare);
   // A baseline the picker does not ask about (one a link names, say) is asked
   // on its own; the candidates' answers are already in hand.
   const ownAsk = named !== null && !CANDIDATE_BASELINES.includes(named);
   const own = useBaselineDiffFor(viewing, ownAsk ? named : null);
   const answer =
     named === null ? undefined : ownAsk ? own : offered.answers[named];
-  const shown = viewing.versionNo;
-  const retry = () => void answer?.refetch();
-  // A version compared with itself says nothing: an address that names the
-  // shown version is read as the default.
-  const version =
-    typeof compare === "number" && compare !== shown ? compare : null;
+  const version = chosenVersionOf(compare, shown);
 
-  let baseline: number | null;
-  if (named !== null) {
-    const data = answer?.data;
-    baseline = data !== undefined && data.to === shown ? data.from : null;
-  } else if (version !== null) {
-    baseline = version;
-  } else {
-    baseline =
-      viewing.comparedWith.kind === "version"
-        ? viewing.comparedWith.versionNo
-        : null;
-  }
-  const comparedWith: Predecessor =
-    named === null && version === null
-      ? viewing.comparedWith
-      : baseline !== null
-        ? { kind: "version", versionNo: baseline }
-        : { kind: "unknown" };
-  const refusal =
-    named !== null && answer?.isError
-      ? baselineRefusalOf(answer.error)
-      : undefined;
+  const baseline =
+    named !== null
+      ? answeredVersionOf(answer, shown)
+      : (version ?? predecessorVersionOf(viewing));
+  const trouble = answerTroubleOf(answer);
+  const seeded = named !== null && baseline !== null && baseline < shown;
   return {
-    comparedWith,
-    // Oldest first, as the comparison page reads a change: a baseline newer
-    // than the version on screen reads as what happened since it.
-    pair:
-      baseline === null
-        ? null
-        : { from: Math.min(baseline, shown), to: Math.max(baseline, shown) },
-    ...(named !== null && baseline !== null && baseline < shown
-      ? { seededBy: named }
-      : {}),
-    ...(refusal !== undefined ? { refusal } : {}),
-    failed: named !== null && answer?.isError === true && refusal === undefined,
-    retry,
+    comparedWith: comparedWithOf(
+      viewing,
+      named !== null || version !== null,
+      baseline
+    ),
+    pair: oldestFirst(baseline, shown),
+    ...(seeded && named !== null ? { seededBy: named } : {}),
+    ...(trouble.refusal !== undefined ? { refusal: trouble.refusal } : {}),
+    failed: trouble.failed,
+    retry: () => void answer?.refetch(),
   };
 }
 

@@ -34,7 +34,7 @@ export const VERSION_PARAM = "version";
  * name (`draft`, `published`, …) or a version's number. Absent, it is
  * compared with the version before it.
  */
-export const COMPARE_PARAM = "compare";
+const COMPARE_PARAM = "compare";
 /**
  * Set by the comparison page's "Restore…": opens the restore list for the
  * version the address names, once, in the editor that takes the values. `1`
