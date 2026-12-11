@@ -82,12 +82,6 @@ function secondLine(person: InboxPerson): string | null {
   return person.name?.trim() ? person.email?.trim() || null : null;
 }
 
-/** An add button's spoken name: its visible lines, after "Add". */
-function addLabel(person: InboxPerson): string {
-  const email = secondLine(person);
-  return `Add ${personLabel(person)}${email ? `, ${email}` : ""}`;
-}
-
 /** How many people are chosen, in words. */
 function chosenCountText(count: number): string {
   if (count === 0) return "No one chosen";
@@ -283,14 +277,16 @@ function ChosenChips({
             : personLabel(person);
         return (
           <li key={chosen}>
+            {/* Grows with a long name, which wraps rather than spilling past
+                the chip on a narrow screen. */}
             <Badge
               variant="outline"
-              className="gap-1 py-0.5 pl-2 pr-1 text-xs font-medium"
+              className="h-auto min-h-[22px] max-w-full gap-1 py-0.5 pl-2 pr-1 text-xs font-medium"
             >
-              {label}
+              <span className="min-w-0 break-words">{label}</span>
               <button
                 type="button"
-                className="rounded-sm p-0.5 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="shrink-0 rounded-sm p-0.5 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 aria-label={waiting ? "Remove this person" : `Remove ${label}`}
                 onClick={() => onRemove(chosen)}
               >
@@ -357,13 +353,15 @@ function AddList({
         <li key={person.id}>
           <button
             type="button"
-            // Named outright: a name built from a hidden "Add " span and the
-            // lines below it loses the space between them.
-            aria-label={addLabel(person)}
             className="flex w-full flex-col items-start px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             onClick={() => onAdd(person)}
           >
-            <span className="font-medium">{personLabel(person)}</span>
+            {/* Named by what it shows, after a hidden "Add": the space is a
+                text node of its own, since a name computed from the hidden
+                span alone can drop its trailing space ("AddAda"). */}
+            <span className="font-medium">
+              <span className="sr-only">Add</span> {personLabel(person)}
+            </span>
             {secondLine(person) ? (
               <span className="text-xs text-muted-foreground">
                 {secondLine(person)}
