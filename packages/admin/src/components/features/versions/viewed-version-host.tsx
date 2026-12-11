@@ -500,7 +500,7 @@ function baselineOf(viewing: ViewedVersion): number | null {
  * server names a removed field by the content type as it is now, whichever
  * pair holds it. None for a version that is both, the only one in its language.
  */
-export function removedFieldsPairOf(viewing: ViewedVersion | null): {
+function removedFieldsPairOf(viewing: ViewedVersion | null): {
   from: number | null;
   to: number | null;
 } {
