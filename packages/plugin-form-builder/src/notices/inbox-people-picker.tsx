@@ -72,7 +72,7 @@ async function readPeople(search: string): Promise<PeopleAnswer> {
  * `undefined` is a chosen id the route no longer returns: the user is gone or
  * no longer active, and the chip stays so it can be removed.
  */
-export function personLabel(person: InboxPerson | undefined): string {
+function personLabel(person: InboxPerson | undefined): string {
   if (person === undefined) return "Removed user";
   return person.name?.trim() || person.email?.trim() || "Unnamed person";
 }
@@ -89,7 +89,7 @@ function addLabel(person: InboxPerson): string {
 }
 
 /** How many people are chosen, in words. */
-export function chosenCountText(count: number): string {
+function chosenCountText(count: number): string {
   if (count === 0) return "No one chosen";
   return count === 1 ? "1 person chosen" : `${count} people chosen`;
 }
@@ -122,16 +122,33 @@ export interface InboxPeoplePickerProps {
   describedBy?: string;
 }
 
-export function InboxPeoplePicker({
-  value,
-  onChange,
-  id,
-  describedBy,
-}: InboxPeoplePickerProps): JSX.Element {
-  // Everyone either answer has named, by id: chips and results read from it.
+/** What the people route has said about the chosen ids and the search. */
+interface InboxPeopleState {
+  /** Refused: this person may not see users. */
+  forbidden: boolean;
+  /** Everyone either answer has named, by id: chips and results read from it. */
+  known: Readonly<Record<string, InboxPerson>>;
+  /**
+   * Chosen ids a lookup has answered for, found or not; one answered and not
+   * known is a removed user.
+   */
+  answered: ReadonlySet<string>;
+  /** The lookup of the chosen ids failed. */
+  lookupFailed: boolean;
+  /** The search text typed. */
+  query: string;
+  setQuery: (query: string) => void;
+  /** The search text a request was sent for, once typing settled. */
+  applied: string;
+  /** This search's answer; `null` while it is in flight. */
+  search: PeopleAnswer | null;
+  /** Repeats whichever request failed. */
+  retry: () => void;
+}
+
+/** Reads the chosen ids' names and the search's people from the route. */
+function useInboxPeople(value: readonly string[]): InboxPeopleState {
   const [known, setKnown] = useState<Readonly<Record<string, InboxPerson>>>({});
-  // Chosen ids a lookup has answered for, found or not; one answered and not
-  // known is a removed user.
   const [answered, setAnswered] = useState<ReadonlySet<string>>(
     () => new Set()
   );
@@ -208,7 +225,158 @@ export function InboxPeoplePicker({
     };
   }, [applied, forbidden, searchKey]);
 
-  if (forbidden) {
+  // An answer to an earlier search or attempt is not this search's answer.
+  const search =
+    searchAnswer !== null && searchAnswer.key === searchKey
+      ? searchAnswer.answer
+      : null;
+  const retry = () => {
+    setLookupFailed(false);
+    setAttempt(current => current + 1);
+  };
+
+  return {
+    forbidden,
+    known,
+    answered,
+    lookupFailed,
+    query,
+    setQuery,
+    applied,
+    search,
+    retry,
+  };
+}
+
+/** The chosen people as removable chips, or "No one chosen". */
+function ChosenChips({
+  value,
+  known,
+  answered,
+  onRemove,
+}: {
+  value: readonly string[];
+  known: InboxPeopleState["known"];
+  answered: InboxPeopleState["answered"];
+  onRemove: (id: string) => void;
+}): JSX.Element {
+  if (value.length === 0) {
+    return (
+      <p className="text-sm text-muted-foreground">{chosenCountText(0)}</p>
+    );
+  }
+  return (
+    <ul aria-label="People chosen" className="flex flex-wrap gap-1.5">
+      {value.map(chosen => {
+        const person = known[chosen];
+        // Not yet answered for: neither a name nor "removed" is known.
+        const waiting = person === undefined && !answered.has(chosen);
+        const label = waiting ? "Loading…" : personLabel(person);
+        return (
+          <li key={chosen}>
+            <Badge
+              variant="outline"
+              className="gap-1 py-0.5 pl-2 pr-1 text-xs font-medium"
+            >
+              {label}
+              <button
+                type="button"
+                className="rounded-sm p-0.5 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                aria-label={waiting ? "Remove this person" : `Remove ${label}`}
+                onClick={() => onRemove(chosen)}
+              >
+                <X className="h-3 w-3" aria-hidden="true" />
+              </button>
+            </Badge>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** A failure with "Try again", or that the search is loading. */
+function SearchStatus({
+  failed,
+  loading,
+  onRetry,
+}: {
+  failed: boolean;
+  loading: boolean;
+  onRetry: () => void;
+}): JSX.Element {
+  return (
+    // Announced as it changes, so a screen reader hears the search settle.
+    <div role="status" aria-live="polite">
+      {failed ? (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-destructive">
+          <span>{INBOX_PEOPLE_FAILED}</span>
+          <Button type="button" size="sm" variant="outline" onClick={onRetry}>
+            Try again
+          </Button>
+        </div>
+      ) : loading ? (
+        <p className="text-xs text-muted-foreground">Loading people…</p>
+      ) : null}
+    </div>
+  );
+}
+
+/** The search's people not yet chosen, each a button that adds them. */
+function AddList({
+  people,
+  applied,
+  onAdd,
+}: {
+  people: readonly InboxPerson[];
+  applied: string;
+  onAdd: (person: InboxPerson) => void;
+}): JSX.Element {
+  if (people.length === 0) {
+    return (
+      <p className="text-xs text-muted-foreground">
+        {applied ? `No one matches "${applied}".` : "No one to add."}
+      </p>
+    );
+  }
+  return (
+    <ul
+      aria-label="People to add"
+      className="flex max-h-64 w-full flex-col divide-y divide-border overflow-y-auto rounded-md border border-border sm:w-72"
+    >
+      {people.map(person => (
+        <li key={person.id}>
+          <button
+            type="button"
+            // Named outright: a name built from a hidden "Add " span and the
+            // lines below it loses the space between them.
+            aria-label={addLabel(person)}
+            className="flex w-full flex-col items-start px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            onClick={() => onAdd(person)}
+          >
+            <span className="font-medium">{personLabel(person)}</span>
+            {secondLine(person) ? (
+              <span className="text-xs text-muted-foreground">
+                {secondLine(person)}
+              </span>
+            ) : null}
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function InboxPeoplePicker({
+  value,
+  onChange,
+  id,
+  describedBy,
+}: InboxPeoplePickerProps): JSX.Element {
+  const people = useInboxPeople(value);
+  const { search } = people;
+
+  if (people.forbidden) {
     return (
       <div className="space-y-1">
         <p className="text-sm">{chosenCountText(value.length)}</p>
@@ -220,63 +388,21 @@ export function InboxPeoplePicker({
   }
 
   const atLimit = value.length >= INBOX_RECIPIENTS_MAX;
-  // An answer to an earlier search or attempt is not this search's answer.
-  const search =
-    searchAnswer !== null && searchAnswer.key === searchKey
-      ? searchAnswer.answer
-      : null;
-  const searchLoading = search === null;
-  const failed = lookupFailed || search?.kind === "failed";
-  const addable =
-    search?.kind === "people"
-      ? search.people.filter(person => !value.includes(person.id))
-      : [];
-
   const add = (person: InboxPerson) => {
     if (atLimit || value.includes(person.id)) return;
     onChange([...value, person.id]);
   };
   const remove = (removed: string) =>
     onChange(value.filter(each => each !== removed));
-  const retry = () => {
-    setLookupFailed(false);
-    setAttempt(current => current + 1);
-  };
 
   return (
     <div className="flex flex-col gap-3">
-      {value.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{chosenCountText(0)}</p>
-      ) : (
-        <ul aria-label="People chosen" className="flex flex-wrap gap-1.5">
-          {value.map(chosen => {
-            const person = known[chosen];
-            // Not yet answered for: neither a name nor "removed" is known.
-            const waiting = person === undefined && !answered.has(chosen);
-            const label = waiting ? "Loading…" : personLabel(person);
-            return (
-              <li key={chosen}>
-                <Badge
-                  variant="outline"
-                  className="gap-1 py-0.5 pl-2 pr-1 text-xs font-medium"
-                >
-                  {label}
-                  <button
-                    type="button"
-                    className="rounded-sm p-0.5 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    aria-label={
-                      waiting ? "Remove this person" : `Remove ${label}`
-                    }
-                    onClick={() => remove(chosen)}
-                  >
-                    <X className="h-3 w-3" aria-hidden="true" />
-                  </button>
-                </Badge>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+      <ChosenChips
+        value={value}
+        known={people.known}
+        answered={people.answered}
+        onRemove={remove}
+      />
 
       <div className="flex flex-col gap-1">
         <Input
@@ -284,10 +410,10 @@ export function InboxPeoplePicker({
           type="search"
           aria-describedby={describedBy}
           className="w-full sm:w-72"
-          value={query}
+          value={people.query}
           disabled={atLimit}
           placeholder="Search people by name or email"
-          onChange={event => setQuery(event.target.value)}
+          onChange={event => people.setQuery(event.target.value)}
           onKeyDown={event => {
             // Enter in a search box must not submit the editor's form.
             if (event.key === "Enter") event.preventDefault();
@@ -300,51 +426,18 @@ export function InboxPeoplePicker({
         </p>
       </div>
 
-      {/* Announced as it changes, so a screen reader hears the search settle. */}
-      <div role="status" aria-live="polite">
-        {failed ? (
-          <div className="flex flex-wrap items-center gap-2 text-xs text-destructive">
-            <span>{INBOX_PEOPLE_FAILED}</span>
-            <Button type="button" size="sm" variant="outline" onClick={retry}>
-              Try again
-            </Button>
-          </div>
-        ) : searchLoading && !atLimit ? (
-          <p className="text-xs text-muted-foreground">Loading people…</p>
-        ) : null}
-      </div>
+      <SearchStatus
+        failed={people.lookupFailed || search?.kind === "failed"}
+        loading={search === null && !atLimit}
+        onRetry={people.retry}
+      />
 
       {!atLimit && search?.kind === "people" ? (
-        addable.length === 0 ? (
-          <p className="text-xs text-muted-foreground">
-            {applied ? `No one matches "${applied}".` : "No one to add."}
-          </p>
-        ) : (
-          <ul
-            aria-label="People to add"
-            className="flex max-h-64 w-full flex-col divide-y divide-border overflow-y-auto rounded-md border border-border sm:w-72"
-          >
-            {addable.map(person => (
-              <li key={person.id}>
-                <button
-                  type="button"
-                  // Named outright: a name built from a hidden "Add " span
-                  // and the lines below it loses the space between them.
-                  aria-label={addLabel(person)}
-                  className="flex w-full flex-col items-start px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                  onClick={() => add(person)}
-                >
-                  <span className="font-medium">{personLabel(person)}</span>
-                  {secondLine(person) ? (
-                    <span className="text-xs text-muted-foreground">
-                      {secondLine(person)}
-                    </span>
-                  ) : null}
-                </button>
-              </li>
-            ))}
-          </ul>
-        )
+        <AddList
+          people={search.people.filter(person => !value.includes(person.id))}
+          applied={people.applied}
+          onAdd={add}
+        />
       ) : null}
     </div>
   );
