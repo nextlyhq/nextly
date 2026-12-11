@@ -2140,7 +2140,7 @@ export class ReleasesRepository {
       tx
     );
     if (recorded.created && recorded.id !== null) {
-      await enqueueReleaseNoticeEmail(tx, recorded.id, new Date());
+      await enqueueReleaseNoticeEmail(tx, notice.kind, recorded.id, new Date());
     }
   }
 
@@ -2289,7 +2289,7 @@ export class ReleasesRepository {
         tx
       );
       if (!recorded.created || recorded.id === null) continue;
-      await enqueueReleaseNoticeEmail(tx, recorded.id, new Date());
+      await enqueueReleaseNoticeEmail(tx, kind, recorded.id, new Date());
       created += 1;
     }
     return created;

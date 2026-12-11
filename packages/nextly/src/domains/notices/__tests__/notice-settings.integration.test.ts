@@ -12,6 +12,10 @@
  * settings go with their account, even on a SQLite database whose foreign
  * keys are off, where the table's cascade never runs.
  *
+ * The site sends email (a default provider is set up), since what a person
+ * may choose for a critical kind depends on it; one case boots a site that
+ * cannot, where a critical kind is always in the app whatever is stored.
+ *
  * Runs against whichever dialects the integration run configures; CI covers
  * SQLite, PostgreSQL and MySQL.
  */
@@ -31,10 +35,15 @@ import { sendNoticeEmail, type NoticeEmail } from "../notice-email";
 import {
   clearNoticeKindsForTests,
   defineNoticeKind,
+  registeredNoticeKind,
   registerNoticeKind,
   type NoticeKind,
 } from "../notice-kinds";
+import { NoticeSettings, type NoticeSettingsDb } from "../notice-settings";
 import { NoticesService, type NoticesDb } from "../notices-service";
+import { siteSendsEmail } from "../site-sends-email";
+
+import { SENDING_MAILER, sendEmailFrom } from "./fixtures/sending-site";
 
 let current: TestNextly | undefined;
 
@@ -127,11 +136,21 @@ const POSTS = defineCollection({
   fields: [text({ name: "title" })],
 });
 
-/** The instance and its people; the first account made is its super admin. */
+/**
+ * The instance and its people; the first account made is its super admin.
+ * The site sends email unless `sendsEmail` is false, when no provider is
+ * set up at all.
+ */
 async function boot(
-  dialect: TestDialect
+  dialect: TestDialect,
+  { sendsEmail = true }: { sendsEmail?: boolean } = {}
 ): Promise<{ notices: NoticesService; people: Record<string, string> }> {
-  current = await createTestNextly({ dialect, collections: [POSTS] });
+  current = await createTestNextly({
+    dialect,
+    collections: [POSTS],
+    ...(sendsEmail ? { plugins: [SENDING_MAILER] } : {}),
+  });
+  if (sendsEmail) await sendEmailFrom(current);
   const nextly = current.nextly as unknown as {
     users: {
       create: (a: { data: Record<string, unknown> }) => Promise<{
@@ -211,14 +230,23 @@ async function rowsOf(
   );
 }
 
-/** Each stored row's two switches as stored: null where the default is followed. */
-async function storedSwitches(): Promise<
-  Array<[boolean | null, boolean | null]>
-> {
+/**
+ * Each stored row's two switches as stored: null where the default is
+ * followed. Every row, or only those of `kind` where one is named.
+ */
+async function storedSwitches(
+  kind?: string
+): Promise<Array<[boolean | null, boolean | null]>> {
   const rows = await current!.adapter.select<{
     inApp: unknown;
     email: unknown;
-  }>(NOTICE_SETTINGS_TABLE, { columns: ["inApp", "email"] });
+  }>(NOTICE_SETTINGS_TABLE, {
+    columns: ["inApp", "email"],
+    where:
+      kind === undefined
+        ? undefined
+        : { and: [{ column: "kind", op: "=", value: kind }] },
+  });
   const read = (value: unknown): boolean | null =>
     value === null || value === undefined ? null : Boolean(Number(value));
   return rows.map(row => [read(row.inApp), read(row.email)]);
@@ -489,15 +517,21 @@ describe.each(getConfiguredTestDialects())(
         false,
         { inApp: true, email: false },
       ]);
+      // Refused as both off, the rule under test: the site sends email, so
+      // not as a critical kind kept in the app for want of email.
+      const bothOff = {
+        code: "CONFLICT",
+        logContext: { reason: "notice-setting-critical-both-off" },
+      };
       await expect(
         notices.updateSetting(alice, "test.stopped", { inApp: false })
-      ).rejects.toMatchObject({ code: "CONFLICT" });
+      ).rejects.toMatchObject(bothOff);
       await expect(
         notices.updateSetting(alice, "test.stopped", {
           inApp: false,
           email: false,
         })
-      ).rejects.toMatchObject({ code: "CONFLICT" });
+      ).rejects.toMatchObject(bothOff);
       // The refused writes changed nothing.
       expect((await rowsOf(notices, alice))["test.stopped"]).toEqual([
         true,
@@ -516,12 +550,96 @@ describe.each(getConfiguredTestDialects())(
       ]);
       await expect(
         notices.updateSetting(alice, "test.silent", { email: true })
-      ).rejects.toMatchObject({ code: "CONFLICT" });
+      ).rejects.toMatchObject({
+        code: "CONFLICT",
+        logContext: { reason: "notice-setting-never-emailed" },
+      });
       await expect(
         notices.updateSetting(alice, "test.silent", { inApp: false })
-      ).rejects.toMatchObject({ code: "CONFLICT" });
+      ).rejects.toMatchObject(bothOff);
       // Only the critical kind's one allowed change is stored.
       expect(await storedCount()).toBe(1);
+    });
+
+    it("keeps a critical kind in the app on a site that cannot send email: a stored off reads on and locked, turning it off is refused, and its items are listed", async () => {
+      const { notices, people } = await boot(dialect, { sendsEmail: false });
+      const alice = people.alice!;
+      // The control: no provider is set up, and the site says so.
+      expect(await siteSendsEmail()).toBe(false);
+      // In the app off, stored while the site still sent email: another
+      // session that saw it sending, writing the same table.
+      const whileSending = new NoticeSettings(
+        current!.adapter as unknown as NoticeSettingsDb,
+        { siteSendsEmail: async () => true }
+      );
+      // The kind as the service hands it over: read back from the registry.
+      const registered = registeredNoticeKind("test.stopped");
+      expect(registered).toBeDefined();
+      await whileSending.update(alice, registered!, { inApp: false });
+      // A kind that is not critical, turned off here: the rule leaves it off.
+      await notices.updateSetting(alice, "test.assigned", { inApp: false });
+      expect(await storedSwitches("test.stopped")).toEqual([[false, null]]);
+
+      // The stored off reads on, and locked; still the person's own choice.
+      const row = (await notices.settingsOf(alice)).find(
+        each => each.kind === "test.stopped"
+      );
+      expect([row?.inApp, row?.email, row?.locked, row?.overridden]).toEqual([
+        true,
+        true,
+        { inApp: true, email: false },
+        true,
+      ]);
+      expect((await rowsOf(notices, alice))["test.assigned"]).toEqual([
+        false,
+        true,
+      ]);
+
+      // In the app off is refused even with Email on, which a site that
+      // sends email allows; and the refusals write nothing.
+      const noEmail = {
+        code: "CONFLICT",
+        publicMessage:
+          "A critical alert always reaches your Inbox while email isn't set up on this site.",
+        logContext: { reason: "notice-setting-critical-no-email" },
+      };
+      await expect(
+        notices.updateSetting(alice, "test.stopped", { inApp: false })
+      ).rejects.toMatchObject(noEmail);
+      await expect(
+        notices.updateSetting(alice, "test.stopped", {
+          inApp: false,
+          email: true,
+        })
+      ).rejects.toMatchObject(noEmail);
+      expect(await storedSwitches("test.stopped")).toEqual([[false, null]]);
+
+      // Its items are in her Inbox; the kind she turned off stays out.
+      const { id } = await notices.record({
+        kind: stopped,
+        userId: alice,
+        subjectId: "d1",
+        occurrence: "1",
+        data: { title: "Spring" },
+      });
+      await notices.record({
+        kind: assigned,
+        userId: alice,
+        subjectId: "d2",
+        occurrence: "1",
+        data: { title: "Summer" },
+      });
+      const listed = await notices.find({ userId: alice });
+      expect([listed.total, listed.rows.map(each => each.id)]).toEqual([
+        1,
+        [id],
+      ]);
+      expect((await notices.counts(alice)).total).toBe(1);
+      const offered = (await notices.kinds(alice)).map(kind => kind.key);
+      expect([
+        offered.includes("test.stopped"),
+        offered.includes("test.assigned"),
+      ]).toEqual([true, false]);
     });
 
     it.each([
@@ -549,12 +667,14 @@ describe.each(getConfiguredTestDialects())(
           inApp ? [1, 1, 1] : [0, 0, 0]
         );
         expect(offered.includes("test.assigned")).toBe(inApp);
+        // The item is still recorded, and its email follows Email alone.
+        // Asked while it is unread: an email that waits to be read is not
+        // sent once it was.
+        expect(await emailed(id!)).toBe(email);
         // Hidden, it cannot be marked either.
         expect(await notices.markRead({ userId: alice, ids: [id!] })).toBe(
           inApp ? 1 : 0
         );
-        // The item is still recorded, and its email follows Email alone.
-        expect(await emailed(id!)).toBe(email);
         // Turned back on, the item is there again, its read state kept.
         await notices.updateSetting(alice, "test.assigned", { inApp: true });
         const [row] = (await notices.find({ userId: alice })).rows;

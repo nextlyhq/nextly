@@ -19,11 +19,16 @@
  * - A critical kind never has both off: the one left on is locked, and a
  *   write that would turn both off is refused. A critical kind that can never
  *   be emailed is therefore always in the app.
+ * - On a site that cannot send email, a critical kind is always in the app:
+ *   its Email reaches nobody, so In the app is locked on and a write turning
+ *   it off is refused. Where the site sends email, this rule changes nothing.
  *
  * @module domains/notices/notice-settings
  */
+import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import { z } from "zod";
 
+import { isRetryableConflict } from "../../database/retryable-conflict";
 import { NextlyError } from "../../errors";
 import { NOTICE_SETTINGS_TABLE } from "../../schemas/notice-settings/table-name";
 import { uuidV7 } from "../../utils/uuid-v7";
@@ -31,6 +36,7 @@ import type { VersionsWhere, VersionsWhereCondition } from "../versions/db-api";
 
 import {
   isCriticalKind,
+  noticeEmailTiming,
   noticeKindSource,
   type NoticeEmailTiming,
   type NoticeKind,
@@ -38,6 +44,7 @@ import {
   type NoticeSource,
 } from "./notice-kinds";
 import { tabOfIntent, type NoticeTab } from "./notice-query";
+import { siteSendsEmail } from "./site-sends-email";
 
 /** A person's two switches for one kind. */
 export interface NoticeChoice {
@@ -117,6 +124,11 @@ export function namesASwitch(change: NoticeSettingChange): boolean {
 
 /** What the settings read and write through. */
 export interface NoticeSettingsDb {
+  /**
+   * The database's dialect, so a write the database aborted on a deadlock
+   * can be told apart and tried again. Omitted, no write is retried.
+   */
+  readonly dialect?: SupportedDialect;
   tableExists(table: string): Promise<boolean>;
   select<T = unknown>(
     table: string,
@@ -141,7 +153,6 @@ function channelDefaults(kind: NoticeKind<unknown>): {
   emailTiming: NoticeEmailTiming | null;
 } {
   const channels = kind.channels ?? {};
-  const never = channels.email === "never";
   const email = emailUnderRule(
     kind,
     typeof channels.email === "boolean" ? channels.email : true
@@ -153,7 +164,8 @@ function channelDefaults(kind: NoticeKind<unknown>): {
       inApp: isCriticalKind(kind) && !email ? true : (channels.inApp ?? true),
       email,
     },
-    emailTiming: never ? null : (channels.emailTiming ?? "ifUnread"),
+    // The timing the email follows, so the words beside the switch are its own.
+    emailTiming: noticeEmailTiming(kind),
   };
 }
 
@@ -170,12 +182,16 @@ function emailUnderRule(kind: NoticeKind<unknown>, chosen: boolean): boolean {
 
 /**
  * The switches as they stand for a kind: the person's stored choice over the
- * defaults, with the two rules applied, so a row stored before a kind became
- * never-emailed or critical still reads as the rules allow.
+ * defaults, with the rules applied, so a row stored before a kind became
+ * never-emailed or critical, or before the site stopped sending email, still
+ * reads as the rules allow. `sendsEmail` is whether the site can send email:
+ * it moves only a critical kind's In the app, so `true` reads every other
+ * kind the same as the real answer would.
  */
 function effective(
   kind: NoticeKind<unknown>,
-  stored: StoredChoice | undefined
+  stored: StoredChoice | undefined,
+  sendsEmail: boolean
 ): NoticeChoice {
   const { defaults } = channelDefaults(kind);
   // Each switch the person set, and the kind's default for the other.
@@ -184,24 +200,28 @@ function effective(
     email: stored?.email ?? defaults.email,
   };
   const email = emailUnderRule(kind, choice.email);
-  // Never both off for a critical kind: in the app is the one kept.
-  const inApp = isCriticalKind(kind) && !email ? true : choice.inApp;
+  // Never both off for a critical kind, nor only Email on where no email
+  // goes: in the app is the one kept.
+  const inApp =
+    isCriticalKind(kind) && (!email || !sendsEmail) ? true : choice.inApp;
   return { inApp, email };
 }
 
 /**
  * Which switches cannot change now: Email on a kind never emailed, and on a
- * critical kind the one still on when the other is off.
+ * critical kind the one still on when the other is off, and In the app
+ * where the site sends no email.
  */
 function lockedOf(
   kind: NoticeKind<unknown>,
-  choice: NoticeChoice
+  choice: NoticeChoice,
+  sendsEmail: boolean
 ): NoticeSetting["locked"] {
   const never = kind.channels?.email === "never";
   const always = kind.channels?.email === "always";
   const critical = isCriticalKind(kind);
   return {
-    inApp: critical && !choice.email,
+    inApp: critical && (!choice.email || !sendsEmail),
     email: never || always || (critical && !choice.inApp),
   };
 }
@@ -209,10 +229,11 @@ function lockedOf(
 /** A setting row as the section shows it. */
 async function settingOf(
   kind: NoticeKind<unknown>,
-  stored: StoredChoice | undefined
+  stored: StoredChoice | undefined,
+  sendsEmail: boolean
 ): Promise<NoticeSetting> {
   const { defaults, emailTiming } = channelDefaults(kind);
-  const choice = effective(kind, stored);
+  const choice = effective(kind, stored, sendsEmail);
   return {
     kind: kind.key,
     label: kind.label,
@@ -223,7 +244,7 @@ async function settingOf(
     overridden:
       stored !== undefined && (stored.inApp !== null || stored.email !== null),
     emailTiming,
-    locked: lockedOf(kind, choice),
+    locked: lockedOf(kind, choice, sendsEmail),
     emailAlwaysReason:
       kind.channels?.email === "always"
         ? (kind.channels.emailAlwaysReason ?? null)
@@ -261,11 +282,35 @@ interface StoredRow {
  * and resetting them all. Always for the one person named, and only ever over
  * the kinds the caller hands in, which are that person's receivable ones.
  */
+/** How many times a settings write is tried when the database aborts it on a deadlock. */
+const SETTINGS_WRITE_ATTEMPTS = 3;
+
 export class NoticeSettings {
   /** Once seen, the table stays; absence is probed again on each call. */
   private tableKnownPresent = false;
 
-  constructor(private readonly db: NoticeSettingsDb) {}
+  /** Whether the site can send email, asked only where it decides something. */
+  private readonly siteSendsEmail: () => Promise<boolean>;
+
+  constructor(
+    private readonly db: NoticeSettingsDb,
+    deps: { siteSendsEmail?: () => Promise<boolean> } = {}
+  ) {
+    this.siteSendsEmail = deps.siteSendsEmail ?? siteSendsEmail;
+  }
+
+  /**
+   * Whether the site sends email, for reading these kinds: asked only where
+   * one is critical, the only kind its answer moves, and `true` otherwise,
+   * which reads the others the same.
+   */
+  private async sendsEmailFor(
+    kinds: readonly NoticeKind<unknown>[]
+  ): Promise<boolean> {
+    return kinds.some(kind => isCriticalKind(kind))
+      ? this.siteSendsEmail()
+      : true;
+  }
 
   /** This person's stored choices, by kind; none before `nextly migrate`. */
   async stored(userId: string): Promise<Map<string, StoredChoice>> {
@@ -285,36 +330,54 @@ export class NoticeSettings {
   /** Each of these kinds as the person's section shows it, in their order. */
   async list(
     userId: string,
-    kinds: readonly NoticeKind<unknown>[]
+    kinds: readonly NoticeKind<unknown>[],
+    /** Whether the site sends email, where the caller has asked already. */
+    sendsEmail?: boolean
   ): Promise<NoticeSetting[]> {
     const stored = await this.stored(userId);
+    const sending = sendsEmail ?? (await this.sendsEmailFor(kinds));
     return Promise.all(
-      kinds.map(kind => settingOf(kind, stored.get(kind.key)))
+      kinds.map(kind => settingOf(kind, stored.get(kind.key), sending))
     );
   }
 
   /**
    * The keys among `kinds` whose items show in this person's Inbox: In the
-   * app on, by their choice or the kind's default.
+   * app on, by their choice or the kind's default, or by the rules (a
+   * critical kind on a site that sends no email).
    */
   async shownInApp(
     userId: string,
     kinds: readonly NoticeKind<unknown>[]
   ): Promise<NoticeKind<unknown>[]> {
     const stored = await this.stored(userId);
-    return kinds.filter(kind => effective(kind, stored.get(kind.key)).inApp);
+    const shownWhere = (sendsEmail: boolean): NoticeKind<unknown>[] =>
+      kinds.filter(
+        kind => effective(kind, stored.get(kind.key), sendsEmail).inApp
+      );
+    // Read first as though the site sends email; the site is asked only
+    // where that hides a critical kind, the one case its answer can bring
+    // back, so the Inbox's counts and lists rarely wait on it.
+    const shown = shownWhere(true);
+    const hidesCritical = kinds.some(
+      kind => isCriticalKind(kind) && !shown.includes(kind)
+    );
+    return hidesCritical ? shownWhere(await this.siteSendsEmail()) : shown;
   }
 
   /** Whether this person's Email is on for a kind. */
   async emailOn(userId: string, kind: NoticeKind<unknown>): Promise<boolean> {
     const stored = await this.stored(userId);
-    return effective(kind, stored.get(kind.key)).email;
+    // Email reads the same whether the site sends email or not: only In
+    // the app moves with it, so the site is not asked.
+    return effective(kind, stored.get(kind.key), true).email;
   }
 
   /**
    * Save one kind's change for this person, refusing what the rules forbid:
    * Email on for a kind never emailed, Email off for one always emailed,
-   * and both off for a critical kind.
+   * both off for a critical kind, and In the app off for a critical kind
+   * where the site sends no email.
    * A switch set to its default is stored as null and follows it; a row
    * following both defaults is removed rather than stored.
    *
@@ -334,30 +397,30 @@ export class NoticeSettings {
     }
     const named = namedSwitches(change);
     const stored = (await this.stored(userId)).get(kind.key);
-    const shown = effective(kind, stored);
-    refuseForbidden(kind, { ...shown, ...named });
+    const sendsEmail = await this.sendsEmailFor([kind]);
+    const shown = effective(kind, stored, sendsEmail);
+    refuseForbidden(kind, { ...shown, ...named }, sendsEmail);
     const { defaults } = channelDefaults(kind);
     const written = writtenOf(named, stored, shown, defaults);
-    await this.db.upsert(
-      NOTICE_SETTINGS_TABLE,
-      {
-        id: uuidV7(),
-        userId,
-        kind: kind.key,
-        inApp: null,
-        email: null,
-        ...written,
-        updatedAt: new Date(),
-      },
-      {
+    const row = {
+      id: uuidV7(),
+      userId,
+      kind: kind.key,
+      inApp: null,
+      email: null,
+      ...written,
+      updatedAt: new Date(),
+    };
+    await this.retried(() =>
+      this.db.upsert(NOTICE_SETTINGS_TABLE, row, {
         conflictColumns: ["userId", "kind"],
         updateColumns: [...Object.keys(written), "updatedAt"],
-      }
+      })
     );
     await this.settle(userId, kind, defaults);
     // What now stands, read back, since another change may have landed.
     const after = await this.stored(userId);
-    return settingOf(kind, after.get(kind.key));
+    return settingOf(kind, after.get(kind.key), sendsEmail);
   }
 
   /**
@@ -376,28 +439,32 @@ export class NoticeSettings {
     // app back on, the switch the rules keep, judged on the switches as they
     // stand, a null one by its default.
     if (isCriticalKind(kind)) {
-      await this.db.updateCount(
-        NOTICE_SETTINGS_TABLE,
-        { inApp: defaults.inApp ? null : true },
-        {
-          and: [
-            ownRow(userId, kind.key),
-            switchOff("inApp", defaults.inApp),
-            switchOff("email", defaults.email),
-          ],
-        }
+      await this.retried(() =>
+        this.db.updateCount(
+          NOTICE_SETTINGS_TABLE,
+          { inApp: defaults.inApp ? null : true },
+          {
+            and: [
+              ownRow(userId, kind.key),
+              switchOff("inApp", defaults.inApp),
+              switchOff("email", defaults.email),
+            ],
+          }
+        )
       );
     }
     // A row now following both defaults is removed, by one conditional
     // statement, so a change to the other switch landing meanwhile is
     // never taken with it.
-    await this.db.delete(NOTICE_SETTINGS_TABLE, {
-      and: [
-        ownRow(userId, kind.key),
-        { column: "inApp", op: "IS NULL" },
-        { column: "email", op: "IS NULL" },
-      ],
-    });
+    await this.retried(() =>
+      this.db.delete(NOTICE_SETTINGS_TABLE, {
+        and: [
+          ownRow(userId, kind.key),
+          { column: "inApp", op: "IS NULL" },
+          { column: "email", op: "IS NULL" },
+        ],
+      })
+    );
   }
 
   /**
@@ -408,9 +475,35 @@ export class NoticeSettings {
    */
   async reset(userId: string): Promise<number> {
     if (!(await this.tablePresent())) return 0;
-    return this.db.delete(NOTICE_SETTINGS_TABLE, {
-      and: [{ column: "userId", op: "=", value: userId }],
-    });
+    return this.retried(() =>
+      this.db.delete(NOTICE_SETTINGS_TABLE, {
+        and: [{ column: "userId", op: "=", value: userId }],
+      })
+    );
+  }
+
+  /**
+   * One settings write, tried again when the database aborted it on a
+   * deadlock or a serialization failure. MySQL can deadlock two people's,
+   * or one person's two quick, writes to the same row on its unique key;
+   * each write here is one statement whose repeat writes the same thing, so
+   * another attempt is safe. Anything else, or the last attempt, throws.
+   */
+  private async retried<T>(write: () => Promise<T>): Promise<T> {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await write();
+      } catch (error) {
+        const dialect = this.db.dialect;
+        if (
+          attempt >= SETTINGS_WRITE_ATTEMPTS ||
+          dialect === undefined ||
+          !isRetryableConflict(dialect, error)
+        ) {
+          throw error;
+        }
+      }
+    }
   }
 
   private async tablePresent(): Promise<boolean> {
@@ -471,8 +564,15 @@ function writtenOf(
   return written;
 }
 
-/** Refuse a choice the kind's rules do not allow. */
-function refuseForbidden(kind: NoticeKind<unknown>, next: NoticeChoice): void {
+/**
+ * Refuse a choice the kind's rules do not allow, `sendsEmail` saying whether
+ * the site can send email at all.
+ */
+function refuseForbidden(
+  kind: NoticeKind<unknown>,
+  next: NoticeChoice,
+  sendsEmail: boolean
+): void {
   if (kind.channels?.email === "never" && next.email) {
     throw NextlyError.conflict({
       message: "This kind of notification can't be emailed.",
@@ -483,6 +583,18 @@ function refuseForbidden(kind: NoticeKind<unknown>, next: NoticeChoice): void {
     throw NextlyError.conflict({
       message: "This kind of notification is always emailed.",
       logContext: { reason: "notice-setting-always-emailed", kind: kind.key },
+    });
+  }
+  // Asked before both off: where no email goes, In the app off alone would
+  // leave a critical kind reaching nobody, whatever Email says.
+  if (isCriticalKind(kind) && !next.inApp && !sendsEmail) {
+    throw NextlyError.conflict({
+      message:
+        "A critical alert always reaches your Inbox while email isn't set up on this site.",
+      logContext: {
+        reason: "notice-setting-critical-no-email",
+        kind: kind.key,
+      },
     });
   }
   if (isCriticalKind(kind) && !next.inApp && !next.email) {

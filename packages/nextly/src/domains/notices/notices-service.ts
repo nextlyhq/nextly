@@ -43,7 +43,10 @@
  */
 import { createHash } from "node:crypto";
 
-import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
+import type {
+  SupportedDialect,
+  TransactionContext,
+} from "@nextlyhq/adapter-drizzle/types";
 
 import { NextlyError } from "../../errors";
 import { NOTICES_TABLE } from "../../schemas/notices/table-name";
@@ -78,6 +81,7 @@ import {
   type NoticeSetting,
   type NoticeSettingChange,
 } from "./notice-settings";
+import { queueNoticeSummary, summaryTiming } from "./notice-summary-queue";
 
 export { NOTICE_TABS, type NoticeTab } from "./notice-query";
 
@@ -95,9 +99,10 @@ export const NOTICE_PAGE_ORDER = [
 /**
  * What a write needs: the adapter, or its transaction. A write reads the row
  * that stands and changes it in the same place, so a replace stands or falls
- * with the change it reports.
+ * with the change it reports. A notice whose email is summed up queues its
+ * window's summary job on it too, so the job stands or falls with the notice.
  */
-export interface NoticesWriter {
+export interface NoticesWriter extends Pick<TransactionContext, "insert"> {
   upsert<T = unknown>(
     table: string,
     data: Record<string, unknown>,
@@ -471,6 +476,11 @@ export class NoticesService {
     const present =
       tx === undefined ? await this.tablePresent() : this.tableKnownPresent;
     if (!present) return { created: false, id: null };
+    // A notice whose email is summed up queues its summary with it, so the
+    // two are written in one transaction: the caller's, or one of its own.
+    if (tx === undefined && summaryTiming(input.kind) !== null) {
+      return this.deps.db.transaction(own => this.record(input, own));
+    }
 
     const writer = tx ?? this.deps.db;
     const now = new Date();
@@ -509,7 +519,15 @@ export class NoticesService {
     if (stored === null || stored === undefined || stored.id === undefined) {
       return { created: false, id: null };
     }
-    if (stored.id === row.id) return { created: true, id: row.id };
+    if (stored.id === row.id) {
+      await queueNoticeSummary(writer, {
+        kind: input.kind,
+        userId: row.userId,
+        id: row.id,
+        recordedAt: now,
+      });
+      return { created: true, id: row.id };
+    }
     if (input.onRepeat === "keep") return { created: false, id: stored.id };
     const replaced = await this.replaceIfChanged(
       writer,
@@ -517,6 +535,16 @@ export class NoticesService {
       { data, groupKey, updatedAt: now, critical: row.critical },
       { kind: input.kind, reopen: input.onRepeat === "reopen" }
     );
+    // A repeat that reported it anew, unread and open again, is new to the
+    // summary of the window it now stands in; a quiet one is not.
+    if (replaced) {
+      await queueNoticeSummary(writer, {
+        kind: input.kind,
+        userId: input.userId,
+        id: stored.id,
+        recordedAt: now,
+      });
+    }
     return { created: false, id: stored.id, ...(replaced ? { replaced } : {}) };
   }
 
@@ -859,8 +887,12 @@ export class NoticesService {
    *
    * @experimental
    */
-  async settingsOf(userId: string): Promise<NoticeSetting[]> {
-    return this.settings.list(userId, await visibleKinds(userId));
+  async settingsOf(
+    userId: string,
+    /** Whether the site sends email, where the caller has asked already. */
+    sendsEmail?: boolean
+  ): Promise<NoticeSetting[]> {
+    return this.settings.list(userId, await visibleKinds(userId), sendsEmail);
   }
 
   /**

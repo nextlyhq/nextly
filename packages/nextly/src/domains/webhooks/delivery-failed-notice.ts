@@ -223,9 +223,8 @@ export const WEBHOOK_DELIVERY_FAILED_NOTICE: OperationalNoticeKind<FailedDeliver
         ? new Set<string>()
         : webhooksNoLongerDelivering(db, ids);
     },
-    // Its defaults: in the app, and by email at most once an hour. Declared
-    // for when notice emails follow each kind's channels; until then nothing
-    // emails this kind.
+    // Its defaults: in the app, and by email at most once an hour, as one
+    // summary of the hour's failed deliveries to each person it reaches.
     channels: { inApp: true, email: true, emailTiming: "hourly" },
   });
 

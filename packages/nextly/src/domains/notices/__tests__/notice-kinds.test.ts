@@ -131,6 +131,31 @@ describe("a kind's declared intent", () => {
       "a reason for an email that is not always on",
       { intent: "operational", channels: { emailAlwaysReason: "because" } },
     ],
+    // Four timings exist; anything else is no timing at all.
+    [
+      "an email timing that is not one of the four",
+      { channels: { emailTiming: "weekly" } },
+    ],
+    // At once is for an email nobody can turn off: a critical alert's, or one that always goes.
+    [
+      "an activity kind's email sent at once",
+      { channels: { emailTiming: "immediate" } },
+    ],
+    [
+      "an email sent at once on an alert that is not critical",
+      {
+        intent: "operational",
+        channels: { email: true, emailTiming: "immediate" },
+      },
+    ],
+    [
+      "an email sent at once on an alert that says it is not critical",
+      {
+        intent: "operational",
+        critical: false,
+        channels: { email: true, emailTiming: "immediate" },
+      },
+    ],
   ])("refuses %s, even cast past the types", (_what, fields) => {
     expect(() => defineNoticeKind(cast(fields))).toThrow();
   });
@@ -170,6 +195,35 @@ describe("a kind's declared intent", () => {
       criticalWhen: undefined,
     });
     expect(isCriticalItem(every, { late: true })).toBe(true);
+  });
+
+  it.each(["ifUnread", "hourly", "daily"])(
+    "accepts an activity kind whose email goes %s",
+    emailTiming => {
+      const plain = cast({ channels: { email: true, emailTiming } });
+      expect(defineNoticeKind(plain)).toBe(plain);
+    }
+  );
+
+  it("accepts an email sent at once on a critical alert", () => {
+    const alert = cast({
+      intent: "operational",
+      critical: true,
+      channels: { email: true, emailTiming: "immediate" },
+    });
+    expect(defineNoticeKind(alert)).toBe(alert);
+  });
+
+  it("accepts an email sent at once on an alert whose email always goes", () => {
+    const alert = cast({
+      intent: "operational",
+      channels: {
+        email: "always",
+        emailAlwaysReason: "Always sent.",
+        emailTiming: "immediate",
+      },
+    });
+    expect(defineNoticeKind(alert)).toBe(alert);
   });
 
   // Every kind core registers today, by the registrations that register them.

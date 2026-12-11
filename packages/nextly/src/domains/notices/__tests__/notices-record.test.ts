@@ -97,6 +97,8 @@ describe("recording a notice inside the caller's transaction", () => {
       upsert: upsert as unknown as NoticesWriter["upsert"],
       select: async () => [],
       updateCount: async () => 0,
+      // These kinds are not summed up, so nothing is queued on it.
+      insert: vi.fn(async () => []) as unknown as NoticesWriter["insert"],
     };
     return { svc, tableExists, tx, upsert };
   }
@@ -256,6 +258,8 @@ describe("a notices table from before the Inbox's columns", () => {
       upsert: txUpsert as unknown as NoticesWriter["upsert"],
       select: async () => [],
       updateCount: async () => 0,
+      // These kinds are not summed up, so nothing is queued on it.
+      insert: vi.fn(async () => []) as unknown as NoticesWriter["insert"],
     };
     return { svc, upsert, tx, txUpsert };
   }

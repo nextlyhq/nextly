@@ -4,8 +4,9 @@
  * site has turned it off: in every workflow, or in some of them.
  *
  * The site's switch is held where the email is queued, and the person's where
- * it is sent; the email is sent through a capturing provider, so what the
- * person would receive is read as the provider was handed it.
+ * it is sent, an hour after the move; the email is sent through a capturing
+ * provider, so what the person would receive is read as the provider was
+ * handed it.
  *
  * Runs on every configured dialect.
  */
@@ -45,6 +46,7 @@ import {
   versionOf,
 } from "../../workflows/__tests__/helpers/step-harness";
 import { editorial } from "../../workflows/__tests__/helpers/step-workflows";
+import { NOTICE_EMAIL_UNREAD_DELAY_MS } from "../notice-email";
 import type { NoticesService } from "../notices-service";
 
 const EDITORIAL = workflowDefinitionHash(editorial);
@@ -151,10 +153,26 @@ async function approve(
   });
 }
 
+/**
+ * A jobs pass an hour and a minute from now: a workflow notice's email waits
+ * an hour for its notice to be read, so only a pass past that hour runs it.
+ */
 const runJobs = () =>
   runJobsPass(app().adapter, container.get<JobRegistry>("jobRegistry"), {
     retentionMs: null,
+    now: () => new Date(Date.now() + NOTICE_EMAIL_UNREAD_DELAY_MS + 60_000),
   });
+
+/** The state of each workflow notice email job, as the jobs table holds it. */
+async function emailJobStates(): Promise<string[]> {
+  const rows = await app().adapter.select<{ state: unknown }>("nextly_jobs", {
+    columns: ["state"],
+    where: {
+      and: [{ column: "slug", op: "=", value: "workflows:notice-email" }],
+    },
+  });
+  return rows.map(row => String(row.state));
+}
 
 describe.each(getConfiguredTestDialects())(
   "workflow emails under the site's switch and the person's (%s)",
@@ -219,6 +237,8 @@ describe.each(getConfiguredTestDialects())(
       });
       await approve(await postInLegal(), bob);
       await runJobs();
+      // Positive control: the email's job ran, so nothing sent is its answer.
+      expect(await emailJobStates()).toEqual(["done"]);
       expect(sent).toEqual([]);
 
       // Both on: the next approval's email is sent.

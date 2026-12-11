@@ -384,10 +384,10 @@ function workflowNoticeKind(
     key,
     // What a person did that involves the reader: listed in For you.
     intent: "activity",
-    // In the app, and by email as soon as it is recorded: notice emails are
-    // queued at once today, so the settings say so. Once they wait an hour
-    // for the item to be read, this becomes "ifUnread".
-    channels: { inApp: true, email: true, emailTiming: "immediate" },
+    // In the app, and by email an hour after it is recorded if the person has
+    // not read it, marked it Done or seen it otherwise by then: a review step
+    // waits for its reader rather than interrupting them.
+    channels: { inApp: true, email: true, emailTiming: "ifUnread" },
     // Its email goes only where the workflow's own switch for the trigger
     // is on too; this reports that switch to the person's settings.
     siteEmail: () => triggerSiteEmail(trigger),
