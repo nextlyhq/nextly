@@ -40,7 +40,7 @@ const refuser = definePlugin({
   name: "@test/submission-refuser",
   version: "1.0.0",
   nextly: ">=0.0.0",
-  init(ctx) {
+  init: ctx => {
     ctx.hooks.onInTransaction(SUBMISSIONS, () => {
       if (refuse.next) {
         refuse.next = false;
@@ -49,7 +49,14 @@ const refuser = definePlugin({
       }
     });
   },
-} as never);
+});
+
+/** A created row's id, which these collections store as a string. */
+function idOf(item: Record<string, unknown>): string {
+  const id = item.id;
+  if (typeof id !== "string") throw new Error("a created row has no id");
+  return id;
+}
 
 let current: TestNextly | undefined;
 afterEach(async () => {
@@ -129,7 +136,7 @@ describe.each(getConfiguredTestDialects())(
           settings: { inboxRecipients: tell },
         },
       });
-      return (created as { item: { id: string } }).item.id;
+      return idOf(created.item);
     }
 
     /** A submission stored as the site's code stores one, by no one. */
@@ -147,7 +154,7 @@ describe.each(getConfiguredTestDialects())(
           submittedAt: new Date(),
         },
       });
-      return (created as { item: { id: string } }).item.id;
+      return idOf(created.item);
     }
 
     async function sessionOf(t: TestNextly, userId: string): Promise<string> {

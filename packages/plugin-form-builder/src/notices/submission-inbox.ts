@@ -9,7 +9,11 @@
  *
  * @module notices/submission-inbox
  */
-import { defineNoticeKind, type PluginContext } from "@nextlyhq/plugin-sdk";
+import {
+  defineNoticeKind,
+  type NoticeKind,
+  type PluginContext,
+} from "@nextlyhq/plugin-sdk";
 import { z } from "zod";
 
 import { FORM_PAGES } from "../form-pages";
@@ -26,11 +30,17 @@ export const NEW_SUBMISSIONS_KIND_KEY =
  * submission arrived. Nothing a visitor typed, so neither the Inbox nor its
  * email ever carries a submission's answers.
  */
-const newSubmissionData = z.object({
+interface NewSubmissionData {
+  formId: string;
+  formName: string;
+}
+
+// Typed by the interface above, so the published declarations name the data
+// without reading the schema, and the two cannot drift apart.
+const newSubmissionData: z.ZodType<NewSubmissionData> = z.object({
   formId: z.string().min(1),
   formName: z.string(),
 });
-type NewSubmissionData = z.infer<typeof newSubmissionData>;
 
 /** The page of a form that lists its submissions, as the form editor names it. */
 const SUBMISSIONS_PAGE = FORM_PAGES.find(
@@ -51,10 +61,19 @@ export function newSubmissionWords(
   };
 }
 
+/**
+ * The kind, as this plugin declares it: the SDK's declaration, narrowed to
+ * the activity kind that `ctx.notices.record` takes.
+ */
+export type NewSubmissionsKind = Extract<
+  NoticeKind<NewSubmissionData>,
+  { intent: "activity" }
+>;
+
 function buildKind(
   config: ResolvedFormBuilderConfig,
   formsSlugNow: () => string
-) {
+): NewSubmissionsKind {
   return defineNoticeKind({
     key: NEW_SUBMISSIONS_KIND_KEY,
     intent: "activity",
@@ -83,9 +102,6 @@ function buildKind(
     channels: { inApp: true, email: false },
   });
 }
-
-/** The kind, as this plugin declares it. */
-export type NewSubmissionsKind = ReturnType<typeof buildKind>;
 
 /**
  * The forms collection as this site installed it, once `init` knows it: the
