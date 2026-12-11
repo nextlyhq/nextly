@@ -16,11 +16,16 @@
 
 import { useMemo, type JSX } from "react";
 
+import { AlertCircle } from "@admin/components/icons";
 import { Button, Skeleton } from "@admin/components/ui";
 import { Link } from "@admin/components/ui/link";
 import { buildRoute, ROUTES } from "@admin/constants/routes";
-import { useReleaseBoardColumn } from "@admin/hooks/queries/useReleases";
+import {
+  useReleaseBoardColumn,
+  useReleasesReadiness,
+} from "@admin/hooks/queries/useReleases";
 import { useDashboardUser } from "@admin/hooks/useDashboardUser";
+import { cn } from "@admin/lib/utils";
 import type {
   Release,
   ReleaseKind,
@@ -31,7 +36,9 @@ import {
   RELEASE_BOARD_COLUMNS,
   RELEASE_BOARD_LIMIT,
   releaseBoardMore,
+  releaseBoardReadiness,
   releaseBoardWhen,
+  type ReleaseBoardReadiness,
 } from "./release-board";
 import type { ReleaseZoneChoice } from "./release-calendar-zones";
 import {
@@ -45,6 +52,7 @@ import {
   ReleaseStatusBadge,
   SINGLES_HIDDEN_EMPTY,
   SingleDocumentMark,
+  type ReleaseRowReadiness,
 } from "./ReleaseListCells";
 import { useMinuteClock } from "./useMinuteClock";
 
@@ -142,6 +150,7 @@ function BoardColumn({
   // release moves column on the board as soon as it moves tab in the list.
   const read = useReleaseBoardColumn(tab, RELEASE_BOARD_LIMIT, kind);
   const releases = read.data?.items ?? [];
+  const readinessOf = useColumnReadiness(tab, releases, read.dataUpdatedAt);
   const total = read.data?.meta.total;
   const more =
     total === undefined ? 0 : releaseBoardMore(total, releases.length);
@@ -164,6 +173,7 @@ function BoardColumn({
         kind={kind}
         zone={zone}
         now={now}
+        readinessOf={readinessOf}
       />
       {more > 0 ? (
         <Button
@@ -181,6 +191,40 @@ function BoardColumn({
 }
 
 /**
+ * What the checks say about each release in a column, from ONE read, as the
+ * list reads a page: asked only for the releases with something to check (a
+ * release with no documents has nothing to be ready, and in Done nothing is
+ * left to get ready), and asked again whenever the column is read again.
+ */
+function useColumnReadiness(
+  tab: ReleaseListTab,
+  releases: readonly Release[],
+  readAt: number
+): (releaseId: string) => ReleaseRowReadiness {
+  const ids = useMemo(
+    () =>
+      tab === "done"
+        ? []
+        : releases
+            .filter(release => (release.memberCounts?.total ?? 0) > 0)
+            .map(release => release.id),
+    [tab, releases]
+  );
+  const read = useReleasesReadiness(ids, readAt);
+  return useMemo(() => {
+    if (read.isError) return () => ({ status: "failed" });
+    if (read.data === undefined) return () => ({ status: "pending" });
+    const byId = new Map(
+      read.data.items.map(entry => [entry.releaseId, entry])
+    );
+    return (releaseId: string) => ({
+      status: "known",
+      entry: byId.get(releaseId),
+    });
+  }, [read.isError, read.data]);
+}
+
+/**
  * What a column holds under its heading: its releases, or why there are
  * none to draw (still loading, not loaded, or nothing in the tab).
  */
@@ -190,12 +234,14 @@ function BoardColumnBody({
   kind,
   zone,
   now,
+  readinessOf,
 }: {
   read: ReturnType<typeof useReleaseBoardColumn>;
   tab: ReleaseListTab;
   kind: ReleaseKind | undefined;
   zone: ReleaseZoneChoice;
   now: number;
+  readinessOf: (releaseId: string) => ReleaseRowReadiness;
 }) {
   const releases = read.data?.items ?? [];
   if (read.isLoading) {
@@ -236,7 +282,13 @@ function BoardColumnBody({
     <ul className="flex flex-col gap-2">
       {releases.map(release => (
         <li key={release.id}>
-          <BoardTile release={release} tab={tab} zone={zone} now={now} />
+          <BoardTile
+            release={release}
+            tab={tab}
+            zone={zone}
+            now={now}
+            readiness={readinessOf(release.id)}
+          />
         </li>
       ))}
     </ul>
@@ -245,20 +297,23 @@ function BoardColumnBody({
 
 /**
  * One release: its title (marked when it holds one document, as its row in
- * the list is), when it moves, its documents and its owner. Where
- * the column alone does not say how it stands (stopped or overdue, published
- * or cancelled), its status as the list draws it.
+ * the list is), when it moves, its documents and its owner, and one line on
+ * whether it is ready, or why it stopped. Where the column alone does not say
+ * how it stands (stopped or overdue, published or cancelled), its status as
+ * the list draws it.
  */
 function BoardTile({
   release,
   tab,
   zone,
   now,
+  readiness,
 }: {
   release: Release;
   tab: ReleaseListTab;
   zone: ReleaseZoneChoice;
   now: number;
+  readiness: ReleaseRowReadiness;
 }) {
   const { user: me } = useDashboardUser();
   const owner = releaseOwnerView({
@@ -297,7 +352,42 @@ function BoardTile({
       </span>
       <span className="text-xs text-muted-foreground">
         {[documents, owner.label].filter(Boolean).join(" · ")}
-      </span>
+      </span>{" "}
+      {/* The space keeps the readiness words apart from the owner's name in
+          the link's name, as the one after the title does. */}
+      <TileReadiness readiness={releaseBoardReadiness(release, tab, readiness)} />
     </Link>
+  );
+}
+
+/**
+ * A tile's readiness line. Something to do is drawn in the danger text with
+ * its icon, as the list's "needs a fix" is; the words carry it, and the
+ * colour only repeats them. While the check is on its way, a line as tall as
+ * the words it stands for, so the tile keeps its height when they come.
+ */
+function TileReadiness({ readiness }: { readiness: ReleaseBoardReadiness }) {
+  if (readiness.kind === "none") return null;
+  if (readiness.kind === "pending") {
+    return (
+      <span className="flex h-4 items-center">
+        <Skeleton className="h-2.5 w-24" aria-busy="true" />
+      </span>
+    );
+  }
+  return (
+    <span
+      className={cn(
+        "flex items-center gap-1 text-xs",
+        readiness.needsAction
+          ? "font-medium text-danger-text"
+          : "text-muted-foreground"
+      )}
+    >
+      {readiness.needsAction ? (
+        <AlertCircle className="size-3 shrink-0" aria-hidden />
+      ) : null}
+      {readiness.text}
+    </span>
   );
 }
