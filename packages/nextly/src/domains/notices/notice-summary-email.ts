@@ -207,18 +207,43 @@ async function toldItems(
       : await kind.link([...new Set(notices.map(each => each.row.subjectId))]);
   const shown = await shownToPerson(kind, input.userId, notices);
   const origin = getPublicOrigin();
-  const items = notices.flatMap(({ row, data }) => {
-    const path = links === null ? null : (links.get(row.subjectId) ?? null);
-    const subjectGone = links !== null && path === null;
-    // A notice the person may not read, or whose subject is gone where the
-    // kind judges readers, is left out, as a single notice's email is.
-    if (shown !== null && (subjectGone || !shown.has(row.id))) return [];
-    const text = kind.render(shown?.get(row.id) ?? data, { subjectGone });
-    const url = path === null || origin === null ? null : `${origin}${path}`;
-    return [{ title: text.title, url }];
+  const items = notices.flatMap(notice => {
+    const item = summaryItem(kind, notice, { links, shown, origin });
+    return item === null ? [] : [item];
   });
   // A window that held more than one job reads is counted as at least that many.
   return { items, capped: rows.length >= NOTICE_SUMMARY_READ_MAX };
+}
+
+/** What every notice of one summary is judged and linked against. */
+interface SummaryContext {
+  /** Each subject's page, or `null` for a kind without links. */
+  links: ReadonlyMap<string, string> | null;
+  /** What the person may be told, or `null` for a kind that doesn't judge. */
+  shown: ReadonlyMap<string, unknown> | null;
+  origin: string | null;
+}
+
+/**
+ * One notice as the summary lists it, or `null` where it is left out: one
+ * the person may not read, or whose subject is gone where the kind judges
+ * readers, as a single notice's email leaves it out.
+ */
+function summaryItem(
+  kind: NoticeKind<unknown>,
+  { row, data }: WindowNotice,
+  { links, shown, origin }: SummaryContext
+): SummaryItem | null {
+  const path = links?.get(row.subjectId) ?? null;
+  const subjectGone = links !== null && path === null;
+  if (shown !== null && (subjectGone || !shown.has(row.id))) return null;
+  const text = kind.render(shown?.get(row.id) ?? data, { subjectGone });
+  return { title: text.title, url: pageUrl(origin, path) };
+}
+
+/** A page's full address, or `null` without a page or a public origin. */
+function pageUrl(origin: string | null, path: string | null): string | null {
+  return path === null || origin === null ? null : `${origin}${path}`;
 }
 
 /** The window's notices of this person and kind not yet dealt with, oldest first. */
@@ -320,8 +345,7 @@ function windowWords(input: NoticeSummaryJobInput): string {
 
 /** The Inbox's address, or `null` where no public origin is set. */
 function inboxUrl(): string | null {
-  const origin = getPublicOrigin();
-  return origin === null ? null : `${origin}${INBOX_PATH}`;
+  return pageUrl(getPublicOrigin(), INBOX_PATH);
 }
 
 /** The summary as HTML. */

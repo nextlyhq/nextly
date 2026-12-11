@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import * as loggerModule from "../../../observability/logger";
+import * as baseUrlModule from "../../../shared/lib/get-base-url";
 import { QUEUED_EMAIL_MAX_ATTEMPTS } from "../../email/queued-email-job";
 import { JOB_FAILED_NOTICE } from "../../jobs/job-failed-notice";
 import type { JobContext } from "../../jobs/job-registry";
@@ -193,6 +194,120 @@ describe("a window's summary sent at different times", () => {
     expect(keys[1]).toBe(keys[0]);
     expect(keys[0]).toMatch(
       /^notice-summary:user-1:test-summary\.hourly:2030-03-04T10:00:00\.000Z:[0-9a-f]{16}$/
+    );
+  });
+});
+
+/**
+ * A database holding one window's unread notices of `kind`, subjects `a`,
+ * `b` and `c` titled First, Second and Third, for one active person.
+ */
+function threeNotices(kind: string): NoticeEmailDeps["db"] {
+  const notice = (id: string, subjectId: string, title: string) => ({
+    id,
+    userId: "user-1",
+    kind,
+    subjectId,
+    data: { title },
+  });
+  const rows: Record<string, unknown[]> = {
+    nextly_notices: [
+      notice("n1", "a", "First"),
+      notice("n2", "b", "Second"),
+      notice("n3", "c", "Third"),
+    ],
+    users: [{ email: "user-1@example.com" }],
+  };
+  return {
+    dialect: "sqlite",
+    tableExists: async () => true,
+    select: async <T>(table: string) => (rows[table] ?? []) as T[],
+  } as unknown as NoticeEmailDeps["db"];
+}
+
+/** Subject `b` is gone: `link` finds pages for `a` and `c` only. */
+const pagesOfAandC = async () =>
+  new Map([
+    ["a", "/admin/things/a"],
+    ["c", "/admin/things/c"],
+  ]);
+
+/** The plain text of the one summary the job sends for `kind`'s window. */
+async function summaryTextOf(kind: string): Promise<string> {
+  vi.spyOn(baseUrlModule, "getPublicOrigin").mockReturnValue(
+    "https://site.test"
+  );
+  const sent: string[] = [];
+  const job = createNoticeSummaryEmailJob(() => ({
+    db: threeNotices(kind),
+    email: {
+      isConfigured: async () => true,
+      send: async message => {
+        sent.push(String(message.plainText));
+        return { success: true, messageId: "m" } as never;
+      },
+    },
+  }));
+  await job.handler({ ...input, kind }, attempt(1));
+  expect(sent).toHaveLength(1);
+  return sent[0];
+}
+
+describe("what a summary lists of its window", () => {
+  it("for a kind that judges readers, lists only what the person may read, as they may read it", async () => {
+    const judged = defineNoticeKind<{ title: string }>({
+      key: "test-summary.judged",
+      intent: "activity",
+      label: "Judged",
+      subjectType: "thing",
+      data: z.object({ title: z.string() }),
+      render: data => ({ title: data.title }),
+      link: pagesOfAandC,
+      // The person may read `a` (a field rule hides part of its title) and
+      // `b`, whose subject is gone, but not `c`.
+      readable: async () =>
+        new Map([
+          ["n1", { title: "First, as you see it" }],
+          ["n2", { title: "Second" }],
+        ]),
+      channels: { inApp: true, email: true, emailTiming: "hourly" },
+    });
+    registerNoticeKind(judged);
+
+    const text = await summaryTextOf(judged.key);
+    expect(text).toContain("Judged: 1 new");
+    expect(text).toContain(
+      "- First, as you see it: https://site.test/admin/things/a"
+    );
+    // Gone where readers are judged, and not readable: both left out.
+    expect(text).not.toContain("Second");
+    expect(text).not.toContain("Third");
+    expect(text).toContain("Open your Inbox: https://site.test/admin/inbox");
+  });
+
+  it("for a kind that doesn't judge readers, lists a gone subject's notice without a link", async () => {
+    const linked = defineNoticeKind<{ title: string }>({
+      key: "test-summary.linked",
+      intent: "activity",
+      label: "Linked",
+      subjectType: "thing",
+      data: z.object({ title: z.string() }),
+      render: (data, { subjectGone }) => ({
+        title: subjectGone ? `${data.title} (gone)` : data.title,
+      }),
+      link: pagesOfAandC,
+      channels: { inApp: true, email: true, emailTiming: "hourly" },
+    });
+    registerNoticeKind(linked);
+
+    const text = await summaryTextOf(linked.key);
+    expect(text).toContain("Linked: 3 new");
+    expect(text).toContain(
+      [
+        "- First: https://site.test/admin/things/a",
+        "- Second (gone)",
+        "- Third: https://site.test/admin/things/c",
+      ].join("\n")
     );
   });
 });
