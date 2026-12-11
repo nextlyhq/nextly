@@ -419,6 +419,11 @@ export function openingPair(
     locale === undefined
       ? versions
       : versions.filter(v => (v.locale ?? null) === locale);
+  // Nothing of this language loaded yet while more pages remain is not an
+  // empty history: its versions may sit beyond the shared ones read so far.
+  if (hasMore && !inLanguage.some(v => v.versionNo !== null)) {
+    return { kind: "not-loaded" };
+  }
   const latest = defaultPair(inLanguage, hasMore);
   // One version of this language among others listed: there is somewhere
   // else to look, so it is not "the only version".

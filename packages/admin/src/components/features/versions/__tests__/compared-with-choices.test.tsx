@@ -258,6 +258,18 @@ describe("openingPair", () => {
     });
   });
 
+  it("waits for older pages when the first holds only shared versions, and says no history only when there is none", () => {
+    // ?locale=es: the first page lists shared versions alone, more remain.
+    expect(openingPair(rows([9, null], [8, null]), true, "es")).toEqual({
+      kind: "not-loaded",
+    });
+    // Every page read, none in Spanish, and none at all.
+    expect(openingPair(rows([9, null], [8, null]), false, "es")).toEqual({
+      kind: "no-history",
+    });
+    expect(openingPair([], false, "es")).toEqual({ kind: "no-history" });
+  });
+
   it("asks in the language the page lists, never pairing across languages", () => {
     // The Spanish history: published Spanish 2, Spanish draft 6; English's
     // own versions are not in it.
