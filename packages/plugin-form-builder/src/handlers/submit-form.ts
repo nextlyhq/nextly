@@ -13,6 +13,7 @@ import { NextlyError, NO_SUCH_FORM } from "nextly";
 import type { PluginContext } from "nextly";
 
 import { asFormDocument, asSubmissionDocument } from "../document-shapes";
+import { SUBMITTED_BY_CONTEXT } from "../notices/submission-inbox";
 import type {
   FormDocument,
   SubmissionDocument,
@@ -86,6 +87,15 @@ export interface SubmitFormOptions {
    * Defaults to `system`, so every existing caller behaves as before.
    */
   access?: SubmissionAccess;
+
+  /**
+   * The signed-in person sending this submission, when a public door read one
+   * from the request's session on the server (`signedInSubmitter`); never a
+   * value the sender supplied. The write is still made as `access` says: this
+   * only names them to the submissions hooks, so the Inbox does not tell them
+   * of their own submission.
+   */
+  submittedBy?: string;
 
   /**
    * The language the visitor submitted in.
@@ -631,8 +641,8 @@ export async function submitForm(
           // Counted already on the way here; the seam does not count it again.
           ...(rateCounted ? { rateCounted } : {}),
         }),
-        // Public form submission — create as system. No ambient user; an
-        // empty context already resolves to system, but be explicit.
+        // Made as `access` says, with no user: a signed-in sender reached
+        // through a public door is named to the hooks in `context` instead.
         //
         // The request travels with it so the seam judges this submission on the
         // same facts as one arriving through a Nextly route. Omitted by a caller
@@ -644,7 +654,13 @@ export async function submitForm(
         // host that closed public submissions configured that on the
         // collection, and a write elevated past it reports a 201 for a
         // submission they had refused.
-        { ...access, ...(request ? { request } : {}) }
+        {
+          ...access,
+          ...(request ? { request } : {}),
+          ...(options.submittedBy
+            ? { context: { [SUBMITTED_BY_CONTEXT]: options.submittedBy } }
+            : {}),
+        }
       );
     } catch (error) {
       // The form's closing is held again where the submission is stored, the

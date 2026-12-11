@@ -70,9 +70,18 @@ export type NewSubmissionsKind = Extract<
   { intent: "activity" }
 >;
 
+/**
+ * Which of `ids` name a form that still exists, or `null` when that could not
+ * be read.
+ */
+type FormsThatExist = (
+  ids: readonly string[]
+) => Promise<ReadonlySet<string> | null>;
+
 function buildKind(
   config: ResolvedFormBuilderConfig,
-  formsSlugNow: () => string
+  formsSlugNow: () => string,
+  formsThatExist: FormsThatExist
 ): NewSubmissionsKind {
   return defineNoticeKind({
     key: NEW_SUBMISSIONS_KIND_KEY,
@@ -83,17 +92,20 @@ function buildKind(
     render: (data, { grouped }) => newSubmissionWords(data, grouped),
     // Collapsed per form: "8 new submissions on Contact form".
     group: data => data.formId,
-    // The form's own Submissions page. An item's subject is its form, so a
-    // form deleted since shows as gone.
-    link: ids =>
-      Promise.resolve(
-        new Map(
-          ids.map(id => [
-            id,
-            `/admin/collections/${encodeURIComponent(formsSlugNow())}/${encodeURIComponent(id)}/${SUBMISSIONS_PAGE ?? "submissions"}`,
-          ])
-        )
-      ),
+    // The form's own Submissions page. An item's subject is its form, and
+    // core reads a subject left out of this answer as gone, so only forms that
+    // still exist are linked. When that can't be read, every form is linked:
+    // a read that failed must not show every item as gone.
+    link: async ids => {
+      const found = await formsThatExist(ids);
+      const linked = found === null ? ids : ids.filter(id => found.has(id));
+      return new Map(
+        linked.map(id => [
+          id,
+          `/admin/collections/${encodeURIComponent(formsSlugNow())}/${encodeURIComponent(id)}/${SUBMISSIONS_PAGE ?? "submissions"}`,
+        ])
+      );
+    },
     // Only people who may read this site's submissions are ever told, however
     // a form names them; core checks it when recording and again when reading.
     audience: { action: "read", resource: config.formSubmissionOverrides.slug },
@@ -109,6 +121,9 @@ function buildKind(
  */
 const installedFormsSlug = new WeakMap<NewSubmissionsKind, string>();
 
+/** How the kind reads which forms exist, once `init` has the plugin's reads. */
+const installedFormReader = new WeakMap<NewSubmissionsKind, FormsThatExist>();
+
 /** One kind per configuration, so the declaration and the recorder share it. */
 const kinds = new WeakMap<ResolvedFormBuilderConfig, NewSubmissionsKind>();
 
@@ -120,7 +135,8 @@ export function newSubmissionsKind(
   if (held !== undefined) return held;
   const kind: NewSubmissionsKind = buildKind(
     config,
-    () => installedFormsSlug.get(kind) ?? config.formOverrides.slug
+    () => installedFormsSlug.get(kind) ?? config.formOverrides.slug,
+    ids => installedFormReader.get(kind)?.(ids) ?? Promise.resolve(null)
   );
   kinds.set(config, kind);
   return kind;
@@ -130,7 +146,34 @@ export function newSubmissionsKind(
 interface CreatedSubmission {
   data?: { id?: unknown };
   user?: { id?: unknown } | null;
+  context?: Record<string, unknown>;
   afterCommit?: (effect: () => unknown) => Promise<void>;
+}
+
+/**
+ * The hook-context key under which `submitForm` names the signed-in person who
+ * sent a submission through a public door, where the write itself is made as
+ * a visitor and so carries no user.
+ */
+export const SUBMITTED_BY_CONTEXT = "formBuilderSubmittedBy";
+
+/**
+ * The signed-in person sending a submission through a public door, from the
+ * session on `request` as the server reads it, never from anything the request
+ * body or query says. `undefined` for a visitor, and whenever the session
+ * can't be read: telling someone of their own submission is the smaller harm
+ * than refusing it.
+ */
+export async function signedInSubmitter(
+  ctx: Pick<PluginContext, "auth">,
+  request: Request
+): Promise<string | undefined> {
+  try {
+    const viewer = await ctx.auth.currentUser(request);
+    return viewer?.id || undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The submitting person's id, when someone signed in submitted it. */
@@ -200,6 +243,39 @@ export async function tellNamedPeople(
 }
 
 /**
+ * The ids among `ids` whose form is still stored, read in one query through
+ * the plugin's reads of its own collections. `null` when the read fails: it is
+ * logged, and the Inbox still lists the items.
+ */
+async function formsThatExist(
+  ctx: InboxContext,
+  formsSlug: string,
+  ids: readonly string[]
+): Promise<ReadonlySet<string> | null> {
+  if (ids.length === 0) return new Set();
+  try {
+    const answer = await ctx.services.ownCollections.listEntries(formsSlug, {
+      where: { id: { in: [...ids] } },
+      pagination: { limit: ids.length },
+      depth: 0,
+    });
+    const rows = answer.data as Array<Record<string, unknown>>;
+    const found = new Set<string>();
+    for (const row of rows) {
+      const id = formIdOf(row.id);
+      if (id !== undefined) found.add(id);
+    }
+    return found;
+  } catch (error) {
+    ctx.logger.error("Could not read which forms still exist for the Inbox", {
+      kind: "form-submission-inbox-forms-not-read",
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return null;
+  }
+}
+
+/**
  * Record each new submission in the Inbox of the people its form names, once
  * the write that stored it has committed. An after-create hook covers every
  * way a submission arrives (the public route, `nextly.forms.submit`, the page
@@ -214,12 +290,17 @@ export function registerSubmissionInbox(
 ): void {
   const kind = newSubmissionsKind(config);
   installedFormsSlug.set(kind, slugs.forms);
+  installedFormReader.set(kind, ids => formsThatExist(ctx, slugs.forms, ids));
   ctx.hooks.on("afterCreate", slugs.submissions, (context: unknown) => {
     const hook = context as CreatedSubmission;
     // `formIdOf` reads any stored id, a number or a string, as text.
     const id = formIdOf(hook.data?.id);
     if (id === undefined || !hook.afterCommit) return undefined;
-    const actor = submitterOf(hook.user);
+    // A write made as a visitor carries no user; a public door then names
+    // the signed-in sender in the hook's context.
+    const actor =
+      submitterOf(hook.user) ??
+      submitterOf({ id: hook.context?.[SUBMITTED_BY_CONTEXT] });
     return hook.afterCommit(() => tellNamedPeople(ctx, kind, slugs, id, actor));
   });
 }

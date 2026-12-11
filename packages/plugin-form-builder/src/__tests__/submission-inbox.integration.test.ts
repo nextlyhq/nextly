@@ -3,8 +3,11 @@
  * each named person who may read submissions gets one row per form, with the
  * count of its unread submissions; a named person who may not read them, the
  * person who submitted and a form naming no one get nothing; a submission
- * stored as spam, or one whose write rolls back, records nothing. Each
- * person's Inbox is read through core's own route, with their own session.
+ * stored as spam, or one whose write rolls back, records nothing. A signed-in
+ * person sending one through the public route or a page's form block is not
+ * told of it, whatever a request's body claims. Only someone who may see users
+ * is offered people, or may change who a form tells. Each person's Inbox is
+ * read through core's own route, with their own session.
  */
 
 // Set before the harness boots: core's routes verify the session with it.
@@ -13,6 +16,7 @@ process.env.NEXTLY_SECRET =
   "test-secret-must-be-at-least-32-characters-long!!";
 
 import { definePlugin } from "@nextlyhq/plugin-sdk";
+import type { FormProvider } from "@nextlyhq/plugin-sdk/blocks";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -23,7 +27,11 @@ import { buildClaims, signAccessToken } from "nextly/auth";
 import { createDynamicHandlers } from "nextly/runtime";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { NEW_SUBMISSIONS_KIND_KEY } from "../notices/submission-inbox";
+import { FORMS_PROVIDER_ID } from "../form-provider/provider";
+import {
+  NEW_SUBMISSIONS_KIND_KEY,
+  SUBMITTED_BY_CONTEXT,
+} from "../notices/submission-inbox";
 import { formBuilder } from "../plugin";
 
 const SUBMISSIONS = "form-submissions";
@@ -58,10 +66,30 @@ function idOf(item: Record<string, unknown>): string {
   return id;
 }
 
+/** The form providers the stand-in page builder was given, this boot. */
+const registered: FormProvider[] = [];
+
+/** A page builder offering only its `forms` service, as the real one does. */
+const pageBuilderStandIn = definePlugin({
+  name: "@nextlyhq/plugin-page-builder",
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+  contributes: {
+    services: {
+      forms: () => ({
+        register: (provider: FormProvider) => {
+          registered.push(provider);
+        },
+      }),
+    },
+  },
+} as never);
+
 let current: TestNextly | undefined;
 afterEach(async () => {
   refuse.next = false;
   refuse.refused = 0;
+  registered.length = 0;
   const instance = current;
   current = undefined;
   await instance?.destroy();
@@ -79,11 +107,15 @@ interface InboxRow {
 describe.each(getConfiguredTestDialects())(
   "New submissions in the Inbox (%s)",
   dialect => {
-    async function boot(seedPublic = false) {
+    async function boot(seedPublic = false, withPageBuilder = false) {
       const fb = formBuilder();
       current = await createTestNextly({
         dialect,
-        plugins: [fb.plugin, refuser],
+        plugins: [
+          ...(withPageBuilder ? [pageBuilderStandIn] : []),
+          fb.plugin,
+          refuser,
+        ],
         ...(seedPublic ? { seedPublic: true } : {}),
       });
       return current;
@@ -176,7 +208,7 @@ describe.each(getConfiguredTestDialects())(
 
     /** One of core's routes, through its handler, with a session or none. */
     async function call(
-      method: "GET" | "POST",
+      method: "GET" | "POST" | "PATCH",
       path: string[],
       cookie: string | undefined,
       body?: unknown,
@@ -197,6 +229,37 @@ describe.each(getConfiguredTestDialects())(
       );
       const context = { params: Promise.resolve({ params: path }) };
       return handlers[method](request, context);
+    }
+
+    /** The plugin's own admin route at `path`, with a session. */
+    async function pluginGet(
+      path: string,
+      cookie: string,
+      query: string
+    ): Promise<Response> {
+      const segments = ["plugins", "@nextlyhq/plugin-form-builder", path];
+      return createDynamicHandlers().GET(
+        new Request(
+          `http://localhost/admin/api/${segments.join("/")}?${query}`,
+          { headers: { origin: "http://localhost", cookie } }
+        ),
+        { params: Promise.resolve({ params: segments }) }
+      );
+    }
+
+    /** A post to the public form route, signed in or as a visitor. */
+    async function publicSubmit(
+      slug: string,
+      cookie: string | undefined,
+      body: Record<string, unknown>
+    ): Promise<void> {
+      const response = await call(
+        "POST",
+        ["forms", slug, "submit"],
+        cookie,
+        body
+      );
+      expect(response.status, await response.clone().text()).toBe(201);
     }
 
     /** The new-submission rows in `userId`'s For you tab. */
@@ -356,6 +419,136 @@ describe.each(getConfiguredTestDialects())(
       );
       expect(asOwner.status, await asOwner.clone().text()).toBe(200);
       expect(await asOwner.text()).toContain(ann);
+    });
+
+    it("does not tell a signed-in person who submits through the public form", async () => {
+      const t = await boot(true);
+      const { ann, ben } = await people(t);
+      await form(t, "contact", "Contact form", [ann, ben]);
+      // Ann is signed in, but the public route still sends it as a visitor.
+      await publicSubmit("contact", await sessionOf(t, ann), {
+        data: { message: "From Ann" },
+      });
+      expect(await inboxOf(t, ann)).toEqual([]);
+      expect((await inboxOf(t, ben)).map(row => row.title)).toEqual([
+        "New submission on Contact form",
+      ]);
+    });
+
+    it("tells everyone named of a visitor's submission, whatever its body claims", async () => {
+      const t = await boot(true);
+      const { ann, ben } = await people(t);
+      await form(t, "contact", "Contact form", [ann, ben]);
+      // Who sent it is read from the session alone: a body naming Ann, in
+      // every place it could, changes nothing.
+      await publicSubmit("contact", undefined, {
+        data: { message: "Hello", submittedBy: ann },
+        submittedBy: ann,
+        context: { [SUBMITTED_BY_CONTEXT]: ann },
+      });
+      expect(await inboxOf(t, ann)).toHaveLength(1);
+      expect(await inboxOf(t, ben)).toHaveLength(1);
+    });
+
+    it("does not tell a signed-in person who submits through a page's form block", async () => {
+      const t = await boot(true, true);
+      const { ann, ben } = await people(t);
+      const contact = await form(t, "contact", "Contact form", [ann, ben]);
+      const provider = registered.find(each => each.id === FORMS_PROVIDER_ID);
+      if (provider === undefined) throw new Error("no provider registered");
+      const post = (cookie?: string) => ({
+        answers: new Map([["message", ["Hello"]]]),
+        request: new Request(
+          "http://localhost/admin/api/plugins/x/forms/send",
+          {
+            method: "POST",
+            headers: {
+              origin: "http://localhost",
+              ...(cookie === undefined ? {} : { cookie }),
+            },
+          }
+        ),
+      });
+      expect(
+        await provider.accept(contact, post(await sessionOf(t, ann)))
+      ).toMatchObject({ kind: "sent" });
+      expect(await inboxOf(t, ann)).toEqual([]);
+      expect(await inboxOf(t, ben)).toHaveLength(1);
+      // A visitor's post through the same block still tells Ann.
+      expect(await provider.accept(contact, post())).toMatchObject({
+        kind: "sent",
+      });
+      expect(await inboxOf(t, ann)).toHaveLength(1);
+    });
+
+    it("offers people only to someone who may see users", async () => {
+      const t = await boot();
+      const { ann } = await people(t);
+      const dee = await person(t, "dee");
+      const eve = await person(t, "eve");
+      await grant(t, dee, ["read-forms", "update-forms"]);
+      await grant(t, eve, ["read-forms", "update-forms", "read-users"]);
+
+      const refused = await pluginGet(
+        "inbox-people",
+        await sessionOf(t, dee),
+        "q=ann"
+      );
+      expect(refused.status, await refused.clone().text()).toBe(403);
+
+      const answered = await pluginGet(
+        "inbox-people",
+        await sessionOf(t, eve),
+        "q=ann"
+      );
+      expect(answered.status, await answered.clone().text()).toBe(200);
+      const body = (await answered.json()) as { items: { id: string }[] };
+      expect(body.items.map(item => item.id)).toContain(ann);
+    });
+
+    it("lets only someone who may see users change who a form tells", async () => {
+      const t = await boot();
+      const { ann, ben } = await people(t);
+      const dee = await person(t, "dee");
+      const eve = await person(t, "eve");
+      await grant(t, dee, ["read-forms", "update-forms"]);
+      await grant(t, eve, ["read-forms", "update-forms", "read-users"]);
+      const contact = await form(t, "contact", "Contact form", [ann]);
+      const entry = ["collections", "forms", "entries", contact];
+
+      /** Save the form as `who`, naming `tell` and renaming it `name`. */
+      async function save(who: string, tell: string[], name: string) {
+        const cookie = await sessionOf(t, who);
+        const read = await call("GET", entry, cookie);
+        expect(read.status, await read.clone().text()).toBe(200);
+        const stored = (await read.json()) as {
+          _rev?: unknown;
+          settings?: Record<string, unknown>;
+        };
+        const saved = await call("PATCH", entry, cookie, {
+          name,
+          settings: { ...stored.settings, inboxRecipients: tell },
+          _rev: stored._rev,
+        });
+        expect(saved.status, await saved.clone().text()).toBe(200);
+      }
+      /** The form as stored, read by someone who may see the list. */
+      async function stored() {
+        const read = await call("GET", entry, await sessionOf(t, eve));
+        return (await read.json()) as {
+          name: string;
+          settings: { inboxRecipients?: string[] };
+        };
+      }
+
+      // Dee may edit the form but not see users: the rest of her save
+      // stands, and the list keeps what was stored.
+      await save(dee, [ben], "Contact us");
+      expect((await stored()).name).toBe("Contact us");
+      expect((await stored()).settings.inboxRecipients).toEqual([ann]);
+
+      await save(eve, [ben], "Contact us");
+      expect((await stored()).settings.inboxRecipients).toEqual([ben]);
     });
   }
 );

@@ -794,6 +794,23 @@ function readableByFormEditors(
     permissions.includes(`update-${slug}`) || roles.includes("super-admin");
 }
 
+/**
+ * A field write rule admitting the callers who may see the site's users:
+ * choosing who a form tells needs it, so no one names a person they could not
+ * list. A super-admin is admitted by role, as above. Refused, a field in the
+ * settings group keeps its stored value, so an editor who may not see users
+ * still saves the rest of the form.
+ */
+function writableByUserReaders(context: {
+  permissions: readonly string[];
+  roles: readonly string[];
+}): boolean {
+  return (
+    context.permissions.includes("read-users") ||
+    context.roles.includes("super-admin")
+  );
+}
+
 export function formsCollection(
   pluginConfig: ResolvedFormBuilderConfig
 ): ExtendedCollectionConfig {
@@ -986,7 +1003,8 @@ export function formsCollection(
     // The ids of the admin users told in their Inbox about each new
     // submission. Who is told is for the people who manage the form, and the
     // Public role may read forms, so the ids are withheld from anyone who
-    // cannot edit them. One list for every language, so `localized: false`.
+    // cannot edit them; only someone who may see users may change them. One
+    // list for every language, so `localized: false`.
     json({
       name: "inboxRecipients",
       localized: false,
@@ -994,7 +1012,11 @@ export function formsCollection(
       admin: {
         description: "People told in their Inbox about each new submission.",
       },
-      access: { read: readableByFormEditors(slug) },
+      access: {
+        read: readableByFormEditors(slug),
+        create: writableByUserReaders,
+        update: writableByUserReaders,
+      },
     }),
 
     // A key the captcha service issued: never translated, so it says

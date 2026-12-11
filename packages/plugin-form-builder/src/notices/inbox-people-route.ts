@@ -57,22 +57,11 @@ const inboxPeopleQuery = z.object({
     ),
 });
 
-/** Refused unless the person may see the site's users. */
-async function mustSeeUsers(ctx: PluginRouteContext): Promise<void> {
-  const may = (await ctx.caller?.can("read", "users")) ?? false;
-  if (!may) {
-    throw NextlyError.forbidden({
-      logContext: { reason: "form-inbox-people-without-read-users" },
-    });
-  }
-}
-
 /** `GET /inbox-people?q=` or `?ids=`. */
 async function listInboxPeople(
   req: Request,
   ctx: PluginRouteContext
 ): Promise<Response> {
-  await mustSeeUsers(ctx);
   const url = new URL(req.url);
   const parsed = inboxPeopleQuery.safeParse({
     q: url.searchParams.get("q") ?? undefined,
@@ -92,13 +81,17 @@ async function listInboxPeople(
   }
   const { q, ids } = parsed.data;
   const users = ctx.services.users;
+  // Read as the person asking: the users service's own check refuses anyone
+  // who may not see users, so it alone decides, and its refusal is this
+  // route's 403.
+  const asCaller = { as: "user", user: ctx.user ?? undefined } as const;
 
   let people: InboxPerson[];
   if (ids !== undefined) {
     // The chosen people's names, so the choice can show them; an id no longer
-    // found is left out and shows as removed. Read as the plugin: the route
-    // has already checked the person may see users.
-    const found = await users.listUsersByIds(ids, { as: "system" });
+    // found is left out and shows as removed. This lookup can't tell an
+    // inactive account, so a deactivated person still shows by name.
+    const found = await users.listUsersByIds(ids, asCaller);
     people = found.map(user => ({
       id: String(user.id),
       name: user.name ?? null,
@@ -110,7 +103,7 @@ async function listInboxPeople(
         ...(q ? { search: q } : {}),
         pagination: { page: 1, limit: SEARCH_READ },
       },
-      { as: "system" }
+      asCaller
     );
     people = page.data
       .filter(user => user.isActive !== false)

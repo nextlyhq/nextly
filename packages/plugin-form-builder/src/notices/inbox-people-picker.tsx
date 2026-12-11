@@ -69,8 +69,8 @@ async function readPeople(search: string): Promise<PeopleAnswer> {
 
 /**
  * What a person shows as: their name, else their email, else a plain stand-in.
- * `undefined` is a chosen id the route no longer returns: the user is gone or
- * no longer active, and the chip stays so it can be removed.
+ * `undefined` is a chosen id the route no longer returns: the user is gone,
+ * and the chip stays so it can be removed.
  */
 function personLabel(person: InboxPerson | undefined): string {
   if (person === undefined) return "Removed user";
@@ -253,11 +253,13 @@ function ChosenChips({
   value,
   known,
   answered,
+  lookupFailed,
   onRemove,
 }: {
   value: readonly string[];
   known: InboxPeopleState["known"];
   answered: InboxPeopleState["answered"];
+  lookupFailed: boolean;
   onRemove: (id: string) => void;
 }): JSX.Element {
   if (value.length === 0) {
@@ -269,9 +271,16 @@ function ChosenChips({
     <ul aria-label="People chosen" className="flex flex-wrap gap-1.5">
       {value.map(chosen => {
         const person = known[chosen];
-        // Not yet answered for: neither a name nor "removed" is known.
-        const waiting = person === undefined && !answered.has(chosen);
-        const label = waiting ? "Loading…" : personLabel(person);
+        // Not yet answered for: neither a name nor "removed" is known. Once
+        // the lookup has failed it is no longer waiting, and the status line
+        // says the failure once.
+        const unanswered = person === undefined && !answered.has(chosen);
+        const waiting = unanswered && !lookupFailed;
+        const label = waiting
+          ? "Loading…"
+          : unanswered
+            ? "Unknown person"
+            : personLabel(person);
         return (
           <li key={chosen}>
             <Badge
@@ -401,6 +410,7 @@ export function InboxPeoplePicker({
         value={value}
         known={people.known}
         answered={people.answered}
+        lookupFailed={people.lookupFailed}
         onRemove={remove}
       />
 

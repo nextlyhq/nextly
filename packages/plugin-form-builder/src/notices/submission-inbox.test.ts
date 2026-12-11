@@ -18,6 +18,8 @@ import {
   newSubmissionsKind,
   newSubmissionWords,
   registerSubmissionInbox,
+  signedInSubmitter,
+  SUBMITTED_BY_CONTEXT,
   tellNamedPeople,
 } from "./submission-inbox";
 
@@ -88,10 +90,23 @@ function inboxContext(
   options: {
     record?: (...args: unknown[]) => Promise<unknown>;
     withoutNotices?: boolean;
+    listingFails?: boolean;
   } = {}
 ) {
   const findEntryById = vi.fn(
     async (slug: string, id: string) => rows[slug]?.[id] ?? null
+  );
+  // Answers `where: { id: { in } }` from the same map, as the database would.
+  const listEntries = vi.fn(
+    async (slug: string, query: { where: { id: { in: string[] } } }) => {
+      if (options.listingFails) throw new Error("database is down");
+      const wanted = query.where.id.in;
+      return {
+        data: Object.values(rows[slug] ?? {}).filter(row =>
+          wanted.includes(String(row.id))
+        ),
+      };
+    }
   );
   const record = vi.fn(
     options.record ?? (async (..._args: unknown[]) => ({ recorded: 2 }))
@@ -102,12 +117,12 @@ function inboxContext(
       undefined
   );
   const ctx = {
-    services: { ownCollections: { findEntryById } },
+    services: { ownCollections: { findEntryById, listEntries } },
     logger: { error, warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
     hooks: { on },
     ...(options.withoutNotices ? {} : { notices: { record } }),
   } as unknown as InboxContext;
-  return { ctx, record, error, on, findEntryById };
+  return { ctx, record, error, on, findEntryById, listEntries };
 }
 
 /** The input of the one `record` call, checked to be the one. */
@@ -227,7 +242,7 @@ describe("an item's link", () => {
 
   it("follows the name the forms collection was installed under", async () => {
     const installed = config();
-    const { ctx } = inboxContext({});
+    const { ctx } = inboxContext({ "renamed-forms": { f1: { id: "f1" } } });
     registerSubmissionInbox(ctx, installed, {
       forms: "renamed-forms",
       submissions: "s",
@@ -235,6 +250,35 @@ describe("an item's link", () => {
     const link = present(newSubmissionsKind(installed).link, "link");
     expect((await link(["f1"])).get("f1")).toBe(
       "/admin/collections/renamed-forms/f1/submissions"
+    );
+  });
+
+  it("leaves out a form deleted since, so core shows its items as gone", async () => {
+    const installed = config();
+    // f1 is stored; f2 was deleted.
+    const { ctx, listEntries } = inboxContext(storedRows());
+    registerSubmissionInbox(ctx, installed, SLUGS);
+    const link = present(newSubmissionsKind(installed).link, "link");
+    const links = await link(["f1", "f2"]);
+    expect([...links.keys()]).toEqual(["f1"]);
+    // One read for the whole page of items, never one per item.
+    expect(listEntries).toHaveBeenCalledTimes(1);
+    expect(listEntries.mock.calls[0]?.[0]).toBe(SLUGS.forms);
+  });
+
+  it("links every form, and logs it, when which exist can't be read", async () => {
+    const installed = config();
+    const { ctx, error } = inboxContext(storedRows(), { listingFails: true });
+    registerSubmissionInbox(ctx, installed, SLUGS);
+    const link = present(newSubmissionsKind(installed).link, "link");
+    // A failed read must not show every item as gone.
+    expect([...(await link(["f1", "f2"])).keys()]).toEqual(["f1", "f2"]);
+    expect(error).toHaveBeenCalledWith(
+      "Could not read which forms still exist for the Inbox",
+      expect.objectContaining({
+        kind: "form-submission-inbox-forms-not-read",
+        error: "database is down",
+      })
     );
   });
 });
@@ -421,5 +465,51 @@ describe("recording each new submission once it commits", () => {
     await handler({ data: { id: "s1" }, afterCommit });
     await present(effects[0], "the committed effect")();
     expect(onlyRecorded(record).input.actor).toBeNull();
+  });
+
+  it("takes the actor a public door named, for a write made with no user", async () => {
+    const { handler, record } = registered();
+    const { afterCommit, effects } = commitLater();
+    await handler({
+      data: { id: "s1" },
+      context: { [SUBMITTED_BY_CONTEXT]: "u7" },
+      afterCommit,
+    });
+    await present(effects[0], "the committed effect")();
+    expect(onlyRecorded(record).input.actor).toBe("u7");
+  });
+});
+
+describe("the signed-in person sending a submission", () => {
+  const request = new Request("http://localhost/api/forms/contact/submit", {
+    method: "POST",
+  });
+
+  /** A plugin context whose session read is `currentUser`. */
+  const authWith = (currentUser: (request: Request) => Promise<unknown>) =>
+    ({ auth: { currentUser } }) as unknown as Parameters<
+      typeof signedInSubmitter
+    >[0];
+
+  it("is the session's user, read from the request on the server", async () => {
+    const currentUser = vi.fn(async () => ({ id: "u7", email: "a@b" }));
+    expect(await signedInSubmitter(authWith(currentUser), request)).toBe("u7");
+    expect(currentUser).toHaveBeenCalledWith(request);
+  });
+
+  it("is no one for a visitor", async () => {
+    const currentUser = vi.fn(async () => null);
+    expect(
+      await signedInSubmitter(authWith(currentUser), request)
+    ).toBeUndefined();
+  });
+
+  it("is no one, and never throws, when the session can't be read", async () => {
+    const currentUser = vi.fn(async () => {
+      throw new Error("session store is down");
+    });
+    expect(
+      await signedInSubmitter(authWith(currentUser), request)
+    ).toBeUndefined();
   });
 });

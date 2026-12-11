@@ -3,9 +3,10 @@
  * list of chosen ids read, and that each answer is bounded and carries only a
  * person's id, name and email.
  *
- * Run against a fake route context whose user reads are recorded, so a
- * refusal is shown to come before any read, and the arguments each read was
- * given are checked rather than assumed.
+ * Run against a fake route context whose user reads are recorded, so the
+ * arguments each read was given are checked rather than assumed. Who may see
+ * users is the users service's own question; the integration test asks the
+ * real one.
  */
 import {
   NextlyError,
@@ -53,34 +54,37 @@ function account(id: string | number, extra: Account = {}): Account {
   };
 }
 
+/** The signed-in person asking, as the route's context carries them. */
+const ASKER = { id: "editor-1", email: "editor@example.com" };
+
 /**
- * A route context. `can` answers whether the caller holds a permission; the
- * user reads answer `listed` and `named`. `caller: null` is no caller at all.
+ * A route context for `ASKER`. The user reads answer `listed` and `named`,
+ * or, with `refused`, reject as the users service refuses someone who may not
+ * see users.
  */
 function routeContext(
-  options: {
-    can?: (action: string, resource: string) => boolean;
-    noCaller?: boolean;
-    listed?: Account[];
-    named?: Account[];
-  } = {}
+  options: { listed?: Account[]; named?: Account[]; refused?: boolean } = {}
 ) {
-  const can = vi.fn(async (action: string, resource: string) =>
-    (options.can ?? (() => true))(action, resource)
-  );
-  const listUsers = vi.fn(async (_params: unknown, _opts: unknown) => ({
-    data: options.listed ?? [],
-  }));
-  const listUsersByIds = vi.fn(async (_ids: string[], _opts: unknown) => [
-    ...(options.named ?? []),
-  ]);
+  const refuse = () =>
+    NextlyError.forbidden({ logContext: { reason: "no-read-users" } });
+  const listUsers = vi.fn(async (_params: unknown, _opts: unknown) => {
+    if (options.refused) throw refuse();
+    return { data: options.listed ?? [] };
+  });
+  const listUsersByIds = vi.fn(async (_ids: string[], _opts: unknown) => {
+    if (options.refused) throw refuse();
+    return [...(options.named ?? [])];
+  });
   const ctx = {
-    caller: options.noCaller ? null : { can },
+    user: ASKER,
     services: { users: { listUsers, listUsersByIds } },
     self: { collections: {} },
   } as unknown as PluginRouteContext;
-  return { ctx, can, listUsers, listUsersByIds };
+  return { ctx, listUsers, listUsersByIds };
 }
+
+/** The options a read is made with: as the person asking. */
+const AS_ASKER = { as: "user", user: ASKER };
 
 /** Ask the route with `query`, and read the list it answers. */
 async function ask(ctx: PluginRouteContext, query: string) {
@@ -123,48 +127,31 @@ describe("who may ask for people", () => {
     expect(renamed(scope)).toBe("update-intake");
   });
 
-  it("answers someone who may read the site's users", async () => {
-    // Holds read-users and nothing else, so only that check lets it through.
-    const { ctx, can, listUsers } = routeContext({
-      can: (action, resource) => action === "read" && resource === "users",
+  it("reads as the person asking, so the users service decides", async () => {
+    const { ctx, listUsers, listUsersByIds } = routeContext({
       listed: [account("u1")],
+      named: [account("u1")],
     });
-    const body = await ask(ctx, "q=an");
-    expect(body.items.map(person => person.id)).toEqual(["u1"]);
-    expect(can).toHaveBeenCalledWith("read", "users");
-    expect(listUsers).toHaveBeenCalledTimes(1);
+    await ask(ctx, "q=an");
+    await ask(ctx, "ids=u1");
+    expect(listUsers.mock.calls[0]?.[1]).toStrictEqual(AS_ASKER);
+    expect(listUsersByIds.mock.calls[0]?.[1]).toStrictEqual(AS_ASKER);
   });
 
-  it("refuses, before any read, someone who may not read users", async () => {
-    // Holds everything but read-users.
-    const { ctx, listUsers, listUsersByIds } = routeContext({
-      can: (action, resource) => !(action === "read" && resource === "users"),
-      listed: [account("u1")],
-    });
+  it("answers the users service's refusal as its own", async () => {
+    const { ctx } = routeContext({ refused: true, listed: [account("u1")] });
     expect((await refusal(ctx, "q=an")).code).toBe("FORBIDDEN");
     expect((await refusal(ctx, "ids=u1")).code).toBe("FORBIDDEN");
-    expect(listUsers).not.toHaveBeenCalled();
-    expect(listUsersByIds).not.toHaveBeenCalled();
-  });
-
-  it("refuses a request with no caller", async () => {
-    const { ctx, listUsers, listUsersByIds } = routeContext({
-      noCaller: true,
-      listed: [account("u1")],
-    });
-    expect((await refusal(ctx, "q=an")).code).toBe("FORBIDDEN");
-    expect(listUsers).not.toHaveBeenCalled();
-    expect(listUsersByIds).not.toHaveBeenCalled();
   });
 });
 
 describe("searching for people", () => {
-  it("searches the users as the plugin, one bounded page", async () => {
+  it("searches the users as the person asking, one bounded page", async () => {
     const { ctx, listUsers } = routeContext({ listed: [account("u1")] });
     await ask(ctx, "q=an");
     expect(listUsers).toHaveBeenCalledTimes(1);
     const [params, opts] = listUsers.mock.calls[0] ?? [];
-    expect(opts).toStrictEqual({ as: "system" });
+    expect(opts).toStrictEqual(AS_ASKER);
     expect(params).toMatchObject({
       search: "an",
       pagination: { page: 1, limit: expect.any(Number) },
@@ -241,15 +228,13 @@ describe("searching for people", () => {
 });
 
 describe("naming the people already chosen", () => {
-  it("reads each id once, as the plugin, without emails", async () => {
+  it("reads each id once, as the person asking, without emails", async () => {
     const { ctx, listUsers, listUsersByIds } = routeContext({
       named: [account("a"), account("b"), account("c")],
     });
     const body = await ask(ctx, "ids=a,b,a, ,c");
     expect(listUsersByIds).toHaveBeenCalledTimes(1);
-    expect(listUsersByIds).toHaveBeenCalledWith(["a", "b", "c"], {
-      as: "system",
-    });
+    expect(listUsersByIds).toHaveBeenCalledWith(["a", "b", "c"], AS_ASKER);
     expect(listUsers).not.toHaveBeenCalled();
     expect(body.items).toStrictEqual([
       { id: "a", name: "Person a", email: null },
@@ -267,7 +252,7 @@ describe("naming the people already chosen", () => {
     expect(INBOX_RECIPIENTS_MAX).toBe(25);
     expect(listUsersByIds).toHaveBeenCalledWith(
       ids.slice(0, INBOX_RECIPIENTS_MAX),
-      { as: "system" }
+      AS_ASKER
     );
   });
 });

@@ -211,4 +211,16 @@ describe("InboxPeoplePicker", () => {
     );
     expect(screen.queryByText(INBOX_PEOPLE_READ_ONLY)).toBeNull();
   });
+
+  it("stops saying a chip is loading once its lookup has failed", async () => {
+    server(PEOPLE, 500);
+    const { onChange, user } = picker(["u1"]);
+    await screen.findByText(INBOX_PEOPLE_FAILED);
+    // The failure is said once, by the status line; the chip no longer waits.
+    expect(chips()).toBe("Unknown person");
+    await user.click(
+      screen.getByRole("button", { name: "Remove Unknown person" })
+    );
+    expect(onChange).toHaveBeenCalledWith([]);
+  });
 });
