@@ -40,6 +40,7 @@ import {
   uploadsEnabled,
   type SentFiles,
 } from "../handlers/visitor-upload";
+import { signedInSubmitter } from "../notices/submission-inbox";
 import type {
   AnyFormField,
   FormSettings,
@@ -542,6 +543,10 @@ async function submitPost(
         page: request.headers.get("referer") ?? undefined,
       },
       access: { as: "public" },
+      // As the public route does: the session, read on the server once the
+      // submission has passed its checks, keeps a signed-in sender out of the
+      // Inbox item about their own submission.
+      submitter: () => signedInSubmitter(context, request),
       ...(post.locale === undefined ? {} : { locale: post.locale }),
     },
     { pluginContext: context, pluginConfig: installedConfig(parts) }
