@@ -208,8 +208,10 @@ test.describe("a past version in the editor", () => {
 });
 
 /**
- * A note published once (version 1), then saved as a draft twice: version 2
- * changes the summary, version 3, the current draft, the group's subtitle.
+ * A note published once (version 1), then saved twice with the status
+ * "draft": a note keeps no pending changes, so the first of those withdraws
+ * it. Version 2 changes the summary; version 3, the current draft, the
+ * group's subtitle.
  */
 async function notePublishedThenDrafted(page: Page): Promise<string> {
   const stamp = Date.now();

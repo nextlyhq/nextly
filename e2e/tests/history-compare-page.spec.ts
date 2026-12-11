@@ -138,31 +138,41 @@ test.describe("the comparison page", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    // Version 1 published; versions 2 to 4 drafts saved since.
+    // A post: posts keep pending changes, so a save that names no status is
+    // held as a draft over the live post. Version 1 created, version 2
+    // published, versions 3 and 4 drafts over it.
+    const posts = "/admin/api/collections/posts/entries";
     const stamp = Date.now();
-    const created = await page.request.post(ENTRIES, {
+    const created = await page.request.post(posts, {
       data: {
-        title: `Opening note ${stamp}`,
-        summary: "published",
-        status: "published",
+        title: `Opening post ${stamp}`,
+        slug: `opening-post-${stamp}`,
+        excerpt: "first words",
       },
     });
     expect(created.ok(), await created.text()).toBe(true);
     const { item } = (await created.json()) as { item: { id: string } };
-    for (const summary of ["draft one", "draft two", "draft three"]) {
-      const saved = await page.request.patch(`${ENTRIES}/${item.id}`, {
-        data: { summary, status: "draft", _overwrite: true },
+    for (const data of [
+      { excerpt: "published words", status: "published" },
+      { excerpt: "a draft over it" },
+      { excerpt: "a second draft over it" },
+    ]) {
+      const saved = await page.request.patch(`${posts}/${item.id}`, {
+        data: { ...data, _overwrite: true },
       });
       expect(saved.ok(), await saved.text()).toBe(true);
     }
 
-    await gotoAdmin(page, `/collections/history-notes/${item.id}/versions`);
+    await gotoAdmin(page, `/collections/posts/${item.id}/versions`);
     const comparison = page.getByRole("region", { name: "Comparison" });
     await expect(comparison).toBeVisible({ timeout: 30_000 });
     // What is live against the current draft, not the last two drafts.
     await expect(
-      comparison.getByText(/Compared with what is published \(version 1\)/)
+      comparison.getByText(/Compared with what is published \(version 2\)/)
     ).toBeVisible({ timeout: 30_000 });
+    await expect(
+      comparison.getByText("Changes from Version 2 to Version 4.")
+    ).toBeVisible();
     await expectNoAxeViolations(page);
   });
 });
