@@ -6,8 +6,9 @@
  * Each value is a row of `nextly_dashboard_preferences` for the signed-in
  * person. Here each person reads and changes only their own, the Content
  * panel's folds merge rather than replace, two changes at once both keep
- * theirs, a change over the stored value's cap keeps nothing, and a request
- * with no session or with an API key is refused.
+ * theirs, folds and values changed at once all answer, a change over the
+ * stored value's cap keeps nothing, and a request with no session, with an
+ * API key, from another site or over 4 KB is refused.
  */
 
 // Set before the harness boots (env validation reads it once).
@@ -134,11 +135,19 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     headers: Record<string, string>,
     body: unknown
   ): Promise<Response> {
+    return patchText(headers, JSON.stringify(body));
+  }
+
+  /** A PATCH whose body is `text` as written, whitespace and all. */
+  function patchText(
+    headers: Record<string, string>,
+    text: string
+  ): Promise<Response> {
     return handlers().PATCH(
       new Request(URL_PATH, {
         method: "PATCH",
         headers: { "content-type": "application/json", ...headers },
-        body: JSON.stringify(body),
+        body: text,
       }),
       ROUTE
     );
@@ -167,6 +176,19 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
   async function errorCode(response: Response): Promise<string> {
     const body = (await response.json()) as { error: { code: string } };
     return body.error.code;
+  }
+
+  /** The error code and its field codes of a refused request, from its body. */
+  async function errorCodes(
+    response: Response
+  ): Promise<{ code: string; fields: string[] }> {
+    const body = (await response.json()) as {
+      error: { code: string; data?: { errors?: { code: string }[] } };
+    };
+    return {
+      code: body.error.code,
+      fields: (body.error.data?.errors ?? []).map(each => each.code),
+    };
   }
 
   it("reads every preference at its default for a person who changed none", async () => {
@@ -404,6 +426,83 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     const { contentFolds } = await read(owner);
     expect(contentFolds.at(-1)).toBe('group:"é" @/13');
     expect(JSON.stringify(contentFolds).length).toBeLessThanOrEqual(255);
+  });
+
+  it("refuses a session's change from another site, keeping nothing of it", async () => {
+    const owner = await sessionOf(ownerId);
+    const body = {
+      contentFolds: { "group:blog": true },
+      contentLastList: "collection:posts",
+      editorPanel: "folded",
+    };
+    const refused = await patch(
+      { cookie: owner, origin: "https://evil.example" },
+      body
+    );
+    // Fails against a route that left out the cross-site check: the change
+    // would answer 200 and be kept.
+    expect(refused.status).toBe(403);
+    expect(await errorCode(refused)).toBe("CSRF_FAILED");
+    expect(await read(owner)).toEqual(DEFAULTS);
+
+    // The same body from the site's own pages is kept, so the refusal above
+    // was the origin's, not the body's.
+    expect(await change(owner, body)).toEqual({
+      contentFolds: ["group:blog"],
+      contentLastList: "collection:posts",
+      editorPanel: "folded",
+    });
+  });
+
+  it("refuses a body over 4 KB, keeping nothing of it", async () => {
+    const owner = await sessionOf(ownerId);
+    // A valid change, padded with whitespace JSON allows, so only its size
+    // is wrong: a route reading it whole would keep it.
+    const padded = `{"editorPanel":"folded",${" ".repeat(4 * 1024)}"contentFolds":{"group:blog":true}}`;
+    expect(JSON.parse(padded)).toEqual({
+      editorPanel: "folded",
+      contentFolds: { "group:blog": true },
+    });
+    const refused = await patchText({ cookie: owner, origin: ORIGIN }, padded);
+    expect(refused.status).toBe(400);
+    expect(await errorCodes(refused)).toEqual({
+      code: "VALIDATION_ERROR",
+      fields: ["too_large"],
+    });
+    expect(await read(owner)).toEqual(DEFAULTS);
+  });
+
+  it("keeps every fold and answers every change when folds and values are changed at once", async () => {
+    const owner = await sessionOf(ownerId);
+    // Four name a fold and the editor panel, two the panel alone, two a fold
+    // alone. On MySQL a value written with a plain upsert takes the
+    // preference row before the person's row, the reverse of a fold change,
+    // and the two can deadlock; every change here must answer 200.
+    const panels = ["folded", "open"] as const;
+    const bodies: Record<string, unknown>[] = [];
+    const folds: string[] = [];
+    for (let n = 0; n < 8; n++) {
+      const fold = `group:at-once-${n}`;
+      const editorPanel = panels[n % 2];
+      if (n < 4) {
+        bodies.push({ contentFolds: { [fold]: true }, editorPanel });
+        folds.push(fold);
+      } else if (n < 6) {
+        bodies.push({ editorPanel });
+      } else {
+        bodies.push({ contentFolds: { [fold]: true } });
+        folds.push(fold);
+      }
+    }
+    const responses = await Promise.all(
+      bodies.map(body => patch({ cookie: owner, origin: ORIGIN }, body))
+    );
+    expect(responses.map(response => response.status)).toEqual(
+      bodies.map(() => 200)
+    );
+    const kept = await read(owner);
+    expect([...kept.contentFolds].sort()).toEqual([...folds].sort());
+    expect(panels).toContain(kept.editorPanel);
   });
 
   it("refuses a request with no session", async () => {

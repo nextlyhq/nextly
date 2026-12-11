@@ -159,7 +159,10 @@ export function changedFolds(
   stored: readonly string[],
   change: Readonly<Record<string, boolean>>
 ): string[] {
-  const kept = stored.filter(each => !(each in change));
+  // Only the change's own names: `in` would also find what every object
+  // inherits, so a stored `constructor` or `toString` fold would read as
+  // named by every change and be let go.
+  const kept = stored.filter(each => !Object.hasOwn(change, each));
   const named: string[] = [];
   for (const [each, differs] of Object.entries(change)) {
     if (differs) named.push(each);
@@ -201,16 +204,34 @@ export function readPreferences(
 }
 
 /**
+ * The fold changes a body names, as `{ <foldKey>: differs }`. A record built
+ * from the body leaves out a `__proto__` key without a word, as it must, so it
+ * cannot replace the record's prototype; the body is refused instead when it
+ * names one, so a fold it named is never answered as kept while nothing of it
+ * was. JSON parses `__proto__` as an own key, which is what is looked for.
+ */
+const foldChanges = z
+  .unknown()
+  .refine(
+    each =>
+      typeof each !== "object" ||
+      each === null ||
+      !Object.hasOwn(each, "__proto__")
+  )
+  .pipe(
+    z
+      .record(foldKey, z.boolean())
+      .refine(each => Object.keys(each).length <= MAX_FOLD_CHANGES)
+  );
+
+/**
  * A change: some preferences, each a value it may take, and the folds as
  * `{ <foldKey>: differs }`. Strict, so a misspelt name is refused rather than
  * quietly ignored, and at least one preference must be named.
  */
 const changeBody = z
   .object({
-    contentFolds: z
-      .record(foldKey, z.boolean())
-      .refine(each => Object.keys(each).length <= MAX_FOLD_CHANGES)
-      .optional(),
+    contentFolds: foldChanges.optional(),
     contentLastList: ME_PREFERENCES.contentLastList.schema.optional(),
     editorPanel: ME_PREFERENCES.editorPanel.schema.optional(),
   })
@@ -230,10 +251,13 @@ export function parsePreferencesChange(body: unknown): MePreferencesChange {
   return parsed.data;
 }
 
-/** The preferences repository a request reads and writes through. */
+/**
+ * The preferences repository a request reads and writes through. It writes
+ * only through `update`, never the repository's plain `set`: see
+ * {@link changeMePreferences}.
+ */
 export interface MePreferencesStore {
   getMany: DashboardPreferences["getMany"];
-  set: DashboardPreferences["set"];
   update: DashboardPreferences["update"];
 }
 
@@ -251,6 +275,14 @@ export async function readMePreferences(
  * fold change that would hold more than a value may is refused before any
  * other preference of the change is written, so a refused change keeps
  * nothing.
+ *
+ * Every write, a value's too, goes through `update`, which locks the person's
+ * `users` row before it touches their preference row. A plain upsert would
+ * take those locks the other way round on MySQL: InnoDB locks the preference
+ * row's index entry first, then takes a shared lock on the `users` row that
+ * `user_id` references, so a value written beside a concurrent fold change,
+ * holding the `users` row and waiting on the preference row, could deadlock
+ * with it. One order for every write leaves no such cycle.
  */
 export async function changeMePreferences(
   store: MePreferencesStore,
@@ -266,7 +298,10 @@ export async function changeMePreferences(
   for (const name of ["contentLastList", "editorPanel"] as const) {
     const value = change[name];
     if (value === undefined) continue;
-    await store.set(userId, ME_PREFERENCES[name].key, JSON.stringify(value));
+    // A value replaces whatever was stored, so the change ignores it.
+    await store.update(userId, ME_PREFERENCES[name].key, () =>
+      JSON.stringify(value)
+    );
   }
 }
 

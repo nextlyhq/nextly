@@ -28,11 +28,24 @@ const DEFAULTS = {
   editorPanel: "open",
 };
 
-/** A repository over a map, holding a value to 255 characters as the table does. */
+/**
+ * A repository over a map, holding a value to 255 characters as the table
+ * does. It records each write as `<method>:<key>`, and carries the real
+ * repository's plain `set` too, which the route must never reach for.
+ */
 function memoryStore(
   initial: Record<string, string> = {}
-): MePreferencesStore & { rows: Map<string, string> } {
+): MePreferencesStore & {
+  rows: Map<string, string>;
+  writes: string[];
+  set: (
+    userId: string,
+    key: DashboardPreferenceKey,
+    value: string
+  ) => Promise<void>;
+} {
   const rows = new Map(Object.entries(initial));
+  const writes: string[] = [];
   const held = (value: string): string => {
     if (value.length > 255) {
       throw NextlyError.invalidInput({ message: "too long" });
@@ -41,6 +54,7 @@ function memoryStore(
   };
   return {
     rows,
+    writes,
     async getMany<K extends DashboardPreferenceKey>(
       _userId: string,
       keys: readonly K[]
@@ -53,9 +67,11 @@ function memoryStore(
       return values;
     },
     async set(_userId, key, value) {
+      writes.push(`set:${key}`);
       rows.set(key, held(value));
     },
     async update(_userId, key, change) {
+      writes.push(`update:${key}`);
       const value = held(change(rows.get(key)));
       rows.set(key, value);
       return value;
@@ -155,6 +171,46 @@ describe("a change's body", () => {
   });
 });
 
+describe("a change naming what every object inherits", () => {
+  // Parsed from JSON, as a request body is: JSON makes `__proto__` an own
+  // key, where an object literal would set the prototype instead.
+  const body = (json: string): unknown => JSON.parse(json);
+
+  it.each([
+    ["on its own", '{"contentFolds":{"__proto__":true}}'],
+    [
+      "beside a valid one",
+      '{"contentFolds":{"__proto__":true,"group:a":true}}',
+    ],
+    ["holding an object", '{"contentFolds":{"__proto__":{"polluted":true}}}'],
+  ])(
+    "refuses a fold named __proto__ %s, rather than dropping it unseen",
+    (_name, json) => {
+      // Fails against a body that let the record leave the key out: the change
+      // would answer as kept while nothing of that fold was.
+      expect(() => parsePreferencesChange(body(json))).toThrow(NextlyError);
+      // Nothing reached a prototype on the way.
+      expect(Object.prototype).not.toHaveProperty("polluted");
+    }
+  );
+
+  it("refuses a preference named __proto__", () => {
+    expect(() =>
+      parsePreferencesChange(body('{"__proto__":{"editorPanel":"folded"}}'))
+    ).toThrow(NextlyError);
+  });
+
+  it("takes a fold named constructor as its own key", () => {
+    const change = parsePreferencesChange(
+      body('{"contentFolds":{"constructor":true,"toString":false}}')
+    );
+    expect(change).toEqual({
+      contentFolds: { constructor: true, toString: false },
+    });
+    expect(Object.getPrototypeOf(change.contentFolds)).toBe(Object.prototype);
+  });
+});
+
 describe("a fold's key", () => {
   it.each([
     "group:my blog",
@@ -178,6 +234,17 @@ describe("the folds", () => {
         singles: true,
       })
     ).toEqual(["collections", "views", "singles"]);
+  });
+
+  it("leaves a stored fold the change does not name, whatever its name", () => {
+    // Fails against a merge asking `in`, which finds `constructor`,
+    // `toString` and `__proto__` on every object, so a change naming only
+    // another fold would let all three go.
+    expect(
+      changedFolds(["constructor", "toString", "__proto__", "group:a"], {
+        "group:b": true,
+      })
+    ).toEqual(["constructor", "toString", "__proto__", "group:a", "group:b"]);
   });
 
   it("moves a fold named again to the newest", () => {
@@ -246,6 +313,44 @@ describe("changing the preferences", () => {
     });
   });
 
+  it("writes every preference through update, the folds first, never set", async () => {
+    // Fails against values written with the plain upsert, which on MySQL
+    // takes the preference row before the person's row, the other way round
+    // from update, and can deadlock with a fold change at the same time.
+    const store = memoryStore();
+    await changeMePreferences(store, "u1", {
+      contentFolds: { "group:blog": true },
+      contentLastList: "collection:posts",
+      editorPanel: "folded",
+    });
+    expect(store.writes).toEqual([
+      "update:content-folds",
+      "update:content-last-list",
+      "update:editor-panel",
+    ]);
+    expect(await readMePreferences(store, "u1")).toEqual({
+      contentFolds: ["group:blog"],
+      contentLastList: "collection:posts",
+      editorPanel: "folded",
+    });
+  });
+
+  it("replaces a stored value rather than building on it", async () => {
+    const store = memoryStore({
+      "content-last-list": '"view:drafts"',
+      "editor-panel": '"folded"',
+    });
+    await changeMePreferences(store, "u1", {
+      contentLastList: null,
+      editorPanel: "open",
+    });
+    expect(store.writes).toEqual([
+      "update:content-last-list",
+      "update:editor-panel",
+    ]);
+    expect(await readMePreferences(store, "u1")).toEqual(DEFAULTS);
+  });
+
   it("keeps a fold past what a value holds, letting go of the oldest", async () => {
     const stored = Array.from(
       { length: 12 },
@@ -270,5 +375,7 @@ describe("changing the preferences", () => {
       })
     ).rejects.toThrow(NextlyError);
     expect(store.rows.size).toBe(0);
+    // The folds were refused before the value was ever written.
+    expect(store.writes).toEqual(["update:content-folds"]);
   });
 });

@@ -22,6 +22,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  confirmLabels,
   forgetPerson,
   resetDeviceMemoryForTests,
 } from "@admin/lib/device-memory/device-memory";
@@ -38,6 +39,7 @@ import {
   lastListOfHref,
   MY_PREFERENCES_PATH,
   type MyPreferences,
+  preferencesAnsweredOnDevice,
   useChangeMyPreferences,
   useDrawnPreferences,
   useMyPreferences,
@@ -155,6 +157,17 @@ describe("applyPreferencesChange", () => {
       contentLastList: "single:home",
       editorPanel: "folded",
     });
+  });
+
+  it("keeps a fold named like an inherited property when the change does not name it", () => {
+    const next = applyPreferencesChange(
+      { ...DEFAULT_PREFERENCES, contentFolds: ["constructor", "group:a"] },
+      { contentFolds: { "group:b": true } }
+    );
+
+    // Fails against a lookup with `in`, which finds `constructor` on every
+    // object's prototype and so drops a fold the change never named.
+    expect(next.contentFolds).toEqual(["constructor", "group:a", "group:b"]);
   });
 });
 
@@ -477,6 +490,76 @@ describe("a change", () => {
     });
     await settle();
     expect(keptOnDevice()).toEqual(secondAnswer);
+  });
+});
+
+describe("another person confirmed with no sign-out between", () => {
+  /** The labels the server's answer gives, for the person named. */
+  function labelsFor(user: string) {
+    return { user, schemaVersion: "1", permissionVersion: "p1" };
+  }
+
+  /** The first person's answer, kept: no preference at its default. */
+  const FIRST: MyPreferences = {
+    contentFolds: ["group:shop"],
+    contentLastList: "collection:posts",
+    editorPanel: "folded",
+  };
+
+  it("draws the next person's first change on the defaults, not the last person's copy", async () => {
+    confirmLabels(labelsFor("user-a"));
+    keepOnDevice(FIRST);
+    // Control: the first person's copy is what the frame would draw.
+    expect(preferencesAnsweredOnDevice()).toEqual(FIRST);
+
+    confirmLabels(labelsFor("user-b"));
+    // Fails against a confirm that sweeps only the labelled entries: the
+    // copy carries no labels, and would be drawn for the next person.
+    expect(preferencesAnsweredOnDevice()).toBeUndefined();
+    expect(keptOnDevice()).toBeNull();
+
+    api.get.mockReturnValueOnce(new Promise(() => {}));
+    api.patch.mockReturnValueOnce(new Promise(() => {}));
+    const { result } = renderHook(
+      () => ({
+        preferences: useMyPreferences(),
+        change: useChangeMyPreferences(),
+        drawn: useDrawnPreferences(),
+      }),
+      { wrapper }
+    );
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      result.current.change({ contentFolds: { collections: true } });
+    });
+    expect(result.current.drawn()).toEqual({
+      ...DEFAULT_PREFERENCES,
+      contentFolds: ["collections"],
+    });
+  });
+
+  it("sends no change of the last person's still waiting its turn", async () => {
+    confirmLabels(labelsFor("user-a"));
+    const first = deferred<{ item: MyPreferences }>();
+    api.patch.mockReturnValueOnce(first.promise);
+    const { result } = await renderPreferences();
+    act(() => {
+      result.current.change({ editorPanel: "folded" });
+      result.current.change({ editorPanel: "open" });
+    });
+    expect(api.patch).toHaveBeenCalledTimes(1);
+
+    confirmLabels(labelsFor("user-b"));
+    await act(async () => {
+      first.resolve({ item: { ...SERVER, editorPanel: "folded" } });
+      await first.promise;
+    });
+    await settle();
+    // Fails against a confirm that leaves the session as it was: the waiting
+    // change would go with the next person's cookies, and change theirs.
+    expect(api.patch).toHaveBeenCalledTimes(1);
+    expect(keptOnDevice()).toBeNull();
   });
 });
 

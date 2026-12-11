@@ -70,7 +70,11 @@ export function applyPreferencesChange(
   const next = { ...current };
   if (change.contentFolds !== undefined) {
     const folds = change.contentFolds;
-    const kept = current.contentFolds.filter(each => !(each in folds));
+    // Only the change's own keys: `in` also finds the names every object
+    // inherits ("constructor", "toString"), which would drop such a fold.
+    const kept = current.contentFolds.filter(
+      each => !Object.hasOwn(folds, each)
+    );
     for (const [each, differs] of Object.entries(folds)) {
       if (differs) kept.push(each);
     }

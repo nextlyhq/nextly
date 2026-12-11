@@ -93,7 +93,11 @@ describe("any other read", () => {
     await fetcher("/collections/posts/entries/1", {}, true);
 
     expect(sentTags()).toEqual([undefined, undefined]);
-    expect(Object.keys(window.localStorage)).toEqual([]);
+    // Nothing of the entry is kept: the only key is the device's record of
+    // the person the server confirmed before the reads.
+    expect(Object.keys(window.localStorage)).toEqual([
+      "nextly:admin:confirmed-person",
+    ]);
   });
 });
 
