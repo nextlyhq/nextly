@@ -440,6 +440,128 @@ describe("restorePlan, another language's version in this editor", () => {
     });
   });
 
+  /** A repeater whose only text-like child is the row key storage files text under. */
+  const keyedSteps = {
+    name: "steps",
+    type: "repeater",
+    label: "Steps",
+    fields: [
+      { name: "id", type: "text" },
+      { name: "position", type: "number" },
+    ],
+  };
+  /** The same repeater, with an ordinary text beside the row key. */
+  const wordySteps = {
+    name: "steps",
+    type: "repeater",
+    label: "Steps",
+    fields: [
+      { name: "id", type: "text" },
+      { name: "label", type: "text" },
+    ],
+  };
+
+  it("does not hold back a repeater whose only text is the row key, as storage files it", () => {
+    const rows = restorePlan(
+      input({
+        fields: [keyedSteps] as unknown as FieldConfig[],
+        snapshot: { steps: [{ id: "a", position: 1 }] },
+        current: { steps: [{ id: "a", position: 2 }] },
+        translatable: new Set(),
+        versionLocale: "es",
+        editorLocale: "en",
+      })
+    );
+
+    expect(rows.find(row => row.name === "steps")).toMatchObject({
+      chosen: true,
+    });
+  });
+
+  it("still holds back a repeater with an ordinary text beside the row key", () => {
+    const rows = restorePlan(
+      input({
+        fields: [wordySteps] as unknown as FieldConfig[],
+        snapshot: { steps: [{ id: "a", label: "Uno" }] },
+        current: { steps: [{ id: "a", label: "One" }] },
+        translatable: new Set(),
+        versionLocale: "es",
+        editorLocale: "en",
+      })
+    );
+
+    expect(rows.find(row => row.name === "steps")).toMatchObject({
+      chosen: false,
+      disabled: "other-language",
+    });
+  });
+
+  it("still holds back an ordinary translated field named id, outside a repeater", () => {
+    const keyed = {
+      name: "keyed",
+      type: "group",
+      label: "Keyed",
+      fields: [{ name: "id", type: "text" }],
+    };
+    const rows = restorePlan(
+      input({
+        fields: [keyed] as unknown as FieldConfig[],
+        snapshot: { keyed: { id: "Uno" } },
+        current: { keyed: { id: "One" } },
+        translatable: new Set(),
+        versionLocale: "es",
+        editorLocale: "en",
+      })
+    );
+
+    expect(rows.find(row => row.name === "keyed")).toMatchObject({
+      chosen: false,
+      disabled: "other-language",
+    });
+  });
+
+  it("lets a layout group that says it is not translated keep its repeater shared", () => {
+    const laidOut = {
+      type: "group",
+      label: "Layout",
+      localized: false,
+      fields: [slides],
+    };
+    const rows = restorePlan(
+      input({
+        fields: [laidOut] as unknown as FieldConfig[],
+        snapshot: { slides: [{ id: "a", caption: "Uno", position: 1 }] },
+        current: { slides: [{ id: "a", caption: "One", position: 2 }] },
+        translatable: new Set(),
+        versionLocale: "es",
+        editorLocale: "en",
+      })
+    );
+
+    expect(rows.find(row => row.name === "slides")).toMatchObject({
+      chosen: true,
+    });
+  });
+
+  it("holds back a repeater under a layout group that does not say so", () => {
+    const laidOut = { type: "group", label: "Layout", fields: [slides] };
+    const rows = restorePlan(
+      input({
+        fields: [laidOut] as unknown as FieldConfig[],
+        snapshot: { slides: [{ id: "a", caption: "Uno", position: 1 }] },
+        current: { slides: [{ id: "a", caption: "One", position: 2 }] },
+        translatable: new Set(),
+        versionLocale: "es",
+        editorLocale: "en",
+      })
+    );
+
+    expect(rows.find(row => row.name === "slides")).toMatchObject({
+      chosen: false,
+      disabled: "other-language",
+    });
+  });
+
   it("restores a version of the editor's own language in full", () => {
     const rows = restorePlan(
       input({

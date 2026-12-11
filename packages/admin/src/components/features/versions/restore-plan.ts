@@ -105,7 +105,7 @@ export function restorePlan(input: RestorePlanInput): RestoreRow[] {
   const rows: RestoreRow[] = [];
 
   for (const { field, within } of laidOut) {
-    const row = rowFor(field, input, withheld, versionValues);
+    const row = rowFor(field, within, input, withheld, versionValues);
     if (!row) continue;
     const place = placeOf(within);
     rows.push(place.length > 0 ? { ...row, place } : row);
@@ -136,6 +136,7 @@ export function restorePlan(input: RestorePlanInput): RestoreRow[] {
  */
 function rowFor(
   field: NamedField,
+  within: readonly FieldConfig[],
   input: RestorePlanInput,
   withheld: ReadonlySet<string>,
   versionValues: Record<string, unknown>
@@ -161,7 +162,7 @@ function rowFor(
   // Compared as the field holds its values: a JSON field's empty values
   // apart, a relationship by the ids it names.
   if (sameFieldValue(field.type, value, input.current[name])) return undefined;
-  const notThisLanguage = languageHeldBack(field, input);
+  const notThisLanguage = languageHeldBack(field, within, input);
   if (notThisLanguage) return { ...base, ...disabledAs(notThisLanguage) };
   // A field the person may read but not change now keeps the version's value:
   // what stops the change (another editor holding the document, a condition)
@@ -177,6 +178,7 @@ function rowFor(
  */
 function languageHeldBack(
   field: NamedField,
+  within: readonly FieldConfig[],
   input: RestorePlanInput
 ): "no-language" | "other-language" | undefined {
   const name = field.name;
@@ -196,10 +198,61 @@ function languageHeldBack(
     input.versionLocale !== input.editorLocale &&
     (input.translatable?.has(name) === true ||
       holdsTranslatedText(
-        { type: "group", fields: [field] },
+        asTheWalkerReads(field, within),
         input.translatable !== undefined
       ));
   return other ? "other-language" : undefined;
+}
+
+/**
+ * The field, as the translated-text walker may read it: under the unnamed
+ * groups that lay it out, as they really declare themselves — one saying it
+ * is not translated shares what it lays out — with a repeater's row `id`
+ * left out, which is the key storage files each row's translations under,
+ * never text. An ordinary field named `id` stays.
+ */
+function asTheWalkerReads(
+  field: NamedField,
+  within: readonly FieldConfig[]
+): Parameters<typeof holdsTranslatedText>[0] {
+  const under = within.reduceRight<FieldConfig>(
+    (inner, group) => ({ ...group, fields: [inner] }),
+    field
+  );
+  return { type: "group", fields: [withoutRowIdentity(under)] };
+}
+
+/** `field` with every repeater's row `id` left out, down the tree. */
+function withoutRowIdentity(field: FieldConfig): FieldConfig {
+  const own = field as {
+    fields?: unknown;
+    componentFields?: unknown;
+    type: string;
+  };
+  if (own.type === "repeater" && Array.isArray(own.fields)) {
+    const kept = (own.fields as unknown[])
+      .filter(child => !isNamedField(child) || child.name !== "id")
+      .map(child => withoutRowIdentity(child as FieldConfig));
+    return { ...field, fields: kept } as FieldConfig;
+  }
+  if (Array.isArray(own.fields)) {
+    const kept = (own.fields as unknown[]).map(child =>
+      withoutRowIdentity(child as FieldConfig)
+    );
+    return { ...field, fields: kept } as FieldConfig;
+  }
+  if (Array.isArray(own.componentFields)) {
+    const kept = (own.componentFields as unknown[]).map(child =>
+      withoutRowIdentity(child as FieldConfig)
+    );
+    return { ...field, componentFields: kept } as unknown as FieldConfig;
+  }
+  return field;
+}
+
+/** Whether an unknown child is a named field, for the row key's exclusion. */
+function isNamedField(child: unknown): child is { name: unknown } {
+  return typeof child === "object" && child !== null && "name" in child;
 }
 
 /** An empty value as the version stored it: its own "" or [], else null. */
