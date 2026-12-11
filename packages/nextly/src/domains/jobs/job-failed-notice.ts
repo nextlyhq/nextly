@@ -392,8 +392,7 @@ export const JOB_FAILED_NOTICE: OperationalNoticeKind<FailedJobNoticeData> =
         : failedWorkGone(db, subjects);
     },
     // Its defaults: in the app, and by email at most once an hour, as one
-    // summary of the hour's failures. Declared for when notice emails follow
-    // each kind's channels; until then nothing emails this kind.
+    // summary of the hour's failures to each person it reaches.
     channels: { inApp: true, email: true, emailTiming: "hourly" },
   });
 

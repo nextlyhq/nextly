@@ -61,19 +61,22 @@ In **Account settings › Notifications** (also reached from the Inbox's **Setti
 page's **Notification settings**), each person chooses, for every kind of notice they may receive,
 whether it reaches them **In the app** and by **Email**. The kinds are listed under For you and
 Alerts. Under Email, the section says how that kind's email is sent: "at once", "if unread after 1
-hour", "at most hourly" or "daily summary". When it is sent is set by the kind, not by the person.
+hour", "at most hourly" or "daily summary". When it is sent is set by the kind, not by the person
+(see [When email goes](#when-email-goes)).
 
 Each switch starts at the kind's default and saves at once, for that person only, on the server. A switch the person never changed keeps following the kind's default, even when a later release changes it.
 **Reset to defaults** puts every kind back.
 
-| Kind                                                | In the app | Email by default     |
-| --------------------------------------------------- | ---------- | -------------------- |
-| Assigned to you, Approved, Changes requested        | on         | on, at once          |
-| Release stopped, Release missed its time (critical) | on         | on, at once          |
-| API key expiring                                    | on         | can't email this one |
-| Webhook disabled                                    | on         | always, at once      |
-| Scheduled work isn't running (critical)             | on         | off; at once if on   |
-| Someone took over your edit, Invite accepted        | on         | can't email this one |
+| Kind                                                           | In the app | Email by default           |
+| -------------------------------------------------------------- | ---------- | -------------------------- |
+| Assigned to you, Approved, Changes requested                   | on         | on, if unread after 1 hour |
+| Release stopped, Release missed its time (critical)            | on         | on, at once                |
+| Background job failed, Webhook delivery failed                 | on         | on, at most hourly         |
+| Webhook disabled                                               | on         | always, at once            |
+| Plugin event abandoned                                         | on         | off; at most hourly if on  |
+| Scheduled work isn't running (critical)                        | on         | off; at once if on         |
+| Email isn't sending (critical)                                 | always     | can't email this one       |
+| API key expiring, Someone took over your edit, Invite accepted | on         | can't email this one       |
 
 - **In the app off** hides that kind's notices from your Inbox and its counts. They are still kept,
   and come back, read or unread as they were, when you turn it on again. Their email still goes if
@@ -81,7 +84,8 @@ Each switch starts at the kind's default and saves at once, for that person only
 - **Email off** stops that kind's email to you, including one already waiting to be sent.
 - **A critical alert always reaches you one way.** Turn one of its switches off and the other is
   locked on, with the reason. A kind that can never be emailed shows "can't email this one"; if it
-  is also critical, In the app is always on.
+  is also critical, In the app is always on. While email isn't set up on the site, In the app is
+  always on for every critical alert too, and a request to turn it off is refused.
 - **The Webhook disabled email is always on.** Its Email switch is locked on, with the reason: a
   disabled webhook's missed events can expire before they're resent (they're kept 30 days by
   default, or as long as your webhook retention says), so everyone who may manage webhooks is told.
@@ -92,6 +96,54 @@ Each switch starts at the kind's default and saves at once, for that person only
 You are offered only the kinds you may receive. A choice you made for a kind you can no longer
 receive is kept out of the list and ignored, and is used again if you can receive it again. Your
 settings are deleted with your account.
+
+### When email goes
+
+Each kind declares one email timing, `channels.emailTiming`:
+
+| Timing                 | Setting     | What is sent, and when                                                        |
+| ---------------------- | ----------- | ----------------------------------------------------------------------------- |
+| at once                | `immediate` | One email per item, as soon as it is recorded                                 |
+| if unread after 1 hour | `ifUnread`  | One email per item, an hour after it was recorded, only if it is still unread |
+| at most hourly         | `hourly`    | One summary per person and kind for each hour that had new items of that kind |
+| daily summary          | `daily`     | One summary per person and kind for each day that had new items of that kind  |
+
+A kind that declares none uses "if unread after 1 hour". Only a critical alert, which always reaches
+a person one way, or a kind whose email always goes, which nobody can turn off, may send at once:
+any other kind that declares `emailTiming: "immediate"` is refused when it is defined. Everything else waits to be read or is
+summed up, rather than interrupting the person.
+
+- **If unread after 1 hour**: the email goes an hour after the item was recorded, and only if by
+  then the person hasn't read it, marked it Done, or, for an alert, seen it fixed. A repeat that
+  brings the item back unread sends no second email.
+- **At most hourly**: hours are clock hours counted in UTC. Just after an hour ends, each person who
+  received items of the kind in it gets one email listing those still unread, then a link to the
+  Inbox. It lists at most 20, then "And 3 more in your Inbox."
+- **Daily summary**: the same, one email per day, sent just after the day ends. The day is the
+  site's, in the time zone set as **Timezone** in General settings; with none set, it is the UTC day,
+  and the email says so. None of core's kinds uses it today.
+
+A summary leaves out every item that, when it goes, has been read, marked Done or fixed, or that the
+person may no longer see. If none is left, nothing is sent.
+
+Whatever the timing, every notice email:
+
+- is handed to the site's job queue in the same transaction that records its item, so the email is
+  never lost while the item stands, and never sent for an item that was not recorded;
+- is sent through core's queued send, which retries a failure that a retry can help;
+- is sent once for the same message, however often its job runs, where the email provider honors
+  idempotency keys. Two jobs for one summary window that see different items, as when an item is
+  read between them, can each send;
+- is checked again as it goes: the person must still be allowed to receive the kind, still have its
+  Email switch on, and still have an active account. Turning **In the app** off hides the kind from
+  the Inbox but doesn't stop its email.
+
+The one exception is the [scheduled work alert](#who-a-scheduled-work-alert-reaches)'s email, which
+goes straight through the email provider, since the job queue is what has stopped.
+
+With no email sending set up on the site, no notice email is sent and nothing fails: items still
+reach the Inbox, and the Email switches in Account settings › Notifications say "Email isn't set up
+on this site".
 
 ### Alerts stay until they are fixed
 
@@ -228,8 +280,8 @@ turned off or deleted. Asking for a failed delivery to be sent again fixes that 
 if it fails again, that is a new alert. A webhook turned off some other way is found fixed as soon as
 someone opens their alerts. It is not critical.
 
-Both alerts also declare email, at most once an hour, for when notice emails follow each kind's
-settings; until then, neither is emailed.
+Both alerts are also emailed, at most hourly: one summary an hour per person and kind, listing the
+failures still unread and not fixed (see [When email goes](#when-email-goes)).
 
 ### Who a disabled webhook alert reaches
 
@@ -282,7 +334,8 @@ group into one row, "2 events to the SEO plugin were abandoned". The alert links
 page, and never repeats what the subscriber threw. Only super admins get it and can read it: not
 people who may change settings, and not anyone granted a `manage-plugin-events` permission a site or
 plugin declares. Someone who stops being a super admin keeps their rows, withheld. A failed attempt
-that will be retried tells nobody. It goes to the Inbox only, never by email.
+that will be retried tells nobody. Its email is off by default; turn it on in Notification settings
+and you get an hourly summary of the events abandoned.
 
 The alert is fixed for everyone when a later delivery to any of that plugin's subscribers succeeds,
 or when an operator abandons the delivery themselves with `nextly events abandon`. When someone opens
@@ -391,23 +444,25 @@ export default definePlugin({
   init(ctx) {
     // Told once an invoice is paid. Recorded from `afterCommit`, once the
     // write is over: a record is refused inside the write's transaction.
-    ctx.hooks.on<{ id: string; number: string; ownerId: string; status: string }>(
-      "afterUpdate",
-      "invoices",
-      async hook => {
-        const invoice = hook.data;
-        if (invoice?.status !== "paid" || hook.originalData?.status === "paid") return;
-        await hook.afterCommit?.(() =>
-          ctx.notices?.record(invoicePaid, {
-            to: [invoice.ownerId],
-            actor: hook.user?.id ?? null,
-            subjectId: invoice.id,
-            occurrence: "paid",
-            data: { number: invoice.number },
-          })
-        );
-      }
-    );
+    ctx.hooks.on<{
+      id: string;
+      number: string;
+      ownerId: string;
+      status: string;
+    }>("afterUpdate", "invoices", async hook => {
+      const invoice = hook.data;
+      if (invoice?.status !== "paid" || hook.originalData?.status === "paid")
+        return;
+      await hook.afterCommit?.(() =>
+        ctx.notices?.record(invoicePaid, {
+          to: [invoice.ownerId],
+          actor: hook.user?.id ?? null,
+          subjectId: invoice.id,
+          occurrence: "paid",
+          data: { number: invoice.number },
+        })
+      );
+    });
   },
 });
 ```
@@ -465,19 +520,19 @@ long they are kept.
 Over REST, for the signed-in person. The person is always the one signed in: no request can name
 someone else. API keys are refused, since a notice belongs to a person's own inbox.
 
-| Request                                                                                                   | Answer                                                                           |
-| --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `GET /api/notices?tab=alerts&open=true&page=1&limit=20`                                                   | The standard list envelope, most recently written first. `limit` is at most 100  |
-| `GET /api/notices?tab=done&kind=workflows.assigned&unread=true`                                           | The same envelope: one view, one kind, unread only. Its `meta.total` is filtered |
-| `GET /api/notices/count`                                                                                  | `{ "total": 3, "forYou": 2, "alerts": 1, "critical": 1 }`                        |
-| `GET /api/notices/kinds`                                                                                  | The kinds you may receive and show in the app, each `{ key, label, tab }`        |
-| `GET /api/notices/settings`                                                                               | Your notification settings, one row per kind you may receive                     |
-| `PATCH /api/notices/settings` with `{ "kind": "…", "inApp": false }` or `"email"`                         | The kind's row as it now stands. Refused for a critical kind with both off       |
-| `DELETE /api/notices/settings`                                                                            | Every kind back at its defaults                                                  |
-| `POST /api/notices/read` with `{ "ids": ["…"] }`, `{ "all": true }` or `{ "all": true, "tab": "alerts" }` | How many were marked. Ids that are not yours are ignored                         |
-| `POST /api/notices/unread` with `{ "ids": ["…"] }`                                                        | How many were made unread again. Ids that are not yours are ignored              |
-| `POST /api/notices/done` with `{ "ids": ["…"] }`                                                          | How many were marked Done. Refused if one of them is an alert still open         |
-| `POST /api/notices/undone` with `{ "ids": ["…"] }`                                                        | How many were moved back from Done                                               |
+| Request                                                                                                   | Answer                                                                                                                           |
+| --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/notices?tab=alerts&open=true&page=1&limit=20`                                                   | The standard list envelope, most recently written first. `limit` is at most 100                                                  |
+| `GET /api/notices?tab=done&kind=workflows.assigned&unread=true`                                           | The same envelope: one view, one kind, unread only. Its `meta.total` is filtered                                                 |
+| `GET /api/notices/count`                                                                                  | `{ "total": 3, "forYou": 2, "alerts": 1, "critical": 1 }`                                                                        |
+| `GET /api/notices/kinds`                                                                                  | The kinds you may receive and show in the app, each `{ key, label, tab }`                                                        |
+| `GET /api/notices/settings`                                                                               | Your notification settings, one row per kind you may receive. `meta.emailSetUp` says whether the site sends email at all         |
+| `PATCH /api/notices/settings` with `{ "kind": "…", "inApp": false }` or `"email"`                         | The kind's row as it now stands. Refused for a critical kind with both off, or with In the app off while the site sends no email |
+| `DELETE /api/notices/settings`                                                                            | Every kind back at its defaults                                                                                                  |
+| `POST /api/notices/read` with `{ "ids": ["…"] }`, `{ "all": true }` or `{ "all": true, "tab": "alerts" }` | How many were marked. Ids that are not yours are ignored                                                                         |
+| `POST /api/notices/unread` with `{ "ids": ["…"] }`                                                        | How many were made unread again. Ids that are not yours are ignored                                                              |
+| `POST /api/notices/done` with `{ "ids": ["…"] }`                                                          | How many were marked Done. Refused if one of them is an alert still open                                                         |
+| `POST /api/notices/undone` with `{ "ids": ["…"] }`                                                        | How many were moved back from Done                                                                                               |
 
 `tab` is `for-you` or `alerts`, or `done` for the Done notices instead of the tabs (`done=true`
 says the same); leave it out for both tabs. Alerts lists open alerts before fixed ones.

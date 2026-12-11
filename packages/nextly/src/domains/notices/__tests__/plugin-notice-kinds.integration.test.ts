@@ -34,9 +34,9 @@ import {
   registeredNoticeKinds,
 } from "../notice-kinds";
 import type { NoticesService } from "../notices-service";
+import { NOTICE_EMAIL_UNREAD_DELAY_MS } from "../notice-email";
 import {
   createPluginNoticeEmailJob,
-  PLUGIN_NOTICE_EMAIL_DELAY_MS,
   PLUGIN_NOTICE_EMAIL_JOB,
 } from "../plugin-notice-email";
 import { deleteExpiredNotices } from "../notices-service";
@@ -538,11 +538,11 @@ describe.each(getConfiguredTestDialects())(
         const [job] = await queued(t);
         expect(job?.noticeId).toBe(item?.id);
         expect(job!.runAt.getTime()).toBeGreaterThanOrEqual(
-          before + PLUGIN_NOTICE_EMAIL_DELAY_MS - 1000
+          before + NOTICE_EMAIL_UNREAD_DELAY_MS - 1000
         );
         // And not later: an hour, give or take the test's own minute.
         expect(job!.runAt.getTime()).toBeLessThan(
-          Date.now() + PLUGIN_NOTICE_EMAIL_DELAY_MS + 60_000
+          Date.now() + NOTICE_EMAIL_UNREAD_DELAY_MS + 60_000
         );
         const { sent, run } = sending(t);
         await run(item!.id);

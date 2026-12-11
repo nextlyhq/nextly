@@ -9,9 +9,15 @@
  * @module api/__tests__/notices-route.test
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
-const { requireAuthentication, service } = vi.hoisted(() => ({
+const { requireAuthentication, service, email } = vi.hoisted(() => ({
   requireAuthentication: vi.fn(),
+  /** Core's email service: whether it is registered, and what it answers. */
+  email: {
+    registered: true,
+    isConfigured: vi.fn(async () => true),
+  },
   service: {
     find: vi.fn(async () => ({ rows: [], total: 0, page: 1, limit: 20 })),
     // Distinct numbers, so an answer that swaps two fields is caught.
@@ -26,7 +32,13 @@ const { requireAuthentication, service } = vi.hoisted(() => ({
     markDone: vi.fn(async () => 5),
     markUndone: vi.fn(async () => 6),
     settingsOf: vi.fn(async () => [{ kind: "workflows.assigned" }]),
-    updateSetting: vi.fn(async () => ({ kind: "workflows.assigned" })),
+    updateSetting: vi.fn(
+      async (
+        _userId: string,
+        _kind: string,
+        _change: { inApp?: boolean; email?: boolean }
+      ): Promise<{ kind: string }> => ({ kind: "workflows.assigned" })
+    ),
     resetSettings: vi.fn(async () => 3),
     kinds: vi.fn(async () => [
       { key: "workflows.assigned", label: "Assigned to you", tab: "for-you" },
@@ -41,7 +53,22 @@ vi.mock("../../auth/middleware", () => ({
 vi.mock("../../auth/middleware/to-nextly-error", () => ({
   toNextlyAuthError: (e: unknown) => e,
 }));
-vi.mock("../../di", () => ({ container: { get: () => service } }));
+// The notices service under its name, and core's email service where the
+// test registers it, so a route that asked the wrong service is caught.
+vi.mock("../../di", () => ({
+  container: {
+    has: (name: string) => name !== "emailService" || email.registered,
+    get: (name: string) => (name === "emailService" ? email : service),
+  },
+}));
+// The same container where it is imported directly, as the shared answer to
+// whether the site sends email imports it.
+vi.mock("../../di/container", () => ({
+  container: {
+    has: (name: string) => name !== "emailService" || email.registered,
+    get: (name: string) => (name === "emailService" ? email : service),
+  },
+}));
 
 const {
   getNotices,
@@ -55,6 +82,15 @@ const {
   resetNoticeSettings,
   updateNoticeSetting,
 } = await import("../notices");
+const { NoticeSettings } = await import(
+  "../../domains/notices/notice-settings"
+);
+const {
+  clearNoticeKindsForTests,
+  defineNoticeKind,
+  registerNoticeKind,
+  registeredNoticeKind,
+} = await import("../../domains/notices/notice-kinds");
 
 const session = { userId: "alice", authMethod: "session" };
 
@@ -64,6 +100,8 @@ const GROUP = "a".repeat(64);
 beforeEach(() => {
   vi.clearAllMocks();
   requireAuthentication.mockResolvedValue(session);
+  email.registered = true;
+  email.isConfigured.mockResolvedValue(true);
 });
 
 const get = (path: string) =>
@@ -335,7 +373,8 @@ describe("/api/notices", () => {
       items: [{ kind: "workflows.assigned" }],
     });
     expect(read.headers.get("Cache-Control")).toBe("private, no-store");
-    expect(service.settingsOf.mock.calls).toEqual([["alice"]]);
+    // The person, and the site's email answer, asked once and handed on.
+    expect(service.settingsOf.mock.calls).toEqual([["alice", true]]);
 
     const changed = await updateNoticeSetting(
       settings("PATCH", { kind: "workflows.assigned", email: false })
@@ -354,6 +393,33 @@ describe("/api/notices", () => {
   });
 
   it.each([
+    ["sends email", true, true, true],
+    ["has an email service but no provider set up", true, false, false],
+    ["has no email service at all", false, true, false],
+  ])(
+    "says in the settings' meta whether the site can send email, when it %s",
+    async (_, registered, configured, emailSetUp) => {
+      email.registered = registered;
+      email.isConfigured.mockResolvedValue(configured);
+      const read = await getNoticeSettings(get("/settings"));
+      expect(read.status).toBe(200);
+      // The whole meta, so a provider's name or anything else added beside
+      // the one flag is caught.
+      expect((await read.json()).meta).toEqual({
+        total: 1,
+        page: 1,
+        limit: 1,
+        totalPages: 1,
+        hasNext: false,
+        hasPrev: false,
+        emailSetUp,
+      });
+      // An unregistered service is never reached for.
+      expect(email.isConfigured).toHaveBeenCalledTimes(registered ? 1 : 0);
+    }
+  );
+
+  it.each([
     [
       "another person's id",
       { kind: "workflows.assigned", email: false, userId: "bob" },
@@ -370,6 +436,69 @@ describe("/api/notices", () => {
     );
     expect(service.updateSetting).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["refuses it where email isn't set up", false, 409],
+    ["accepts it where email is set up", true, 200],
+  ])(
+    "turning a critical alert's In the app off: %s",
+    async (_, configured, status) => {
+      email.isConfigured.mockResolvedValue(configured);
+      // The service's own settings over an empty table, so the change is
+      // judged by the rules themselves, with the site's sending read
+      // through the same container the route's meta is.
+      registerNoticeKind(
+        defineNoticeKind({
+          key: "releases.stopped",
+          intent: "operational",
+          critical: true,
+          label: "Release stopped",
+          subjectType: "release",
+          data: z.object({}),
+          render: () => ({ title: "A release stopped" }),
+          channels: { inApp: true, email: true, emailTiming: "immediate" },
+        })
+      );
+      // As the service hands kinds over: read back from the registry.
+      const stopped = registeredNoticeKind("releases.stopped")!;
+      const written: Record<string, unknown>[] = [];
+      const own = new NoticeSettings({
+        tableExists: async () => true,
+        select: async <T>() => [] as T[],
+        upsert: async <T>(_table: string, data: Record<string, unknown>) => {
+          written.push(data);
+          return undefined as T;
+        },
+        updateCount: async () => 0,
+        delete: async () => 0,
+      });
+      service.updateSetting.mockImplementationOnce((userId, _kind, change) =>
+        own.update(userId, stopped, change)
+      );
+      try {
+        const res = await updateNoticeSetting(
+          settings("PATCH", { kind: "releases.stopped", inApp: false })
+        );
+        expect(res.status).toBe(status);
+        if (configured) {
+          expect(written).toMatchObject([
+            { kind: "releases.stopped", inApp: false },
+          ]);
+        } else {
+          expect(await res.json()).toMatchObject({
+            error: {
+              message:
+                "A critical alert always reaches your Inbox while email isn't set up on this site.",
+            },
+          });
+          expect(written).toEqual([]);
+        }
+        expect(email.isConfigured).toHaveBeenCalledTimes(1);
+      } finally {
+        clearNoticeKindsForTests();
+      }
+    }
+  );
 
   it("refuses an API key on every route, before reading anything", async () => {
     // Notices are a person's own inbox in the admin; a key has none.
@@ -402,6 +531,7 @@ describe("/api/notices", () => {
     expect(service.counts).not.toHaveBeenCalled();
     expect(service.kinds).not.toHaveBeenCalled();
     expect(service.settingsOf).not.toHaveBeenCalled();
+    expect(email.isConfigured).not.toHaveBeenCalled();
     expect(service.updateSetting).not.toHaveBeenCalled();
     expect(service.resetSettings).not.toHaveBeenCalled();
     expect(service.markRead).not.toHaveBeenCalled();

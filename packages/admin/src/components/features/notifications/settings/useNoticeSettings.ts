@@ -25,10 +25,14 @@ import {
   noticeSettingsApi,
   type NoticeSetting,
   type NoticeSettingChange,
+  type NoticeSettings,
 } from "./notice-settings-api";
 
-/** The person's notification settings, for the Account settings section. */
-export function useNoticeSettings(): UseQueryResult<NoticeSetting[], Error> {
+/**
+ * The person's notification settings, for the Account settings section, with
+ * whether the site can send email at all.
+ */
+export function useNoticeSettings(): UseQueryResult<NoticeSettings, Error> {
   return useQuery({
     queryKey: [...NOTICES_KEY, "settings"],
     queryFn: () => noticeSettingsApi.list(),

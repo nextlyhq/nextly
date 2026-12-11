@@ -48,6 +48,7 @@ import { defineJob, type JobDefinition } from "../jobs/job-registry";
 import { enqueueInTransaction } from "../jobs/jobs-repository";
 
 import {
+  noticeEmailTiming,
   registeredNoticeKind,
   type NoticeKind,
   type NoticeText,
@@ -108,35 +109,44 @@ export interface NoticeEmail {
     notice: StoredNotice,
     subject: NoticeEmailSubject
   ) => NoticeEmailMessage | null;
-  /**
-   * Send only while the notice is still unread, not marked Done and, for an
-   * alert, not fixed, as it stands when the email goes: for a feature whose
-   * email waits ("if unread after 1 hour"), so a notice the person has dealt
-   * with by then is not sent. Omitted, the email goes whatever its state, as
-   * one sent at once does.
-   *
-   * @experimental
-   */
-  whileUnread?: boolean;
+}
+
+/** How long an email that goes "if unread" waits for its notice to be read: an hour. */
+export const NOTICE_EMAIL_UNREAD_DELAY_MS = 60 * 60 * 1000;
+
+/**
+ * Whether a kind's email waits to see its notice dealt with: every timing but
+ * "at once". A notice read, marked Done or, for an alert, fixed by the time
+ * its email goes is not sent.
+ */
+function waitsToBeRead(kind: NoticeKind<unknown>): boolean {
+  return noticeEmailTiming(kind) !== "immediate";
 }
 
 /**
  * Hand a newly recorded notice's email to the job queue under `slug`, in the
- * notice's own transaction, so the job exists only if the notice does.
+ * notice's own transaction, so the job exists only if the notice does: to run
+ * as its kind's timing says, at once, or an hour on for "if unread". A kind
+ * whose email is summed up, hourly or daily, queues nothing here: the notices
+ * service queues its summary as it records the notice.
  */
 export async function enqueueNoticeEmail(
   tx: Pick<TransactionContext, "insert">,
   slug: string,
   noticeId: string,
   now: Date,
-  /** When the job may run: `null`, the default, as soon as it can. */
-  runAt: Date | null = null
+  kind: Pick<NoticeKind<unknown>, "channels">
 ): Promise<void> {
+  const timing = noticeEmailTiming(kind);
+  if (timing === null || timing === "hourly" || timing === "daily") return;
   const input: NoticeEmailJobInput = { noticeId };
   await enqueueInTransaction(tx, {
     slug,
     input,
-    runAt,
+    runAt:
+      timing === "ifUnread"
+        ? new Date(now.getTime() + NOTICE_EMAIL_UNREAD_DELAY_MS)
+        : null,
     // The email names its person itself; the job acts as nobody.
     runAsUserId: null,
     now,
@@ -208,49 +218,54 @@ export function createNoticeEmailJob(
       // A row's input is whatever was stored; one without an id names no
       // notice, and there is nothing to send.
       if (typeof input?.noticeId !== "string") return;
-      const failure = await attemptFailure(email, deps(), input.noticeId);
-      if (failure !== undefined) reportFailure(email, input.noticeId, failure);
+      const { noticeId } = input;
+      const failure = await attemptFailure(() =>
+        sendNoticeEmail(email, deps(), noticeId)
+      );
+      if (failure !== undefined) {
+        reportNoticeEmailFailure(email.name, { noticeId }, failure);
+      }
     },
   });
 }
 
 /**
- * What a failed attempt leads to: a failure no retry can help is logged and
- * ends the job, and one a retry can help is thrown to the job queue, which
- * records it as the attempt's error and backs off; the next attempt asks
- * again who may be sent it.
+ * What a failed attempt at a notice's email, or a summary of notices, leads
+ * to: a failure no retry can help is logged and ends the job, and one a retry
+ * can help is thrown to the job queue, which records it as the attempt's
+ * error and backs off; the next attempt asks again who may be sent it.
+ * `name` is the word its logs name it by; `about` says which email it was.
  */
-function reportFailure(
-  email: NoticeEmail,
-  noticeId: string,
+export function reportNoticeEmailFailure(
+  name: string,
+  about: Record<string, string>,
   failure: EmailFailure
 ): void {
   if (!failure.retryable) {
     getNextlyLogger().warn({
-      kind: `${email.name}-notice-email-failed`,
-      message: `A ${email.name} notice's email could not be sent, and trying again would not help; the notice stands`,
-      noticeId,
+      kind: `${name}-notice-email-failed`,
+      message: `A ${name} notice's email could not be sent, and trying again would not help; the notice stands`,
+      ...about,
       reason: failure.reason,
     });
     return;
   }
   throw NextlyError.externalService({
-    publicMessage: `A ${email.name} notice's email was not sent and will be tried again.`,
-    logContext: { noticeId, reason: failure.reason },
+    publicMessage: `A ${name} notice's email was not sent and will be tried again.`,
+    logContext: { ...about, reason: failure.reason },
   });
 }
 
 /**
- * One attempt at a notice's email, and why it failed, if it did: by the send's
- * own answer, or by what core's queued email makes of a send that threw.
+ * One attempt at a send, and why it failed, if it did: by the send's own
+ * answer, or by what core's queued email makes of a send that threw. A send
+ * that sent nothing (`null`) did not fail.
  */
-async function attemptFailure(
-  email: NoticeEmail,
-  deps: NoticeEmailDeps,
-  noticeId: string
+export async function attemptFailure(
+  send: () => Promise<EmailSendOutcome | null>
 ): Promise<EmailFailure | undefined> {
   try {
-    const outcome = await sendNoticeEmail(email, deps, noticeId);
+    const outcome = await send();
     if (outcome === null || outcome.success) return undefined;
     return outcome.failure ?? notAcceptedFailure();
   } catch (error) {
@@ -274,12 +289,17 @@ export async function sendNoticeEmail(
 ): Promise<EmailSendOutcome | null> {
   const { db, email: sender } = deps;
   if (sender === null || !(await sender.isConfigured())) return null;
-  // Asked first: a notice dealt with needs no further reads.
-  if (email.whileUnread === true && !(await stillUnread(db, noticeId))) {
-    return null;
-  }
   const shown = await stillShown(db, noticeId);
   if (shown === null) return null;
+  // An email that waited for its notice to be read is not sent once it was,
+  // or marked Done, or fixed. Its kind says whether it waited. An alert's
+  // problem may be over by a path that did not say so: its person's open
+  // alerts are settled first, as a read of their Inbox settles them.
+  const waited = waitsToBeRead(shown.kind);
+  if (waited && shown.kind.intent === "operational") {
+    await new NoticesService({ db }).settleAlertsOf(shown.notice.userId);
+  }
+  if (waited && !(await stillUnread(db, noticeId))) return null;
   const to = await activeAddress(db, shown.notice.userId);
   if (to === null) return null;
   const subject = await subjectOf(shown.kind, shown.notice.subjectId);
@@ -290,9 +310,7 @@ export async function sendNoticeEmail(
   if (message === null) return null;
   // Asked again as the email goes: preparing it waited on the kind's `link`,
   // and the person may have read it, marked it Done, or seen it fixed since.
-  if (email.whileUnread === true && !(await stillUnread(db, noticeId))) {
-    return null;
-  }
+  if (waited && !(await stillUnread(db, noticeId))) return null;
   return sender.send({
     to,
     subject: message.subject,
@@ -368,7 +386,7 @@ async function stillShown(
  * keeps their roles, and with them the kind's `visible`, so that alone would
  * still send it.
  */
-async function activeAddress(
+export async function activeAddress(
   db: NoticesDb,
   userId: string
 ): Promise<string | null> {
