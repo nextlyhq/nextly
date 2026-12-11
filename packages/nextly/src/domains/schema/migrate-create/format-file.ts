@@ -446,6 +446,17 @@ export function slugify(name: string): string {
     .replace(/^_|_$/g, "");
 }
 
+/**
+ * The name, without its extension, of every file the migration commands
+ * write: the UTC time (`formatTimestamp`), then `name` in lower-case words
+ * joined by single underscores (`slugify`), whatever the typed name or an
+ * entity's slug looks like. One function, so no writer names its files in a
+ * style of its own.
+ */
+export function migrationBaseName(now: Date, name: string): string {
+  return `${formatTimestamp(now)}_${slugify(name)}`;
+}
+
 export {
   FIELD_GROUP_HEADER_PATTERN,
   parseEntityHeaders,
