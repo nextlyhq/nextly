@@ -101,6 +101,8 @@ export function RestoreInDocumentLink({
       href={href}
       target="_blank"
       rel="noreferrer"
+      // Named whole, so the new tab is said the same way wherever it is read.
+      aria-label="Restore in the document (opens in a new tab)"
       className={cn(
         "inline-flex items-center gap-1.5 text-xs font-medium text-foreground underline underline-offset-[3px]",
         className
@@ -108,7 +110,6 @@ export function RestoreInDocumentLink({
     >
       <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
       Restore in the document
-      <span className="sr-only"> (opens in a new tab)</span>
     </Link>
   );
 }
