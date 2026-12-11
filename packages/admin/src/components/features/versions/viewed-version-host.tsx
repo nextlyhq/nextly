@@ -95,7 +95,6 @@ import {
   CANDIDATE_BASELINES,
   comparedWithPhrase,
   PREVIOUS_BASELINE,
-  sameLocaleVersions,
   useOfferedBaselines,
   type Predecessor,
 } from "./version-pairing";
@@ -928,12 +927,18 @@ function useCompareChoices(
     scope: viewing.scope,
     ...(viewing.locale !== null ? { locale: viewing.locale } : {}),
   });
+  // In the version's own language, known from the version itself rather
+  // than from finding its row: a version beyond the loaded pages still has
+  // every loaded version of its language to be compared with.
   const versions = useMemo(() => {
     const rows = list.data?.pages.flatMap(page => page.items) ?? [];
-    return sameLocaleVersions(rows, viewing.versionNo).filter(
-      row => row.versionNo !== viewing.versionNo
+    return rows.filter(
+      row =>
+        row.versionNo !== null &&
+        row.versionNo !== viewing.versionNo &&
+        (row.locale ?? null) === viewing.locale
     );
-  }, [list.data, viewing.versionNo]);
+  }, [list.data, viewing.versionNo, viewing.locale]);
   const baselines = useMemo(
     () =>
       baselineOptions({
@@ -943,7 +948,12 @@ function useCompareChoices(
       }),
     [offered, compare]
   );
-  return { baselines, versions };
+  // Older versions a page at a time, as the history list loads them.
+  const loadOlder =
+    list.hasNextPage === true && !list.isFetchingNextPage
+      ? () => void list.fetchNextPage()
+      : undefined;
+  return { baselines, versions, loadOlder };
 }
 
 /**
@@ -1040,6 +1050,7 @@ function ViewedVersionFrame({
                 value: compare,
                 options: choices.baselines,
                 versions: choices.versions,
+                ...(choices.loadOlder ? { loadOlder: choices.loadOlder } : {}),
                 onChange: setCompare,
               }}
               changes={state}

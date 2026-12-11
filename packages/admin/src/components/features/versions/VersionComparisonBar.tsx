@@ -41,10 +41,18 @@ export interface CompareChoice {
   value: ComparisonFrom;
   /** The baselines offered, the version before it first. */
   options: readonly ComparisonOption[];
-  /** Every other version in the shown version's language, newest first. */
+  /** Every other loaded version in the shown version's language, newest first. */
   versions: readonly VersionMeta[];
+  /** Loads the next page of older versions, while there are more to load. */
+  loadOlder?: () => void;
   onChange: (next: ComparisonFrom) => void;
 }
+
+/**
+ * The choice that loads older versions. Not a baseline's name nor a
+ * version's number, so it can never be read as a choice of either.
+ */
+const LOAD_OLDER = "__load-older";
 
 export interface VersionComparisonBarProps {
   versionNo: number;
@@ -179,7 +187,11 @@ function ComparedWithPicker({ compare }: { compare: CompareChoice }) {
       </span>
       <Select
         value={value}
-        onValueChange={next => compare.onChange(choiceOf(next))}
+        onValueChange={next => {
+          // Loading older versions keeps the choice the bar already holds.
+          if (next === LOAD_OLDER) compare.loadOlder?.();
+          else compare.onChange(choiceOf(next));
+        }}
       >
         <SelectTrigger
           className="h-8 w-auto max-w-full gap-2 text-sm"
@@ -196,6 +208,7 @@ function ComparedWithPicker({ compare }: { compare: CompareChoice }) {
             ))}
           </SelectGroup>
           {compare.versions.length > 0 ||
+          compare.loadOlder !== undefined ||
           (typeof compare.value === "number" && !listed) ? (
             <>
               <SelectSeparator />
@@ -211,6 +224,11 @@ function ComparedWithPicker({ compare }: { compare: CompareChoice }) {
                     {versionChoiceLabel(v)}
                   </SelectItem>
                 ))}
+                {compare.loadOlder ? (
+                  <SelectItem value={LOAD_OLDER}>
+                    Load older versions
+                  </SelectItem>
+                ) : null}
               </SelectGroup>
             </>
           ) : null}

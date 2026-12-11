@@ -197,7 +197,7 @@ const comparisonBar = () => screen.getByRole("region", { name: "Comparison" });
  * Opens the picker and waits for `settled`, a choice the server's answers
  * put there; then its choices, by name.
  */
-async function openChoices(settled?: string): Promise<string[]> {
+async function openChoices(settled?: string | RegExp): Promise<string[]> {
   await userEvent.click(picker());
   const list = await screen.findByRole("listbox");
   if (settled !== undefined) {
@@ -390,6 +390,54 @@ describe("a past version's Compared with picker", () => {
     } finally {
       PAIRS["4-6"] = comparison(4, 6, ["slug"]);
     }
+  });
+
+  it("offers its language's versions when the version shown lies beyond the loaded history, and loads older ones on request", async () => {
+    // A long history: the first page holds versions 9 to 6, version 4 (the
+    // one on screen) is on the next.
+    listMock.mockImplementation(
+      (_scope: unknown, params: { cursor?: number } = {}) =>
+        Promise.resolve(
+          params.cursor === undefined
+            ? { items: [9, 8, 7, 6].map(row), meta: { hasNext: true } }
+            : { items: [4, 3, 2, 1].map(row), meta: { hasNext: false } }
+        )
+    );
+    renderVersion();
+    await screen.findByText("2 of 4 fields changed");
+    await waitFor(() => expect(baselineMock).toHaveBeenCalledTimes(5));
+
+    const first = await openChoices(/^Version 6 · /);
+    expect(first.filter(c => c.startsWith("Version "))).toEqual([
+      expect.stringMatching(/^Version 9 · /),
+      expect.stringMatching(/^Version 8 · /),
+      expect.stringMatching(/^Version 7 · /),
+      expect.stringMatching(/^Version 6 · /),
+    ]);
+
+    await userEvent.click(
+      screen.getByRole("option", { name: "Load older versions" })
+    );
+    // Loading keeps the choice the bar holds.
+    expect(picker()).toHaveTextContent("The version before it (default)");
+    await waitFor(() =>
+      expect(listMock).toHaveBeenCalledWith(
+        scope,
+        expect.objectContaining({ cursor: 6 })
+      )
+    );
+
+    const all = await openChoices(/^Version 3 · /);
+    expect(all.filter(c => c.startsWith("Version "))).toEqual([
+      expect.stringMatching(/^Version 9 · /),
+      expect.stringMatching(/^Version 8 · /),
+      expect.stringMatching(/^Version 7 · /),
+      expect.stringMatching(/^Version 6 · /),
+      expect.stringMatching(/^Version 3 · /),
+      expect.stringMatching(/^Version 2 · /),
+      expect.stringMatching(/^Version 1 · /),
+    ]);
+    expect(all).not.toContain("Load older versions");
   });
 
   it("keeps the baseline across a reload: the address names it", async () => {
