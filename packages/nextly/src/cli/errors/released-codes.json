@@ -43,6 +43,7 @@
   "CREATE_BLOCKED_BY_LEFTOVER_TABLE": "A collection, field group or Single create was refused, because tables nothing registered owns stand where it would build and they hold rows or something else depends on them.",
   "DATABASE_ADAPTER_MISSING": "The database adapter package for the dialect `DATABASE_URL` names is not installed.",
   "DATABASE_BEHIND_MIGRATIONS": "The database lacks a table or column that the migrations it records as applied created.",
+  "DATABASE_FILE_BUSY": "The SQLite file `DATABASE_URL` names was held by another connection for as long as the command waited to open it.",
   "DATABASE_CATALOG_UNREADABLE": "The database catalog could not be read, so the command could not tell which field-group registry table the database uses.",
   "DATABASE_DIALECT_DIFFERS": "`DATABASE_URL` names a database of another dialect than the one the migrations are for, so `migrate:create --record-snapshot` would record another database's translation tables.",
   "DATABASE_DIALECT_INVALID": "`DB_DIALECT` names a database Nextly does not support.",
