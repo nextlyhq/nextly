@@ -21,7 +21,7 @@
 
 import { ArrowLeftRight, Link2, RotateCcw } from "lucide-react";
 import type { JSX } from "react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   Breadcrumbs,
@@ -425,11 +425,28 @@ export function VersionComparePage({
   // failure that left nothing on screen is a failure of the history itself.
   const historyUnavailable = list.isError && versions.length === 0;
 
+  // The page's own opening pair asks what is live first; where the server
+  // says there is nothing live to compare with, the page opens on the newest
+  // change instead, rather than on that refusal. Once refused, it keeps to
+  // that change for this document's newest version and asks no more: the
+  // same answer has other readers (the choices ask what is published for the
+  // version shown), and one mounting asks again, whose wait would put the
+  // page back on "Loading" until the refusal came round once more.
+  const opening =
+    asked.kind === "baseline" && asked.fallback !== undefined ? asked : null;
+  const openingKey =
+    opening?.to === undefined
+      ? null
+      : `${scopeKey(scope).join(":")}#${opening.to}`;
+  const [refusedOpening, setRefusedOpening] = useState<string | null>(null);
+  const keptToFallback = openingKey !== null && refusedOpening === openingKey;
+
   // A baseline only the server resolves is asked of it; its answer names the
   // two versions compared.
   const baselineDiff = useBaselineDiff({
     scope,
-    baseline: asked.kind === "baseline" ? asked.baseline : null,
+    baseline:
+      asked.kind === "baseline" && !keptToFallback ? asked.baseline : null,
     ...(asked.kind === "baseline" && asked.to !== undefined
       ? { to: asked.to }
       : {}),
@@ -441,14 +458,13 @@ export function VersionComparePage({
     asked.kind === "baseline" && baselineDiff.isError
       ? baselineRefusalOf(baselineDiff.error)
       : undefined;
-  // The page's own opening pair asks what is live first; where the server
-  // says there is nothing live to compare with, the page opens on the newest
-  // change instead, rather than on that refusal.
+  const openingRefused = opening !== null && askedRefusal !== undefined;
+  useEffect(() => {
+    if (openingRefused && openingKey !== null) setRefusedOpening(openingKey);
+  }, [openingRefused, openingKey]);
   const pair =
-    asked.kind === "baseline" &&
-    asked.fallback !== undefined &&
-    askedRefusal !== undefined
-      ? asked.fallback
+    opening?.fallback !== undefined && (openingRefused || keptToFallback)
+      ? opening.fallback
       : asked;
   const refusal = pair.kind === "baseline" ? askedRefusal : undefined;
   const pairFrom = pair.kind === "pair" ? pair.from : baselineDiff.data?.from;
