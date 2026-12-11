@@ -111,9 +111,11 @@ describe("with no terminal", () => {
 function failedProperties(stderr: string): Record<string, unknown> {
   const failed = stderr
     .split("\n")
-    .filter(line => line.startsWith(`${DEBUG}install_failed `));
+    .filter(line => DEBUG.test(line))
+    .map(line => line.replace(DEBUG, ""))
+    .filter(event => event.startsWith("install_failed "));
   expect(failed, stderr).toHaveLength(1);
-  const json = (failed[0] ?? "").slice(`${DEBUG}install_failed `.length);
+  const json = (failed[0] ?? "").slice("install_failed ".length);
   return JSON.parse(json) as Record<string, unknown>;
 }
 
