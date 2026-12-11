@@ -14,6 +14,7 @@
 
 import type { FieldConfig } from "nextly/config";
 
+import { holdsTranslatedText } from "@admin/components/features/entries/container-text";
 import { fieldLabel } from "@admin/lib/field-label";
 
 import { sameFieldValue } from "./same-form-value";
@@ -160,7 +161,7 @@ function rowFor(
   // Compared as the field holds its values: a JSON field's empty values
   // apart, a relationship by the ids it names.
   if (sameFieldValue(field.type, value, input.current[name])) return undefined;
-  const notThisLanguage = languageHeldBack(name, input);
+  const notThisLanguage = languageHeldBack(field, input);
   if (notThisLanguage) return { ...base, ...disabledAs(notThisLanguage) };
   // A field the person may read but not change now keeps the version's value:
   // what stops the change (another editor holding the document, a condition)
@@ -175,19 +176,29 @@ function rowFor(
  * where it is (or the field is shared).
  */
 function languageHeldBack(
-  name: string,
+  field: NamedField,
   input: RestorePlanInput
 ): "no-language" | "other-language" | undefined {
-  if (input.translatable?.has(name) !== true) return undefined;
-  // A version that holds no language: its value belongs to no language, so
-  // it is never put into the language being edited.
-  if (input.versionLocale === null) return "no-language";
-  // Another language's version: it belongs to that language, never to the
-  // one this editor writes.
+  const name = field.name;
+  // A version that holds no language: a translated value of its belongs to
+  // no language, so it is never put into the language being edited.
+  if (input.versionLocale === null && input.translatable?.has(name) === true) {
+    return "no-language";
+  }
+  // Another language's version: a translated value of its belongs to that
+  // language, never to the one this editor writes. A container is shared by
+  // its name, yet the text inside it is translated row by row, so restoring
+  // it whole would put that language's text into this editor; it is held
+  // back with the fields it holds translated.
   const other =
     typeof input.versionLocale === "string" &&
     input.editorLocale !== undefined &&
-    input.versionLocale !== input.editorLocale;
+    input.versionLocale !== input.editorLocale &&
+    (input.translatable?.has(name) === true ||
+      holdsTranslatedText(
+        { type: "group", fields: [field] },
+        input.translatable !== undefined
+      ));
   return other ? "other-language" : undefined;
 }
 
