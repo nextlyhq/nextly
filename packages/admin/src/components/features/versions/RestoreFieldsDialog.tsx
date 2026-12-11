@@ -240,6 +240,26 @@ function rowDetail(
   return restoreValueText(row.value, Object.hasOwn(row, "value"));
 }
 
+/** Beside a field's name: that it is shared, and that it replaces an unsaved edit. */
+function RowBadges({ row }: { row: RestoreRow }): JSX.Element {
+  return (
+    <>
+      {row.shared ? (
+        <span className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground">
+          <Globe className="h-3 w-3" aria-hidden="true" />
+          Shared · every language
+        </span>
+      ) : null}
+      {row.replacesUnsaved && row.disabled === undefined ? (
+        <span className="inline-flex items-center gap-1 rounded-full border border-warning-border bg-warning-surface px-2 py-0.5 text-xs text-warning-text">
+          <TriangleAlert className="h-3 w-3" aria-hidden="true" />
+          Replaces your unsaved edit
+        </span>
+      ) : null}
+    </>
+  );
+}
+
 /** One field of the list, chosen or not, with what it puts back. */
 function RestoreFieldItem({
   row,
@@ -284,18 +304,7 @@ function RestoreFieldItem({
           >
             {placedLabel(row)}
           </label>
-          {row.shared ? (
-            <span className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground">
-              <Globe className="h-3 w-3" aria-hidden="true" />
-              Shared · every language
-            </span>
-          ) : null}
-          {row.replacesUnsaved && !disabled ? (
-            <span className="inline-flex items-center gap-1 rounded-full border border-warning-border bg-warning-surface px-2 py-0.5 text-xs text-warning-text">
-              <TriangleAlert className="h-3 w-3" aria-hidden="true" />
-              Replaces your unsaved edit
-            </span>
-          ) : null}
+          <RowBadges row={row} />
         </div>
         {detail ? (
           <p
@@ -319,40 +328,28 @@ function RestoreFieldItem({
   );
 }
 
-export function RestoreFieldsDialog({
-  open,
-  onOpenChange,
-  versionNo,
-  rows,
-  language,
-  only,
-  lifecycle = true,
-  onConfirm,
-}: RestoreFieldsDialogProps): JSX.Element {
-  const restoreInDocument = useContext(RestoreInDocumentContext);
+/**
+ * The fields chosen, and choosing one or not. Each opening starts from the
+ * version's own list, not the last choice; the list read again while open
+ * keeps the person's choices, a field it adds comes in chosen as any field
+ * does, and one it no longer offers goes.
+ */
+function useChosenFields(
+  open: boolean,
+  rows: RestoreRow[],
+  only: string | undefined
+): [ReadonlySet<string>, (name: string, on: boolean) => void] {
   const [chosen, setChosen] = useState(() => initiallyChosen(rows, only));
-  // The fields the list held when last read, so a refresh tells a field it adds from one the
-  // person has already chosen or unchosen.
+  // The fields the list held when last read, so a refresh tells a field it
+  // adds from one the person has already chosen or unchosen.
   const listed = useRef<ReadonlySet<string>>(
     new Set(rows.map(row => row.name))
   );
   const wasOpen = useRef(false);
-  // What had focus when the dialog opened: the control that opened it. Read in a layout effect,
-  // before the dialog moves focus into itself. The dialog is opened from state, so it has no
-  // trigger of its own to hand focus back to.
-  const opener = useRef<HTMLElement | null>(null);
-  useLayoutEffect(() => {
-    if (open && document.activeElement instanceof HTMLElement) {
-      opener.current = document.activeElement;
-    }
-  }, [open]);
   useEffect(() => {
     if (open && !wasOpen.current) {
-      // Each opening starts from the version's own list, not the last choice.
       setChosen(initiallyChosen(rows, only));
     } else if (open) {
-      // The list read again while open: the person's choices stand, a field it adds comes in
-      // chosen as any field does, and one it no longer offers goes.
       const seen = listed.current;
       setChosen(previous =>
         initiallyChosenOrKept(
@@ -364,15 +361,6 @@ export function RestoreFieldsDialog({
     listed.current = new Set(rows.map(row => row.name));
     wasOpen.current = open;
   }, [open, rows, only]);
-
-  const announced = useOnlyChosenAnnouncement(open, rows, only);
-
-  // The way to the document's restore of a field, on a page that offers one.
-  const toDocument =
-    restoreInDocument === null
-      ? undefined
-      : (field: string) => restoreInDocument(field, versionNo);
-
   const toggle = (name: string, on: boolean) =>
     setChosen(previous => {
       const next = new Set(previous);
@@ -380,6 +368,53 @@ export function RestoreFieldsDialog({
       else next.delete(name);
       return next;
     });
+  return [chosen, toggle];
+}
+
+/**
+ * Closed by Escape, Cancel or a restore, focus goes back to the control that
+ * opened the dialog, where the person left off, as long as it is still on the
+ * page. That control is read in a layout effect, before the dialog moves focus
+ * into itself: the dialog is opened from state, so it has no trigger of its
+ * own to hand focus back to.
+ */
+function useReturnFocus(open: boolean): (event: Event) => void {
+  const opener = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (open && document.activeElement instanceof HTMLElement) {
+      opener.current = document.activeElement;
+    }
+  }, [open]);
+  return event => {
+    const back = opener.current;
+    opener.current = null;
+    if (back?.isConnected) {
+      event.preventDefault();
+      back.focus();
+    }
+  };
+}
+
+export function RestoreFieldsDialog({
+  open,
+  onOpenChange,
+  versionNo,
+  rows,
+  language,
+  only,
+  lifecycle = true,
+  onConfirm,
+}: RestoreFieldsDialogProps): JSX.Element {
+  const restoreInDocument = useContext(RestoreInDocumentContext);
+  const [chosen, toggle] = useChosenFields(open, rows, only);
+  const returnFocus = useReturnFocus(open);
+  const announced = useOnlyChosenAnnouncement(open, rows, only);
+
+  // The way to the document's restore of a field, on a page that offers one.
+  const toDocument =
+    restoreInDocument === null
+      ? undefined
+      : (field: string) => restoreInDocument(field, versionNo);
 
   // In the list's order, so the editor applies them as they are shown.
   const names = rows.filter(row => chosen.has(row.name)).map(row => row.name);
@@ -392,16 +427,7 @@ export function RestoreFieldsDialog({
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent
         className="sm:max-w-xl"
-        // Closed by Escape, Cancel or a restore, focus goes back to the control that opened the
-        // dialog, where the person left off, as long as it is still on the page.
-        onCloseAutoFocus={event => {
-          const back = opener.current;
-          opener.current = null;
-          if (back?.isConnected) {
-            event.preventDefault();
-            back.focus();
-          }
-        }}
+        onCloseAutoFocus={returnFocus}
       >
         <AlertDialogHeader>
           <AlertDialogTitle>Restore from version {versionNo}?</AlertDialogTitle>
