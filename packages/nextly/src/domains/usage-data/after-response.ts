@@ -20,6 +20,8 @@
  * @experimental
  */
 
+import { siteTestRun } from "@nextlyhq/telemetry/ci";
+
 import { loadNextModule, requireNextApi } from "../../runtime/next-api";
 
 import { siteSendsUsageData } from "./notice-version";
@@ -138,10 +140,16 @@ export function offerSiteUsage(
     schedule?: ScheduleRun;
     /** For tests: the run itself. */
     run?: (ask: SiteUsageAsk) => Promise<void>;
+    /** For tests: the server's environment, `process.env` by default. */
+    env?: Readonly<Record<string, string | undefined>>;
   } = {}
 ): void {
   try {
     if (!siteSendsUsageData()) return;
+    // A test run's site sends nothing and records nothing, so nothing is
+    // scheduled at all: a run started on a timer could outlive the test that
+    // made the request and load modules after its environment is gone.
+    if (siteTestRun(options.env ?? process.env) !== null) return;
     // Noted only once this request's response has gone, so a run already
     // going for another request never takes an ask whose response is still
     // being made.

@@ -495,7 +495,11 @@ describe.each(getConfiguredTestDialects())(
       const handler = async (): Promise<Response> => {
         offerSiteUsage(
           { mutating: true },
-          { run: async ask => void (await runAfter(t, to)(ask)) }
+          {
+            run: async ask => void (await runAfter(t, to)(ask)),
+            // A site's server outside a test run, as the route sees it.
+            env: {},
+          }
         );
         return new Response("ok");
       };
