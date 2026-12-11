@@ -13,6 +13,7 @@ import {
   defineNoticeKind,
   type NoticeKind,
   type PluginContext,
+  type PluginDefinition,
 } from "@nextlyhq/plugin-sdk";
 import { z } from "zod";
 
@@ -80,6 +81,7 @@ type FormsThatExist = (
 
 function buildKind(
   config: ResolvedFormBuilderConfig,
+  submissionsSlug: string,
   formsSlugNow: () => string,
   formsThatExist: FormsThatExist
 ): NewSubmissionsKind {
@@ -108,7 +110,9 @@ function buildKind(
     },
     // Only people who may read this site's submissions are ever told, however
     // a form names them; core checks it when recording and again when reading.
-    audience: { action: "read", resource: config.formSubmissionOverrides.slug },
+    // Named by the submissions collection as this site installed it, renamed
+    // or not: startup refuses an audience naming a permission it lacks.
+    audience: { action: "read", resource: submissionsSlug },
     // In the app by default, and no email unless a person turns it on: the
     // form's own notification emails are the team's way to hear by email.
     channels: { inApp: true, email: false },
@@ -124,22 +128,81 @@ const installedFormsSlug = new WeakMap<NewSubmissionsKind, string>();
 /** How the kind reads which forms exist, once `init` has the plugin's reads. */
 const installedFormReader = new WeakMap<NewSubmissionsKind, FormsThatExist>();
 
-/** One kind per configuration, so the declaration and the recorder share it. */
-const kinds = new WeakMap<ResolvedFormBuilderConfig, NewSubmissionsKind>();
+/**
+ * One kind per configuration and submissions collection, so the kind a site
+ * declares and the one its recorder uses are the same.
+ */
+const kinds = new WeakMap<
+  ResolvedFormBuilderConfig,
+  Map<string, NewSubmissionsKind>
+>();
 
-/** The "New form submissions" kind for this configuration of the plugin. */
+/**
+ * The "New form submissions" kind for this configuration of the plugin, for
+ * the submissions collection named `submissionsSlug`: the configured one, or
+ * the name a host's `.rename()` gave it.
+ */
 export function newSubmissionsKind(
-  config: ResolvedFormBuilderConfig
+  config: ResolvedFormBuilderConfig,
+  submissionsSlug: string = config.formSubmissionOverrides.slug
 ): NewSubmissionsKind {
-  const held = kinds.get(config);
+  const bySlug = kinds.get(config) ?? new Map<string, NewSubmissionsKind>();
+  kinds.set(config, bySlug);
+  const held = bySlug.get(submissionsSlug);
   if (held !== undefined) return held;
   const kind: NewSubmissionsKind = buildKind(
     config,
+    submissionsSlug,
     () => installedFormsSlug.get(kind) ?? config.formOverrides.slug,
     ids => installedFormReader.get(kind)?.(ids) ?? Promise.resolve(null)
   );
-  kinds.set(config, kind);
+  bySlug.set(submissionsSlug, kind);
   return kind;
+}
+
+/**
+ * The name `.rename()` gave one of the plugin's declared collections, as core
+ * reads it: the map's own entry for that slug, or the slug unchanged.
+ */
+function renamedSlug(
+  renameMap: Readonly<Record<string, string>> | undefined,
+  declared: string
+): string {
+  const map = renameMap ?? {};
+  return Object.prototype.hasOwnProperty.call(map, declared)
+    ? (map[declared] ?? declared)
+    : declared;
+}
+
+/**
+ * `plugin`, whose `.rename()` also renames the submissions collection its
+ * Inbox kind is addressed by. Core takes a kind's audience as written, and
+ * checks it against the renamed collections at startup, so a kind still
+ * naming the declared collection would stop a renamed site from starting.
+ */
+export function withRenamedInboxKind(
+  plugin: PluginDefinition,
+  config: ResolvedFormBuilderConfig
+): PluginDefinition {
+  const rename = plugin.rename;
+  if (rename === undefined) return plugin;
+  return {
+    ...plugin,
+    rename: map => {
+      const renamed = rename(map);
+      const kind = newSubmissionsKind(
+        config,
+        renamedSlug(renamed.renameMap, config.formSubmissionOverrides.slug)
+      );
+      const notices = (renamed.contributes?.notices ?? []).map(each =>
+        each.key === NEW_SUBMISSIONS_KIND_KEY ? kind : each
+      );
+      return withRenamedInboxKind(
+        { ...renamed, contributes: { ...renamed.contributes, notices } },
+        config
+      );
+    },
+  };
 }
 
 /** The parts of an after-create hook's context this file reads. */
@@ -309,7 +372,7 @@ export function registerSubmissionInbox(
   config: ResolvedFormBuilderConfig,
   slugs: { forms: string; submissions: string }
 ): void {
-  const kind = newSubmissionsKind(config);
+  const kind = newSubmissionsKind(config, slugs.submissions);
   installedFormsSlug.set(kind, slugs.forms);
   installedFormReader.set(kind, ids => formsThatExist(ctx, slugs.forms, ids));
   ctx.hooks.on("afterCreate", slugs.submissions, (context: unknown) => {

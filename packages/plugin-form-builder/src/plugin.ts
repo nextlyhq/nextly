@@ -129,6 +129,7 @@ import { inboxPeopleRoute } from "./notices/inbox-people-route";
 import {
   newSubmissionsKind,
   registerSubmissionInbox,
+  withRenamedInboxKind,
 } from "./notices/submission-inbox";
 import { formPlacementsRoutes } from "./routes/form-placements";
 import { formUploadRoute } from "./routes/form-upload";
@@ -1053,7 +1054,9 @@ export function formBuilder(
   });
 
   return {
-    plugin,
+    // Its `.rename()` also re-addresses the Inbox kind to the renamed
+    // submissions collection; see `notices/submission-inbox`.
+    plugin: withRenamedInboxKind(plugin, resolvedConfig),
     collections: [
       formsCol,
       submissionsCol,

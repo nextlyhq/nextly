@@ -107,14 +107,22 @@ interface InboxRow {
 describe.each(getConfiguredTestDialects())(
   "New submissions in the Inbox (%s)",
   dialect => {
-    async function boot(seedPublic = false, withPageBuilder = false) {
+    async function boot(
+      seedPublic = false,
+      withPageBuilder = false,
+      rename?: Record<string, string>
+    ) {
       const fb = formBuilder();
+      const renamed = rename ? fb.plugin.rename?.(rename) : fb.plugin;
+      if (renamed === undefined) throw new Error("the plugin can't be renamed");
       current = await createTestNextly({
         dialect,
         plugins: [
           ...(withPageBuilder ? [pageBuilderStandIn] : []),
-          fb.plugin,
-          refuser,
+          renamed,
+          // Its hook names the declared submissions collection, so it stays
+          // out of a boot that renames it.
+          ...(rename ? [] : [refuser]),
         ],
         ...(seedPublic ? { seedPublic: true } : {}),
       });
@@ -468,6 +476,31 @@ describe.each(getConfiguredTestDialects())(
       });
       expect(await inboxOf(t, ann)).toHaveLength(1);
       expect(await inboxOf(t, ben)).toHaveLength(1);
+    });
+
+    it("starts with its submissions collection renamed, telling only who may read it", async () => {
+      // A host renaming the collection renames its permissions too, so the
+      // kind is addressed to `read-leads`, which startup checks it against.
+      const t = await boot(false, false, { "form-submissions": "leads" });
+      const ann = await person(t, "ann");
+      const cal = await person(t, "cal");
+      await grant(t, ann, ["read-leads", "read-forms"]);
+      // May read forms, but not the renamed submissions.
+      await grant(t, cal, ["read-forms"]);
+      const contact = await form(t, "contact", "Contact form", [ann, cal]);
+      await t.nextly.create({
+        collection: "leads",
+        data: {
+          form: contact,
+          data: { message: "Hello" },
+          status: "new",
+          submittedAt: new Date(),
+        },
+      });
+      expect((await inboxOf(t, ann)).map(row => row.title)).toEqual([
+        "New submission on Contact form",
+      ]);
+      expect(await inboxOf(t, cal)).toEqual([]);
     });
 
     it("takes a signed-in person's post from another site as a visitor's, recording no forged write", async () => {

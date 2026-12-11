@@ -8,7 +8,7 @@
  * one `notices.record` call that results, or its absence beside a positive
  * control that does record.
  */
-import { pluginAdminSlug } from "@nextlyhq/plugin-sdk";
+import { definePlugin, pluginAdminSlug } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it, vi } from "vitest";
 
 import type { ResolvedFormBuilderConfig } from "../types";
@@ -21,6 +21,7 @@ import {
   signedInSubmitter,
   SUBMITTED_BY_CONTEXT,
   tellNamedPeople,
+  withRenamedInboxKind,
 } from "./submission-inbox";
 
 type InboxContext = Parameters<typeof tellNamedPeople>[0];
@@ -174,6 +175,79 @@ describe("the new-submissions kind's declaration", () => {
     expect(newSubmissionsKind(first)).toBe(newSubmissionsKind(first));
     expect(newSubmissionsKind(config())).not.toBe(newSubmissionsKind(first));
   });
+
+  it("is addressed to the submissions collection it is made for", () => {
+    const installed = config();
+    const renamed = newSubmissionsKind(installed, "leads");
+    expect(renamed.audience).toEqual({ action: "read", resource: "leads" });
+    expect(newSubmissionsKind(installed, "leads")).toBe(renamed);
+    expect(newSubmissionsKind(installed)).not.toBe(renamed);
+  });
+});
+
+describe("a renamed plugin's kind", () => {
+  /** Another plugin kind, which a rename must leave as it is. */
+  const other = {
+    key: "elsewhere.kind",
+    audience: { action: "read", resource: "x" },
+  };
+
+  /** The plugin as `formBuilder` hands it out, declaring the kind. */
+  function declared(installed: ResolvedFormBuilderConfig) {
+    const plugin = definePlugin({
+      name: "@nextlyhq/plugin-form-builder",
+      version: "1.0.0",
+      nextly: ">=0.0.0",
+      contributes: { notices: [newSubmissionsKind(installed), other] },
+    } as never);
+    return withRenamedInboxKind(plugin, installed);
+  }
+
+  /** The audiences a plugin's kinds are addressed to, in order. */
+  const audiences = (plugin: ReturnType<typeof declared>) =>
+    (plugin.contributes?.notices ?? []).map(kind => kind.audience);
+
+  it("is addressed to the renamed submissions collection", () => {
+    const installed = config();
+    const renamed = present(
+      declared(installed).rename,
+      "rename"
+    )({
+      "form-submissions": "leads",
+    });
+    expect(audiences(renamed)).toEqual([
+      { action: "read", resource: "leads" },
+      other.audience,
+    ]);
+    // The same kind the recorder uses on that install.
+    expect(renamed.contributes?.notices?.[0]).toBe(
+      newSubmissionsKind(installed, "leads")
+    );
+  });
+
+  it("keeps the rename through a later rename of another collection", () => {
+    const first = present(
+      declared(config()).rename,
+      "rename"
+    )({
+      "form-submissions": "leads",
+    });
+    const second = present(first.rename, "rename")({ forms: "intake" });
+    expect(audiences(second)[0]).toEqual({ action: "read", resource: "leads" });
+  });
+
+  it("stays addressed to the declared collection when it isn't renamed", () => {
+    const renamed = present(
+      declared(config()).rename,
+      "rename"
+    )({
+      forms: "intake",
+    });
+    expect(audiences(renamed)[0]).toEqual({
+      action: "read",
+      resource: "form-submissions",
+    });
+  });
 });
 
 describe("an item's words", () => {
@@ -247,7 +321,7 @@ describe("an item's link", () => {
       forms: "renamed-forms",
       submissions: "s",
     });
-    const link = present(newSubmissionsKind(installed).link, "link");
+    const link = present(newSubmissionsKind(installed, "s").link, "link");
     expect((await link(["f1"])).get("f1")).toBe(
       "/admin/collections/renamed-forms/f1/submissions"
     );
@@ -258,7 +332,10 @@ describe("an item's link", () => {
     // f1 is stored; f2 was deleted.
     const { ctx, listEntries } = inboxContext(storedRows());
     registerSubmissionInbox(ctx, installed, SLUGS);
-    const link = present(newSubmissionsKind(installed).link, "link");
+    const link = present(
+      newSubmissionsKind(installed, SLUGS.submissions).link,
+      "link"
+    );
     const links = await link(["f1", "f2"]);
     expect([...links.keys()]).toEqual(["f1"]);
     // One read for the whole page of items, never one per item.
@@ -270,7 +347,10 @@ describe("an item's link", () => {
     const installed = config();
     const { ctx, error } = inboxContext(storedRows(), { listingFails: true });
     registerSubmissionInbox(ctx, installed, SLUGS);
-    const link = present(newSubmissionsKind(installed).link, "link");
+    const link = present(
+      newSubmissionsKind(installed, SLUGS.submissions).link,
+      "link"
+    );
     // A failed read must not show every item as gone.
     expect([...(await link(["f1", "f2"])).keys()]).toEqual(["f1", "f2"]);
     expect(error).toHaveBeenCalledWith(
@@ -444,7 +524,9 @@ describe("recording each new submission once it commits", () => {
 
     await present(effects[0], "the committed effect")();
     const recorded = onlyRecorded(record);
-    expect(recorded.kind).toBe(newSubmissionsKind(installed));
+    expect(recorded.kind).toBe(
+      newSubmissionsKind(installed, SLUGS.submissions)
+    );
     expect(recorded.input).toMatchObject({
       occurrence: "s1",
       subjectId: "f1",
