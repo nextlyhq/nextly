@@ -515,8 +515,11 @@ export function VersionComparePage({
   );
 
   // The baselines the newer side can be compared with, as the editor's
-  // "Compared with" offers them: those the server has an answer for.
-  const { offered } = useOfferedBaselines(scope, shown?.to ?? null);
+  // "Compared with" offers them: those the server has an answer for. The
+  // version the address names stands in while no pair has resolved (the
+  // baseline it asked for has nothing, say), so the others stay offered; an
+  // address naming none asks nothing until a pair is drawn.
+  const { offered } = useOfferedBaselines(scope, shown?.to ?? to ?? null);
   const compareWith = baselineOptions({
     offered,
     chosen: from ?? (pair.kind === "baseline" ? pair.baseline : undefined),
