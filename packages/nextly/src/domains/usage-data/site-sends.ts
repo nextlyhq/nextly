@@ -188,14 +188,27 @@ async function passMilestone(
   if (recorded && run.sends) run.session.capture(name, run.milestone);
 }
 
-/** The first administrator this request made, with the screen's answer. */
+/**
+ * The first administrator this request made, with the screen's answer. In a
+ * dry run it is left `waiting`, as a first administrator made headless is:
+ * no later request carries the answer again, so without the mark a run with
+ * debug mode off would never send it. It is sent then as `not_asked`, since
+ * the answer is never stored.
+ */
 async function answeredFirstAdmin(
   run: Run,
   heardFrom: HeardFrom
 ): Promise<void> {
-  const recorded = await recordPassing(run, "admin_first_opened");
-  if (!recorded || !run.sends) return;
   const by = detectAgent(run.deps.env);
+  const recorded = run.dry
+    ? await recordMilestone(run.deps.meta, "admin_first_opened", {
+        at: run.at,
+        outcome: "waiting",
+        runBy: by.run_by,
+        ...(by.agent ? { agent: by.agent } : {}),
+      })
+    : await recordPassing(run, "admin_first_opened");
+  if (!recorded || !run.sends) return;
   run.session.capture("admin_first_opened", {
     heard_from: heardFrom,
     run_by: by.run_by,

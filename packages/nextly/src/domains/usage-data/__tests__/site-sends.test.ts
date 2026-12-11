@@ -275,22 +275,35 @@ describe("debug mode", () => {
     expect(meta.rows).toEqual(before);
   });
 
-  it("leaves a later live run everything to send", async () => {
+  it("leaves a later live run everything to send, the first admin made under it as not asked", async () => {
     const meta = site();
+    const lines: string[] = [];
+    // The first admin is made while debug mode is on: the answer is printed.
     await sendSiteUsage(
       deps(meta, {
         env: { NEXTLY_TELEMETRY_DEBUG: "1" },
-        session: { debugWrite: () => undefined },
+        session: { debugWrite: line => lines.push(line) },
       }),
       { mutating: true, firstAdmin: { heardFrom: "search" } }
     );
+    expect(lines[0]).toContain('"heard_from":"search"');
+    // An ordinary request later, debug mode off: no answer comes again.
     const net = recorder();
-    await sendSiteUsage(deps(meta, { session: { fetch: net.fetch } }), {
-      mutating: true,
-      firstAdmin: { heardFrom: "search" },
+    const sentProperties: Record<string, unknown>[] = [];
+    const fetch = vi.fn(async (url: unknown, init?: { body?: unknown }) => {
+      const body = JSON.parse(String(init?.body)) as {
+        batch: { properties: Record<string, unknown> }[];
+      };
+      sentProperties.push(...body.batch.map(event => event.properties));
+      return net.fetch(url as never, init as never);
+    }) as unknown as typeof globalThis.fetch;
+    await sendSiteUsage(deps(meta, { session: { fetch } }), {
+      mutating: false,
     });
     expect(net.sent).toEqual([
       ["admin_first_opened", "first_collection_created", "daily_summary"],
     ]);
+    // The answer was never stored, so the first admin goes as not asked.
+    expect(sentProperties[0]).toMatchObject({ heard_from: "not_asked" });
   });
 });

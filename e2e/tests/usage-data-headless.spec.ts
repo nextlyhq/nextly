@@ -268,21 +268,25 @@ test.describe("the site a headless first administrator made, started", () => {
     wait: (receiver: Receiver) => Promise<void>
   ): Promise<string[]> {
     const receiver = await startReceiver();
-    const playground = await startEmptyPlayground(label, {
-      env: outsideTestRun(machineEnv({}), receiver),
-      database: path.join(project, "data", "nextly.db"),
-    });
     try {
-      const base = `http://localhost:${playground.port}`;
-      const answer = await fetch(`${base}/admin/api/auth/setup-status`);
-      expect(answer.ok).toBe(true);
-      await wait(receiver);
-      return eventNames(receiver);
-    } catch (error) {
-      console.error(playground.output());
-      throw error;
+      const playground = await startEmptyPlayground(label, {
+        env: outsideTestRun(machineEnv({}), receiver),
+        database: path.join(project, "data", "nextly.db"),
+      });
+      try {
+        const base = `http://localhost:${playground.port}`;
+        const answer = await fetch(`${base}/admin/api/auth/setup-status`);
+        expect(answer.ok).toBe(true);
+        await wait(receiver);
+        return eventNames(receiver);
+      } catch (error) {
+        console.error(playground.output());
+        throw error;
+      } finally {
+        await playground.close();
+      }
     } finally {
-      await playground.close();
+      // Closed whatever happened above: a failed start, a failed close.
       await receiver.close();
     }
   }

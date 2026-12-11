@@ -109,16 +109,22 @@ describe("the ingest preload's strays file", () => {
     expect(() => readFileSync(file, "utf8")).toThrow();
   });
 
-  it("sends to a test's own receiver where one is named, recording nothing", () => {
+  it("records nothing for a request a test's own receiver takes: offline, refused", () => {
     dir = mkdtempSync(join(tmpdir(), "nextly-strays-test-"));
     const file = join(dir, "strays.jsonl");
-    runWithPreload(
-      `try { await fetch("https://telemetry.nextlyhq.com/batch/", { method: "POST", body: "{}" }); } catch {}`,
+    const answer = runWithPreload(
+      `try {
+        await fetch("https://telemetry.nextlyhq.com/batch/", { method: "POST", body: "{}" });
+        console.log("sent");
+      } catch { console.log("refused"); }`,
       {
         NEXTLY_TEST_USAGE_STRAYS: file,
         NEXTLY_TEST_USAGE_RECEIVER: "offline",
       }
     );
+    // The receiver named takes it, as offline: refused, and not a stray.
+    // Delivery to a receiver that answers is `command-run-usage.test.ts`'s.
+    expect(answer).toBe("refused");
     expect(() => readFileSync(file, "utf8")).toThrow();
   });
 });
