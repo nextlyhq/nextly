@@ -22,6 +22,7 @@
  *
  * @module domains/notices/notice-settings
  */
+import { isDatabaseError } from "@nextlyhq/adapter-drizzle/types";
 import { z } from "zod";
 
 import { NextlyError } from "../../errors";
@@ -318,9 +319,31 @@ export class NoticeSettings {
    * A switch set to its default is stored as null and follows it; a row
    * following both defaults is removed rather than stored.
    *
+   * Two changes of one row at once can meet inside MySQL: one's upsert and
+   * the other's removal of the row take locks on the same unique key, and the
+   * database ends one as a deadlock ("try restarting transaction"). The change
+   * is then run again from its read, up to `DEADLOCK_ATTEMPTS` times: it reads
+   * what the other wrote and is judged against it, and each statement it sends
+   * is safe to send again. Any other failure is passed on as thrown.
+   *
    * @returns the kind's row as it now stands
    */
   async update(
+    userId: string,
+    kind: NoticeKind<unknown>,
+    change: NoticeSettingChange
+  ): Promise<NoticeSetting> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.updateOnce(userId, kind, change);
+      } catch (error) {
+        if (attempt >= DEADLOCK_ATTEMPTS || !isDeadlock(error)) throw error;
+      }
+    }
+  }
+
+  /** One attempt of `update`: read, check, write, then settle the row. */
+  private async updateOnce(
     userId: string,
     kind: NoticeKind<unknown>,
     change: NoticeSettingChange
@@ -423,6 +446,14 @@ export class NoticeSettings {
     if (present) this.tableKnownPresent = true;
     return present;
   }
+}
+
+/** How many times `update` runs a change the database ended as a deadlock. */
+const DEADLOCK_ATTEMPTS = 3;
+
+/** Whether a statement failed because the database ended it as a deadlock. */
+function isDeadlock(error: unknown): boolean {
+  return isDatabaseError(error) && error.kind === "deadlock";
 }
 
 /** The one stored row of this person for this kind. */
