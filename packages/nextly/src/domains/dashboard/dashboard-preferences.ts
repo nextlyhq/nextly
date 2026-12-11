@@ -191,6 +191,27 @@ export class DashboardPreferences {
   }
 
   /**
+   * Set several of `userId`'s keys at once: every value is written, or none.
+   * For a change that is one fact kept in two keys, where one written without
+   * the other would leave the reader with a state nothing offers a way out of.
+   * One transaction, and no lock: each write replaces its key whatever it held,
+   * as {@link set} does. Skipped, as {@link set} is, until the table exists;
+   * refused before anything is written when any value is too long.
+   */
+  async setMany(
+    userId: string,
+    values: ReadonlyMap<DashboardPreferenceKey, string>
+  ): Promise<void> {
+    for (const value of values.values()) heldValue(value);
+    if (values.size === 0 || !(await this.present())) return;
+    await this.db.transaction(async tx => {
+      for (const [key, value] of values) {
+        await storeValue(tx, userId, key, value);
+      }
+    });
+  }
+
+  /**
    * Set `userId`'s `key` to what `change` makes of its stored value, and
    * answer the value set. One reader's changes run one at a time: the read
    * and the write share a transaction that holds the reader's own row locked,

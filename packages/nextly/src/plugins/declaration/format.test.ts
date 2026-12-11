@@ -308,13 +308,66 @@ describe("a declaration in format 1", () => {
   });
 });
 
-describe("the declaration's JSON Schema", () => {
-  it("describes every field the format holds", () => {
-    const schema = pluginPackageDeclarationJsonSchema() as {
-      properties: Record<string, unknown>;
+describe("a declaration in format 2", () => {
+  it("holds everything format 1 does, and that the plugin sends email, with why", () => {
+    const sendsEmail = { reason: "your forms need it" };
+    expect(read({ format: 2, sendsEmail })).toEqual({
+      kind: "declared",
+      declaration: { ...BASE, format: 2, sendsEmail },
+    });
+    // Format 1 is still read as it always was.
+    expect(read({})).toEqual({ kind: "declared", declaration: BASE });
+  });
+
+  it("refuses the email key in format 1, so an older Nextly says the format is newer rather than malformed", () => {
+    const reading = read({ sendsEmail: { reason: "your forms need it" } });
+    expect(reading.kind).toBe("invalid");
+    expect(reading.kind === "invalid" && reading.problems).toEqual([
+      "nextly.sendsEmail: `sendsEmail` is format 2's: declare `format: 2`",
+    ]);
+  });
+
+  it.each<[string, unknown]>([
+    ["no reason", {}],
+    ["an empty reason", { reason: " " }],
+    ["a key it does not hold", { reason: "x", to: "admins" }],
+    ["a yes on its own", true],
+  ])("refuses the email key with %s", (_name, sendsEmail) => {
+    expect(read({ format: 2, sendsEmail }).kind).toBe("invalid");
+  });
+
+  it("reads a format after 2 as newer", () => {
+    expect(read({ format: 3 })).toEqual({
+      kind: "newer-format",
+      format: 3,
+      core: BASE.core,
+    });
+  });
+});
+
+/** The JSON Schema's branch for `format`. */
+function formatBranch(format: 1 | 2): {
+  properties: Record<string, unknown>;
+  required: string[];
+  additionalProperties: boolean;
+} {
+  const schema = pluginPackageDeclarationJsonSchema() as {
+    oneOf?: Array<{
+      properties: Record<string, { const?: unknown }>;
       required: string[];
       additionalProperties: boolean;
-    };
+    }>;
+  };
+  const branch = schema.oneOf?.find(
+    each => each.properties.format?.const === format
+  );
+  if (branch === undefined) throw new Error(`no branch for format ${format}`);
+  return branch;
+}
+
+describe("the declaration's JSON Schema", () => {
+  it.each([1, 2] as const)("describes every field format %s holds", format => {
+    const schema = formatBranch(format);
     expect(Object.keys(schema.properties).sort()).toEqual(
       [
         "access",
@@ -333,6 +386,7 @@ describe("the declaration's JSON Schema", () => {
         "liveSwitch",
         "plugin",
         "plugins",
+        "sendsEmail",
         "singles",
         "steps",
         "tables",
@@ -340,5 +394,14 @@ describe("the declaration's JSON Schema", () => {
     );
     expect(schema.required.sort()).toEqual(["core", "databases", "format"]);
     expect(schema.additionalProperties).toBe(false);
+  });
+
+  it("refuses the email key in format 1, as the reader does, so an editor and Nextly agree", () => {
+    // Derived from the same branches the reader parses with: format 1's key admits no value.
+    expect(formatBranch(1).properties.sendsEmail).toEqual({ not: {} });
+    expect(formatBranch(2).properties.sendsEmail).toMatchObject({
+      type: "object",
+      required: ["reason"],
+    });
   });
 });

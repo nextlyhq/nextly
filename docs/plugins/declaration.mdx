@@ -5,7 +5,8 @@ description: Say what a plugin needs in its package.json, so Nextly can read it 
 
 A plugin says what it needs in the `nextly` key of its package.json: the Nextly versions and
 databases it works with, how it is placed in the config, the packages and plugins it needs, its
-env vars, tables and collections, the files it adds to a project, and what it may access. Nextly
+env vars, tables and collections, the files it adds to a project, what it may access, and whether
+it sends email. Nextly
 reads this as data. Nothing in the plugin runs to find out what it needs, so the declaration can
 be read before the package is installed.
 
@@ -20,7 +21,7 @@ be read before the package is installed.
 {
   "name": "@acme/nextly-plugin-redirects",
   "nextly": {
-    "format": 1,
+    "format": 2,
     "core": "^0.0.2-alpha.81",
     "databases": ["postgresql", "mysql", "sqlite"],
     "plugin": { "export": "redirectsPlugin", "call": true },
@@ -50,7 +51,7 @@ out means none: no tables, no access, no install step.
 
 | Field               | What it says                                                                                                                                                                                                                                                                                                         |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `format`            | The declaration's format. `1` is the only one today.                                                                                                                                                                                                                                                                 |
+| `format`            | The declaration's format: `1` or `2`. Format 2 is format 1 with `sendsEmail` added, and a Nextly that reads format 2 reads format 1 as before.                                                                                                                                                                       |
 | `core`              | The Nextly versions the plugin works with, as a version range. The same range as the plugin's `nextly` in `definePlugin`.                                                                                                                                                                                            |
 | `databases`         | The databases it works with: `postgresql`, `mysql` and `sqlite`, at least one.                                                                                                                                                                                                                                       |
 | `plugin`            | How it is placed in `nextly.config.ts`: `export`, `call` and `options`, as described in [Declaring how a plugin is added](/docs/plugins/distribution#declaring-how-a-plugin-is-added).                                                                                                                               |
@@ -70,6 +71,7 @@ out means none: no tables, no access, no install step.
 | `steps`             | Whether it has an `install` step (`onInstall`) and an `uninstall` step (`onUninstall`).                                                                                                                                                                                                                              |
 | `liveSwitch`        | Whether it only changes settings, so it can be switched on and off on a running site.                                                                                                                                                                                                                                |
 | `access`            | What it may access: the `content` it `reads` and `writes`, the `publicAddresses` it adds to the site, the `outbound` hosts it calls, the `secrets` it keeps, and whether it runs raw SQL (`rawSql`) or decides who is signed in (`login`).                                                                           |
+| `sendsEmail`        | Format 2 only: that the plugin sends email, and why, such as `{ "reason": "form notifications need it" }`. The reason is a few words a site's owner reads in the dashboard's "Set up email" step. The same as `sendsEmail` in the plugin's `definePlugin`. A format 1 declaration that has it is refused.            |
 | `beforeRemove`      | Steps a person takes before removing it.                                                                                                                                                                                                                                                                             |
 
 A package whose `nextly` key has no `format` is read as before: only its `plugin` block, if it
@@ -84,7 +86,8 @@ plugin may do. A host listed under `access.outbound` that the definition's
 
 So the two are compared, and each difference is named: the Nextly range, the plugins it requires
 or works with, what it may access, its tables, collections and Singles, the content types it
-extends, its install and uninstall steps, and the commands and agent tools it adds. Run the same
+extends, its install and uninstall steps, the commands and agent tools it adds, and whether it sends
+email and why. Run the same
 comparison in the plugin's own tests, so it cannot be published with a declaration that disagrees
 with its code:
 

@@ -33,7 +33,8 @@ export type PluginDeclarationDifferenceKind =
   | "access"
   | "steps"
   | "commands"
-  | "agent-tools";
+  | "agent-tools"
+  | "sends-email";
 
 /** @experimental One way a declaration and a definition disagree, in plain words. */
 export interface PluginDeclarationDifference {
@@ -255,11 +256,49 @@ function compareSteps(
 }
 
 /**
+ * Whether both sides say the plugin sends email, and in the same words. A
+ * definition written in JavaScript is not held to its types, so a reason that
+ * is not text reads as none.
+ */
+function compareSendsEmail(
+  declaration: PluginPackageDeclaration,
+  definition: PluginDefinition
+): PluginDeclarationDifference[] {
+  const declared = declaration.sendsEmail?.reason.trim();
+  const reason: unknown = definition.sendsEmail?.reason;
+  const defined = typeof reason === "string" ? reason.trim() : undefined;
+  if (declared === defined) return [];
+  if (declared === undefined) {
+    return [
+      {
+        kind: "sends-email",
+        message: `The plugin's definition says it sends email ("${defined}"), and the declaration does not say so.`,
+      },
+    ];
+  }
+  if (defined === undefined) {
+    return [
+      {
+        kind: "sends-email",
+        message:
+          "The declaration says the plugin sends email, and its definition does not say so.",
+      },
+    ];
+  }
+  return [
+    {
+      kind: "sends-email",
+      message: `The declaration says the plugin sends email because "${declared}", and its definition says "${defined}".`,
+    },
+  ];
+}
+
+/**
  * @experimental Every way `declaration` disagrees with `definition`, the
  * plugin's own definition: its Nextly range, the plugins it requires or works
  * with, what it may access, its tables, collections and Singles, the content
- * types it extends, its install and uninstall steps, and the commands and
- * agent tools it registers. Empty when they agree.
+ * types it extends, its install and uninstall steps, the commands and agent
+ * tools it registers, and whether it sends email. Empty when they agree.
  *
  * Names are compared as the plugin declares them, before a site renames
  * anything.
@@ -335,7 +374,8 @@ export function comparePluginPackageDeclaration(
       "agent tool",
       declaration.agentTools ?? [],
       operations.agentTools
-    )
+    ),
+    ...compareSendsEmail(declaration, definition)
   );
 
   return differences;

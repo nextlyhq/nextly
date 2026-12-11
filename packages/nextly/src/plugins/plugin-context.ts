@@ -1581,6 +1581,14 @@ export interface PluginDefinition<W extends AnyWidget = AnyWidget> {
   enabled?: boolean;
 
   /**
+   * @experimental That this plugin sends email, and why, in a few words a
+   * site's owner reads in the setup card's email step ("your forms need it").
+   * Its package declaration says the same (`sendsEmail`), and the declaration
+   * check compares the two.
+   */
+  sendsEmail?: { reason: string };
+
+  /**
    * @experimental What this plugin may do beyond its own tables and routes.
    *
    * A reviewable contract rather than a sandbox: Nextly runs plugins as

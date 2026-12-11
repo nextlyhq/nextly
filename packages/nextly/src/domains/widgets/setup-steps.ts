@@ -11,26 +11,37 @@
  * @experimental The setup card is new, and these shapes may change before it settles.
  */
 
-/** The kinds of step, in the order the card offers them. */
+/**
+ * The kinds of step, in the order the card offers them: the six a new project
+ * is walked through, then the content steps where they apply.
+ */
 export const SETUP_STEP_KINDS = [
+  "account",
+  "email",
+  "storage",
   "sample",
+  "style",
+  "invite",
   "collection",
   "entry",
   "singles",
-  "invite",
 ] as const;
 export type SetupStepKind = (typeof SETUP_STEP_KINDS)[number];
 
 /**
- * The kinds a reader may skip, and the only ones: filling in Singles and
- * inviting a teammate are things a site can do without. Sample content has
- * its own decline, and a collection and a first entry are what a site is for.
- * Published so the card offers Skip on exactly the steps the host honours one
- * on.
+ * The kinds a reader may skip: every kind but the account, which a reader of
+ * the card has already made. Published so the card offers Skip on exactly the
+ * steps the host honours one on.
  */
 export const SETUP_SKIPPABLE_KINDS = [
-  "singles",
+  "email",
+  "storage",
+  "sample",
+  "style",
   "invite",
+  "collection",
+  "entry",
+  "singles",
 ] as const satisfies readonly SetupStepKind[];
 export type SkippableSetupStepKind = (typeof SETUP_SKIPPABLE_KINDS)[number];
 
@@ -84,11 +95,51 @@ export interface SampleSetupStep {
   status: SetupStepStatus;
   run?: SampleRun;
   unreadable?: true;
+  /** Once answered: whether someone loaded it or declined it. */
+  answer?: "loaded" | "declined";
+}
+
+/**
+ * "Set up email": done once a provider is on and a test send from it was
+ * accepted. `neededBy` holds, in the plugins' order, the reason each
+ * installed plugin that sends email gives ("your forms need it").
+ */
+export interface EmailSetupStep {
+  kind: "email";
+  status: SetupStepStatus;
+  neededBy?: string[];
+}
+
+/**
+ * "Check image storage": the storage images go to, by its own name, and
+ * whether a test write through it has succeeded since it became the storage.
+ * `lostOnDeploy` where the site runs on Vercel and keeps images in the
+ * project's folder: they go with every deploy, and no check can fix that.
+ */
+export interface StorageSetupStep {
+  kind: "storage";
+  status: SetupStepStatus;
+  storage: string;
+  lostOnDeploy?: true;
+}
+
+/**
+ * "Pick a style": `later` while there is no style to pick, when it is drawn
+ * but not counted.
+ */
+export interface StyleSetupStep {
+  kind: "style";
+  status: SetupStepStatus;
+  later?: true;
 }
 
 /** One step, as the host answers it: copy and links are the admin's. */
 export type SetupStep =
+  | { kind: "account"; status: SetupStepStatus }
+  | EmailSetupStep
+  | StorageSetupStep
   | SampleSetupStep
+  | StyleSetupStep
   | { kind: "collection"; status: SetupStepStatus }
   | {
       kind: "entry";
@@ -117,10 +168,16 @@ export type SetupAnswer =
   | {
       known: true;
       steps: SetupStep[];
-      /** Steps done or skipped: what "N of M done" counts as done. */
+      /** Counted steps done: the N of "N of M done". */
       done: number;
-      /** Steps offered. */
+      /**
+       * Counted steps not skipped: the M of "N of M done". A skipped step
+       * leaves the total, so a count never reads as finished over a step
+       * nobody did.
+       */
       total: number;
+      /** Counted steps skipped: the K of "· K skipped". */
+      skipped: number;
     };
 
 /** What the setup card's `load` answers. */
@@ -136,18 +193,29 @@ export interface SetupCardData {
   allSet: boolean;
 }
 
-/** Whether a step counts as done in "N of M done". */
+/** Whether a step is finished with: done or skipped, so nothing is left to do on it. */
 export function stepFinished(step: Pick<SetupStep, "status">): boolean {
   return step.status === "done" || step.status === "skipped";
 }
 
-/** A known answer over `steps`, counted. */
+/** Whether a step is counted in "N of M done": all but one that waits for something later. */
+export function stepCounted(step: SetupStep): boolean {
+  return !(step.kind === "style" && step.later === true);
+}
+
+/**
+ * A known answer over `steps`, counted: of the counted steps, those done, and
+ * those not skipped as the total, so a skipped step leaves the total.
+ */
 export function talliedSetup(steps: SetupStep[]): SetupAnswer {
+  const counted = steps.filter(stepCounted);
+  const skipped = counted.filter(step => step.status === "skipped").length;
   return {
     known: true,
     steps,
-    done: steps.filter(stepFinished).length,
-    total: steps.length,
+    done: counted.filter(step => step.status === "done").length,
+    total: counted.length - skipped,
+    skipped,
   };
 }
 
