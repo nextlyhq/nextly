@@ -11,7 +11,7 @@
  * @module components/features/translations/review/FieldSourceReview
  */
 
-import { useId, useState, type JSX } from "react";
+import { useEffect, useId, useRef, useState, type JSX } from "react";
 import { get, useFormContext, useFormState, useWatch } from "react-hook-form";
 
 import { ChevronDown, ChevronRight } from "@admin/components/icons";
@@ -130,6 +130,30 @@ function Comparison({
   // Stored, whatever is being typed over it: read through the field's path,
   // as the form keeps a container's values nested.
   const stored: unknown = get(formState.defaultValues, name);
+  // What the read named and what is shown must be the same thing: the read
+  // fingerprints the translation as it stood when it landed, so where the
+  // form's stored value moves under an open review (another editor's save
+  // reaching the page), keeping waits for a read that names what is shown
+  // now. A person's own typing moves the value, not the stored one.
+  const readAt = useRef<{ at: unknown; landedAt: number } | undefined>(
+    undefined
+  );
+  const [moved, setMoved] = useState(false);
+  useEffect(() => {
+    if (review.change === undefined) return;
+    if (readAt.current?.landedAt !== review.landedAt) {
+      // A read landed: it names the stored value as it stands now.
+      readAt.current = { at: stored, landedAt: review.landedAt };
+      setMoved(false);
+      return;
+    }
+    if (readAt.current.at !== stored) {
+      // What is shown moved since the read: re-read, so keeping names it.
+      readAt.current = { ...readAt.current, at: stored };
+      setMoved(true);
+      review.retry();
+    }
+  }, [review, stored]);
   return (
     <>
       <OutOfDateReview
@@ -147,7 +171,7 @@ function Comparison({
         onKeepCurrent={review.keep}
         onEdit={shown.focusField}
         readOnly={shown.readOnly || changed}
-        busy={review.isKeeping || shown.isSaving}
+        busy={review.isKeeping || shown.isSaving || moved}
         {...(shown.suggested === undefined
           ? {}
           : { suggested: shown.suggested })}

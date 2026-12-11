@@ -8,9 +8,10 @@
  * person has since changed; one that shows an empty earlier version where none
  * was kept; and one that leaves the keyboard nowhere.
  */
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { useEffect } from "react";
 import userEvent from "@testing-library/user-event";
-import { FormProvider, useForm } from "react-hook-form";
+import { FormProvider, useForm, type UseFormReturn } from "react-hook-form";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders } from "@admin/__tests__/utils";
@@ -52,12 +53,24 @@ interface HarnessField {
   defaults?: Record<string, unknown>;
 }
 
+/** What a test may hand the harness, beside the review's own props. */
+interface HarnessOptions extends HarnessField {
+  /** Hands the harness's form to the test, for a change from elsewhere. */
+  bind?: (form: UseFormReturn<Record<string, unknown>>) => void;
+}
+
+type HarnessProps = Partial<FieldSourceReviewProps> & HarnessOptions;
+
 function Harness({
   name = "bio",
   defaults = { bio: "El zorro rápido" },
+  bind,
   ...props
-}: Partial<FieldSourceReviewProps> & HarnessField) {
+}: HarnessProps) {
   const form = useForm<Record<string, unknown>>({ defaultValues: defaults });
+  useEffect(() => {
+    bind?.(form);
+  }, [bind, form]);
   return (
     <FormProvider {...form}>
       <input aria-label="Biography" {...form.register(name)} />
@@ -79,7 +92,7 @@ function Harness({
   );
 }
 
-const render = (props: Partial<FieldSourceReviewProps> & HarnessField = {}) =>
+const render = (props: HarnessProps = {}) =>
   renderWithProviders(<Harness {...props} />);
 const toggle = () =>
   screen.getByRole("button", { name: "What changed: Biography" });
@@ -87,9 +100,7 @@ const keep = () =>
   screen.queryByRole("button", { name: "Keep current: Biography" });
 const edit = () => screen.queryByRole("button", { name: "Edit: Biography" });
 /** Opens the review, and the group it is drawn in. */
-async function open(
-  props: Partial<FieldSourceReviewProps> & HarnessField = {}
-) {
+async function open(props: HarnessProps = {}) {
   render(props);
   await userEvent.click(toggle());
   return within(
@@ -320,6 +331,41 @@ describe("keeping the translation", () => {
       expect(edit()).not.toBeNull();
     }
   );
+
+  it("waits while what is shown moves, then keeps against the read that names it", async () => {
+    const VALUE2 = "c".repeat(64);
+    let form: UseFormReturn<Record<string, unknown>> | undefined;
+    let answer!: (value: unknown) => void;
+    get
+      .mockResolvedValueOnce(CHANGE)
+      .mockReturnValueOnce(new Promise(resolve => (answer = resolve)));
+    const review = await open({ bind: made => (form = made) });
+
+    // Another client's change reaches the form while the review is open.
+    act(() => form!.reset({ bio: "Otro cliente" }));
+
+    // Keeping waits: what it would keep is not what is shown.
+    expect(keep()).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(keep()!);
+    expect(post).not.toHaveBeenCalled();
+
+    // The read again names the translation as it now stands.
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    act(() => answer({ ...CHANGE, valueFingerprint: VALUE2 }));
+    await waitFor(() => expect(keep()).not.toHaveAttribute("aria-disabled"));
+    await userEvent.click(keep()!);
+    await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    expect(post).toHaveBeenCalledWith(
+      "/collections/authors/entries/a%201/keep-current",
+      {
+        locale: "es",
+        field: "bio",
+        valueFingerprint: VALUE2,
+        sourceFingerprint: SOURCE,
+      }
+    );
+    expect(review.getByText("Otro cliente")).toBeInTheDocument();
+  });
 
   it("is not offered over a translation being changed, and says what a save does", async () => {
     const review = await open();

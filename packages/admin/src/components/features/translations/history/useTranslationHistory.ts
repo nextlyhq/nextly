@@ -18,9 +18,15 @@ import { useMemo } from "react";
 import type { FieldValues, Path, UseFormReturn } from "react-hook-form";
 
 import { viewFieldRefusal } from "@admin/components/features/entries/EntryForm/document-view-field-refusal";
+import {
+  fieldAdminGates,
+  OPEN_GATE,
+  type FieldGate,
+} from "@admin/components/features/entries/fields/field-admin-gates";
 import type { EditorRestoreSurface } from "@admin/components/features/versions/document-history-context";
 import type { EditorRestore } from "@admin/components/features/versions/editor-restore";
 import { useHistoryOffered } from "@admin/components/features/versions/history-offered";
+import { formFieldsWithin } from "@admin/components/features/versions/snapshot-to-form-values";
 import { useEditorRestoreSurface } from "@admin/components/features/versions/useEditorRestoreSurface";
 import {
   useViewedVersion,
@@ -89,6 +95,11 @@ export interface TranslationHistory {
    * Whether the person may change a field in the document's editor: the
    * form's own decision, not kept to what this page writes. A shared field the
    * page can't restore is offered the editor's restore where this allows it.
+   */
+  /**
+   * Whether the document's editor would take the field's restore, as far as
+   * this page can tell: the gates that hold whatever the values are. Its
+   * conditions are the editor's to read, at the hand-off.
    */
   canEditInDocument: (name: string) => boolean;
 }
@@ -202,11 +213,41 @@ export function useTranslationHistory<T extends FieldValues>({
         : [...fields.filter(isHeaderField), ...historicalFields],
     [fields, historicalFields]
   );
+  // Whether the document's editor would take the field's restore: its gates
+  // that hold whatever the values are, read here; its conditions read there,
+  // where the hand-off lands and the editor re-checks everything against its
+  // own values. This page's form holds another language's, so a gate whose
+  // answer depends on values is not this page's to answer — judged here, it
+  // hid the way where the restore would have worked, and offered it where it
+  // would have been refused.
+  const heldInDocument = useMemo(() => {
+    const placed = formFieldsWithin(fields);
+    const named = new Map(placed.map(({ field }) => [field.name, field]));
+    const around = new Map(
+      placed.map(({ field, within }) => [field.name, within])
+    );
+    return (name: string) => {
+      const field = named.get(name);
+      if (!field) return true;
+      const gate = [...(around.get(name) ?? []), field].reduce<FieldGate>(
+        (inherited, step) => {
+          const own = fieldAdminGates(step);
+          return {
+            shown: inherited.shown && !own.hidden,
+            readOnly: inherited.readOnly || own.readOnly,
+            disabled: inherited.disabled || own.disabled,
+          };
+        },
+        OPEN_GATE
+      );
+      return !gate.shown || gate.readOnly || gate.disabled;
+    };
+  }, [fields]);
   return {
     scope,
     offered,
     host,
     versionFields,
-    canEditInDocument: surface.canEdit,
+    canEditInDocument: name => !readOnly && !heldInDocument(name),
   };
 }

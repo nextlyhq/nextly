@@ -31,6 +31,8 @@ export interface SourceReviewInput extends TranslatedFieldRef {
 export interface SourceReview {
   change: SourceChange | undefined;
   error: Error | null;
+  /** When the read in `change` landed; it moves on every read again. */
+  landedAt: number;
   retry: () => void;
   /** Absent where the server named nothing to keep against. */
   keep: (() => void) | undefined;
@@ -102,6 +104,7 @@ export function useSourceReview({
   return {
     change,
     error: read.error,
+    landedAt: read.dataUpdatedAt,
     retry: () => void read.refetch(),
     keep: shown === undefined ? undefined : () => keeping.mutate(shown),
     isKeeping: keeping.isPending,

@@ -768,6 +768,29 @@ describe("restoring on a translation page", () => {
     expectNothingWritten();
   });
 
+  it("offers the way to the document whatever a condition reads here, its editor deciding there", async () => {
+    // Price is shown only while Title says "No". The page's Title is Spanish
+    // and says otherwise; the document's editor reads its own values, and the
+    // hand-off there re-checks everything. A gate whose answer depends on
+    // values this page does not hold is not this page's to answer.
+    const conditioned = [
+      fields[0],
+      fields[1],
+      {
+        ...fields[2],
+        admin: { condition: { field: "title", equals: "No" } },
+      },
+    ] as unknown as FieldConfig[];
+    renderAt(3, { fields: conditioned });
+    const dialog = within(await openRestore());
+
+    expect(
+      dialog.getByRole("link", {
+        name: "Restore in the document (opens in a new tab)",
+      })
+    ).toHaveAttribute("href", `${DOCUMENT}?history=1&version=3&restore=price`);
+  });
+
   it("keeps a shared field's card reason where the editor would not let them change it", async () => {
     renderAt(3, { fields: PRICE_READ_ONLY });
     await changesShown();
