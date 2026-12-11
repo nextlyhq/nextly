@@ -130,17 +130,37 @@ describe.each(getConfiguredTestDialects())(
       return created.item.id;
     }
 
+    /**
+     * The system permissions, such as `read-users`, which a real boot seeds
+     * and the harness does not.
+     */
+    async function seedSystemPermissions(t: TestNextly): Promise<void> {
+      const seeder = t.getService("permissionSeedService") as unknown as {
+        seedSystemPermissions: () => Promise<unknown>;
+      };
+      await seeder.seedSystemPermissions();
+    }
+
     /** How many roles `grant` has made, numbering the next. */
     let roles = 0;
 
     /** Gives `userId` a role holding exactly the permissions named. */
     async function grant(t: TestNextly, userId: string, slugs: string[]) {
-      const permissions = await t.nextly.permissions.find({ limit: 500 });
-      const ids = slugs.map(slug => {
-        const found = permissions.items.find(item => item.slug === slug);
-        if (found === undefined) throw new Error(`${slug} is not seeded`);
-        return found.id;
-      });
+      // Each looked up by its action and resource, since one page of every
+      // permission need not reach the system ones such as `read-users`.
+      const ids = await Promise.all(
+        slugs.map(async slug => {
+          const cut = slug.indexOf("-");
+          const permissions = await t.nextly.permissions.find({
+            action: slug.slice(0, cut),
+            resource: slug.slice(cut + 1),
+            limit: 10,
+          });
+          const found = permissions.items.find(item => item.slug === slug);
+          if (found === undefined) throw new Error(`${slug} is not seeded`);
+          return found.id;
+        })
+      );
       roles += 1;
       const role = await t.nextly.roles.create({
         data: { name: `Role ${roles}`, slug: `r-${roles}`, permissionIds: ids },
@@ -484,6 +504,7 @@ describe.each(getConfiguredTestDialects())(
     it("offers people only to someone who may see users", async () => {
       const t = await boot();
       const { ann } = await people(t);
+      await seedSystemPermissions(t);
       const dee = await person(t, "dee");
       const eve = await person(t, "eve");
       await grant(t, dee, ["read-forms", "update-forms"]);
@@ -509,6 +530,7 @@ describe.each(getConfiguredTestDialects())(
     it("lets only someone who may see users change who a form tells", async () => {
       const t = await boot();
       const { ann, ben } = await people(t);
+      await seedSystemPermissions(t);
       const dee = await person(t, "dee");
       const eve = await person(t, "eve");
       await grant(t, dee, ["read-forms", "update-forms"]);
