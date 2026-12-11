@@ -71,6 +71,19 @@ function nothingToCompare(change: SourceChange): string | undefined {
   return undefined;
 }
 
+/**
+ * Where the translation shown came from: the read's, of the text it shows;
+ * the page's only where an older server names none. `null` is a text with no
+ * record.
+ */
+function originShown(
+  change: SourceChange,
+  onPage: string | undefined
+): string | undefined {
+  if (change.origin === undefined) return onPage;
+  return change.origin ?? undefined;
+}
+
 /** What the review says while there is nothing to compare yet. */
 function ReviewState({ review }: { review: SourceReview }): JSX.Element {
   if (review.error !== null) {
@@ -129,12 +142,7 @@ function Comparison({
         translation={{
           language: shown.target,
           text: fieldText(changed ? stored : value, type),
-          // The read's, of the text shown; the page's only where an older
-          // server names none. `null` is a text with no record.
-          origin:
-            change.origin === undefined
-              ? shown.origin
-              : (change.origin ?? undefined),
+          origin: originShown(change, shown.origin),
         }}
         onKeepCurrent={review.keep}
         onEdit={shown.focusField}

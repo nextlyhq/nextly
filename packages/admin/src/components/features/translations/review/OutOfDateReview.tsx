@@ -130,6 +130,54 @@ function Version({
   );
 }
 
+/** What can be done about the field, named for it, for a reader who may change it. */
+function ReviewActions({
+  fieldLabel,
+  onKeepCurrent,
+  onEdit,
+  busy,
+  suggestionActions,
+}: Pick<
+  OutOfDateReviewProps,
+  "fieldLabel" | "onKeepCurrent" | "onEdit" | "suggestionActions"
+> & { busy: boolean }): JSX.Element {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {/* Named for the field: read out of context, a page of these would
+          all say the same. */}
+      {onKeepCurrent === undefined ? null : (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className={INERT}
+          aria-label={`Keep current: ${fieldLabel}`}
+          aria-disabled={busy || undefined}
+          onClick={() => {
+            if (!busy) onKeepCurrent();
+          }}
+        >
+          Keep current
+        </Button>
+      )}
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className={INERT}
+        aria-label={`Edit: ${fieldLabel}`}
+        aria-disabled={busy || undefined}
+        onClick={() => {
+          if (!busy) onEdit();
+        }}
+      >
+        Edit
+      </Button>
+      {suggestionActions}
+    </div>
+  );
+}
+
 export function OutOfDateReview({
   fieldLabel,
   source,
@@ -198,40 +246,14 @@ export function OutOfDateReview({
           </Version>
         </dl>
       )}
-      {!readOnly && (
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Named for the field: read out of context, a page of these would
-              all say the same. */}
-          {onKeepCurrent === undefined ? null : (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className={INERT}
-              aria-label={`Keep current: ${fieldLabel}`}
-              aria-disabled={busy || undefined}
-              onClick={() => {
-                if (!busy) onKeepCurrent();
-              }}
-            >
-              Keep current
-            </Button>
-          )}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className={INERT}
-            aria-label={`Edit: ${fieldLabel}`}
-            aria-disabled={busy || undefined}
-            onClick={() => {
-              if (!busy) onEdit();
-            }}
-          >
-            Edit
-          </Button>
-          {suggestionActions}
-        </div>
+      {readOnly ? null : (
+        <ReviewActions
+          fieldLabel={fieldLabel}
+          onKeepCurrent={onKeepCurrent}
+          onEdit={onEdit}
+          busy={busy}
+          suggestionActions={suggestionActions}
+        />
       )}
     </div>
   );

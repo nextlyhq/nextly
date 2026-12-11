@@ -160,27 +160,35 @@ function rowFor(
   // Compared as the field holds its values: a JSON field's empty values
   // apart, a relationship by the ids it names.
   if (sameFieldValue(field.type, value, input.current[name])) return undefined;
-  // A translated value of a version that holds no language belongs to no
-  // language, so it is never put into the language being edited.
-  if (input.versionLocale === null && input.translatable?.has(name) === true) {
-    return { ...base, ...disabledAs("no-language") };
-  }
-  // Likewise a translated value of another language's version: it belongs to
-  // that language, never to the one this editor writes.
-  if (
-    typeof input.versionLocale === "string" &&
-    input.editorLocale !== undefined &&
-    input.versionLocale !== input.editorLocale &&
-    input.translatable?.has(name) === true
-  ) {
-    return { ...base, ...disabledAs("other-language") };
-  }
+  const notThisLanguage = languageHeldBack(name, input);
+  if (notThisLanguage) return { ...base, ...disabledAs(notThisLanguage) };
   // A field the person may read but not change now keeps the version's value:
   // what stops the change (another editor holding the document, a condition)
   // can clear while the version is on screen, and the field is offered then.
   return input.canEdit(name)
     ? { ...base, chosen: true, value }
     : { ...base, ...disabledAs("read-only"), value };
+}
+
+/**
+ * Why a translated value is not the language's being edited, or undefined
+ * where it is (or the field is shared).
+ */
+function languageHeldBack(
+  name: string,
+  input: RestorePlanInput
+): "no-language" | "other-language" | undefined {
+  if (input.translatable?.has(name) !== true) return undefined;
+  // A version that holds no language: its value belongs to no language, so
+  // it is never put into the language being edited.
+  if (input.versionLocale === null) return "no-language";
+  // Another language's version: it belongs to that language, never to the
+  // one this editor writes.
+  const other =
+    typeof input.versionLocale === "string" &&
+    input.editorLocale !== undefined &&
+    input.versionLocale !== input.editorLocale;
+  return other ? "other-language" : undefined;
 }
 
 /** An empty value as the version stored it: its own "" or [], else null. */

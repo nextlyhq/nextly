@@ -187,6 +187,138 @@ function initiallyChosenOrKept(
   );
 }
 
+/**
+ * What the dialog says it does with the fields chosen. Only a translation page
+ * sends a field to the document.
+ */
+function chooseLine(onTranslationPage: boolean, language?: string): string {
+  if (onTranslationPage) {
+    return "Choose the fields to put back into the translation page.";
+  }
+  return language
+    ? `Choose the fields to put back into the ${language} editor.`
+    : "Choose the fields to put back into the editor.";
+}
+
+/**
+ * Opened for one field by name, a screen reader is told which, once the
+ * dialog has taken focus: said after a moment into a region already there, as
+ * a message put in with the region itself is not read.
+ */
+function useOnlyChosenAnnouncement(
+  open: boolean,
+  rows: RestoreRow[],
+  only: string | undefined
+): string {
+  const asked = rows.find(row => row.name === only && row.chosen);
+  const askedLabel = open && asked ? placedLabel(asked) : undefined;
+  const [announced, setAnnounced] = useState("");
+  useEffect(() => {
+    if (askedLabel === undefined) {
+      setAnnounced("");
+      return;
+    }
+    const timer = window.setTimeout(
+      () => setAnnounced(`${askedLabel}. Only this field is chosen.`),
+      150
+    );
+    return () => window.clearTimeout(timer);
+  }, [askedLabel]);
+  return announced;
+}
+
+/**
+ * What a row says under its name: why it can't come back, or where it is
+ * restored instead, in place of the value it puts back.
+ */
+function rowDetail(
+  row: RestoreRow,
+  inDocument: string | undefined
+): string | undefined {
+  if (inDocument !== undefined) return RESTORED_IN_DOCUMENT;
+  if (row.disabled !== undefined) return row.reason;
+  return restoreValueText(row.value, Object.hasOwn(row, "value"));
+}
+
+/** One field of the list, chosen or not, with what it puts back. */
+function RestoreFieldItem({
+  row,
+  chosen,
+  onToggle,
+  inDocument,
+}: {
+  row: RestoreRow;
+  chosen: boolean;
+  onToggle: (on: boolean) => void;
+  /** The way to the document's restore of it, never a dead end. */
+  inDocument: string | undefined;
+}): JSX.Element {
+  const id = `restore-field-${row.name}`;
+  const disabled = row.disabled !== undefined;
+  const detail = rowDetail(row, inDocument);
+  return (
+    <li
+      className={
+        disabled
+          ? "flex items-start gap-3 bg-muted/40 px-3 py-2.5"
+          : "flex items-start gap-3 px-3 py-2.5"
+      }
+    >
+      <Checkbox
+        id={id}
+        checked={chosen}
+        disabled={disabled}
+        onCheckedChange={value => onToggle(value === true)}
+        aria-describedby={detail ? `${id}-detail` : undefined}
+        className="mt-0.5"
+      />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <label
+            htmlFor={id}
+            className={
+              disabled
+                ? "text-sm text-muted-foreground"
+                : "text-sm font-medium text-foreground"
+            }
+          >
+            {placedLabel(row)}
+          </label>
+          {row.shared ? (
+            <span className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground">
+              <Globe className="h-3 w-3" aria-hidden="true" />
+              Shared · every language
+            </span>
+          ) : null}
+          {row.replacesUnsaved && !disabled ? (
+            <span className="inline-flex items-center gap-1 rounded-full border border-warning-border bg-warning-surface px-2 py-0.5 text-xs text-warning-text">
+              <TriangleAlert className="h-3 w-3" aria-hidden="true" />
+              Replaces your unsaved edit
+            </span>
+          ) : null}
+        </div>
+        {detail ? (
+          <p
+            id={`${id}-detail`}
+            // The reason is read whole: it says where to go instead.
+            className={
+              inDocument !== undefined
+                ? "text-xs text-muted-foreground"
+                : "truncate text-xs text-muted-foreground"
+            }
+          >
+            {detail}
+          </p>
+        ) : null}
+        {inDocument !== undefined ? (
+          // In a new tab: this list stays open behind it.
+          <RestoreInDocumentLink href={inDocument} className="mt-1" />
+        ) : null}
+      </div>
+    </li>
+  );
+}
+
 export function RestoreFieldsDialog({
   open,
   onOpenChange,
@@ -233,23 +365,13 @@ export function RestoreFieldsDialog({
     wasOpen.current = open;
   }, [open, rows, only]);
 
-  // Opened for one field by name, a screen reader is told which, once the
-  // dialog has taken focus: said after a moment into a region already there,
-  // as a message put in with the region itself is not read.
-  const asked = rows.find(row => row.name === only && row.chosen);
-  const askedLabel = open && asked ? placedLabel(asked) : undefined;
-  const [announced, setAnnounced] = useState("");
-  useEffect(() => {
-    if (askedLabel === undefined) {
-      setAnnounced("");
-      return;
-    }
-    const timer = window.setTimeout(
-      () => setAnnounced(`${askedLabel}. Only this field is chosen.`),
-      150
-    );
-    return () => window.clearTimeout(timer);
-  }, [askedLabel]);
+  const announced = useOnlyChosenAnnouncement(open, rows, only);
+
+  // The way to the document's restore of a field, on a page that offers one.
+  const toDocument =
+    restoreInDocument === null
+      ? undefined
+      : (field: string) => restoreInDocument(field, versionNo);
 
   const toggle = (name: string, on: boolean) =>
     setChosen(previous => {
@@ -284,13 +406,8 @@ export function RestoreFieldsDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Restore from version {versionNo}?</AlertDialogTitle>
           <AlertDialogDescription>
-            {/* Only a translation page sends a field to the document. */}
-            {restoreInDocument !== null
-              ? "Choose the fields to put back into the translation page."
-              : language
-                ? `Choose the fields to put back into the ${language} editor.`
-                : "Choose the fields to put back into the editor."}{" "}
-            They arrive as unsaved changes, so you can check them before saving.
+            {chooseLine(restoreInDocument !== null, language)} They arrive as
+            unsaved changes, so you can check them before saving.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <p role="status" aria-live="polite" className="sr-only">
@@ -308,86 +425,15 @@ export function RestoreFieldsDialog({
           aria-label="Changed fields"
           className="max-h-80 divide-y divide-border overflow-y-auto rounded-md border border-border"
         >
-          {rows.map(row => {
-            const id = `restore-field-${row.name}`;
-            const disabled = row.disabled !== undefined;
-            // The way to the document's restore, never a dead end.
-            const inDocument = restoredInDocumentAt(
-              row,
-              restoreInDocument === null
-                ? undefined
-                : field => restoreInDocument(field, versionNo)
-            );
-            // A field that cannot come back says why in place of its value.
-            const detail =
-              inDocument !== undefined
-                ? RESTORED_IN_DOCUMENT
-                : disabled
-                  ? row.reason
-                  : restoreValueText(row.value, Object.hasOwn(row, "value"));
-            return (
-              <li
-                key={row.name}
-                className={
-                  disabled
-                    ? "flex items-start gap-3 bg-muted/40 px-3 py-2.5"
-                    : "flex items-start gap-3 px-3 py-2.5"
-                }
-              >
-                <Checkbox
-                  id={id}
-                  checked={chosen.has(row.name)}
-                  disabled={disabled}
-                  onCheckedChange={value => toggle(row.name, value === true)}
-                  aria-describedby={detail ? `${id}-detail` : undefined}
-                  className="mt-0.5"
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <label
-                      htmlFor={id}
-                      className={
-                        disabled
-                          ? "text-sm text-muted-foreground"
-                          : "text-sm font-medium text-foreground"
-                      }
-                    >
-                      {placedLabel(row)}
-                    </label>
-                    {row.shared ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground">
-                        <Globe className="h-3 w-3" aria-hidden="true" />
-                        Shared · every language
-                      </span>
-                    ) : null}
-                    {row.replacesUnsaved && !disabled ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-warning-border bg-warning-surface px-2 py-0.5 text-xs text-warning-text">
-                        <TriangleAlert className="h-3 w-3" aria-hidden="true" />
-                        Replaces your unsaved edit
-                      </span>
-                    ) : null}
-                  </div>
-                  {detail ? (
-                    <p
-                      id={`${id}-detail`}
-                      // The reason is read whole: it says where to go instead.
-                      className={
-                        inDocument !== undefined
-                          ? "text-xs text-muted-foreground"
-                          : "truncate text-xs text-muted-foreground"
-                      }
-                    >
-                      {detail}
-                    </p>
-                  ) : null}
-                  {inDocument !== undefined ? (
-                    // In a new tab: this list stays open behind it.
-                    <RestoreInDocumentLink href={inDocument} className="mt-1" />
-                  ) : null}
-                </div>
-              </li>
-            );
-          })}
+          {rows.map(row => (
+            <RestoreFieldItem
+              key={row.name}
+              row={row}
+              chosen={chosen.has(row.name)}
+              onToggle={on => toggle(row.name, on)}
+              inDocument={restoredInDocumentAt(row, toDocument)}
+            />
+          ))}
         </ul>
         <ul className="space-y-1.5 text-sm text-muted-foreground">
           {language ? (
