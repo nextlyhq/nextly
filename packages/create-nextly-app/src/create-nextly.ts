@@ -318,7 +318,9 @@ export async function createNextly(
     });
     if (missing.length > 0) {
       p.cancel(missingAnswersMessage(missing), "missing-answers");
-      return stopInstall(1, { step: "review", error_code: "unknown" });
+      // Its own code, so this refusal to guess is counted apart from the
+      // installs that failed.
+      return stopInstall(1, { step: "review", error_code: "answers_missing" });
     }
   }
 

@@ -22,8 +22,11 @@
  * Version 4 gives every site event the site's environment (`local`,
  * `staging` or `production`), where version 3 gave its role, which also
  * named a preview: a host's preview deployment is a staging site.
+ * Version 5 gives `install_failed` the code `answers_missing`, for a run with
+ * no terminal that stops because answers it needs were not given, which
+ * version 4 sent as `unknown`.
  */
-export const CATALOG_VERSION = 4;
+export const CATALOG_VERSION = 5;
 
 /**
  * The installer's and CLI's notice version. The notice is shown again on each
@@ -126,10 +129,14 @@ export const CODING_TOOLS = ["claude_code", "cursor", "codex"] as const;
 
 /**
  * Why an install failed. A cancel after the start notice is a failure with
- * `cancelled`. The rest are the codes `classifyError` already returns.
+ * `cancelled`. A run with no terminal that stops because answers it needs
+ * were not given, rather than guess them, is `answers_missing`: the
+ * installer's refusal, not a fault. The rest are the codes `classifyError`
+ * already returns.
  */
 export const INSTALL_ERROR_CODES = [
   "cancelled",
+  "answers_missing",
   "install_failed",
   "install_network",
   "install_permission",
