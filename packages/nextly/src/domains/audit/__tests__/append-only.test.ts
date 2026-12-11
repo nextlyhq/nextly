@@ -209,6 +209,10 @@ const HANDED_ON: Readonly<Record<string, string>> = {
     "The loaded dialect's tables, returned to whoever asks for them.",
   "schemas/audit/index.ts handed-on to an object activity_log":
     "The loaded dialect's tables, returned to whoever asks for them.",
+  "domains/data/secrets/core-labels.ts handed-on to an object activity_log":
+    "The table's labels, which say where its rows may be copied to: declarations a filter reads, never a write.",
+  "domains/data/secrets/core-labels.ts handed-on to an object audit_log":
+    "The table's labels, which say where its rows may be copied to: declarations a filter reads, never a write.",
   "domains/audit/log-tables.ts handed-on to a list activity_log":
     "The logs' names, which a door that could edit any table asks before it writes, to refuse (`ctx.db.contributed(...).set`).",
   "domains/audit/log-tables.ts handed-on to a list audit_log":
