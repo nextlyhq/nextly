@@ -103,7 +103,7 @@ afterEach(() => {
 });
 
 describe("the abandoned plugin event alert as declared", () => {
-  it("is an alert that is not critical, in the app only", () => {
+  it("is an alert that is not critical, in the app only, summed up hourly where its email is turned on", () => {
     expect(PLUGIN_EVENT_ABANDONED_NOTICE.key).toBe(
       "plugin-events.delivery-abandoned"
     );
@@ -112,6 +112,7 @@ describe("the abandoned plugin event alert as declared", () => {
     expect(PLUGIN_EVENT_ABANDONED_NOTICE.channels).toEqual({
       inApp: true,
       email: false,
+      emailTiming: "hourly",
     });
   });
 
