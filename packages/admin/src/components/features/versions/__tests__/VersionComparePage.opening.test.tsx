@@ -165,6 +165,10 @@ describe("VersionComparePage, opened with no versions named", () => {
     expect(
       screen.getByText(/what is published \(version 1\)/i)
     ).toBeInTheDocument();
+    // Said as the baseline it is, as the prototype opens: published → draft.
+    expect(screen.getByRole("combobox", { name: "Compare" })).toHaveValue(
+      "published"
+    );
   });
 
   it("compares the newest version with the one before it where there is no draft", () => {
@@ -180,6 +184,8 @@ describe("VersionComparePage, opened with no versions named", () => {
     renderPage();
 
     expect(screen.getByTestId("diff-view")).toHaveTextContent("2-3");
+    // The fallback is a pair of versions, and says so.
+    expect(screen.getByRole("combobox", { name: "Compare" })).toHaveValue("2");
     // The fallback is the page's own choice, not a refusal to show.
     expect(
       screen.queryByText(/nothing else published to compare it with/)

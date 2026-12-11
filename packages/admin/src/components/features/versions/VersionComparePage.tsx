@@ -513,7 +513,7 @@ export function VersionComparePage({
   const { offered } = useOfferedBaselines(scope, shown?.to ?? null);
   const compareWith = baselineOptions({
     offered,
-    chosen: from,
+    chosen: from ?? (pair.kind === "baseline" ? pair.baseline : undefined),
     previousLabel: "The version before",
   });
 
@@ -774,8 +774,14 @@ export function VersionComparePage({
     { label: documentTitle || "Document", href: backHref },
     { label: "Compare" },
   ];
+  // The opening pair, once the server answered it, is said as the baseline
+  // it is ("Currently published"), not as the version that baseline found.
   const olderValue =
-    typeof from === "string" ? from : String(from ?? shown?.from ?? "");
+    typeof from === "string"
+      ? from
+      : from === undefined && pair.kind === "baseline"
+        ? pair.baseline
+        : String(from ?? shown?.from ?? "");
   const newerValue = String(shown?.to ?? to ?? "");
   const newerMeta = metaOf(Number(newerValue));
   // The newer side's language: its record where it is loaded, else what the
