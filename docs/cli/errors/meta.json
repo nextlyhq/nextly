@@ -123,6 +123,7 @@
     "migration-sql-uncheckable",
     "migration-tampered",
     "migration-history-forked",
+    "migrations-folder-unreadable",
     "migrations-writer-busy",
     "migrations-writer-overtaken",
     "missing-migration",

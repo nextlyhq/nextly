@@ -107,6 +107,7 @@
   "MIGRATE_LANGUAGE_CODES_COLLIDE": "Two language codes, configured or stored, become one code once written in standard form, so `nextly migrate` changed nothing.",
   "MIGRATE_LEDGER_UNREADABLE": "`nextly migrate` found a `nextly_migrations` table of an earlier Nextly release holding records it cannot read, so it moved none of them.",
   "MIGRATE_LOCALIZATION_UNRESOLVED": "`nextly migrate` found stored translations it cannot move into the layout this release keeps without choosing between two values, so it changed nothing.",
+  "MIGRATIONS_FOLDER_UNREADABLE": "`migrate:check` could not read the migrations folder: it may not list it, or a file stands where the folder should be.",
   "MIGRATIONS_WRITER_BUSY": "Another run is writing this project's migration files, so the command wrote nothing.",
   "MIGRATIONS_WRITER_OVERTAKEN": "Another run wrote a migration for this project while the command was part-way, so the command wrote no migration and no snapshot.",
   "MIGRATION_APPLY_FAILED": "The database refused a statement of a migration or of a schema change.",

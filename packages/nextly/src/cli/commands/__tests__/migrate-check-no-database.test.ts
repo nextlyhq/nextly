@@ -138,7 +138,7 @@ describe("with no DATABASE_URL", () => {
     // Nothing pending passes; a pending field fails, so the check compared.
     expect((await check(project("title"))).code).toBeUndefined();
     const pending = await check(project("title", "summary"));
-    expect(pending.code).toBe(1);
+    expect(pending.code).toBe(2);
     expect(pending.said.join("\n")).toContain("column dc_posts.summary");
 
     expect((await create(project("title", "summary"))).code).toBeUndefined();
@@ -193,7 +193,7 @@ describe("the order the dialect is read in", () => {
     // column takes MySQL's type, so the flag is what the comparison used.
     expect((await check(project("title"))).code).toBeUndefined();
     const asMysql = await check(project("title"), { dialect: "mysql" });
-    expect(asMysql.code).toBe(1);
+    expect(asMysql.code).toBe(2);
     expect(asMysql.said.join("\n")).toContain("varchar(255)");
 
     rmSync(join(dir, "migrations"), { recursive: true });
@@ -314,13 +314,13 @@ describe("at a terminal", () => {
     const said = await withTerminal(true, () => check(project("title")));
     expect(asked.select).not.toHaveBeenCalled();
     // Compared in the dialect the environment names: the new table is pending.
-    expect(said.code).toBe(1);
+    expect(said.code).toBe(2);
     expect(said.said.join("\n")).toContain("(SCHEMA_DRIFT)");
 
     environment({});
     const answered = await withTerminal(true, () => check(project("title")));
     expect(asked.select).toHaveBeenCalledTimes(1);
-    expect(answered.code).toBe(1);
+    expect(answered.code).toBe(2);
     expect(answered.said.join("\n")).toContain("(SCHEMA_DRIFT)");
   });
 });

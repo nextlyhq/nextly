@@ -187,3 +187,40 @@ export async function recordStatements(
     uninstall: () => restores.forEach(restore => restore()),
   };
 }
+
+/**
+ * A statement that changes the database: a row (`INSERT`, `UPDATE`, `DELETE`, a `WITH` that ends
+ * in one), a structure (`CREATE`, `ALTER`, `DROP`, ...), or SQLite's journal mode, which outlives
+ * the connection. A read, and a setting scoped to its own session, is not one.
+ */
+const WRITE =
+  /^\s*(with\b[\s\S]*?\b(insert|update|delete)\b|insert|update|delete|replace|merge|upsert|create|alter|drop|truncate|rename|vacuum|reindex|analyze)\b|^\s*pragma\s+(main\.)?journal_mode\s*=/i;
+
+/** The writes among `calls` (`WRITE`), each shortened so a failure reads as a list. */
+export function writesAmong(calls: readonly RecordedStatement[]): string[] {
+  return matching(calls, WRITE);
+}
+
+/**
+ * A statement that takes a lock, which `WRITE` does not see: MySQL's named lock (`GET_LOCK`),
+ * PostgreSQL's advisory locks, a table lock, a row lock taken by a read (`FOR UPDATE`, `FOR
+ * SHARE`, MySQL's `LOCK IN SHARE MODE`), and SQLite's write lock taken at the start of a
+ * transaction. Asking who holds one (`IS_USED_LOCK`, a read of `pg_locks`) is not one.
+ */
+const LOCK_TAKING =
+  /\b(get_lock|pg_(try_)?advisory(_xact)?_lock(_shared)?)\s*\(|\bfor\s+(update|share|no\s+key\s+update|key\s+share)\b|\block\s+in\s+share\s+mode\b|^\s*lock\s+tables?\b|^\s*lock\s+(table\s+)?\S+\s+in\s+[\w\s]+\s+mode\b|^\s*begin\s+(immediate|exclusive)\b/i;
+
+/** The statements among `calls` that take a lock (`LOCK_TAKING`), each shortened likewise. */
+export function lockTakingAmong(calls: readonly RecordedStatement[]): string[] {
+  return matching(calls, LOCK_TAKING);
+}
+
+/** The statements among `calls` that `pattern` matches, each on one line and cut at 120 characters. */
+function matching(
+  calls: readonly RecordedStatement[],
+  pattern: RegExp
+): string[] {
+  return calls
+    .filter(call => pattern.test(call.text))
+    .map(call => call.text.replace(/\s+/g, " ").slice(0, 120));
+}
