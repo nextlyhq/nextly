@@ -1175,35 +1175,8 @@ export class NoticesService {
       const reportedAt = writtenAfter(next.updatedAt, current.updatedAt);
       const changed = await writer.updateCount(
         NOTICES_TABLE,
-        {
-          data: next.data,
-          groupKey: next.groupKey,
-          critical: next.critical,
-          // Reported anew: back on top, unread, not Done, open again. A
-          // quiet repeat keeps all four.
-          ...(quiet
-            ? {}
-            : {
-                updatedAt: reportedAt,
-                readAt: null,
-                doneAt: null,
-                resolvedAt: null,
-              }),
-        },
-        {
-          and: [
-            { column: "id", op: "=", value: id },
-            current.updatedAt === null
-              ? { column: "updatedAt", op: "IS NULL" }
-              : { column: "updatedAt", op: "=", value: current.updatedAt },
-            // Fixed or not, as read: a close landing first makes this write
-            // miss. Every write here moves the row (its data at least), so on
-            // MySQL, which counts changed rows, 0 still means a miss.
-            current.resolvedAt === null || current.resolvedAt === undefined
-              ? { column: "resolvedAt", op: "IS NULL" }
-              : { column: "resolvedAt", op: "=", value: current.resolvedAt },
-          ],
-        }
+        repeatWrite(next, quiet ? null : reportedAt),
+        { and: [{ column: "id", op: "=", value: id }, ...stillAsRead(current)] }
       );
       // A quiet rewrite is not a replacement: nothing was reported anew.
       if (changed > 0) return quiet ? null : reportedAt;
@@ -1769,6 +1742,51 @@ function repeatsQuietly<TData>(
     reported.success &&
     kind.quietRepeat(standing.data, reported.data)
   );
+}
+
+/**
+ * What a repeat writes on its row: what the item says, and for a report anew
+ * at `reportedAt`, its place back on top; `null` for a quiet rewrite.
+ */
+function repeatWrite(
+  next: { data: unknown; groupKey: string | null; critical: boolean },
+  reportedAt: Date | null
+): Record<string, unknown> {
+  return {
+    data: next.data,
+    groupKey: next.groupKey,
+    critical: next.critical,
+    // Reported anew: back on top, unread, not Done, open again. A quiet
+    // repeat keeps all four.
+    ...(reportedAt === null
+      ? {}
+      : {
+          updatedAt: reportedAt,
+          readAt: null,
+          doneAt: null,
+          resolvedAt: null,
+        }),
+  };
+}
+
+/**
+ * A notice row still as it was read: its last write time, and fixed or not,
+ * so a close landing first makes the write miss. Every repeat's write moves
+ * the row (its data at least), so on MySQL, which counts changed rows, 0
+ * still means a miss.
+ */
+function stillAsRead(current: {
+  updatedAt: Date | null;
+  resolvedAt: Date | null | undefined;
+}): VersionsWhereCondition[] {
+  return [
+    current.updatedAt === null
+      ? { column: "updatedAt", op: "IS NULL" }
+      : { column: "updatedAt", op: "=", value: current.updatedAt },
+    current.resolvedAt === null || current.resolvedAt === undefined
+      ? { column: "resolvedAt", op: "IS NULL" }
+      : { column: "resolvedAt", op: "=", value: current.resolvedAt },
+  ];
 }
 
 /**

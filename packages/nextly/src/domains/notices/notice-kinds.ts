@@ -654,13 +654,30 @@ export function noticeKindProblem(
  */
 function declarationProblem(kind: DeclaredShape): string | null {
   const intent: unknown = kind.intent;
+  const critical: unknown = kind.critical;
+  return (
+    basicsProblem(kind, intent, critical) ??
+    emailRuleProblem(kind) ??
+    emailTimingProblem(kind, critical) ??
+    alertOnlyProblem(kind, intent, critical)
+  );
+}
+
+/**
+ * What is wrong with a kind's intent, label, `critical` or site email switch,
+ * or `null`.
+ */
+function basicsProblem(
+  kind: DeclaredShape,
+  intent: unknown,
+  critical: unknown
+): string | null {
   if (!NOTICE_INTENTS.some(each => each === intent)) {
     return `its intent must be one of ${NOTICE_INTENTS.join(", ")}.`;
   }
   if (typeof kind.label !== "string" || kind.label.trim() === "") {
     return "it must have a label, the name people choose it by.";
   }
-  const critical: unknown = kind.critical;
   if (critical !== undefined && typeof critical !== "boolean") {
     return "critical must be true or false.";
   }
@@ -669,11 +686,7 @@ function declarationProblem(kind: DeclaredShape): string | null {
   if (critical === true && kind.siteEmail !== undefined) {
     return "a critical alert always reaches people, so it has no site email switch.";
   }
-  return (
-    emailRuleProblem(kind) ??
-    emailTimingProblem(kind, critical) ??
-    alertOnlyProblem(kind, intent, critical)
-  );
+  return null;
 }
 
 /**
