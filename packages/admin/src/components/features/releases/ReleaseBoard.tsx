@@ -20,10 +20,7 @@ import { AlertCircle } from "@admin/components/icons";
 import { Button, Skeleton } from "@admin/components/ui";
 import { Link } from "@admin/components/ui/link";
 import { buildRoute, ROUTES } from "@admin/constants/routes";
-import {
-  useReleaseBoardColumn,
-  useReleasesReadiness,
-} from "@admin/hooks/queries/useReleases";
+import { useReleaseBoardColumn } from "@admin/hooks/queries/useReleases";
 import { useDashboardUser } from "@admin/hooks/useDashboardUser";
 import { cn } from "@admin/lib/utils";
 import type {
@@ -48,6 +45,7 @@ import {
   releaseScheduledZones,
 } from "./release-list";
 import { ReleaseCalendarZoneControl } from "./ReleaseCalendarZoneControl";
+import { usePageReadiness } from "./ReleaseList";
 import {
   ReleaseStatusBadge,
   SINGLES_HIDDEN_EMPTY,
@@ -150,7 +148,13 @@ function BoardColumn({
   // release moves column on the board as soon as it moves tab in the list.
   const read = useReleaseBoardColumn(tab, RELEASE_BOARD_LIMIT, kind);
   const releases = read.data?.items ?? [];
-  const readinessOf = useColumnReadiness(tab, releases, read.dataUpdatedAt);
+  // The list's own readiness read, one per column: its rows are the column's
+  // releases, and a column is never a placeholder page.
+  const readinessOf = usePageReadiness(tab, {
+    rows: read.data?.items,
+    readAt: read.dataUpdatedAt,
+    placeholder: false,
+  });
   const total = read.data?.meta.total;
   const more =
     total === undefined ? 0 : releaseBoardMore(total, releases.length);
@@ -188,40 +192,6 @@ function BoardColumn({
       ) : null}
     </section>
   );
-}
-
-/**
- * What the checks say about each release in a column, from ONE read, as the
- * list reads a page: asked only for the releases with something to check (a
- * release with no documents has nothing to be ready, and in Done nothing is
- * left to get ready), and asked again whenever the column is read again.
- */
-function useColumnReadiness(
-  tab: ReleaseListTab,
-  releases: readonly Release[],
-  readAt: number
-): (releaseId: string) => ReleaseRowReadiness {
-  const ids = useMemo(
-    () =>
-      tab === "done"
-        ? []
-        : releases
-            .filter(release => (release.memberCounts?.total ?? 0) > 0)
-            .map(release => release.id),
-    [tab, releases]
-  );
-  const read = useReleasesReadiness(ids, readAt);
-  return useMemo(() => {
-    if (read.isError) return () => ({ status: "failed" });
-    if (read.data === undefined) return () => ({ status: "pending" });
-    const byId = new Map(
-      read.data.items.map(entry => [entry.releaseId, entry])
-    );
-    return (releaseId: string) => ({
-      status: "known",
-      entry: byId.get(releaseId),
-    });
-  }, [read.isError, read.data]);
 }
 
 /**

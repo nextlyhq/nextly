@@ -538,8 +538,12 @@ function HideSinglesSwitch({
  * Asked only for the rows that have something to check: a release with no
  * documents has nothing to be ready, and in Done nothing is left to get
  * ready. The answer is looked up per row by id.
+ *
+ * The Board's columns read it too, one read per column, handing their
+ * releases in as the rows and no placeholder: what a column shows is never a
+ * placeholder page. Whether the rows are a placeholder stays with the caller.
  */
-function usePageReadiness(
+export function usePageReadiness(
   tab: ReleaseListTab,
   list: {
     rows: readonly Release[] | undefined;
