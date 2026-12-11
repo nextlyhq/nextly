@@ -30,6 +30,7 @@ import {
 import { FORM_EDITOR_VIEW } from "../form-pages";
 import type { FormField, ResolvedFormBuilderConfig } from "../types";
 import { choiceImageReferences } from "../utils/choice-images";
+import { inboxRecipientsValid } from "../utils/form-settings";
 import {
   documentReachability,
   parseRedirectReference,
@@ -1017,6 +1018,8 @@ export function formsCollection(
         create: writableByUserReaders,
         update: writableByUserReaders,
       },
+      // A list, and no longer than a form may name: whoever writes it.
+      validate: value => inboxRecipientsValid(value),
     }),
 
     // A key the captcha service issued: never translated, so it says

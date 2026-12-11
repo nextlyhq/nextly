@@ -481,9 +481,14 @@ describe("recording each new submission once it commits", () => {
 });
 
 describe("the signed-in person sending a submission", () => {
-  const request = new Request("http://localhost/api/forms/contact/submit", {
-    method: "POST",
-  });
+  const SUBMIT = "http://localhost/api/forms/contact/submit";
+  /** A post to the submit route, sent from `origin`, or with none. */
+  const postFrom = (origin?: string) =>
+    new Request(SUBMIT, {
+      method: "POST",
+      headers: origin === undefined ? {} : { origin },
+    });
+  const request = postFrom("http://localhost");
 
   /** A plugin context whose session read is `currentUser`. */
   const authWith = (currentUser: (request: Request) => Promise<unknown>) =>
@@ -502,6 +507,17 @@ describe("the signed-in person sending a submission", () => {
     expect(
       await signedInSubmitter(authWith(currentUser), request)
     ).toBeUndefined();
+  });
+
+  it("is no one, reading no session, for a post another site sent", async () => {
+    const currentUser = vi.fn(async () => ({ id: "u7", email: "a@b" }));
+    for (const sent of [postFrom("https://elsewhere.example"), postFrom()]) {
+      expect(
+        await signedInSubmitter(authWith(currentUser), sent)
+      ).toBeUndefined();
+    }
+    // Core would refuse that session as a forged write and record it.
+    expect(currentUser).not.toHaveBeenCalled();
   });
 
   it("is no one, and never throws, when the session can't be read", async () => {

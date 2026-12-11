@@ -104,6 +104,21 @@ export function inboxRecipientsOf(raw: unknown): string[] {
 }
 
 /**
+ * Whether a value may be stored as the people a form tells: nothing, or a
+ * list of at most {@link INBOX_RECIPIENTS_MAX} entries; otherwise why not.
+ * Bounded when written as well as when read, so the stored list can't grow
+ * past what any submission would read.
+ */
+export function inboxRecipientsValid(value: unknown): string | true {
+  if (value === null || value === undefined) return true;
+  if (!Array.isArray(value)) return "Choose people as a list of user ids.";
+  if (value.length > INBOX_RECIPIENTS_MAX) {
+    return `Tell at most ${INBOX_RECIPIENTS_MAX} people.`;
+  }
+  return true;
+}
+
+/**
  * Normalize a stored settings value into the canonical {@link FormSettings}.
  *
  * Legacy keys are migrated on read (no data is lost, nothing is rewritten

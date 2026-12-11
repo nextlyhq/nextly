@@ -428,9 +428,9 @@ async function acceptSubmission(
       },
       access: PUBLIC,
       // Someone signed in who sends it is still sending it as a visitor; the
-      // session, read here on the server, only keeps them out of the Inbox
-      // item about their own submission.
-      submittedBy: await signedInSubmitter(ctx, req),
+      // session, read on the server once the submission has passed its
+      // checks, only keeps them out of the Inbox item about their own.
+      submitter: () => signedInSubmitter(ctx, req),
     },
     {
       pluginContext: ctx,

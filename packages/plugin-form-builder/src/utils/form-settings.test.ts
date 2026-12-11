@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   INBOX_RECIPIENTS_MAX,
   inboxRecipientsOf,
+  inboxRecipientsValid,
   normalizeFormSettings,
 } from "./form-settings";
 
@@ -166,6 +167,33 @@ describe("normalizeFormSettings", () => {
     for (const raw of [undefined, null, "x", 42, []]) {
       expect(normalizeFormSettings(raw).inboxRecipients).toEqual([]);
     }
+  });
+});
+
+describe("inboxRecipientsValid", () => {
+  const ids = (count: number) =>
+    Array.from({ length: count }, (_, n) => `u${n}`);
+
+  it("stores nothing chosen, and a list up to the most a form may name", () => {
+    expect(inboxRecipientsValid(undefined)).toBe(true);
+    expect(inboxRecipientsValid(null)).toBe(true);
+    expect(inboxRecipientsValid([])).toBe(true);
+    expect(inboxRecipientsValid(ids(INBOX_RECIPIENTS_MAX))).toBe(true);
+  });
+
+  it("refuses one person more than a form may name", () => {
+    expect(inboxRecipientsValid(ids(INBOX_RECIPIENTS_MAX + 1))).toBe(
+      `Tell at most ${INBOX_RECIPIENTS_MAX} people.`
+    );
+  });
+
+  it("refuses anything but a list", () => {
+    expect(inboxRecipientsValid("u1")).toBe(
+      "Choose people as a list of user ids."
+    );
+    expect(inboxRecipientsValid({ 0: "u1" })).toBe(
+      "Choose people as a list of user ids."
+    );
   });
 });
 

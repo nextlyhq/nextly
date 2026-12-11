@@ -470,6 +470,70 @@ describe.each(getConfiguredTestDialects())(
       expect(await inboxOf(t, ben)).toHaveLength(1);
     });
 
+    it("takes a signed-in person's post from another site as a visitor's, recording no forged write", async () => {
+      const t = await boot(true);
+      const { ann } = await people(t);
+      await form(t, "contact", "Contact form", [ann]);
+      const cookie = await sessionOf(t, ann);
+      // A form embedded on another site, and a post naming no origin at all,
+      // both carrying Ann's session cookie as a browser would.
+      for (const origin of ["https://elsewhere.example", undefined]) {
+        const response = await createDynamicHandlers().POST(
+          new Request("http://localhost/api/forms/contact/submit", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              cookie,
+              ...(origin === undefined ? {} : { origin }),
+            },
+            body: JSON.stringify({ data: { message: "Hello" } }),
+          }),
+          {
+            params: Promise.resolve({ params: ["forms", "contact", "submit"] }),
+          }
+        );
+        expect(response.status, await response.clone().text()).toBe(201);
+      }
+      // Both are a visitor's, so Ann is told of both.
+      expect((await inboxOf(t, ann)).map(row => row.title)).toEqual([
+        "2 new submissions on Contact form",
+      ]);
+      // Her session was never read, so nothing was refused as a forged write.
+      const audit = await t.adapter.select<{ kind: string }>("audit_log");
+      expect(audit.filter(row => row.kind === "csrf-failed")).toEqual([]);
+    });
+
+    it("refuses a list longer than a form may name, whoever writes it", async () => {
+      const t = await boot();
+      const { ann } = await people(t);
+      await seedSystemPermissions(t);
+      const eve = await person(t, "eve");
+      await grant(t, eve, ["read-forms", "update-forms", "read-users"]);
+      const contact = await form(t, "contact", "Contact form", [ann]);
+      const entry = ["collections", "forms", "entries", contact];
+      const cookie = await sessionOf(t, eve);
+      const ids = (count: number) =>
+        Array.from({ length: count }, (_, n) => `user-${n}`);
+
+      async function saveNaming(tell: string[]): Promise<Response> {
+        const read = await call("GET", entry, cookie);
+        const stored = (await read.json()) as {
+          _rev?: unknown;
+          settings?: Record<string, unknown>;
+        };
+        return call("PATCH", entry, cookie, {
+          settings: { ...stored.settings, inboxRecipients: tell },
+          _rev: stored._rev,
+        });
+      }
+
+      const tooMany = await saveNaming(ids(26));
+      expect(tooMany.status).toBe(400);
+      expect(await tooMany.text()).toContain("Tell at most 25 people.");
+      const most = await saveNaming(ids(25));
+      expect(most.status, await most.clone().text()).toBe(200);
+    });
+
     it("does not tell a signed-in person who submits through a page's form block", async () => {
       const t = await boot(true, true);
       const { ann, ben } = await people(t);

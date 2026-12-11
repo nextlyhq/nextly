@@ -65,6 +65,18 @@ function createOptions(
 }
 
 /**
+ * Who is signed in sending a submission, asked only for one stored as a real
+ * submission: one flagged as spam tells no one, so its session is not read.
+ */
+async function senderOf(
+  submitter: SubmitFormOptions["submitter"],
+  isContentSpam: boolean
+): Promise<string | undefined> {
+  if (isContentSpam || submitter === undefined) return undefined;
+  return submitter();
+}
+
+/**
  * Options for submitting a form.
  */
 export interface SubmitFormOptions {
@@ -111,13 +123,15 @@ export interface SubmitFormOptions {
   access?: SubmissionAccess;
 
   /**
-   * The signed-in person sending this submission, when a public door read one
-   * from the request's session on the server (`signedInSubmitter`); never a
-   * value the sender supplied. The write is still made as `access` says: this
-   * only names them to the submissions hooks, so the Inbox does not tell them
-   * of their own submission.
+   * Who is signed in sending this submission, as a public door reads it from
+   * the request's session on the server (`signedInSubmitter`); never a value
+   * the sender supplied. Asked only once the submission has passed the spam
+   * and rate-limit checks, so a refused or flagged one reads no session. The
+   * write is still made as `access` says: the answer only names them to the
+   * submissions hooks, so the Inbox does not tell them of their own
+   * submission.
    */
-  submittedBy?: string;
+  submitter?: () => Promise<string | undefined>;
 
   /**
    * The language the visitor submitted in.
@@ -676,7 +690,11 @@ export async function submitForm(
         // host that closed public submissions configured that on the
         // collection, and a write elevated past it reports a 201 for a
         // submission they had refused.
-        createOptions(access, request, options.submittedBy)
+        createOptions(
+          access,
+          request,
+          await senderOf(options.submitter, isContentSpam)
+        )
       );
     } catch (error) {
       // The form's closing is held again where the submission is stored, the

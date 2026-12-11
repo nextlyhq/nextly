@@ -158,16 +158,37 @@ interface CreatedSubmission {
 export const SUBMITTED_BY_CONTEXT = "formBuilderSubmittedBy";
 
 /**
+ * Whether `request` was sent by a page of this site: its `Origin` is the
+ * request's own. Narrower than the origins core accepts, so a request passing
+ * it is never one core refuses as another site's.
+ */
+function sentFromThisSite(request: Request): boolean {
+  const origin = request.headers.get("origin");
+  if (origin === null) return false;
+  try {
+    return origin.toLowerCase() === new URL(request.url).origin.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The signed-in person sending a submission through a public door, from the
  * session on `request` as the server reads it, never from anything the request
  * body or query says. `undefined` for a visitor, and whenever the session
  * can't be read: telling someone of their own submission is the smaller harm
  * than refusing it.
+ *
+ * Read only for a request this site's own page sent. A form posted from
+ * another site, or with no `Origin`, is a visitor's: core would refuse its
+ * session as a forged write and record the attempt, and an ordinary embedded
+ * form is no attempt to record.
  */
 export async function signedInSubmitter(
   ctx: Pick<PluginContext, "auth">,
   request: Request
 ): Promise<string | undefined> {
+  if (!sentFromThisSite(request)) return undefined;
   try {
     const viewer = await ctx.auth.currentUser(request);
     return viewer?.id || undefined;
