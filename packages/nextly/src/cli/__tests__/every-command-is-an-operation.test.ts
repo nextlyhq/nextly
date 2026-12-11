@@ -3,7 +3,7 @@
  * the person's machine may run has a command.
  *
  * The walk reads the program as a shell gets it, every command and alias
- * included, with core's list built onto it. A command is accounted for when
+ * included, core's list built onto it by the program itself. A command is accounted for when
  * the builder recorded the operation it runs, when it is a group that only
  * leads to other commands, or when it is on the fixed list of commands still
  * registered by hand. That list must equal what is registered by hand today,
@@ -131,11 +131,9 @@ function localWithoutCommand(
     .map(op => op.id);
 }
 
-/** The real program with core's list built onto it. */
+/** The real program, which builds core's list onto itself. */
 function builtProgram(): Command {
-  const program = createProgram();
-  addOperationCommands(program, CORE_OPERATIONS, neverRun);
-  return program;
+  return createProgram();
 }
 
 describe("the program as built today", () => {

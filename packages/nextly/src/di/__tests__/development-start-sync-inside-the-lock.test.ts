@@ -114,7 +114,8 @@ describe("the development start's schema sync in registerServicesOnce", () => {
     expect(locks).toHaveLength(1);
     const [lock] = locks;
     const args = (lock?.arguments ?? []) as Node[];
-    const work = args.at(-1);
+    // The work is the third argument; after it comes whether the start holds the lock at all.
+    const work = args[2];
     expect(work?.type).toBe("ArrowFunctionExpression");
     if (work === undefined) return;
 
@@ -139,7 +140,8 @@ describe("the development start's schema sync in registerServicesOnce", () => {
     expect(lock).toBeDefined();
     if (lock === undefined) return;
     expect(awaited(lock, registerServicesOnce)).toBe(true);
-    const work = ((lock.arguments ?? []) as Node[]).at(-1);
+    // The work is the third argument; after it comes whether the start holds the lock at all.
+    const work = ((lock.arguments ?? []) as Node[])[2];
     if (work === undefined) return;
 
     for (const step of SCHEMA_WRITE_STEPS) {

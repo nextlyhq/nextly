@@ -4,6 +4,7 @@
  * retries, rather than read no choices and fall back on the kind's defaults,
  * which would send an email the person turned off.
  */
+import { createDatabaseError } from "@nextlyhq/adapter-drizzle/types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
@@ -219,68 +220,79 @@ describe("a critical kind on a site that cannot send email", () => {
   });
 });
 
-/** A MySQL deadlock as its driver reports it. */
-function deadlock(): Error {
-  return Object.assign(new Error("Deadlock found when trying to get lock"), {
-    code: "ER_LOCK_DEADLOCK",
+/** The error the adapter throws for a statement MySQL ended as a deadlock. */
+function deadlock() {
+  return createDatabaseError({
+    kind: "deadlock",
+    message:
+      "upsert operation failed on table 'nextly_notice_settings': Deadlock found when trying to get lock; try restarting transaction",
   });
 }
 
-/** A settings table on `dialect` whose write fails as `upsert` says, with no stored choices. */
-function writing(
-  dialect: NoticeSettingsDb["dialect"],
-  upsert: ReturnType<typeof vi.fn>
-): NoticeSettingsDb {
-  return {
-    dialect,
+/** A database with Alice's Email stored on, whose upserts fail as `failures` says. */
+function racingUpserts(failures: Error[]): {
+  db: NoticeSettingsDb;
+  upsert: ReturnType<typeof vi.fn>;
+} {
+  const upsert = vi.fn(async () => {
+    const failure = failures.shift();
+    if (failure) throw failure;
+    return undefined;
+  });
+  const db: NoticeSettingsDb = {
     tableExists: async () => true,
-    select: async <T>() => [] as T[],
-    upsert: upsert as unknown as NoticeSettingsDb["upsert"],
+    select: async <T>() =>
+      [{ kind: "test.assigned", inApp: null, email: true }] as T[],
+    upsert: upsert as NoticeSettingsDb["upsert"],
     updateCount: async () => 0,
     delete: async () => 0,
   };
+  return { db, upsert };
 }
 
-describe("a settings write the database aborts on a deadlock", () => {
-  it("is tried again, and the change saves", async () => {
+describe("a notification setting change the database ends as a deadlock", () => {
+  it("is run again from its read, and saves", async () => {
+    const { db, upsert } = racingUpserts([deadlock()]);
     registerNoticeKind(assigned);
     const kind = registeredNoticeKind("test.assigned")!;
-    const upsert = vi
-      .fn()
-      .mockRejectedValueOnce(deadlock())
-      .mockResolvedValue(undefined);
-    const settings = new NoticeSettings(writing("mysql", upsert), {
-      siteSendsEmail: async () => true,
-    });
     await expect(
-      settings.update("alice", kind, { email: false })
+      new NoticeSettings(db).update("alice", kind, { inApp: false })
     ).resolves.toMatchObject({ kind: "test.assigned" });
     expect(upsert).toHaveBeenCalledTimes(2);
   });
 
-  it("fails after three attempts that all deadlock", async () => {
+  it("passes any other failure on at once", async () => {
+    const { db, upsert } = racingUpserts([
+      createDatabaseError({ kind: "unique_violation", message: "duplicate" }),
+    ]);
     registerNoticeKind(assigned);
     const kind = registeredNoticeKind("test.assigned")!;
-    const upsert = vi.fn().mockRejectedValue(deadlock());
-    const settings = new NoticeSettings(writing("mysql", upsert), {
-      siteSendsEmail: async () => true,
-    });
     await expect(
-      settings.update("alice", kind, { email: false })
+      new NoticeSettings(db).update("alice", kind, { inApp: false })
+    ).rejects.toThrow("duplicate");
+    expect(upsert).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives up after three attempts, with the deadlock", async () => {
+    const { db, upsert } = racingUpserts([deadlock(), deadlock(), deadlock()]);
+    registerNoticeKind(assigned);
+    const kind = registeredNoticeKind("test.assigned")!;
+    await expect(
+      new NoticeSettings(db).update("alice", kind, { inApp: false })
     ).rejects.toThrow("Deadlock found");
     expect(upsert).toHaveBeenCalledTimes(3);
   });
 
-  it("is not tried again for any other failure", async () => {
-    registerNoticeKind(assigned);
-    const kind = registeredNoticeKind("test.assigned")!;
-    const upsert = vi.fn().mockRejectedValue(new Error("disk full"));
-    const settings = new NoticeSettings(writing("mysql", upsert), {
-      siteSendsEmail: async () => true,
-    });
-    await expect(
-      settings.update("alice", kind, { email: false })
-    ).rejects.toThrow("disk full");
-    expect(upsert).toHaveBeenCalledTimes(1);
+  it("runs a reset the database ends as a deadlock again, and removes the choices", async () => {
+    const remove = vi
+      .fn()
+      .mockRejectedValueOnce(deadlock())
+      .mockResolvedValue(2);
+    const db: NoticeSettingsDb = {
+      ...racingUpserts([]).db,
+      delete: remove as NoticeSettingsDb["delete"],
+    };
+    await expect(new NoticeSettings(db).reset("alice")).resolves.toBe(2);
+    expect(remove).toHaveBeenCalledTimes(2);
   });
 });

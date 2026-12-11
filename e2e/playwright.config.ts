@@ -92,6 +92,8 @@ const SERVER = process.env.E2E_SERVER === "production" ? "production" : "dev";
  *   only. The spec also watches the document itself, which holds anywhere.
  * - `builder-publish-requests`: it counts the engine's whole-document survey
  *   by the function's name, which a production build minifies away.
+ * - `schema-changes`: the page lives under Builders, and the spec makes the
+ *   changes it reads through the Schema Builder's own calls.
  */
 const DEV_SPECS = [
   "**/setup-*.spec.ts",
@@ -118,6 +120,7 @@ const DEV_SPECS = [
   "**/admin-frame-renders.spec.ts",
   "**/admin-hydration.spec.ts",
   "**/builder-publish-requests.spec.ts",
+  "**/schema-changes.spec.ts",
 ];
 
 /** Only the dev specs, for the run beside a production one. */

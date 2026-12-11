@@ -18,8 +18,8 @@ export {
   INSTALL_SECTIONS,
   INSTALL_STEPS,
   PAGE_LABELS,
+  SITE_ENVIRONMENTS,
   SITE_NOTICE_VERSION,
-  SITE_ROLES,
   STARTS,
   TOOLS_NOTICE_VERSION,
   USAGE_EVENTS,
@@ -45,6 +45,7 @@ export {
 export {
   TEST_RUNNER_MARKERS,
   resolveSiteUsage,
+  siteTestRun,
   type SiteDecision,
   type SiteGuardInput,
   type SiteOffReason,

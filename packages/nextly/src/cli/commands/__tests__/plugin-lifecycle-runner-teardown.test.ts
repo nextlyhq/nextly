@@ -228,8 +228,10 @@ describe("the lifecycle hook's boot", () => {
   it("judges the project --cwd names", async () => {
     await runPluginInstall("@acme/fx", {}, context);
 
+    // A lifecycle hook's boot is a full start: only a dry run's is plan-only.
     expect(registerServices).toHaveBeenCalledWith(
-      expect.objectContaining({ appRoot: "/projects/site" })
+      expect.objectContaining({ appRoot: "/projects/site" }),
+      { mode: "full" }
     );
   });
 });

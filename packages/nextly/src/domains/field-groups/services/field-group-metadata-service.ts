@@ -51,9 +51,11 @@ import { storesPerLanguage } from "../../i18n/per-language-storage";
 import type { StructuredField } from "../../i18n/shared-structure";
 import type {
   BuilderSaveSetup,
+  CollectionSave,
   CollectionSaveDeps,
 } from "../../schema/builder-save/collection-save";
 import { entitySaveDeps } from "../../schema/builder-save/entity-save-deps";
+import type { PendingCreateJournal } from "../../schema/builder-save/file-road-journal";
 import { fieldGroupEntity } from "../../schema/builder-save/stored-entity";
 import { writeRegistryRowsWith } from "../../schema/schema-version";
 import { identifierBytes } from "../../schema/services/index-name";
@@ -79,6 +81,8 @@ import { recordStrandedTransition } from "./record-stranded-transition";
 const loadEntitySave = () => import("../../schema/builder-save/entity-save");
 const loadCollectionSave = () =>
   import("../../schema/builder-save/collection-save");
+const loadFileRoadJournal = () =>
+  import("../../schema/builder-save/file-road-journal");
 
 /**
  * 🔴 The schema service and the table provisioning are loaded on demand, NOT at the top of this
@@ -108,6 +112,12 @@ export type FieldGroupMigrationStatus = Extract<
   SchemaFieldGroupMigrationStatus,
   "pending" | "applied" | "failed" | "diverged"
 >;
+
+/** How a create through the Builder save writer ended: its status, and why it failed where it did. */
+interface FieldGroupCreateApplied {
+  status: FieldGroupMigrationStatus;
+  problem?: string;
+}
 
 /**
  * The registry row to create, minus the one field this service owns.
@@ -243,12 +253,18 @@ export class FieldGroupMetadataService {
         migrationsDir: this.builderSave?.migrationsDir,
         issuesDdl: true,
       },
-      async () =>
-        this.createFieldGroupExcluded({
+      // The create's journal row, once its file has run, is recorded on every way out of it.
+      async () => {
+        const input = {
           ...request,
           tableName:
             request.tableName ?? (await this.newTableName(request.slug)),
-        })
+        };
+        const { withCreateJournal } = await loadFileRoadJournal();
+        return withCreateJournal(journal =>
+          this.createFieldGroupExcluded(input, journal)
+        );
+      }
     );
   }
 
@@ -266,7 +282,8 @@ export class FieldGroupMetadataService {
   }
 
   private async createFieldGroupExcluded(
-    input: CreateFieldGroupInput
+    input: CreateFieldGroupInput,
+    journal: PendingCreateJournal
   ): Promise<CreateFieldGroupResult> {
     // 0. RE-ESTABLISH every precondition the caller checked outside this exclusion.
     //
@@ -350,10 +367,11 @@ export class FieldGroupMetadataService {
     // The direct apply never throws (a failure is a status the row records); the writer refuses
     // a save it could not write, leaving neither file nor table.
     const deps = this.saveDeps();
-    const migrationStatus =
+    const created: FieldGroupCreateApplied =
       deps === undefined
-        ? await this.applyCreateDdl(input, migrationSQL)
-        : await this.writeCreate(deps, input);
+        ? { status: await this.applyCreateDdl(input, migrationSQL) }
+        : await this.writeCreate(deps, input, journal);
+    const migrationStatus = created.status;
 
     // 3. RECORD, with the outcome already known.
     // The row and the stored schema version in one transaction, so the
@@ -371,6 +389,10 @@ export class FieldGroupMetadataService {
           })
         : this.registry.registerComponent({ ...input, migrationStatus })
     );
+
+    // The journal's row of a create whose file ran here, now that its status is recorded: one
+    // row, done or failed with the reason, never "done" for a create the row above records failed.
+    await journal.record(migrationStatus, created.problem);
 
     // 4. BIND the runtime schema, and only now.
     //
@@ -1523,23 +1545,34 @@ export class FieldGroupMetadataService {
    */
   private async writeCreate(
     deps: CollectionSaveDeps,
-    input: CreateFieldGroupInput
-  ): Promise<FieldGroupMigrationStatus> {
+    input: CreateFieldGroupInput,
+    journal: PendingCreateJournal
+  ): Promise<FieldGroupCreateApplied> {
     const { writeCollectionSave } = await loadCollectionSave();
-    await writeCollectionSave(deps, {
+    const save: CollectionSave = {
       kind: "fieldGroup",
       slug: input.slug,
       previous: null,
       entity: fieldGroupEntity(input),
       change: "create",
+    };
+    // The create's journal row is this service's to write, once the checks below have decided
+    // how the create went.
+    const written = await writeCollectionSave(deps, save, {
+      journal: "caller",
     });
-    if (!deps.applies) return "pending";
+    // Held from here: the file has run and committed, so every way out records the row.
+    journal.hold(
+      written.journalEvent === undefined
+        ? undefined
+        : { adapter: deps.adapter, save, event: written.journalEvent }
+    );
+    if (!deps.applies) return { status: "pending" };
     // Observed, not assumed, as the direct apply observes it.
     if (!(await deps.adapter.tableExists(input.tableName))) {
-      this.logger.error(
-        `[FieldGroups] Table "${input.tableName}" was not created by its migration`
-      );
-      return "failed";
+      const problem = `Table "${input.tableName}" was not created by its migration`;
+      this.logger.error(`[FieldGroups] ${problem}`);
+      return { status: "failed", problem };
     }
     const { reconcileComponentCompanion } = await import(
       "./field-group-table-provisioning"
@@ -1555,14 +1588,13 @@ export class FieldGroupMetadataService {
         adapter: deps.adapter,
       });
     } catch (error) {
-      this.logger.error(
-        `[FieldGroups] Companion provisioning failed for "${input.tableName}": ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      );
-      return "failed";
+      const problem = `Companion provisioning failed for "${input.tableName}": ${
+        error instanceof Error ? error.message : String(error)
+      }`;
+      this.logger.error(`[FieldGroups] ${problem}`);
+      return { status: "failed", problem };
     }
-    return "applied";
+    return { status: "applied" };
   }
 
   /**

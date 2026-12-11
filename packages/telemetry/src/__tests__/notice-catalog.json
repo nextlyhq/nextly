@@ -90,36 +90,36 @@
       "admin_first_opened": [
         "agent",
         "catalog_version",
+        "environment",
         "heard_from",
         "install_id",
         "nextly_version",
-        "role",
         "run_by",
         "source"
       ],
       "first_collection_created": [
         "catalog_version",
+        "environment",
         "install_id",
         "nextly_version",
-        "role",
         "source"
       ],
       "first_page_published": [
         "catalog_version",
+        "environment",
         "install_id",
         "nextly_version",
-        "role",
         "source"
       ],
       "daily_summary": [
         "catalog_version",
         "collections",
         "database",
+        "environment",
         "nextly_version",
         "plugins_official",
         "plugins_other",
         "published_documents",
-        "role",
         "singles",
         "source"
       ]

@@ -25,10 +25,9 @@
  *
  * @module domains/notices/notice-settings
  */
-import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
+import { isDatabaseError } from "@nextlyhq/adapter-drizzle/types";
 import { z } from "zod";
 
-import { isRetryableConflict } from "../../database/retryable-conflict";
 import { NextlyError } from "../../errors";
 import { NOTICE_SETTINGS_TABLE } from "../../schemas/notice-settings/table-name";
 import { uuidV7 } from "../../utils/uuid-v7";
@@ -124,11 +123,6 @@ export function namesASwitch(change: NoticeSettingChange): boolean {
 
 /** What the settings read and write through. */
 export interface NoticeSettingsDb {
-  /**
-   * The database's dialect, so a write the database aborted on a deadlock
-   * can be told apart and tried again. Omitted, no write is retried.
-   */
-  readonly dialect?: SupportedDialect;
   tableExists(table: string): Promise<boolean>;
   select<T = unknown>(
     table: string,
@@ -282,9 +276,6 @@ interface StoredRow {
  * and resetting them all. Always for the one person named, and only ever over
  * the kinds the caller hands in, which are that person's receivable ones.
  */
-/** How many times a settings write is tried when the database aborts it on a deadlock. */
-const SETTINGS_WRITE_ATTEMPTS = 3;
-
 export class NoticeSettings {
   /** Once seen, the table stays; absence is probed again on each call. */
   private tableKnownPresent = false;
@@ -381,9 +372,25 @@ export class NoticeSettings {
    * A switch set to its default is stored as null and follows it; a row
    * following both defaults is removed rather than stored.
    *
+   * Two changes of one row at once can meet inside MySQL: one's upsert and
+   * the other's removal of the row take locks on the same unique key, and the
+   * database ends one as a deadlock ("try restarting transaction"). The change
+   * is then run again from its read, up to `DEADLOCK_ATTEMPTS` times: it reads
+   * what the other wrote and is judged against it, and each statement it sends
+   * is safe to send again. Any other failure is passed on as thrown.
+   *
    * @returns the kind's row as it now stands
    */
   async update(
+    userId: string,
+    kind: NoticeKind<unknown>,
+    change: NoticeSettingChange
+  ): Promise<NoticeSetting> {
+    return untilNoDeadlock(() => this.updateOnce(userId, kind, change));
+  }
+
+  /** One attempt of `update`: read, check, write, then settle the row. */
+  private async updateOnce(
     userId: string,
     kind: NoticeKind<unknown>,
     change: NoticeSettingChange
@@ -411,12 +418,10 @@ export class NoticeSettings {
       ...written,
       updatedAt: new Date(),
     };
-    await this.retried(() =>
-      this.db.upsert(NOTICE_SETTINGS_TABLE, row, {
-        conflictColumns: ["userId", "kind"],
-        updateColumns: [...Object.keys(written), "updatedAt"],
-      })
-    );
+    await this.db.upsert(NOTICE_SETTINGS_TABLE, row, {
+      conflictColumns: ["userId", "kind"],
+      updateColumns: [...Object.keys(written), "updatedAt"],
+    });
     await this.settle(userId, kind, defaults);
     // What now stands, read back, since another change may have landed.
     const after = await this.stored(userId);
@@ -439,32 +444,28 @@ export class NoticeSettings {
     // app back on, the switch the rules keep, judged on the switches as they
     // stand, a null one by its default.
     if (isCriticalKind(kind)) {
-      await this.retried(() =>
-        this.db.updateCount(
-          NOTICE_SETTINGS_TABLE,
-          { inApp: defaults.inApp ? null : true },
-          {
-            and: [
-              ownRow(userId, kind.key),
-              switchOff("inApp", defaults.inApp),
-              switchOff("email", defaults.email),
-            ],
-          }
-        )
+      await this.db.updateCount(
+        NOTICE_SETTINGS_TABLE,
+        { inApp: defaults.inApp ? null : true },
+        {
+          and: [
+            ownRow(userId, kind.key),
+            switchOff("inApp", defaults.inApp),
+            switchOff("email", defaults.email),
+          ],
+        }
       );
     }
     // A row now following both defaults is removed, by one conditional
     // statement, so a change to the other switch landing meanwhile is
     // never taken with it.
-    await this.retried(() =>
-      this.db.delete(NOTICE_SETTINGS_TABLE, {
-        and: [
-          ownRow(userId, kind.key),
-          { column: "inApp", op: "IS NULL" },
-          { column: "email", op: "IS NULL" },
-        ],
-      })
-    );
+    await this.db.delete(NOTICE_SETTINGS_TABLE, {
+      and: [
+        ownRow(userId, kind.key),
+        { column: "inApp", op: "IS NULL" },
+        { column: "email", op: "IS NULL" },
+      ],
+    });
   }
 
   /**
@@ -475,35 +476,13 @@ export class NoticeSettings {
    */
   async reset(userId: string): Promise<number> {
     if (!(await this.tablePresent())) return 0;
-    return this.retried(() =>
+    // A reset meeting a change of one of the rows can deadlock as two
+    // changes can; its one statement is safe to send again.
+    return untilNoDeadlock(() =>
       this.db.delete(NOTICE_SETTINGS_TABLE, {
         and: [{ column: "userId", op: "=", value: userId }],
       })
     );
-  }
-
-  /**
-   * One settings write, tried again when the database aborted it on a
-   * deadlock or a serialization failure. MySQL can deadlock two people's,
-   * or one person's two quick, writes to the same row on its unique key;
-   * each write here is one statement whose repeat writes the same thing, so
-   * another attempt is safe. Anything else, or the last attempt, throws.
-   */
-  private async retried<T>(write: () => Promise<T>): Promise<T> {
-    for (let attempt = 1; ; attempt += 1) {
-      try {
-        return await write();
-      } catch (error) {
-        const dialect = this.db.dialect;
-        if (
-          attempt >= SETTINGS_WRITE_ATTEMPTS ||
-          dialect === undefined ||
-          !isRetryableConflict(dialect, error)
-        ) {
-          throw error;
-        }
-      }
-    }
   }
 
   private async tablePresent(): Promise<boolean> {
@@ -516,6 +495,28 @@ export class NoticeSettings {
     if (present) this.tableKnownPresent = true;
     return present;
   }
+}
+
+/** How many times a change the database ended as a deadlock is run. */
+const DEADLOCK_ATTEMPTS = 3;
+
+/**
+ * `work` run again while the database ends it as a deadlock, up to
+ * {@link DEADLOCK_ATTEMPTS} times; any other failure, or the last, is thrown.
+ */
+async function untilNoDeadlock<T>(work: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await work();
+    } catch (error) {
+      if (attempt >= DEADLOCK_ATTEMPTS || !isDeadlock(error)) throw error;
+    }
+  }
+}
+
+/** Whether a statement failed because the database ended it as a deadlock. */
+function isDeadlock(error: unknown): boolean {
+  return isDatabaseError(error) && error.kind === "deadlock";
 }
 
 /** The one stored row of this person for this kind. */

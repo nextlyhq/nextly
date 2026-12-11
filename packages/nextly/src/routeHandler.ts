@@ -173,6 +173,7 @@ import {
   withCurrentLanguages,
 } from "./domains/i18n/configured-locales";
 import { resolveSingleTableName } from "./domains/singles/services/resolve-single-table-name";
+import { offerSiteUsage } from "./domains/usage-data/after-response";
 import { hasLifecycle } from "./domains/versions/recorded-status";
 import { collectionDefaultForReader } from "./domains/widgets/collection-cards";
 import { visibilityToken } from "./domains/widgets/layout";
@@ -3104,6 +3105,9 @@ function isAuthRoute(params: string[]) {
   return params.length > 0 && params[0] === "auth";
 }
 
+/** The methods that only read, after which no milestone can have passed. */
+const READ_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS"]);
+
 // ============================================================================
 // Public API
 // ============================================================================
@@ -3329,6 +3333,10 @@ export function createDynamicHandlers(options?: {
       req,
       privateToSignedIn(req, answered)
     );
+    // The site's usage data takes its turn once this response has been sent,
+    // never before it: told only whether the request could have changed the
+    // site. Synchronous, and it never throws.
+    offerSiteUsage({ mutating: !READ_METHODS.has(req.method) });
     return applySecurityHeaders(corsResponse);
   }
 

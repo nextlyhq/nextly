@@ -3,7 +3,7 @@ import { detectArch, detectOs, detectPackageManager } from "../environment.js";
 import { detectAgent, type DetectAgentOptions } from "./agent.js";
 import { nodeMajor } from "./builders.js";
 import {
-  type SITE_ROLES,
+  type SITE_ENVIRONMENTS,
   CATALOG_VERSION,
   DISTINCT_ID_PATTERNS,
   type ToolsSource,
@@ -93,8 +93,8 @@ export interface ToolsUsageOptions<S extends ToolsSource = ToolsSource>
 export interface SiteUsageOptions extends CommonOptions {
   /** The site's random site ID. */
   siteId: string;
-  /** The site's role. */
-  role: (typeof SITE_ROLES)[number];
+  /** The site's environment, as its environment service answers it. */
+  environment: (typeof SITE_ENVIRONMENTS)[number];
   /** The site's "Share anonymous usage data" switch. */
   switchOn: boolean;
 }
@@ -252,7 +252,7 @@ export function openSiteUsage(opts: SiteUsageOptions): SiteUsageSession {
     source: "site",
     catalog_version: CATALOG_VERSION,
     nextly_version: opts.nextlyVersion,
-    role: opts.role,
+    environment: opts.environment,
   };
   return liveSession("site", decision, opts.siteId, base, opts, line =>
     console.log(line)

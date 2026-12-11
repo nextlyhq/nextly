@@ -140,7 +140,7 @@ Every event is sent under your machine's random ID, 64 hexadecimal characters, m
 | Property | Sent | Values | What it is |
 | --- | --- | --- | --- |
 | `source` | Always | One of `installer`, `cli`. | Which tool sent the event. |
-| `catalog_version` | Always | `3`. | The version of this list the event was sent under. |
+| `catalog_version` | Always | `5`. | The version of this list the event was sent under. |
 | `nextly_version` | Always | A version number, such as `0.0.2-alpha.83`. | The version of Nextly that sent it. |
 | `run_by` | Always | One of `person`, `agent`. | Whether a person or a coding agent ran it. |
 | `os` | Always | One of `darwin`, `linux`, `win32`, `freebsd`, `other`. | The operating system. |
@@ -194,7 +194,7 @@ Sent when an install fails, or is cancelled after the notice.
 | Property | Sent | Values | What it is |
 | --- | --- | --- | --- |
 | `step` | Always | One of `project`, `hosting_and_data`, `features`, `coding_tools`, `review`, `create_files`, `install_dependencies`, `set_up_database`, `finish`. | The step it stopped at. |
-| `error_code` | Always | One of `cancelled`, `install_failed`, `install_network`, `install_permission`, `install_disk_full`, `template_download_failed`, `template_parse_failed`, `config_generation_failed`, `db_connection_failed`, `migration_conflict`, `unknown`. | Why it failed, as a fixed code: `cancelled` when it was cancelled. |
+| `error_code` | Always | One of `cancelled`, `answers_missing`, `install_failed`, `install_network`, `install_permission`, `install_disk_full`, `template_download_failed`, `template_parse_failed`, `config_generation_failed`, `db_connection_failed`, `migration_conflict`, `unknown`. | Why it failed, as a fixed code: `cancelled` when it was cancelled, `answers_missing` when there was no terminal to ask on and answers it needed were not given. |
 | `duration_ms` | Always | A whole number from 0 to 2,147,483,647. | How long it took, in milliseconds. |
 | `install_id` | When it applies | A random ID of 32 hexadecimal characters. | The project's random install ID, made when the installer creates the project and kept in the project outside git. |
 
@@ -219,9 +219,11 @@ What a running site sends is described for site owners in the privacy policy's [
 
 Releases up to now: a running site sends nothing. Still to come: from the release that adds it, a running site sends three first-time milestones and one small daily summary under a random site ID, from its server only.
 
-The site ID is a random site ID, made when the site first starts and kept in the site's own database, never worked out from the site's address, its owner, its content or its server. A copy of the database keeps the ID and reports its own role, so a copy is not counted as a second site. A `.nextly` archive, an import or a copy between sites never carries the ID.
+The site ID is a random site ID, made when the site first starts and kept in the site's own database, never worked out from the site's address, its owner, its content or its server. A copy of the database keeps the ID and reports its own environment, so a copy is not counted as a second site. A `.nextly` archive, an import or a copy between sites never carries the ID.
 
 The milestones also carry the project's install ID, if the installer made one.
+
+A site sends after it has answered a request, never while it starts and never in the request's own time, so no page is slower. Each milestone is sent once in the site's life, however many servers share its database: the site remembers in its own database that it passed. A milestone that passes while the site is not sending, because its switch is off, a variable below is set or the site is held, is never sent later. A site that already had its first admin, a collection or a published document before the release that adds milestones sends none of those. The daily summary goes with the first request of a day, so a day with no requests sends nothing, and a summary that fails to arrive is not sent again until the next day's. A site held because its deploy and its database disagree sends nothing until it is adopted, and nothing for the days it was held.
 
 A site sends while its "Share anonymous usage data" switch is on. The switch is on the first admin screen and in Settings, and only people who may change the site's general settings can change it. It starts off for a project whose installer run was told no. A site sends nothing when `NEXTLY_TELEMETRY_DISABLED` or `DO_NOT_TRACK` is set to `1` or `true` on its server, when `CI` is set, or when it runs under a test runner: `NODE_ENV=test`, or any of these variables:
 
@@ -240,9 +242,9 @@ Every event is sent under the site's random ID, 32 hexadecimal characters, made 
 | Property | Sent | Values | What it is |
 | --- | --- | --- | --- |
 | `source` | Always | `site`. | Always `site`. |
-| `catalog_version` | Always | `3`. | The version of this list the event was sent under. |
+| `catalog_version` | Always | `5`. | The version of this list the event was sent under. |
 | `nextly_version` | Always | A version number, such as `0.0.2-alpha.83`. | The version of Nextly that sent it. |
-| `role` | Always | One of `local`, `preview`, `staging`, `production`. | What the site is: a local copy, a preview, staging or production. |
+| `environment` | Always | One of `local`, `staging`, `production`. | The site's environment, as its own environment rule gives it: local, staging (a host's preview deployments included) or production. |
 
 #### `admin_first_opened` (site)
 
@@ -309,7 +311,7 @@ The installer's and the CLI's notice is shown again on each machine when its ver
 
 | What | Version |
 | --- | --- |
-| This list of events and properties | 3 |
+| This list of events and properties | 5 |
 | The installer's and the CLI's notice | 2 |
 | A site's notice in the admin | 1 |
 
