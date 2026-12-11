@@ -246,9 +246,10 @@ describe("DocumentTitleBlock — the address chip", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("holds the address read-only while a past version is on screen", () => {
-    // The title is locked there; an edit to the slug would reach the live form
-    // and be saved after leaving the version.
+  it("draws no title and no address while a past version is on screen", () => {
+    // The version leads with its comparison bar and its changes; its title
+    // and slug are among those changes when they changed, and the live
+    // document's above them would read as the version's.
     render(
       <DocumentHistoryContext.Provider
         value={{
@@ -271,7 +272,8 @@ describe("DocumentTitleBlock — the address chip", () => {
         <Harness address={PAGE} />
       </DocumentHistoryContext.Provider>
     );
-    expect(screen.getByText("homepage")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Title")).not.toBeInTheDocument();
+    expect(screen.queryByText("homepage")).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Edit address" })
     ).not.toBeInTheDocument();
