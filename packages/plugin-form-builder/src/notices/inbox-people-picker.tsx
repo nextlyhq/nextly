@@ -77,6 +77,17 @@ export function personLabel(person: InboxPerson | undefined): string {
   return person.name?.trim() || person.email?.trim() || "Unnamed person";
 }
 
+/** The email under a result's name; none when the name already is the email. */
+function secondLine(person: InboxPerson): string | null {
+  return person.name?.trim() ? person.email?.trim() || null : null;
+}
+
+/** An add button's spoken name: its visible lines, after "Add". */
+function addLabel(person: InboxPerson): string {
+  const email = secondLine(person);
+  return `Add ${personLabel(person)}${email ? `, ${email}` : ""}`;
+}
+
 /** How many people are chosen, in words. */
 export function chosenCountText(count: number): string {
   if (count === 0) return "No one chosen";
@@ -317,16 +328,16 @@ export function InboxPeoplePicker({
               <li key={person.id}>
                 <button
                   type="button"
+                  // Named outright: a name built from a hidden "Add " span
+                  // and the lines below it loses the space between them.
+                  aria-label={addLabel(person)}
                   className="flex w-full flex-col items-start px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   onClick={() => add(person)}
                 >
-                  <span className="font-medium">
-                    <span className="sr-only">Add </span>
-                    {personLabel(person)}
-                  </span>
-                  {person.name?.trim() && person.email ? (
+                  <span className="font-medium">{personLabel(person)}</span>
+                  {secondLine(person) ? (
                     <span className="text-xs text-muted-foreground">
-                      {person.email}
+                      {secondLine(person)}
                     </span>
                   ) : null}
                 </button>
