@@ -15,7 +15,9 @@
  * The playground's package.json scripts carry no mark: a wrapper process that
  * set it stood between pnpm and `next dev`, and stopping it left the server
  * running. They run the workspace's unstamped build, which the stamp rule
- * already sends to the test project.
+ * already sends to the test project. The one exception, the upgrade-gate
+ * recorder, runs a published release, so it marks its own environment
+ * (tested below).
  *
  * @module telemetry-test-project.test
  */
@@ -161,7 +163,7 @@ async function freePort() {
 }
 
 /** What the first child a launcher starts would receive, run under the recorder. */
-function firstChild(nodeArgs, name) {
+function firstChild(nodeArgs, name, extraEnv = {}) {
   const record = path.join(scratch, `${name}.json`);
   // A file URL, not a path: on Windows Node reads `C:\...` as a URL scheme.
   const run = spawnSync(process.execPath, ["--import", pathToFileURL(RECORDER).href, ...nodeArgs], {
@@ -169,7 +171,7 @@ function firstChild(nodeArgs, name) {
     encoding: "utf8",
     timeout: 60_000,
     // The shell names production: the launcher must override it.
-    env: { ...process.env, NEXTLY_TELEMETRY_PROJECT: "production", RECORD_FIRST_CHILD: record },
+    env: { ...process.env, ...extraEnv, NEXTLY_TELEMETRY_PROJECT: "production", RECORD_FIRST_CHILD: record },
   });
   let recorded;
   try {
@@ -250,5 +252,21 @@ describe("launchers under scripts/", () => {
       file => !files.has(file) || !(SPAWNS.test(read(file)) && NAMES_A_LAUNCH_TARGET.test(read(file)))
     );
     expect(stale).toEqual([]);
+  });
+});
+
+// The one launcher outside scripts/ that runs a published release, whose
+// stamp would otherwise send its CLI's usage data to production.
+describe("the playground's upgrade-gate recorder", () => {
+  it("gives its first child the mark, over the shell's production", () => {
+    const child = firstChild(
+      ["--import", "tsx", "apps/playground/upgrade-gate/record.ts"],
+      "upgrade-gate-record",
+      // Unreachable addresses: the run is stopped at its first child,
+      // before anything connects.
+      { TEST_POSTGRES_URL: "postgresql://127.0.0.1:1/none", TEST_MYSQL_URL: "mysql://127.0.0.1:1/none" }
+    );
+    expect(child.call).toBe("execFile");
+    expect(child.project).toBe("test");
   });
 });
