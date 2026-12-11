@@ -28,8 +28,12 @@ import { formBuilder } from "../plugin";
 
 const SUBMISSIONS = "form-submissions";
 
-/** Whether the refusing plugin below refuses the next submission's write. */
-const refuse = { next: false };
+/**
+ * Whether the refusing plugin below refuses the next submission's write, and
+ * how many writes it has refused: core answers a hook's error with its own
+ * generic one, so the count is what shows the refusal caused the rollback.
+ */
+const refuse = { next: false, refused: 0 };
 
 /** A plugin whose in-transaction hook can refuse a submission, so it rolls back. */
 const refuser = definePlugin({
@@ -40,6 +44,7 @@ const refuser = definePlugin({
     ctx.hooks.onInTransaction(SUBMISSIONS, () => {
       if (refuse.next) {
         refuse.next = false;
+        refuse.refused += 1;
         throw new Error("refused for the test");
       }
     });
@@ -49,6 +54,7 @@ const refuser = definePlugin({
 let current: TestNextly | undefined;
 afterEach(async () => {
   refuse.next = false;
+  refuse.refused = 0;
   const instance = current;
   current = undefined;
   await instance?.destroy();
@@ -265,6 +271,8 @@ describe.each(getConfiguredTestDialects())(
       const t = await boot();
       const { ann, ben } = await people(t);
       const contact = await form(t, "contact", "Contact form", [ann, ben]);
+      // Ann may also create submissions, so core's entry route takes hers.
+      await grant(t, ann, [`create-${SUBMISSIONS}`]);
       // Ann submits through core's entry route, signed in.
       const created = await call(
         "POST",
@@ -295,7 +303,9 @@ describe.each(getConfiguredTestDialects())(
       const { ann } = await people(t);
       const contact = await form(t, "contact", "Contact form", [ann]);
       refuse.next = true;
-      await expect(submit(t, contact)).rejects.toThrow(/refused for the test/);
+      await expect(submit(t, contact)).rejects.toThrow();
+      // The write failed because the hook refused it, inside its transaction.
+      expect(refuse.refused).toBe(1);
       expect(await inboxOf(t, ann)).toEqual([]);
       // The next, which commits, is told.
       await submit(t, contact);
