@@ -92,6 +92,35 @@ import type { S3ObjectACL, S3StorageConfig, ResolvedS3Config } from "./types";
  */
 const PRIVATE_CACHE_CONTROL = "private, no-store";
 
+/**
+ * The directives a setting may hold for its thumbnails to be kept a year in
+ * its place: a scope and a lifetime, and nothing that says anything else.
+ */
+const LIFETIME_AND_SCOPE = new Set(["public", "private", "max-age"]);
+
+/**
+ * The Cache-Control a file whose address never names other bytes is stored
+ * with: a year, `immutable`, in the scope the adapter's own setting gives.
+ * Only a setting made of nothing but a scope and a lifetime is replaced: one
+ * that says `private` stays private, since widening it to `public` would let
+ * a CDN keep a copy the bucket keeps out of shared caches, and a setting with
+ * any other directive (one asking caches to revalidate, `no-transform`, an
+ * extension) or none at all is kept exactly as it is, so nothing an operator
+ * set is dropped.
+ *
+ * @param configured - The adapter's Cache-Control for originals
+ */
+function immutableCacheControl(configured: string): string {
+  // Each directive by its name alone, so `private="Set-Cookie"` reads as
+  // `private` and `max-age=600` as `max-age`.
+  const names = configured
+    .split(",")
+    .map(directive => directive.split("=")[0].trim().toLowerCase());
+  if (!names.every(name => LIFETIME_AND_SCOPE.has(name))) return configured;
+  const scope = names.includes("private") ? "private" : "public";
+  return `${scope}, max-age=31536000, immutable`;
+}
+
 /** What a signed direct upload writes, besides its key and type. */
 interface PresignedPut {
   cacheControl: string;
@@ -272,7 +301,9 @@ export class S3StorageAdapter implements IStorageAdapter {
       Key: key,
       Body: buffer,
       ContentType: options.contentType || options.mimeType,
-      CacheControl: this.resolvedConfig.cacheControl,
+      CacheControl: options.immutable
+        ? immutableCacheControl(this.resolvedConfig.cacheControl)
+        : this.resolvedConfig.cacheControl,
     };
 
     // Add ACL if not R2 (R2 ignores ACL settings)

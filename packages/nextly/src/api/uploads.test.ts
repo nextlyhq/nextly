@@ -72,7 +72,9 @@ vi.mock("../storage/storage", async importOriginal => {
   };
 });
 
-const { createUploadsHandlers } = await import("./uploads");
+const { answerForStoredAddress, createUploadsHandlers } = await import(
+  "./uploads"
+);
 
 /** The bytes of a 1x1 PNG, so the stored file is what an upload would be. */
 const PNG = Buffer.from(
@@ -539,5 +541,49 @@ describe("who a file is served to", () => {
       expect(response.status).toBe(404);
       expect(response.headers.get("cache-control")).toBe("no-store");
     }
+  });
+});
+
+describe("a cache rule another route hands in", () => {
+  it("is judged on the stored path the address opens, not on how the address is spelled", async () => {
+    const url = await upload("photo.png", PNG);
+    // The same file named with a percent-encoded character in its address.
+    const spelled = url.replace(/\.png$/, "%2Epng");
+    const seen: string[] = [];
+
+    const response = await answerForStoredAddress(
+      new Request(`http://localhost:3000${spelled}`),
+      spelled,
+      {
+        withBody: true,
+        cacheControl: storedPath => {
+          seen.push(storedPath);
+          return `private, kept-as=${storedPath}`;
+        },
+      }
+    );
+
+    const storedPath = url.replace(/^\/uploads\//, "");
+    expect(seen).toEqual([storedPath]);
+    expect(response?.headers.get("cache-control")).toBe(
+      `private, kept-as=${storedPath}`
+    );
+  });
+
+  it("is never asked when no file is found", async () => {
+    let asked = false;
+    const response = await answerForStoredAddress(
+      new Request("http://localhost:3000/uploads/2026/01/none.png"),
+      "/uploads/2026/01/none.png",
+      {
+        withBody: true,
+        cacheControl: () => {
+          asked = true;
+          return "private, max-age=31536000, immutable";
+        },
+      }
+    );
+    expect(response).toBeNull();
+    expect(asked).toBe(false);
   });
 });

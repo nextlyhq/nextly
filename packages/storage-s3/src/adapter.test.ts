@@ -45,9 +45,16 @@ vi.mock("@aws-sdk/client-s3", () => {
     ListObjectsV2Command: class {},
   };
 });
-// An upload that completes, for the cases that store a file.
+/** The params each `Upload` was built with, for the cases that read its headers. */
+const uploaded = vi.hoisted(() => [] as Array<Record<string, unknown>>);
+
+// An upload that completes, for the cases that store a file, keeping the
+// params it was given.
 vi.mock("@aws-sdk/lib-storage", () => ({
   Upload: class {
+    constructor(options: { params: Record<string, unknown> }) {
+      uploaded.push(options.params);
+    }
     done = async () => ({});
   },
 }));
@@ -100,6 +107,7 @@ function body(
 
 beforeEach(() => {
   vi.clearAllMocks();
+  uploaded.length = 0;
 });
 
 describe("S3StorageAdapter.read", () => {
@@ -473,5 +481,102 @@ describe("S3StorageAdapter.uploadAt", () => {
         mimeType: "image/jpeg",
       })
     ).rejects.toThrow("AccessDenied");
+  });
+});
+
+describe("S3StorageAdapter.upload — how long a stored file may be kept", () => {
+  /** Upload one file through an adapter with this setting for originals. */
+  async function cacheHeaderOf(
+    cacheControl: string | undefined,
+    immutable: boolean
+  ): Promise<unknown> {
+    const adapter = new S3StorageAdapter({
+      bucket: "test-bucket",
+      region: "us-east-1",
+      ...(cacheControl === undefined ? {} : { cacheControl }),
+    });
+    await adapter.upload(Buffer.from("thumb"), {
+      filename: "photo.webp",
+      mimeType: "image/webp",
+      ...(immutable ? { immutable: true } : {}),
+    });
+    expect(uploaded).toHaveLength(1);
+    return uploaded[0].CacheControl;
+  }
+
+  it("keeps an original by the adapter's setting", async () => {
+    expect(await cacheHeaderOf("public, max-age=3600", false)).toBe(
+      "public, max-age=3600"
+    );
+  });
+
+  it("keeps a file whose address never names other bytes for a year, immutable, whatever the setting for originals", async () => {
+    expect(await cacheHeaderOf("public, max-age=3600", true)).toBe(
+      "public, max-age=31536000, immutable"
+    );
+  });
+
+  it("does so under the default setting too", async () => {
+    expect(await cacheHeaderOf(undefined, true)).toBe(
+      "public, max-age=31536000, immutable"
+    );
+  });
+
+  it("never widens a private setting to public, so no shared cache keeps the file", async () => {
+    expect(await cacheHeaderOf("private, max-age=0", true)).toBe(
+      "private, max-age=31536000, immutable"
+    );
+    uploaded.length = 0;
+    expect(await cacheHeaderOf("max-age=600, Private", true)).toBe(
+      "private, max-age=31536000, immutable"
+    );
+  });
+
+  it("keeps a setting that asks caches to revalidate, as it is, so a CDN never holds a deleted file", async () => {
+    for (const configured of [
+      "no-cache",
+      "no-cache, Private",
+      "public, max-age=60, must-revalidate",
+      "public, max-age=60, proxy-revalidate",
+      "public, s-maxage=0, max-age=60",
+    ]) {
+      uploaded.length = 0;
+      expect(await cacheHeaderOf(configured, true), configured).toBe(
+        configured
+      );
+    }
+  });
+
+  it("keeps a setting with any directive besides a lifetime and a scope, as it is", async () => {
+    for (const configured of [
+      "public, max-age=3600, no-transform",
+      "public, max-age=3600, stale-while-revalidate=60",
+      "max-age=3600, immutable",
+      "public, max-age=3600, stale-if-error=600",
+      "public, max-age=3600, x-cdn-hint=edge",
+    ]) {
+      uploaded.length = 0;
+      expect(await cacheHeaderOf(configured, true), configured).toBe(
+        configured
+      );
+    }
+  });
+
+  it("reads a private directive that names fields as private too", async () => {
+    expect(await cacheHeaderOf('private="Set-Cookie", max-age=0', true)).toBe(
+      "private, max-age=31536000, immutable"
+    );
+  });
+
+  it("keeps an empty setting, which stores no header, as it is", async () => {
+    expect(await cacheHeaderOf("", true)).toBe("");
+  });
+
+  it("keeps a setting that lets no cache store the file, as it is", async () => {
+    expect(await cacheHeaderOf("no-store", true)).toBe("no-store");
+    uploaded.length = 0;
+    expect(await cacheHeaderOf("no-cache, NO-STORE", true)).toBe(
+      "no-cache, NO-STORE"
+    );
   });
 });
