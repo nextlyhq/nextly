@@ -311,3 +311,57 @@ describe("what a summary lists of its window", () => {
     );
   });
 });
+
+describe("a summary whose person's address changes between a failed attempt and its retry", () => {
+  it("goes once, to the new address", async () => {
+    registerNoticeKind(hourly);
+    let address = "old@example.com";
+    const db = threeNotices(hourly.key);
+    const people = {
+      ...db,
+      select: async <T>(table: string, options?: unknown) =>
+        table === "users"
+          ? ([{ email: address }] as T[])
+          : db.select<T>(table, options as never),
+    } as NoticeEmailDeps["db"];
+    // A sender that keeps each key's claim with its recipient, as core's
+    // send claims do: the same key for another recipient is refused as a
+    // different message. The first send fails as a retry can help.
+    const claims = new Map<string, string>();
+    let failedOnce = false;
+    const delivered: string[] = [];
+    const job = createNoticeSummaryEmailJob(() => ({
+      db: people,
+      email: {
+        isConfigured: async () => true,
+        send: async message => {
+          const key = String(message.idempotencyKey);
+          const to = String(message.to);
+          const claimed = claims.get(key);
+          if (claimed !== undefined && claimed !== to) {
+            return {
+              success: false,
+              failure: { retryable: false, reason: "A different message." },
+            };
+          }
+          claims.set(key, to);
+          if (!failedOnce) {
+            failedOnce = true;
+            return {
+              success: false,
+              failure: { retryable: true, status: 503, reason: "Busy." },
+            };
+          }
+          delivered.push(to);
+          return { success: true, messageId: "m" };
+        },
+      },
+    }));
+    const window = { ...input, kind: hourly.key };
+
+    await expect(job.handler(window, attempt(1))).rejects.toThrow();
+    address = "new@example.com";
+    await expect(job.handler(window, attempt(2))).resolves.toBeUndefined();
+    expect(delivered).toEqual(["new@example.com"]);
+  });
+});

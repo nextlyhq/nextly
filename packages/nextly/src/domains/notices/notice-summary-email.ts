@@ -68,15 +68,19 @@ export const JOB_FAILED_KIND = "jobs.failed";
 
 /**
  * The key a window's summary is sent under: the person, the kind and the
- * window's start, then a digest of the message, so a repeat of the same
- * message is the same send and a changed one is a send of its own.
+ * window's start, then a digest of the message and its address, so a repeat
+ * of the same message is the same send and a changed one, or one to an
+ * address changed since a failed attempt, is a send of its own.
  */
 function noticeSummaryKey(
   input: NoticeSummaryJobInput,
+  to: string,
   message: NoticeEmailMessage
 ): string {
   const digest = createHash("sha256")
-    .update(JSON.stringify([message.subject, message.html, message.plainText]))
+    .update(
+      JSON.stringify([to, message.subject, message.html, message.plainText])
+    )
     .digest("hex")
     .slice(0, 16);
   return `notice-summary:${input.userId}:${input.kind}:${input.windowStart}:${digest}`;
@@ -148,7 +152,7 @@ async function sendNoticeSummary(
     html: message.html,
     plainText: message.plainText,
     person: { kind: "staff", id: input.userId },
-    idempotencyKey: noticeSummaryKey(input, message),
+    idempotencyKey: noticeSummaryKey(input, to, message),
   });
 }
 

@@ -108,9 +108,9 @@ Each kind declares one email timing, `channels.emailTiming`:
 | at most hourly         | `hourly`    | One summary per person and kind for each hour that had new items of that kind |
 | daily summary          | `daily`     | One summary per person and kind for each day that had new items of that kind  |
 
-A kind that declares none uses "if unread after 1 hour". Only a critical alert, or a kind whose
-email always goes, may send at once, since nobody can turn those off: any other kind that declares
-`emailTiming: "immediate"` is refused when it is defined. Everything else waits to be read or is
+A kind that declares none uses "if unread after 1 hour". Only a critical alert, which always reaches
+a person one way, or a kind whose email always goes, which nobody can turn off, may send at once:
+any other kind that declares `emailTiming: "immediate"` is refused when it is defined. Everything else waits to be read or is
 summed up, rather than interrupting the person.
 
 - **If unread after 1 hour**: the email goes an hour after the item was recorded, and only if by
@@ -131,7 +131,9 @@ Whatever the timing, every notice email:
 - is handed to the site's job queue in the same transaction that records its item, so the email is
   never lost while the item stands, and never sent for an item that was not recorded;
 - is sent through core's queued send, which retries a failure that a retry can help;
-- is sent once, however often its job runs, where the email provider honors idempotency keys;
+- is sent once for the same message, however often its job runs, where the email provider honors
+  idempotency keys. Two jobs for one summary window that see different items, as when an item is
+  read between them, can each send;
 - is checked again as it goes: the person must still be allowed to receive the kind, still have its
   Email switch on, and still have an active account. Turning **In the app** off hides the kind from
   the Inbox but doesn't stop its email.
