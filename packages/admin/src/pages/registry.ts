@@ -204,6 +204,9 @@ const EditUserPage = lazyRoute(() => import("./dashboard/users/edit"));
 const UserFieldsPage = lazyRoute(
   () => import("./dashboard/users/fields/index")
 );
+const SchemaChangesPage = lazyRoute(
+  () => import("./dashboard/schema-changes/index")
+);
 const DashboardUsersPage = lazyRoute(() => import("./dashboard/users/index"));
 
 // Heavy builder dependencies (@dnd-kit, Lexical, CodeMirror,
@@ -673,6 +676,16 @@ export const routeConfig: Record<string, RouteConfig> = {
   [ROUTES.BUILDER_FIELD_GROUPS_EDIT]: {
     component: FieldGroupBuilderEditPage,
     screenName: BUILDER_FIELD_GROUPS_NAME,
+    type: "private",
+    requiresBuilder: true,
+    section: builderSection("collections"),
+  },
+  // The schema journal's page, linked at the end of the Builders panel. Only
+  // where the builder runs; its page opens for super admins alone, as the
+  // journal's read answers only them.
+  [ROUTES.BUILDER_SCHEMA_CHANGES]: {
+    component: SchemaChangesPage,
+    screenName: "Schema changes",
     type: "private",
     requiresBuilder: true,
     section: builderSection("collections"),
