@@ -29,6 +29,9 @@ export function useChangeNavigation(
   move: (delta: -1 | 1) => void;
 } {
   const [state, setState] = useState({ comparison, position: 0 });
+  // Another comparison resets what is stored, not only what is shown, so a
+  // return to an earlier one starts at its first change too.
+  if (state.comparison !== comparison) setState({ comparison, position: 0 });
   const position = state.comparison === comparison ? state.position : 0;
   const at = Math.min(position, Math.max(order.length - 1, 0));
   const move = (delta: -1 | 1): void => {
