@@ -495,6 +495,16 @@ describe("a past version's Compared with picker", () => {
     expect(historyLink).toHaveBeenCalledTimes(1);
   });
 
+  it("reads an address naming the version shown as the default, in the picker too", async () => {
+    at("/admin/collections/posts/e1?history=1&version=4&compare=4");
+    renderVersion();
+
+    expect(
+      await screen.findByText("2 of 4 fields changed")
+    ).toBeInTheDocument();
+    expect(picker()).toHaveTextContent("The version before it (default)");
+  });
+
   it("keeps the baseline across a reload: the address names it", async () => {
     at("/admin/collections/posts/e1?history=1&version=4&compare=draft");
     renderVersion();

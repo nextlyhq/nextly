@@ -999,7 +999,11 @@ function ViewedVersionFrame({
   const actions = useVersionActions(actionsDisabled);
   // What the version is compared with, as the address keeps it, and the
   // baselines the server has an answer for.
-  const { compare, setCompare } = useComparedWithAddress();
+  const { compare: asked, setCompare } = useComparedWithAddress();
+  // One reading of the choice for everything below: the version shown,
+  // named as its own baseline, says nothing and reads as the default.
+  const compare: ComparisonFrom =
+    asked === viewing.versionNo ? PREVIOUS_BASELINE : asked;
   const offered = useOfferedBaselines(viewing.scope, viewing.versionNo);
   const comparison = useViewedComparison(viewing, compare, offered);
   const { changes, state } = useViewedChanges(viewing, comparison);
@@ -1095,10 +1099,7 @@ function ViewedVersionFrame({
             changes={changes}
             order={order}
             current={current}
-            comparedWith={comparedWithPhrase(
-              // The shown version named as its own baseline reads as the default.
-              compare === viewing.versionNo ? PREVIOUS_BASELINE : compare
-            )}
+            comparedWith={comparedWithPhrase(compare)}
             {...(restoreField ? { restoreField } : {})}
           />
           {actions ? (
