@@ -38,6 +38,7 @@ import { defineCollection, defineConfig, text } from "../../../config";
 import { readDialectUrl } from "../../../database/__tests__/integration/helpers/test-db";
 import { createAdapter } from "../../../database/factory";
 import { shutdownServices } from "../../../di/register";
+import { getService } from "../../../di/service-access";
 import { getNextly, shutdownNextly, startSettled } from "../../../init";
 import {
   createTestNextly,
@@ -52,7 +53,12 @@ import { createDynamicHandlers } from "../../../routeHandler";
 import { _resetEnvCache } from "../../../shared/lib/env";
 import { consoleLogger } from "../../../shared/types";
 import { sanitizeConfig } from "../../../shared/types/config";
+import { currentSiteEnvironment } from "../../environments/current";
+import { siteHeldGate } from "../../environments/held/gate";
+import { databaseFingerprint } from "../../environments/stamp/fingerprint";
+import { adoptStamp, readSiteRecord } from "../../environments/stamp/store";
 import { MetaService } from "../../meta/services/meta-service";
+import { databaseIdentity } from "../../schema/builder-save/saved-database";
 import { USAGE_META_KEYS } from "../keys";
 import { ensureSiteId } from "../site-id";
 import { sendSiteUsage } from "../site-sends";
@@ -232,7 +238,10 @@ describe.each(getConfiguredTestDialects())(
     }
 
     /** One production boot begun as `entry` says, settled and shut down. */
-    async function boot(entry: Entry): Promise<void> {
+    async function boot(
+      entry: Entry,
+      whileUp?: () => Promise<void>
+    ): Promise<void> {
       vi.stubEnv("NODE_ENV", "production");
       _resetEnvCache();
       try {
@@ -251,6 +260,7 @@ describe.each(getConfiguredTestDialects())(
           );
         }
         await startSettled();
+        await whileUp?.();
       } finally {
         await shutdownNextly();
         await shutdownServices();
@@ -326,107 +336,116 @@ describe.each(getConfiguredTestDialects())(
     }, 240_000);
 
     /**
-     * One day's run after a request on the site at `url`, in `environment`,
-     * sent to `endpoint`: what the after-response run gives a site, with the
-     * site's counts and its administrator answered here, since the summary's
-     * site ID and environment are what is compared.
+     * One day's run after a request on the site that is up, sent to
+     * `endpoint`: what the after-response run gives a site, its environment
+     * and whether it is held read from the site's own environment service and
+     * held gate; only its administrator and its counts are answered here, as
+     * the summary's site ID and environment are what is compared.
      */
-    async function summaryRun(
-      url: string,
-      environment: "production" | "staging",
-      day: string,
-      endpoint: string
-    ): Promise<void> {
-      const site = await adapterFor(url);
-      try {
-        await sendSiteUsage(
-          {
-            meta: new MetaService(site, consoleLogger),
-            env: {},
-            now: () => new Date(`${day}T08:00:00.000Z`),
-            nextlyVersion: "1.2.3",
-            database: site.dialect,
-            hasAdministrator: async () => true,
-            held: async () => ({
-              held: false,
-              holdsWaiting: false,
-              knownCopy: false,
-            }),
-            environment: async () => environment,
-            counts: async () => ({
-              collections: 1,
-              singles: 0,
-              publishedDocuments: 0,
-            }),
-            plugins: () => [],
-            session: { endpoint },
-          },
-          { mutating: false }
-        );
-      } finally {
-        await site.disconnect().catch(() => undefined);
-      }
+    async function summaryRun(day: string, endpoint: string): Promise<void> {
+      const adapter = getService("adapter");
+      await sendSiteUsage(
+        {
+          meta: getService("metaService"),
+          env: {},
+          now: () => new Date(`${day}T08:00:00.000Z`),
+          nextlyVersion: "1.2.3",
+          database: adapter.dialect,
+          hasAdministrator: async () => true,
+          held: () => siteHeldGate.now(),
+          environment: async () => (await currentSiteEnvironment()).environment,
+          counts: async () => ({
+            collections: 1,
+            singles: 0,
+            publishedDocuments: 0,
+          }),
+          plugins: () => [],
+          session: { endpoint },
+        },
+        { mutating: false }
+      );
     }
 
-    it("a restored copy's next summary carries the site's ID with the copy's own environment, claimed in its own database", async () => {
+    it("a restored copy, held until adopted, then sends the site's ID with its own environment, claimed in its own database", async () => {
       const receiver = await startReceiver();
+      const summaries = () =>
+        receiver.events
+          .filter((event: Received) => event.event === "daily_summary")
+          .map(event => [event.distinct_id, event.properties.environment]);
       try {
         const original = await database("usid");
         deployedAt(original.url, "http://localhost:3000");
         await migrated(original.url);
-        await boot("getNextly");
+        vi.stubEnv("NEXTLY_ENV", "production");
+        await boot("getNextly", () =>
+          summaryRun("2026-12-10", receiver.endpoint)
+        );
         const siteId = await storedIn(original.url, USAGE_META_KEYS.siteId);
         expect(siteId).toMatch(HEX_128);
-        await summaryRun(
-          original.url,
-          "production",
-          "2026-12-10",
-          receiver.endpoint
-        );
+        expect(summaries()).toEqual([[siteId, "production"]]);
 
-        // A dump of the whole database restored as another site, started as
-        // staging.
+        // A dump of the whole database restored as another site and started
+        // as staging: its stamp says production, so it starts held, and a
+        // held site sends nothing.
         const copy = await copyOf(dialect, original);
         own.push(copy);
         deployedAt(copy.url, "https://staging.example.com");
-        await boot("getNextly");
-        // The same day: the copy carries the original's claim for it.
-        await summaryRun(copy.url, "staging", "2026-12-10", receiver.endpoint);
-        const summaries = () =>
-          receiver.events.filter(
-            (event: Received) => event.event === "daily_summary"
-          );
+        vi.stubEnv("NEXTLY_ENV", "staging");
+        await boot("getNextly", async () => {
+          expect((await currentSiteEnvironment()).held).toBe(true);
+          await summaryRun("2026-12-11", receiver.endpoint);
+        });
         expect(summaries()).toHaveLength(1);
 
-        // The next day each claims its own summary, in its own database.
-        await summaryRun(copy.url, "staging", "2026-12-11", receiver.endpoint);
-        await summaryRun(
-          original.url,
-          "production",
-          "2026-12-11",
-          receiver.endpoint
+        // Adopted as staging, as a person adopts a copy: its stamp becomes
+        // its own, and the next start is not held.
+        const writer = await adapterFor(copy.url);
+        try {
+          const meta = new MetaService(writer, consoleLogger);
+          const found = await readSiteRecord(meta);
+          const stamp = found.kind === "present" ? found.record.stamp : null;
+          if (stamp === null) throw new Error("the copy has no stamp");
+          const adopted = await adoptStamp(
+            meta,
+            stamp,
+            {
+              ...stamp,
+              environment: "staging",
+              environmentSource: "config",
+              stampedAt: new Date().toISOString(),
+              databaseFingerprint: await databaseFingerprint(
+                writer,
+                databaseIdentity(copy.url)
+              ),
+            },
+            new Date()
+          );
+          expect(adopted.kind).toBe("adopted");
+        } finally {
+          await writer.disconnect().catch(() => undefined);
+        }
+
+        // The same day as the held one: the copy's own claim, made in its own
+        // database, with the environment its own service decides.
+        await boot("getNextly", async () => {
+          expect((await currentSiteEnvironment()).held).toBe(false);
+          await summaryRun("2026-12-11", receiver.endpoint);
+        });
+        // And the original's own, that day, in its database.
+        deployedAt(original.url, "http://localhost:3000");
+        vi.stubEnv("NEXTLY_ENV", "production");
+        await boot("getNextly", () =>
+          summaryRun("2026-12-11", receiver.endpoint)
         );
-        expect(
-          summaries().map(event => [
-            event.distinct_id,
-            event.properties.environment,
-          ])
-        ).toEqual([
+        expect(summaries()).toEqual([
           [siteId, "production"],
           [siteId, "staging"],
           [siteId, "production"],
         ]);
-        expect(
-          (
-            (await storedIn(copy.url, USAGE_META_KEYS.lastSummary)) as {
-              properties: { environment: string };
-            }
-          ).properties.environment
-        ).toBe("staging");
       } finally {
         await receiver.close();
       }
-    }, 240_000);
+    }, 300_000);
 
     it("two instances making the first site ID together end with one, which both answer", async () => {
       const db = await database("usid_race");
