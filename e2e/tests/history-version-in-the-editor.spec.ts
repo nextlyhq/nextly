@@ -185,18 +185,15 @@ test.describe("a past version in the editor", () => {
     await expect(picker).toHaveText(/The version before it \(default\)/);
     await expect.poll(() => changedFields(page)).toEqual(["Summary"]);
 
-    // Against the current draft, version 3, the details changed as well.
+    // Against the current draft, version 3, it is the details that differ:
+    // both drafts hold the same summary.
     await picker.click();
     await page.getByRole("option", { name: "Current draft" }).click();
     await expect(page).toHaveURL(/compare=draft/);
     await expect(picker).toHaveText(/Current draft/);
-    await expect
-      .poll(() => changedFields(page))
-      .toEqual(["Summary", "Details"]);
-    await expect(bar.getByText(/^2 of \d+ fields changed$/)).toBeVisible();
-    await expect(bar.getByText("Change 1 of 2")).toBeVisible();
-    await bar.getByRole("button", { name: "Next change" }).click();
-    await expect(bar.getByText("Change 2 of 2")).toBeVisible();
+    await expect.poll(() => changedFields(page)).toEqual(["Details"]);
+    await expect(bar.getByText(/^1 of \d+ fields changed$/)).toBeVisible();
+    await expect(bar.getByText("Change 1 of 1")).toBeVisible();
     await expectNoAxeViolations(page, { include: "main" });
 
     // A reload, or the address copied to a new tab, keeps the baseline.
@@ -206,9 +203,7 @@ test.describe("a past version in the editor", () => {
     await expect(
       reloaded.getByRole("combobox", { name: "Compared with" })
     ).toHaveText(/Current draft/);
-    await expect
-      .poll(() => changedFields(page))
-      .toEqual(["Summary", "Details"]);
+    await expect.poll(() => changedFields(page)).toEqual(["Details"]);
   });
 });
 
