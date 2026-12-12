@@ -227,9 +227,7 @@ export async function createNextly(
 
   // --- Header ---
 
-  p.intro(
-    pc.bold(pc.cyan("Nextly")) + pc.dim(" - Open-source CMS for Next.js")
-  );
+  p.intro(pc.bold(pc.cyan("Nextly")) + pc.dim(" - Open-source Next.js CMS"));
 
   // --- Step 1: Detect or prompt for project name ---
 
