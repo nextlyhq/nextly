@@ -12,7 +12,11 @@
  * A plugin's tab is handed the document's form `control` and the lock a
  * side panel section is told (`DocumentTabProps`), on a saved entry, a new
  * one and a Single alike, so what it writes through the form is kept across
- * tabs and stored by the bar's Save and Publish. The open tab is kept in the
+ * tabs and stored by the bar's Save and Publish. While a past version is on
+ * screen the tabs show too, each told the past-version arm instead: a
+ * read-only view of the version's values, and its own count of the fields
+ * it takes over that the version changed against the comparison the reader
+ * chose ("Compared with" above the version). The open tab is kept in the
  * address (`document-tab-address`).
  *
  * The column's own content is hidden while a plugin's tab is open, and a
@@ -30,11 +34,32 @@ import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
 import type { FieldValues, UseFormReturn } from "react-hook-form";
 
 import {
+  useDocumentHistory,
+  type ViewedVersion,
+} from "@admin/components/features/versions/document-history-context";
+import { useComparedWithAddress } from "@admin/components/features/versions/history-address";
+import { changesCountText } from "@admin/components/features/versions/version-changes";
+import {
+  PREVIOUS_BASELINE,
+  useOfferedBaselines,
+} from "@admin/components/features/versions/version-pairing";
+import type { ComparisonFrom } from "@admin/components/features/versions/version-search-params";
+import {
+  useViewedChanges,
+  useViewedComparison,
+} from "@admin/components/features/versions/viewed-version-host";
+import {
   PlaceTabs,
+  type PlaceTabBadge,
   type PlaceTabProps,
 } from "@admin/components/shared/target-slot";
+import { usePlaceContributions } from "@admin/components/shared/target-slot/usePlaceContributions";
 import { useT } from "@admin/lib/i18n/I18nProvider";
 import type { DocumentTabProps } from "@admin/lib/plugins/component-registry";
+import {
+  fieldsTakenByTabs,
+  tabsFittingDocument,
+} from "@admin/lib/plugins/place-entries";
 
 import type { DocumentLockGates } from "./document-lock-affordances";
 import type { DocumentPlace } from "./document-place";
@@ -96,12 +121,150 @@ function useContentFieldsCatchUp(
   );
 }
 
+/**
+ * The arm of {@link DocumentTabProps} a tab holds while the live document is
+ * on screen, which writes through the form.
+ */
+type LiveDocumentTab = Extract<DocumentTabProps, { control: unknown }>;
+
+/**
+ * The arm it holds while a past version is on screen, which reads that
+ * version's values instead of the live form.
+ */
+type PastVersionDocumentTab = Extract<
+  DocumentTabProps,
+  { pastVersion: unknown }
+>;
+
+/**
+ * Stands in for the version on screen while the live document shows, so the
+ * comparison reads below may be called whatever the editor is showing. It is
+ * asked for nothing: it names no baseline and no pair, so every query the
+ * reads would make is switched off, and a count is never built from it.
+ */
+const NO_VERSION: ViewedVersion = {
+  versionNo: 0,
+  snapshot: undefined,
+  locale: null,
+  withheld: [],
+  isLoading: false,
+  error: null,
+  scope: { kind: "collection", slug: "", entryId: "" },
+  comparedWith: { kind: "unknown" },
+  about: null,
+};
+
+/**
+ * Each delivered tab's count of the fields it takes over that the version on
+ * screen changed against the comparison the reader chose, and the content's.
+ *
+ * The same reads the version's own frame makes, by the same query keys, so
+ * this is no second fetch of the comparison. While nothing has been counted
+ * — no version on screen, or the comparison still being read (or failed, or
+ * refused) — every badge is suppressed, so a tab's own live-data badge never
+ * stands in for an answer the page does not have.
+ */
+function usePastVersionTabCounts(
+  viewing: ViewedVersion | null,
+  chosen: ComparisonFrom,
+  place: DocumentPlace,
+  fieldNames: readonly string[]
+): {
+  counts: Readonly<Record<string, PlaceTabBadge | null>>;
+  contentCount: PlaceTabBadge | null;
+} {
+  const delivered = usePlaceContributions(place.place, "tab", {
+    context: place.context,
+    ...(place.entry === undefined ? {} : { entry: place.entry }),
+  });
+  // The tabs the strip draws, judged by the same rule it draws them by, so a
+  // count is named for a tab that is on screen.
+  const tabs = tabsFittingDocument(delivered, fieldNames);
+  // The version whose fields are counted, standing in while none shows.
+  const shown = viewing ?? NO_VERSION;
+  // One reading of the choice, as the version's own frame makes it: the
+  // version shown named as its own baseline says nothing, and reads as the
+  // default. With no version on screen the default stands too, and the
+  // stand-in asks for nothing.
+  const compare =
+    viewing === null || chosen === viewing.versionNo
+      ? PREVIOUS_BASELINE
+      : chosen;
+  const offered = useOfferedBaselines(
+    shown.scope,
+    shown.versionNo,
+    viewing !== null
+  );
+  const comparison = useViewedComparison(shown, compare, offered);
+  const { changes } = useViewedChanges(shown, comparison);
+
+  if (viewing === null || changes === null) {
+    return {
+      counts: Object.fromEntries(tabs.map(tab => [tab.id, null])),
+      contentCount: null,
+    };
+  }
+
+  // The fields the fitting tabs take over, which the content does not draw:
+  // a change in one belongs to its tab, not to the content.
+  const taken = fieldsTakenByTabs(tabs, fieldNames);
+  const counts: Record<string, PlaceTabBadge | null> = {};
+  for (const tab of tabs) {
+    // A tab that names no fields takes over nothing the page could count:
+    // no badge, rather than one invented for it.
+    if (tab.fields === undefined) {
+      counts[tab.id] = null;
+      continue;
+    }
+    const owned = new Set(tab.fields);
+    let changed = 0;
+    for (const name of changes.byField.keys()) {
+      if (owned.has(name)) changed += 1;
+    }
+    counts[tab.id] =
+      changed === 0
+        ? null
+        : {
+            count: changed,
+            label: changesCountText({
+              changed,
+              total: tab.fields.length,
+              incomplete: changes.incomplete,
+            }),
+            tone: "neutral",
+          };
+  }
+  // The content's own fields are those no fitting tab takes over. Its total
+  // is the page's fields less the taken ones; a changed field outside them
+  // that the page's fields do not name either — one the version held that
+  // the content type no longer has — is the content's to count, for the page
+  // draws it or nothing does.
+  let contentChanged = 0;
+  for (const name of changes.byField.keys()) {
+    if (!taken.has(name)) contentChanged += 1;
+  }
+  const contentCount: PlaceTabBadge | null =
+    contentChanged === 0
+      ? null
+      : {
+          count: contentChanged,
+          label: changesCountText({
+            changed: contentChanged,
+            total: fieldNames.length - taken.size,
+            incomplete: changes.incomplete,
+          }),
+          tone: "neutral",
+        };
+  return { counts, contentCount };
+}
+
 export function DocumentPlaceTabs({
   place,
   form,
   documentLock,
   fieldNames,
   viewingPastVersion,
+  versionValues,
   children,
 }: {
   /** The edit page's place, whose tabs this draws. */
@@ -116,10 +279,17 @@ export function DocumentPlaceTabs({
    */
   fieldNames: readonly string[];
   /**
-   * Whether a past version is on screen: the plugins' tabs read the live
-   * form, so the page draws its own content alone meanwhile.
+   * Whether a past version is on screen: then the tabs show, each told the
+   * version's values rather than the live form, and each carrying its own
+   * count of the fields it takes over that the version changed.
    */
   viewingPastVersion: boolean;
+  /**
+   * The version's values, while a past version is on screen; undefined
+   * while the live document shows, or while the read has not landed. A
+   * tab's past-version arm reads these rather than the live form.
+   */
+  versionValues?: Readonly<Record<string, unknown>>;
   /** The field column's own content. */
   children: ReactNode;
 }): ReactNode {
@@ -128,16 +298,33 @@ export function DocumentPlaceTabs({
   const { control } = form;
   const { readOnly, actionsDisabled } = documentLock;
   const shownTabChange = useContentFieldsCatchUp(form);
+  // The version the history publishes, and the baseline its reader chose:
+  // the counts are the page's own reading of the same comparison.
+  const { viewing } = useDocumentHistory();
+  const { compare: chosen } = useComparedWithAddress();
+  const versionCounts = usePastVersionTabCounts(
+    viewing,
+    chosen,
+    place,
+    fieldNames
+  );
   // One object while nothing in it changes, so a tab is not drawn again on
   // every render of the editor around it. Checked against what a document's
-  // tab is promised, besides what every place's tab is handed.
+  // tab is promised, besides what every place's tab is handed: the live arm
+  // while the live document shows, the past-version arm while a version
+  // does, whose values the editor hands over as they land.
   const tabProps = useMemo(
     () =>
-      ({
-        control,
-        documentLock: { readOnly, actionsDisabled },
-      }) satisfies Omit<DocumentTabProps, keyof PlaceTabProps>,
-    [control, readOnly, actionsDisabled]
+      viewingPastVersion
+        ? ({
+            pastVersion: { values: versionValues ?? {} },
+            documentLock: { readOnly: true, actionsDisabled: true },
+          } satisfies Omit<PastVersionDocumentTab, keyof PlaceTabProps>)
+        : ({
+            control,
+            documentLock: { readOnly, actionsDisabled },
+          } satisfies Omit<LiveDocumentTab, keyof PlaceTabProps>),
+    [viewingPastVersion, control, readOnly, actionsDisabled, versionValues]
   );
   return (
     <PlaceTabs
@@ -147,7 +334,12 @@ export function DocumentPlaceTabs({
       onOpenTabChange={openTabChange}
       onShownTabChange={shownTabChange}
       fieldNames={fieldNames}
-      withheld={viewingPastVersion}
+      {...(viewingPastVersion
+        ? {
+            counts: versionCounts.counts,
+            contentCount: versionCounts.contentCount,
+          }
+        : { withheld: viewingPastVersion })}
       contentLabel={t("nextly.places.document.content")}
       className={`pt-6 @4xl/content:pt-8 ${DOCUMENT_COLUMN_INSET}`}
     >

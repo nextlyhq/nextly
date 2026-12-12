@@ -1872,6 +1872,12 @@ export function EntryForm({
                                       viewingPastVersion={
                                         viewingVersion !== null
                                       }
+                                      // A tab shown on a past version reads
+                                      // the version's values, not the live
+                                      // form's.
+                                      versionValues={
+                                        historicalValues ?? undefined
+                                      }
                                     >
                                       {/* The title first and largest, then the slug
                                   on the line under it. The slug is a write,

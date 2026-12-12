@@ -21,6 +21,11 @@
  * It is hidden with the panel's `hidden` attribute rather than `Activity`,
  * which would stop its effects, and with them the count.
  *
+ * Where the page knows better what a count should say — while it shows
+ * something a tab does not read, such as a past version — it decides the
+ * badges itself, with `counts` and `contentCount`: its answer names the
+ * badge a tab shows, or none, over whatever the tab set itself.
+ *
  * A tab that applies to some of the place's documents only may leave itself
  * out of the strip (`setLeftOut`); its panel stays mounted, hidden.
  *
@@ -134,6 +139,22 @@ export interface PlaceTabsProps<P extends AdminPlaceId> extends PlaceProps<P> {
    * values under the past version's banner.
    */
   withheld?: boolean;
+  /**
+   * What each contributed tab's badge says, by its id, where the page
+   * decides: a key present names the badge, or `null` for none, over
+   * whatever the tab itself set with `setBadge`; a tab with no entry here
+   * keeps its own. The page decides where it shows something a tab does not
+   * read — a past version's changed fields, say — and while its own answer
+   * is still being read: then every tab is named `null`, so no tab's own
+   * count stands in for one that says nothing true there.
+   */
+  counts?: Readonly<Record<string, PlaceTabBadge | null>>;
+  /**
+   * The page's own content tab's badge, decided as `counts` decides a
+   * contributed tab's: the badge named, or `null` for none. The content sets
+   * no badge of its own, so absent it shows none.
+   */
+  contentCount?: PlaceTabBadge | null;
   /** Told the tab the reader opens, by the same values `openTab` takes. */
   onOpenTabChange?: (tab: string | null) => void;
   /**
@@ -178,6 +199,24 @@ function shownCount(count: number, t: ReturnType<typeof useT>): string {
   return count > LARGEST_DRAWN_COUNT
     ? t("nextly.places.tabBadgeOverflow", { count: LARGEST_DRAWN_COUNT })
     : String(count);
+}
+
+/**
+ * A trigger's name where it shows a count: what it shows, the label and the
+ * count, then what the count means ("SEO 3, 3 things to fix"). The one
+ * wording for a contributed tab's trigger and the page's own content alike,
+ * so both are read the same way.
+ */
+function accessibleNameOf(
+  label: string,
+  badge: PlaceTabBadge,
+  t: ReturnType<typeof useT>
+): string {
+  return t("nextly.places.tabWithBadge", {
+    tab: label,
+    count: shownCount(badge.count, t),
+    badge: badge.label,
+  });
 }
 
 /**
@@ -347,7 +386,13 @@ export interface PlaceTabEntry {
 /** @experimental What {@link usePlaceTabs} reads: `PlaceTabs`' own props. */
 export type UsePlaceTabsOptions<P extends AdminPlaceId> = Pick<
   PlaceTabsProps<P>,
-  "place" | "context" | "entry" | "tabProps" | "fieldNames" | "withheld"
+  | "place"
+  | "context"
+  | "entry"
+  | "tabProps"
+  | "fieldNames"
+  | "withheld"
+  | "counts"
 >;
 
 /**
@@ -363,6 +408,7 @@ export function usePlaceTabs<P extends AdminPlaceId>({
   tabProps,
   fieldNames,
   withheld,
+  counts,
 }: UsePlaceTabsOptions<P>): readonly PlaceTabEntry[] {
   const t = useT();
   const tabs = useDeliveredTabs(place, context, entry, {
@@ -374,20 +420,22 @@ export function usePlaceTabs<P extends AdminPlaceId>({
   const handed = handedTo(tabProps, context, entry);
   if (handed === undefined) return [];
   return tabs.map(tab => {
-    const badge = drawnBadge(badges[tab.id]);
+    // The page's decision, where it has made one, wins over the tab's own
+    // count: a key naming a badge shows that one, a key holding `null`
+    // suppresses even one the tab set itself, and a tab with no entry keeps
+    // its own.
+    const decided = counts?.[tab.id];
+    const badge =
+      decided === undefined
+        ? drawnBadge(badges[tab.id])
+        : drawnBadge(decided ?? undefined);
     return {
       id: tab.id,
       label: tab.label,
       leftOut: out.leftOut.has(tab.id),
       ...(badge === undefined
         ? {}
-        : {
-            accessibleName: t("nextly.places.tabWithBadge", {
-              tab: tab.label,
-              count: shownCount(badge.count, t),
-              badge: badge.label,
-            }),
-          }),
+        : { accessibleName: accessibleNameOf(tab.label, badge, t) }),
       trigger: <PlaceTabTriggerContent label={tab.label} badge={badge} />,
       panel: (
         <PlaceTabPanelBody<P>
@@ -415,6 +463,8 @@ export function PlaceTabs<P extends AdminPlaceId>({
   onShownTabChange,
   fieldNames,
   withheld,
+  counts,
+  contentCount,
   children,
 }: PlaceTabsProps<P>): ReactNode {
   const tabs = usePlaceTabs({
@@ -424,6 +474,7 @@ export function PlaceTabs<P extends AdminPlaceId>({
     tabProps,
     fieldNames,
     withheld,
+    counts,
   });
   // A tab that left itself out is never shown: the page's content is.
   const { shown, choose } = useShownTab(
@@ -440,6 +491,7 @@ export function PlaceTabs<P extends AdminPlaceId>({
           shown={shown}
           choose={choose}
           contentLabel={contentLabel}
+          contentCount={contentCount}
           className={className}
         />
       )}
@@ -475,14 +527,21 @@ function PlaceTabStrip({
   shown,
   choose,
   contentLabel,
+  contentCount,
   className,
 }: {
   tabs: readonly PlaceTabEntry[];
   shown: string;
   choose: (value: string) => void;
   contentLabel: string;
+  /** The page's own content tab's badge, decided as a contributed tab's is. */
+  contentCount: PlaceTabBadge | null | undefined;
   className: string | undefined;
 }): ReactNode {
+  const t = useT();
+  // Drawn as a contributed tab's badge is: a count that is not a whole
+  // number from zero shows nothing rather than a broken pill.
+  const contentBadge = drawnBadge(contentCount ?? undefined);
   return (
     <Tabs
       value={shown}
@@ -496,8 +555,20 @@ function PlaceTabStrip({
           {/* The page's content is not one of the strip's panels, since
             wrapping it in one would change the page with no tab or remount
             it when a tab arrives, so this tab names no panel. */}
-          <TabsTrigger value={CONTENT_TAB} aria-controls={undefined}>
-            {contentLabel}
+          <TabsTrigger
+            value={CONTENT_TAB}
+            aria-controls={undefined}
+            {...(contentBadge === undefined
+              ? {}
+              : {
+                  "aria-label": accessibleNameOf(
+                    contentLabel,
+                    contentBadge,
+                    t
+                  ),
+                })}
+          >
+            <PlaceTabTriggerContent label={contentLabel} badge={contentBadge} />
           </TabsTrigger>
           {tabs
             .filter(tab => !tab.leftOut)

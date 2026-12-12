@@ -631,7 +631,7 @@ function answerTroubleOf(
  * the shown version (the default), a version by number, or the version a
  * server baseline answered with.
  */
-function useViewedComparison(
+export function useViewedComparison(
   viewing: ViewedVersion,
   compare: ComparisonFrom,
   offered: ReturnType<typeof useOfferedBaselines>
@@ -679,7 +679,7 @@ function useBaselineDiffFor(viewing: ViewedVersion, baseline: string | null) {
  * What the version on screen changed against the one it is compared with,
  * read from the same comparison the comparison page draws.
  */
-function useViewedChanges(
+export function useViewedChanges(
   viewing: ViewedVersion,
   comparison: ViewedComparison
 ) {

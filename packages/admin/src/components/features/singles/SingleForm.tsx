@@ -2154,6 +2154,11 @@ export function SingleForm({
                                     })}
                                     fieldNames={fieldNames}
                                     viewingPastVersion={viewingVersion !== null}
+                                    // A tab shown on a past version reads the
+                                    // version's values, not the live form's.
+                                    versionValues={
+                                      historicalValues ?? undefined
+                                    }
                                   >
                                     <SingleIdentityFields
                                       titleField={titleField}
