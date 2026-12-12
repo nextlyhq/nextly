@@ -24,7 +24,7 @@ const TOGGLEABLE = [
 const WEBHOOK: WebhookEndpointSummary = {
   id: "wh_123456",
   name: "Slack Notifications",
-  url: "https://hooks.slack.com/services/xxx",
+  urlPrefix: "https://hooks.slack.com/service",
   enabled: true,
   eventTypes: ["entry.created"],
   headers: null,

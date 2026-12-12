@@ -198,7 +198,28 @@ const INVITE_SENDER_ADDED =
 const MEDIA_ADMIN_THUMBNAILS_ADDED =
   "A media record gains the URLs of its two admin-only thumbnails and the picture's main color, made at upload and on Replace. Each column is new and nullable, so every record an installation holds keeps every value it had and reads as having none, and the library keeps loading its 480 px thumbnail for it.";
 
+/** Why the webhooks table gains each address's prefix. */
+const WEBHOOK_URL_PREFIX_ADDED =
+  "The webhooks table gains a nullable column for the start of each endpoint's address (scheme, host and the first characters of its path), which screens, alerts and logs name it by now that the address itself is stored sealed. It is new, and the same `nextly migrate` fills it and seals each stored address with NEXTLY_SECRET, which opens back to the address it held, so no address is lost.";
+
 export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
+  {
+    operation:
+      "add column nextly_webhooks.url_prefix: character varying(300) null",
+    dialects: ["postgresql"],
+    reason: WEBHOOK_URL_PREFIX_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_webhooks.url_prefix: varchar(300) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: WEBHOOK_URL_PREFIX_ADDED,
+  },
+  {
+    operation: "add column nextly_webhooks.url_prefix: text null",
+    dialects: ["sqlite"],
+    reason: WEBHOOK_URL_PREFIX_ADDED,
+  },
   ...["dynamic_collections", "dynamic_singles"].flatMap(table => [
     {
       operation: `add column ${table}.workflow: text null`,

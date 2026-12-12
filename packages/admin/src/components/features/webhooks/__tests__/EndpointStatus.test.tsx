@@ -19,7 +19,7 @@ import { WebhookTable } from "../WebhookTable";
 const BASE: WebhookEndpointSummary = {
   id: "wh_1",
   name: "Stock sync",
-  url: "https://pos.example.com/hooks",
+  urlPrefix: "https://pos.example.com/hooks",
   enabled: true,
   eventTypes: ["entry.created"],
   headers: null,
