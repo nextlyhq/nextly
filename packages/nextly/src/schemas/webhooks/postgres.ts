@@ -94,7 +94,13 @@ export const nextlyWebhooks = pgTable(
   {
     id: text("id").primaryKey(),
     name: varchar("name", { length: 255 }).notNull(),
+    // The target address, sealed with the site's main secret: it often carries
+    // the receiver's own key (Slack, Discord and Zapier links do).
     url: text("url").notNull(),
+    // Its scheme, host and the start of its path, for screens, alerts and logs;
+    // never the rest of the path, the query or the fragment. Empty only on a
+    // row written before addresses were sealed, until `nextly migrate` fills it.
+    urlPrefix: varchar("url_prefix", { length: 300 }),
     enabled: boolean("enabled").notNull().default(true),
     // JSON array of subscribed event types.
     eventTypes: jsonb("event_types").notNull(),

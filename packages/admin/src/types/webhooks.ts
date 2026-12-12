@@ -57,7 +57,11 @@ export interface WebhookSecretInfo {
 export interface WebhookEndpointSummary {
   id: string;
   name: string;
-  url: string;
+  /**
+   * The address's scheme, host and the start of its path. The address is
+   * stored sealed and never sent back; it is changed by sending a new one.
+   */
+  urlPrefix: string;
   enabled: boolean;
   eventTypes: WebhookEventSubscription[];
   headers: Record<string, string> | null;

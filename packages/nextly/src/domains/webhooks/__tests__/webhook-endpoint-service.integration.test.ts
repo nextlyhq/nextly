@@ -26,6 +26,12 @@ import {
   nextlyWebhookDeliveries,
 } from "../../../schemas/webhooks/sqlite";
 import { splitStatements } from "../../schema/pipeline/sql-statement-utils";
+import {
+  isSealedWebhookUrl,
+  openWebhookUrl,
+  sealWebhookUrl,
+  webhookUrlPrefix,
+} from "../address";
 import { WEBHOOK_SECRET_PREFIX } from "../secret";
 import { REDACTED_HEADER_VALUE } from "../types";
 import { WebhookEndpointService } from "../services/webhook-endpoint-service";
@@ -129,6 +135,14 @@ describe("webhook endpoint management (real SQLite)", () => {
       } as never,
       "user_1"
     );
+
+  /** The address as stored in an endpoint's row. */
+  const storedUrl = async (id: string): Promise<string> => {
+    const rows = await adapter.executeQuery<{ url: string }>(
+      `SELECT url FROM nextly_webhooks WHERE id = '${id}'`
+    );
+    return rows[0].url;
+  };
 
   describe("creating", () => {
     it("returns the secret once and never again", async () => {
@@ -287,7 +301,77 @@ describe("webhook endpoint management (real SQLite)", () => {
       ).rejects.toThrow(NextlyError);
 
       const unchanged = await service.getEndpoint(endpoint.id);
-      expect(unchanged?.url).toBe(PUBLIC_URL);
+      expect(unchanged?.urlPrefix).toBe(webhookUrlPrefix(PUBLIC_URL));
+      expect(openWebhookUrl(await storedUrl(endpoint.id))).toBe(PUBLIC_URL);
+    });
+
+    it("names a refused address by its host alone in what it logs", async () => {
+      const refused =
+        "https://10.0.0.5/services/T0001/k3yInThePath?token=s3cret";
+      const error = await create({ url: refused }).catch((err: unknown) => err);
+
+      expect(error).toBeInstanceOf(NextlyError);
+      const logged = JSON.stringify((error as NextlyError).logContext);
+      expect(logged).toContain("10.0.0.5");
+      expect(logged).not.toContain("k3yInThePath");
+      expect(logged).not.toContain("s3cret");
+    });
+  });
+
+  describe("the address at rest", () => {
+    // An address literal for the same reason as PUBLIC_URL, with a path and a
+    // query that carry a key, as a chat service's address does.
+    const KEYED_URL =
+      "https://93.184.216.34/services/T0001/B0001/k3yInThePath?token=s3cret";
+
+    it("is stored sealed, and every read answers with its prefix alone", async () => {
+      const { endpoint } = await create({ url: KEYED_URL });
+
+      const stored = await storedUrl(endpoint.id);
+      expect(isSealedWebhookUrl(stored)).toBe(true);
+      expect(stored).not.toContain("93.184.216.34");
+      expect(openWebhookUrl(stored)).toBe(KEYED_URL);
+
+      expect(endpoint.urlPrefix).toBe("https://93.184.216.34/service");
+      const reads = [
+        endpoint,
+        await service.getEndpoint(endpoint.id),
+        await service.listEndpoints(),
+      ];
+      for (const read of reads) {
+        const text = JSON.stringify(read);
+        expect(text).not.toContain("k3yInThePath");
+        expect(text).not.toContain("s3cret");
+      }
+    });
+
+    it("is replaced whole by an update that sends one, and kept by one that does not", async () => {
+      const { endpoint } = await create({ url: KEYED_URL });
+
+      await service.updateEndpoint(endpoint.id, { name: "Renamed" });
+      expect(openWebhookUrl(await storedUrl(endpoint.id))).toBe(KEYED_URL);
+
+      const replaced = await service.updateEndpoint(endpoint.id, {
+        url: PUBLIC_URL,
+      });
+      expect(replaced.urlPrefix).toBe(webhookUrlPrefix(PUBLIC_URL));
+      const stored = await storedUrl(endpoint.id);
+      expect(isSealedWebhookUrl(stored)).toBe(true);
+      expect(openWebhookUrl(stored)).toBe(PUBLIC_URL);
+    });
+
+    it("says so on a test send when it was sealed with another main secret", async () => {
+      const { endpoint } = await create({ url: KEYED_URL });
+      // The address alone sealed elsewhere, as a row copied from a server
+      // with another main secret holds it; its signing secret still opens.
+      const foreign = sealWebhookUrl(KEYED_URL, "another-servers-main-secret");
+      await adapter.executeQuery(
+        `UPDATE nextly_webhooks SET url = '${foreign}' WHERE id = '${endpoint.id}'`
+      );
+
+      await expect(service.testEndpoint(endpoint.id)).rejects.toThrow(
+        /Replace the address/
+      );
     });
   });
 
@@ -300,7 +384,7 @@ describe("webhook endpoint management (real SQLite)", () => {
       });
 
       expect(updated.name).toBe("Renamed");
-      expect(updated.url).toBe(endpoint.url);
+      expect(updated.urlPrefix).toBe(endpoint.urlPrefix);
       expect(updated.eventTypes).toEqual(EVENTS);
       expect(updated.enabled).toBe(true);
     });
@@ -542,7 +626,8 @@ describe("webhook endpoint management (real SQLite)", () => {
       expect(rows[0]?.headers).toBeNull();
       // Attribution the delivery history relies on is kept.
       expect(rows[0]?.name).toBe("Orders");
-      expect(rows[0]?.url).toBe(PUBLIC_URL);
+      // Kept sealed, as every stored address is.
+      expect(openWebhookUrl(rows[0]?.url ?? "")).toBe(PUBLIC_URL);
     });
 
     it("lets the same URL be registered again as a distinct live endpoint", async () => {
