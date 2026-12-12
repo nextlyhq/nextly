@@ -113,6 +113,8 @@ export function changesCountText(count: {
 export type ChangesState =
   | { kind: "reading" }
   | { kind: "failed"; retry: () => void }
+  /** The chosen baseline has nothing to compare with: the server's reason. */
+  | { kind: "refused"; reason: string }
   | { kind: "first" }
   | {
       kind: "ready";
@@ -143,7 +145,12 @@ export function changesStateOf(input: {
   failed: boolean;
   retry: () => void;
   changes: VersionChanges | null;
+  /** Why the server has nothing to compare with the chosen baseline. */
+  refusal?: string;
 }): ChangesState {
+  if (input.refusal !== undefined) {
+    return { kind: "refused", reason: input.refusal };
+  }
   if (input.comparedWith.kind === "first") return { kind: "first" };
   if (input.failed) return { kind: "failed", retry: input.retry };
   if (input.changes === null) return { kind: "reading" };

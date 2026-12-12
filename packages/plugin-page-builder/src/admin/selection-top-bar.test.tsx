@@ -259,6 +259,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   useTrackedWrite: () => () => {},
   useBeforeDocumentAction: () => {},
   useDocumentSession: () => closedDocumentSession(),
+  DocumentLanguages: () => null,
   // The end column's counted control, saying whether there is work to save.
   DocumentSaveAndPublish: () => {
     counted.end += 1;

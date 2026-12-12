@@ -60,6 +60,12 @@ export interface DocumentLanguagesButtonProps {
   onPublishOthers: (() => void) | undefined;
   /** How the document panel sits: as a sheet, on a phone, the bar keeps icons alone. */
   panelMode: DocumentPanelMode;
+  /**
+   * Whether the bar is too narrow for the button's word, said by a bar that measures its own room
+   * (a document view's, which draws no document panel). Absent, the panel and the header's room
+   * decide it.
+   */
+  iconOnly?: boolean | undefined;
 }
 
 export function DocumentLanguagesButton({
@@ -73,6 +79,7 @@ export function DocumentLanguagesButton({
   canEdit,
   onPublishOthers,
   panelMode,
+  iconOnly,
 }: DocumentLanguagesButtonProps): JSX.Element | null {
   const { enabled, locales, defaultLocale } = useLocalization();
   const { hasPermission } = useCurrentUserPermissions();
@@ -111,7 +118,7 @@ export function DocumentLanguagesButton({
       // Publishing is held with everything else that acts on the live document.
       onPublishOthers={heldReason === undefined ? onPublishOthers : undefined}
       canManageLanguages={hasPermission(READ_SETTINGS)}
-      iconOnly={panelMode === "sheet" || barFolds(barWidth)}
+      iconOnly={iconOnly ?? (panelMode === "sheet" || barFolds(barWidth))}
     />
   );
 }

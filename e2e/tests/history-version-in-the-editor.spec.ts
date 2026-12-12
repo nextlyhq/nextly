@@ -243,4 +243,75 @@ test.describe("a past version in the editor", () => {
         .locator('[aria-current="page"]')
     ).toHaveText(title);
   });
+
+  test("compares with another baseline in place, and a reload keeps it", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const id = await notePublishedThenDrafted(page);
+    // The first draft, version 2: against the version before it, the summary
+    // alone changed.
+    await gotoAdmin(page, `/collections/history-notes/${id}?history=1`);
+    const second = page.getByRole("button", { name: /Version 2\b/ });
+    await expect(second).toBeVisible({ timeout: 30_000 });
+    await second.click();
+    const bar = page.getByRole("region", { name: "Comparison" });
+    await expect(bar).toBeVisible({ timeout: 30_000 });
+    const picker = bar.getByRole("combobox", { name: "Compared with" });
+    await expect(picker).toHaveText(/The version before it \(default\)/);
+    await expect.poll(() => changedFields(page)).toEqual(["Summary"]);
+
+    // Against the current draft, version 3, it is the details that differ:
+    // both drafts hold the same summary.
+    await picker.click();
+    await page.getByRole("option", { name: "Current draft" }).click();
+    await expect(page).toHaveURL(/compare=draft/);
+    await expect(picker).toHaveText(/Current draft/);
+    await expect.poll(() => changedFields(page)).toEqual(["Details"]);
+    await expect(bar.getByText(/^1 of \d+ fields changed$/)).toBeVisible();
+    await expect(bar.getByText("Change 1 of 1")).toBeVisible();
+    await expectNoAxeViolations(page, { include: "main" });
+
+    // A reload, or the address copied to a new tab, keeps the baseline.
+    await page.reload();
+    const reloaded = page.getByRole("region", { name: "Comparison" });
+    await expect(reloaded).toBeVisible({ timeout: 30_000 });
+    await expect(
+      reloaded.getByRole("combobox", { name: "Compared with" })
+    ).toHaveText(/Current draft/);
+    await expect.poll(() => changedFields(page)).toEqual(["Details"]);
+  });
 });
+
+/**
+ * A note published once (version 1), then saved twice with the status
+ * "draft": a note keeps no pending changes, so the first of those withdraws
+ * it. Version 2 changes the summary; version 3, the current draft, the
+ * group's subtitle.
+ */
+async function notePublishedThenDrafted(page: Page): Promise<string> {
+  const stamp = Date.now();
+  const created = await page.request.post(ENTRIES, {
+    data: {
+      title: `Baseline note ${stamp}`,
+      summary: "as published",
+      details: { subtitle: "published subtitle", byline: "Ana" },
+      status: "published",
+    },
+  });
+  expect(created.ok(), await created.text()).toBe(true);
+  const { item } = (await created.json()) as { item: { id: string } };
+  for (const data of [
+    { summary: "first draft" },
+    {
+      summary: "first draft",
+      details: { subtitle: "drafted subtitle", byline: "Ana" },
+    },
+  ]) {
+    const saved = await page.request.patch(`${ENTRIES}/${item.id}`, {
+      data: { ...data, status: "draft", _overwrite: true },
+    });
+    expect(saved.ok(), await saved.text()).toBe(true);
+  }
+  return item.id;
+}

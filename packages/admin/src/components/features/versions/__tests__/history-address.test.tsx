@@ -8,7 +8,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { useHistoryAddress } from "../history-address";
+import { useComparedWithAddress, useHistoryAddress } from "../history-address";
 
 /** Start from this address, as a page load would. */
 function at(address: string) {
@@ -188,5 +188,62 @@ describe("useHistoryAddress", () => {
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
     expect(result.current.open).toBe(false);
+  });
+});
+
+describe("useComparedWithAddress", () => {
+  it("reads the baseline the address names, a version's number, or the version before it", () => {
+    at("/admin/collections/posts/e1?history=1&version=4&compare=draft");
+    expect(
+      renderHook(() => useComparedWithAddress()).result.current.compare
+    ).toBe("draft");
+    at("/admin/collections/posts/e1?history=1&version=4&compare=2");
+    expect(
+      renderHook(() => useComparedWithAddress()).result.current.compare
+    ).toBe(2);
+    // Absent, or anything that is neither a name nor a number: the default.
+    at("/admin/collections/posts/e1?history=1&version=4");
+    expect(
+      renderHook(() => useComparedWithAddress()).result.current.compare
+    ).toBe("previous");
+    at(
+      "/admin/collections/posts/e1?history=1&version=4&compare=Not%20a%20name"
+    );
+    expect(
+      renderHook(() => useComparedWithAddress()).result.current.compare
+    ).toBe("previous");
+  });
+
+  it("keeps the choice in the address in place, so a reload or a copied link keeps it and Back leaves the history", () => {
+    at("/admin/collections/posts/e1?history=1&version=4");
+    const start = window.history.length;
+    const { result } = renderHook(() => useComparedWithAddress());
+
+    act(() => result.current.setCompare("draft"));
+    expect(result.current.compare).toBe("draft");
+    expect(search().get("compare")).toBe("draft");
+    act(() => result.current.setCompare(2));
+    expect(search().get("compare")).toBe("2");
+    expect(window.history.length).toBe(start);
+
+    // The default leaves the address as a version opened from the list.
+    act(() => result.current.setCompare("previous"));
+    expect(search().has("compare")).toBe(false);
+    expect(search().get("version")).toBe("4");
+  });
+
+  it("forgets the choice when another version is chosen, or history closes", () => {
+    at("/admin/collections/posts/e1?history=1&version=4&compare=draft");
+    const { result } = renderHook(() => useHistoryAddress());
+
+    act(() => result.current.setVersion(3));
+    expect(search().get("version")).toBe("3");
+    expect(search().has("compare")).toBe(false);
+
+    at("/admin/collections/posts/e1?history=1&version=4&compare=published");
+    const reopened = renderHook(() => useHistoryAddress());
+    act(() => reopened.result.current.setOpen(false));
+    expect(search().has("compare")).toBe(false);
+    expect(search().has("history")).toBe(false);
   });
 });
