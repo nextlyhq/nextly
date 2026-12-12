@@ -101,9 +101,15 @@ export type { DocumentCreateDialogProps } from "@nextlyhq/admin/kit/core";
  *   page also every field of `DocumentPanelSectionProps`.
  * - `DocumentTabProps`: a tab declared at an edit page's place
  *   (`kind: "tab"`): the place's `context` and `entry`, `setBadge` to show a
- *   count beside the tab's label, the document form's `control` to read what
- *   the author typed and write values the bar's Save stores, and
- *   `documentLock`. Handed on a saved entry, a new one and a Single alike.
+ *   count beside the tab's label, and `documentLock`. On the live document
+ *   the tab also holds the document form's `control`, to read what the
+ *   author typed and write values the bar's Save stores. While a past
+ *   version is on screen it holds a read-only view of that version's values
+ *   under `pastVersion.values`, the lock held (`readOnly` and
+ *   `actionsDisabled` both `true`), and no `control`, so it neither reads
+ *   nor offers actions on the live form. A tab tells the two arms apart by
+ *   `"pastVersion" in props`. Handed on a saved entry, a new one and a
+ *   Single alike.
  *
  * All are drawn inside the document's editor, so `useDocumentLocale()` names
  * the language being edited — the one a replaced Unpublish acts on — and
