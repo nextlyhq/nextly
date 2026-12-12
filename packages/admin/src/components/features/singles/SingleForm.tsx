@@ -615,6 +615,7 @@ function SingleFormFieldsPanel({
       values={historicalValues ?? undefined}
       actionsDisabled={versionActionsHeld}
       bannerSlot={versionBannerSlot}
+      lifecycle={hasStatus}
     >
       <EntryFormPlace
         kind="single"
