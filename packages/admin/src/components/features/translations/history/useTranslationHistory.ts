@@ -8,7 +8,7 @@
  * the whole document, because a field's condition may read any other, and saves
  * only the language's own text: a shared value put into it would look restored
  * and be left out of the save. So a shared field is listed with the rest and
- * can't be chosen.
+ * can't be chosen; it leads to the document's editor, where it is restored.
  *
  * @module components/features/translations/history/useTranslationHistory
  */
@@ -18,9 +18,15 @@ import { useMemo } from "react";
 import type { FieldValues, Path, UseFormReturn } from "react-hook-form";
 
 import { viewFieldRefusal } from "@admin/components/features/entries/EntryForm/document-view-field-refusal";
+import {
+  OPEN_GATE,
+  type FieldGate,
+  unconditionalFieldGate,
+} from "@admin/components/features/entries/fields/field-admin-gates";
 import type { EditorRestoreSurface } from "@admin/components/features/versions/document-history-context";
 import type { EditorRestore } from "@admin/components/features/versions/editor-restore";
 import { useHistoryOffered } from "@admin/components/features/versions/history-offered";
+import { namedLayoutOf } from "@admin/components/features/versions/snapshot-to-form-values";
 import { useEditorRestoreSurface } from "@admin/components/features/versions/useEditorRestoreSurface";
 import {
   useViewedVersion,
@@ -85,6 +91,17 @@ export interface TranslationHistory {
    * so its layout leaves them out; this page's header draws neither.
    */
   versionFields: FieldConfig[];
+  /**
+   * Whether the person may change a field in the document's editor: the
+   * form's own decision, not kept to what this page writes. A shared field the
+   * page can't restore is offered the editor's restore where this allows it.
+   */
+  /**
+   * Whether the document's editor would take the field's restore, as far as
+   * this page can tell: the gates that hold whatever the values are. Its
+   * conditions are the editor's to read, at the hand-off.
+   */
+  canEditInDocument: (name: string) => boolean;
 }
 
 /** The fields the editor draws in its header and not in its layout. */
@@ -196,5 +213,31 @@ export function useTranslationHistory<T extends FieldValues>({
         : [...fields.filter(isHeaderField), ...historicalFields],
     [fields, historicalFields]
   );
-  return { scope, offered, host, versionFields };
+  // Whether the document's editor would take the field's restore: its gates
+  // that hold whatever the values are, read here; its conditions read there,
+  // where the hand-off lands and the editor re-checks everything against its
+  // own values. This page's form holds another language's, so a gate whose
+  // answer depends on values is not this page's to answer — judged here, it
+  // hid the way where the restore would have worked, and offered it where it
+  // would have been refused. The fold is the form's own implementation, with
+  // the condition left out.
+  const heldInDocument = useMemo(() => {
+    const { named, around } = namedLayoutOf(fields);
+    return (name: string) => {
+      const field = named.get(name);
+      if (!field) return true;
+      const gate = [...(around.get(name) ?? []), field].reduce<FieldGate>(
+        (inherited, step) => unconditionalFieldGate(step, inherited),
+        OPEN_GATE
+      );
+      return !gate.shown || gate.readOnly || gate.disabled;
+    };
+  }, [fields]);
+  return {
+    scope,
+    offered,
+    host,
+    versionFields,
+    canEditInDocument: name => !readOnly && !heldInDocument(name),
+  };
 }

@@ -63,6 +63,12 @@ export interface OutOfDateReviewProps {
    * nothing stands in their place.
    */
   suggestionActions?: ReactNode;
+  /**
+   * Whether a suggested translation is held for the field. `false` says there
+   * is none yet, so the review never leaves its place blank; absent, where it
+   * isn't known, nothing is said.
+   */
+  suggested?: boolean;
 }
 
 /** Whether a person edited the translation, from its recorded origin. */
@@ -124,6 +130,54 @@ function Version({
   );
 }
 
+/** What can be done about the field, named for it, for a reader who may change it. */
+function ReviewActions({
+  fieldLabel,
+  onKeepCurrent,
+  onEdit,
+  busy,
+  suggestionActions,
+}: Pick<
+  OutOfDateReviewProps,
+  "fieldLabel" | "onKeepCurrent" | "onEdit" | "suggestionActions"
+> & { busy: boolean }): JSX.Element {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {/* Named for the field: read out of context, a page of these would
+          all say the same. */}
+      {onKeepCurrent === undefined ? null : (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className={INERT}
+          aria-label={`Keep current: ${fieldLabel}`}
+          aria-disabled={busy || undefined}
+          onClick={() => {
+            if (!busy) onKeepCurrent();
+          }}
+        >
+          Keep current
+        </Button>
+      )}
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className={INERT}
+        aria-label={`Edit: ${fieldLabel}`}
+        aria-disabled={busy || undefined}
+        onClick={() => {
+          if (!busy) onEdit();
+        }}
+      >
+        Edit
+      </Button>
+      {suggestionActions}
+    </div>
+  );
+}
+
 export function OutOfDateReview({
   fieldLabel,
   source,
@@ -133,6 +187,7 @@ export function OutOfDateReview({
   readOnly = false,
   busy = false,
   suggestionActions,
+  suggested,
 }: OutOfDateReviewProps): JSX.Element {
   const { before, after } = source;
   const segments = useMemo(
@@ -182,40 +237,23 @@ export function OutOfDateReview({
       <p className="text-xs text-muted-foreground">
         {ORIGIN_SENTENCES.get(translation.origin ?? "") ?? ORIGIN_NOT_KNOWN}
       </p>
-      {!readOnly && (
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Named for the field: read out of context, a page of these would
-              all say the same. */}
-          {onKeepCurrent === undefined ? null : (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className={INERT}
-              aria-label={`Keep current: ${fieldLabel}`}
-              aria-disabled={busy || undefined}
-              onClick={() => {
-                if (!busy) onKeepCurrent();
-              }}
-            >
-              Keep current
-            </Button>
-          )}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className={INERT}
-            aria-label={`Edit: ${fieldLabel}`}
-            aria-disabled={busy || undefined}
-            onClick={() => {
-              if (!busy) onEdit();
-            }}
-          >
-            Edit
-          </Button>
-          {suggestionActions}
-        </div>
+      {suggested === false && (
+        // The third version a translator weighs, said even where there is
+        // none, to a reader too.
+        <dl className="border-t border-border pt-4">
+          <Version name="Suggestion">
+            <p className="text-muted-foreground">No suggestion yet</p>
+          </Version>
+        </dl>
+      )}
+      {readOnly ? null : (
+        <ReviewActions
+          fieldLabel={fieldLabel}
+          onKeepCurrent={onKeepCurrent}
+          onEdit={onEdit}
+          busy={busy}
+          suggestionActions={suggestionActions}
+        />
       )}
     </div>
   );

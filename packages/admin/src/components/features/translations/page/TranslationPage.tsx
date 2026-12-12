@@ -921,18 +921,28 @@ function RowAt({
         suggested === undefined ? undefined : { value: suggested.value }
       }
       suggestionChoices={suggestionChoices}
-      // Offered for a field of the document's own alone: what changed is kept
-      // of a top-level field, so a text inside a container (drawn with the
-      // gate it inherits) keeps its mark and has no review.
+      // Offered for a field of the document's own, and for a text inside a
+      // container (drawn with the gate it inherits) that the list names: it is
+      // reviewed by the path its record is kept by, not its place in the form.
       review={
-        inside.inherited === undefined
+        inside.inherited === undefined || unit !== undefined
           ? row => (
               <FieldSourceReview
                 document={props.document}
                 field={translated}
+                {...(unit === undefined || unit.path === path
+                  ? {}
+                  : { recordPath: unit.path })}
                 target={props.target}
                 languageOf={languageOf}
                 origin={view.originOf(path)}
+                // The server says `null` where it holds none; an older one
+                // says nothing, and neither does the review then.
+                suggested={
+                  unit?.suggestion === undefined
+                    ? undefined
+                    : unit.suggestion !== null
+                }
                 isSaving={view.editing.isSaving}
                 reload={props.reload}
                 {...row}
@@ -1170,6 +1180,7 @@ function PageFrame({
         {...(schema.retention === undefined
           ? {}
           : { retention: schema.retention })}
+        documentHref={editorAddress(props.document)}
       >
         {children}
       </TranslationHistoryProvider>

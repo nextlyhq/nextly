@@ -1136,6 +1136,56 @@ describe("reviewing a field whose source changed", () => {
     expect(asked).not.toHaveBeenCalled();
   });
 
+  it("says there is no suggestion yet where the list holds none for the field", async () => {
+    api.entryUnits.mockResolvedValue([
+      {
+        address: [{ field: "bio" }],
+        path: "bio",
+        canEdit: true,
+        outOfDate: true,
+        sources: [
+          { locale: "en", value: "A pioneer", fingerprint: "b".repeat(64) },
+        ],
+        suggestion: null,
+      },
+    ]);
+    renderWithProviders(<TranslationPage document={ENTRY} />);
+    await userEvent.click(await review("Biography"));
+    const shown = await screen.findByRole("group", {
+      name: "Out of date: Biography",
+    });
+    expect(within(shown).getByText("No suggestion yet")).toBeInTheDocument();
+  });
+
+  it("says nothing of a suggestion where an older server leaves it out", async () => {
+    api.entryUnits.mockResolvedValue([
+      {
+        address: [{ field: "bio" }],
+        path: "bio",
+        canEdit: true,
+        outOfDate: true,
+        sources: [
+          { locale: "en", value: "A pioneer", fingerprint: "b".repeat(64) },
+        ],
+      },
+    ]);
+    renderWithProviders(<TranslationPage document={ENTRY} />);
+    await userEvent.click(await review("Biography"));
+    const shown = await screen.findByRole("group", {
+      name: "Out of date: Biography",
+    });
+    expect(within(shown).queryByText("No suggestion yet")).toBeNull();
+  });
+
+  it("says nothing of a suggestion where the list doesn't name the field", async () => {
+    renderWithProviders(<TranslationPage document={ENTRY} />);
+    await userEvent.click(await review("Biography"));
+    const shown = await screen.findByRole("group", {
+      name: "Out of date: Biography",
+    });
+    expect(within(shown).queryByText("No suggestion yet")).toBeNull();
+  });
+
   it("keeps the translation, reads the document again and leaves the keyboard on the field", async () => {
     renderWithProviders(<TranslationPage document={ENTRY} />);
     await userEvent.click(await review("Biography"));

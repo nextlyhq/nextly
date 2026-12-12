@@ -174,11 +174,21 @@ const fields = [
   { name: "price", type: "number", label: "Price", localized: false },
 ] as unknown as FieldConfig[];
 
+/** The same fields, with Price read-only wherever the document is edited. */
+const PRICE_READ_ONLY = [
+  fields[0],
+  fields[1],
+  { ...fields[2], admin: { readOnly: true } },
+] as unknown as FieldConfig[];
+
 /** The fields the page writes: the translated ones. */
 const rows = [{ name: "title" }, { name: "summary" }];
 
 /** The page's own address, with no history open. */
 const PAGE = "/admin/collections/posts/e1/translations/es";
+
+/** The document's editor, in the default language. */
+const DOCUMENT = "/admin/collections/posts/e1";
 
 function meta(versionNo: number, locale: string | null): VersionMeta {
   const at = `2026-03-0${versionNo}T10:00:00.000Z`;
@@ -243,6 +253,8 @@ function diffOf(_scope: VersionScope, from: number, to: number) {
 }
 
 interface PageProps {
+  /** The document's fields, where a case needs other gates on them. */
+  fields?: FieldConfig[];
   readOnly?: boolean;
   canRestore?: boolean;
   actionsDisabled?: boolean;
@@ -260,6 +272,7 @@ const held: { current: Held | null } = { current: null };
 
 /** A translation page: its header, its live text, and its history. */
 function Page({
+  fields: declared = fields,
   readOnly = false,
   canRestore = true,
   actionsDisabled = false,
@@ -276,7 +289,7 @@ function Page({
     target: { code: "es", label: "Spanish" },
     form,
     restore,
-    fields,
+    fields: declared,
     rows,
     readOnly: readOnly || isSaving,
     historyEnabled: true,
@@ -292,6 +305,7 @@ function Page({
       writesRefused={writesRefused}
       isSaving={isSaving}
       lifecycle
+      documentHref={DOCUMENT}
     >
       <div data-testid="header">
         <TranslationHistoryControls
@@ -314,7 +328,12 @@ function Page({
   );
 }
 
+/** The note the page once drew over a version, which the restore list replaced. */
 const SHARED_NOTE = "Shared fields are changed in the editor.";
+
+/** Why the restore list leaves a shared field to the document. */
+const RESTORED_IN_DOCUMENT =
+  "Shared field: it changes every language, so it is restored in the document.";
 
 const header = () => within(screen.getByTestId("header"));
 const liveTitle = () => screen.getByLabelText("Spanish title");
@@ -560,16 +579,13 @@ describe("a past version on a translation page", () => {
     );
   });
 
-  it("says once that shared fields are changed in the editor, and not on the live page", async () => {
+  it("draws no note on shared fields over the version: its restore list says it of each", async () => {
     renderAt(3);
     await changesShown();
-    expect(screen.getAllByText(SHARED_NOTE)).toHaveLength(1);
-
-    await userEvent.click(
-      header().getByRole("button", { name: "Back to current" })
-    );
-    await header().findByRole("button", { name: "Save Spanish" });
     expect(screen.queryByText(SHARED_NOTE)).toBeNull();
+
+    const dialog = within(await openRestore());
+    expect(dialog.getByText(RESTORED_IN_DOCUMENT)).toBeInTheDocument();
   });
 });
 
@@ -592,8 +608,15 @@ describe("restoring on a translation page", () => {
     const price = dialog.getByRole("checkbox", { name: "Price" });
     expect(price).not.toBeChecked();
     expect(price).toBeDisabled();
-    expect(price).toHaveAccessibleDescription("You can't edit this field");
+    expect(price).toHaveAccessibleDescription(RESTORED_IN_DOCUMENT);
     expect(dialog.getByText("Shared · every language")).toBeInTheDocument();
+    // The way to the document's own restore of it: the editor's history on
+    // the same version, its restore list open with Price alone chosen.
+    expect(
+      dialog.getByRole("link", {
+        name: "Restore in the document (opens in a new tab)",
+      })
+    ).toHaveAttribute("href", `${DOCUMENT}?history=1&version=3&restore=price`);
 
     // The same in the version and on the page: not listed at all.
     expect(dialog.queryByRole("checkbox", { name: "Summary" })).toBeNull();
@@ -609,6 +632,18 @@ describe("restoring on a translation page", () => {
     expect(
       dialog.getByRole("button", { name: "Restore 1 field" })
     ).toBeEnabled();
+  });
+
+  it("offers no way to the document for a shared field the editor would not let them change", async () => {
+    renderAt(3, { fields: PRICE_READ_ONLY });
+    const dialog = within(await openRestore());
+
+    const price = dialog.getByRole("checkbox", { name: "Price" });
+    expect(price).toBeDisabled();
+    expect(price).toHaveAccessibleDescription("You can't edit this field");
+    expect(
+      dialog.queryByRole("link", { name: /^Restore in the document/ })
+    ).toBeNull();
   });
 
   it("puts the value into the page as unsaved work, sends nothing, and puts it back on Undo", async () => {
@@ -705,13 +740,18 @@ describe("restoring on a translation page", () => {
     expectNothingWritten();
   });
 
-  it("offers a changed field's own restore where it is translated, and says why not where it is shared", async () => {
+  it("offers a changed field's own restore where it is translated, and leads a shared one to the document", async () => {
     renderAt(3);
     await changesShown();
+    // As the restore list does: the same reason and the same way there.
     const price = changedField("Price");
+    expect(await price.findByText(RESTORED_IN_DOCUMENT)).toBeInTheDocument();
+    expect(price.queryByText("You can't edit this field")).toBeNull();
     expect(
-      await price.findByText("You can't edit this field")
-    ).toBeInTheDocument();
+      price.getByRole("link", {
+        name: "Restore in the document (opens in a new tab)",
+      })
+    ).toHaveAttribute("href", `${DOCUMENT}?history=1&version=3&restore=price`);
     expect(
       price.queryByRole("button", { name: /Restore this field/ })
     ).toBeNull();
@@ -726,6 +766,39 @@ describe("restoring on a translation page", () => {
       price: 10,
     });
     expectNothingWritten();
+  });
+
+  it("offers the way to the document whatever a condition reads here, its editor deciding there", async () => {
+    // Price is shown only while Title says "No". The page's Title is Spanish
+    // and says otherwise; the document's editor reads its own values, and the
+    // hand-off there re-checks everything. A gate whose answer depends on
+    // values this page does not hold is not this page's to answer.
+    const conditioned = [
+      fields[0],
+      fields[1],
+      {
+        ...fields[2],
+        admin: { condition: { field: "title", equals: "No" } },
+      },
+    ] as unknown as FieldConfig[];
+    renderAt(3, { fields: conditioned });
+    const dialog = within(await openRestore());
+
+    expect(
+      dialog.getByRole("link", {
+        name: "Restore in the document (opens in a new tab)",
+      })
+    ).toHaveAttribute("href", `${DOCUMENT}?history=1&version=3&restore=price`);
+  });
+
+  it("keeps a shared field's card reason where the editor would not let them change it", async () => {
+    renderAt(3, { fields: PRICE_READ_ONLY });
+    await changesShown();
+    const price = changedField("Price");
+    expect(
+      await price.findByText("You can't edit this field")
+    ).toBeInTheDocument();
+    expect(price.queryByRole("link")).toBeNull();
   });
 
   it("puts nothing back from a version that holds no language", async () => {
@@ -777,7 +850,6 @@ describe("where a translation page offers no restore", () => {
       header().getByRole("button", { name: "Back to current" })
     ).toBeInTheDocument();
     await waitFor(() => expect(restoreControls()).toEqual([]));
-    expect(screen.queryByText(SHARED_NOTE)).toBeNull();
   });
 
   it.each<[string, PageProps]>([
@@ -792,7 +864,6 @@ describe("where a translation page offers no restore", () => {
       header().getByRole("button", { name: "Back to current" })
     ).toBeInTheDocument();
     expect(restoreControls()).toEqual([]);
-    expect(screen.queryByText(SHARED_NOTE)).toBeNull();
   });
 
   it.each<[string, PageProps]>([

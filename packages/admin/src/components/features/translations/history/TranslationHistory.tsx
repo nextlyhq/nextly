@@ -3,7 +3,8 @@
 /**
  * History on the translation page: the language's versions and the shared
  * fields beside the page, a chosen version in place of the live text, and a
- * restore into the page as unsaved work.
+ * restore into the page as unsaved work. A shared field, which the page does
+ * not write, is restored in the document's editor, which the list leads to.
  *
  * The panel, the version and the restore are the editor's own. The page saves
  * what a restore put in, or doesn't: nothing here writes the document.
@@ -12,16 +13,26 @@
  */
 
 import { History } from "lucide-react";
-import type { JSX, ReactNode } from "react";
+import { useCallback, type JSX, type ReactNode } from "react";
 
 import { WIDE_ONLY } from "@admin/components/features/entries/EntryForm/DocumentActionBar";
 import { DocumentHistoryContext } from "@admin/components/features/versions/document-history-context";
-import { useHistoryAddress } from "@admin/components/features/versions/history-address";
+import {
+  HISTORY_PARAM,
+  RESTORE_PARAM,
+  useHistoryAddress,
+  VERSION_PARAM,
+} from "@admin/components/features/versions/history-address";
 import { LazyVersionHistorySheet } from "@admin/components/features/versions/LazyVersionHistorySheet";
 import { PastVersionActions } from "@admin/components/features/versions/PastVersionActions";
+import {
+  RestoreInDocumentContext,
+  type RestoreInDocument,
+} from "@admin/components/features/versions/RestoreFieldsDialog";
 import { useVersionActions } from "@admin/components/features/versions/version-actions";
 import { ViewedVersionBody } from "@admin/components/features/versions/viewed-version-host";
 import { Button } from "@admin/components/ui";
+import { withQuery } from "@admin/constants/routes";
 
 import type { TranslationHistory } from "./useTranslationHistory";
 
@@ -39,6 +50,11 @@ export interface TranslationHistoryProviderProps {
   lifecycle: boolean;
   /** The retention limit, which the list states; absent where it is not known. */
   retention?: number | false;
+  /**
+   * The document's editor, in the default language, where a shared field the
+   * page can't restore is restored.
+   */
+  documentHref: string;
   /** The page's header and body, which the version on screen is shared with. */
   children: ReactNode;
 }
@@ -52,26 +68,45 @@ export function TranslationHistoryProvider({
   isSaving,
   lifecycle,
   retention,
+  documentHref,
   children,
 }: TranslationHistoryProviderProps): JSX.Element {
   const { open, setOpen } = useHistoryAddress(history.offered);
+  const { canEditInDocument } = history;
+  // The editor's history on the same version, its restore list open with that
+  // field alone chosen; none where the editor would not let them change it.
+  const restoreInDocument = useCallback<RestoreInDocument>(
+    (field, versionNo) =>
+      canEditInDocument(field)
+        ? withQuery(documentHref, {
+            [HISTORY_PARAM]: 1,
+            [VERSION_PARAM]: versionNo,
+            [RESTORE_PARAM]: field,
+          })
+        : undefined,
+    [canEditInDocument, documentHref]
+  );
   return (
     <DocumentHistoryContext.Provider value={history.host.documentHistory}>
-      {children}
-      {history.offered ? (
-        <LazyVersionHistorySheet
-          open={open}
-          onOpenChange={setOpen}
-          scope={history.scope}
-          entityLocalized
-          canRestore={canRestore && !writesRefused}
-          writesRefused={writesRefused}
-          restoreRefused={isSaving}
-          lifecycle={lifecycle}
-          editingLocale={language}
-          {...(retention === undefined ? {} : { retention })}
-        />
-      ) : null}
+      {/* Around the version on screen as well as the panel: a shared field's
+        card leads to the document as the restore list does. */}
+      <RestoreInDocumentContext.Provider value={restoreInDocument}>
+        {children}
+        {history.offered ? (
+          <LazyVersionHistorySheet
+            open={open}
+            onOpenChange={setOpen}
+            scope={history.scope}
+            entityLocalized
+            canRestore={canRestore && !writesRefused}
+            writesRefused={writesRefused}
+            restoreRefused={isSaving}
+            lifecycle={lifecycle}
+            editingLocale={language}
+            {...(retention === undefined ? {} : { retention })}
+          />
+        ) : null}
+      </RestoreInDocumentContext.Provider>
     </DocumentHistoryContext.Provider>
   );
 }
@@ -136,27 +171,15 @@ export function TranslationHistoryBody({
   children: ReactNode;
 }): JSX.Element {
   const { historicalValues } = history.host;
-  const versionActions = useVersionActions(actionsDisabled);
-  // Once the version is on screen: before that, it isn't known to be one this
-  // language can take values from.
-  const offersRestore =
-    versionActions?.restore !== undefined && !versionActions.restoreDisabled;
+  // No note on shared fields over the version: the restore list names each,
+  // with the way to the document's own restore of it.
   return (
-    <>
-      {/* Said before the list is opened: there, a shared field is shown and
-          can't be chosen. */}
-      {offersRestore ? (
-        <p className="mb-4 text-sm text-muted-foreground">
-          Shared fields are changed in the editor.
-        </p>
-      ) : null}
-      <ViewedVersionBody
-        fields={history.versionFields}
-        {...(historicalValues === null ? {} : { values: historicalValues })}
-        actionsDisabled={actionsDisabled}
-      >
-        {children}
-      </ViewedVersionBody>
-    </>
+    <ViewedVersionBody
+      fields={history.versionFields}
+      {...(historicalValues === null ? {} : { values: historicalValues })}
+      actionsDisabled={actionsDisabled}
+    >
+      {children}
+    </ViewedVersionBody>
   );
 }

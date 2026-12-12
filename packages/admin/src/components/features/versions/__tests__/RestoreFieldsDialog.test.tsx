@@ -10,9 +10,12 @@
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import { render, screen, within } from "@admin/__tests__/utils";
+import { render, screen, waitFor, within } from "@admin/__tests__/utils";
 
-import { RestoreFieldsDialog } from "../RestoreFieldsDialog";
+import {
+  RestoreFieldsDialog,
+  RestoreInDocumentContext,
+} from "../RestoreFieldsDialog";
 import type { RestoreRow } from "../restore-plan";
 
 const rows: RestoreRow[] = [
@@ -276,6 +279,25 @@ describe("RestoreFieldsDialog", () => {
     ).toBeEnabled();
   });
 
+  it("tells a screen reader that the one field asked for is chosen alone", async () => {
+    renderDialog({ only: "views" });
+
+    const status = screen.getByRole("status");
+    expect(status).toHaveAttribute("aria-live", "polite");
+    // Said into the region after it is there, so it is read.
+    await waitFor(() =>
+      expect(status).toHaveTextContent("Views. Only this field is chosen.")
+    );
+  });
+
+  it("says nothing of one field where none, or one that can't be chosen, was asked for", async () => {
+    renderDialog({ only: "secret" });
+    // Longer than the message waits, so a late one would have arrived.
+    await new Promise(resolve => setTimeout(resolve, 300));
+
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+  });
+
   it("never calls putting back a structure it cannot quote a clearing", () => {
     renderDialog({
       rows: [
@@ -349,5 +371,122 @@ describe("RestoreFieldsDialog", () => {
     expect(
       screen.getByRole("alertdialog", { name: "Restore from version 3?" })
     ).toBeInTheDocument();
+  });
+});
+
+describe("RestoreFieldsDialog, a shared field restored in the document", () => {
+  /** A shared field the page can't restore, as the translation page lists it. */
+  const price: RestoreRow = {
+    name: "price",
+    label: "Price",
+    chosen: false,
+    disabled: "read-only",
+    reason: "You can't edit this field",
+    replacesUnsaved: false,
+    shared: true,
+    value: 5,
+  };
+  const sharedHidden: RestoreRow = {
+    ...rows[2]!,
+    name: "cost",
+    label: "Cost",
+    shared: true,
+  };
+
+  function renderInPage(
+    inDocument: (field: string, versionNo: number) => string | undefined
+  ) {
+    render(
+      <RestoreInDocumentContext.Provider value={inDocument}>
+        <RestoreFieldsDialog
+          open
+          onOpenChange={vi.fn()}
+          versionNo={3}
+          rows={[rows[0]!, price, sharedHidden]}
+          language="Spanish"
+          onConfirm={vi.fn()}
+        />
+      </RestoreInDocumentContext.Provider>
+    );
+  }
+
+  it("says why, and links to the document's own restore of that field", () => {
+    const inDocument = vi.fn((field: string, versionNo: number) =>
+      field === "cost"
+        ? "/admin/never"
+        : `/admin/collections/posts/e1?history=1&version=${versionNo}&restore=${field}`
+    );
+    renderInPage(inDocument);
+
+    const box = screen.getByRole("checkbox", { name: /Price/ });
+    expect(box).toBeDisabled();
+    expect(box).not.toBeChecked();
+    const row = box.closest("li") as HTMLElement;
+    expect(
+      within(row).getByText(
+        "Shared field: it changes every language, so it is restored in the document."
+      )
+    ).toBeInTheDocument();
+    expect(within(row).queryByText("You can't edit this field")).toBeNull();
+    // In a new tab, so the page's unsaved work stays where it is.
+    const link = within(row).getByRole("link", {
+      name: "Restore in the document (opens in a new tab)",
+    });
+    expect(link).toHaveAttribute(
+      "href",
+      "/admin/collections/posts/e1?history=1&version=3&restore=price"
+    );
+    expect(link).toHaveAttribute("target", "_blank");
+    // Only for a field the page can't take: a hidden one keeps its reason and
+    // gets no link, and a chosen one is restored right here.
+    const cost = screen
+      .getByRole("checkbox", { name: /Cost/ })
+      .closest("li") as HTMLElement;
+    expect(within(cost).queryByRole("link")).toBeNull();
+    expect(
+      within(cost).getByText("Hidden: you can't read this field")
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("link")).toHaveLength(1);
+  });
+
+  it("says the fields go back into the translation page, not the language's editor", () => {
+    renderInPage(() => undefined);
+
+    expect(
+      screen.getByText(
+        /^Choose the fields to put back into the translation page\. They arrive as unsaved changes/
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Spanish editor/)).toBeNull();
+  });
+
+  it("still names the language's editor where no page provides a way to the document", () => {
+    renderDialog({ language: "Spanish" });
+
+    expect(
+      screen.getByText(
+        /^Choose the fields to put back into the Spanish editor\. They arrive as unsaved changes/
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/translation page/)).toBeNull();
+  });
+
+  it("keeps the field's own reason where the editor would not let them change it", () => {
+    renderInPage(() => undefined);
+
+    const row = screen
+      .getByRole("checkbox", { name: /Price/ })
+      .closest("li") as HTMLElement;
+    expect(
+      within(row).getByText("You can't edit this field")
+    ).toBeInTheDocument();
+    expect(within(row).queryByRole("link")).toBeNull();
+  });
+
+  it("offers nothing more where no page provides a way to the document", () => {
+    renderDialog({ rows: [rows[0]!, price] });
+
+    expect(screen.getByText("You can't edit this field")).toBeInTheDocument();
+    expect(screen.queryByRole("link")).toBeNull();
   });
 });

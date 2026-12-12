@@ -20,6 +20,9 @@ const AUTHORS = "/admin/api/collections/authors/entries";
 const ENGLISH = "Wrote the first published program.";
 const FIRST = "Escribió el primer programa.";
 const SECOND = "Escribió el primer programa publicado.";
+/** Why the Spanish restore leaves a shared field to the document. */
+const RESTORED_IN_DOCUMENT =
+  "Shared field: it changes every language, so it is restored in the document.";
 
 /** Saves an author's Spanish, published. */
 async function writeSpanish(
@@ -112,19 +115,21 @@ test("restoring Spanish writes nothing until it is saved", async ({ page }) => {
   await showFirstSpanish(page);
   // The page's own actions act on the live text, which is not on screen.
   await expect(saveButton(page)).toHaveCount(0);
-  await expect(
-    page.getByText("Shared fields are changed in the editor.")
-  ).toBeVisible();
 
   await actions(page).getByRole("button", { name: "Restore…" }).click();
   const dialog = page.getByRole("alertdialog");
   await expect(
     dialog.getByRole("checkbox", { name: "Biography" })
   ).toBeChecked();
-  // Shared, so it is named and can't be put back here.
+  // Shared, so it is named, can't be put back here, and leads to the document.
+  const articleCount = dialog.getByRole("checkbox", { name: "Article Count" });
+  await expect(articleCount).toBeDisabled();
+  await expect(articleCount).toHaveAccessibleDescription(RESTORED_IN_DOCUMENT);
   await expect(
-    dialog.getByRole("checkbox", { name: "Article Count" })
-  ).toBeDisabled();
+    dialog.getByRole("link", {
+      name: "Restore in the document (opens in a new tab)",
+    })
+  ).toBeVisible();
   await expectNoAxeViolations(page, { include: '[role="alertdialog"]' });
   await dialog.getByRole("button", { name: "Restore 1 field" }).click();
 
@@ -159,6 +164,73 @@ test("restoring Spanish writes nothing until it is saved", async ({ page }) => {
     items: { fieldSources?: Record<string, number> }[];
   };
   expect(items[0]?.fieldSources).toEqual({ bio: 2 });
+});
+
+test("a shared field is restored in the document, in a new tab, from the Spanish page", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const id = await authorSavedTwiceInSpanish(page);
+  const english = await storedIn(page, id, "en");
+
+  await gotoAdmin(page, pagePath(id));
+  await expect(biography(page)).toHaveValue(SECOND);
+  await showFirstSpanish(page);
+  await actions(page).getByRole("button", { name: "Restore…" }).click();
+  const [tab] = await Promise.all([
+    page.context().waitForEvent("page"),
+    page
+      .getByRole("alertdialog")
+      .getByRole("link", {
+        name: "Restore in the document (opens in a new tab)",
+      })
+      .click(),
+  ]);
+  // The page stays where it was, its restore list still open.
+  await expect(
+    page.getByRole("alertdialog", { name: "Restore from version 2?" })
+  ).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe(
+    `/admin/translations/collections/authors/${id}`
+  );
+
+  // The document's editor, in the default language, on the same version.
+  await expect
+    .poll(() => new URL(tab.url()).pathname, { timeout: 30_000 })
+    .toBe(`/admin/collections/authors/${id}`);
+  const dialog = tab.getByRole("alertdialog", {
+    name: "Restore from version 2?",
+  });
+  await expect(dialog).toBeVisible({ timeout: 30_000 });
+  const address = new URL(tab.url()).searchParams;
+  expect(address.get("version")).toBe("2");
+  // Asked once: the address no longer asks for the restore.
+  expect(address.get("restore")).toBeNull();
+
+  // Only the field asked for is chosen, and a screen reader is told so;
+  // Spanish's own text stays with Spanish.
+  await expect(
+    dialog.getByRole("checkbox", { name: "Article Count" })
+  ).toBeChecked();
+  await expect(
+    dialog.getByRole("checkbox", { name: "Article Count" })
+  ).toBeEnabled();
+  await expect(dialog.getByRole("checkbox", { checked: true })).toHaveCount(1);
+  await expect(dialog.getByRole("status")).toHaveText(
+    "Article Count. Only this field is chosen."
+  );
+  await expect(
+    dialog.getByRole("checkbox", { name: "Biography" })
+  ).toBeDisabled();
+  await expect(
+    dialog.getByRole("button", { name: "Restore 1 field" })
+  ).toBeEnabled();
+  await expectNoAxeViolations(tab, { include: '[role="alertdialog"]' });
+
+  // Nothing is stored by getting here.
+  expect((await storedIn(page, id, "en")).articleCount).toBe(
+    english.articleCount
+  );
 });
 
 test.describe("reading history on the page", () => {

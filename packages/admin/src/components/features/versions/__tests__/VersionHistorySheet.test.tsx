@@ -1011,6 +1011,107 @@ describe("VersionHistorySheet", () => {
     window.history.pushState({}, "", "/");
   });
 
+  /** The English editor of a translated document: Title translated, Price shared. */
+  function englishEditor() {
+    const made = fakeEditor();
+    made.editor.fields = [
+      { name: "title", type: "text", label: "Title" } as FieldConfig,
+      { name: "price", type: "number", label: "Price" } as FieldConfig,
+    ];
+    made.editor.currentValues = () => ({ title: "Now", price: 9 });
+    made.editor.translatable = new Set(["title"]);
+    made.editor.language = "English";
+    made.editor.locale = "en";
+    return made;
+  }
+
+  /** A Spanish version 3, as a translation page's "Restore in the document" names it. */
+  function spanishVersion(restore: string) {
+    window.history.pushState(
+      {},
+      "",
+      `/admin/collections/posts/e1?history=1&version=3&restore=${restore}`
+    );
+    useVersionsMock.mockReturnValue(
+      listState({
+        data: {
+          pages: [
+            {
+              items: [{ ...version(3), locale: "es" }],
+              meta: { hasNext: false },
+            },
+          ],
+        },
+      })
+    );
+    useVersionMock.mockReturnValue(
+      detailState({
+        data: { locale: "es", snapshot: { title: "Entonces", price: 5 } },
+      })
+    );
+  }
+
+  it("opens the restore list for a shared field another language's version is handed over for", async () => {
+    spanishVersion("price");
+    const { editor, apply } = englishEditor();
+
+    renderPublishing({ canRestore: true }, editor);
+
+    // Only the field asked for is chosen; the Spanish title stays with Spanish.
+    expect(
+      await screen.findByRole("checkbox", { name: /Price/ })
+    ).toBeChecked();
+    const title = screen.getByRole("checkbox", { name: /Title/ });
+    expect(title).not.toBeChecked();
+    expect(title).toBeDisabled();
+    expect(
+      screen.getByText("Restored on its language's translation page")
+    ).toBeInTheDocument();
+    expect(window.location.search).not.toContain("restore=");
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /Restore 1 field/ })
+    );
+    expect(apply).toHaveBeenCalledWith({ price: 5 }, 3, expect.any(Function));
+    window.history.pushState({}, "", "/");
+  });
+
+  it("still offers Restore… for a handed-over version after its list is cancelled", async () => {
+    spanishVersion("price");
+    const { editor } = englishEditor();
+
+    const { published } = renderPublishing({ canRestore: true }, editor);
+    expect(
+      await screen.findByRole("checkbox", { name: /Price/ })
+    ).toBeChecked();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(screen.queryByText(/Restore from version 3/)).toBeNull()
+    );
+
+    // The document's "Restore…" stays, and asks again for the same field.
+    expect(published()?.canRestore).toBe(true);
+    act(() => published()!.request());
+    expect(
+      await screen.findByRole("checkbox", { name: /Price/ })
+    ).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /Title/ })).not.toBeChecked();
+    window.history.pushState({}, "", "/");
+  });
+
+  it("drops a hand-off for a translated field of another language's version", async () => {
+    spanishVersion("title");
+    const { editor } = englishEditor();
+
+    renderPublishing({ canRestore: true }, editor);
+
+    await waitFor(() =>
+      expect(window.location.search).not.toContain("restore=")
+    );
+    expect(screen.queryByText(/Restore from version 3/)).toBeNull();
+    window.history.pushState({}, "", "/");
+  });
+
   it("puts the chosen values into the editor, never writing, and offers Undo", async () => {
     useVersionsMock.mockReturnValue(
       listState({

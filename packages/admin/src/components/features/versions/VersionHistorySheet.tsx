@@ -199,6 +199,12 @@ export function VersionHistorySheet({
   // The one field a hand-off asked for by name, chosen alone when the list
   // opens; cleared by any other way of opening it.
   const [restoreOnly, setRestoreOnly] = useState<string | undefined>();
+  // Another language's version handed over for one shared field: restoring it
+  // stays offered while that version is on screen, so a list put away is
+  // asked for again.
+  const [handedOver, setHandedOver] = useState<
+    { versionNo: number; name: string } | undefined
+  >();
   // The version being renamed, which is not necessarily the one being previewed
   // — an editor can name a row without opening it.
   const [renaming, setRenaming] = useState<number | null>(null);
@@ -209,6 +215,7 @@ export function VersionHistorySheet({
     if (!open) {
       setSelected(null);
       setConfirmingRestore(false);
+      setHandedOver(undefined);
       // The rename dialog is mounted outside the panel, so closing the panel
       // does not close it. Left set, it would stay on screen over a dismissed
       // panel, or reappear the moment the panel was reopened.
@@ -236,6 +243,7 @@ export function VersionHistorySheet({
     // The chosen version is not reset here: it lives in the address, which a
     // render must not write, and another document's address carries none.
     setConfirmingRestore(false);
+    setHandedOver(undefined);
     setRenaming(null);
   }
 
@@ -391,6 +399,8 @@ export function VersionHistorySheet({
       // The version's language, so one that holds none restores only its
       // shared fields on a translated document.
       versionLocale: detail.data.locale,
+      // And so does another language's, handed over for a shared field.
+      ...(editor.locale ? { editorLocale: editor.locale } : {}),
     });
   }, [confirmingRestore, editor, detail.data, viewedWithheld, removedFields]);
 
@@ -413,10 +423,34 @@ export function VersionHistorySheet({
     );
     if (!asked) return;
     setSearchParams({ [RESTORE_PARAM]: null }, { replace: true });
-    if (!offersRestore) return;
+    // A translation page hands over another language's version for one shared
+    // field, which changes every language and so is restored here; its
+    // translated fields stay listed and can't be chosen.
+    const sharedHandOff =
+      canRestore &&
+      editor !== undefined &&
+      asked.kind === "field" &&
+      !editor.translatable?.has(asked.name);
+    if (!offersRestore && !sharedHandOff) return;
+    if (!offersRestore && asked.kind === "field") {
+      setHandedOver({ versionNo: selected, name: asked.name });
+    }
     setRestoreOnly(asked.kind === "field" ? asked.name : undefined);
     setConfirmingRestore(true);
-  }, [open, selected, detail.data, offersRestore]);
+  }, [open, selected, detail.data, offersRestore, canRestore, editor]);
+  // Offered for the version a hand-off named, until another is on screen:
+  // leaving it forgets the hand-off, so coming back to it does not offer it.
+  useEffect(() => {
+    if (handedOver !== undefined && handedOver.versionNo !== selected) {
+      setHandedOver(undefined);
+    }
+  }, [handedOver, selected]);
+  const handedOverHere =
+    handedOver !== undefined && handedOver.versionNo === selected
+      ? handedOver
+      : undefined;
+  const restoreOffered =
+    offersRestore || (canRestore && handedOverHere !== undefined);
 
   const restoreChosen = useCallback(
     (names: string[]) => {
@@ -505,10 +539,13 @@ export function VersionHistorySheet({
   // Restoring is offered beside the version in the document, where the
   // reader is looking — but it stays THIS component's mutation, guarded by
   // this component's confirmation. Only the trigger travels.
+  // Asked again for a handed-over version, the field it was handed over for is
+  // the one chosen, as it was the first time.
+  const handedOverName = handedOverHere?.name;
   const requestRestore = useCallback(() => {
-    setRestoreOnly(undefined);
+    setRestoreOnly(handedOverName);
     setConfirmingRestore(true);
-  }, []);
+  }, [handedOverName]);
   // Clears this panel's own selection as well as the shared one, so the list
   // stops marking a row active for a version that is no longer on screen.
   // Where the panel is a page, the live document is reached by leaving history
@@ -561,7 +598,7 @@ export function VersionHistorySheet({
       // A restore puts values into an editor, so it is offered only where one
       // is there to take them.
       // And only into the editor of the version's own language.
-      canRestore: offersRestore,
+      canRestore: restoreOffered,
       request: requestRestore,
       returnToCurrent,
       // Where the page steps aside, the version is all that is on screen, so
@@ -593,7 +630,7 @@ export function VersionHistorySheet({
     openCurrentComparison,
     roomBeside,
     setRestore,
-    offersRestore,
+    restoreOffered,
   ]);
 
   // When previewing a version whose previous same-locale version has not loaded
