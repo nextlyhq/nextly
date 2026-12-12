@@ -15,12 +15,17 @@ import {
   type ReleaseZoneChoice,
 } from "./release-calendar-zones";
 import {
+  describeNeedFix,
+  describeReadiness,
   releaseRowStatus,
   releaseWhenInstant,
   releaseWhenZone,
+  summariseReadiness,
   type ReleaseRowStatus,
 } from "./release-list";
+import { describeStopReason } from "./release-problems";
 import { releaseTimeSentence, releaseTimeText } from "./release-time";
+import type { ReleaseRowReadiness } from "./ReleaseListCells";
 
 /** How many releases a column shows before it leads to the rest in the list. */
 export const RELEASE_BOARD_LIMIT = 8;
@@ -98,6 +103,62 @@ export function releaseBoardWhen(
   return text
     ? `${releaseWhenLead(status, release.scheduledAt, now)} ${releaseTimeSentence(text, zoneChoiceLabel(zone))}`
     : "Not scheduled";
+}
+
+/**
+ * A tile's one readiness line: nothing, a line still being checked, or the
+ * words, and whether they say something needs doing.
+ */
+export type ReleaseBoardReadiness =
+  | { kind: "none" }
+  | { kind: "pending" }
+  | { kind: "words"; text: string; needsAction: boolean };
+
+/**
+ * What a tile says about whether its release is ready, in the list row's own
+ * words: "All 3 ready", "1 needs a fix", "Open to check" for a release too
+ * large for the page's check, "Could not check" where the check failed. A
+ * stopped release says instead why it stopped, where one problem explains it
+ * ("Author can no longer publish 1 document"), and how many documents need a
+ * fix where none does alone.
+ *
+ * Nothing for a release in Done, which has nothing left to get ready, or one
+ * with no documents, which has nothing to check: the row says neither.
+ */
+export function releaseBoardReadiness(
+  release: Pick<Release, "state" | "memberCounts">,
+  tab: ReleaseListTab,
+  readiness: ReleaseRowReadiness
+): ReleaseBoardReadiness {
+  const total = release.memberCounts?.total ?? 0;
+  if (tab === "done" || total === 0) return { kind: "none" };
+  if (readiness.status === "pending") return { kind: "pending" };
+  const entry = readiness.status === "known" ? readiness.entry : undefined;
+  if (entry === undefined) {
+    return { kind: "words", text: "Could not check", needsAction: false };
+  }
+  if (!entry.checked) {
+    return { kind: "words", text: "Open to check", needsAction: false };
+  }
+  const summary = summariseReadiness(total, entry);
+  if (releaseRowStatus(release, tab) === "stopped") {
+    const reason = describeStopReason(entry);
+    if (reason !== null) {
+      return { kind: "words", text: reason, needsAction: true };
+    }
+  }
+  if (summary.needFix > 0) {
+    return {
+      kind: "words",
+      text: describeNeedFix(summary.needFix),
+      needsAction: true,
+    };
+  }
+  return {
+    kind: "words",
+    text: describeReadiness(summary),
+    needsAction: false,
+  };
 }
 
 /** How many of a column's releases the board does not show. */
