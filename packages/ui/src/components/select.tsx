@@ -3,6 +3,10 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { Check, ChevronDown, ChevronUp } from "lucide-react";
 import {
   forwardRef,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
   type ComponentProps,
   type ForwardRefExoticComponent,
   type PropsWithoutRef,
@@ -10,6 +14,7 @@ import {
   type JSX,
 } from "react";
 
+import { useIsomorphicLayoutEffect } from "../lib/isomorphic-layout-effect";
 import { cn } from "../lib/utils";
 import type { VariantsFn } from "../lib/variants";
 import { usePortalContainer } from "../providers/portal-provider";
@@ -125,14 +130,110 @@ const SelectTrigger: ForwardRefExoticComponent<
 
 SelectTrigger.displayName = "SelectTrigger";
 
+/**
+ * What the keyboard can reach by Tab, as the sheet's edge-tab logic counts
+ * them: enabled, in the tab order, and no Radix focus guard.
+ */
+const TABBABLE =
+  'a[href], area[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex], [contenteditable="true"]';
+
+/** Whether the keyboard can reach an element by Tab. */
+function isTabbable(element: HTMLElement): boolean {
+  return (
+    element.matches(TABBABLE) &&
+    element.tabIndex >= 0 &&
+    // `:disabled` also matches a control disabled by its `<fieldset disabled>`,
+    // which carries no `disabled` of its own for the selector above to see,
+    // and takes no focus.
+    !element.matches(":disabled") &&
+    // Radix's focus guards sit in the tab order at the page's edges, and are
+    // no control.
+    !element.hasAttribute("data-radix-focus-guard")
+  );
+}
+
+/**
+ * An open select hides the page around it from assistive technology: Radix's
+ * content effect marks every element outside the picker `aria-hidden` while
+ * it is mounted, and, unlike its menu, Select has no `modal` prop to turn
+ * that off. The page's controls stay in the tab order, so a screen reader is
+ * left with a page that is hidden but still keyboard-reachable (axe:
+ * `aria-hidden-focus`). A select is a list of choices, not a dialog, so this
+ * lifts the picker's own hiding from what a reader must reach: the elements
+ * in the tab order and the containers above them. What the page hid before
+ * the picker opened stays hidden whatever it holds — decoration an author
+ * hid, and the page-hiding a modal dialog drew behind the picker — and so
+ * does Radix's `tabindex="-1"` native select beside the trigger that mirrors
+ * the value for the form.
+ *
+ * The picker's hiding is only ever removed, never set: Radix restores what
+ * it hid on close (a no-op where this already removed the attribute), and
+ * the page returns to its pre-open state.
+ */
+function unhidePageAroundPicker(
+  preOpenHiding: ReadonlyMap<Element, string>
+): void {
+  const hidden = document.querySelectorAll<HTMLElement>('[aria-hidden="true"]');
+  for (const element of hidden) {
+    // What the page hid before the picker opened is not the picker's doing,
+    // and stays.
+    // What the page hid before the picker opened is not the picker's doing,
+    // and stays.
+    if (preOpenHiding.get(element) === "true") continue;
+    const holdsTabOrder =
+      isTabbable(element) ||
+      Array.from(element.querySelectorAll<HTMLElement>(TABBABLE)).some(
+        isTabbable
+      );
+    if (holdsTabOrder) element.removeAttribute("aria-hidden");
+  }
+}
+
 /** @public */
 function SelectContent({
   className,
   children,
   position = "popper",
+  ref,
   ...props
 }: ComponentProps<typeof SelectPrimitive.Content>): JSX.Element {
   const portalContainer = usePortalContainer();
+  const [content, setContent] = useState<HTMLDivElement | null>(null);
+  // What the page had hidden when the picker opened. The picker's element
+  // lands in a commit whose layout effects all run before its passive ones,
+  // so this snapshot is the page before Radix's content effect marks it, and
+  // the sweep after that effect lifts only the marks added on top of it. A
+  // select that has never opened records nothing.
+  const preOpenHiding = useRef<Map<Element, string> | null>(null);
+  // A caller's ref still sees the node.
+  const trackContent = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (ref) {
+        if (typeof ref === "function") ref(node);
+        else ref.current = node;
+      }
+      setContent(node);
+    },
+    [ref, setContent]
+  );
+
+  useIsomorphicLayoutEffect(() => {
+    if (content === null) {
+      preOpenHiding.current = null;
+      return;
+    }
+    const hiding = new Map<Element, string>();
+    for (const element of document.querySelectorAll("[aria-hidden]")) {
+      const value = element.getAttribute("aria-hidden");
+      if (value !== null) hiding.set(element, value);
+    }
+    preOpenHiding.current = hiding;
+  }, [content]);
+
+  useEffect(() => {
+    if (content === null) return;
+    unhidePageAroundPicker(preOpenHiding.current ?? new Map());
+  }, [content]);
 
   return (
     <SelectPrimitive.Portal container={portalContainer}>
@@ -141,6 +242,7 @@ function SelectContent({
           resolve to nothing and a long option list (timezones) renders
           unbounded, overflowing the viewport. */}
       <SelectPrimitive.Content
+        ref={trackContent}
         data-slot="select-content"
         className={cn(
           "relative bg-popover text-popover-foreground  border border-border shadow-none rounded-lg z-9999 max-h-(--radix-select-content-available-height,20rem) min-w-32 overflow-hidden data-[state=open]:animate-zoom-in-95 data-[state=closed]:animate-zoom-out-95 data-[side=bottom]:animate-slide-in-from-top-2 data-[side=left]:animate-slide-in-from-right-2 data-[side=right]:animate-slide-in-from-left-2 data-[side=top]:animate-slide-in-from-bottom-2",
