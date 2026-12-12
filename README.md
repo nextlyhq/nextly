@@ -36,9 +36,9 @@
 > [!IMPORTANT]
 > Nextly is in alpha. APIs may change before 1.0. Pin exact versions in production.
 
-Nextly is an open-source content platform for Next.js.
+Nextly is an open-source Next.js CMS with a visual page builder. It runs inside your Next.js app, keeps content in your own database, and is MIT licensed and in alpha.
 
-Developers define the content model in TypeScript, or build it in the admin with the Visual Schema Builder; either way it is the same data model. Your team then composes pages in the Visual Page Builder, translates them, keeps a version history, and schedules what goes live. MIT licensed, self-hosted: it runs inside your own Next.js app, on your own PostgreSQL or MySQL database, or on SQLite, which is great on your own machine and on a single server; on Vercel, choose PostgreSQL.
+Developers define the content model in TypeScript, or build it in the admin with the Visual Schema Builder; either way it is the same data model. Your team then composes pages in the Visual Page Builder, translates them, keeps a version history, and schedules what goes live. The database can be PostgreSQL, MySQL or SQLite. SQLite is great on your own machine and on a single server; on Vercel, choose PostgreSQL.
 
 ## Why Nextly?
 
