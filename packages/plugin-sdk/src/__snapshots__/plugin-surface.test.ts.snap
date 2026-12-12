@@ -90,6 +90,7 @@ exports[`plugin-sdk public export surface > \`./admin\` surface is unchanged 1`]
   "DocumentFieldOfType (type)",
   "DocumentFieldsOfTypeRead (type)",
   "DocumentIdentity (type)",
+  "DocumentLanguages (value)",
   "DocumentLifeStage (type)",
   "DocumentLifecycle (type)",
   "DocumentLocale (type)",
