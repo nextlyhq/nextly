@@ -226,7 +226,8 @@ export async function createNextly(
   let projectName: string | undefined;
 
   // --- Header ---
-
+  // Names the product the way the README and npm describe it, so the first
+  // line a new user sees matches what they searched for and read.
   p.intro(pc.bold(pc.cyan("Nextly")) + pc.dim(" - Open-source Next.js CMS"));
 
   // --- Step 1: Detect or prompt for project name ---
