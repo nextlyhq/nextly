@@ -2,8 +2,9 @@
  * The restore write puts an entry back exactly as it was: its id, dates,
  * author, status, first-publication time, revision and changer, in every
  * language, read back unchanged; it refuses an invalid value naming the
- * entry and the field, writing nothing; and it stores a given version
- * history as given, recording no version of its own.
+ * entry and the field, writing nothing; it stores a given version history as
+ * given, recording no version of its own; it writes over an entry the target
+ * holds, keeping its versions; and it runs no hook of any kind.
  *
  * Run on per-language storage, as every installation stores languages.
  *
@@ -40,6 +41,26 @@ import type { RestoredEntry, RestoreRun, RestoreWriteAnswer } from "../types";
 
 perLanguageStorageSuite();
 
+/** What each early stop of scheduled releases was handed, in order. */
+const { releaseStops } = vi.hoisted(() => ({
+  releaseStops: [] as unknown[],
+}));
+// Passed through to the real stop; recorded, so a case can read which
+// documents a restore handed it once the restore committed.
+vi.mock("../../../releases/early-stop", async importOriginal => {
+  const original =
+    await importOriginal<typeof import("../../../releases/early-stop")>();
+  return {
+    ...original,
+    stopReleasesHolding: async (
+      target: Parameters<typeof original.stopReleasesHolding>[0]
+    ) => {
+      releaseStops.push(target);
+      await original.stopReleasesHolding(target);
+    },
+  };
+});
+
 // Integration files share fixed system-table names, so this file keeps its
 // own slugs.
 const POSTS = "rw_posts";
@@ -56,18 +77,32 @@ let run: RestoreRun | undefined;
 
 /** The field hook phases the Single's `headline` ran, in order. */
 const singleFieldHooks: string[] = [];
+/** The field hook phases a post's `rank` ran, in order. */
+const postFieldHooks: string[] = [];
+/** The collection hook phases a post's own config declares that ran. */
+const postHooks: string[] = [];
 const recordFieldHook =
-  (phase: string) =>
+  (phases: string[], phase: string) =>
   ({ value }: { value: unknown }) => {
-    singleFieldHooks.push(phase);
+    phases.push(phase);
     return value;
   };
+/** Each field hook phase, recorded into `phases`. */
+const fieldHooksInto = (phases: string[]) => ({
+  beforeValidate: [recordFieldHook(phases, "beforeValidate")],
+  beforeChange: [recordFieldHook(phases, "beforeChange")],
+  afterChange: [recordFieldHook(phases, "afterChange")],
+});
 
 let current: TestNextly | undefined;
 afterEach(async () => {
   await current?.destroy();
   current = undefined;
   run = undefined;
+  singleFieldHooks.length = 0;
+  postFieldHooks.length = 0;
+  postHooks.length = 0;
+  releaseStops.length = 0;
 });
 
 async function boot(dialect: TestDialect): Promise<TestNextly> {
@@ -78,7 +113,11 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
       defineFieldGroup({
         slug: SEO,
         localized: true,
-        fields: [text({ name: "metaTitle", localized: true })],
+        // Shared by every language, beside the translated title.
+        fields: [
+          text({ name: "metaTitle", localized: true }),
+          number({ name: "weight" }),
+        ],
       }),
     ],
     singles: [
@@ -102,11 +141,7 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
             name: "headline",
             localized: true,
             // Records each field hook phase a save of the Single runs.
-            hooks: {
-              beforeValidate: [recordFieldHook("beforeValidate")],
-              beforeChange: [recordFieldHook("beforeChange")],
-              afterChange: [recordFieldHook("afterChange")],
-            },
+            hooks: fieldHooksInto(singleFieldHooks),
           }),
           number({ name: "year", required: true }),
         ],
@@ -118,6 +153,21 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
         localized: true,
         status: true,
         versions: { drafts: true },
+        // Hooks the collection's own config declares, recorded as they run.
+        hooks: {
+          beforeChange: [
+            ({ data }: { data?: unknown }) => {
+              postHooks.push("beforeChange");
+              return data;
+            },
+          ],
+          afterChange: [
+            ({ data }: { data?: unknown }) => {
+              postHooks.push("afterChange");
+              return data;
+            },
+          ],
+        },
         fields: [
           text({
             name: "title",
@@ -125,7 +175,10 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
             required: true,
             maxLength: 40,
           }),
-          number({ name: "rank" }),
+          // Records each field hook phase a save of a post runs.
+          number({ name: "rank", hooks: fieldHooksInto(postFieldHooks) }),
+          // A field whose column is named apart from it (`reading_time`).
+          number({ name: "readingTime" }),
           fieldGroup({ name: "seo", component: SEO }),
           // A rule that answers by language: no one sets the German note.
           text({
@@ -152,10 +205,11 @@ function runOf(): RestoreRun {
 /** `entry` written by the restore write in a transaction of its own. */
 async function restore(
   t: TestNextly,
-  entry: RestoredEntry
+  entry: RestoredEntry,
+  asRun: RestoreRun = runOf()
 ): Promise<RestoreWriteAnswer> {
   await prepareRestore([entry]);
-  return t.adapter.transaction(tx => restoreEntry(tx, entry, runOf()));
+  return t.adapter.transaction(tx => restoreEntry(tx, entry, asRun));
 }
 
 /** The table a collection's entries are stored in. */
@@ -188,7 +242,7 @@ function postInTwoLanguages(id: string): RestoredEntry {
       id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
       principalKind: null,
     },
-    values: { slug: "hello", rank: 3 },
+    values: { slug: "hello", rank: 3, readingTime: 4 },
     languages: {
       en: {
         values: { title: "Hello", seo: { metaTitle: "Hello SEO" } },
@@ -295,6 +349,125 @@ async function languageColumns(
   );
 }
 
+/** A stored row's system values, however the driver named and typed them. */
+function systemValuesOf(row: Record<string, unknown>): Record<string, unknown> {
+  return {
+    createdAt: moment(row.created_at ?? row.createdAt),
+    updatedAt: moment(row.updated_at ?? row.updatedAt),
+    firstPublishedAt: moment(row.first_published_at ?? row.firstPublishedAt),
+    changedAt: moment(row._changed_at ?? row._changedAt),
+    createdBy: row.created_by ?? row.createdBy,
+    status: row.status,
+    revision: Number(row._revision),
+    changedByKind: row._changed_by_kind,
+    changedById: row._changed_by_id,
+  };
+}
+
+/** The system values {@link systemValuesOf} reads back for `entry`. */
+function systemValuesGiven(entry: RestoredEntry): Record<string, unknown> {
+  return {
+    createdAt: entry.createdAt.getTime(),
+    updatedAt: entry.updatedAt.getTime(),
+    firstPublishedAt: entry.firstPublishedAt?.getTime(),
+    changedAt: entry.changedAt?.getTime(),
+    createdBy: entry.createdBy,
+    status: entry.status,
+    revision: entry.revision,
+    changedByKind: entry.changedBy?.kind,
+    changedById: entry.changedBy?.id,
+  };
+}
+
+/** What each language's row of `entry` keeps beside its values, as given. */
+function languageColumnsGiven(
+  entry: RestoredEntry
+): Record<string, Record<string, unknown>> {
+  return Object.fromEntries(
+    Object.entries(entry.languages).map(([locale, language]) => [
+      locale,
+      {
+        updatedAt: language.updatedAt.getTime(),
+        revision: language.revision,
+        changedByKind: language.changedBy?.kind ?? null,
+        changedById: language.changedBy?.id ?? null,
+        changedAt: language.changedAt?.getTime(),
+      },
+    ])
+  );
+}
+
+/** An entry's own row, read as stored. */
+async function postRowOf(
+  t: TestNextly,
+  id: string
+): Promise<Record<string, unknown> | undefined> {
+  const [row] = await t.adapter.select<Record<string, unknown>>(
+    await tableOf(t, POSTS),
+    { where: { and: [{ column: "id", op: "=", value: id }] } }
+  );
+  return row;
+}
+
+/** Every version row an entry or Single document has, as stored. */
+function versionRowsOf(
+  t: TestNextly,
+  id: string
+): Promise<Record<string, unknown>[]> {
+  return t.adapter.select<Record<string, unknown>>(VERSIONS_TABLE, {
+    where: { and: [{ column: "entryId", op: "=", value: id }] },
+  });
+}
+
+/**
+ * A post read back exactly as {@link postInTwoLanguages} gave it: its row's
+ * system values, each language's row and its status, and each language as a
+ * read of it returns it.
+ */
+async function expectPostAsGiven(
+  t: TestNextly,
+  dialect: TestDialect,
+  entry: RestoredEntry
+): Promise<void> {
+  const row = await postRowOf(t, entry.id);
+  expect(row).toBeDefined();
+  expect(systemValuesOf(row ?? {})).toEqual(systemValuesGiven(entry));
+  const table = await tableOf(t, POSTS);
+  const languages = await t.adapter.select<Record<string, unknown>>(
+    `${table}_locales`,
+    { where: { and: [{ column: "_parent", op: "=", value: entry.id }] } }
+  );
+  expect(
+    Object.fromEntries(
+      languages.map(language => [
+        String(language._locale),
+        { title: language.title, status: language._status },
+      ])
+    )
+  ).toEqual(
+    Object.fromEntries(
+      Object.entries(entry.languages).map(([locale, language]) => [
+        locale,
+        { title: language.values.title, status: language.status },
+      ])
+    )
+  );
+  // What each language row keeps beside its values, which its own model
+  // does not declare, so a plain select does not return it.
+  expect(
+    await languageColumns(t, dialect, `${table}_locales`, entry.id)
+  ).toEqual(languageColumnsGiven(entry));
+  for (const [locale, language] of Object.entries(entry.languages)) {
+    expect(
+      await t.nextly.findByID({ collection: POSTS, id: entry.id, locale })
+    ).toMatchObject({
+      id: entry.id,
+      ...entry.values,
+      ...language.values,
+    });
+  }
+}
+
 describe.each(getConfiguredTestDialects())("on %s", dialect => {
   it("puts an entry back in two languages, every system value as given", async () => {
     const t = await boot(dialect);
@@ -303,95 +476,8 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
 
     expect(await restore(t, entry)).toEqual({ restored: true, id });
 
-    const table = await tableOf(t, POSTS);
-    const [row] = await t.adapter.select<Record<string, unknown>>(table, {
-      where: { and: [{ column: "id", op: "=", value: id }] },
-    });
-    expect(row).toBeDefined();
-    expect({
-      createdAt: moment(row.created_at ?? row.createdAt),
-      updatedAt: moment(row.updated_at ?? row.updatedAt),
-      firstPublishedAt: moment(row.first_published_at ?? row.firstPublishedAt),
-      changedAt: moment(row._changed_at ?? row._changedAt),
-    }).toEqual({
-      createdAt: entry.createdAt.getTime(),
-      updatedAt: entry.updatedAt.getTime(),
-      firstPublishedAt: entry.firstPublishedAt?.getTime(),
-      changedAt: entry.changedAt?.getTime(),
-    });
-    expect({
-      createdBy: row.created_by ?? row.createdBy,
-      status: row.status,
-      revision: Number(row._revision ?? row.Revision),
-      changedByKind: row._changed_by_kind,
-      changedById: row._changed_by_id,
-    }).toEqual({
-      createdBy: entry.createdBy,
-      status: "published",
-      revision: 9,
-      changedByKind: "user",
-      changedById: entry.changedBy?.id,
-    });
-
-    const languages = await t.adapter.select<Record<string, unknown>>(
-      `${table}_locales`,
-      { where: { and: [{ column: "_parent", op: "=", value: id }] } }
-    );
-    const byLocale = Object.fromEntries(
-      languages.map(language => [String(language._locale), language])
-    );
-    expect(Object.keys(byLocale).sort()).toEqual(["de", "en"]);
-    expect({
-      en: byLocale.en.title,
-      enStatus: byLocale.en._status,
-      de: byLocale.de.title,
-      deStatus: byLocale.de._status,
-    }).toEqual({
-      en: "Hello",
-      enStatus: "published",
-      de: "Hallo",
-      deStatus: "draft",
-    });
-
-    // What each language row keeps beside its values, which its own model
-    // does not declare, so a plain select does not return it.
-    const kept = await languageColumns(t, dialect, `${table}_locales`, id);
-    expect(kept).toEqual({
-      de: {
-        updatedAt: entry.languages.de.updatedAt.getTime(),
-        revision: 2,
-        changedByKind: null,
-        changedById: null,
-        changedAt: entry.languages.de.changedAt?.getTime(),
-      },
-      en: {
-        updatedAt: entry.languages.en.updatedAt.getTime(),
-        revision: 4,
-        changedByKind: "user",
-        changedById: entry.languages.en.changedBy?.id,
-        changedAt: entry.languages.en.changedAt?.getTime(),
-      },
-    });
-
-    for (const [locale, title] of [
-      ["en", "Hello"],
-      ["de", "Hallo"],
-    ] as const) {
-      expect(
-        await t.nextly.findByID({ collection: POSTS, id, locale })
-      ).toMatchObject({
-        id,
-        title,
-        rank: 3,
-        seo: { metaTitle: `${title} SEO` },
-      });
-    }
-
-    const versions = await t.adapter.select<Record<string, unknown>>(
-      VERSIONS_TABLE,
-      { where: { and: [{ column: "entryId", op: "=", value: id }] } }
-    );
-    expect(versions).toEqual([]);
+    await expectPostAsGiven(t, dialect, entry);
+    expect(await versionRowsOf(t, id)).toEqual([]);
   });
 
   it("refuses a value the field refuses, naming the entry and the field, and writes nothing", async () => {
@@ -719,18 +805,22 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     ).toEqual([]);
   });
 
-  it("runs a create's hooks and records a create's events for an entry, and no version of its own", async () => {
+  it("runs no hook for an entry, before, after or in the transaction, and still records a create's events", async () => {
     const t = await boot(dialect);
-    const seen: Record<string, Record<string, unknown>[]> = {
-      beforeCreate: [],
-      afterCreate: [],
-    };
-    for (const phase of ["beforeCreate", "afterCreate"] as const) {
+    const ran: string[] = [];
+    for (const phase of [
+      "beforeCreate",
+      "beforeChange",
+      "afterCreate",
+    ] as const) {
       t.hooks.register(phase, POSTS, context => {
-        seen[phase].push({ ...(context.data as Record<string, unknown>) });
+        ran.push(phase);
         return context.data;
       });
     }
+    t.hooks.registerInTransaction(POSTS, async () => {
+      ran.push("inTransaction");
+    });
     const id = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
 
     expect(await restore(t, postInTwoLanguages(id))).toEqual({
@@ -738,10 +828,11 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       id,
     });
 
-    expect(seen.beforeCreate).toHaveLength(1);
-    expect(seen.beforeCreate[0]).toMatchObject({ title: "Hello", rank: 3 });
-    expect(seen.afterCreate).toHaveLength(1);
-    expect(seen.afterCreate[0]).toMatchObject({ id });
+    expect({ ran, fieldHooks: postFieldHooks, declared: postHooks }).toEqual({
+      ran: [],
+      fieldHooks: [],
+      declared: [],
+    });
     const events = await t.adapter.select<{
       type: string;
       resourceId: unknown;
@@ -758,22 +849,56 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     ).toContain("created");
     // The history it came with was empty, and recording the create's events
     // captured none.
-    expect(
-      await t.adapter.select(VERSIONS_TABLE, {
-        where: { and: [{ column: "entryId", op: "=", value: id }] },
-      })
-    ).toEqual([]);
+    expect(await versionRowsOf(t, id)).toEqual([]);
+    // The control: a person's create of a post runs every one of them.
+    await t.nextly.create({
+      collection: POSTS,
+      locale: "en",
+      data: { title: "Control", slug: "control", rank: 1 },
+    });
+    expect(ran).toEqual(
+      expect.arrayContaining(["beforeCreate", "afterCreate", "inTransaction"])
+    );
+    expect(postFieldHooks).toContain("beforeChange");
+    expect(postHooks).toEqual(
+      expect.arrayContaining(["beforeChange", "afterChange"])
+    );
   });
 
-  it("runs a save's hooks and records a save's events for a Single", async () => {
+  it("records the default language's status in a create's events, where it is not the entry's own", async () => {
     const t = await boot(dialect);
-    const seen: Record<string, number> = { beforeUpdate: 0, afterUpdate: 0 };
-    for (const phase of ["beforeUpdate", "afterUpdate"] as const) {
+    const id = "2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d";
+    const entry = postInTwoLanguages(id);
+
+    expect(
+      await restore(t, { ...entry, status: "draft", firstPublishedAt: null })
+    ).toEqual({ restored: true, id });
+
+    const events = await t.adapter.select<{
+      type: string;
+      resourceId: unknown;
+    }>("nextly_events");
+    expect(
+      events.filter(event => event.resourceId === id).map(event => event.type)
+    ).toContain("entry.published");
+  });
+
+  it("runs no hook for a Single, and still records a save's events", async () => {
+    const t = await boot(dialect);
+    const ran: string[] = [];
+    for (const phase of [
+      "beforeUpdate",
+      "beforeChange",
+      "afterUpdate",
+    ] as const) {
       t.hooks.register(phase, `single:${SITE}`, context => {
-        seen[phase] += 1;
+        ran.push(phase);
         return context.data;
       });
     }
+    t.hooks.registerInTransaction(`single:${SITE}`, async () => {
+      ran.push("inTransaction");
+    });
     const id = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e";
     const base = postInTwoLanguages(id);
     const { createdBy: _author, ...rest } = base;
@@ -791,7 +916,10 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       })
     ).toEqual({ restored: true, id });
 
-    expect(seen).toEqual({ beforeUpdate: 1, afterUpdate: 1 });
+    expect({ ran, fieldHooks: singleFieldHooks }).toEqual({
+      ran: [],
+      fieldHooks: [],
+    });
     const events = await t.adapter.select<{
       type: string;
       resourceId: unknown;
@@ -799,9 +927,19 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(
       events.filter(event => event.resourceId === id).map(event => event.type)
     ).toContain("single.updated");
+    // The control: a person's save of the Single runs them.
+    await t.nextly.updateSingle({
+      slug: SITE,
+      locale: "en",
+      data: { headline: "Control", year: 2025, _overwrite: true },
+    });
+    expect(ran).toEqual(
+      expect.arrayContaining(["beforeUpdate", "afterUpdate"])
+    );
+    expect(singleFieldHooks).toContain("beforeChange");
   });
 
-  it("refuses an entry whose id or slug the collection already holds, naming it, and writes nothing", async () => {
+  it("refuses an entry whose slug another entry holds, naming it, and writes nothing", async () => {
     const t = await boot(dialect);
     const id = "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f";
     expect(await restore(t, postInTwoLanguages(id))).toEqual({
@@ -809,23 +947,131 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       id,
     });
 
-    expect(await restore(t, postInTwoLanguages(id))).toMatchObject({
-      restored: false,
-      entry: { kind: "collection", slug: POSTS, id },
-      issues: [{ path: "id", code: "DUPLICATE", locale: null }],
-    });
     const other = "4d5e6f7a-8b9c-4d0e-9f1a-2b3c4d5e6f7a";
     expect(await restore(t, postInTwoLanguages(other))).toMatchObject({
       restored: false,
       entry: { kind: "collection", slug: POSTS, id: other },
       issues: [{ path: "slug", code: "DUPLICATE", locale: null }],
     });
-    const table = await tableOf(t, POSTS);
+    expect(await postRowOf(t, other)).toBeUndefined();
+  });
+
+  it("writes over an entry the collection holds, edited twice since: keeps its versions, adds the ones it lacks, and records one version per language naming the run", async () => {
+    const t = await boot(dialect);
+    const id = "3e4f5a6b-7c8d-4e9f-8a0b-1c2d3e4f5a6b";
+    const author = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+    // The backup's history: one version in each language.
+    const history = (["en", "de"] as const).map((locale, index) => ({
+      versionNo: index + 1,
+      status: "draft",
+      locale,
+      snapshot: { title: `backup ${locale}` },
+      label: null,
+      sourceVersionNo: null,
+      createdBy: author,
+      createdAt: at(`2023-0${index + 1}-01T10:00:00.000Z`),
+      updatedAt: at(`2023-0${index + 1}-01T10:00:00.000Z`),
+    }));
+    const backup = { ...postInTwoLanguages(id), versions: history };
+    expect(await restore(t, backup)).toEqual({ restored: true, id });
+    // Edited twice since the backup, each a version of its own, and a value
+    // the backup never had.
+    for (const title of ["Edited once", "Edited twice"]) {
+      await t.nextly.update({
+        collection: POSTS,
+        id,
+        locale: "en",
+        data: {
+          title,
+          rank: 99,
+          readingTime: 12,
+          status: "published",
+          _overwrite: true,
+        },
+      });
+    }
+    const numbersOf = async () =>
+      (await versionRowsOf(t, id))
+        .filter(row => row.versionNo != null)
+        .map(row => Number(row.versionNo))
+        .sort((a, b) => a - b);
+    const edited = await numbersOf();
+    expect(edited.length).toBeGreaterThan(2);
+    // The target lost its first version since (retention would prune it).
+    await t.adapter.delete(VERSIONS_TABLE, {
+      and: [
+        { column: "entryId", op: "=", value: id },
+        { column: "versionNo", op: "=", value: 1 },
+      ],
+    });
+    // The backup, without the value it never held.
+    const { readingTime: _never, ...values } = backup.values;
+
     expect(
-      await t.adapter.select(table, {
-        where: { and: [{ column: "id", op: "=", value: other }] },
+      await restore(t, { ...backup, values }, { ...runOf(), runId: "run-2" })
+    ).toEqual({ restored: true, id });
+
+    await expectPostAsGiven(t, dialect, { ...backup, values });
+    const restoredRow = await postRowOf(t, id);
+    expect(restoredRow?.reading_time ?? restoredRow?.readingTime ?? null).toBe(
+      null
+    );
+    const rows = await versionRowsOf(t, id);
+    const newest = Math.max(...edited);
+    // Every version it held is kept, the one it lacked is back, and one
+    // version per language, after them all, names the run and the person.
+    expect(await numbersOf()).toEqual([...edited, newest + 1, newest + 2]);
+    expect(
+      rows
+        .filter(row => Number(row.versionNo) > newest)
+        .map(row => ({
+          locale: row.locale,
+          run: row.importRunId,
+          by: row.createdBy,
+        }))
+        .sort((a, b) => String(a.locale).localeCompare(String(b.locale)))
+    ).toEqual([
+      { locale: "de", run: "run-2", by: runOf().person.id },
+      { locale: "en", run: "run-2", by: runOf().person.id },
+    ]);
+    expect(
+      rows.find(row => Number(row.versionNo) === 1)?.importRunId ?? null
+    ).toBeNull();
+    const events = await t.adapter.select<{
+      type: string;
+      resourceId: unknown;
+    }>("nextly_events");
+    expect(
+      events.filter(event => event.resourceId === id).map(event => event.type)
+    ).toContain("entry.updated");
+    // Handed to the early stop once committed, as a save of it is.
+    await vi.waitFor(() =>
+      expect(releaseStops).toContainEqual({
+        documents: [{ scopeKind: "collection", scopeSlug: POSTS, entryId: id }],
       })
-    ).toEqual([]);
+    );
+  });
+
+  it("puts back a field group whose shared fields come with the shared values, in every language", async () => {
+    const t = await boot(dialect);
+    const id = "4f5a6b7c-8d9e-4f0a-9b1c-2d3e4f5a6b7c";
+    const entry = postInTwoLanguages(id);
+
+    expect(
+      await restore(t, {
+        ...entry,
+        values: { ...entry.values, seo: { weight: 5 } },
+      })
+    ).toEqual({ restored: true, id });
+
+    for (const [locale, metaTitle] of [
+      ["en", "Hello SEO"],
+      ["de", "Hallo SEO"],
+    ] as const) {
+      expect(
+        await t.nextly.findByID({ collection: POSTS, id, locale })
+      ).toMatchObject({ seo: { metaTitle, weight: 5 } });
+    }
   });
 
   it("refuses a slug a person's create would store changed, naming it, and writes nothing", async () => {
@@ -873,7 +1119,7 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     });
   });
 
-  it("refuses a Single's given history where it holds those versions already, and keeps an earlier document's history under its own id", async () => {
+  it("writes over the document a Single holds under the same id, keeping its versions and adding one per language for the run; a document new to it stores its history as given", async () => {
     const t = await boot(dialect);
     const base = postInTwoLanguages("0c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f");
     const { createdBy: _author, ...rest } = base;
@@ -902,32 +1148,42 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     const first = "0c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f";
     const second = "1d2e3f4a-5b6c-4d7e-9f8a-0b1c2d3e4f5a";
     const versionsOf = async (id: string) =>
-      (
-        await t.adapter.select<{ versionNo: unknown }>(VERSIONS_TABLE, {
-          where: { and: [{ column: "entryId", op: "=", value: id }] },
-        })
-      )
-        .map(row => Number(row.versionNo))
-        .sort();
+      (await versionRowsOf(t, id))
+        .map(row => ({
+          versionNo: Number(row.versionNo),
+          run: row.importRunId ?? null,
+        }))
+        .sort((a, b) => a.versionNo - b.versionNo);
 
     expect(await restore(t, single(first))).toEqual({
       restored: true,
       id: first,
     });
-    expect(await restore(t, single(first))).toMatchObject({
-      restored: false,
-      entry: { kind: "single", slug: SITE, id: first },
-      issues: [
-        { path: "versions.0", code: "DUPLICATE" },
-        { path: "versions.1", code: "DUPLICATE" },
+    // The Single lost its second version since.
+    await t.adapter.delete(VERSIONS_TABLE, {
+      and: [
+        { column: "entryId", op: "=", value: first },
+        { column: "versionNo", op: "=", value: 2 },
       ],
     });
+    expect(
+      await restore(t, single(first), { ...runOf(), runId: "run-2" })
+    ).toEqual({ restored: true, id: first });
+    expect(await versionsOf(first)).toEqual([
+      { versionNo: 1, run: null },
+      { versionNo: 2, run: null },
+      { versionNo: 3, run: "run-2" },
+    ]);
+
     expect(await restore(t, single(second))).toEqual({
       restored: true,
       id: second,
     });
-    expect(await versionsOf(first)).toEqual([1, 2]);
-    expect(await versionsOf(second)).toEqual([1, 2]);
+    expect(await versionsOf(first)).toHaveLength(3);
+    expect(await versionsOf(second)).toEqual([
+      { versionNo: 1, run: null },
+      { versionNo: 2, run: null },
+    ]);
   });
 
   it("refuses a Single missing a required value, since it replaces the whole document", async () => {
@@ -949,35 +1205,6 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       restored: false,
       issues: [{ path: "year", code: "REQUIRED", locale: "en" }],
     });
-  });
-
-  it("hands a Single's save hooks the document it replaces as a save reads it", async () => {
-    const t = await boot(dialect);
-    const base = postInTwoLanguages("3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a");
-    const { createdBy: _author, versions: _none, ...rest } = base;
-    const single = (id: string, headline: string): RestoredEntry => ({
-      ...rest,
-      id,
-      kind: "single",
-      slug: SITE,
-      values: { title: "Site", slug: SITE, year: 2024 },
-      languages: { en: { ...base.languages.en, values: { headline } } },
-    });
-    expect(
-      await restore(t, single("3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a", "First"))
-    ).toMatchObject({ restored: true });
-    const original: unknown[] = [];
-    t.hooks.register("beforeUpdate", `single:${SITE}`, context => {
-      original.push(context.originalData);
-      return context.data;
-    });
-
-    expect(
-      await restore(t, single("4e5f6a7b-8c9d-4e0f-9a1b-2c3d4e5f6a7b", "Second"))
-    ).toMatchObject({ restored: true });
-    expect(original).toEqual([
-      expect.objectContaining({ headline: "First", year: 2024 }),
-    ]);
   });
 
   it("refuses a given version whose source version is in no history", async () => {
@@ -1032,39 +1259,10 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(await restore(t, withNotes({}))).toEqual({ restored: true, id });
   });
 
-  it("refuses a slug a before hook changes to one the collection holds, naming it", async () => {
+  it("names the document a Single replaced in its event, and hands the replaced document to the early stop", async () => {
     const t = await boot(dialect);
-    expect(
-      await restore(
-        t,
-        postInTwoLanguages("7b8c9d0e-1f2a-4b3c-8d4e-5f6a7b8c9d0e")
-      )
-    ).toMatchObject({ restored: true });
-    // The restored entry's own slug is free; the hook changes it to the taken one.
-    t.hooks.register("beforeCreate", POSTS, context => ({
-      ...(context.data as Record<string, unknown>),
-      slug: "hello",
-    }));
-    const id = "8c9d0e1f-2a3b-4c4d-9e5f-6a7b8c9d0e1f";
-    const entry = postInTwoLanguages(id);
-
-    expect(
-      await restore(t, { ...entry, values: { ...entry.values, slug: "free" } })
-    ).toMatchObject({
-      restored: false,
-      issues: [{ path: "slug", code: "DUPLICATE", locale: null }],
-    });
-    const table = await tableOf(t, POSTS);
-    expect(
-      await t.adapter.select(table, {
-        where: { and: [{ column: "id", op: "=", value: id }] },
-      })
-    ).toEqual([]);
-  });
-
-  it("runs a Single's field hooks and names the document it replaced in its event", async () => {
-    const t = await boot(dialect);
-    const base = postInTwoLanguages("9a0b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d");
+    const first = "9a0b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d";
+    const base = postInTwoLanguages(first);
     const { createdBy: _author, versions: _none, ...rest } = base;
     const single = (id: string, headline: string): RestoredEntry => ({
       ...rest,
@@ -1074,21 +1272,15 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       values: { title: "Site", slug: SITE, year: 2024 },
       languages: { en: { ...base.languages.en, values: { headline } } },
     });
-    expect(
-      await restore(t, single("9a0b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d", "First"))
-    ).toMatchObject({ restored: true });
-    singleFieldHooks.length = 0;
+    expect(await restore(t, single(first, "First"))).toMatchObject({
+      restored: true,
+    });
     const second = "0b1c2d3e-4f5a-4b6c-9d7e-8f9a0b1c2d3e";
 
     expect(await restore(t, single(second, "Second"))).toMatchObject({
       restored: true,
     });
 
-    expect(singleFieldHooks).toEqual([
-      "beforeValidate",
-      "beforeChange",
-      "afterChange",
-    ]);
     const events = await t.adapter.select<{
       type: string;
       resourceId: unknown;
@@ -1100,6 +1292,15 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     // The replaced document's headline is in the event, beside the new one.
     expect(JSON.stringify(updated?.payload)).toContain("First");
     expect(JSON.stringify(updated?.payload)).toContain("Second");
+    // A scheduled release holding the replaced document is checked once the
+    // restore commits, as one holding a saved Single is.
+    await vi.waitFor(() =>
+      expect(releaseStops).toContainEqual({
+        documents: expect.arrayContaining([
+          { scopeKind: "single", scopeSlug: SITE, entryId: first },
+        ]),
+      })
+    );
   });
 
   it("puts back a Single whose only translated content is a field group, in two languages", async () => {
@@ -1115,7 +1316,8 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
         slug: BANNER,
         status: null,
         firstPublishedAt: null,
-        values: { title: "Banner", slug: BANNER, rank: 1 },
+        // The field group's shared field comes with the shared values.
+        values: { title: "Banner", slug: BANNER, rank: 1, seo: { weight: 2 } },
         languages: {
           en: {
             ...base.languages.en,
@@ -1136,7 +1338,7 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       ["de", "Hallo"],
     ] as const) {
       expect(await t.nextly.findSingle({ slug: BANNER, locale })).toMatchObject(
-        { id, rank: 1, seo: { metaTitle } }
+        { id, rank: 1, seo: { metaTitle, weight: 2 } }
       );
     }
   });

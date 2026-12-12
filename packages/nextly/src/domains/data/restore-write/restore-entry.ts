@@ -2,7 +2,10 @@
  * The restore write: one entry or Single written back exactly as it was,
  * inside the caller's transaction. Its id, dates, author, status marker,
  * revision and last changer are kept as given, in every language, and its
- * version history is stored as given.
+ * version history only grows: the versions the target lacks are added, and
+ * one the target holds is kept. It runs no collection, Single or field hook,
+ * before, after or inside the transaction; validation and field access are
+ * judged as for a person's write.
  *
  * Internal to core. The import engine is its only caller, and judges
  * permissions and approvals before it writes; nothing exports this from the

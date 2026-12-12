@@ -328,8 +328,9 @@ export interface InsertVersionInput {
   changedParts?: ChangedParts | null;
   createdBy?: string | null;
   /**
-   * The run that imported this version, on the one version an entry brought
-   * in with no history of its own records. Absent: not imported.
+   * The run a restore or import recorded this version for: on the version an
+   * entry brought in with no history of its own records, and on the one an
+   * entry the run wrote over records. Absent: no run recorded it.
    */
   importRunId?: string | null;
 }

@@ -158,14 +158,14 @@ import {
   restoreIssuesOf,
 } from "../../data/restore-write/restored-columns";
 import {
-  documentsAfterHooks,
   restoreBuckets,
   restoredDocuments,
   type RestoredDocument,
 } from "../../data/restore-write/restored-documents";
 import {
-  historyClashes,
   insertRestoredLanguageRow,
+  restoredHistory,
+  type RunVersion,
   storeRestoredHistory,
 } from "../../data/restore-write/restored-rows";
 import { restoredStatusIssues } from "../../data/restore-write/restored-status";
@@ -7394,11 +7394,22 @@ export class SingleMutationService extends BaseService {
    * its rows in each language, its field groups and its links are removed,
    * under the Single's creation lock (`readSingleForCreation`), and the given
    * document is written in their place. Its id, dates, status marker,
-   * revision and last changer are kept as given in every language, and its
-   * history is stored as given. Values are refused as a collection entry's
-   * are (`CollectionMutationService.restoreEntryOnTx`): what a person's save
+   * revision and last changer are kept as given in every language. Values are
+   * refused as a collection entry's are
+   * (`CollectionMutationService.restoreEntryOnTx`): what a person's save
    * would refuse, and what it would change in silence. A refusal writes
    * nothing.
+   *
+   * It runs no hook: no Single or field hook before or after the write, and
+   * no in-transaction handler. What it records of the write is recorded in
+   * one place, `recordRestoredSingleSave`.
+   *
+   * History only grows. Where the Single holds the same document (the same
+   * id), its versions are kept, the given versions its history lacks are
+   * added, and one version in each language records the run. A document new
+   * to it stores its given history as given, or, given none, one version in
+   * each language marked as imported by the run; a document it replaces keeps
+   * its history under its own id.
    *
    * Asked without the restore write's key, it refuses before it reads
    * anything.
@@ -7442,57 +7453,17 @@ export class SingleMutationService extends BaseService {
       restoreBuckets(companion, singleMeta.fields, translated)
     );
     if ("issues" in shaped) return refused(shaped.issues);
-    const historyTaken = await historyClashes(
-      tx,
-      { scopeKind: "single", scopeSlug: slug, entryId: id },
-      entry.versions
-    );
+    const { documents } = shaped;
+    const ref = { scopeKind: "single" as const, scopeSlug: slug, entryId: id };
+    const history = await restoredHistory(tx, ref, entry.versions);
     const statuses = restoredStatusIssues(entry, {
       governed: workflowAttachedTo("single", slug) !== undefined,
       lifecycle: hasLifecycle(singleMeta),
       perLanguage: companion?.hasStatus === true,
     });
-    if (historyTaken.length + statuses.length > 0) {
-      return refused([...historyTaken, ...statuses]);
+    if (history.issues.length + statuses.length > 0) {
+      return refused([...history.issues, ...statuses]);
     }
-    // Who may set each value is a precondition: judged on the documents as
-    // given, before any hook runs, so a value refused runs none.
-    const refusedAsGiven = await this.restoreSingleIssues(tx, {
-      singleMeta,
-      id,
-      companion,
-      documents: shaped.documents,
-      person: run.person,
-      accessOnly: true,
-    });
-    if (refusedAsGiven.length > 0) return refused(refusedAsGiven);
-    // The document the Single holds, locked, which the restore replaces: its
-    // save hooks are handed it as a save reads it, in the default language.
-    const held = await readSingleForCreation<Record<string, unknown>>(
-      tx,
-      singleMeta
-    );
-    const sharedContext: Record<string, unknown> = {};
-    const hookCall: SingleBeforeHookCall = {
-      slug,
-      id: held ? String(held.id) : id,
-      originalData: held
-        ? await this.restoredSingleDocument(
-            tx,
-            singleMeta,
-            companion,
-            String(held.id),
-            this.localization?.defaultLocale
-          )
-        : {},
-      user: run.person,
-      context: sharedContext,
-      req: resolveRequestFacts(undefined),
-    };
-    const documents = await this.runRestoreSingleBeforeHooks(
-      shaped.documents,
-      hookCall
-    );
     const issues = await this.restoreSingleIssues(tx, {
       singleMeta,
       id,
@@ -7501,13 +7472,25 @@ export class SingleMutationService extends BaseService {
       person: run.person,
     });
     if (issues.length > 0) return refused(issues);
-    if (held) {
-      await this.removeSingleDocument(
-        tx,
-        singleMeta,
-        companion,
-        String(held.id)
-      );
+    // The document the Single holds, locked, which the restore replaces: read
+    // as a save reads it, in the default language, for its event to name.
+    const held = await readSingleForCreation<Record<string, unknown>>(
+      tx,
+      singleMeta
+    );
+    const heldId = held ? String(held.id) : null;
+    const previous =
+      heldId === null
+        ? null
+        : await this.restoredSingleDocument(
+            tx,
+            singleMeta,
+            companion,
+            heldId,
+            this.localization?.defaultLocale
+          );
+    if (heldId !== null) {
+      await this.removeSingleDocument(tx, singleMeta, companion, heldId);
     }
     await this.writeRestoredSingle(tx, {
       entry,
@@ -7527,27 +7510,45 @@ export class SingleMutationService extends BaseService {
       fields: singleMeta.fields,
       companion,
     });
+    await storeRestoredHistory(tx, ref, history.missing);
+    // A version naming the run, in each language: of the same document the
+    // Single held, after every version it keeps; of one new to it, only where
+    // it came with no history of its own.
+    const sameDocument = heldId === id;
+    const runVersions =
+      sameDocument || entry.versions === undefined
+        ? await this.recordRunSingleVersions(tx, {
+            singleMeta,
+            companion,
+            id,
+            documents,
+            run,
+          })
+        : [];
     await this.recordRestoredSingleSave(tx, {
       singleMeta,
       companion,
       id,
       locale: documents[0]?.locale ?? null,
       status: entry.status ?? null,
-      hookCall,
+      previous,
+      sameDocument,
+      runVersions,
+      person: run.person,
     });
-    if (entry.versions === undefined) {
-      await this.recordImportedSingleVersions(tx, {
-        singleMeta,
-        companion,
-        id,
-        documents,
-        run,
-      });
-    } else {
-      await storeRestoredHistory(
-        tx,
-        { scopeKind: "single", scopeSlug: slug, entryId: id },
-        entry.versions
+    // As a save of the Single hands it to the early stop once it is durable:
+    // a scheduled release holding the document this replaced may now have a
+    // hard problem, and is stopped then rather than at its instant.
+    if (heldId !== null) {
+      const documentIds = [...new Set([heldId, id])];
+      await this.afterCommit(() =>
+        stopReleasesHolding({
+          documents: documentIds.map(entryId => ({
+            scopeKind: "single" as const,
+            scopeSlug: slug,
+            entryId,
+          })),
+        })
       );
     }
     return { restored: true, id };
@@ -7611,11 +7612,6 @@ export class SingleMutationService extends BaseService {
       companion: CompanionSchema | null;
       documents: readonly RestoredDocument[];
       person: UserContext;
-      /**
-       * Only who may set each value: what is asked of the documents as given,
-       * before any hook runs.
-       */
-      accessOnly?: boolean;
     }
   ): Promise<RestoreIssue[]> {
     const { singleMeta, person } = args;
@@ -7658,9 +7654,7 @@ export class SingleMutationService extends BaseService {
               passes,
               "Single"
             )),
-            ...(args.accessOnly
-              ? []
-              : await this.restoredSingleValueIssues(tx, args, document)),
+            ...(await this.restoredSingleValueIssues(tx, args, document)),
           ]
         ))
       );
@@ -7903,9 +7897,12 @@ export class SingleMutationService extends BaseService {
       ? await withComponentShapes(companion.localizedFields, tx.getDrizzle())
       : [];
     for (const [index, document] of args.documents.entries()) {
+      // Each language's whole document: its shared values go on the row in
+      // the first alone, and its field groups hold their shared fields
+      // beside the language's own in every language.
       const shaped = await this.shapeRestoredSingleValues(
         tx,
-        index === 0 ? document.values : document.ownValues,
+        document.values,
         singleMeta
       );
       const split = companion
@@ -8001,49 +7998,6 @@ export class SingleMutationService extends BaseService {
           write: this.restoredSingleWrite(tx, args.singleMeta.slug, locale),
         })
     );
-  }
-
-  /**
-   * The save hooks a person's save of a Single runs before it is written,
-   * run on the restored default-language document: the operation's, the
-   * save's, and the change's. What they return is what is validated and
-   * written; each other language keeps its own values, laid over it.
-   */
-  private async runRestoreSingleBeforeHooks(
-    documents: readonly RestoredDocument[],
-    hookCall: SingleBeforeHookCall
-  ): Promise<RestoredDocument[]> {
-    const [first] = documents;
-    if (!first) return [];
-    let data = await runSingleBeforeOperation(
-      this.hookRegistry,
-      hookCall,
-      detachData(first.values)
-    );
-    data = await runSingleBeforeHooks(
-      this.hookRegistry,
-      "beforeUpdate",
-      hookCall,
-      data
-    );
-    const fieldHook = (phase: "beforeValidate" | "beforeChange") =>
-      runFieldHooks({
-        kind: "single",
-        slug: hookCall.slug,
-        phase,
-        data,
-        operation: "update",
-        user: hookCall.user,
-      });
-    await fieldHook("beforeValidate");
-    data = await runSingleBeforeHooks(
-      this.hookRegistry,
-      "beforeChange",
-      hookCall,
-      data
-    );
-    await fieldHook("beforeChange");
-    return documentsAfterHooks(documents, data);
   }
 
   /**
@@ -8179,11 +8133,12 @@ export class SingleMutationService extends BaseService {
   }
 
   /**
-   * What a person's save of a Single records once it is written, recorded
-   * for a restored one: its history's "created" for the document it now
-   * holds, the activity trail's save, its webhook event and its after hooks.
-   * Not the version a save captures: a restore stores its history as given,
-   * or records it as imported.
+   * What the restore write records of a Single once its rows and versions
+   * are written, recorded here and nowhere else, so a run can hold it as
+   * one: its history (a save for each version the run recorded where it
+   * wrote over the same document, "created" for a document new to it), the
+   * activity trail's save, and its webhook event, naming the document it
+   * replaced. No hook runs here.
    */
   private async recordRestoredSingleSave(
     tx: TransactionContext,
@@ -8193,24 +8148,46 @@ export class SingleMutationService extends BaseService {
       id: string;
       locale: string | null;
       status: string | null;
-      hookCall: SingleBeforeHookCall;
+      /** The document the restore replaced, as a save reads it; null for none. */
+      previous: Record<string, unknown> | null;
+      /** Whether the Single held this same document before the restore. */
+      sameDocument: boolean;
+      runVersions: readonly RunVersion[];
+      person: UserContext;
     }
   ): Promise<void> {
-    const { singleMeta, id, hookCall } = args;
+    const { singleMeta, id, person } = args;
     const slug = singleMeta.slug;
-    const person = hookCall.user;
     const actor = actorForWrite(null, person);
-    await recordWriteEvent(
-      tx,
-      { adapter: this.adapter },
-      {
-        subject: { kind: "single", slug, id },
-        kind: "created",
-        actor,
-        personName: person?.name ?? null,
-        toState: args.status,
+    const subject = { kind: "single" as const, slug, id };
+    if (args.sameDocument) {
+      for (const version of args.runVersions) {
+        await recordSaveEvent(
+          tx,
+          { adapter: this.adapter },
+          {
+            subject,
+            actor,
+            personName: person.name ?? null,
+            locale: version.locale,
+            toState: args.status,
+            versionNo: version.versionNo,
+          }
+        );
       }
-    );
+    } else {
+      await recordWriteEvent(
+        tx,
+        { adapter: this.adapter },
+        {
+          subject,
+          kind: "created",
+          actor,
+          personName: person.name ?? null,
+          toState: args.status,
+        }
+      );
+    }
     await recordSingleSaveActivity(tx, {
       slug,
       entryId: id,
@@ -8218,69 +8195,46 @@ export class SingleMutationService extends BaseService {
       locale: args.locale,
       actor,
     });
-    const document = await this.restoredSingleDocument(
-      tx,
-      singleMeta,
-      args.companion,
-      id,
-      args.locale ?? undefined
-    );
-    if (isOutboxRecordingActive("single", slug)) {
-      await recordMutationEvent(tx, {
-        type: "single.updated",
-        resource: {
-          kind: "single",
-          slug,
-          id,
-          ...(args.locale === null ? {} : { locale: args.locale }),
-        },
-        data: document,
-        // The document the restore replaced, as the hooks were handed it.
-        previous:
-          Object.keys(hookCall.originalData).length > 0
-            ? hookCall.originalData
-            : null,
-        fields: await expandComponentFields(
-          singleMeta.fields,
-          async componentSlug =>
-            this.fieldGroupDataService
-              ? await this.fieldGroupDataService.getComponentFields(
-                  componentSlug,
-                  tx.getDrizzle()
-                )
-              : null
-        ),
-        actor,
-      });
-    }
-    await runSingleAfterUpdateHooks(this.hookRegistry, {
-      slug,
-      data: document,
-      originalData: hookCall.originalData,
-      user: person,
-      context: hookCall.context,
-      req: hookCall.req,
-    });
-    // Once the write is durable, as a Single's save runs them.
-    await this.afterCommitOver(document, committed =>
-      runFieldHooks({
+    if (!isOutboxRecordingActive("single", slug)) return;
+    await recordMutationEvent(tx, {
+      type: "single.updated",
+      resource: {
         kind: "single",
         slug,
-        phase: "afterChange",
-        data: committed,
-        operation: "update",
-        user: person,
-      })
-    );
+        id,
+        ...(args.locale === null ? {} : { locale: args.locale }),
+      },
+      data: await this.restoredSingleDocument(
+        tx,
+        singleMeta,
+        args.companion,
+        id,
+        args.locale ?? undefined
+      ),
+      previous: args.previous,
+      fields: await expandComponentFields(
+        singleMeta.fields,
+        async componentSlug =>
+          this.fieldGroupDataService
+            ? await this.fieldGroupDataService.getComponentFields(
+                componentSlug,
+                tx.getDrizzle()
+              )
+            : null
+      ),
+      actor,
+    });
   }
 
   /**
-   * The versions a Single brought in with no history of its own records: one
-   * in each language it has, read back as written, each made by the person
-   * the run is for and marked as imported by the run. Where the Single keeps
-   * no history, none.
+   * The versions that name the run, one in each language of the Single's
+   * document, read back as written: each made by the person the run is for
+   * and marked with the run. Recorded for the same document the Single held,
+   * after every version it keeps, and for a document new to it that came
+   * with no history (marked as imported). Where the Single keeps no history,
+   * none.
    */
-  private async recordImportedSingleVersions(
+  private async recordRunSingleVersions(
     tx: TransactionContext,
     args: {
       singleMeta: DynamicSingleRecord;
@@ -8289,10 +8243,11 @@ export class SingleMutationService extends BaseService {
       documents: readonly RestoredDocument[];
       run: RestoreRun;
     }
-  ): Promise<void> {
+  ): Promise<RunVersion[]> {
     const { singleMeta, companion, id } = args;
-    if (!singleMeta.versions?.enabled) return;
+    if (!singleMeta.versions?.enabled) return [];
     const fields = singleMeta.fields;
+    const recorded: RunVersion[] = [];
     for (const document of args.documents) {
       const { parentRow, components, resolve } =
         await this.readRestoredSingleParts(
@@ -8302,7 +8257,7 @@ export class SingleMutationService extends BaseService {
           id,
           document.locale ?? undefined
         );
-      await captureInTx(tx, this.versionCapture, {
+      const { versionNo } = await captureInTx(tx, this.versionCapture, {
         lifecycle: hasLifecycle(singleMeta),
         ref: { scopeKind: "single", scopeSlug: singleMeta.slug, entryId: id },
         contentStatus: parentRow.status,
@@ -8318,10 +8273,12 @@ export class SingleMutationService extends BaseService {
         importRunId: args.run.runId,
         locale: document.locale,
         changedParts: partsCreated(document.locale),
-        // No retention here: each language's imported version is kept, as on
-        // a collection entry.
+        // No retention here: each language's version is kept, and none the
+        // document held before is pruned by them, as on a collection entry.
       });
+      recorded.push({ locale: document.locale, versionNo });
     }
+    return recorded;
   }
 
   /**

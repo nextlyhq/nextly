@@ -75,7 +75,7 @@ export const nextlyVersionsMysql = mysqlTable(
     // The parts this version changed, as the PostgreSQL schema says.
     changedLocales: json("changed_locales").$type<string[]>(),
     sharedChanged: boolean("shared_changed"),
-    // The run that imported this version, as the PostgreSQL schema says.
+    // The run that recorded this version, as the PostgreSQL schema says.
     importRunId: varchar("import_run_id", { length: 191 }),
   },
   table => [

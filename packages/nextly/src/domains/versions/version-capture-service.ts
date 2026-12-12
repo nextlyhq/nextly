@@ -41,7 +41,7 @@ export interface CaptureInput {
   status: RecordedVersionStatus;
   snapshot: unknown;
   createdBy?: string | null;
-  /** The run that imported the version; see `InsertVersionInput.importRunId`. */
+  /** The run that recorded the version; see `InsertVersionInput.importRunId`. */
   importRunId?: string | null;
   label?: string | null;
   locale?: string | null;

@@ -126,7 +126,7 @@ const INBOX_INDEX_ADDED =
 
 /** Why the version history's imported-run column is safe. */
 const IMPORT_RUN =
-  "A version an import records for an entry that came with no history names the run that imported it. The column is new and nullable with no default, so every existing version reads as not imported and keeps every value it had.";
+  "A version a restore or import records for an entry names the run that recorded it. The column is new and nullable with no default, so every existing version reads as recorded by no run and keeps every value it had.";
 
 /**
  * Why the jobs table gains a person's marks: a running job's cancel mark and

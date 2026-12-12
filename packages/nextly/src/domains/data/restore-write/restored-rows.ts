@@ -27,6 +27,15 @@ import {
 import { restoredChangerColumns } from "./restored-columns";
 import type { RestoredLanguage, RestoredVersion, RestoreIssue } from "./types";
 
+/**
+ * A version a restore recorded naming its run, in one language (null for a
+ * document with no languages): its number, or null where none was recorded.
+ */
+export interface RunVersion {
+  locale: string | null;
+  versionNo: number | null;
+}
+
 /** One language's row as the write splits it from the entry's values. */
 export interface RestoredLanguageRow {
   companionTableName: string;
@@ -98,33 +107,28 @@ export async function insertRestoredLanguageRow(
 }
 
 /**
- * The given versions whose numbers the document's history holds already, one
- * refusal each. The write deletes no history: a document replaced or deleted
- * before keeps its versions under its id, so a restore under that id whose
- * history reuses a number is refused by name, not left to the table's key.
+ * The given versions the document's history lacks, and the refusals of the
+ * given history as a whole.
+ *
+ * A restore only adds to a history: a version whose number the document's
+ * history holds already is the target's own, kept as it is, and the given
+ * one is left out. That covers an entry the target still has, whose newer
+ * versions a restore must not lose, and a document under an id an earlier
+ * document left its history behind under. Refused by name: a version naming
+ * a source (the version it restored, or one a field came from) that neither
+ * the history nor the given versions hold, since retention and the history
+ * views read a source as a version that exists.
  */
-export async function historyClashes(
+export async function restoredHistory(
   tx: TransactionContext,
   ref: VersionRef,
   versions: readonly RestoredVersion[] | undefined
-): Promise<RestoreIssue[]> {
-  if (!versions || versions.length === 0) return [];
+): Promise<{ missing: RestoredVersion[]; issues: RestoreIssue[] }> {
+  if (!versions || versions.length === 0) return { missing: [], issues: [] };
   const held = await new VersionsRepository(tx).listDurableForPrune(ref);
   const taken = new Set(held.map(version => Number(version.versionNo)));
-  // A source a version names must be a version some history holds: retention
-  // and the history views read it as one, as a capture refuses a source gone.
   const known = new Set([...taken, ...versions.map(v => v.versionNo)]);
-  return versions.flatMap((version, index) => [
-    ...(taken.has(version.versionNo)
-      ? [
-          {
-            path: `versions.${index}`,
-            code: "DUPLICATE",
-            message: `Version ${version.versionNo} is in this document's history already.`,
-            locale: version.locale,
-          },
-        ]
-      : []),
+  const issues = versions.flatMap((version, index) => [
     ...Object.entries(version.fieldSources ?? {})
       .filter(([, from]) => !known.has(from))
       .map(([field, from]) => ({
@@ -144,6 +148,10 @@ export async function historyClashes(
         ]
       : []),
   ]);
+  return {
+    missing: versions.filter(version => !taken.has(version.versionNo)),
+    issues,
+  };
 }
 
 /** The entry's version history, each version stored as it was recorded. */

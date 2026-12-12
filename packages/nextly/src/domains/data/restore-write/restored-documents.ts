@@ -1,8 +1,8 @@
 /**
  * A restored entry as the documents a person's saves would have made it
  * from: one per language it has, each holding the values shared by every
- * language beside that language's own, the site's default language first.
- * An entry of a collection with no languages is one document.
+ * language with that language's own merged into them, the site's default
+ * language first. An entry of a collection with no languages is one document.
  *
  * Asked before anything is read or written, so an entry naming a language
  * the site does not have, missing the default one, or carrying a version
@@ -19,7 +19,10 @@ import type { RestoredEntry, RestoredLanguage, RestoreIssue } from "./types";
 export interface RestoredDocument {
   /** The language; null for an entry of a collection with no languages. */
   locale: string | null;
-  /** The values shared by every language, with this language's own. */
+  /**
+   * The values shared by every language, with this language's own merged
+   * into them at every depth (see `mergedValues`).
+   */
   values: Record<string, unknown>;
   /** This language's own values alone. Empty for an entry with no languages. */
   ownValues: Record<string, unknown>;
@@ -211,7 +214,7 @@ export function restoredDocuments(
       const language = entry.languages[locale];
       return {
         locale,
-        values: { ...entry.values, ...language.values },
+        values: mergedValues(entry.values, language.values),
         ownValues: language.values,
         language,
       };
@@ -219,27 +222,47 @@ export function restoredDocuments(
   };
 }
 
-/**
- * The documents once the before hooks returned `hooked` for the first, the
- * default language's: it holds what they returned, and each other language
- * lays its own values over the shared values they returned. Never over the
- * default language's own values, which would be judged and written as that
- * language's.
- */
-export function documentsAfterHooks(
-  documents: readonly RestoredDocument[],
-  hooked: Record<string, unknown>
-): RestoredDocument[] {
-  const [first, ...others] = documents;
-  if (!first) return [];
-  const shared = Object.fromEntries(
-    Object.entries(hooked).filter(([key]) => !(key in first.ownValues))
+/** Whether `value` is a plain record of named values, not a list or a date. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    !(value instanceof Date)
   );
-  return [
-    { ...first, values: hooked },
-    ...others.map(document => ({
-      ...document,
-      values: { ...shared, ...document.ownValues },
-    })),
-  ];
+}
+
+/**
+ * One language's document: the values shared by every language with that
+ * language's own laid over them, merged at every depth. A field group keeps
+ * its shared fields with the shared values and its translated ones with each
+ * language, so a language's part of it is laid into the shared part rather
+ * than in its place, and a list of its rows is laid in row by row. Where the
+ * two lists do not line up (a different length, or a row that is not a
+ * record), the language's list is taken as given.
+ */
+function mergedValues(
+  shared: Record<string, unknown>,
+  own: Record<string, unknown>
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...shared };
+  for (const [key, value] of Object.entries(own)) {
+    merged[key] = key in shared ? mergedValue(shared[key], value) : value;
+  }
+  return merged;
+}
+
+/** {@link mergedValues} for one value. */
+function mergedValue(shared: unknown, own: unknown): unknown {
+  if (isRecord(shared) && isRecord(own)) return mergedValues(shared, own);
+  if (
+    Array.isArray(shared) &&
+    Array.isArray(own) &&
+    shared.length === own.length &&
+    shared.every(isRecord) &&
+    own.every(isRecord)
+  ) {
+    return own.map((row, index) => mergedValues(shared[index], row));
+  }
+  return own;
 }

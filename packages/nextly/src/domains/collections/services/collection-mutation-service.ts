@@ -25,6 +25,7 @@ import {
   eq,
   ne,
   and,
+  getColumns,
   like,
   ilike,
   inArray,
@@ -234,14 +235,14 @@ import {
   uniqueIssues,
 } from "../../data/restore-write/restored-columns";
 import {
-  documentsAfterHooks,
   restoreBuckets,
   restoredDocuments,
   type RestoredDocument,
 } from "../../data/restore-write/restored-documents";
 import {
-  historyClashes,
   insertRestoredLanguageRow,
+  restoredHistory,
+  type RunVersion,
   storeRestoredHistory,
 } from "../../data/restore-write/restored-rows";
 import { restoredStatusIssues } from "../../data/restore-write/restored-status";
@@ -399,6 +400,7 @@ import { stopReleasesHolding } from "../../releases/early-stop";
 import { poolCanSpareOne } from "../../schema/busy-table/watch-connection";
 import { liveColumnNames } from "../../schema/pipeline/diff/introspect-live";
 import {
+  columnsDeclaredBy,
   fieldsStoredOnRow,
   usesJunctionTable,
 } from "../../schema/services/field-column-descriptor";
@@ -2030,6 +2032,53 @@ interface CreateEntryWriteParams {
 interface RestoredRows {
   row: Record<string, unknown>;
   languageValues: ReadonlyMap<string | null, Record<string, unknown>>;
+}
+
+/**
+ * A restored entry's own row: its values as a create shapes them, and every
+ * system column as given. The status and its first-publication marker are
+ * columns only where the collection has the Draft and Published lifecycle.
+ */
+function restoredEntryRow(
+  args: {
+    entry: RestoredEntry;
+    id: string;
+    collection: unknown;
+    fields: FieldDefinition[];
+    tableName: string;
+  },
+  /** The entry's values, shaped as a create shapes them for its row. */
+  data: Record<string, unknown>
+): Record<string, unknown> {
+  const { entry } = args;
+  return {
+    ...restorableRowOf(data, "collection", args.tableName, args.fields),
+    id: args.id,
+    created_at: entry.createdAt,
+    updated_at: entry.updatedAt,
+    created_by: entry.createdBy ?? null,
+    _revision: entry.revision,
+    ...restoredChangerColumns(entry.changedBy),
+    _changed_at: entry.changedAt,
+    ...(hasLifecycle(args.collection)
+      ? {
+          status: entry.status ?? null,
+          first_published_at: entry.firstPublishedAt,
+        }
+      : {}),
+  };
+}
+
+/**
+ * The fields whose links a junction table keeps: a many-to-many built in the
+ * Schema Builder. A code-first `hasMany` is a JSON value on the row instead.
+ */
+function manyToManyFieldsOf(fields: FieldDefinition[]): FieldDefinition[] {
+  return fields.filter(
+    field =>
+      field.type === "relationship" &&
+      field.options?.relationType === "manyToMany"
+  );
 }
 
 interface CreateEntryWriteOptions {
@@ -24956,15 +25005,27 @@ export class CollectionMutationService extends BaseService {
    * the seam the restore write (`domains/data/restore-write`) calls, and
    * nothing else does.
    *
-   * It keeps as given what a person's create decides for itself: the id,
+   * It keeps as given what a person's write decides for itself: the id,
    * dates, author, status marker, revision and last changer, in every
-   * language at once, and it stores the given version history rather than
-   * capturing one. It still refuses what a person's create would refuse: each
-   * language's values are validated as a create in that language validates
-   * them, and field access is judged as the person the run is for. Where a
-   * person's create lets a pass change a value in silence (field access
-   * dropping it, a password stored as its hash), this refuses the value by
-   * name, since a restore stores what it was given. A refusal writes nothing.
+   * language at once. It still refuses what a person's create would refuse:
+   * each language's values are validated as a create in that language
+   * validates them, and field access is judged as the person the run is for.
+   * Where a person's write lets a pass change a value in silence (field
+   * access dropping it, a password stored as its hash), this refuses the
+   * value by name, since a restore stores what it was given. A refusal writes
+   * nothing.
+   *
+   * It runs no hook: no collection or field hook before or after the write,
+   * and no in-transaction handler, so code written for a person's save never
+   * sees a restore. What it records of the write is recorded in one place,
+   * `recordRestoredEvents`, for the run to hold.
+   *
+   * An entry the collection holds already (the same id) is written over in
+   * place, as the given entry: its versions are kept, the given versions its
+   * history lacks are added, and one version in each language records the
+   * run. An entry new to the collection stores its given history as given and
+   * records no version of its own, or, given none, one version in each
+   * language marked as imported by the run.
    *
    * Asked without the restore write's key, it refuses before it reads
    * anything.
@@ -24984,7 +25045,7 @@ export class CollectionMutationService extends BaseService {
     // Held as every entry write is, against a Builder save changing the
     // collection's fields under it (`holdForEntryWrite`).
     await this.holdForEntryWrite(tx, slug);
-    const { collection, fields, tableName, storedHooks } =
+    const { collection, fields, tableName } =
       await this.readCollectionWriteMeta(slug, executor);
     let id: string;
     try {
@@ -24992,28 +25053,7 @@ export class CollectionMutationService extends BaseService {
     } catch (error: unknown) {
       return refused(restoreIssuesOf(error, null));
     }
-    const companion = this.localization
-      ? await this.fileManager.loadCompanionSchema(slug, executor)
-      : null;
-    // Inside a transaction a translation table's readiness can only be read as
-    // it was resolved before the transaction opened (`warmLocalizedReadiness`,
-    // which `prepareRestore` asks). Unresolved reads as unusable, and writing on
-    // would put the translated values on the entry's own row, or leave its field
-    // groups' translations out of its versions without a word: so it refuses.
-    if (
-      companion &&
-      (await this.companionReadinessOf(companion, executor)) !== "ready"
-    ) {
-      throw NextlyError.conflict({
-        reason: "state",
-        message: companionNotReadyMessage("collection"),
-        logContext: {
-          cause: "restore-without-ready-translations",
-          collection: slug,
-          companionTable: companion.companionTableName,
-        },
-      });
-    }
+    const companion = await this.restoreTranslations(slug, executor);
     // Kept per language through its translation table, or through field
     // groups that keep their own values per language where it has none.
     const translated =
@@ -25025,59 +25065,33 @@ export class CollectionMutationService extends BaseService {
       restoreBuckets(companion, fields, translated)
     );
     if ("issues" in shaped) return refused(shaped.issues);
-    const clashes = await this.restoredEntryClashes(tx, {
+    const { documents } = shaped;
+    const ref = {
+      scopeKind: "collection" as const,
+      scopeSlug: slug,
+      entryId: id,
+    };
+    const target = await this.restoreTarget(tx, {
       tableName,
       id,
       slug: entry.values.slug,
     });
-    const historyTaken = await historyClashes(
-      tx,
-      { scopeKind: "collection", scopeSlug: slug, entryId: id },
-      entry.versions
-    );
+    const history = await restoredHistory(tx, ref, entry.versions);
     const statuses = restoredStatusIssues(entry, {
       governed: workflowAttachedTo("collection", slug) !== undefined,
       lifecycle: hasLifecycle(collection),
       perLanguage: companion?.hasStatus === true,
     });
-    if (clashes.length + historyTaken.length + statuses.length > 0) {
-      return refused([...clashes, ...historyTaken, ...statuses]);
+    if (target.issues.length + history.issues.length + statuses.length > 0) {
+      return refused([...target.issues, ...history.issues, ...statuses]);
     }
-    // Who may set each value is a precondition: judged on the documents as
-    // given, before any hook runs, so a value refused runs none.
-    const refusedAsGiven = await this.restoreAccessIssues(tx, {
-      slug,
-      fields,
-      documents: shaped.documents,
-      person: run.person,
-    });
-    if (refusedAsGiven.length > 0) return refused(refusedAsGiven);
-    // One context for the write's before and after hooks, as a create shares.
-    const sharedContext: Record<string, unknown> = {};
-    const documents = await this.runRestoreBeforeHooks(tx, {
-      slug,
-      storedHooks,
-      documents: shaped.documents,
-      person: run.person,
-      sharedContext,
-    });
-    // A hook may change the slug; the one it returned is the one stored.
-    const hookedSlug = documents[0]?.values.slug;
-    const slugTakenAfterHooks =
-      hookedSlug === entry.values.slug
-        ? []
-        : (
-            await this.restoredEntryClashes(tx, {
-              tableName,
-              id,
-              slug: hookedSlug,
-            })
-          ).filter(issue => issue.path === "slug");
+    const held = target.held !== undefined;
     const issues = uniqueIssues([
-      ...slugTakenAfterHooks,
       ...this.restoredSlugAndTitleIssues(slug, documents),
       ...(await this.restoreAccessIssues(tx, {
         slug,
+        id,
+        held,
         fields,
         documents,
         person: run.person,
@@ -25093,46 +25107,97 @@ export class CollectionMutationService extends BaseService {
       })),
     ]);
     if (issues.length > 0) return refused(issues);
+    // The entry as it stood, read before it is written over: what its events
+    // name as the document the restore replaced.
+    const previous = target.held
+      ? await this.restoreTargetDocument(tx, {
+          slug,
+          id,
+          tableName,
+          fields,
+          row: target.held,
+          locale: documents[0]?.locale ?? null,
+        })
+      : null;
     const written = await this.writeRestoredEntry(tx, {
       entry,
       id,
+      held,
       collection,
       fields,
       tableName,
       documents,
       person: run.person,
     });
-    await this.recordRestoredCreate(tx, {
+    await storeRestoredHistory(tx, ref, history.missing);
+    // A version naming the run, in each language: of an entry the collection
+    // held, after every version it keeps; of one new to it, only where it
+    // came with no history of its own.
+    const runVersions =
+      held || entry.versions === undefined
+        ? await this.recordRunVersions(tx, {
+            slug,
+            id,
+            collection,
+            fields,
+            tableName,
+            documents,
+            written,
+            run,
+          })
+        : [];
+    await this.recordRestoredEvents(tx, {
       slug,
       id,
       collection,
       fields,
       tableName,
-      storedHooks,
-      locale: documents[0]?.locale ?? null,
+      document: documents[0],
       written,
+      previous,
+      runVersions,
       person: run.person,
-      sharedContext,
     });
-    if (entry.versions === undefined) {
-      await this.recordImportedVersions(tx, {
-        slug,
-        id,
-        collection,
-        fields,
-        tableName,
-        documents,
-        written,
-        run,
-      });
-      return { restored: true, id };
-    }
-    await storeRestoredHistory(
-      tx,
-      { scopeKind: "collection", scopeSlug: slug, entryId: id },
-      entry.versions
-    );
+    // As a save of an entry hands it to the early stop once it is durable: a
+    // scheduled release holding what this wrote over may now have a hard
+    // problem, and is stopped then rather than at its instant.
+    if (held) await this.recheckReleasesHolding(slug, [id]);
     return { restored: true, id };
+  }
+
+  /**
+   * The collection's translation table for a restore, or null where it keeps
+   * no translations. Inside a transaction a translation table's readiness can
+   * only be read as it was resolved before the transaction opened
+   * (`warmLocalizedReadiness`, which `prepareRestore` asks). Unresolved reads
+   * as unusable, and writing on would put the translated values on the
+   * entry's own row, or leave its field groups' translations out of its
+   * versions without a word: so it refuses.
+   */
+  private async restoreTranslations(
+    slug: string,
+    executor: unknown
+  ): Promise<CompanionSchema | null> {
+    if (!this.localization) return null;
+    const companion = await this.fileManager.loadCompanionSchema(
+      slug,
+      executor
+    );
+    if (
+      !companion ||
+      (await this.companionReadinessOf(companion, executor)) === "ready"
+    ) {
+      return companion;
+    }
+    throw NextlyError.conflict({
+      reason: "state",
+      message: companionNotReadyMessage("collection"),
+      logContext: {
+        cause: "restore-without-ready-translations",
+        collection: slug,
+        companionTable: companion.companionTableName,
+      },
+    });
   }
 
   /**
@@ -25187,149 +25252,99 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
-   * What the collection already holds of a restored entry: its id, or its
-   * slug on another entry. The write only adds, so either is refused by name,
-   * before any hook runs, rather than left for the table's keys to refuse.
-   * Replacing an entry that exists is its caller's choice to make, not this
-   * write's.
+   * What the collection holds of a restored entry: its own row, by its id,
+   * locked for the rest of the transaction as a save locks the row it writes
+   * over; and its slug on another entry, refused by name before anything is
+   * written, rather than left for the table's keys to refuse. Which of two
+   * entries keeps a slug is its caller's to settle, not this write's.
    */
-  private async restoredEntryClashes(
+  private async restoreTarget(
     tx: TransactionContext,
     args: { tableName: string; id: string; slug: unknown }
-  ): Promise<RestoreIssue[]> {
-    const issues: RestoreIssue[] = [];
-    const held = await tx.selectOne<Record<string, unknown>>(args.tableName, {
-      where: this.whereEq("id", args.id),
-    });
-    if (held) {
-      issues.push({
-        path: "id",
-        code: "DUPLICATE",
-        message: "An entry with this id already exists.",
-        locale: null,
-      });
+  ): Promise<{
+    held: Record<string, unknown> | undefined;
+    issues: RestoreIssue[];
+  }> {
+    const held =
+      (await tx.selectOne<Record<string, unknown>>(args.tableName, {
+        where: this.whereEq("id", args.id),
+        forUpdate: true,
+      })) ?? undefined;
+    if (typeof args.slug !== "string" || args.slug === "") {
+      return { held, issues: [] };
     }
-    if (typeof args.slug === "string" && args.slug !== "") {
-      const taken = await tx.selectOne<Record<string, unknown>>(
-        args.tableName,
-        { where: this.whereEq("slug", args.slug) }
-      );
-      if (taken && String(taken.id) !== args.id) {
-        issues.push({
+    const taken = await tx.selectOne<Record<string, unknown>>(args.tableName, {
+      where: this.whereEq("slug", args.slug),
+    });
+    if (!taken || String(taken.id) === args.id) return { held, issues: [] };
+    return {
+      held,
+      issues: [
+        {
           path: "slug",
           code: "DUPLICATE",
           message: "Another entry already has this slug.",
           locale: null,
-        });
-      }
-    }
-    return issues;
+        },
+      ],
+    };
   }
 
   /**
-   * The before hooks a person's create runs, run on the restored entry's
-   * default-language document as a create runs them on its own document:
-   * the operation's, the create's, its stored ones, and its fields' before
-   * validation and before the change. What they return is what is validated
-   * and written. Each other language keeps its own values as given, laid over
-   * the shared values the hooks returned.
+   * An entry the restore writes over, as it stands before the write, in the
+   * language its events describe: read on the transaction as a save reads the
+   * document it replaces (`storedDocumentsOnTx`).
    */
-  private async runRestoreBeforeHooks(
+  private async restoreTargetDocument(
     tx: TransactionContext,
     args: {
       slug: string;
-      storedHooks: ReturnType<CollectionHookService["getStoredHooks"]>;
-      documents: readonly RestoredDocument[];
-      person: UserContext;
-      sharedContext: Record<string, unknown>;
+      id: string;
+      tableName: string;
+      fields: FieldDefinition[];
+      row: Record<string, unknown>;
+      locale: string | null;
     }
-  ): Promise<RestoredDocument[]> {
-    const [first] = args.documents;
-    if (!first) return [];
+  ): Promise<Record<string, unknown>> {
     const executor = tx.getDrizzle();
-    const req = resolveRequestFacts(undefined);
-    const { slug, person, sharedContext } = args;
-    let data: Record<string, unknown> = detachData(first.values);
-    const beforeOperation =
-      await this.hookService.hookRegistry.executeBeforeOperation({
-        collection: slug,
-        operation: "create",
-        args: { data },
-        user: { id: person.id, email: person.email },
-        context: sharedContext,
-        req,
-        executor,
-      });
-    data =
-      ((beforeOperation as BeforeOperationArgs)?.data as
-        | Record<string, unknown>
-        | undefined) ?? data;
-    data =
-      (await this.hookService.hookRegistry.execute(
-        "beforeCreate",
-        this.hookService.buildHookContext({
-          collection: slug,
-          operation: "create" as const,
-          data,
-          user: person,
-          context: sharedContext,
-          executor,
-          req,
-        })
-      )) ?? data;
-    const stored = await this.hookService.storedHookExecutor.execute(
-      "beforeCreate",
-      args.storedHooks,
-      this.hookService.buildPrebuiltHookContext({
-        collection: slug,
-        operation: "create",
-        data,
-        queryDatabase: this.queryDatabaseFn,
-        user: person,
-        sharedContext,
-        req,
-        executor,
-      })
-    );
-    data = (stored.data ?? data) as Record<string, unknown>;
-    await runFieldHooks({
-      kind: "collection",
-      slug,
-      phase: "beforeValidate",
-      data,
-      operation: "create",
-      user: person,
+    const locale = args.locale ?? undefined;
+    const [stored] = await this.storedDocumentsOnTx(tx, {
+      row: args.row,
+      collectionName: args.slug,
+      entryId: args.id,
+      tableName: args.tableName,
+      fields: args.fields,
+      manyToManyFields: manyToManyFieldsOf(args.fields),
+      localizedUpdate:
+        locale === undefined
+          ? null
+          : await this.splitLocalizedWriteData(
+              args.slug,
+              {},
+              locale,
+              false,
+              executor
+            ),
+      locales: [locale],
     });
-    await this.hookService.runBeforeChange({
-      collection: slug,
-      operation: "create",
-      data,
-      storedHooks: args.storedHooks,
-      queryDatabase: this.queryDatabaseFn,
-      user: person,
-      sharedContext,
-      executor,
-      req,
-    });
-    await runFieldHooks({
-      kind: "collection",
-      slug,
-      phase: "beforeChange",
-      data,
-      operation: "create",
-      user: person,
-    });
-    return documentsAfterHooks(args.documents, data);
+    return stored.document;
   }
 
   /**
-   * What a person's create records once its rows are written, recorded for a
-   * restored entry: which media items it uses, its history's "created", its
-   * webhook and status events, its in-transaction handlers, its announcement
-   * at commit and its after hooks. Not the version a create captures: a
-   * restore stores its history as given, or records it as imported.
+   * What the restore write records of an entry once its rows and versions are
+   * written, recorded here and nowhere else, so a run can hold it as one: the
+   * media items it uses, its history, its webhook and status events, and its
+   * announcement at commit. For an entry new to the collection, what a
+   * create records, without the version a create captures; for one it wrote
+   * over, what a save records: a save in its history for each version the run
+   * recorded, an update event naming the document it replaced, and its status
+   * move. No hook runs here.
+   *
+   * The event document is the default language's, its status that
+   * language's own where each language keeps one, as a create in that
+   * language records it.
    */
-  private async recordRestoredCreate(
+  private async recordRestoredEvents(
     tx: TransactionContext,
     args: {
       slug: string;
@@ -25337,95 +25352,179 @@ export class CollectionMutationService extends BaseService {
       collection: unknown;
       fields: FieldDefinition[];
       tableName: string;
-      storedHooks: ReturnType<CollectionHookService["getStoredHooks"]>;
-      locale: string | null;
+      document: RestoredDocument | undefined;
       written: RestoredRows;
+      previous: Record<string, unknown> | null;
+      runVersions: readonly RunVersion[];
       person: UserContext;
-      sharedContext: Record<string, unknown>;
     }
   ): Promise<void> {
-    const { slug, id, person, sharedContext } = args;
-    const executor = tx.getDrizzle();
-    const req = resolveRequestFacts(undefined);
-    const entry = {
+    const locale = args.document?.locale ?? null;
+    const languageStatus = args.document?.language?.status;
+    const entry: Record<string, unknown> = {
       ...args.written.row,
-      ...(args.written.languageValues.get(args.locale) ?? {}),
+      ...(args.written.languageValues.get(locale) ?? {}),
+      // Given only where each language's row keeps a status of its own: one
+      // given where none is kept is refused (`restoredStatusIssues`).
+      ...(typeof languageStatus === "string" ? { status: languageStatus } : {}),
     };
-    const effects = await this.recordCreateSideEffects(tx, {
-      collectionName: slug,
-      tableName: args.tableName,
+    if (args.previous === null) {
+      const effects = await this.recordCreateSideEffects(tx, {
+        collectionName: args.slug,
+        tableName: args.tableName,
+        entry,
+        collection: args.collection,
+        fields: args.fields,
+        manyToManyFields: manyToManyFieldsOf(args.fields),
+        // Written already, with the entry's other rows.
+        manyToManyData: {},
+        user: args.person,
+        ...(locale === null ? {} : { localeTag: locale }),
+        captureVersion: false,
+      });
+      await this.announceAtCommit(
+        "created",
+        args.slug,
+        entry,
+        args.person,
+        effects.changedFields
+      );
+      return;
+    }
+    const changedFields = await this.recordOverwriteSideEffects(tx, {
+      ...args,
       entry,
-      collection: args.collection,
-      fields: args.fields,
-      manyToManyFields: args.fields.filter(
-        field =>
-          field.type === "relationship" &&
-          field.options?.relationType === "manyToMany"
-      ),
-      // Written already, with the entry's other rows.
-      manyToManyData: {},
-      user: person,
-      ...(args.locale === null ? {} : { localeTag: args.locale }),
-      captureVersion: false,
-    });
-    await this.runInTransactionPhase(tx, this.inTransactionHandlersFor(slug), {
-      collection: slug,
-      operation: "create",
-      id,
-      data: effects.document,
-      user: person,
-      context: sharedContext,
+      locale,
+      previous: args.previous,
     });
     await this.announceAtCommit(
-      "created",
-      slug,
+      "updated",
+      args.slug,
       entry,
-      person,
-      effects.changedFields
+      args.person,
+      changedFields
     );
-    await this.hookService.hookRegistry.execute(
-      "afterCreate",
-      this.hookService.buildHookContext({
+  }
+
+  /**
+   * {@link recordRestoredEvents} for an entry the restore wrote over: what a
+   * save of it records. Answers the fields the update event names as changed.
+   */
+  private async recordOverwriteSideEffects(
+    tx: TransactionContext,
+    args: {
+      slug: string;
+      id: string;
+      collection: unknown;
+      fields: FieldDefinition[];
+      tableName: string;
+      entry: Record<string, unknown>;
+      locale: string | null;
+      previous: Record<string, unknown>;
+      runVersions: readonly RunVersion[];
+      person: UserContext;
+    }
+  ): Promise<string[]> {
+    const { slug, id, person } = args;
+    const { document } = await this.readTxDocumentParts(tx, {
+      collectionName: slug,
+      tableName: args.tableName,
+      entryId: id,
+      parentRow: this.readShapeEventDocument(
+        args.entry,
+        args.fields,
+        args.tableName,
+        await this.passwordReach(args.fields, tx.getDrizzle())
+      ),
+      fields: args.fields,
+      manyToManyFields: manyToManyFieldsOf(args.fields),
+      needsRelations: true,
+    });
+    await this.recordEntryMediaUsage(tx, {
+      collectionName: slug,
+      entryId: id,
+      tableName: args.tableName,
+      fields: args.fields,
+    });
+    const actor = actorForWrite(undefined, person);
+    const status =
+      typeof args.entry.status === "string" ? args.entry.status : null;
+    // A save in its history for each version the run recorded; a save that
+    // changed an approved part withdraws that approval here too.
+    for (const version of args.runVersions) {
+      await this.recordSaveHistory(
+        tx,
+        slug,
+        id,
+        {
+          actor,
+          personName: person.name ?? null,
+          locale: version.locale,
+          toState: status,
+          versionNo: version.versionNo,
+        },
+        this.translatedFieldsOf(args.collection, args.fields)
+      );
+    }
+    const eventFields = await this.webhookFieldTree(
+      args.fields,
+      tx.getDrizzle()
+    );
+    await recordMutationEvent(tx, {
+      type: "entry.updated",
+      resource: {
+        kind: "entry",
         collection: slug,
-        operation: "create" as const,
-        data: entry,
-        user: person,
-        context: sharedContext,
-        executor,
-        req,
-      })
-    );
-    await this.hookService.storedHookExecutor.execute(
-      "afterCreate",
-      args.storedHooks,
-      this.hookService.buildPrebuiltHookContext({
+        id,
+        ...(args.locale === null ? {} : { locale: args.locale }),
+      },
+      data: document,
+      previous: args.previous,
+      fields: eventFields,
+      actor,
+    });
+    if ((args.collection as { status?: boolean }).status === true) {
+      const from = readStringField(args.previous, "status") ?? null;
+      await this.recordStatusEvents(tx, {
         collection: slug,
-        operation: "create",
-        data: entry,
-        queryDatabase: this.queryDatabaseFn,
-        user: person,
-        sharedContext,
-        req,
-        executor,
-      })
-    );
-    await runFieldHooks({
-      kind: "collection",
-      slug,
-      phase: "afterChange",
-      data: entry,
-      operation: "create",
-      user: person,
+        id,
+        ...(args.locale === null ? {} : { locale: args.locale }),
+        from,
+        to: status,
+        isCreate: false,
+        data: document,
+        previous: args.previous,
+        fields: eventFields,
+        actor,
+      });
+      await this.recordTransitionHistory(
+        tx,
+        slug,
+        id,
+        {
+          actor,
+          personName: person.name ?? null,
+          versionNo: args.runVersions[0]?.versionNo ?? null,
+        },
+        [{ locale: args.locale ?? undefined, from, to: status }]
+      );
+    }
+    return eventChangedFields({
+      data: document,
+      previous: args.previous,
+      fields: eventFields,
     });
   }
 
   /**
-   * The versions an entry brought in with no history of its own records: one
-   * in each language it has, since a version's snapshot holds one language,
-   * each made by the person the run is for and marked as imported by the run.
-   * Where the collection keeps no history, none, as for a person's create.
+   * The versions that name the run, one in each language of the entry, since
+   * a version's snapshot holds one language: each made by the person the run
+   * is for and marked with the run. Recorded for an entry the restore wrote
+   * over, after every version it keeps, and for one new to the collection
+   * that came with no history (marked as imported). Where the collection
+   * keeps no history, none, as for a person's save.
    */
-  private async recordImportedVersions(
+  private async recordRunVersions(
     tx: TransactionContext,
     args: {
       slug: string;
@@ -25437,16 +25536,13 @@ export class CollectionMutationService extends BaseService {
       written: RestoredRows;
       run: RestoreRun;
     }
-  ): Promise<void> {
+  ): Promise<RunVersion[]> {
     const versionsConfig = (args.collection as Record<string, unknown>)
       .versions as ResolvedVersionsConfig | null | undefined;
-    if (!versionsConfig?.enabled) return;
+    if (!versionsConfig?.enabled) return [];
     const reach = await this.passwordReach(args.fields, tx.getDrizzle());
-    const manyToManyFields = args.fields.filter(
-      field =>
-        field.type === "relationship" &&
-        field.options?.relationType === "manyToMany"
-    );
+    const manyToManyFields = manyToManyFieldsOf(args.fields);
+    const recorded: RunVersion[] = [];
     for (const document of args.documents) {
       const locale = document.locale;
       const parentRow = this.readShapeEventDocument(
@@ -25468,7 +25564,7 @@ export class CollectionMutationService extends BaseService {
         locale ?? undefined
       );
       try {
-        await captureInTx(tx, this.versionCapture, {
+        const { versionNo } = await captureInTx(tx, this.versionCapture, {
           ref: {
             scopeKind: "collection",
             scopeSlug: args.slug,
@@ -25484,27 +25580,32 @@ export class CollectionMutationService extends BaseService {
           importRunId: args.run.runId,
           locale,
           changedParts: partsCreated(locale),
-          // No retention here: each language's imported version is kept, the
-          // first not pruned by the next. The next save prunes as it always does.
+          // No retention here: each language's version is kept, the first not
+          // pruned by the next, and none the entry held before is pruned by
+          // them. The next save prunes as it always does.
           lifecycle: hasLifecycle(args.collection),
         });
+        recorded.push({ locale, versionNo });
       } catch (error: unknown) {
         throw markWriteIntegrityFailure(error);
       }
     }
+    return recorded;
   }
 
   /**
-   * The values of a restored entry's documents a person's create would change
+   * The values of a restored entry's documents a person's write would change
    * in silence (see `restoreEntryOnTx`), each judged in its own language, as a
-   * person's write in it judges its rules. Asked of the documents as given,
-   * before any hook runs, so a refused value runs no hook; and again of what
-   * the hooks returned.
+   * person's write in it judges its rules: as a create for an entry new to the
+   * collection, and as an update of it for one it holds.
    */
   private async restoreAccessIssues(
     tx: TransactionContext,
     args: {
       slug: string;
+      id: string;
+      /** Whether the collection holds the entry already. */
+      held: boolean;
       fields: FieldDefinition[];
       documents: readonly RestoredDocument[];
       person: UserContext;
@@ -25516,15 +25617,26 @@ export class CollectionMutationService extends BaseService {
     const passes: SilentPasses = {
       hashPasswords: data => hashPasswordFieldValues(data, args.fields, reach),
       applyFieldAccess: data =>
-        this.applyCreateFieldRules(
-          {
-            collectionName: args.slug,
-            user: args.person,
-            overrideAccess: false,
-          },
-          data,
-          grants
-        ),
+        args.held
+          ? applyFieldWriteAccess({
+              kind: "collection",
+              slug: args.slug,
+              data,
+              operation: "update",
+              id: args.id,
+              user: args.person,
+              overrideAccess: false,
+              grants,
+            })
+          : this.applyCreateFieldRules(
+              {
+                collectionName: args.slug,
+                user: args.person,
+                overrideAccess: false,
+              },
+              data,
+              grants
+            ),
     };
     const issues: RestoreIssue[] = [];
     for (const document of args.documents) {
@@ -25667,13 +25779,17 @@ export class CollectionMutationService extends BaseService {
    * The rows of a restored entry that has passed every check: its own row,
    * its row in each language, its field groups in each language and its
    * many-to-many links, each value shaped by the steps a person's create
-   * shapes it with, and every system column as given.
+   * shapes it with, and every system column as given. An entry the
+   * collection holds is written over in place (`clearRestoreTarget`), so what
+   * points at it keeps pointing at it.
    */
   private async writeRestoredEntry(
     tx: TransactionContext,
     args: {
       entry: RestoredEntry;
       id: string;
+      /** Whether the collection holds the entry already. */
+      held: boolean;
       collection: unknown;
       fields: FieldDefinition[];
       tableName: string;
@@ -25691,22 +25807,7 @@ export class CollectionMutationService extends BaseService {
     this.serializeJsonFieldValues(data, fields);
     this.serializeHasManyRelationships(data, fields);
     coerceDateFieldsToDate(data, fields);
-    const row: Record<string, unknown> = {
-      ...restorableRowOf(data, "collection", tableName, fields),
-      id,
-      created_at: entry.createdAt,
-      updated_at: entry.updatedAt,
-      created_by: entry.createdBy ?? null,
-      _revision: entry.revision,
-      ...restoredChangerColumns(entry.changedBy),
-      _changed_at: entry.changedAt,
-    };
-    // The status and its first-publication marker are columns only where the
-    // collection has the Draft and Published lifecycle.
-    if (hasLifecycle(args.collection)) {
-      row.status = entry.status ?? null;
-      row.first_published_at = entry.firstPublishedAt;
-    }
+    const row = restoredEntryRow(args, data);
     const firstLanguage =
       first.locale === null
         ? null
@@ -25717,9 +25818,18 @@ export class CollectionMutationService extends BaseService {
             true,
             executor
           );
-    const stored = await tx.insert<Record<string, unknown>>(tableName, row, {
-      returning: "*",
-    });
+    if (args.held) {
+      await this.clearRestoreTarget(tx, {
+        ...args,
+        companionTableName: firstLanguage?.companionTableName ?? null,
+        manyToManyFields,
+      });
+    }
+    const stored = args.held
+      ? await this.overwriteRestoredRow(tx, { ...args, row })
+      : await tx.insert<Record<string, unknown>>(tableName, row, {
+          returning: "*",
+        });
     const languageValues = new Map<string | null, Record<string, unknown>>([
       [first.locale, firstLanguage?.localizedFieldValues ?? {}],
     ]);
@@ -25743,13 +25853,11 @@ export class CollectionMutationService extends BaseService {
       person: args.person,
     });
     for (const field of manyToManyFields) {
-      const linked = manyToManyData[field.name];
-      if (!linked || linked.length === 0) continue;
       await this.relationshipService.insertManyToManyRelations(
         slug,
         id,
         field,
-        linked,
+        manyToManyData[field.name] ?? [],
         executor
       );
     }
@@ -25763,9 +25871,90 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
+   * Take out of an entry the restore writes over what the write puts back
+   * whole: its rows in each language, its field groups and its many-to-many
+   * links. Its own row stays, and is written over (`overwriteRestoredRow`);
+   * its versions stay too.
+   */
+  private async clearRestoreTarget(
+    tx: TransactionContext,
+    args: {
+      entry: RestoredEntry;
+      id: string;
+      tableName: string;
+      fields: FieldDefinition[];
+      companionTableName: string | null;
+      manyToManyFields: FieldDefinition[];
+    }
+  ): Promise<void> {
+    if (args.companionTableName !== null) {
+      await tx.delete(args.companionTableName, {
+        and: [{ column: COMPANION_PARENT_COLUMN, op: "=", value: args.id }],
+      });
+    }
+    if (this.fieldGroupDataService) {
+      await this.fieldGroupDataService.deleteComponentDataInTransaction(tx, {
+        parentId: args.id,
+        parentTable: args.tableName,
+        fields: args.fields as unknown as FieldConfig[],
+      });
+    }
+    const executor = tx.getDrizzle<RelationshipDbExecutor>();
+    for (const field of args.manyToManyFields) {
+      await this.relationshipService.deleteManyToManyRelations(
+        args.entry.slug,
+        args.id,
+        field,
+        executor
+      );
+    }
+  }
+
+  /**
+   * An entry's own row written over with the restored one, in place. Every
+   * column a field keeps on the row that the restored entry gives no value
+   * for is emptied, so the row holds what the entry held and nothing a later
+   * save wrote, as a row the restore inserted would.
+   */
+  private async overwriteRestoredRow(
+    tx: TransactionContext,
+    args: {
+      entry: RestoredEntry;
+      id: string;
+      fields: FieldDefinition[];
+      tableName: string;
+      row: Record<string, unknown>;
+    }
+  ): Promise<Record<string, unknown>> {
+    const table = await this.fileManager.loadDynamicSchema(
+      args.entry.slug,
+      tx.getDrizzle()
+    );
+    const declared = columnsDeclaredBy(args.fields);
+    const given = new Set(Object.keys(args.row).map(key => toSnakeCase(key)));
+    const emptied: Record<string, null> = {};
+    for (const column of Object.values(getColumns(table)) as {
+      name: string;
+    }[]) {
+      if (declared.has(column.name) && !given.has(column.name)) {
+        emptied[column.name] = null;
+      }
+    }
+    const { id: _id, ...set } = args.row;
+    const [stored] = await tx.update<Record<string, unknown>>(
+      args.tableName,
+      { ...emptied, ...set },
+      this.whereEq("id", args.id),
+      { returning: "*" }
+    );
+    return stored;
+  }
+
+  /**
    * One more language of a restored entry, after its default one: its row in
-   * that language and its field groups in it. Its values are the language's
-   * own alone, since the shared ones are on the entry's row already.
+   * that language and its field groups in it, from the language's document,
+   * whose shared values are on the entry's row already and whose field groups
+   * hold their shared fields beside the language's own.
    */
   private async writeRestoredLanguage(
     tx: TransactionContext,
@@ -25782,7 +25971,7 @@ export class CollectionMutationService extends BaseService {
     const locale = document.locale;
     if (locale === null || document.language === null) return {};
     const executor = tx.getDrizzle();
-    const data = detachData(document.ownValues);
+    const data = detachData(document.values);
     const { componentFieldData } = await this.prepareCreateWritePayload(
       data,
       fields,

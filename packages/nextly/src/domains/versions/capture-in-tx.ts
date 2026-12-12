@@ -44,8 +44,9 @@ export interface CaptureInTxArgs {
   /** The acting user's id, or null for system/seed writes. */
   createdBy?: string | null;
   /**
-   * The run that imported this version, on the one an entry brought in with
-   * no history of its own records; absent on every other capture.
+   * The run a restore or import recorded this version for: on the version an
+   * entry brought in with no history of its own records, and on the one an
+   * entry the run wrote over records. Absent on every other capture.
    */
   importRunId?: string | null;
   /** Retention cap for this document, from the resolved versions config. */

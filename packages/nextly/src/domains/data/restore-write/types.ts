@@ -94,19 +94,25 @@ export interface RestoredEntry {
   /** Each language it has, by language code. Empty where it has none. */
   languages: Readonly<Record<string, RestoredLanguage>>;
   /**
-   * Its version history, oldest first. Absent where the source carried none:
-   * the write then records one version marked as imported.
+   * Its version history, oldest first. The versions the target's history
+   * lacks are added; one it holds already is kept as it is. Absent where the
+   * source carried none: an entry new to the target then records one version
+   * in each language marked as imported. An entry the target holds records
+   * one version in each language naming the run either way.
    */
   versions?: readonly RestoredVersion[];
 }
 
 /** The run a restore write belongs to, and who it runs for. */
 export interface RestoreRun {
-  /** The run's id, which the version an entry with no history records. */
+  /**
+   * The run's id, which the versions the run records name: of an entry with
+   * no history, and of an entry the target held.
+   */
   runId: string;
   /**
    * The person the run is for: field access is judged as them, and the
-   * version an entry with no history records names them.
+   * versions the run records name them as their author.
    */
   person: UserContext;
 }

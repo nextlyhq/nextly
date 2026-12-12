@@ -99,6 +99,54 @@ describe("where a restored value belongs", () => {
     ).toEqual(["en", "de"]);
   });
 
+  it("merges a field group's shared values with each language's own, at every depth", () => {
+    const shaped = restoredDocuments(
+      entry(
+        { rank: 1, seo: { weight: 5, links: [{ url: "/a" }, { url: "/b" }] } },
+        {
+          title: "Hallo",
+          seo: { meta: "Hallo SEO", links: [{ text: "A" }, { text: "B" }] },
+        }
+      ),
+      LANGUAGES,
+      true,
+      BUCKETS
+    );
+    expect("documents" in shaped && shaped.documents[1]?.values).toEqual({
+      rank: 1,
+      title: "Hallo",
+      seo: {
+        weight: 5,
+        meta: "Hallo SEO",
+        links: [
+          { url: "/a", text: "A" },
+          { url: "/b", text: "B" },
+        ],
+      },
+    });
+    // The language that gives none of the group keeps the shared part whole.
+    expect("documents" in shaped && shaped.documents[0]?.values).toEqual({
+      rank: 1,
+      title: "Hello",
+      seo: { weight: 5, links: [{ url: "/a" }, { url: "/b" }] },
+    });
+  });
+
+  it("takes a language's list as given where it does not line up with the shared one", () => {
+    const shaped = restoredDocuments(
+      entry(
+        { seo: { links: [{ url: "/a" }] } },
+        { seo: { links: [{ text: "A" }, { text: "B" }] } }
+      ),
+      LANGUAGES,
+      true,
+      BUCKETS
+    );
+    expect("documents" in shaped && shaped.documents[1]?.values.seo).toEqual({
+      links: [{ text: "A" }, { text: "B" }],
+    });
+  });
+
   it("CONTROL: with no buckets, as for a collection without languages, refuses neither", () => {
     expect(
       "documents" in
