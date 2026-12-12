@@ -19,13 +19,15 @@
  *   outlives an account deleted later, as an activity record does.
  * - `runs_in` is `jobs` (the site's jobs runner) or `local` (the CLI's own
  *   process). `runner_id` names the one runner allowed to take its steps
- *   while it runs: the jobs runner's pass (its job id) or the CLI process.
- *   Taking the run up sets it, every step's save is fenced on it, and a pass
- *   that runs out of time hands it to the next pass in the transaction that
- *   queues that pass, so two passes never work one run at once.
+ *   while it runs, unique to one attempt at them: a jobs pass's job id and
+ *   attempt (`<job id>#<attempt>`), the next pass's job id once a pass hands
+ *   the run on, or the CLI process. Taking the run up sets it, every step's
+ *   save is fenced on it, and a pass that runs out of time hands it to the
+ *   next pass in the transaction that queues that pass, so two passes never
+ *   work one run at once. `held_until` is until when that runner holds it,
+ *   renewed at every saved step; once it lapses, the runner has stopped.
  * - `cancel_requested_at` is when a person asked it to stop; the runner stops
- *   at the end of its current step. `no_runner_at` is when a queued run was
- *   found with no runner to start it; it clears once a runner does.
+ *   at the end of its current step.
  * - `error` is why a failed run failed; `result` (JSON) is what a finished run
  *   produced.
  *
@@ -71,8 +73,8 @@ export const nextlyDataRunsPg = pgTable(
     backupId: text("backup_id"),
     runsIn: text("runs_in").$type<DataRunRunner>().notNull(),
     runnerId: text("runner_id"),
+    heldUntil: timestamp("held_until", { withTimezone: true }),
     cancelRequestedAt: timestamp("cancel_requested_at", { withTimezone: true }),
-    noRunnerAt: timestamp("no_runner_at", { withTimezone: true }),
     error: text("error"),
     result: jsonb("result"),
     queuedAt: timestamp("queued_at", { withTimezone: true }).notNull(),
@@ -81,8 +83,7 @@ export const nextlyDataRunsPg = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
   },
   t => [
-    // Runs by state, oldest first: the no-runner check reads queued runs
-    // that have waited too long, and a list filters by state.
+    // Runs in some states, newest first, for a list filtered by state.
     index("ndr_state_queued_idx").on(t.state, t.queuedAt),
     // Runs of one kind, newest first, for a list filtered by kind.
     index("ndr_kind_queued_idx").on(t.kind, t.queuedAt),

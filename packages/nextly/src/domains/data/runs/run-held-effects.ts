@@ -4,9 +4,13 @@
  * A run's writes hold their side effects (webhooks, emails, search and page
  * updates) until the run ends. When a person cancels a run, what it already
  * wrote stays, so those held effects are released for that much: "end
- * early". The step runner calls this before it marks the run cancelled, and
- * calls it again if marking fails and a later pass retries, so it must be
- * safe to call more than once for one run.
+ * early".
+ *
+ * It is called in the transaction that marks the run cancelled, and only
+ * once that mark has landed, so the release is handed over exactly when the
+ * run ends and never while a step may still be writing. Work outside the
+ * database belongs in a job queued on that transaction: should it roll back,
+ * the job goes with it, and the cancel tried again calls this again.
  *
  * Until held side effects exist, nothing is held and there is nothing to
  * release: {@link NO_HELD_EFFECTS} is that.
@@ -14,9 +18,11 @@
  * @module domains/data/runs/run-held-effects
  */
 
+import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
+
 export interface RunHeldEffects {
-  /** Release what the run held for the work it did. Idempotent per run. */
-  endEarly(runId: string): Promise<void>;
+  /** Release what the run held for the work it did, in the cancel's `tx`. */
+  endEarly(runId: string, tx: TransactionContext): Promise<void>;
 }
 
 /** Nothing is held, so nothing is released. */

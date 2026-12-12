@@ -19,9 +19,9 @@
  * - `failed`: a step failed; what it had done is kept, and it may be resumed.
  * - `done`: finished, with its result.
  *
- * "No runner is set up" is not a state. A queued run no runner has started
- * in time keeps `queued` and carries `no_runner_at`, so it starts by itself
- * once a runner exists.
+ * "No runner is set up" is not a state, and is not stored: it is worked out
+ * when a run is read, from the site's scheduled-work rule. A queued run with
+ * no runner keeps `queued`, so it starts by itself once a runner exists.
  */
 export const DATA_RUN_STATES = [
   "queued",

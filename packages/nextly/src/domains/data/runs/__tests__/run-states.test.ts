@@ -23,6 +23,8 @@ const ALLOWED = new Set<string>([
   "running>cancelled",
   "running>paused",
   "running>waiting_for_approval",
+  // Resumed once its runner stopped part-way; `DataRuns.resume` checks that.
+  "running>queued",
   "waiting_for_approval>queued",
   "waiting_for_approval>cancelled",
   "paused>queued",

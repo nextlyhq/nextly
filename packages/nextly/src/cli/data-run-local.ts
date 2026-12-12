@@ -10,12 +10,24 @@
  *
  * Stopping: aborting `signal` (the command wires Ctrl+C to it) asks the run
  * to stop, and it stops at the end of the step in flight, keeping what was
- * done. A cancel requested from elsewhere is honoured the same way.
+ * done. A stop asked for before the first step is recorded before any step
+ * is taken. A cancel requested from elsewhere is honoured the same way.
+ *
+ * Picking up again: a local run whose process ended part-way (a crash, a
+ * closed terminal) is taken up again from its stored position by
+ * `continueDataRunLocally`, once its hold has lapsed (`run-hold`), as a
+ * failed or paused one is at once.
  *
  * @module cli/data-run-local
  */
 
-import { DataRuns, type StartDataRun } from "../domains/data/runs/data-runs";
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+
+import {
+  DataRuns,
+  type DataRunView,
+  type StartDataRun,
+} from "../domains/data/runs/data-runs";
 import {
   NO_HELD_EFFECTS,
   type RunHeldEffects,
@@ -25,15 +37,15 @@ import {
   type RunCounts,
   type RunKindRegistry,
 } from "../domains/data/runs/run-kinds";
-import { runSteps } from "../domains/data/runs/run-steps";
+import { runSteps, type RunRunner } from "../domains/data/runs/run-steps";
 import {
   RunsRepository,
   type DataRunRow,
-  type RunsDatabase,
 } from "../domains/data/runs/runs-repository";
+import { NextlyError } from "../errors";
 
 export interface LocalRunDeps {
-  db: RunsDatabase;
+  db: DrizzleAdapter;
   kinds: RunKindRegistry;
   /** Where each line of progress goes; the terminal in the CLI. */
   write: (line: string) => void;
@@ -49,25 +61,67 @@ export interface LocalRunDeps {
 export async function runDataRunLocally(
   deps: LocalRunDeps,
   request: Omit<StartDataRun, "runsIn">
-): Promise<DataRunRow> {
-  const repo = new RunsRepository(deps.db);
-  const heldEffects = deps.heldEffects ?? NO_HELD_EFFECTS;
-  const runs = new DataRuns({
-    db: deps.db,
-    repo,
-    kinds: deps.kinds,
-    heldEffects,
-    ...(deps.now === undefined ? {} : { now: deps.now }),
-  });
-
+): Promise<DataRunView> {
+  const runs = dataRuns(deps);
   const run = await runs.start({ ...request, runsIn: "local" });
   deps.write(`Started ${run.kind} run ${run.id}.`);
-  deps.write(progressLine(run));
+  return takeSteps(deps, runs, run);
+}
 
-  // A stop asked for before the first step is recorded at once; the steps
-  // below see it and end the run before doing any work.
+/**
+ * Take up a local run again from where it stopped, in this process, and take
+ * its steps until it ends: one that failed or was paused, or one whose
+ * process ended part-way. Refused for a run of the site's jobs runner, and
+ * for one another process still holds.
+ */
+export async function continueDataRunLocally(
+  deps: LocalRunDeps,
+  runId: string
+): Promise<DataRunView> {
+  const runs = dataRuns(deps);
+  const found = await runs.get(runId);
+  if (found === null) throw NextlyError.notFound({ logContext: { runId } });
+  if (found.runsIn !== "local") {
+    throw NextlyError.conflict({
+      reason: "state",
+      message:
+        "This data run is taken by the site's jobs runner, not by this command.",
+      logContext: { runId },
+    });
+  }
+  const run = await runs.resume(runId);
+  deps.write(`Picking up ${run.kind} run ${run.id} at step ${run.step}.`);
+  return takeSteps(deps, runs, run);
+}
+
+function dataRuns(deps: LocalRunDeps): DataRuns {
+  return new DataRuns({
+    adapter: deps.db,
+    kinds: deps.kinds,
+    heldEffects: deps.heldEffects ?? NO_HELD_EFFECTS,
+    ...(deps.now === undefined ? {} : { now: deps.now }),
+  });
+}
+
+/**
+ * This process as a run's holder: unique to it, and taking over from no one.
+ * A run another process held is taken up again only through a resume, once
+ * that process's hold has lapsed.
+ */
+function localRunner(): RunRunner {
+  return { id: `local:${crypto.randomUUID()}`, mayTakeOver: () => false };
+}
+
+/** Take a local run's steps until it ends, showing its progress. */
+async function takeSteps(
+  deps: LocalRunDeps,
+  runs: DataRuns,
+  run: DataRunView
+): Promise<DataRunView> {
+  deps.write(progressLine(run));
+  const stopping = "Stopping after the current step. What is done is kept.";
   const stop = () => {
-    deps.write("Stopping after the current step. What is done is kept.");
+    deps.write(stopping);
     // Said rather than thrown: this runs from the abort event, where a
     // rejection would end the process mid-step instead of at a step's end.
     runs.cancel(run.id).catch((error: unknown) => {
@@ -76,21 +130,26 @@ export async function runDataRunLocally(
       );
     });
   };
-  if (deps.signal?.aborted) stop();
-  else deps.signal?.addEventListener("abort", stop, { once: true });
+  if (deps.signal?.aborted) {
+    // Asked before any step: recorded, and the run stopped, before the steps
+    // below read it, so none of them starts.
+    deps.write(stopping);
+    await runs.cancel(run.id);
+  } else {
+    deps.signal?.addEventListener("abort", stop, { once: true });
+  }
 
   try {
     await runSteps(
       {
-        store: repo,
+        store: new RunsRepository(deps.db),
         kinds: deps.kinds,
-        heldEffects,
+        heldEffects: deps.heldEffects ?? NO_HELD_EFFECTS,
         ...(deps.now === undefined ? {} : { now: deps.now }),
       },
       {
         runId: run.id,
-        // This process holds the run while it takes its steps.
-        runnerId: crypto.randomUUID(),
+        runner: localRunner(),
         deadline: null,
         ...(deps.stepBudgetMs === undefined
           ? {}
@@ -102,7 +161,7 @@ export async function runDataRunLocally(
     deps.signal?.removeEventListener("abort", stop);
   }
 
-  const ended = (await repo.get(run.id)) ?? run;
+  const ended = (await runs.get(run.id)) ?? run;
   deps.write(endLine(ended));
   return ended;
 }

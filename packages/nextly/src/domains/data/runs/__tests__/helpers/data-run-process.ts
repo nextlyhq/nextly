@@ -6,7 +6,10 @@
  * random points and starts it again, the way a host kills a function at its
  * time limit or a redeploy kills a server mid-step.
  *
- * Usage: node --import tsx data-run-process.ts <dialect> <url> <runId> <leaseMs>
+ * Usage: node --import tsx data-run-process.ts <dialect> <url> <runId> <leaseMs> <stepMs>
+ *
+ * Each step of the fixture kind waits `stepMs` first, so how long a run takes
+ * is set by the suite rather than by how fast the database is.
  */
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -21,14 +24,15 @@ import { RunsRepository } from "../../runs-repository";
 
 import { fixtureRunKind } from "./fixture-run-kind";
 
-const [dialect, url, runId, leaseMs] = process.argv.slice(2);
+const [dialect, url, runId, leaseMs, stepMs] = process.argv.slice(2);
 if (
   (dialect !== "sqlite" && dialect !== "postgresql" && dialect !== "mysql") ||
   url === undefined ||
   runId === undefined ||
-  leaseMs === undefined
+  leaseMs === undefined ||
+  stepMs === undefined
 ) {
-  throw new Error("usage: <dialect> <url> <runId> <leaseMs>");
+  throw new Error("usage: <dialect> <url> <runId> <leaseMs> <stepMs>");
 }
 
 const adapter = await createAdapter({ type: dialect, url });
@@ -49,15 +53,18 @@ registerEntityRuntimeTables(
   dialect
 );
 const kinds = new RunKindRegistry();
-kinds.register(fixtureRunKind());
+kinds.register(fixtureRunKind(() => sleep(Number(stepMs))));
 const jobs = new JobRegistry();
 jobs.register(
   createDataRunJob({
     db: () => adapter,
     kinds,
-    // Short steps and passes, so a kill lands in every part of a run.
+    // Short steps and passes, so a kill lands in every part of a run, and
+    // passes shorter than the time between kills, so each kill lands in a
+    // different pass: one pass killed again and again would use up its job's
+    // attempts, which is not what this process is here to show.
     stepBudgetMs: 500,
-    marginMs: 200,
+    marginMs: 100,
   })
 );
 const runs = new RunsRepository(adapter);
@@ -74,7 +81,7 @@ for (;;) {
     throw new Error(`the run ended ${run.state}: ${run.error ?? ""}`);
   }
   const result = await runJobsPass(adapter, jobs, {
-    maxDurationMs: 2_000,
+    maxDurationMs: 400,
     leaseMs: Number(leaseMs),
     retentionMs: null,
   });

@@ -7,16 +7,18 @@
  * suite; this pins the loop's decisions: when to take a step, when to stop,
  * and what each stop leaves behind.
  */
+import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import { describe, expect, it, vi } from "vitest";
 
-import type { DataRunState } from "../../../../schemas/data-runs/types";
+import { passRunner } from "../data-run-job";
+import { LONGEST_STEP_MS, RUN_HOLD_MS } from "../run-hold";
 import {
   defineRunKind,
   RunKindRegistry,
   type RunStepContext,
 } from "../run-kinds";
-import { runSteps, type RunsStore } from "../run-steps";
-import type { DataRunRow, SavedStep } from "../runs-repository";
+import { runSteps, type RunRunner, type RunsStore } from "../run-steps";
+import type { DataRunRow, RunFence, SavedStep } from "../runs-repository";
 
 const START = Date.parse("2026-12-03T10:00:00.000Z");
 
@@ -47,8 +49,8 @@ function row(overrides: Partial<DataRunRow> = {}): DataRunRow {
     backupId: null,
     runsIn: "jobs",
     runnerId: "runner-1",
+    heldUntil: new Date(START + RUN_HOLD_MS),
     cancelRequestedAt: null,
-    noRunnerAt: null,
     error: null,
     result: null,
     queuedAt: new Date(START),
@@ -59,18 +61,29 @@ function row(overrides: Partial<DataRunRow> = {}): DataRunRow {
   };
 }
 
+/** A runner that takes a run over from no one. */
+const runner = (id: string): RunRunner => ({ id, mayTakeOver: () => false });
+
+/**
+ * The transaction a cancel's release is handed. The kinds here write nothing,
+ * so nothing reads it; the integration suite shows the real one.
+ */
+const CANCEL_TX = {} as TransactionContext;
+
 /** An in-memory run record with the repository's fences. */
 function memoryStore(initial: DataRunRow) {
   let current: DataRunRow = { ...initial };
   const saved: SavedStep[] = [];
-  const fenced = (step: number, states: readonly DataRunState[]) =>
-    current.step === step && states.includes(current.state);
-  const held = (step: number, runnerId: string) =>
-    fenced(step, ["running"]) && current.runnerId === runnerId;
+  const matches = (at: RunFence) =>
+    current.step === at.step &&
+    at.states.includes(current.state) &&
+    (at.holder === undefined || current.runnerId === at.holder);
   const store: RunsStore = {
     get: async () => ({ ...current }),
     markRunning: async (run, runnerId, now) => {
-      if (!fenced(run.step, ["queued"])) return false;
+      if (!matches({ id: run.id, step: run.step, states: ["queued"] })) {
+        return false;
+      }
       if (current.cancelRequestedAt !== null) return false;
       current = {
         ...current,
@@ -80,8 +93,20 @@ function memoryStore(initial: DataRunRow) {
       };
       return true;
     },
-    commitStep: async (_id, fromStep, runnerId, step, write) => {
-      if (!held(fromStep, runnerId)) return false;
+    takeOver: async (run, runnerId) => {
+      const at = {
+        id: run.id,
+        step: run.step,
+        states: ["running"] as const,
+        holder: run.runnerId,
+      };
+      if (!matches(at)) return false;
+      current = { ...current, runnerId };
+      return true;
+    },
+    commitStep: async (id, fromStep, runnerId, step, write) => {
+      const at = { id, step: fromStep, states: ["running"] as const };
+      if (!matches({ ...at, holder: runnerId })) return false;
       // The kinds here write nothing to the database; the transaction a
       // write runs in is the integration suite's to show.
       if (write !== undefined) throw new Error("no kind here writes");
@@ -98,13 +123,16 @@ function memoryStore(initial: DataRunRow) {
       };
       return true;
     },
-    markCancelled: async (_id, step, from) => {
-      if (!fenced(step, from)) return false;
+    markCancelled: async (at, _now, release) => {
+      if (!matches(at)) return false;
+      await release(CANCEL_TX);
       current = { ...current, state: "cancelled" };
       return true;
     },
-    markFailed: async (_id, step, runnerId, error) => {
-      if (!held(step, runnerId)) return false;
+    markFailed: async (id, step, runnerId, error) => {
+      if (!matches({ id, step, states: ["running"], holder: runnerId })) {
+        return false;
+      }
       current = { ...current, state: "failed", error };
       return true;
     },
@@ -170,7 +198,7 @@ describe("runSteps", () => {
         heldEffects: heldEffects(),
         now: time.now,
       },
-      { runId: "run-1", runnerId: "runner-1", deadline: null }
+      { runId: "run-1", runner: runner("runner-1"), deadline: null }
     );
 
     expect(result).toEqual({ outcome: "done", steps: 3 });
@@ -199,7 +227,12 @@ describe("runSteps", () => {
         heldEffects: heldEffects(),
         now: time.now,
       },
-      { runId: "run-1", runnerId: "runner-1", deadline, marginMs: 2_000 }
+      {
+        runId: "run-1",
+        runner: runner("runner-1"),
+        deadline,
+        marginMs: 2_000,
+      }
     );
 
     // Steps start at 0, 3, ... 18 s; at 21 s only 2 s is left before the
@@ -231,7 +264,7 @@ describe("runSteps", () => {
       },
       {
         runId: "run-1",
-        runnerId: "runner-1",
+        runner: runner("runner-1"),
         deadline: new Date(START + 4_000),
         marginMs: 1_000,
         stepBudgetMs: 10_000,
@@ -255,7 +288,7 @@ describe("runSteps", () => {
     expect(
       await runSteps(deps, {
         runId: "run-1",
-        runnerId: "runner-1",
+        runner: runner("runner-1"),
         deadline: new Date(START + 2_500),
         marginMs: 2_000,
       })
@@ -263,7 +296,7 @@ describe("runSteps", () => {
     expect(
       await runSteps(deps, {
         runId: "run-1",
-        runnerId: "runner-1",
+        runner: runner("runner-1"),
         deadline: new Date(START),
         marginMs: 2_000,
       })
@@ -281,7 +314,7 @@ describe("runSteps", () => {
 
     const result = await runSteps(
       { store: memory.store, kinds, heldEffects: heldEffects(), now: time.now },
-      { runId: "run-1", runnerId: "runner-1", deadline: null }
+      { runId: "run-1", runner: runner("runner-1"), deadline: null }
     );
 
     expect(result).toEqual({ outcome: "lost", steps: 0 });
@@ -303,7 +336,7 @@ describe("runSteps", () => {
 
     const result = await runSteps(
       { store: memory.store, kinds, heldEffects: effects, now: time.now },
-      { runId: "run-1", runnerId: "runner-1", deadline: null }
+      { runId: "run-1", runner: runner("runner-1"), deadline: null }
     );
 
     // Steps 0, 1 and the one the cancel arrived in (2) are kept; no fourth.
@@ -314,7 +347,7 @@ describe("runSteps", () => {
       position: { i: 3 },
     });
     expect(effects.endEarly).toHaveBeenCalledTimes(1);
-    expect(effects.endEarly).toHaveBeenCalledWith("run-1");
+    expect(effects.endEarly).toHaveBeenCalledWith("run-1", CANCEL_TX);
   });
 
   it("cancels a queued run that was asked to stop without taking a step", async () => {
@@ -335,7 +368,7 @@ describe("runSteps", () => {
         heldEffects: effects,
         now: time.now,
       },
-      { runId: "run-1", runnerId: "runner-1", deadline: null }
+      { runId: "run-1", runner: runner("runner-1"), deadline: null }
     );
 
     expect(result).toEqual({ outcome: "cancelled", steps: 0 });
@@ -358,7 +391,7 @@ describe("runSteps", () => {
           heldEffects: heldEffects(),
           now: time.now,
         },
-        { runId: "run-1", runnerId: "runner-1", deadline: null }
+        { runId: "run-1", runner: runner("runner-1"), deadline: null }
       )
     ).toEqual({ outcome: "done", steps: 1 });
     expect(queued.read().startedAt).toEqual(new Date(START));
@@ -377,7 +410,7 @@ describe("runSteps", () => {
           heldEffects: heldEffects(),
           now: time.now,
         },
-        { runId: "run-1", runnerId: "runner-1", deadline: null }
+        { runId: "run-1", runner: runner("runner-1"), deadline: null }
       )
     ).toEqual({ outcome: "lost", steps: 0 });
     expect(taken.saved).toEqual([]);
@@ -392,7 +425,7 @@ describe("runSteps", () => {
 
     const result = await runSteps(
       { store: memory.store, kinds, heldEffects: heldEffects(), now: time.now },
-      { runId: "run-1", runnerId: "runner-1", deadline: null }
+      { runId: "run-1", runner: runner("runner-1"), deadline: null }
     );
 
     expect(result).toEqual({ outcome: "failed", steps: 2 });
@@ -418,7 +451,7 @@ describe("runSteps", () => {
 
     const result = await runSteps(
       { store: memory.store, kinds, heldEffects: heldEffects(), now: time.now },
-      { runId: "run-1", runnerId: "runner-1", deadline: null }
+      { runId: "run-1", runner: runner("runner-1"), deadline: null }
     );
 
     expect(result).toEqual({ outcome: "lost", steps: 2 });
@@ -447,7 +480,7 @@ describe("runSteps", () => {
             heldEffects: heldEffects(),
             now: time.now,
           },
-          { runId: "run-1", runnerId: "runner-1", deadline: null }
+          { runId: "run-1", runner: runner("runner-1"), deadline: null }
         )
       ).toEqual({ outcome: "idle", steps: 0 });
       expect(memory.saved).toEqual([]);
@@ -465,7 +498,7 @@ describe("runSteps", () => {
           heldEffects: heldEffects(),
           now: time.now,
         },
-        { runId: "run-1", runnerId: "runner-1", deadline: null }
+        { runId: "run-1", runner: runner("runner-1"), deadline: null }
       )
     ).toEqual({ outcome: "idle", steps: 0 });
   });
@@ -483,7 +516,7 @@ describe("runSteps", () => {
         heldEffects: heldEffects(),
         now: time.now,
       },
-      { runId: "run-1", runnerId: "runner-1", deadline: null }
+      { runId: "run-1", runner: runner("runner-1"), deadline: null }
     );
 
     expect(result).toEqual({ outcome: "no_kind", steps: 0 });
@@ -502,7 +535,7 @@ describe("runSteps", () => {
         heldEffects: heldEffects(),
         now: time.now,
       },
-      { runId: "run-1", runnerId: "runner-1", deadline: null }
+      { runId: "run-1", runner: runner("runner-1"), deadline: null }
     );
 
     expect(result).toEqual({ outcome: "lost", steps: 0 });
@@ -533,11 +566,211 @@ describe("runSteps", () => {
         heldEffects: heldEffects(),
         now: time.now,
       },
-      { runId: "run-1", runnerId: "runner-1", deadline: null }
+      { runId: "run-1", runner: runner("runner-1"), deadline: null }
     );
 
     expect(result).toEqual({ outcome: "lost", steps: 0 });
     expect(during).not.toHaveBeenCalled();
     expect(memory.read()).toMatchObject({ state: "queued", runnerId: null });
+  });
+  it("takes a running run over from an earlier attempt at its own pass before taking any step", async () => {
+    const time = clock();
+    // The job's first attempt went quiet holding the run; the jobs runner
+    // started a second.
+    const memory = memoryStore(
+      row({ runnerId: "job-1#1", input: { total: 2 } })
+    );
+    const holders: Array<string | null> = [];
+    const kinds = countingKinds(time, 10, () =>
+      holders.push(memory.read().runnerId)
+    );
+
+    const result = await runSteps(
+      { store: memory.store, kinds, heldEffects: heldEffects(), now: time.now },
+      { runId: "run-1", runner: passRunner("job-1", 2), deadline: null }
+    );
+
+    expect(result).toEqual({ outcome: "done", steps: 2 });
+    // Held by the second attempt from before its first step.
+    expect(holders).toEqual(["job-1#2", "job-1#2"]);
+  });
+
+  it("takes a run handed to its job up, and leaves one handed to another job", async () => {
+    const time = clock();
+    const handed = memoryStore(row({ runnerId: "job-2", input: { total: 1 } }));
+    const deps = (store: RunsStore) => ({
+      store,
+      kinds: countingKinds(time, 10),
+      heldEffects: heldEffects(),
+      now: time.now,
+    });
+
+    // The pass the run was handed to.
+    expect(
+      await runSteps(deps(handed.store), {
+        runId: "run-1",
+        runner: passRunner("job-2", 1),
+        deadline: null,
+      })
+    ).toEqual({ outcome: "done", steps: 1 });
+
+    // The pass before it, run again after it handed the run on.
+    const again = memoryStore(row({ runnerId: "job-2" }));
+    expect(
+      await runSteps(deps(again.store), {
+        runId: "run-1",
+        runner: passRunner("job-1", 2),
+        deadline: null,
+      })
+    ).toEqual({ outcome: "lost", steps: 0 });
+    expect(again.read()).toMatchObject({ runnerId: "job-2", step: 0 });
+  });
+
+  it("leaves a run to a later attempt at its own pass until that one's hold lapses", async () => {
+    const time = clock();
+    // An attempt that went quiet before it read the run, while the attempt
+    // that replaced it holds the run.
+    const memory = memoryStore(
+      row({ runnerId: "job-1#3", input: { total: 1 } })
+    );
+    const deps = {
+      store: memory.store,
+      kinds: countingKinds(time, 10),
+      heldEffects: heldEffects(),
+      now: time.now,
+    };
+    const input = {
+      runId: "run-1",
+      runner: passRunner("job-1", 2),
+      deadline: null,
+    };
+
+    expect(await runSteps(deps, input)).toEqual({ outcome: "lost", steps: 0 });
+    expect(memory.read()).toMatchObject({ runnerId: "job-1#3", step: 0 });
+
+    // Once the later attempt has gone quiet for its whole hold, it stopped.
+    time.advance(RUN_HOLD_MS);
+    expect(await runSteps(deps, input)).toEqual({ outcome: "done", steps: 1 });
+  });
+
+  it("stops at once when another attempt takes the run over between two steps", async () => {
+    const time = clock();
+    const memory = memoryStore(row({ input: { total: 5 } }));
+    const during = vi.fn();
+    let reads = 0;
+    const store: RunsStore = {
+      ...memory.store,
+      get: async id => {
+        // After the first saved step, a later attempt takes the run over.
+        reads += 1;
+        if (reads === 2) memory.change({ runnerId: "runner-2" });
+        return memory.store.get(id);
+      },
+    };
+
+    const result = await runSteps(
+      {
+        store,
+        kinds: countingKinds(time, 10, during),
+        heldEffects: heldEffects(),
+        now: time.now,
+      },
+      { runId: "run-1", runner: runner("runner-1"), deadline: null }
+    );
+
+    // One step saved, and no second one started for a run no longer held.
+    expect(result).toEqual({ outcome: "lost", steps: 1 });
+    expect(during).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops a run asked to stop whose kind this instance does not know", async () => {
+    const time = clock();
+    const queued = memoryStore(
+      row({
+        kind: "not-here",
+        state: "queued",
+        runnerId: null,
+        cancelRequestedAt: new Date(START),
+      })
+    );
+    const effects = heldEffects();
+    const deps = (store: RunsStore) => ({
+      store,
+      kinds: countingKinds(time, 10),
+      heldEffects: effects,
+      now: time.now,
+    });
+
+    expect(
+      await runSteps(deps(queued.store), {
+        runId: "run-1",
+        runner: passRunner("job-1", 1),
+        deadline: null,
+      })
+    ).toEqual({ outcome: "cancelled", steps: 0 });
+    expect(queued.read().state).toBe("cancelled");
+
+    // Running, handed to this pass, when its kind went away.
+    const running = memoryStore(
+      row({
+        kind: "not-here",
+        runnerId: "job-2",
+        cancelRequestedAt: new Date(START),
+      })
+    );
+    expect(
+      await runSteps(deps(running.store), {
+        runId: "run-1",
+        runner: passRunner("job-2", 1),
+        deadline: null,
+      })
+    ).toEqual({ outcome: "cancelled", steps: 0 });
+    expect(running.read().state).toBe("cancelled");
+    expect(effects.endEarly).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives no step more than the longest a step may take, whatever the caller asks", async () => {
+    const time = clock();
+    const deadlines: number[] = [];
+    const memory = memoryStore(row({ input: { total: 1 } }));
+
+    await runSteps(
+      {
+        store: memory.store,
+        kinds: countingKinds(time, 0, context =>
+          deadlines.push(context.stepDeadline.getTime())
+        ),
+        heldEffects: heldEffects(),
+        now: time.now,
+      },
+      {
+        runId: "run-1",
+        runner: runner("runner-1"),
+        deadline: null,
+        stepBudgetMs: 20 * 60_000,
+      }
+    );
+
+    expect(deadlines).toEqual([START + LONGEST_STEP_MS]);
+  });
+
+  it("hands each step the runner taking it", async () => {
+    const time = clock();
+    const runners: string[] = [];
+    const memory = memoryStore(row({ input: { total: 1 } }));
+
+    await runSteps(
+      {
+        store: memory.store,
+        kinds: countingKinds(time, 0, context =>
+          runners.push(context.runnerId)
+        ),
+        heldEffects: heldEffects(),
+        now: time.now,
+      },
+      { runId: "run-1", runner: runner("runner-1"), deadline: null }
+    );
+
+    expect(runners).toEqual(["runner-1"]);
   });
 });

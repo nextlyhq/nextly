@@ -17,8 +17,15 @@
  *   nothing, and the next pass redoes it whole from the stored position.
  *   Nothing is skipped, and nothing it wrote to the database is written twice.
  * - Work outside the database (a file put in storage) is not in that
- *   transaction, so a kind keys it on the run id and the position: a redone
- *   step then overwrites the same object rather than adding a second one.
+ *   transaction, so a kind keeps it safe to do again: the same bytes under
+ *   the same key on every attempt (bytes worked out from the input and the
+ *   position alone, or named by their content hash), so a redone step
+ *   overwrites the same object rather than adding a second one; or, for
+ *   bytes that can differ between attempts, a key unique to the attempt
+ *   (`runnerId`) that the step's saved position names. A runner that went
+ *   quiet part-way through a step can still finish it after another took the
+ *   run over: the fence refuses its save, but only such keys keep its object
+ *   from replacing the one the other runner's save names.
  * - A step should end by `stepDeadline`. The runner cannot interrupt a step;
  *   it only decides whether to start the next one, so a step that ignores the
  *   deadline can outlast the host's time limit and be cut off, and is then
@@ -74,6 +81,12 @@ export interface RunStepContext<
   TPosition extends RunJson,
 > {
   runId: string;
+  /**
+   * Who takes this step: unique to this attempt at it. Work outside the
+   * database whose bytes can differ between attempts is keyed on it (see the
+   * module note).
+   */
+  runnerId: string;
   input: TInput;
   /** Where this step starts: the position the last saved step returned. */
   position: TPosition;
