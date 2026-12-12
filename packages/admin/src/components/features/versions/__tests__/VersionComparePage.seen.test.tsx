@@ -287,20 +287,35 @@ describe("VersionComparePage, a baseline comparison it marks as seen", () => {
         ],
       },
     });
-    baselineDiffMock
-      .mockResolvedValueOnce({
-        from: 3,
-        to: 5,
-        locale: null,
-        hasChanges: true,
-        fields: [],
-        baseline: { name: "last-viewed", versionNo: 3 },
-      })
-      .mockRejectedValue(refusal);
+    // Version 3 until version 5 is marked, refused after; every other
+    // baseline the choices ask about has nothing to compare with.
+    let marked = false;
+    markSeenMock.mockImplementation(() => {
+      marked = true;
+      return Promise.resolve({ message: "Marked as seen.", item: {} });
+    });
+    baselineDiffMock.mockImplementation((_scope: unknown, baseline: string) =>
+      baseline === "last-viewed" && !marked
+        ? Promise.resolve({
+            from: 3,
+            to: 5,
+            locale: null,
+            hasChanges: true,
+            fields: [],
+            baseline: { name: "last-viewed", versionNo: 3 },
+          })
+        : Promise.reject(refusal)
+    );
+    const askedLastViewed = () =>
+      baselineDiffMock.mock.calls.filter(call => call[1] === "last-viewed")
+        .length;
 
     render(baselinePage(scope, "last-viewed"));
     await waitFor(() => expect(markSeenMock).toHaveBeenCalledWith(scope, 5));
     expect(comparisonLine()).toBeInTheDocument();
+    // The choices' own reads settle before the reader leaves the tab.
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const before = askedLastViewed();
 
     // The reader returns to the tab, and then the network comes back.
     act(() => {
@@ -312,10 +327,72 @@ describe("VersionComparePage, a baseline comparison it marks as seen", () => {
 
     // Given the chance to refetch: a refetch would have asked again by now.
     await new Promise(resolve => setTimeout(resolve, 20));
-    expect(baselineDiffMock).toHaveBeenCalledTimes(1);
+    expect(askedLastViewed()).toBe(before);
     expect(comparisonLine()).toBeInTheDocument();
     expect(
       screen.queryByText("There is no earlier visit to compare with.")
+    ).toBeNull();
+  });
+});
+
+describe("VersionComparePage, opened with no versions named", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    versionDiffMock.mockReturnValue(DIFF_DRAWN);
+    useVersionsMock.mockReturnValue({
+      data: { pages: [{ items: [row(5), row(4), row(3)] }] },
+      isLoading: false,
+      isError: false,
+      hasNextPage: false,
+      isFetchingNextPage: false,
+      fetchNextPage: vi.fn(),
+      refetch: vi.fn(),
+    });
+  });
+
+  it("opens on the newest change once the server says nothing is live, and stops asking", async () => {
+    // Nothing published to compare version 5 with: the page opens on 4 → 5.
+    // The choices also ask what is published for version 5, and their read
+    // mounting must not set the page asking, and waiting, all over again.
+    const refusal = Object.assign(new Error("Validation failed."), {
+      status: 400,
+      code: "VALIDATION_ERROR",
+      data: {
+        errors: [
+          {
+            path: "baseline",
+            code: "NO_BASELINE",
+            message: "Nothing is published in this language now.",
+          },
+        ],
+      },
+    });
+    // Answered after a moment, as over a network: a read that mounts while
+    // the answer is on its way is what asks again.
+    baselineDiffMock.mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => setTimeout(() => reject(refusal), 20))
+    );
+
+    render(
+      <VersionComparePage
+        scope={scope}
+        documentHref="/admin/collections/posts/e1"
+        readOnlyHref="/admin/collections/posts"
+      />
+    );
+
+    await waitFor(() => expect(comparisonLine()).toBeInTheDocument());
+    await new Promise(resolve => setTimeout(resolve, 200));
+    const asked = baselineDiffMock.mock.calls.length;
+    await new Promise(resolve => setTimeout(resolve, 300));
+
+    expect(baselineDiffMock.mock.calls.length).toBe(asked);
+    // The opening ask and each choice's, once.
+    expect(asked).toBeLessThanOrEqual(6);
+    expect(comparisonLine()).toBeInTheDocument();
+    expect(
+      screen.queryByText("Nothing is published in this language now.")
     ).toBeNull();
   });
 });

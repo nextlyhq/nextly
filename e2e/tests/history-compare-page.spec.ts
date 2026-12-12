@@ -133,4 +133,46 @@ test.describe("the comparison page", () => {
       summary: "published again",
     });
   });
+
+  test("opened with no versions named, compares what is published with the current draft", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // A post: posts keep pending changes, so a save that names no status is
+    // held as a draft over the live post. Version 1 created, version 2
+    // published, versions 3 and 4 drafts over it.
+    const posts = "/admin/api/collections/posts/entries";
+    const stamp = Date.now();
+    const created = await page.request.post(posts, {
+      data: {
+        title: `Opening post ${stamp}`,
+        slug: `opening-post-${stamp}`,
+        excerpt: "first words",
+      },
+    });
+    expect(created.ok(), await created.text()).toBe(true);
+    const { item } = (await created.json()) as { item: { id: string } };
+    for (const data of [
+      { excerpt: "published words", status: "published" },
+      { excerpt: "a draft over it" },
+      { excerpt: "a second draft over it" },
+    ]) {
+      const saved = await page.request.patch(`${posts}/${item.id}`, {
+        data: { ...data, _overwrite: true },
+      });
+      expect(saved.ok(), await saved.text()).toBe(true);
+    }
+
+    await gotoAdmin(page, `/collections/posts/${item.id}/versions`);
+    const comparison = page.getByRole("region", { name: "Comparison" });
+    await expect(comparison).toBeVisible({ timeout: 30_000 });
+    // What is live against the current draft, not the last two drafts.
+    await expect(
+      comparison.getByText(/Compared with what is published \(version 2\)/)
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(
+      comparison.getByText("Changes from Version 2 to Version 4.")
+    ).toBeVisible();
+    await expectNoAxeViolations(page);
+  });
 });

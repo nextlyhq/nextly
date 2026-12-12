@@ -12,9 +12,19 @@
  */
 
 import { ArrowLeft, History } from "lucide-react";
-import type { JSX } from "react";
+import { useId, type JSX } from "react";
 
-import { Button } from "@admin/components/ui";
+import {
+  Button,
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+} from "@admin/components/ui";
 import { formatDateTime } from "@admin/lib/dates/format";
 import { cn } from "@admin/lib/utils";
 import type { VersionMeta } from "@admin/services/versionApi";
@@ -22,13 +32,40 @@ import type { VersionMeta } from "@admin/services/versionApi";
 import { ChangeNav } from "./ChangeNav";
 import { versionAuthorLabel } from "./version-author";
 import { changesCountText, type ChangesState } from "./version-changes";
-import type { Predecessor } from "./version-pairing";
+import type { ComparisonOption, Predecessor } from "./version-pairing";
+import type { ComparisonFrom } from "./version-search-params";
+
+/** The "Compared with" picker: what is chosen, and what may be. */
+export interface CompareChoice {
+  /** The baseline chosen: a baseline's name, or a version's number. */
+  value: ComparisonFrom;
+  /** The baselines offered, the version before it first. */
+  options: readonly ComparisonOption[];
+  /** Every other loaded version in the shown version's language, newest first. */
+  versions: readonly VersionMeta[];
+  /** Loads the next page of older versions, while there are more to load. */
+  loadOlder?: () => void;
+  onChange: (next: ComparisonFrom) => void;
+}
+
+/**
+ * The choice that loads older versions. Not a baseline's name nor a
+ * version's number, so it can never be read as a choice of either.
+ */
+const LOAD_OLDER = "__load-older";
 
 export interface VersionComparisonBarProps {
   versionNo: number;
   /** The version's name, time and author, once read. */
   about: VersionMeta | null;
   comparedWith: Predecessor;
+  /**
+   * The two versions compared, oldest first, once both are known: the line
+   * under the controls reads the change from one to the other.
+   */
+  pair?: { from: number; to: number } | null;
+  /** The "Compared with" picker; without it the bar says what it compares with. */
+  compare?: CompareChoice;
   changes: ChangesState;
   /** Which change is current, counted from zero. */
   position: number;
@@ -63,6 +100,8 @@ function countText(changes: ChangesState): string {
       return "Reading what changed…";
     case "failed":
       return "What changed could not be read.";
+    case "refused":
+      return changes.reason;
     case "first":
       return "The first version, shown on its own.";
     case "ready":
@@ -116,6 +155,116 @@ function baselineText(comparedWith: Predecessor): string {
     : "the version before it";
 }
 
+/** A version as the picker lists it: its name, when, and by whom. */
+function versionChoiceLabel(meta: VersionMeta): string {
+  const versionNo = meta.versionNo ?? 0;
+  return [
+    meta.label ? `“${meta.label}” (v${versionNo})` : `Version ${versionNo}`,
+    formatDateTime(meta.createdAt),
+    versionAuthorLabel(meta),
+  ].join(" · ");
+}
+
+/** A picker's value read back: a version's number, or a baseline's name. */
+function choiceOf(value: string): ComparisonFrom {
+  return /^[1-9]\d*$/.test(value) ? Number(value) : value;
+}
+
+/**
+ * "Compared with", and the picker that chooses it: the version before it
+ * (the default), the baselines the server has an answer for, and any other
+ * version in the shown version's language. Choosing one compares again in
+ * place; the count beside it says the new answer.
+ */
+function ComparedWithPicker({ compare }: { compare: CompareChoice }) {
+  const labelId = useId();
+  const value = String(compare.value);
+  const listed = compare.versions.some(v => String(v.versionNo) === value);
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <span id={labelId} className="text-muted-foreground">
+        Compared with
+      </span>
+      <Select
+        value={value}
+        onValueChange={next => {
+          // Loading older versions keeps the choice the bar already holds.
+          if (next === LOAD_OLDER) compare.loadOlder?.();
+          else compare.onChange(choiceOf(next));
+        }}
+      >
+        <SelectTrigger
+          className="h-8 w-auto max-w-full gap-2 text-sm"
+          aria-labelledby={labelId}
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            {compare.options.map(option => (
+              <SelectItem key={option.value} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+          {compare.versions.length > 0 ||
+          compare.loadOlder !== undefined ||
+          (typeof compare.value === "number" && !listed) ? (
+            <>
+              <SelectSeparator />
+              <SelectGroup>
+                <SelectLabel>Pick a version</SelectLabel>
+                {/* A version a link names beyond the loaded history is
+                    offered as itself, so the picker says what is compared. */}
+                {typeof compare.value === "number" && !listed ? (
+                  <SelectItem value={value}>Version {compare.value}</SelectItem>
+                ) : null}
+                {compare.versions.map(v => (
+                  <SelectItem key={v.versionNo} value={String(v.versionNo)}>
+                    {versionChoiceLabel(v)}
+                  </SelectItem>
+                ))}
+                {compare.loadOlder ? (
+                  <SelectItem value={LOAD_OLDER}>
+                    Load older versions
+                  </SelectItem>
+                ) : null}
+              </SelectGroup>
+            </>
+          ) : null}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
+
+/**
+ * Which way the change is read: from the older of the two to the newer. A
+ * baseline newer than the version on screen reads as what happened since it.
+ */
+function ChangeRange({
+  pair,
+  versionNo,
+  about,
+}: {
+  pair: { from: number; to: number };
+  versionNo: number;
+  about: VersionMeta | null;
+}) {
+  const nameOf = (n: number) =>
+    n === versionNo ? versionTitle(versionNo, about) : `Version ${n}`;
+  return (
+    <p className="text-xs text-muted-foreground">
+      Changes from{" "}
+      <span className="font-medium text-foreground">{nameOf(pair.from)}</span>{" "}
+      to <span className="font-medium text-foreground">{nameOf(pair.to)}</span>.
+      {pair.from === versionNo
+        ? " Read it as what happened since this version."
+        : null}
+    </p>
+  );
+}
+
 /**
  * The full comparisons, offered here where the panel stepped aside and
  * cannot offer them itself.
@@ -158,6 +307,8 @@ export function VersionComparisonBar({
   versionNo,
   about,
   comparedWith,
+  pair,
+  compare,
   changes,
   position,
   currentLabel,
@@ -192,10 +343,16 @@ export function VersionComparisonBar({
       ) : null}
       <ViewingLine versionNo={versionNo} about={about} />
       <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-        <p className="text-muted-foreground">
-          Compared with{" "}
-          <span className="text-foreground">{baselineText(comparedWith)}</span>
-        </p>
+        {compare ? (
+          <ComparedWithPicker compare={compare} />
+        ) : (
+          <p className="text-muted-foreground">
+            Compared with{" "}
+            <span className="text-foreground">
+              {baselineText(comparedWith)}
+            </span>
+          </p>
+        )}
         <p
           role="status"
           className={
@@ -227,18 +384,14 @@ export function VersionComparisonBar({
         ) : null}
         {layoutToggle}
       </div>
-      {comparedWith.kind === "version" ? (
-        <p className="text-xs text-muted-foreground">
-          Changes from{" "}
-          <span className="font-medium text-foreground">
-            Version {comparedWith.versionNo}
-          </span>{" "}
-          to{" "}
-          <span className="font-medium text-foreground">
-            {versionTitle(versionNo, about)}
-          </span>
-          .
-        </p>
+      {pair ? (
+        <ChangeRange pair={pair} versionNo={versionNo} about={about} />
+      ) : comparedWith.kind === "version" ? (
+        <ChangeRange
+          pair={{ from: comparedWith.versionNo, to: versionNo }}
+          versionNo={versionNo}
+          about={about}
+        />
       ) : null}
       <FullComparisonLinks
         onOpenComparison={onOpenComparison}
