@@ -1188,7 +1188,7 @@ export class CollectionSyncService extends BaseService {
 
   // eslint-disable-next-line @typescript-eslint/require-await
   private async generateTypeScriptTypes(
-    config: Pick<SanitizedNextlyConfig, "localization">,
+    config: Pick<SanitizedNextlyConfig, "localization" | "typescript">,
     collections: CollectionConfig[],
     outputFile: string,
     opts: { cwd: string; dryRun: boolean }
@@ -1197,8 +1197,14 @@ export class CollectionSyncService extends BaseService {
       return undefined;
     }
 
-    // The languages the configuration locks, as every writer of the types file lists them.
-    const generator = new TypeGenerator(generatedLanguages(config));
+    // The languages the configuration locks, as every writer of the types file lists them, and
+    // the `declare module "nextly"` block only where `typescript.declare` asks for it, as
+    // `generate:types` and `build` write it: a sync must not bring back a block the app opted out
+    // of.
+    const generator = new TypeGenerator({
+      ...generatedLanguages(config),
+      generateModuleAugmentation: config.typescript.declare,
+    });
 
     // Convert to DynamicCollectionRecord format for generator
     const records = this.convertToRecords(collections);

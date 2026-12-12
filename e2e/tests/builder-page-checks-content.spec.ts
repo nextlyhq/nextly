@@ -164,7 +164,20 @@ test("lists a component the page uses that isn't published, until it is", async 
   });
   expect(published.ok(), await published.text()).toBe(true);
   await page.keyboard.press("Escape");
+  // A save with nothing to save sends nothing, so the page is changed first:
+  // its title, which the checks do not read.
+  const titleField = page
+    .getByRole("complementary", { name: "Right panel" })
+    .getByRole("textbox", { name: "Title" });
+  await titleField.fill("Uses a component, published");
+  await titleField.press("Tab");
+  const saved = page.waitForResponse(
+    response =>
+      new URL(response.url()).pathname.endsWith(`/entries/${id}`) &&
+      ["PATCH", "PUT"].includes(response.request().method())
+  );
   await page.keyboard.press("Control+s");
+  expect((await saved).ok()).toBe(true);
   await page
     .locator('[data-topbar="end"]')
     .getByRole("button", { name: /^(\d+ checks?|Checks)\b/ })

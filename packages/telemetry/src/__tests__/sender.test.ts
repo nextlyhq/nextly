@@ -32,7 +32,11 @@ function cliSession(extra: Partial<ToolsUsageOptions> = {}) {
   });
 }
 
-const run = { command: "schema pull", alias: false, role: "local" } as const;
+const run = {
+  command: "schema pull",
+  alias: false,
+  environment: "local",
+} as const;
 
 interface Batch {
   project: string;
@@ -54,7 +58,9 @@ describe("what the sender sends", () => {
       expect(receiver.requests).toHaveLength(1);
       expect(receiver.requests[0]?.path).toBe("/batch/");
       const body = receiver.bodies[0] as Batch;
-      expect(body.project).toBe("production");
+      // The test project: this is the workspace's unreleased source, which
+      // no release's publish step has stamped (see build-stamp.test.ts).
+      expect(body.project).toBe("test");
       expect(body.batch).toHaveLength(1);
       expect(body.batch[0]).toMatchObject({
         event: "command_run",
@@ -95,17 +101,6 @@ describe("what the sender sends", () => {
     expect(text).not.toMatch(/phc_/);
     expect(call?.body).not.toHaveProperty("api_key");
     expect(Object.keys(call?.headers ?? {})).toEqual(["content-type"]);
-  });
-
-  it("marks the test project with NEXTLY_TELEMETRY_PROJECT=test", async () => {
-    const recorder = recordingFetch();
-    const session = cliSession({
-      fetch: recorder.fetch,
-      env: { NEXTLY_TELEMETRY_PROJECT: "test" },
-    });
-    session.capture("command_run", run);
-    await session.flush();
-    expect((recorder.calls[0]?.body as Batch).project).toBe("test");
   });
 
   it("drops a property the catalog does not list, and keeps the event", async () => {
@@ -151,7 +146,7 @@ describe("what the sender sends", () => {
   it("sends nothing at all when every event was dropped", async () => {
     const recorder = recordingFetch();
     const session = cliSession({ fetch: recorder.fetch });
-    session.capture("command_run", { ...run, role: "prod" as "local" });
+    session.capture("command_run", { ...run, environment: "prod" as "local" });
     await session.flush();
     expect(recorder.calls).toHaveLength(0);
   });
@@ -165,7 +160,7 @@ describe("what the sender sends", () => {
     const site = openSiteUsage({
       nextlyVersion: "1.2.3",
       siteId: MACHINE_ID,
-      role: "local",
+      environment: "local",
       switchOn: true,
       env: {},
       fetch: recorder.fetch,
@@ -225,7 +220,7 @@ describe("what the sender sends", () => {
     const site = openSiteUsage({
       nextlyVersion: "1.2.3",
       siteId: SITE_ID,
-      role: "local",
+      environment: "local",
       switchOn: true,
       env: {},
       fetch: recorder.fetch,
@@ -320,6 +315,93 @@ describe("the end of a run", () => {
       await receiver.close();
     }
   }, 15_000);
+
+  it("a flush given its own timeout waits at most that, and leaves the run's 2 seconds alone", async () => {
+    const receiver: Receiver = await startReceiver({ silent: true });
+    try {
+      const session = cliSession({ endpoint: receiver.endpoint });
+      session.capture("command_run", run);
+      const started = performance.now();
+      await session.flush({ timeoutMs: 300 });
+      const own = performance.now() - started;
+      expect(own).toBeGreaterThanOrEqual(250);
+      expect(own).toBeLessThan(800);
+      // The run's own budget is untouched: the closing flush still sends,
+      // and waits its full 2 seconds for an answer.
+      session.capture("command_run", { ...run, exit_code: 0 });
+      const closing = performance.now();
+      await session.flush();
+      expect(performance.now() - closing).toBeGreaterThanOrEqual(1900);
+      expect(receiver.bodies).toHaveLength(2);
+      expectSilence();
+    } finally {
+      await receiver.close();
+    }
+  }, 15_000);
+
+  it("a flush given `until` has no timer: an answer after 2.4 s still comes back", async () => {
+    const receiver: Receiver = await startReceiver({ delayMs: 2400 });
+    try {
+      const session = cliSession({ endpoint: receiver.endpoint });
+      session.capture("command_run", run);
+      const until = new AbortController();
+      const started = performance.now();
+      await session.flush({ until: until.signal });
+      const waited = performance.now() - started;
+      // Waited for the answer, past the 2 seconds a timer would have cut it at.
+      expect(waited).toBeGreaterThanOrEqual(2300);
+      expect(waited).toBeLessThan(3200);
+      expect(receiver.bodies).toHaveLength(1);
+      expectSilence();
+    } finally {
+      await receiver.close();
+    }
+  }, 10_000);
+
+  it("aborting `until` ends the wait at once, and leaves the run's 2 seconds alone", async () => {
+    const receiver: Receiver = await startReceiver({ silent: true });
+    try {
+      const session = cliSession({ endpoint: receiver.endpoint });
+      session.capture("command_run", run);
+      const until = new AbortController();
+      setTimeout(() => until.abort(), 300);
+      const started = performance.now();
+      await session.flush({ until: until.signal });
+      const own = performance.now() - started;
+      expect(own).toBeGreaterThanOrEqual(250);
+      expect(own).toBeLessThan(800);
+      // The closing flush still has its full 2 seconds.
+      session.capture("command_run", { ...run, exit_code: 0 });
+      const closing = performance.now();
+      await session.flush();
+      expect(performance.now() - closing).toBeGreaterThanOrEqual(1900);
+      expect(receiver.bodies).toHaveLength(2);
+      expectSilence();
+    } finally {
+      await receiver.close();
+    }
+  }, 15_000);
+
+  it("a flush whose `until` already aborted sends nothing", async () => {
+    const recorder = recordingFetch();
+    const session = cliSession({ fetch: recorder.fetch });
+    session.capture("command_run", run);
+    await session.flush({ until: AbortSignal.abort() });
+    expect(recorder.calls).toHaveLength(0);
+  });
+
+  it("caps a flush's own timeout at 2 seconds", async () => {
+    const receiver: Receiver = await startReceiver({ silent: true });
+    try {
+      const session = cliSession({ endpoint: receiver.endpoint });
+      session.capture("command_run", run);
+      const started = performance.now();
+      await session.flush({ timeoutMs: 60_000 });
+      expect(performance.now() - started).toBeLessThan(2400);
+    } finally {
+      await receiver.close();
+    }
+  }, 10_000);
 
   it("caps a longer budget at 2 seconds", async () => {
     const receiver: Receiver = await startReceiver({ silent: true });

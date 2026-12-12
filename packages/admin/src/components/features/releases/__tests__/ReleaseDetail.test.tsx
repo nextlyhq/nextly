@@ -114,6 +114,16 @@ vi.mock("../release-timezone", async importOriginal => ({
   readerZone: () => "America/New_York",
 }));
 
+// Whether scheduled work is running is its own read, answered here: the
+// strip's own tests are `ScheduledWorkWarnings.test.tsx`.
+const { scheduledWork } = vi.hoisted(() => ({
+  scheduledWork: { answer: undefined as unknown },
+}));
+vi.mock("@admin/hooks/queries/useScheduledWork", async importOriginal => ({
+  ...(await importOriginal<object>()),
+  useScheduledWork: () => ({ data: scheduledWork.answer }),
+}));
+
 import { ReleaseDetail } from "../ReleaseDetail";
 import { ReleaseTitleCell } from "../ReleaseListCells";
 
@@ -242,6 +252,7 @@ function row(title: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  scheduledWork.answer = undefined;
   mocks.overdue.mockReturnValue({ data: [], isError: false });
   mocks.history.mockReturnValue({
     data: { pages: [{ items: [], meta: { total: 0, hasNext: false } }] },
@@ -790,5 +801,31 @@ describe("the answer to taking a document out", () => {
     expect(
       releaseRemovalMessage({ message: "", releaseCancelled: false })
     ).toBe("Removed from release.");
+  });
+});
+
+describe("while scheduled work isn't running", () => {
+  const strip = () => screen.queryByTestId("scheduled-work-release-strip");
+  const LATE = { access: "releases", level: "late" };
+
+  it("says a scheduled release won't go out on time, under its header", () => {
+    scheduledWork.answer = LATE;
+    setUp({ state: "scheduled", scheduledAt: "2099-01-01T09:00:00.000Z" });
+    render(<ReleaseDetail id="r1" />);
+    expect(strip()).toHaveTextContent(
+      "Scheduled publishing isn’t running; this release won’t go out on timeAsk an administrator to fix it."
+    );
+    expect(strip()).toHaveAttribute("role", "status");
+  });
+
+  it("says nothing on a release that stopped, which says so itself, or on a draft", () => {
+    scheduledWork.answer = LATE;
+    setUp({ state: "blocked" });
+    const { unmount } = render(<ReleaseDetail id="r1" />);
+    expect(strip()).toBeNull();
+    unmount();
+    setUp({ state: "draft" });
+    render(<ReleaseDetail id="r1" />);
+    expect(strip()).toBeNull();
   });
 });

@@ -18,7 +18,7 @@ import type {
   TokenMode,
 } from "@nextlyhq/blocks-engine";
 
-import { FLUID_WORDS, STARTER_VALUE_WORDS } from "../editor-words";
+import { FLUID_WORDS, STARTER_VALUE_WORDS } from "../glossary/editor-words";
 import {
   lengthFamilyOf,
   typeScaleProperty,

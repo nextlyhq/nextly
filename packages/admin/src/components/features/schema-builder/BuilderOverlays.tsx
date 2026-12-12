@@ -36,7 +36,8 @@ import type { BuilderField, BuilderFieldsApi } from "./types";
  */
 export type ActiveOverlay =
   | { kind: "none" }
-  | { kind: "settings" }
+  /** `tab`: the settings open on Advanced, as a workflow fallback's "Choose a workflow" opens them. */
+  | { kind: "settings"; tab?: "advanced" }
   | { kind: "picker"; position: FieldInsertPosition }
   /** `change-type`: the picker opened on a field to change its type (Change type…). */
   | { kind: "change-type"; fieldId: string }
@@ -44,7 +45,13 @@ export type ActiveOverlay =
    * `renaming`: opened from a row's Rename…, so its rename is asked for at once. A number for each
    * request, so asking again on the field already open asks again.
    */
-  | { kind: "edit"; fieldId: string; renaming?: number };
+  | {
+      kind: "edit";
+      fieldId: string;
+      renaming?: number;
+      /** Where the drawer puts focus as it opens: its Label, for a field just added. */
+      focus?: "label";
+    };
 
 type Props = {
   active: ActiveOverlay;
@@ -107,6 +114,7 @@ export function BuilderOverlays({
           storedHooks={storedHooks}
           unsavedAddress={unsavedAddress}
           usedByCount={usedByCount}
+          initialTab={active.tab}
           onCancel={close}
           onSubmit={next => {
             onSettingsChange(next, leaveWithoutWarning);
@@ -127,7 +135,10 @@ export function BuilderOverlays({
           onCancel={close}
           onFieldsChange={builder.setFields}
           onAdded={(fieldId, how) => {
-            if (!how.addAnother) onActiveChange({ kind: "edit", fieldId });
+            // The drawer opens on the new field with focus in its Label, so a
+            // keyboard user names it and goes on.
+            if (!how.addAnother)
+              onActiveChange({ kind: "edit", fieldId, focus: "label" });
           }}
           savedFields={savedFields}
           lifecycleEnabled={lifecycleEnabled}

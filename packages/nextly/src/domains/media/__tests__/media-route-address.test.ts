@@ -5,7 +5,10 @@
 import { describe, expect, it } from "vitest";
 
 import { mediaIdOfCopySource } from "../copies/media-copies";
-import { mediaIdOfRouteAddress } from "../media-route-address";
+import {
+  mediaIdOfRawAddress,
+  mediaIdOfRouteAddress,
+} from "../media-route-address";
 
 const ID = "0b6f6c2e-3c3a-4b8e-9d2f-1f2e3d4c5b6a";
 
@@ -73,6 +76,32 @@ describe("mediaIdOfCopySource", () => {
       `/media/${ID}`,
     ]) {
       expect(mediaIdOfCopySource({ url })).toBeUndefined();
+    }
+  });
+});
+
+describe("mediaIdOfRawAddress", () => {
+  it("finds the item whose own file a site-relative /raw address is", () => {
+    for (const url of [
+      `/api/media/${ID}/raw`,
+      `/api/media/${ID}/raw?v=abc`,
+      `/api/media/${ID}/raw#x`,
+    ]) {
+      expect(mediaIdOfRawAddress(url)).toBe(ID);
+    }
+  });
+
+  it("finds none in a copy's, an admin's or another site's address", () => {
+    for (const url of [
+      `/api/media/${ID}`,
+      `/api/media/${ID}/copy/640?v=abc`,
+      `/admin/api/media/${ID}/raw`,
+      `https://example.com/api/media/${ID}/raw`,
+      `/api/media/${ID}/raw/extra`,
+      `/search?next=/api/media/${ID}/raw`,
+      "/uploads/2026/12/face.woff2",
+    ]) {
+      expect(mediaIdOfRawAddress(url)).toBeUndefined();
     }
   });
 });

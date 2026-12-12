@@ -30,7 +30,86 @@ export interface PageForms {
    * `missing`, and the block then draws nothing.
    */
   describe(form: FormReference): Promise<FormDrawing | FormUnavailableDrawing>;
+  /**
+   * The page's own way to take its forms' posts, where its route can run
+   * one: each form posts to the page it is on, and a send refused there
+   * draws the page again with every refused field and the visitor's answers,
+   * with or without a script. Absent, forms post to {@link action}, and a
+   * refusal names its first refused field alone.
+   *
+   * A form with a file field always posts to {@link action}.
+   *
+   * @experimental Settles with the page's own form posts.
+   */
+  readonly send?: PageFormSend;
 }
+
+/**
+ * The page's own way to take a post: the server function that takes it, and
+ * the address the page is served at, as a browser reaches it.
+ *
+ * @experimental Settles with the page's own form posts.
+ */
+export interface PageFormSend {
+  readonly action: FormSendAction;
+  /** The page's own address, its app's base path included. */
+  readonly page: string;
+}
+
+/**
+ * A server function taking a form's post on its own page: the state the
+ * form was last drawn with, and what was posted; what to draw next.
+ *
+ * @experimental Settles with the page's own form posts.
+ */
+export type FormSendAction = (
+  previous: FormSendState,
+  posted: FormData
+) => Promise<FormSendState>;
+
+/**
+ * What a form's post on its own page came to, as the form draws it. `null`
+ * before any post.
+ *
+ * - `refused`: every field refused, in the order drawn, and what the visitor
+ *   sent for each field the form can fill again.
+ * - `go`: where the visitor goes now, the receiver's own answer: the form
+ *   saying it was sent, closed or failing, or another page. Only where a
+ *   script runs; with none, the page answers with a redirect there.
+ *
+ * Plain data, since it is written into the page that answers the post.
+ *
+ * @experimental Settles with the page's own form posts.
+ */
+export type FormSendState =
+  | null
+  | {
+      readonly kind: "refused";
+      readonly refused: readonly FormRefusedAnswer[];
+      readonly answers: Readonly<Record<string, readonly string[]>>;
+    }
+  | { readonly kind: "go"; readonly location: string };
+
+/**
+ * One field a send was refused for: its place among the fields the form
+ * draws, its name, and the reason its form's provider gave.
+ *
+ * @experimental Settles with the page's own form posts.
+ */
+export interface FormRefusedAnswer {
+  readonly field: number;
+  readonly name: string;
+  readonly message: string;
+}
+
+/**
+ * The hidden field a form's own script-run copy posts, so the page answers it
+ * with where to go rather than a redirect, which a script-run send would
+ * follow without the page's own navigation.
+ *
+ * @experimental Settles with the page's own form posts.
+ */
+export const FORM_SCRIPT_FIELD = "_script";
 
 /**
  * A form a block picked from a provider: the provider's id and its own
@@ -101,7 +180,44 @@ export interface FormFieldDrawing {
     readonly label: string;
     /** A second line under a radio's or a checkbox's label. */
     readonly description?: string;
+    /**
+     * A media item drawn above a radio's or a checkbox's label, by id, read
+     * as an Image block reads one; its label alone where it can't be read.
+     */
+    readonly image?: string;
+    /** An icon drawn above a radio's or a checkbox's label (`"lucide:star"`). */
+    readonly icon?: string;
+    readonly keepInPlace?: boolean;
   }[];
+  /**
+   * How a radio's or a checkbox's choices sit: one under another (`list`,
+   * where absent), in two or three columns, or side by side, wrapping.
+   *
+   * @experimental Settles with the form provider contract.
+   */
+  readonly layout?: "list" | "2-columns" | "3-columns" | "inline";
+  /**
+   * A radio's or a checkbox's "Other" choice: drawn last, sending `value`,
+   * with its box beside it, always shown, posted under `textName`.
+   *
+   * @experimental Settles with the form provider contract.
+   */
+  /**
+   * Whether the provider's script puts a radio's or a checkbox's choices in
+   * a new order for each visitor; drawn in the order given, kept from sight
+   * until ordered, and in sight where no script runs.
+   *
+   * @experimental Settles with the form provider contract.
+   */
+  readonly shuffle?: boolean;
+  readonly other?: {
+    readonly label: string;
+    readonly placeholder?: string;
+    readonly value: string;
+    readonly textName: string;
+    /** The most characters the box takes, as its `maxlength`. */
+    readonly maxLength?: number;
+  };
   /** The file types a `file` field takes. */
   readonly accept?: string;
   /** The largest file, in bytes, a `file` field takes. */
@@ -113,6 +229,14 @@ export interface FormFieldDrawing {
   readonly pattern?: string;
   /** Opaque values the provider's own script reads, drawn as `data-*`. */
   readonly provider?: Readonly<Record<string, string>>;
+  /**
+   * Why the server may refuse this field's answer, beside it, once a send
+   * with no script comes back refused for it. The form's `refused` words
+   * where absent.
+   *
+   * @experimental Settles with the form provider contract.
+   */
+  readonly refusal?: string;
   /**
    * The field's share of its row: fields flow in order and share a row while
    * their widths fit; a field with none is full width. Every field is full
@@ -146,6 +270,38 @@ export interface FormDrawing {
   readonly encoding: "urlencoded" | "multipart";
   /** A module the provider's form needs, drawn only on pages that draw it. */
   readonly script?: { readonly module: string; readonly reason: string };
+  /**
+   * The words the block writes itself, in the page's language. Each one
+   * absent is drawn in English.
+   *
+   * @experimental Settles with the form provider contract.
+   */
+  readonly words?: FormWordsDrawing;
+}
+
+/**
+ * The words a Form block writes itself, which a provider gives in the
+ * page's language.
+ *
+ * @experimental Settles with the form provider contract.
+ */
+export interface FormWordsDrawing {
+  /** A dropdown's empty first choice, with no placeholder ("Choose…"). */
+  readonly choose?: string;
+  /** Said to a screen reader after a required field's label ("required"). */
+  readonly required?: string;
+  /** Above the fields, after the `*` marking required ones ("Required"). */
+  readonly requiredNote?: string;
+  /** Once a send is accepted, where nothing else was chosen. */
+  readonly sent?: string;
+  /** Above the form, when some of its answers were refused. */
+  readonly invalid?: string;
+  /** When the form takes no answers now. */
+  readonly closed?: string;
+  /** When a send could not be taken for any other reason. */
+  readonly error?: string;
+  /** Beside a refused field that has no `refusal` of its own. */
+  readonly refused?: string;
 }
 
 /**

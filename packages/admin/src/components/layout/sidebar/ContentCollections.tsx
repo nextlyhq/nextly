@@ -17,12 +17,13 @@
  *
  * @module components/layout/sidebar/ContentCollections
  */
-import type { JSX } from "react";
+import { useEffect, useRef, type JSX } from "react";
 
 import { DynamicCollectionNav } from "@admin/components/features/dashboard/DynamicCollectionNav";
 import { DynamicSingleNav } from "@admin/components/features/dashboard/DynamicSingleNav";
 import { PluginMenuItems } from "@admin/components/features/dashboard/PluginMenuItems";
 import { isRemovedFromCode } from "@admin/components/features/entries/removed-from-code-notice";
+import { buildRoute, ROUTES } from "@admin/constants/routes";
 import { useBranding } from "@admin/context/providers/BrandingProvider";
 import { pluginDisplayName } from "@admin/lib/plugins/plugin-display-name";
 import type {
@@ -86,6 +87,25 @@ export function ContentCollections({
     isFolded: key => !folds.isFolded(key),
     toggle: folds.toggle,
   };
+  // Removed starts folded, so a reader on one of its collections' pages
+  // would find no link marking where they are. Arriving there opens it, as
+  // a press would: kept open, and folded again by a press as any heading.
+  const onRemovedPage = removed.some(collection =>
+    isActive(buildRoute(ROUTES.COLLECTION_ENTRIES, { slug: collection.name }))
+  );
+  const removedFolded = openedFolds.isFolded(REMOVED_FOLD_OPEN);
+  const toggleFold = folds.toggle;
+  // Only on arriving: a reader who then folds it there keeps it folded.
+  const arrived = useRef(false);
+  useEffect(() => {
+    if (!onRemovedPage) {
+      arrived.current = false;
+      return;
+    }
+    if (arrived.current) return;
+    arrived.current = true;
+    if (removedFolded) toggleFold(REMOVED_FOLD_OPEN);
+  }, [onRemovedPage, removedFolded, toggleFold]);
 
   return (
     <>

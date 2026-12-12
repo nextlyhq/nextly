@@ -32,7 +32,7 @@ import {
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { useEditorState, type EditorState } from "../../editor-state";
+import { useEditorState, type EditorState } from "../../store/editor-state";
 import {
   HoveredBlockProvider,
   useHoveredBlock,

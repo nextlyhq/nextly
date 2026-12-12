@@ -10,7 +10,7 @@ import type {
 } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
-import { INHERIT_WORDS } from "../../editor-words";
+import { INHERIT_WORDS } from "../../glossary/editor-words";
 import { SIZE_WORDS } from "../../glossary/words";
 import { readableNumber } from "../../styles/fluid-size";
 import type { StyleProvenance } from "../../styles/style-provenance";

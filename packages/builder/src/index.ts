@@ -314,7 +314,7 @@ export { keyHint } from "./shell/key-hint";
  * the editor asks — a second reading of `node.locked` would miss that deleting
  * a container is refused by a lock anywhere inside it, while moving one is not.
  */
-export { isLocked, lockBlockingDelete, lockBlockingMove } from "./locking";
+export { isLocked, lockBlockingDelete, lockBlockingMove } from "./store/locking";
 
 /**
  * @experimental How a lock reads across a whole selection.
@@ -669,7 +669,7 @@ export type {
  * copy, for the Page Builder plugin's screens, which name the same things as
  * the editor and draw the same mark.
  */
-export { ReuseMark, type ReuseMarkProps } from "./block-icon";
+export { ReuseMark, type ReuseMarkProps } from "./shared/block-icon";
 
 /**
  * @experimental The editor's glossary: the words an author reads for each of

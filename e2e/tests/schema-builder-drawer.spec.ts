@@ -15,6 +15,7 @@ import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
 import {
   createRuntimeCollection,
+  removeMigrationsOf,
   removeRuntimeCollection,
 } from "./support/runtime-collection";
 import { test } from "./support/test";
@@ -52,6 +53,8 @@ test.beforeAll(async ({ request }) => {
 
 test.afterAll(async ({ request }) => {
   await removeRuntimeCollection(request, slug);
+  // The migrations its apply wrote go when the run ends.
+  await removeMigrationsOf(slug);
 });
 
 /** The docked drawer, and the drawer drawn over the list or as a sheet. */
@@ -60,8 +63,13 @@ const docked = (page: Page) =>
 const overlaid = (page: Page) =>
   page.getByRole("dialog", { name: "Field settings" });
 
-/** The outline the drawer sits beside or over. */
-const outline = (page: Page) => page.getByRole("tree").first();
+/**
+ * The outline the drawer sits beside or over. By the element, not its role:
+ * opened over the list, the drawer is a modal dialog, which takes the page
+ * behind it out of the accessibility tree while it is open, though the list
+ * is still drawn there and keeps its width.
+ */
+const outline = (page: Page) => page.locator('[role="tree"]').first();
 
 async function openBuilder(page: Page, width: number, height = 900) {
   await page.setViewportSize({ width, height });

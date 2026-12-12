@@ -110,7 +110,7 @@ vi.mock("@nextlyhq/blocks-engine", async importOriginal => {
 
 import { Canvas } from "./canvas";
 import { type CanvasRegion } from "./canvas-regions";
-import { useEditorState, type EditorState } from "../editor-state";
+import { useEditorState, type EditorState } from "../store/editor-state";
 import { HoveredBlockProvider, useHoveredBlock } from "./hovered-block";
 import { PageInserters } from "./page-inserters";
 import { InsertPanel } from "../panels/add/insert-panel";

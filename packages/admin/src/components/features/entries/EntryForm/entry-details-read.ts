@@ -76,11 +76,33 @@ export interface EntryDetailsTarget {
 export function useEntryDetails(
   target: EntryDetailsTarget | undefined
 ): EntryDetails | undefined {
+  return useEntryDetailsRead(target).details;
+}
+
+/** The entry's details, and whether their read has answered. */
+export interface EntryDetailsRead {
+  /** As {@link useEntryDetails} answers them. */
+  details: EntryDetails | undefined;
+  /**
+   * Whether `details` is final: the read answered or has failed, or there
+   * is nothing to read. Undefined details alone cannot tell "still loading"
+   * from "the server answered none", and a surface that names who changed
+   * the entry beside its date must not draw the date alone and then push it
+   * aside when the name arrives.
+   */
+  settled: boolean;
+}
+
+/** {@link useEntryDetails}, with whether its read has answered. */
+export function useEntryDetailsRead(
+  target: EntryDetailsTarget | undefined
+): EntryDetailsRead {
   const scope = target?.scope ?? "collection";
   const collectionSlug = target?.collectionSlug ?? "";
   const entryId = target?.entryId;
   const locale = target?.locale;
-  const { data } = useQuery({
+  const enabled = Boolean(collectionSlug) && Boolean(entryId);
+  const { data, failureCount } = useQuery({
     queryKey: [
       ...(scope === "single"
         ? singleDocumentKeys.detail(collectionSlug)
@@ -107,10 +129,15 @@ export function useEntryDetails(
       // every read of the entry in the cache leaves the details as they are.
       return { _details: entry._details ?? null };
     },
-    enabled: Boolean(collectionSlug) && Boolean(entryId),
+    enabled,
     staleTime: 60_000,
   });
-  return data?._details ?? undefined;
+  return {
+    details: data?._details ?? undefined,
+    // A read that has failed once settles it too, though it is tried again:
+    // nothing should wait on a read that is failing.
+    settled: !enabled || data !== undefined || failureCount > 0,
+  };
 }
 
 /** How each kind that is not a named person is said. */

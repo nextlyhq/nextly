@@ -50,7 +50,7 @@ import {
 import { useCan } from "@admin/hooks/useCan";
 import { usePagination } from "@admin/hooks/usePagination";
 import { usePersistedStringSet } from "@admin/hooks/usePersistedState";
-import { copyableMediaUrl } from "@admin/lib/media-utils";
+import { adminMediaSrc, copyableMediaUrl } from "@admin/lib/media-utils";
 import { cn } from "@admin/lib/utils";
 import type {
   Media,
@@ -755,7 +755,7 @@ export function MediaLibrary({
       document.body.removeChild(link);
       window.URL.revokeObjectURL(url);
     } catch {
-      window.open(media.url, "_blank");
+      window.open(adminMediaSrc(media.url), "_blank");
     }
   }, []);
 

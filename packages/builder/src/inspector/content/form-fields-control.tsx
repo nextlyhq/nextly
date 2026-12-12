@@ -31,7 +31,7 @@ import {
 import { ChevronDown, GripVertical, Trash2, X } from "lucide-react";
 import * as React from "react";
 
-import { useStoredDraft } from "../../stored-draft";
+import { useStoredDraft } from "../../store/stored-draft";
 
 /** One field as stored, as this control reads and writes it. */
 export interface FormFieldSpec {

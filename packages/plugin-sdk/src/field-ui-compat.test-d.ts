@@ -194,6 +194,12 @@ interface TodayFieldOption {
   value: string;
   /** Added, optional: an option's second line, on a surface that offers one. */
   description?: string;
+  /** Added, optional: an option's image, by media id, where pictures are offered. */
+  image?: string;
+  /** Added, optional: an option's icon, where pictures are offered. */
+  icon?: string;
+  /** Added, optional: whether a shuffled list keeps the option in place. */
+  keepInPlace?: boolean;
 }
 
 interface TodayFieldOptionsEditorProps {
@@ -204,6 +210,18 @@ interface TodayFieldOptionsEditorProps {
   idPrefix?: string;
   /** Added, optional and off by default: offer option descriptions. */
   descriptions?: boolean;
+  /** Added, optional and off by default: offer an image or an icon per option. */
+  pictures?: "images" | "icons";
+  /** Added, optional and off by default: mark the default on its option's row. */
+  defaults?: {
+    readonly several: boolean;
+    readonly chosen: readonly string[];
+    readonly onDefaultsChange: (values: string[]) => void;
+  };
+  /** Added, optional and off by default: values behind a "Show values" switch. */
+  valuesSwitch?: boolean;
+  /** Added, optional and off by default: a "Keep in place" box per option. */
+  keepInPlace?: boolean;
 }
 
 interface TodayConditionRange {
@@ -381,6 +399,9 @@ type FieldUiVerdicts = {
         label: string;
         value: string;
         description?: string;
+        image?: string;
+        icon?: string;
+        keepInPlace?: boolean;
       }>,
       idPrefix?: string
     ) => TodayFieldOption[],

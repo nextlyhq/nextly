@@ -67,7 +67,10 @@ Above the colours, three filters choose which are listed:
 
 - **All**, every colour;
 - **Unused**, the colours nothing on the site uses. While some pages haven't
-  been counted yet, it says "Counting usage…" rather than guess;
+  been counted yet, it says "Counting usage…" rather than guess. Where some
+  pages can never be counted (see [Removing a variable](#removing-a-variable)),
+  it says "Some pages can't be counted, so unused colors can't be listed
+  safely." instead;
 - **Used on this page**, the colours the page you have open and its components
   use, unsaved changes included.
 
@@ -75,7 +78,11 @@ Above the colours, three filters choose which are listed:
 every colour you added that nothing uses, each ticked. **Remove**, which names
 how many, takes the ticked ones away in one step. A colour that became used
 meanwhile is kept, and the dialog says so. Built-in colours are never listed:
-they can't be removed.
+they can't be removed. On a site with pages that can never be counted, the
+dialog reads those pages for your colours before it lists any, for a few
+seconds at most. When they can't all be read in that time, it says "Some pages
+can't be counted, so unused colors can't be listed safely." and removes
+nothing.
 
 ### Show built-in colours
 
@@ -199,7 +206,10 @@ counted: a page too large to read in full, or one that keeps its blocks in a
 field under a named group. Before removing a variable, the editor reads those
 pages for it. If one of them uses the variable, or can't be read in time, the
 removal is refused and that page is named, or counted instead when you can't
-open it or its title can't be looked up in time.
+open it or its title can't be looked up in time. On such a site a variable's
+count says so: "Used in at least 9 places. Some pages can't be counted.", or
+"No use found in the pages that can be counted"; "Not counted yet" only while
+the pages are still being counted.
 
 ## The CSS variable prefix
 

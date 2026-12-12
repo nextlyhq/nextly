@@ -107,6 +107,16 @@ export {
   type HookWarning,
 } from "./hooks/side-effect-warnings";
 
+// A plugin's own Inbox kinds, declared once and listed in its
+// `contributes.notices`: the declaration core's kinds use, typed for what a
+// plugin may declare. Re-exported by the plugin SDK as `defineNoticeKind`.
+export {
+  definePluginNoticeKind,
+  type NoticeEmailTiming,
+  type NoticeIntent,
+  type PluginNoticeKindDeclaration,
+} from "./domains/notices/notice-kinds";
+
 // ============================================================
 // INITIALIZATION API
 // ============================================================
@@ -585,6 +595,13 @@ export {
   type PluginCategory,
   type PluginAuditApi,
   type PluginAuditDeclaration,
+  // `ctx.files`, for a plugin with collections of private files, and what
+  // its calls take and answer.
+  type PluginFilesApi,
+  type StoreFileInput,
+  type StoredFileInfo,
+  type StoredFileContent,
+  type PrivateFileStorageInfo,
   // The helpers a plugin receives on `ctx.security`: passwords, opaque
   // secrets, one-purpose secrets and verifying the webhooks it receives.
   type PluginSecurityApi,
@@ -834,10 +851,22 @@ export { FRAMEWORK_CRAWL_EXCLUSIONS } from "./shared/crawl-exclusions";
 // @experimental
 export {
   publicAddressOf,
+  publicAddressesOf,
   typesWithoutAddress,
   type PublicAddress,
   type PublicAddressType,
 } from "./domains/public-addresses/public-address";
+// Why a `publicAddress` cannot be a type's address, judged by the rule a
+// start judges it by, for a plugin that derives one from its host's options.
+// @experimental
+export {
+  declaredPublicAddressProblem as publicAddressProblem,
+  type PublicAddressKind,
+} from "./domains/public-addresses/public-address-template";
+// The entry served at each home root read once for a scope of many reads, as
+// a sitemap makes.
+// @experimental
+export { withSiteRootsRead } from "./domains/public-addresses/site-root";
 
 // How each language's address is formed, by prefix or by domain, as the site
 // declares it: the address a path kept in one language is opened at.
@@ -863,7 +892,9 @@ export type {
   ParticipantTransaction,
   PluginPublicAddresses,
   PublicAddressParticipant,
+  RecheckedDocument,
   RefusedAddressUpdate,
+  SiteRootProvider,
 } from "./plugins/plugin-public-addresses";
 
 // The plugin limiter: `contributes.limits` rules and `ctx.limits`.
@@ -1052,7 +1083,15 @@ export type {
   ServiceOpts,
   PluginCollectionService,
   PluginCollectionTransaction,
+  PluginUpdateDryRun,
+  PluginUpdateResult,
 } from "./plugins/service-opts";
+// An update's dry run: the hook context key its hooks are handed, and what
+// the collection service's `updateEntry` takes to make one.
+export {
+  DRY_RUN_CONTEXT,
+  type UpdateDryRun,
+} from "./domains/collections/services/update-dry-run";
 // Exported alongside `PluginCollectionService` because a plugin typing its own
 // helper against `ctx.services.singles` needs to name the type, and an
 // unexported one leaves it reaching into a deep path or widening to `unknown`.
@@ -1187,7 +1226,7 @@ export type {
 // pull the server graph into a browser bundle.
 export { collectionDraftSplit } from "./domains/versions/draft-split-eligibility";
 
-// Editorial workflows (@experimental): a workflow defined in code, attached
+// Editorial workflows: a workflow defined in code, attached
 // to collections and Singles with their `workflow` option. The same exports as
 // `nextly/config`, which a collection file can import them from.
 export {
@@ -1359,6 +1398,15 @@ export type {
   QueueJobArgs,
   QueueJobResult,
 } from "./direct-api/types/jobs";
+// The webhook endpoints, read with `nextly.webhooks.*` (experimental).
+export type {
+  GetWebhookArgs,
+  ListWebhooksArgs,
+  WebhookEndpoint,
+  WebhookFailingMark,
+  WebhookSwitchedOff,
+} from "./direct-api/types/webhooks";
+export type { WebhooksNamespace } from "./direct-api/namespaces/webhooks";
 // A plugin's `ctx.services.jobs`: the queue, and running one of its own
 // sweeps now. Named so a plugin can annotate what it hands that service to.
 export type { PluginJobsNamespace } from "./plugins/jobs/plugin-jobs";
@@ -1441,6 +1489,10 @@ export {
 
 // Field types, guards, and helpers
 export * from "./collections/fields";
+
+// A collection's `files` option, which an app's or a plugin's collection may
+// declare (@experimental).
+export type { CollectionFilesConfig } from "./collections/config/collection-files";
 
 // Collection configuration (defineCollection, CollectionConfig, etc.)
 export {

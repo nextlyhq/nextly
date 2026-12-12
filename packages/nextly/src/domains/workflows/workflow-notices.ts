@@ -19,27 +19,31 @@
  * workflows' own slug, its message made from the notice's own text and its link.
  *
  * @module domains/workflows/workflow-notices
- * @experimental Until the notices feature is complete.
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { z } from "zod";
 
 import { runDetachedFromRequest } from "../../auth/caller-scope";
 import { container } from "../../di/container";
-import { NextlyError } from "../../errors";
 import type { ReadCaller } from "../../services/dashboard/readable-resources";
+import {
+  actorNames,
+  DOCUMENT_GONE,
+  documentNoticeLinks,
+  documentOf,
+  liveSingleId,
+  noticeReader,
+  withActorNamed,
+} from "../../services/lib/document-notices";
 import {
   resolveDocumentVisibilityScope,
   visibleDocuments,
 } from "../../services/lib/document-visibility";
 import {
-  existingDocumentIds,
   readableDocumentColumns,
   readableSingleColumns,
 } from "../../services/lib/readable-documents";
-import { resolveRunAs } from "../../shared/lib/resolve-run-as";
 import type { JobDefinition } from "../jobs/job-registry";
-import { databaseRunAs } from "../jobs/jobs-runner";
 import {
   createNoticeEmailJob,
   noticeEmailMessage,
@@ -51,13 +55,16 @@ import {
 import {
   defineNoticeKind,
   type NoticeKind,
+  type NoticeSiteEmail,
   type NoticeRenderContext,
   type NoticeText,
   type NoticeToJudge,
 } from "../notices/notice-kinds";
 
-import type { ReviewDocument } from "./review-state-repository";
+import { registeredWorkflows } from "./registry";
 import { MAX_STEP_COMMENT_LENGTH } from "./step-comment";
+import type { WorkflowEmailSettings } from "./workflow-settings-api";
+import { readWorkflowsSettings } from "./workflow-settings-repository";
 
 /** What every workflow notice keeps of its document and the move, so it reads after a deletion. */
 const workflowNoticeData = z.object({
@@ -102,33 +109,10 @@ const withoutCommentData = workflowNoticeData.refine(
   { message: "Only a request for changes keeps a comment." }
 );
 
-/** @experimental */
 export type WorkflowNoticeData = z.infer<typeof workflowNoticeData>;
 
 /** What a workflow notice is about: a document. */
 const DOCUMENT_SUBJECT = "document";
-
-/**
- * A document as a notice's subject: its kind, its collection and its id, joined. Neither the kind
- * nor a slug holds a colon, so the id is everything after the second.
- *
- * @experimental
- */
-export function documentSubjectId(document: ReviewDocument): string {
-  return `${document.scopeKind}:${document.scopeSlug}:${document.entryId}`;
-}
-
-/** A subject id read back into the document it names; null for one that names none. */
-function documentOf(subjectId: string): {
-  kind: "collection" | "single";
-  slug: string;
-  entryId: string;
-} | null {
-  const [kind, slug, ...id] = subjectId.split(":");
-  if ((kind !== "collection" && kind !== "single") || !slug || id.length === 0)
-    return null;
-  return { kind, slug, entryId: id.join(":") };
-}
 
 /**
  * The notices among `notices` whose document the person `userId` may read now, each in the
@@ -142,10 +126,9 @@ async function readableDocumentNotices(
   userId: string,
   notices: readonly NoticeToJudge<WorkflowNoticeData>[]
 ): Promise<Map<string, WorkflowNoticeData>> {
+  const user = await noticeReader(userId);
+  if (user === null) return new Map();
   const adapter = container.get<DrizzleAdapter>("adapter");
-  const resolved = await resolveRunAs(databaseRunAs(adapter), userId);
-  if (!resolved.ok || resolved.user === null) return new Map();
-  const user = resolved.user;
   const named = notices.flatMap(notice => {
     const document = documentOf(notice.subjectId);
     if (document === null) return [];
@@ -281,141 +264,6 @@ async function rowsAsRead(
     : new Map();
 }
 
-/** What a notice calls an actor whose account is gone. */
-const FORMER_USER = "A former user";
-
-/** The names of the accounts `ids` names, as they are now; an account that is gone has none. */
-async function actorNames(
-  adapter: DrizzleAdapter,
-  ids: readonly (string | undefined)[]
-): Promise<Map<string, string | null>> {
-  const wanted = [
-    ...new Set(ids.filter((id): id is string => id !== undefined)),
-  ];
-  if (wanted.length === 0) return new Map();
-  const rows = await adapter.select<{ id: string; name: string | null }>(
-    "users",
-    {
-      columns: ["id", "name"],
-      where: { and: [{ column: "id", op: "IN", value: wanted }] },
-    }
-  );
-  return new Map(rows.map(row => [row.id, row.name]));
-}
-
-/** A notice's snapshot with its actor named from the account, or as a former user once it is gone. */
-function withActorNamed(
-  data: WorkflowNoticeData,
-  names: ReadonlyMap<string, string | null>
-): WorkflowNoticeData {
-  if (data.actorUserId === undefined) return data;
-  return {
-    ...data,
-    actor: names.has(data.actorUserId)
-      ? (names.get(data.actorUserId) ?? null)
-      : FORMER_USER,
-  };
-}
-
-/**
- * The documents that still exist, each with its edit page in the admin: one read per collection
- * for a page of notices, and one per Single. A document deleted since has none, and its notice
- * says so.
- */
-async function documentNoticeLinks(
-  subjectIds: readonly string[]
-): Promise<Map<string, string>> {
-  const { collections, singles } = subjectsBySlug(subjectIds);
-  return new Map([
-    ...(await collectionLinks(collections)),
-    ...(await singleLinks(singles)),
-  ]);
-}
-
-/** Each kind's subjects, by slug and then entry id. */
-type SubjectsBySlug = Map<string, Map<string, string>>;
-
-/** The subjects that name a document, grouped by kind and slug; any other is left out. */
-function subjectsBySlug(subjectIds: readonly string[]): {
-  collections: SubjectsBySlug;
-  singles: SubjectsBySlug;
-} {
-  const collections: SubjectsBySlug = new Map();
-  const singles: SubjectsBySlug = new Map();
-  for (const subjectId of subjectIds) {
-    const document = documentOf(subjectId);
-    if (document === null) continue;
-    const of = document.kind === "collection" ? collections : singles;
-    const ids = of.get(document.slug) ?? new Map<string, string>();
-    ids.set(document.entryId, subjectId);
-    of.set(document.slug, ids);
-  }
-  return { collections, singles };
-}
-
-/** The collection documents that still exist, each with its edit page. */
-async function collectionLinks(
-  collections: SubjectsBySlug
-): Promise<Array<[string, string]>> {
-  const links: Array<[string, string]> = [];
-  for (const [slug, ids] of collections) {
-    for (const entryId of await stillExisting(slug, [...ids.keys()])) {
-      const subjectId = ids.get(entryId);
-      if (subjectId)
-        links.push([subjectId, `/admin/collections/${slug}/${entryId}`]);
-    }
-  }
-  return links;
-}
-
-/**
- * The Singles that still exist, each with its page. A Single is one document: the notice names it
- * while its id is the Single's own, and a Single deleted and made again is another document.
- */
-async function singleLinks(
-  singles: SubjectsBySlug
-): Promise<Array<[string, string]>> {
-  const links: Array<[string, string]> = [];
-  for (const [slug, ids] of singles) {
-    const live = await liveSingleId(slug);
-    const subjectId = live === null ? undefined : ids.get(live);
-    if (subjectId) links.push([subjectId, `/admin/singles/${slug}`]);
-  }
-  return links;
-}
-
-/**
- * The id of the Single `slug`'s document, read without creating it; null where there is none.
- * Loaded when asked: the Singles service imports the versions domain, which imports this one.
- */
-async function liveSingleId(slug: string): Promise<string | null> {
-  const { resolveSingleDocumentId } = await import(
-    "../singles/services/single-document-access"
-  );
-  try {
-    return await resolveSingleDocumentId(slug);
-  } catch (error) {
-    if (NextlyError.isNotFound(error)) return null;
-    throw error;
-  }
-}
-
-/**
- * Which of `entryIds` still exist in the collection `slug`, whoever asks: none once the collection
- * itself is gone, whose documents went with it.
- */
-async function stillExisting(
-  slug: string,
-  entryIds: readonly string[]
-): Promise<Set<string>> {
-  try {
-    return await existingDocumentIds(slug, entryIds);
-  } catch (error) {
-    if (NextlyError.isNotFound(error)) return new Set();
-    throw error;
-  }
-}
-
 /** The document a notice names: its collection, its title, and the part where that tells more. */
 function documentPhrase(data: WorkflowNoticeData): string {
   const named =
@@ -434,9 +282,6 @@ function titled(data: WorkflowNoticeData, opening = false): string {
   if (data.title !== null) return `“${data.title}”`;
   return `${opening ? "A" : "a"} ${data.collection} document`;
 }
-
-/** What a notice says of a document deleted since. */
-const DOCUMENT_GONE = "The document has since been deleted.";
 
 /** One sentence of what happened, and that the document is gone where it is. */
 function bodyOf(
@@ -461,10 +306,77 @@ const who = (data: WorkflowNoticeData): string => data.actor ?? "Someone";
 const withStep = (data: WorkflowNoticeData, word: string): string =>
   data.step === null ? "" : ` ${word} “${data.step}”`;
 
+/**
+ * The site's own switch over a trigger's email, across every registered
+ * workflow: on where no workflow turns it off, off where every one does, and
+ * partly off between. What a person's settings say beside their own Email
+ * switch; the email itself is still held back where it is queued.
+ */
+async function triggerSiteEmail(
+  trigger: keyof WorkflowEmailSettings
+): Promise<NoticeSiteEmail> {
+  return (await everyTriggerSiteEmail())[trigger];
+}
+
+/**
+ * The read every workflow kind of one settings read shares: the three kinds
+ * ask at once, and one pass over the workflows answers all three triggers.
+ * Cleared as it settles, so the next settings read sees the switches anew.
+ */
+let triggersRead:
+  | Promise<Record<keyof WorkflowEmailSettings, NoticeSiteEmail>>
+  | undefined;
+
+function everyTriggerSiteEmail(): Promise<
+  Record<keyof WorkflowEmailSettings, NoticeSiteEmail>
+> {
+  triggersRead ??= readTriggerSiteEmails().finally(() => {
+    triggersRead = undefined;
+  });
+  return triggersRead;
+}
+
+/** Each trigger's switch across every registered workflow, from one read of them all. */
+async function readTriggerSiteEmails(): Promise<
+  Record<keyof WorkflowEmailSettings, NoticeSiteEmail>
+> {
+  const triggers: (keyof WorkflowEmailSettings)[] = [
+    "assigned",
+    "approved",
+    "changesRequested",
+  ];
+  const off = { assigned: 0, approved: 0, changesRequested: 0 };
+  const workflows = registeredWorkflows();
+  if (workflows.length > 0 && container.has("adapter")) {
+    const adapter = container.get<DrizzleAdapter>("adapter");
+    // Every workflow's row in one query, not one per workflow.
+    const stored = await readWorkflowsSettings(
+      adapter,
+      workflows.map(({ workflow }) => workflow.slug)
+    );
+    for (const { workflow } of workflows) {
+      const emails = stored.get(workflow.slug)?.settings.emails;
+      for (const trigger of triggers) {
+        if (emails?.[trigger] === false) off[trigger] += 1;
+      }
+    }
+  }
+  const switchOf = (count: number): NoticeSiteEmail => {
+    if (count === 0) return "on";
+    return count === workflows.length ? "off" : "partly-off";
+  };
+  return {
+    assigned: switchOf(off.assigned),
+    approved: switchOf(off.approved),
+    changesRequested: switchOf(off.changesRequested),
+  };
+}
+
 /** One workflow notice kind, every one sharing the snapshot, the link and the subject. */
 function workflowNoticeKind(
   key: string,
   label: string,
+  trigger: keyof WorkflowEmailSettings,
   data: z.ZodType<WorkflowNoticeData>,
   render: (data: WorkflowNoticeData) => { title: string; sentence: string }
 ): NoticeKind<WorkflowNoticeData> {
@@ -472,6 +384,13 @@ function workflowNoticeKind(
     key,
     // What a person did that involves the reader: listed in For you.
     intent: "activity",
+    // In the app, and by email as soon as it is recorded: notice emails are
+    // queued at once today, so the settings say so. Once they wait an hour
+    // for the item to be read, this becomes "ifUnread".
+    channels: { inApp: true, email: true, emailTiming: "immediate" },
+    // Its email goes only where the workflow's own switch for the trigger
+    // is on too; this reports that switch to the person's settings.
+    siteEmail: () => triggerSiteEmail(trigger),
     label,
     subjectType: DOCUMENT_SUBJECT,
     data,
@@ -488,10 +407,10 @@ function workflowNoticeKind(
   });
 }
 
-/** @experimental */
 export const WORKFLOW_ASSIGNED_NOTICE = workflowNoticeKind(
   "workflows.assigned",
   "Assigned to you",
+  "assigned",
   withoutCommentData,
   data => ({
     title: `${titled(data, true)} was assigned to you`,
@@ -499,10 +418,10 @@ export const WORKFLOW_ASSIGNED_NOTICE = workflowNoticeKind(
   })
 );
 
-/** @experimental */
 export const WORKFLOW_APPROVED_NOTICE = workflowNoticeKind(
   "workflows.approved",
   "Approved",
+  "approved",
   withoutCommentData,
   data => ({
     title: `${titled(data, true)} was approved`,
@@ -510,10 +429,10 @@ export const WORKFLOW_APPROVED_NOTICE = workflowNoticeKind(
   })
 );
 
-/** @experimental */
 export const WORKFLOW_CHANGES_REQUESTED_NOTICE = workflowNoticeKind(
   "workflows.changes-requested",
   "Changes requested",
+  "changesRequested",
   changesRequestedData,
   data => ({
     title: `Changes were requested on ${titled(data)}`,
@@ -521,7 +440,7 @@ export const WORKFLOW_CHANGES_REQUESTED_NOTICE = workflowNoticeKind(
   })
 );
 
-/** Every workflow notice kind, as the registration registers them. @experimental */
+/** Every workflow notice kind, as the registration registers them. */
 export const WORKFLOW_NOTICE_KINDS: readonly NoticeKind<WorkflowNoticeData>[] =
   [
     WORKFLOW_ASSIGNED_NOTICE,
@@ -569,8 +488,6 @@ function emailOf(text: NoticeText, url: string | null): NoticeEmailMessage {
 /**
  * The job that sends a workflow notice's email: the shared notice email job, under the workflows'
  * slug, with its dependencies resolved per run.
- *
- * @experimental
  */
 export function createWorkflowNoticeEmailJob(
   deps: () => NoticeEmailDeps

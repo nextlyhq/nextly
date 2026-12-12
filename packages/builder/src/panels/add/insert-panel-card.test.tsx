@@ -38,7 +38,7 @@ import {
   useInsertionPreview,
   type InsertionPreview,
 } from "../../canvas/insertion-preview";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { chromeStylesheetSource } from "../../styles/chrome-stylesheet";
 import { InsertPanel } from "./insert-panel";
 
@@ -321,6 +321,20 @@ describe("the hover card gets out of the way once a tile is chosen", () => {
     fireEvent.pointerMove(tile("Heading"));
     expect(cardName()).toBe("Heading");
     // Back on the chosen tile after another: it describes it again.
+    fireEvent.pointerMove(tile("Section"));
+    expect(cardName()).toBe("Section");
+  });
+
+  it("shows the chosen tile's card again once the pointer has left the tiles and come back to it", () => {
+    register();
+    const editor = editorOn("h");
+    render(<InsertPanel editor={editor} />);
+    fireEvent.pointerMove(tile("Section"));
+    fireEvent.click(tile("Section"));
+    expect(card()).toBeNull();
+    // Off the tiles, to the canvas and back: the same tile, pointed at anew.
+    fireEvent.pointerLeave(tile("Section").closest("[cmdk-list]")!);
+    expect(card()).toBeNull();
     fireEvent.pointerMove(tile("Section"));
     expect(cardName()).toBe("Section");
   });

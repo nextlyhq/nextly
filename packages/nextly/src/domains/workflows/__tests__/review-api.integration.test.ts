@@ -570,6 +570,70 @@ async function defaultReviewer(stage: string, id: string): Promise<void> {
   );
 }
 
+const BANNER = "banner";
+
+/**
+ * Takes `step` on a document's shared part as `who`, seeing it as `who` just read it through
+ * `door`: the revision and version a caller who just read it sends.
+ */
+async function stepOn(
+  door: Door,
+  who: Who,
+  document: Doc,
+  step: string,
+  comment?: string
+): Promise<void> {
+  const shared = partsOf(await door.reviewState(who, document)).find(
+    part => part.part === null
+  );
+  await door.takeStep(who, {
+    document,
+    step,
+    parts: [null],
+    seen: [
+      {
+        part: null,
+        revision: Number(shared?.revision ?? 0),
+        version: String(shared?.version),
+      },
+    ],
+    ...(comment === undefined ? {} : { comment }),
+  });
+}
+
+/** The Banner's document, written by trusted code so it exists: its id. */
+async function bannerId(): Promise<string> {
+  await app().nextly.updateSingle({
+    slug: BANNER as never,
+    data: { title: "Hello", _overwrite: true },
+  } as never);
+  const doc = (await app().nextly.findSingle({
+    slug: BANNER as never,
+    status: "all",
+  } as never)) as Doc;
+  return String(doc.id);
+}
+
+/** Ada writes and sends Pages and the Banner on; Rex clears and bounces them. */
+async function writerAndReviewer(): Promise<{ ada: Who; rex: Who }> {
+  await person(app(), "ada", [
+    ["read", PAGES],
+    ["update", PAGES],
+    ["read", BANNER],
+    ["update", BANNER],
+  ]);
+  await person(app(), "rex", [
+    ["read", PAGES],
+    ["sign-off", PAGES],
+    ["read", BANNER],
+    ["sign-off", BANNER],
+  ]);
+  return {
+    ada: { kind: "person", id: "ada" },
+    rex: { kind: "person", id: "rex" },
+  };
+}
+
 /** Alice may read and edit Pages; Bob holds the sign-off step on Pages and may not read them. */
 async function people() {
   await person(app(), "alice", [
@@ -2780,6 +2844,265 @@ describe.each(getConfiguredTestDialects())(
         );
         expect(moveOf("es")).toBeNull();
         expect(moveOf(null)).toBeNull();
+      });
+
+      it("names a part's removed stage: the stage it is stored in, by its last known label, while it reads as the first stage", async () => {
+        current = await bootSteps(dialect);
+        await people();
+        // Two Pages sit in stages the workflow's code no longer has, one of them labelled in
+        // Settings before it was removed; a third sits in a stage the workflow still has.
+        const shelved = await entry(app(), PAGES);
+        const checked = await entry(app(), PAGES);
+        const inLegal = await entry(app(), PAGES);
+        const fresh = await entry(app(), PAGES);
+        await seedState(app(), partOf(PAGES, shelved, null), "archive", {
+          definitionHash: HASH,
+        });
+        await seedState(app(), partOf(PAGES, checked, null), "factcheck", {
+          definitionHash: HASH,
+        });
+        await seedState(app(), partOf(PAGES, inLegal, null), "legal", {
+          definitionHash: HASH,
+        });
+        await writeWorkflowSettings(
+          stateDb(app()),
+          "editorial",
+          { stages: { factcheck: { label: "Fact check" } } },
+          null,
+          null
+        );
+
+        // Still read as the first stage, as every step reads it: only the new field says more.
+        expect(await onlyPart(door, shelved)).toMatchObject({
+          stage: "writing",
+          stageLabel: "Writing",
+          removedStage: { name: "archive", label: "archive" },
+        });
+        expect((await onlyPart(door, checked)).removedStage).toEqual({
+          name: "factcheck",
+          label: "Fact check",
+        });
+        expect(await onlyPart(door, inLegal)).toMatchObject({
+          stage: "legal",
+          removedStage: null,
+        });
+        // A part never moved has no review state, so no stage of one to have been removed.
+        expect(await onlyPart(door, fresh)).toMatchObject({
+          stage: "writing",
+          removedStage: null,
+        });
+      });
+
+      it("says whether a part's stage is a review stage: one an approval leaves, whatever its name or primary step", async () => {
+        current = await bootSteps(dialect);
+        await people();
+        // Writing has a step out, but a submit; Legal check is left by Clear; On hold's primary
+        // step is a move, but Fast-track approves out of it; Cleared allows publishing and only a
+        // request for changes leaves it; a stage removed from code reads as Writing.
+        const stages = ["writing", "legal", "hold", "cleared", "archive"];
+        const ids: Record<string, string> = {};
+        for (const stage of stages) {
+          ids[stage] = await entry(app(), PAGES);
+          await seedState(app(), partOf(PAGES, ids[stage], null), stage, {
+            definitionHash: HASH,
+          });
+        }
+        const read: Record<string, unknown> = {};
+        for (const stage of stages) {
+          read[stage] = (await onlyPart(door, ids[stage])).reviewStage;
+        }
+        expect(read).toEqual({
+          writing: false,
+          legal: true,
+          hold: true,
+          cleared: false,
+          archive: false,
+        });
+      });
+
+      it("tells each waiting part's kind of stage: whether it allows publishing, whether an approval leaves it, and its last move, in collections and Singles", async () => {
+        current = await bootSteps(dialect);
+        const { ada, rex } = await writerAndReviewer();
+        // Wren may take every step out of every stage of Pages and the Banner, and brought none of
+        // them where they stand, so each waits for her.
+        await person(app(), "wren", [
+          ["read", PAGES],
+          ["update", PAGES],
+          ["sign-off", PAGES],
+          ["read", BANNER],
+          ["update", BANNER],
+          ["sign-off", BANNER],
+        ]);
+        const WREN: Who = { kind: "person", id: "wren" };
+        const page = async () => {
+          const id = await entry(app(), PAGES);
+          return { id, document: { collection: PAGES, id } };
+        };
+        // One Page in each kind of stage: still being written (never moved), in review, approved,
+        // and sent back with a request for changes, which stands in Writing as a draft does.
+        const drafting = await page();
+        await seedState(app(), partOf(PAGES, drafting.id, null), "writing", {
+          definitionHash: HASH,
+        });
+        const inReview = await page();
+        await stepOn(door, ada, inReview.document, "send");
+        const approved = await page();
+        await stepOn(door, ada, approved.document, "send");
+        await stepOn(door, rex, approved.document, "clear");
+        const sentBack = await page();
+        await stepOn(door, ada, sentBack.document, "send");
+        await stepOn(door, rex, sentBack.document, "bounce", "Cite the ruling");
+        // The Banner, a Single, sent back too: its last move is read as a collection's is.
+        const banner = await bannerId();
+        await stepOn(door, ada, { single: BANNER }, "send");
+        await stepOn(
+          door,
+          rex,
+          { single: BANNER },
+          "bounce",
+          "Shorter, please"
+        );
+        // Left in a stage the workflow no longer has: it waits in Needs attention as stranded,
+        // never here, so no waiting part stands in a removed stage.
+        const stranded = await page();
+        await seedState(app(), partOf(PAGES, stranded.id, null), "archive", {
+          definitionHash: HASH,
+        });
+
+        const { items } = await door.waiting(WREN, { page: 1, limit: 50 });
+        const byEntry = new Map(
+          items.map(item => [String((item.document as Doc).entryId), item])
+        );
+        const kindOf = (id: string) => {
+          const item = byEntry.get(id);
+          return item === undefined
+            ? undefined
+            : {
+                stage: item.stage,
+                publishable: item.publishable,
+                reviewStage: item.reviewStage,
+                lastMove: item.lastMove,
+              };
+        };
+        const moved = (kind: string, to: string) => ({
+          kind,
+          at: expect.anything(),
+          to,
+        });
+
+        expect(kindOf(drafting.id)).toEqual({
+          stage: "writing",
+          publishable: false,
+          reviewStage: false,
+          lastMove: null,
+        });
+        expect(kindOf(inReview.id)).toEqual({
+          stage: "legal",
+          publishable: false,
+          reviewStage: true,
+          lastMove: moved("workflow-submit", "legal"),
+        });
+        expect(kindOf(approved.id)).toEqual({
+          stage: "cleared",
+          publishable: true,
+          reviewStage: false,
+          lastMove: moved("workflow-approve", "cleared"),
+        });
+        expect(kindOf(sentBack.id)).toEqual({
+          stage: "writing",
+          publishable: false,
+          reviewStage: false,
+          lastMove: moved("workflow-request-changes", "writing"),
+        });
+        expect(kindOf(banner)).toEqual({
+          stage: "writing",
+          publishable: false,
+          reviewStage: false,
+          lastMove: moved("workflow-request-changes", "writing"),
+        });
+        expect(byEntry.has(stranded.id)).toBe(false);
+        // Only what a list draws a stage's kind from: no actor, no comment.
+        expect(
+          Object.keys(byEntry.get(sentBack.id)?.lastMove as Doc).sort()
+        ).toEqual(["at", "kind", "to"]);
+        // The same move the document's own review read names, for a Page and for the Banner.
+        for (const [id, document] of [
+          [sentBack.id, sentBack.document],
+          [approved.id, approved.document],
+          [banner, { single: BANNER }],
+        ] as const) {
+          const own = partsOf(await door.reviewState(WREN, document))[0]
+            ?.lastMove as Doc;
+          const listed = byEntry.get(id)?.lastMove as Doc;
+          expect(
+            { kind: listed.kind, at: listed.at, to: listed.to },
+            id
+          ).toEqual({ kind: own.kind, at: own.at, to: own.to });
+        }
+      });
+
+      it("reads a page's last moves once per collection and once per Single, however many parts wait", async () => {
+        current = await bootSteps(dialect);
+        const { ada } = await writerAndReviewer();
+        await person(app(), "sam", [
+          ["read", PAGES],
+          ["sign-off", PAGES],
+          ["read", BANNER],
+          ["sign-off", BANNER],
+        ]);
+        const SAM: Who = { kind: "person", id: "sam" };
+        // The Banner in review, beside Pages in review: a page holding both kinds of document.
+        await bannerId();
+        await stepOn(door, ada, { single: BANNER }, "send");
+        const send = async (count: number) => {
+          for (let n = 0; n < count; n += 1) {
+            const id = await entry(app(), PAGES);
+            await stepOn(door, ada, { collection: PAGES, id }, "send");
+          }
+        };
+        const counted = async () => {
+          // The clocks the read's caches keep time by are frozen, so an answer still fresh for the
+          // warm-up read cannot lapse during the counted one and add a read to it alone.
+          vi.useFakeTimers({ toFake: ["performance", "Date"] });
+          try {
+            await storedSchemaSeq(app().adapter, { fresh: true });
+            await door.waiting(SAM, { page: 1, limit: 50 });
+            let read: { items: Doc[] } = { items: [] };
+            const statements = await statementsOf(dialect, async () => {
+              read = await door.waiting(SAM, { page: 1, limit: 50 });
+            });
+            return { statements, items: read.items };
+          } finally {
+            vi.useRealTimers();
+          }
+        };
+        const eventReads = (statements: readonly string[]) =>
+          statements.filter(statement =>
+            statement.includes("nextly_content_event")
+          );
+
+        await send(3);
+        const few = await counted();
+        await send(12);
+        const many = await counted();
+
+        // Both pages read last moves, for the Pages and the Banner alike.
+        expect(few.items).toHaveLength(4);
+        expect(many.items).toHaveLength(16);
+        for (const item of [...few.items, ...many.items]) {
+          expect(item.lastMove).toMatchObject({ kind: "workflow-submit" });
+        }
+        // Two statements for Pages and two for the Banner, whatever the page holds: the latest
+        // event of each document's parts, then those events.
+        expect(
+          eventReads(many.statements),
+          eventReads(many.statements).join("\n")
+        ).toHaveLength(4);
+        expect(eventReads(few.statements)).toHaveLength(4);
+        expect(
+          many.statements.length,
+          `4 parts:\n${few.statements.join("\n")}\n\n16 parts:\n${many.statements.join("\n")}`
+        ).toBe(few.statements.length);
       });
     });
     describe("trusted code naming a document or a part that does not exist", () => {

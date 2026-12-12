@@ -107,7 +107,7 @@
     "release:check-finalized": "node scripts/release/check-finalized.mjs",
     "release:manifest": "node scripts/release/manifest.mjs",
     "release:notes": "node scripts/release/release-notes.mjs",
-    "release:publish": "pnpm release:preflight && turbo build --filter='./packages/*' && changeset publish",
+    "release:publish": "pnpm release:preflight && turbo build --filter='./packages/*' && node scripts/release/stamp-usage-build.mjs check && changeset publish",
     "release:status": "changeset status",
     "release:dry-run": "changeset publish --dry-run",
     "measure-facts": "node scripts/measure-facts.mjs",

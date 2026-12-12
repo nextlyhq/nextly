@@ -17,10 +17,15 @@
 import { cachedFind, requireNextly, servedAddress } from "nextly/runtime";
 import type { RenderContext, RequestLanguage } from "nextly/runtime";
 
+// The package's own server-function entry, by its published name, so the
+// bundle keeps it a module of its own whose `"use server"` Next.js honors.
+import { sendPageForm } from "@nextlyhq/blocks-react/form-send";
+
 import type {
   FormDrawing,
   FormReference,
   FormUnavailableDrawing,
+  PageFormSend,
   PageForms,
 } from "./context";
 import { emitPath, listPageSlug } from "./next-entry-paths";
@@ -202,6 +207,28 @@ export function ownPlugins(
 }
 
 /**
+ * How the page takes its forms' posts itself, where it can: its page builder
+ * takes posts on the page (`take`), and that page builder is the process's
+ * own, the one the page's server function reaches. A route given an
+ * instance of its own leaves its forms posting to that instance's receiver.
+ */
+function pageSend(
+  service: SiteFormsService,
+  input: PageFormsInput,
+  returnTo: string
+): PageFormSend | undefined {
+  if (input.plugins !== undefined || typeof service.take !== "function") {
+    return undefined;
+  }
+  return { action: sendPageForm, page: `${appBasePath()}${returnTo}` };
+}
+
+/** The app's base path without a trailing slash, or `""`. */
+function appBasePath(): string {
+  return (process.env.__NEXT_ROUTER_BASEPATH ?? "").replace(/\/+$/, "");
+}
+
+/**
  * The forms of the page a route draws, or `undefined` where the instance
  * offers no `site-forms` service, or none that can be read.
  */
@@ -230,11 +257,13 @@ export async function routedFormsFor(
     id: typeof input.entry.id === "string" ? input.entry.id : "",
     field: input.field,
   };
+  const send = pageSend(offered, input, returnTo);
   const formsOf = (document: string | undefined): PageForms => ({
     action: offered.action,
     returnTo,
     describe,
     ...(document === undefined ? {} : { document }),
+    ...(send === undefined ? {} : { send }),
   });
   return {
     page: formsOf(row.id === "" ? undefined : offered.documentOf(row)),

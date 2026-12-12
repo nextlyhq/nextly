@@ -260,3 +260,92 @@ describe("forms beforeChange - recording the first publish", () => {
     ).toBeInstanceOf(Date);
   });
 });
+
+describe("forms writes, against a choice sending what the Other tick sends", () => {
+  const colliding = {
+    fields: [
+      { type: "text", name: "note", label: "Note" },
+      {
+        type: "radio",
+        name: "colour",
+        label: "Colour",
+        otherChoice: {},
+        options: [{ label: "Odd", value: "__other" }],
+      },
+    ],
+  };
+
+  it("refuses the write, naming the field's choices, as a form in code is refused", () => {
+    const error = rejectionFrom(colliding, "create");
+    expect(NextlyError.is(error)).toBe(true);
+    expect(
+      (error as { publicData?: { errors?: unknown[] } }).publicData?.errors
+    ).toEqual([
+      {
+        path: "fields.1.options",
+        code: "OTHER_VALUE_TAKEN",
+        message:
+          "A choice's value can't be \"__other\" while the field offers Other",
+      },
+    ]);
+  });
+
+  it("lets the same choice through where the field offers no Other", () => {
+    expect(() =>
+      run(
+        {
+          fields: [
+            {
+              type: "radio",
+              name: "colour",
+              label: "Colour",
+              options: [{ label: "Odd", value: "__other" }],
+            },
+          ],
+        },
+        "update"
+      )
+    ).not.toThrow();
+  });
+});
+
+describe("forms writes, with a choice kept in place", () => {
+  const withKept = (keepInPlace: unknown) => ({
+    fields: [
+      {
+        type: "radio",
+        name: "answer",
+        label: "Answer",
+        shuffleChoices: true,
+        options: [
+          { label: "Yes", value: "yes" },
+          { label: "None of the above", value: "none", keepInPlace },
+        ],
+      },
+    ],
+  });
+
+  it("stores the choice's place as it is given", () => {
+    const data = withKept(true);
+    expect(() => run(data, "update")).not.toThrow();
+    expect(data.fields[0]!.options[1]).toEqual({
+      label: "None of the above",
+      value: "none",
+      keepInPlace: true,
+    });
+  });
+
+  it("refuses a place that isn't a yes or a no, naming the choices", () => {
+    const error = rejectionFrom(withKept("yes"), "create");
+    expect(NextlyError.is(error)).toBe(true);
+    expect(
+      (error as { publicData?: { errors?: unknown[] } }).publicData?.errors
+    ).toEqual([
+      {
+        path: "fields.0.options.1.keepInPlace",
+        code: "KEEP_IN_PLACE_INVALID",
+        message: "Whether a choice keeps its place must be true or false",
+      },
+    ]);
+  });
+});

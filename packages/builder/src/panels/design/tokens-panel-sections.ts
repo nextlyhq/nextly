@@ -8,7 +8,7 @@
  */
 import type { SiteTokenSet } from "@nextlyhq/blocks-engine";
 
-import { DESIGN_ORDER_WORDS } from "../../editor-words";
+import { DESIGN_ORDER_WORDS } from "../../glossary/editor-words";
 
 import { colourGroups } from "./colour-groups";
 import { colourGroupFoldKey } from "./colours-tab-foot";

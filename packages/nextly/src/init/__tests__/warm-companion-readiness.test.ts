@@ -22,7 +22,13 @@ import {
 const registries: StoredRegistries = {
   collections: {
     getAllCollections: async () => [
-      { slug: "posts", tableName: "dc_posts", localized: true, fields: [] },
+      {
+        slug: "posts",
+        tableName: "dc_posts",
+        localized: true,
+        // A translatable field, so the collection has a translation table.
+        fields: [{ name: "title", type: "text" }],
+      },
     ],
   },
   singles: { getAllSingles: async () => [] },
@@ -135,6 +141,58 @@ describe("the translation tables' readiness warm-up", () => {
     await companionReadinessWarmedForTests();
 
     expect(db.state.reads).toBe(1);
+    expect(warned).toEqual([]);
+  });
+
+  // An entity with no translatable field has no translation table, so asking
+  // the database whether it has one costs a statement at every start for an
+  // answer its definition already gives.
+  it("asks nothing about an entity with no translatable field", async () => {
+    const probed: string[] = [];
+    let listed = 0;
+    const adapter = {
+      dialect: "postgresql",
+      listTables: async (): Promise<string[]> => {
+        listed += 1;
+        return ["dc_posts_locales"];
+      },
+      executeQuery: async (sql: string) => {
+        probed.push(sql);
+        return [];
+      },
+    } as unknown as CompanionIntrospectAdapter;
+    const withUsage: StoredRegistries = {
+      collections: {
+        getAllCollections: async () => [
+          ...(await registries.collections.getAllCollections()),
+          {
+            slug: "usage",
+            tableName: "dc_usage",
+            localized: true,
+            fields: [{ name: "count", type: "number" }],
+          },
+        ],
+      },
+      singles: {
+        getAllSingles: async () => [
+          {
+            slug: "settings",
+            tableName: "single_settings",
+            localized: true,
+            fields: [{ name: "enabled", type: "checkbox" }],
+          },
+        ],
+      },
+      fieldGroups: registries.fieldGroups,
+    };
+    const { logger, warned } = capturingLogger();
+
+    startCompanionReadinessWarmUp({ adapter, registries: withUsage, logger });
+    await companionReadinessWarmedForTests();
+
+    // The listing ran, for `posts`; nothing was probed for `usage` or `settings`.
+    expect(listed).toBe(1);
+    expect(probed).toEqual([]);
     expect(warned).toEqual([]);
   });
 

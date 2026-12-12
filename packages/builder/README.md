@@ -35,11 +35,58 @@ condition gating and slot pruning are consumed from the engine's own entry
 points, never reproduced here.
 
 There is one renderer. The canvas draws each region with `PageRenderer` from
-`@nextlyhq/blocks-react` (`src/canvas-regions.tsx`), and the published page
+`@nextlyhq/blocks-react` (`src/canvas/canvas-regions.tsx`), and the published page
 draws with the same component, so what an author sees and what a visitor gets
 come from one code path. Sharing a predicate would not be enough to keep two
 renderers in step, because sharing a predicate does not share the decision to
 call it. Only sharing the entry point does.
+
+## This package or the plugin: where editor code goes
+
+The editor an author uses is split across two packages, and the line between
+them is deliberate.
+
+- **This package is the editor, and it knows no host.** The shell, the canvas,
+  the inspector, the panels, undo history, locks, page checks and the op store
+  live here. None of it imports Nextly: no `nextly`, no `@nextlyhq/admin`, no
+  plugin, and no `@nextlyhq/plugin-sdk` entry at all today. It never fetches,
+  saves, publishes, checks a permission or reads who is signed in.
+- **A host mounts it.** The host fills the shell's slots (`renderPanel`,
+  `inspector`, `topBar` and the rest) and implements the host interfaces this
+  package publishes, such as `SharedStylesHost`, `ComponentVerbsHost` and
+  `ComponentFieldsHost`. It reaches the package only through the published
+  entries (`@nextlyhq/builder`, `/shell`, `/ops` and the others in
+  [Public surface](#public-surface)); the `exports` map refuses anything else.
+- **The page builder plugin is the Nextly host.** Its editor folder,
+  `packages/plugin-page-builder/src/admin/editor/`, connects this editor to
+  Nextly: the document, save and publish, the plugin's own routes, permissions
+  and media. See [its README](../plugin-page-builder#where-the-editors-code-lives).
+- **It is not the only host.** The playground's builder harness
+  (`apps/playground/src/app/(builder-harness)/`) and the root e2e shell specs
+  (`e2e/tests/shell/`) mount the editor with no plugin at all.
+
+**Where does new code go?** Ask whether it needs any of these:
+
+- Nextly itself: `nextly`, `@nextlyhq/admin` or the plugin SDK;
+- the plugin's routes, their contracts or their clients;
+- permissions, or the signed-in person;
+- the document's load, save or publish;
+- a form library such as `react-hook-form`.
+
+If it needs any of them, it belongs in the plugin's editor folder. If it needs
+none, it is a generic editor part and is written here, even when the plugin is
+its only user today. A generic part that needs one fact from the host
+takes it as a prop, a slot or a host interface rather than importing it. A
+generic part that already lives in the plugin moves here when this package's
+own surfaces or its harness need it.
+
+**How it is enforced.** `src/layering.test.ts` fails on any import outside its
+allowlist, so a file here that imports the plugin, `nextly`, `react-hook-form`,
+`@nextlyhq/plugin-sdk/client` (`useCan`) or the SDK root fails the test, naming
+the rule (see [The layering contract](#the-layering-contract)). The one Nextly
+route it admits is `@nextlyhq/plugin-sdk/admin`, the admin facade, which no
+source file uses yet. Reaching for it is a review question, not something the
+test refuses.
 
 ## The layering contract
 
@@ -68,9 +115,10 @@ allowed.
 2. **Never the CMS runtime.** The allowlist is **exact specifiers**, not
    packages, because subpaths are where the coupling lives —
    `@nextlyhq/blocks-react/next` imports `nextly/runtime`, and the
-   `@nextlyhq/plugin-sdk` root re-exports runtime values from `nextly`. Only
-   `@nextlyhq/plugin-sdk/admin` is admitted, and only the root entry of
-   `blocks-react`.
+   `@nextlyhq/plugin-sdk` root re-exports runtime values from `nextly`. Of the
+   SDK only `@nextlyhq/plugin-sdk/admin` is admitted, and of `blocks-react` only
+   its root, `/environment` and `/icons/lucide` entries, none of which reach the
+   CMS runtime or `next/*`.
 
 The guard reads every shape that reaches a module — static imports and
 re-exports, `import()`, bare `require()`, `import x = require()`,

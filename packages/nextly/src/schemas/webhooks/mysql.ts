@@ -60,6 +60,8 @@ export const nextlyEvents = mysqlTable(
   ]
 );
 
+// Kept parallel per dialect: each dialect's Drizzle column builders differ.
+// fallow-ignore-next-line code-duplication
 export const nextlyWebhooks = mysqlTable(
   "nextly_webhooks",
   {
@@ -87,6 +89,13 @@ export const nextlyWebhooks = mysqlTable(
     // stamps this instead of removing the row, so its delivery history and
     // attribution survive. NULL means live.
     deletedAt: datetime("deleted_at"),
+    // The failure run and the switch-off record; see the PostgreSQL
+    // definition.
+    failureCount: int("failure_count"),
+    failingSince: datetime("failing_since"),
+    switchedOffAt: datetime("switched_off_at"),
+    switchedOffReason: text("switched_off_reason"),
+    switchedOffUntil: datetime("switched_off_until"),
   },
   t => [index("nextly_webhooks_enabled_idx").on(t.enabled)]
 );

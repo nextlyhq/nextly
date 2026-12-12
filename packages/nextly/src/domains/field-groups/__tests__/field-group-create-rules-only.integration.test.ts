@@ -108,7 +108,7 @@ describe.each(getConfiguredTestDialects())(
       // holds it, as a site admin would grant it: the direct door's visitor
       // then reaches the field group's create rule.
       await grantPublic(t, ["update-cpages"]);
-      trusted = new Nextly();
+      trusted = new Nextly({ overrideAccess: true });
       const writer = (
         await trusted.users.create({
           email: "writer@example.com",

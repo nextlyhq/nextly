@@ -514,7 +514,7 @@ describe.each(getConfiguredTestDialects())(
           await ctx.services.collections.createEntry(
             "posts",
             { title: "Seeded", slug: "seeded", status: "published" },
-            { overrideAccess: true } as never
+            { as: "system", overrideAccess: true } as never
           );
         },
       });
@@ -642,7 +642,8 @@ describe.each(getConfiguredTestDialects())(
             await ctx.services.collections.createEntryInTransaction(
               transaction,
               "addr_log",
-              { holder: `${update.holder.collection}:${update.holder.id}` }
+              { holder: `${update.holder.collection}:${update.holder.id}` },
+              { as: "system" }
             );
           }
         },
@@ -703,7 +704,8 @@ describe.each(getConfiguredTestDialects())(
             await ctx.services.collections.createEntryInTransaction(
               transaction,
               "addr_log",
-              { holder: `${update.holder.collection}:${update.holder.id}` }
+              { holder: `${update.holder.collection}:${update.holder.id}` },
+              { as: "system" }
             );
           }
         },

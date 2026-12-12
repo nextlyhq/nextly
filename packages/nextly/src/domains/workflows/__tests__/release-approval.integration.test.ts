@@ -199,10 +199,16 @@ async function withdrawSilently(
   const part = partOf(slug, entryId, null);
   const state = await stateOf(t, part);
   if (!state) throw new Error("no review state to withdraw");
-  const written = await updateReviewState(stateDb(t), part, state.revision, {
-    stage: "writing",
-    approval: null,
-  });
+  const written = await updateReviewState(
+    stateDb(t),
+    part,
+    state.revision,
+    {
+      stage: "writing",
+      approval: null,
+    },
+    "editorial"
+  );
   if (!written) throw new Error("the review state moved meanwhile");
 }
 
@@ -728,7 +734,8 @@ describe.each(getConfiguredTestDialects())(
           stateDb(t),
           partOf("pages", second, null),
           withdrawn.revision,
-          { stage: approved.stage, approval: approved.approval }
+          { stage: approved.stage, approval: approved.approval },
+          "editorial"
         )
       ).toBeTruthy();
       await runDuePass(t);

@@ -24,6 +24,7 @@ import {
   type FieldWidth,
 } from "@admin/components/features/schema-builder/types";
 import { toSnakeName } from "@admin/lib/builder";
+import { cn } from "@admin/lib/utils";
 
 import {
   NEUTRAL_FIELD_SETTINGS_WORDS,
@@ -31,6 +32,7 @@ import {
 } from "../types";
 
 import { DefaultValueField } from "./DefaultValueField";
+import { DRAWER_CONTROL } from "./drawer-control";
 
 type Props = {
   field: BuilderField;
@@ -54,6 +56,11 @@ type Props = {
   definingLabel?: string;
   /** Whether Width is offered; the surface decides. */
   width?: boolean;
+  /**
+   * Whether Default value is drawn; false where the type's defining settings
+   * set the default themselves.
+   */
+  defaultValue?: boolean;
   /** Drawn after the common settings: the type's and the surface's own. */
   children?: ReactNode;
 };
@@ -111,6 +118,7 @@ export function GeneralTab({
   defining,
   definingLabel,
   width = true,
+  defaultValue = true,
   children,
 }: Props): JSX.Element {
   const set = <K extends keyof BuilderField>(key: K, value: BuilderField[K]) =>
@@ -154,7 +162,7 @@ export function GeneralTab({
         <Textarea
           id="field-description"
           rows={1}
-          className="min-h-9 resize-y"
+          className={cn("min-h-9 resize-y", DRAWER_CONTROL)}
           placeholder="Shown under the field"
           value={field.admin?.description ?? ""}
           disabled={readOnly}
@@ -177,20 +185,22 @@ export function GeneralTab({
         />
       )}
 
-      <DefaultValueField
-        field={field}
-        readOnly={readOnly}
-        help={words.defaultValueHelp}
-        onChange={v => {
-          if (v === null) {
-            const { defaultValue: _drop, ...rest } = field;
-            void _drop;
-            onChange(rest);
-          } else {
-            set("defaultValue", v);
-          }
-        }}
-      />
+      {defaultValue && (
+        <DefaultValueField
+          field={field}
+          readOnly={readOnly}
+          help={words.defaultValueHelp}
+          onChange={v => {
+            if (v === null) {
+              const { defaultValue: _drop, ...rest } = field;
+              void _drop;
+              onChange(rest);
+            } else {
+              set("defaultValue", v);
+            }
+          }}
+        />
+      )}
 
       {children}
     </div>
@@ -260,6 +270,7 @@ function LabelAndName({
         <Label htmlFor="field-label">Label</Label>
         <Input
           id="field-label"
+          className={DRAWER_CONTROL}
           value={field.label}
           disabled={readOnly}
           onChange={e =>
@@ -297,7 +308,13 @@ function LabelAndName({
         <div className="flex items-center gap-2">
           <Input
             id="field-name"
-            className="min-w-0 flex-1 font-mono"
+            // A fixed name is drawn as the board draws it, full-strength text
+            // on the muted surface, rather than faded to half: it is read, so
+            // it keeps 4.5:1 in both schemes.
+            className={cn(
+              "min-w-0 flex-1 font-mono disabled:bg-muted disabled:text-foreground disabled:opacity-100",
+              DRAWER_CONTROL
+            )}
             required={!nameDisabled}
             value={field.name}
             disabled={nameDisabled}
@@ -378,13 +395,15 @@ function WidthChoice({
           const width = FIELD_WIDTH_OPTIONS.find(o => o.value === next);
           if (width) onChange(width.value);
         }}
-        className="flex overflow-hidden rounded-md border border-border"
+        // The row's edge and the lines between its buttons at the controls'
+        // 3:1 boundary colour, as a text box's.
+        className="flex overflow-hidden rounded-md border border-control-border"
       >
         {FIELD_WIDTH_OPTIONS.map(option => (
           <RadioItem
             key={option.value}
             value={option.value}
-            className="h-8 min-w-0 flex-1 border-r border-border text-xs font-medium text-foreground last:border-r-0 hover:bg-muted focus-visible:relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground"
+            className="h-8 min-w-0 flex-1 border-r border-control-border text-xs font-medium text-foreground last:border-r-0 hover:bg-muted focus-visible:relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground"
           >
             {option.label}
           </RadioItem>

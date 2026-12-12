@@ -8,12 +8,12 @@ import { dropFiles, pngBuffer } from "../support/media-files";
 /**
  * A file uploaded to a PRODUCTION server is served at once, at its URL.
  *
- * `next start` reads `public/` once, when it starts, and serves only the
- * files that were there, so a file the default local storage writes into
- * `public/uploads` afterwards is one it does not know about. `next dev` reads
- * the folder on every request, which is why only this suite can see the
- * difference: the same upload served under `next dev` proves nothing about
- * a deployment.
+ * The default local storage writes into `.nextly/uploads`, outside
+ * `public/`, so Next.js has no static file for it and the app's uploads
+ * route serves it. A production server is where that has to hold: `next
+ * start` serves only what `public/` held when it started, while `next dev`
+ * reads `public/` on every request, so the same upload served under `next
+ * dev` proves nothing about a deployment.
  *
  * Every upload here is made after the server started, which is the case
  * that matters, and the file is fetched by a visitor with no session, as a
@@ -48,6 +48,11 @@ test("an image uploaded after the server started is served at its URL straight a
   expect(served.status(), `GET ${item.url}`).toBe(200);
   expect(served.headers()["content-type"]).toBe("image/png");
   expect(served.headers()["x-content-type-options"]).toBe("nosniff");
+  // Served by the route, not as a static file: its generated name is kept
+  // by any cache for a year, while visitors may read media.
+  expect(served.headers()["cache-control"]).toBe(
+    "public, max-age=31536000, immutable"
+  );
 
   // And the library shows it: an image that failed to load has no natural
   // width.

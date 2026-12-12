@@ -15,6 +15,8 @@ import type { BuilderField } from "@admin/components/features/schema-builder/typ
 import { hasPlaceholder } from "../placeholder-types";
 import { NEUTRAL_FIELD_SETTINGS_WORDS } from "../types";
 
+import { DRAWER_CONTROL } from "./drawer-control";
+
 type Props = {
   /** The surface the panel is on, which decides who owns a type's id. */
   surface: FieldSurface;
@@ -49,6 +51,7 @@ export function DisplayTab({
           <Label htmlFor="field-placeholder">Placeholder</Label>
           <Input
             id="field-placeholder"
+            className={DRAWER_CONTROL}
             value={a.placeholder ?? ""}
             disabled={readOnly}
             onChange={e => setA({ placeholder: e.target.value })}

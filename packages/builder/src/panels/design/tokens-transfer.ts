@@ -58,7 +58,7 @@ import {
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
 
-import { DESIGN_ACTION_WORDS } from "../../editor-words";
+import { DESIGN_ACTION_WORDS } from "../../glossary/editor-words";
 import type { ClassListEdit } from "../../styles/block-style-actions";
 
 import { colourGroups } from "./colour-groups";

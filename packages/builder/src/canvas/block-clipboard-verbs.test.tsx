@@ -31,7 +31,7 @@ import {
   type BlockClipboardVerbs,
   type ClipboardWrite,
 } from "./block-clipboard-verbs";
-import { useEditorState } from "../editor-state";
+import { useEditorState } from "../store/editor-state";
 import { BUILDER_CHROME_CLASS } from "../shell-state";
 
 const anyParent: NestingSource = { parentsOf: () => undefined };

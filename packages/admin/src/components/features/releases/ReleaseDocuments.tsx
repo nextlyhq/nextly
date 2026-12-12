@@ -925,7 +925,8 @@ function RemoveMenuItem({
         onSelect={onRemove}
         disabled={reason !== null}
         aria-describedby={reason ? reasonId : undefined}
-        className="flex-col items-start gap-0.5 text-danger-text"
+        variant="destructive"
+        className="flex-col items-start gap-0.5"
       >
         {remove.cancelsRelease
           ? "Remove and cancel release…"

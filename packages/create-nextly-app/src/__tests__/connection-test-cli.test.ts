@@ -10,7 +10,7 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ui } from "./clack-recorder";
+import { ui, usage } from "./clack-recorder";
 import {
   type FakeRun,
   HERMETIC,
@@ -22,18 +22,15 @@ import {
   removeWorkdir,
   runCli,
 } from "./scaffold-harness";
+import { settingsIn, usageDeps } from "./usage-harness";
 
 vi.mock("@clack/prompts", async () =>
   (await import("./clack-recorder")).clack()
 );
-// Every usage event the run sends, to check none carries the string.
-const events = vi.hoisted(() => [] as unknown[]);
-vi.mock("@nextlyhq/telemetry", async () => ({
-  ...(await import("./clack-recorder")).telemetry(),
-  capture: (...event: unknown[]) => {
-    events.push(event);
-  },
-}));
+// Every usage event the run sends is recorded, to check none carries the string.
+vi.mock("@nextlyhq/telemetry", async () =>
+  (await import("./clack-recorder")).telemetry()
+);
 
 const USER = "ct_user";
 const PASSWORD = "Ct-S3cr3t-Pw";
@@ -43,15 +40,17 @@ const UNREACHABLE = `postgresql://${USER}:${PASSWORD}@127.0.0.1:1/site?password=
 let dir: string;
 let work: string;
 let fakes: FakeRun;
+let settings: string;
 
 beforeEach(async () => {
   ui.reset();
-  events.length = 0;
+  usage.reset();
   captureConsole();
   dir = await makeWorkdir("nextly-conn-cli-");
   work = path.join(dir, "work");
   await mkdir(work);
   fakes = await installFakeManagers(dir);
+  settings = await settingsIn(dir);
   vi.stubEnv("npm_config_user_agent", USER_AGENTS.pnpm);
   vi.stubEnv("DATABASE_URL", "");
 });
@@ -63,6 +62,16 @@ afterEach(async () => {
 
 const allOutput = () => [...ui.out, ...printed].join("\n");
 
+/**
+ * The run's usage data on this test's own settings folder and an empty
+ * environment. Left to the defaults, the run reads the machine's real
+ * settings folder and the test runner's own environment before the mocked
+ * session opens: under CI, with no setting saved on the machine, it then has
+ * no machine id, and the session drops every event, so the failure these
+ * tests look for is never recorded.
+ */
+const hermeticUsage = () => usageDeps({ settingsFolder: settings });
+
 async function exists(file: string): Promise<boolean> {
   return access(file).then(
     () => true,
@@ -72,8 +81,8 @@ async function exists(file: string): Promise<boolean> {
 
 function holdsNoSecret(text: string) {
   // The usage events too: the run sent at least its failure.
-  expect(events.length).toBeGreaterThan(0);
-  const everything = [text, JSON.stringify(events)].join("\n");
+  expect(usage.events.map(sent => sent.event)).toContain("install_failed");
+  const everything = [text, JSON.stringify(usage.events)].join("\n");
   for (const secret of [USER, PASSWORD, QUERY_SECRET]) {
     expect(everything).not.toContain(secret);
   }
@@ -93,7 +102,7 @@ describe("the connection test before anything is written", () => {
         UNREACHABLE,
         ...HERMETIC,
       ],
-      { cwd: work, tty: true }
+      { cwd: work, tty: true, usage: hermeticUsage() }
     );
     expect(code).toBe(1);
     expect(allOutput()).toContain(
@@ -122,7 +131,7 @@ describe("the connection test before anything is written", () => {
         UNREACHABLE,
         ...HERMETIC,
       ],
-      { cwd: work, tty: true }
+      { cwd: work, tty: true, usage: hermeticUsage() }
     );
     expect(code).toBe(1);
     expect(ui.asked.join("\n")).toContain("is not empty");
@@ -142,9 +151,7 @@ describe("the connection test before anything is written", () => {
       [
         "my-app",
         "-t",
-        "blog",
-        "--approach",
-        "code-first",
+        "blank",
         "-d",
         "sqlite",
         "--yes",
@@ -152,7 +159,7 @@ describe("the connection test before anything is written", () => {
         "--local-template",
         path.join(dir, "no-templates-here"),
       ],
-      { cwd: work, tty: true }
+      { cwd: work, tty: true, usage: hermeticUsage() }
     );
     expect(code).not.toBe(0);
     expect(ui.asked.join("\n")).toContain("is not empty");
@@ -165,7 +172,7 @@ describe("the connection test before anything is written", () => {
     vi.stubEnv("DATABASE_URL", UNREACHABLE);
     const code = await runCli(
       ["my-app", "-t", "blank", "-d", "postgresql", ...HERMETIC],
-      { cwd: work }
+      { cwd: work, usage: hermeticUsage() }
     );
     expect(code).toBe(1);
     // Tested, not refused as a missing --database-url.
@@ -181,7 +188,7 @@ describe("the connection test before anything is written", () => {
     vi.stubEnv("DATABASE_URL", "file:./dev.db");
     const code = await runCli(
       ["my-app", "-t", "blank", "-d", "postgresql", ...HERMETIC],
-      { cwd: work }
+      { cwd: work, usage: hermeticUsage() }
     );
     expect(code).toBe(1);
     expect(allOutput()).toContain(

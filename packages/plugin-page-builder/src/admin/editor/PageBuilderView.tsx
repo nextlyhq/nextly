@@ -31,16 +31,16 @@ import { PageBuilderCard } from "../PageBuilderCard";
 import { useRestingPageRender } from "../use-resting-page-render";
 
 import { BlocksEditor } from "./BlocksEditor";
-import { openAtFromSearch } from "./builder-address";
-import { rememberBuilderReturn } from "./builder-return";
-import { BuilderStartup } from "./builder-startup";
+import { openAtFromSearch } from "./mount/builder-address";
+import { rememberBuilderReturn } from "./mount/builder-return";
+import { BuilderStartup } from "./mount/builder-startup";
 import {
   EditorKeeperContext,
   useEditorKeeper,
   type EditorKeeper,
-} from "./kept-editor";
-import { rowGuardedWrite } from "./row-commit";
-import { documentFrom, PLUGIN_SOURCE } from "./stored-document";
+} from "./mount/kept-editor";
+import { rowGuardedWrite } from "./mount/row-commit";
+import { documentFrom, PLUGIN_SOURCE } from "./mount/stored-document";
 
 type BoundProps = Pick<
   DocumentViewProps,
@@ -139,7 +139,7 @@ function ReadOnlyPage({ control, field: declaration, name }: BoundProps) {
   );
   const page = useRestingPageRender(PLUGIN_SOURCE, document);
   return (
-    <div className="mx-auto max-w-5xl p-6">
+    <div className="nx-pb-view-fallback">
       <PageBuilderCard
         document={document}
         siteStyles={page.siteStyles}

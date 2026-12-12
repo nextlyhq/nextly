@@ -12,14 +12,27 @@
  *
  * @module direct-api/namespaces/notices
  */
+import { z } from "zod";
+
 import { container } from "../../di/container";
-import { toPaginationMeta } from "../../dispatcher/helpers/service-envelope";
+import {
+  toPaginationMeta,
+  wholeListMeta,
+} from "../../dispatcher/helpers/service-envelope";
+import {
+  namesASwitch,
+  NOTICE_SETTING_SWITCHES,
+  type NoticeSetting,
+  type NoticeSettingChange,
+} from "../../domains/notices/notice-settings";
 import type {
   InboxCounts,
   NoticesService,
   NoticeTab,
   NoticeView,
+  ReceivableNoticeKind,
 } from "../../domains/notices/notices-service";
+import { NextlyError } from "../../errors/nextly-error";
 import type { ListResult, MutationResult } from "../types/shared";
 
 export interface NoticesNamespace {
@@ -28,11 +41,16 @@ export interface NoticesNamespace {
    * `{ items, meta }`. `tab` (experimental) narrows it to the Inbox's "For
    * you" or "Alerts"; `open` (experimental) to alerts still open; `done`
    * (experimental) lists the Done ones instead. A kind's live items of one
-   * group are one row, with their count.
+   * group are one row, with their count. `kind` (experimental) keeps one
+   * kind's items, a kind the person may not see reading as empty; with it,
+   * `group` (experimental) lists the members of one of its groups apart, by
+   * the key a collapsed row carries.
    */
   find(args: {
     userId: string;
     tab?: NoticeTab;
+    kind?: string;
+    group?: string;
     unread?: boolean;
     open?: boolean;
     done?: boolean;
@@ -41,14 +59,45 @@ export interface NoticesNamespace {
   }): Promise<ListResult<NoticeView>>;
   /**
    * How many notices this person has, or how many are unread, in both tabs
-   * or, with `tab` (experimental), in one.
+   * or, with `tab` (experimental), in one; with `kind` (experimental), of
+   * one kind.
    */
   count(args: {
     userId: string;
     tab?: NoticeTab;
+    kind?: string;
     unread?: boolean;
     open?: boolean;
   }): Promise<number>;
+  /**
+   * The kinds this person may receive now, each with its label and the tab
+   * its items are listed in: what the Inbox page's kind filter offers.
+   *
+   * @experimental
+   */
+  kinds(args: { userId: string }): Promise<ReceivableNoticeKind[]>;
+  /**
+   * This person's notification settings: per kind they may receive, whether
+   * its items show in their Inbox and whether its email is sent to them.
+   *
+   * @experimental
+   */
+  settings: {
+    /**
+     * One row per kind they may receive, with their two switches, in the
+     * list envelope, on one page.
+     */
+    get(args: { userId: string }): Promise<ListResult<NoticeSetting>>;
+    /**
+     * Change one kind's switches. Refused for a kind they may not receive,
+     * Email on a kind that can't be emailed, and both off on a critical kind.
+     */
+    update(
+      args: { userId: string; kind: string } & NoticeSettingChange
+    ): Promise<MutationResult<NoticeSetting>>;
+    /** Every kind back at its defaults. */
+    reset(args: { userId: string }): Promise<MutationResult<{ reset: number }>>;
+  };
   /**
    * The Inbox's counts in one answer: unread in both tabs and in For you,
    * the open alerts, and the open critical ones.
@@ -106,6 +155,12 @@ function service(): NoticesService {
   return container.get<NoticesService>("noticesService");
 }
 
+/** A Direct API change past its person and kind: one or both switches. */
+const SETTING_CHANGE = z
+  .object(NOTICE_SETTING_SWITCHES)
+  .strict()
+  .refine(namesASwitch);
+
 export function createNoticesNamespace(): NoticesNamespace {
   return {
     find: async args => {
@@ -121,6 +176,34 @@ export function createNoticesNamespace(): NoticesNamespace {
       };
     },
     count: args => service().count(args),
+    kinds: args => service().kinds(args.userId),
+    settings: {
+      get: async args => {
+        const items = await service().settingsOf(args.userId);
+        return { items, meta: wholeListMeta(items.length) };
+      },
+      update: async ({ userId, kind, ...change }) => {
+        // Checked whole, as REST checks the same body: a change naming no
+        // switch, or carrying anything but the two switches as booleans, is
+        // refused rather than saved in part.
+        const parsed = SETTING_CHANGE.safeParse(change);
+        if (!parsed.success) {
+          throw NextlyError.invalidInput({
+            message:
+              "A notification setting change is `{ userId, kind, inApp?, email? }`, naming at least one switch as true or false.",
+            logContext: { kind },
+          });
+        }
+        return {
+          message: "Notification setting saved.",
+          item: await service().updateSetting(userId, kind, parsed.data),
+        };
+      },
+      reset: async args => ({
+        message: "Notification settings reset to defaults.",
+        item: { reset: await service().resetSettings(args.userId) },
+      }),
+    },
     counts: args => service().counts(args.userId),
     // The mutation envelope every Direct API write returns.
     markRead: async args => {

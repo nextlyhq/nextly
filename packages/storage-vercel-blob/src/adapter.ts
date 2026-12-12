@@ -27,8 +27,21 @@
  * ```
  */
 
-import { put, del, head, list, BlobNotFoundError } from "@vercel/blob";
+import {
+  put,
+  del,
+  get,
+  head,
+  list,
+  issueSignedToken,
+  presignUrl,
+  BlobNotFoundError,
+} from "@vercel/blob";
 import { NextlyError } from "nextly/errors";
+import {
+  PRIVATE_DOWNLOAD_URL_MAX_SECONDS,
+  PRIVATE_UPLOAD_URL_MAX_SECONDS,
+} from "nextly/storage";
 import type {
   IStorageAdapter,
   UploadOptions,
@@ -37,13 +50,19 @@ import type {
   ClientUploadData,
   FileMetadata,
   BulkDeleteResult,
+  PrivateDownloadUrlOptions,
+  PrivateUploadUrlOptions,
   StorageReadOptions,
+  StorageStreamOptions,
   StoredFileEntry,
+  StoredObjectHead,
 } from "nextly/storage";
 import {
   fetchStoredBytes,
+  resolveReadBounds,
   DEFAULT_READ_TIMEOUT_MS,
 } from "nextly/storage/fetch-stored-bytes";
+import { StorageReadTooLargeError } from "nextly/storage/read-errors";
 
 import type {
   VercelBlobStorageConfig,
@@ -51,18 +70,69 @@ import type {
 } from "./types";
 
 /**
- * The host this store's blobs are served from, `<store id>.<access>.blob.vercel-storage.com`,
- * from the store id a read-write token carries (`vercel_blob_rw_<store id>_<secret>`).
- * Hosts are lowercase, as the store's own blob URLs are. `undefined` for a
- * token naming no store.
+ * How the SDK is told which store to use: a read-write token, or a store id
+ * it pairs with Vercel's own OIDC token (`VERCEL_OIDC_TOKEN`, which the SDK
+ * reads and refreshes itself).
  */
-function blobStoreHost(token: string, access: string): string | undefined {
-  const [prefix, kind, mode, storeId] = token.split("_");
+type BlobCredentials = { token: string } | { storeId: string };
+
+/**
+ * The Cache-Control max age, in seconds, a private blob is written with: the
+ * shortest Vercel Blob allows. It bounds how long the CDN between Nextly and
+ * the store keeps a copy after the file is deleted; reads also bypass that
+ * cache, so this is a backstop.
+ */
+const PRIVATE_CACHE_MAX_AGE_SECONDS = 60;
+
+/**
+ * The store id credentials name: the one a read-write token carries
+ * (`vercel_blob_rw_<store id>_<secret>`), or the one given, without the
+ * `store_` prefix Vercel's dashboard shows. `undefined` for a token naming no
+ * store.
+ */
+function storeIdOf(credentials: BlobCredentials): string | undefined {
+  if ("storeId" in credentials) {
+    const id = credentials.storeId.startsWith("store_")
+      ? credentials.storeId.slice("store_".length)
+      : credentials.storeId;
+    return /^[a-z0-9]+$/i.test(id) ? id : undefined;
+  }
+  const [prefix, kind, mode, storeId] = credentials.token.split("_");
   if (prefix !== "vercel" || kind !== "blob" || !mode || !storeId) {
     return undefined;
   }
-  if (!/^[a-z0-9]+$/i.test(storeId)) return undefined;
+  return /^[a-z0-9]+$/i.test(storeId) ? storeId : undefined;
+}
+
+/**
+ * The host this store's blobs are served from, `<store id>.<access>.blob.vercel-storage.com`.
+ * Hosts are lowercase, as the store's own blob URLs are. `undefined` when the
+ * credentials name no store.
+ */
+function blobStoreHost(
+  credentials: BlobCredentials,
+  access: string
+): string | undefined {
+  const storeId = storeIdOf(credentials);
+  if (storeId === undefined) return undefined;
   return `${storeId.toLowerCase()}.${access}.blob.vercel-storage.com`;
+}
+
+/**
+ * Refuse a call a private store cannot make: anything that would give a file
+ * a public address. Its files are reached only through Nextly.
+ */
+function refuseOnPrivateStore(call: string): never {
+  throw NextlyError.configuration({
+    logMessage: `@nextly/storage-vercel-blob: ${call} is not available on a private Blob store, whose files have no public address. Keep public files in a store with access "public".`,
+    logContext: { adapter: "vercel-blob", reason: "private-store-public-call" },
+  });
+}
+
+/** The longest a link may last, in milliseconds from now, within `cap` seconds. */
+function linkValidUntil(expiresIn: number, cap: number): number {
+  const seconds = Math.max(1, Math.min(Math.floor(expiresIn), cap));
+  return Date.now() + seconds * 1000;
 }
 
 // ============================================================
@@ -78,14 +148,17 @@ function blobStoreHost(token: string, access: string): string | undefined {
 export class VercelBlobStorageAdapter implements IStorageAdapter {
   private resolvedConfig: ResolvedVercelBlobConfig;
 
+  /** The credentials, once resolved at first use. */
+  private resolvedCredentials: BlobCredentials | undefined;
+
   /**
    * Create a new Vercel Blob storage adapter.
    *
    * The token is deliberately NOT checked here. This constructor runs while
    * the host's config file is evaluated, so a throw would stop every command
    * — including the schema-only ones that never touch storage. The check
-   * moves to the first storage operation ({@link ensureToken}), which refuses
-   * with the same message a missing token has always produced.
+   * moves to the first storage operation ({@link credentials}), which refuses
+   * naming every way to give a token or a store id.
    *
    * @param config - Vercel Blob storage configuration
    */
@@ -104,30 +177,44 @@ export class VercelBlobStorageAdapter implements IStorageAdapter {
   }
 
   /**
-   * Resolve the storage token, refusing at the first use that needs it.
+   * Resolve the store's credentials, refusing at the first use that needs
+   * them, in this order: the config's `token`, the config's `storeId` (with
+   * Vercel's OIDC token), the `BLOB_READ_WRITE_TOKEN` variable, then the
+   * `BLOB_STORE_ID` variable Vercel adds when a store is connected.
    *
-   * A token already resolved — from the config at construction, or from the
-   * environment on an earlier call — is returned as is. An unresolved one is
-   * read from the config and then the environment, and a refusal here is the
-   * same one the constructor used to throw: the operator is told which
-   * variable to set, at the moment the credential was actually needed.
+   * The config's own values come first so a site with two stores sends each
+   * adapter to its own: a private store given a `storeId` never picks up the
+   * public store's token from the environment. A refusal names every way to
+   * give one, at the moment a credential was actually needed.
    *
-   * @throws Error if token is not provided
+   * @throws Error if neither a token nor a store id is available
    */
-  private ensureToken(): string {
-    if (this.resolvedConfig.token) return this.resolvedConfig.token;
+  private credentials(): BlobCredentials {
+    if (this.resolvedCredentials) return this.resolvedCredentials;
 
-    const token = this.config.token || process.env.BLOB_READ_WRITE_TOKEN || "";
-    if (!token) {
+    const token =
+      this.config.token ||
+      (this.config.storeId ? "" : process.env.BLOB_READ_WRITE_TOKEN) ||
+      "";
+    const storeId =
+      this.config.storeId || (token ? "" : process.env.BLOB_STORE_ID) || "";
+    if (!token && !storeId) {
       throw new Error(
-        "@nextly/storage-vercel-blob: token is required.\n\n" +
-          "Either set the BLOB_READ_WRITE_TOKEN environment variable or pass token in config.\n" +
-          "Get your token from: Vercel Dashboard > Storage > Blob > Tokens"
+        "@nextly/storage-vercel-blob: a token is required, or a store id.\n\n" +
+          "Set the BLOB_READ_WRITE_TOKEN environment variable or pass token in config;\n" +
+          "or, on Vercel, connect the store to the project (which sets BLOB_STORE_ID) or pass storeId.\n" +
+          "Find both in: Vercel Dashboard > Storage > your Blob store"
       );
     }
 
-    this.resolvedConfig.token = token;
-    return token;
+    this.resolvedCredentials = token ? { token } : { storeId };
+    if (token) this.resolvedConfig.token = token;
+    return this.resolvedCredentials;
+  }
+
+  /** Whether this adapter writes to a private store. */
+  private isPrivate(): boolean {
+    return this.resolvedConfig.access === "private";
   }
 
   // ============================================================
@@ -145,6 +232,9 @@ export class VercelBlobStorageAdapter implements IStorageAdapter {
    * @returns Upload result with URL and storage path
    */
   async upload(buffer: Buffer, options: UploadOptions): Promise<UploadResult> {
+    // A private store's files have no public address, which is what an
+    // upload answers with: refused before anything is written.
+    if (this.isPrivate()) refuseOnPrivateStore("upload()");
     const mimeType = (options.contentType || options.mimeType || "")
       .toLowerCase()
       .trim();
@@ -189,7 +279,7 @@ export class VercelBlobStorageAdapter implements IStorageAdapter {
 
     const result = await put(pathname, buffer, {
       access: this.resolvedConfig.access,
-      token: this.ensureToken(),
+      ...this.credentials(),
       contentType: options.contentType || options.mimeType,
       addRandomSuffix: this.resolvedConfig.addRandomSuffix,
       cacheControlMaxAge: this.resolvedConfig.cacheControlMaxAge,
@@ -238,9 +328,11 @@ export class VercelBlobStorageAdapter implements IStorageAdapter {
     buffer: Buffer,
     options: { mimeType: string }
   ): Promise<UploadResult> {
-    const token = this.ensureToken();
+    // A copy beside a public blob is a public file: never on a private store.
+    if (this.isPrivate()) refuseOnPrivateStore("uploadAt()");
+    const credentials = this.credentials();
     const located = URL.canParse(filePath) ? new URL(filePath) : undefined;
-    const storeHost = blobStoreHost(token, this.resolvedConfig.access);
+    const storeHost = blobStoreHost(credentials, this.resolvedConfig.access);
     if (
       located === undefined ||
       located.protocol !== "https:" ||
@@ -259,7 +351,7 @@ export class VercelBlobStorageAdapter implements IStorageAdapter {
       buffer,
       {
         access: this.resolvedConfig.access,
-        token,
+        ...credentials,
         contentType: options.mimeType,
         addRandomSuffix: false,
         allowOverwrite: true,
@@ -270,14 +362,261 @@ export class VercelBlobStorageAdapter implements IStorageAdapter {
   }
 
   /**
+   * Store a private file at exactly `key`, the key core made for it.
+   *
+   * Written to the private store with no random suffix, so the blob's
+   * pathname is the key and nothing of the file's own name is kept; at the
+   * shortest cache time Vercel Blob allows. Overwriting is allowed, as a
+   * bucket write is: two confirms of one upload write the same bytes to the
+   * same key.
+   *
+   * @experimental
+   */
+  async putPrivate(
+    key: string,
+    buffer: Buffer,
+    options: { mimeType: string }
+  ): Promise<void> {
+    if (!this.isPrivate()) {
+      throw NextlyError.configuration({
+        logMessage:
+          '@nextly/storage-vercel-blob: a private file was sent to a public Blob store. Keep private files in a store with access "private".',
+        logContext: {
+          adapter: "vercel-blob",
+          reason: "private-file-public-store",
+        },
+      });
+    }
+    await put(key, buffer, {
+      access: "private",
+      ...this.credentials(),
+      contentType: options.mimeType,
+      addRandomSuffix: false,
+      allowOverwrite: true,
+      cacheControlMaxAge: PRIVATE_CACHE_MAX_AGE_SECONDS,
+    });
+  }
+
+  /**
+   * A presigned URL a browser sends one private file to, at exactly `key`.
+   *
+   * Signed for this key and a `PUT` alone, lasting at most five minutes, with
+   * the type and size bound: Vercel Blob refuses another type, and a body
+   * larger than the claimed size. It binds a maximum rather than an exact
+   * size, so a shorter body is caught by core's confirm, which checks the
+   * stored size against the claim. It cannot overwrite a blob already at the
+   * key, so a link used twice never replaces what it wrote.
+   *
+   * The key has no extension, so Vercel Blob takes the type from the
+   * request's `Content-Type`; the SDK's own headers for the access and type
+   * are sent too, as its browser upload sends them.
+   *
+   * @experimental
+   */
+  async getPrivateUploadUrl(
+    key: string,
+    mimeType: string,
+    options: PrivateUploadUrlOptions
+  ): Promise<ClientUploadData> {
+    const validUntil = linkValidUntil(
+      options.expiresIn,
+      PRIVATE_UPLOAD_URL_MAX_SECONDS
+    );
+    const signed = await issueSignedToken({
+      ...this.credentials(),
+      pathname: key,
+      operations: ["put"],
+      validUntil,
+      allowedContentTypes: [mimeType],
+      maximumSizeInBytes: options.contentLength,
+    });
+    const { presignedUrl } = await presignUrl(
+      {
+        delegationToken: signed.delegationToken,
+        clientSigningToken: signed.clientSigningToken,
+      },
+      {
+        operation: "put",
+        pathname: key,
+        access: "private",
+        validUntil,
+        allowedContentTypes: [mimeType],
+        maximumSizeInBytes: options.contentLength,
+        addRandomSuffix: false,
+        allowOverwrite: false,
+        cacheControlMaxAge: PRIVATE_CACHE_MAX_AGE_SECONDS,
+      }
+    );
+    return {
+      uploadUrl: presignedUrl,
+      path: key,
+      method: "PUT",
+      headers: {
+        "Content-Type": mimeType,
+        "x-content-type": mimeType,
+        "x-vercel-blob-access": "private",
+      },
+      expiresAt: new Date(validUntil),
+    };
+  }
+
+  /**
+   * A presigned link to a private file, lasting at most a minute.
+   *
+   * Signed for this key and a `GET` alone. It asks for the store's own copy
+   * rather than the CDN's (`cache=0`), so a file deleted moments ago is not
+   * served from a cache, and for an attachment (`download=1`), so a browser
+   * saves the file instead of opening it.
+   *
+   * Vercel Blob cannot answer a presigned link with a header of the caller's
+   * choosing, so `options.contentDisposition` and `options.contentType` are
+   * not applied: the file is saved under its key's last segment, and served
+   * with the type it was stored with. Core's streamed download, the default,
+   * sets both.
+   *
+   * @experimental
+   */
+  async getPrivateDownloadUrl(
+    key: string,
+    options: PrivateDownloadUrlOptions
+  ): Promise<string> {
+    const validUntil = linkValidUntil(
+      options.expiresIn,
+      PRIVATE_DOWNLOAD_URL_MAX_SECONDS
+    );
+    const signed = await issueSignedToken({
+      ...this.credentials(),
+      pathname: key,
+      operations: ["get"],
+      validUntil,
+    });
+    const { presignedUrl } = await presignUrl(
+      {
+        delegationToken: signed.delegationToken,
+        clientSigningToken: signed.clientSigningToken,
+      },
+      {
+        operation: "get",
+        pathname: key,
+        access: "private",
+        validUntil,
+        useCache: false,
+      }
+    );
+    // `download` is outside the signed payload, so adding it keeps the
+    // signature valid.
+    const url = new URL(presignedUrl);
+    url.searchParams.set("download", "1");
+    return url.toString();
+  }
+
+  /**
+   * The stored blob's size and type, without reading it, or `null` when it
+   * is not there. Only the not-found class is `null`: an outage or a refused
+   * credential says nothing about whether the blob exists, and throws.
+   *
+   * @experimental
+   */
+  async head(filePath: string): Promise<StoredObjectHead | null> {
+    const credentials = this.credentials();
+    try {
+      const meta = await head(filePath, credentials);
+      return {
+        size: meta.size,
+        contentType: meta.contentType,
+        lastModified: meta.uploadedAt,
+      };
+    } catch (error: unknown) {
+      if (error instanceof BlobNotFoundError) return null;
+      throw error;
+    }
+  }
+
+  /**
+   * A private blob as a stream, or `null` when it is not there, read through
+   * the SDK from the store itself rather than the CDN's copy.
+   *
+   * The deadline covers the store's answer only, then is cleared: the body
+   * flows as fast as its reader takes it.
+   *
+   * @experimental
+   */
+  async readStream(
+    filePath: string,
+    options?: StorageStreamOptions
+  ): Promise<ReadableStream<Uint8Array> | null> {
+    const credentials = this.credentials();
+    const answered = new AbortController();
+    const timer = setTimeout(
+      () => answered.abort(),
+      resolveReadBounds(options).timeoutMs
+    );
+    try {
+      const result = await get(filePath, {
+        access: this.resolvedConfig.access,
+        ...credentials,
+        useCache: false,
+        abortSignal: answered.signal,
+      });
+      return result?.stream ?? null;
+    } catch (error: unknown) {
+      if (error instanceof BlobNotFoundError) return null;
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * A private blob's bytes, or `null` when it is not there, within the
+   * caller's cap: counted while reading, so an oversized body is abandoned
+   * partway rather than buffered whole.
+   */
+  private async readPrivate(
+    filePath: string,
+    options: StorageReadOptions | undefined,
+    deadline: AbortSignal
+  ): Promise<Buffer | null> {
+    const { maxBytes } = resolveReadBounds(options);
+    let stream: ReadableStream<Uint8Array> | null;
+    try {
+      const result = await get(filePath, {
+        access: "private",
+        ...this.credentials(),
+        useCache: false,
+        abortSignal: deadline,
+      });
+      stream = result?.stream ?? null;
+    } catch (error: unknown) {
+      if (error instanceof BlobNotFoundError) return null;
+      throw error;
+    }
+    if (stream === null) return null;
+
+    const reader = stream.getReader();
+    const chunks: Buffer[] = [];
+    let received = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      received += value.byteLength;
+      if (received > maxBytes) {
+        // Stop the transfer rather than drain what will not be used.
+        await reader.cancel();
+        throw new StorageReadTooLargeError(filePath, maxBytes, received);
+      }
+      chunks.push(Buffer.from(value));
+    }
+    return Buffer.concat(chunks);
+  }
+
+  /**
    * Delete file from Vercel Blob.
    *
    * @param filePath - Full blob URL to delete
    */
   async delete(filePath: string): Promise<void> {
-    await del(filePath, {
-      token: this.ensureToken(),
-    });
+    await del(filePath, this.credentials());
   }
 
   /**
@@ -297,7 +636,7 @@ export class VercelBlobStorageAdapter implements IStorageAdapter {
     for (let i = 0; i < filePaths.length; i += chunkSize) {
       const chunk = filePaths.slice(i, i + chunkSize);
       const results = await Promise.allSettled(
-        chunk.map(fp => del(fp, { token: this.ensureToken() }))
+        chunk.map(fp => del(fp, this.credentials()))
       );
 
       results.forEach((result, idx) => {
@@ -332,11 +671,9 @@ export class VercelBlobStorageAdapter implements IStorageAdapter {
     // there" for lookup failures: a missing credential is a configuration
     // error, and the refusal must escape rather than be reported as that
     // answer.
-    const token = this.ensureToken();
+    const credentials = this.credentials();
     try {
-      await head(filePath, {
-        token,
-      });
+      await head(filePath, credentials);
       return true;
     } catch {
       // Vercel Blob throws an error if the blob doesn't exist
@@ -385,10 +722,14 @@ export class VercelBlobStorageAdapter implements IStorageAdapter {
       options?.timeoutMs ?? DEFAULT_READ_TIMEOUT_MS
     );
 
+    // A private store's blobs have no public address to fetch: read through
+    // the SDK with the store's credentials instead.
+    if (this.isPrivate()) return this.readPrivate(filePath, options, deadline);
+
     let target: string;
     try {
       const meta = await head(filePath, {
-        token: this.ensureToken(),
+        ...this.credentials(),
         abortSignal: deadline,
       });
       target = meta.downloadUrl ?? meta.url;
@@ -449,6 +790,8 @@ export class VercelBlobStorageAdapter implements IStorageAdapter {
   }
 
   getPublicUrl(filePath: string): string {
+    // A private store's files have no public address.
+    if (this.isPrivate()) refuseOnPrivateStore("getPublicUrl()");
     // Vercel Blob paths are already full URLs
     return filePath;
   }
@@ -478,6 +821,11 @@ export class VercelBlobStorageAdapter implements IStorageAdapter {
       // type and size, so `clientUploads` is refused for it rather than signing
       // nothing. Its large files go through the standard upload.
       supportsClientUploads: false,
+      // A store's access is fixed when it is created: a private one serves
+      // nothing without a credential, a public one serves every blob by URL.
+      supportsPrivateFiles: this.isPrivate(),
+      privateFilesHint:
+        'A public Blob store serves every file in it. Keep private files in a private Blob store: a second vercelBlobStorage({ access: "private" }) with that store\'s token or storeId.',
     };
   }
 
@@ -493,11 +841,9 @@ export class VercelBlobStorageAdapter implements IStorageAdapter {
     // Resolved BEFORE the not-found catch, for the same reason as
     // {@link exists}: `null` here means "no such blob", never "no
     // credential".
-    const token = this.ensureToken();
+    const credentials = this.credentials();
     try {
-      const result = await head(filePath, {
-        token,
-      });
+      const result = await head(filePath, credentials);
 
       // Extract filename from pathname
       const filename = result.pathname.split("/").pop() || result.pathname;
@@ -573,7 +919,7 @@ export class VercelBlobStorageAdapter implements IStorageAdapter {
     cursor?: string;
   }> {
     const result = await list({
-      token: this.ensureToken(),
+      ...this.credentials(),
       prefix,
       limit: options?.limit,
       cursor: options?.cursor,

@@ -26,7 +26,10 @@ An endpoint subscribes to event types by their exact ids, or to `*` for every cu
 one. Core's are `entry.created`, `entry.updated`, `entry.deleted`, `entry.published`,
 `entry.unpublished`, `entry.status_changed`, `single.updated`, `single.published`,
 `single.unpublished`, `media.uploaded`, `media.updated`, `media.deleted`, `user.created`,
-`user.deleted` and the form builder's `form.submission.created`. `*` is the only wildcard. `GET /admin/api/webhooks/event-types` lists every type an endpoint may
+`user.deleted`, `workflow.stage_changed` (a part of a document changed its workflow stage or lost
+its approval; see [Workflows: Events](/docs/workflows#events)), `release.scheduled`,
+`release.published`, `release.stopped`, `release.cancelled` and the form builder's
+`form.submission.created`. `*` is the only wildcard. `GET /admin/api/webhooks/event-types` lists every type an endpoint may
 subscribe to, with the plugin or `core` that declares it, to anyone who may read, create or update
 webhooks.
 
@@ -72,6 +75,166 @@ one limited to a collection with the same slug as the plugin. The delivery log s
 `plugin acme-shop · <id>`. `previous` is optional, and the event's changed fields are worked out from
 it as core's are. Like core's events, nothing is recorded while no endpoint exists and the audit trail
 is off. This surface is experimental.
+
+## Release events
+
+A [release](/docs/releases) sends an event of its own when it is scheduled, published, stopped or
+cancelled, so another system can act on the release as a whole, not one document at a time. Each is
+recorded in the same transaction as the change it describes: a change that fails sends nothing.
+
+| Type                | When                                                                                                         | `actor` in `data`                                             |
+| ------------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
+| `release.scheduled` | It is scheduled, or rescheduled: a new time, or a stopped release scheduled again                            | The person or API key who scheduled it                        |
+| `release.published` | It ran, at its time or by **Publish now**                                                                    | The release for a run at its time; for Publish now, who asked |
+| `release.stopped`   | It can't go ahead: a document has a problem, is no longer approved, or is shared with a release that has one | The system                                                    |
+| `release.cancelled` | It is cancelled                                                                                              | The person or API key who cancelled it                        |
+
+Its resource is `{ "kind": "release", "id": "…" }`. Its `data` holds the release's id, name, kind
+(`single` for a document scheduled on its own, otherwise `release`), its state after the change (a
+stopped release is `blocked`), the time it is scheduled for, when the change happened, its documents
+and who made the change. It names each document by where it lives, its id and whether the release
+publishes or unpublishes it, never by its content:
+
+```json
+{
+  "type": "release.scheduled",
+  "resource": {
+    "kind": "release",
+    "id": "01937c2e-5b1a-7f00-8a00-000000000001"
+  },
+  "actor": { "type": "user", "id": "user_42" },
+  "data": {
+    "id": "01937c2e-5b1a-7f00-8a00-000000000001",
+    "name": "Spring launch",
+    "kind": "release",
+    "state": "scheduled",
+    "scheduledAt": "2027-03-01T09:00:00.000Z",
+    "occurredAt": "2027-02-20T14:12:05.000Z",
+    "documents": [
+      {
+        "kind": "collection",
+        "slug": "posts",
+        "id": "post_1",
+        "locale": null,
+        "action": "publish"
+      },
+      {
+        "kind": "single",
+        "slug": "homepage",
+        "id": "home_1",
+        "locale": null,
+        "action": "unpublish"
+      }
+    ],
+    "actor": { "kind": "person", "id": "user_42" },
+    "previousScheduledAt": "2027-02-25T09:00:00.000Z"
+  }
+}
+```
+
+`previousScheduledAt` is on a reschedule only: the time the release had before. A first schedule has
+none. The other three carry the same fields without it:
+
+```json
+{
+  "type": "release.published",
+  "data": {
+    "id": "01937c2e-5b1a-7f00-8a00-000000000001",
+    "name": "Spring launch",
+    "kind": "release",
+    "state": "published",
+    "scheduledAt": "2027-03-01T09:00:00.000Z",
+    "occurredAt": "2027-03-01T09:00:02.000Z",
+    "documents": [
+      {
+        "kind": "collection",
+        "slug": "posts",
+        "id": "post_1",
+        "locale": null,
+        "action": "publish"
+      }
+    ],
+    "actor": { "kind": "release", "id": "01937c2e-5b1a-7f00-8a00-000000000001" }
+  }
+}
+```
+
+```json
+{
+  "type": "release.stopped",
+  "data": {
+    "id": "01937c2e-5b1a-7f00-8a00-000000000001",
+    "name": "Spring launch",
+    "kind": "release",
+    "state": "blocked",
+    "scheduledAt": "2027-03-01T09:00:00.000Z",
+    "occurredAt": "2027-03-01T09:00:01.000Z",
+    "documents": [
+      {
+        "kind": "collection",
+        "slug": "posts",
+        "id": "post_1",
+        "locale": null,
+        "action": "publish"
+      }
+    ],
+    "actor": { "kind": "system" },
+    "reason": {
+      "code": "document-problem",
+      "message": "One of its documents has a problem that keeps it from going ahead."
+    }
+  }
+}
+```
+
+```json
+{
+  "type": "release.cancelled",
+  "data": {
+    "id": "01937c2e-5b1a-7f00-8a00-000000000001",
+    "name": "Spring launch",
+    "kind": "release",
+    "state": "cancelled",
+    "scheduledAt": "2027-03-01T09:00:00.000Z",
+    "occurredAt": "2027-02-27T16:40:00.000Z",
+    "documents": [
+      {
+        "kind": "collection",
+        "slug": "posts",
+        "id": "post_1",
+        "locale": null,
+        "action": "publish"
+      }
+    ],
+    "actor": { "kind": "person", "id": "user_42" }
+  }
+}
+```
+
+A stop's `reason.code` is `document-problem`, `not-approved` (a document it publishes is no longer
+approved) or `shares-documents` (it shares a document with a release that can't go ahead), and
+`reason.message` says the same in plain words. A release whose own documents are fine but which
+shares a document with one that can't go ahead is stopped with it, and says `shares-documents`.
+
+The envelope's own `actor` is `user` for a person, `apiKey` for a key, and `system` for the release
+itself and for a stop; `data.actor` names which. A release scheduled or cancelled by your own server
+code, with no person or key behind the call, names `{ "kind": "system" }` as its actor.
+
+A few cases send less than you might expect:
+
+- **Publish now** that moves a release's time to now sends no `release.scheduled`: only the
+  `release.published` that follows when it runs.
+- Cancelling a release that was never scheduled still sends `release.cancelled`, with `scheduledAt`
+  set to `null`.
+- A document in a collection or Single with `webhooks: false` is left out of `documents`, so the
+  release's event never names it and an endpoint limited to that collection doesn't get the event
+  because of it. The release's event is still sent, naming its other documents.
+
+An endpoint limited to certain collections gets a release's event when at least one of its documents
+is an entry of one of them; a Single in the release never matches, as a Single's own events don't.
+Each document the release publishes or unpublishes still sends its own event (`entry.published`,
+`single.unpublished` and the rest) beside the release's. An endpoint subscribed to `*` receives the
+release events too. They are experimental: their payloads may change before they are marked stable.
 
 ## Signing
 
@@ -151,6 +314,152 @@ Delivery is then retried on a schedule:
 A `2xx` response counts as delivered. A `429` or any `5xx` is retried. Other `4xx`
 responses are not retried, because a receiver rejecting the request as malformed will
 reject it again.
+
+## An endpoint that keeps failing
+
+A delivery **fails for good** when its retries run out, when the receiver refuses it with a
+`4xx`, or when the endpoint can never be sent to (no signing secret, or an address
+deliveries may not go to). Nextly keeps count of an endpoint's deliveries that failed for
+good in a row. The run starts with its first failure, and any delivery that arrives ends it.
+
+- **Failing.** Once a run has lasted 12 hours with no delivery arriving, the endpoint is
+  marked failing, with `switchOffAt`, the earliest time it can be disabled: the later of a
+  day after the run's first failure and the time the endpoint is read. It is disabled at
+  the first delivery that fails for good from then on, once 5 in a row have. This is worked out whenever the
+  endpoint is read, so it shows even if nothing was sent in between.
+- **Disabled after failing.** When a delivery fails for good, at least 5 in a row have, and
+  the run began 24 hours ago or more, Nextly disables the endpoint. It records when and why,
+  and ends the deliveries still waiting for it. The reason is in fixed words: the last
+  answer's status and its standard phrase (`503 Service Unavailable`), or what kept the
+  request from an answer ("The connection was refused", "The request timed out", "The
+  address's host name could not be found", "The secure connection failed", or "The
+  connection failed"), never the receiver's or the network's own text. The day is counted from
+  the run's first failure, so time with nothing to send before the run counts for nothing: an
+  endpoint idle for a week whose next 5 deliveries fail is not disabled until that run is a
+  day old.
+- **One email.** Everyone who may manage webhooks gets one email, "Webhook disabled:
+  \{name\}", naming the endpoint, its address's host, since when it failed, how many
+  deliveries failed for good and the last one's time and error, how long events are kept
+  (your [retention](/docs/webhooks/retention)), that you'll be offered to resend them once
+  it's turned back on, and a link to the
+  endpoint's page, where the whole address is shown. The endpoint's creator is among them
+  while they may still manage webhooks. No other email is sent for that switch-off. The email
+  is queued with the switch-off and sent by the next background jobs run
+  ([background jobs](/docs/jobs)); it needs an email provider
+  ([email](/docs/guides/email)). It names the host only, because many webhook addresses
+  carry their secret in the path. It always goes: its switch in notification settings is
+  locked on.
+- **One Inbox alert.** The same people get one alert per endpoint, "Webhook failing" from
+  hour 12 and "Webhook disabled" once it is, which can't be dismissed and clears itself when
+  the endpoint is enabled or deleted, or a delivery arrives while it is only failing. The
+  endpoint's failed delivery alerts are fixed when it is disabled (see
+  [Who a disabled webhook alert reaches](/docs/notices#who-a-disabled-webhook-alert-reaches)).
+
+These limits are fixed. A delivery that was never sent doesn't count: a test send, one to an
+endpoint that is already disabled or deleted, and one whose event can't be sent.
+
+After an upgrade, the count starts with the first delivery that fails for good from then on:
+deliveries that failed before the upgrade are not counted. The run starts at that failure, so
+an endpoint that was already failing every delivery is marked failing 12 hours into that new
+run, and disabled at a delivery that fails for good at least 24 hours into it, once 5 in a
+row have. Run
+`nextly migrate` after upgrading: it adds the columns the count is kept in.
+
+### Missed events and turning it back on
+
+While an endpoint is disabled after failing, the events it would have received are kept in the
+outbox and counted as **missed events**: the deliveries that were waiting or retrying when it
+was disabled, any made for it while it was off, and every later event its subscription
+matches. If it is disabled again before an offer to resend was answered, the earlier missed
+events stay in the offer. Turn it back on with **Enable** (or by setting `enabled: true`): the
+failing mark and the count start again from nothing, and nothing is resent by itself. Missed
+events are judged by when they were fanned out to endpoints. An event recorded while it was
+off but still waiting to be fanned out when it is turned back on is delivered as usual when
+the next run fans it out; until then it may be counted in the offer, and it is sent once
+either way. You are then offered, once, to resend the missed events. Declining stops only that
+resend, never the ordinary delivery of other events:
+
+| Request                                              | What it does                    |
+| ---------------------------------------------------- | ------------------------------- |
+| `POST /admin/api/webhooks/:id/missed-events/resend`  | Sends each missed event once    |
+| `POST /admin/api/webhooks/:id/missed-events/decline` | Ends the offer; nothing is sent |
+
+Both need a signed-in person who may manage webhooks (`update-webhooks`). Only events from
+while the endpoint was disabled are resent, never one delivered normally after it was turned
+back on. A missed event that already had a delivery is sent again on that delivery, so it
+keeps one entry in the delivery history. Until the offer is resent or declined, the
+endpoint's delivery history is kept whatever its age, so an event delivered while it was
+back on is never mistaken for a missed one. Events are kept 30 days by default
+([retention](/docs/webhooks/retention)), so missed events older than the outbox keeps can't
+be resent.
+
+An endpoint read carries the state, marked experimental: `GET /admin/api/webhooks/:id` and
+the list, and from server code `nextly.webhooks.get({ id })` and `nextly.webhooks.list()`,
+which answer the same fields and ask the same permission (`read-webhooks` or
+`update-webhooks`) of the `user` they name; server code that must read without a person passes
+`overrideAccess: true`. REST sends times as ISO strings; the Direct API
+answers `Date` objects:
+
+```ts
+// REST: GET /admin/api/webhooks/:id
+type WebhookStatesJson = {
+  // Set while the endpoint is on and its run has lasted 12 hours or more.
+  // `count` is how many deliveries in a row have failed for good so far.
+  failing: { since: string; switchOffAt: string; count: number } | null;
+  // Set while Nextly has it disabled, and after Enable until the offer is answered.
+  // `until` is when it was enabled again (the window's end), or null while it is still
+  // disabled; it stays set if a person disables it again before answering, so read
+  // `enabled` to know whether the offer can be answered now.
+  switchedOff: {
+    at: string;
+    reason: string;
+    missedEvents: number;
+    until: string | null;
+    // The run that ended it, while it is still disabled; null once enabled.
+    failures: number | null;
+    failingSince: string | null;
+  } | null;
+};
+
+// Direct API: nextly.webhooks.get({ id })
+type WebhookStates = {
+  failing: { since: Date; switchOffAt: Date; count: number } | null;
+  switchedOff: {
+    at: Date;
+    reason: string;
+    missedEvents: number;
+    until: Date | null;
+    failures: number | null;
+    failingSince: Date | null;
+  } | null;
+};
+```
+
+### In the admin
+
+**Settings › Webhooks** shows each endpoint's state in its Status column:
+
+| Status                     | Mark  | What it means                                                                         |
+| -------------------------- | ----- | ------------------------------------------------------------------------------------- |
+| **Enabled**                | green | Deliveries are sent.                                                                  |
+| **Failing**                | amber | Every delivery has failed for 12 hours. The line below says when it will be disabled. |
+| **Disabled after failing** | red   | Nextly disabled it. The line below says when, and how many events it has missed.      |
+| **Disabled**               | grey  | A person disabled it.                                                                 |
+
+"Disabled" and "Enable" are the words for both kinds of disabled. An endpoint's page shows a
+notice while it needs you:
+
+- **Failing** says the date it will be disabled, since when every delivery has failed, how
+  many in a row, and the newest one's error, with **Send test** and a link to its deliveries. One delivery that
+  arrives clears it; a test send doesn't count either way.
+- **Disabled after failing** says when Nextly disabled it, since when and how many deliveries
+  in a row had failed, the last error and how many events it has missed, with **Enable**, **Send test** and the deliveries. Nothing is resent unless
+  you choose to.
+- After **Enable**, on its page or from the list's row menu, which opens its page, the notice
+  asks "Enabled. Resend the \{N\} missed events?", with the window they come from, **Resend
+  missed events (\{N\})** and **Don't resend**. It stays on the page until you answer, and is
+  not offered again after either answer. After a resend, the events show in the endpoint's
+  delivery history. If nothing was missed, the notice says so, and **Done** closes it.
 
 ## Delivery history
 

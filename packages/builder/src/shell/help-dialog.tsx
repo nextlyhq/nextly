@@ -22,7 +22,7 @@ import {
 } from "@nextlyhq/ui";
 import * as React from "react";
 
-import { EDITOR_WORDS } from "../editor-words";
+import { EDITOR_WORDS } from "../glossary/editor-words";
 
 import { PAGE_BUILDER_DOCS } from "./docs-links";
 import { helpShortcuts, type ShortcutRow } from "./help-shortcuts";

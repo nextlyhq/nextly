@@ -10,11 +10,17 @@ import { z } from "zod";
 import { RELEASE_OVERDUE_NOTICE } from "../../releases/release-overdue-notice";
 import { RELEASE_STOPPED_NOTICE } from "../../releases/release-stopped-notice";
 import { WORKFLOW_NOTICE_KINDS } from "../../workflows/workflow-notices";
+import { SCHEDULED_WORK_NOTICE } from "../scheduled-work-notice";
+import { WEBHOOK_DISABLED_NOTICE } from "../webhook-disabled-notice";
 import {
   clearNoticeKindsForTests,
   defineNoticeKind,
+  definePluginNoticeKind,
+  isCriticalItem,
+  publishPluginNoticeKinds,
   registeredNoticeKind,
   registerNoticeKind,
+  stagePluginNoticeKinds,
   type NoticeKind,
 } from "../notice-kinds";
 
@@ -103,6 +109,28 @@ describe("a kind's declared intent", () => {
       { intent: "operational", critical: "yes" },
     ],
     ["resolve on an activity kind", { resolve: async () => new Set() }],
+    // A site switch could turn off the only channel a critical alert has left.
+    [
+      "a site email switch on a critical alert",
+      { intent: "operational", critical: true, siteEmail: async () => "on" },
+    ],
+    // Which items are critical is asked only of a critical kind.
+    [
+      "criticalWhen on an alert that is not critical",
+      { intent: "operational", criticalWhen: (): boolean => true },
+    ],
+    ["criticalWhen on an activity kind", { criticalWhen: (): boolean => true }],
+    ["quietRepeat on an activity kind", { quietRepeat: (): boolean => true }],
+    ["check on an activity kind", { check: async () => {} }],
+    // A switch nobody can turn off says why.
+    [
+      "email always on with no reason",
+      { intent: "operational", channels: { email: "always" } },
+    ],
+    [
+      "a reason for an email that is not always on",
+      { intent: "operational", channels: { emailAlwaysReason: "because" } },
+    ],
   ])("refuses %s, even cast past the types", (_what, fields) => {
     expect(() => defineNoticeKind(cast(fields))).toThrow();
   });
@@ -110,6 +138,11 @@ describe("a kind's declared intent", () => {
   it("accepts an activity kind that says it is not critical", () => {
     const plain = cast({ critical: false });
     expect(defineNoticeKind(plain)).toBe(plain);
+  });
+
+  it("accepts a site email switch on an alert that is not critical", () => {
+    const alert = cast({ intent: "operational", siteEmail: async () => "on" });
+    expect(defineNoticeKind(alert)).toBe(alert);
   });
 
   it("accepts an alert that is critical and knows when it is fixed", () => {
@@ -121,10 +154,30 @@ describe("a kind's declared intent", () => {
     expect(defineNoticeKind(alert)).toBe(alert);
   });
 
+  it("accepts an alert critical only for some items, and tells them apart", () => {
+    const alert = defineNoticeKind<{ late: boolean }>({
+      ...kind("test.items"),
+      intent: "operational",
+      critical: true,
+      criticalWhen: data => !data.late,
+      data: z.object({ late: z.boolean() }),
+    });
+    expect(isCriticalItem(alert, { late: true })).toBe(false);
+    expect(isCriticalItem(alert, { late: false })).toBe(true);
+    // Without criticalWhen, every item of a critical kind is critical.
+    const every = defineNoticeKind<{ late: boolean }>({
+      ...alert,
+      criticalWhen: undefined,
+    });
+    expect(isCriticalItem(every, { late: true })).toBe(true);
+  });
+
   // Every kind core registers today, by the registrations that register them.
   it.each([
     [RELEASE_STOPPED_NOTICE, "operational", true],
     [RELEASE_OVERDUE_NOTICE, "operational", true],
+    [WEBHOOK_DISABLED_NOTICE, "operational", false],
+    [SCHEDULED_WORK_NOTICE, "operational", true],
     ...WORKFLOW_NOTICE_KINDS.map(
       each =>
         [each, "activity", false] as [NoticeKind<unknown>, string, boolean]
@@ -137,4 +190,68 @@ describe("a kind's declared intent", () => {
       expect(registered.label.length).toBeGreaterThan(0);
     }
   );
+});
+
+describe("plugins' kinds across a dev reload", () => {
+  const kindOf = (key: string) =>
+    definePluginNoticeKind({
+      key,
+      intent: "activity",
+      label: "A kind",
+      subjectType: "thing",
+      data: z.object({}),
+      render: () => ({ title: "A thing" }),
+      audience: { action: "update", resource: "settings" },
+    });
+  const OLD = kindOf("acme-billing.old");
+  const NEW = kindOf("acme-billing.new");
+
+  afterEach(() => clearNoticeKindsForTests());
+
+  it("holds what the reload reads until it commits", () => {
+    publishPluginNoticeKinds([{ plugin: "@acme/billing", kind: OLD }]);
+    const reload = stagePluginNoticeKinds();
+    publishPluginNoticeKinds([{ plugin: "@acme/billing", kind: NEW }]);
+    // Read while the reload runs: the kinds the running plugins have.
+    expect(registeredNoticeKind(OLD.key)).toBeDefined();
+    expect(registeredNoticeKind(NEW.key)).toBeUndefined();
+    reload.commit();
+    expect(registeredNoticeKind(OLD.key)).toBeUndefined();
+    expect(registeredNoticeKind(NEW.key)).toBeDefined();
+  });
+
+  it("refuses a reload that keeps a key and changes what it is about, keeping the old kind", () => {
+    publishPluginNoticeKinds([{ plugin: "@acme/billing", kind: OLD }]);
+    const reload = stagePluginNoticeKinds();
+    const moved = definePluginNoticeKind({
+      ...OLD,
+      subjectType: "payment",
+    });
+    expect(() =>
+      publishPluginNoticeKinds([{ plugin: "@acme/billing", kind: moved }])
+    ).toThrow(
+      expect.objectContaining({
+        logContext: expect.objectContaining({
+          reason: "notice-kind-key-taken",
+        }),
+      })
+    );
+    // The reload is abandoned, as a failed one is.
+    reload.abandon();
+    expect(registeredNoticeKind(OLD.key)?.subjectType).toBe("thing");
+  });
+
+  it("keeps the kinds as they were when the reload is refused", () => {
+    publishPluginNoticeKinds([{ plugin: "@acme/billing", kind: OLD }]);
+    const reload = stagePluginNoticeKinds();
+    publishPluginNoticeKinds([{ plugin: "@acme/billing", kind: NEW }]);
+    reload.abandon();
+    // Settled once: a commit after the abandon installs nothing.
+    reload.commit();
+    expect(registeredNoticeKind(OLD.key)).toBeDefined();
+    expect(registeredNoticeKind(NEW.key)).toBeUndefined();
+    // Published again outside a reload, it applies at once.
+    publishPluginNoticeKinds([{ plugin: "@acme/billing", kind: NEW }]);
+    expect(registeredNoticeKind(NEW.key)).toBeDefined();
+  });
 });

@@ -22,6 +22,8 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
+import { markTestProject } from "./usage-data-test-project.mjs";
+
 const [projectArg, cliArg] = process.argv.slice(2);
 
 if (!projectArg || !cliArg) {
@@ -30,6 +32,10 @@ if (!projectArg || !cliArg) {
   );
   process.exit(1);
 }
+
+// Every run of the CLI from here is the team's own: it goes to the test
+// project.
+markTestProject();
 
 const projectDir = resolve(projectArg);
 const cliPath = resolve(cliArg);

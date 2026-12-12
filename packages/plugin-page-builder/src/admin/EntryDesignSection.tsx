@@ -118,7 +118,7 @@ import { DryRunVerdictWords, useDryRunVerdict } from "./dry-run-verdict";
 import {
   rememberEntry,
   templatePreviewStore,
-} from "./editor/template-preview-memory";
+} from "./editor/templates/template-preview-memory";
 import {
   builderHref,
   currentEntryPage,

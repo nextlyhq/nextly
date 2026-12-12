@@ -16,7 +16,7 @@ import { TooltipProvider } from "@nextlyhq/ui";
 import * as React from "react";
 
 import { isElement } from "../canvas/dom-kind";
-import { ChromeTooltip } from "../chrome-tooltip";
+import { ChromeTooltip } from "../shared/chrome-tooltip";
 
 import { useCssNames } from "./css-names-context";
 

@@ -72,14 +72,21 @@ export function pluginKeyScope(pluginName: string | undefined): string {
 
 /**
  * `service` as `scope` sends through it: every key it is given is scoped to
- * that caller. A service without `scopedTo`, such as a test's stand-in, or
- * none at all, is used as it is.
+ * that caller, and, given `fileCollections`, it attaches private files only
+ * from those collections. A service without `scopedTo`, such as a test's
+ * stand-in, or none at all, is used as it is.
  */
-export function scopedSender<T>(service: T, scope: string): T {
+export function scopedSender<T>(
+  service: T,
+  scope: string,
+  fileCollections?: readonly string[]
+): T {
   const scoped = (service as { scopedTo?: unknown } | null | undefined)
     ?.scopedTo;
   return typeof scoped === "function"
-    ? (scoped as (scope: string) => T).call(service, scope)
+    ? (
+        scoped as (scope: string, fileCollections?: readonly string[]) => T
+      ).call(service, scope, fileCollections)
     : service;
 }
 

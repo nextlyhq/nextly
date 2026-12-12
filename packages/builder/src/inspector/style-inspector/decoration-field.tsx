@@ -37,7 +37,7 @@ import * as React from "react";
 
 // Enter commits without submitting the entry form the builder sits in.
 import { BuilderPopoverContent } from "../../popups/builder-popover";
-import { useStoredDraft } from "../../stored-draft";
+import { useStoredDraft } from "../../store/stored-draft";
 import { commitOnEnter } from "../commit-on-enter";
 import { useFieldDescription } from "../css-hint";
 

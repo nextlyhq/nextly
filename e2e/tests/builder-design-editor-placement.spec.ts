@@ -386,7 +386,9 @@ const KINDS: readonly Kind[] = [
     name: "a spacing",
     tab: /^Spacing$/,
     rows: variableRows(/^Spacing, \d+$/),
-    edit: typed("Light", SIZES),
+    // A site's starter spacing steps are fluid, with no one Light value to
+    // type: renaming is the typed edit every spacing's editor has.
+    edit: renamed("Spacing"),
   },
   {
     name: "a radius",

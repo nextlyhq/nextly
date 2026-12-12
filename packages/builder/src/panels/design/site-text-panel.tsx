@@ -47,7 +47,7 @@ import {
   EDITOR_WORDS,
   FLUID_WORDS,
   TEXT_PREVIEW_WORDS,
-} from "../../editor-words";
+} from "../../glossary/editor-words";
 import { CssHint, CssNamesLine } from "../../inspector/css-hint";
 import { HOW_TEXT_WORKS_DOCS_HREF } from "../../shell/docs-links";
 import { useStyleGuideRow } from "../../style-guide/style-guide-state";

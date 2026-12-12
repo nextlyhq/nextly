@@ -96,6 +96,7 @@ const FieldGroupsPage = lazyRoute(
 );
 const DashboardPage = lazyRoute(() => import("./dashboard/index"));
 const AccountPage = lazyRoute(() => import("./dashboard/account/index"));
+const InboxPage = lazyRoute(() => import("./dashboard/inbox/index"));
 // Media's first page is asked for beside its code, rather than after it
 // arrives and the screen mounts.
 const MediaLibraryPage = lazyRoute(
@@ -148,6 +149,9 @@ const ApiKeysPage = lazyRoute(
 const BackgroundJobsPage = lazyRoute(
   () => import("./dashboard/settings/background-jobs/index")
 );
+const ActivityLogPage = lazyRoute(
+  () => import("./dashboard/settings/activity-log/index")
+);
 const SettingsPage = lazyRoute(() => import("./dashboard/settings/index"));
 const SettingsPermissionsPage = lazyRoute(
   () => import("./dashboard/settings/permissions/index")
@@ -189,10 +193,19 @@ const SinglesPage = lazyRoute(() => import("./dashboard/singles/index"));
 const TranslationsPage = lazyRoute(
   () => import("./dashboard/translations/index")
 );
+const TranslationEntryPage = lazyRoute(
+  () => import("./dashboard/translations/document")
+);
+const TranslationSinglePage = lazyRoute(
+  () => import("./dashboard/translations/single")
+);
 const CreateUserPage = lazyRoute(() => import("./dashboard/users/create"));
 const EditUserPage = lazyRoute(() => import("./dashboard/users/edit"));
 const UserFieldsPage = lazyRoute(
   () => import("./dashboard/users/fields/index")
+);
+const SchemaChangesPage = lazyRoute(
+  () => import("./dashboard/schema-changes/index")
 );
 const DashboardUsersPage = lazyRoute(() => import("./dashboard/users/index"));
 
@@ -351,6 +364,15 @@ export const routeConfig: Record<string, RouteConfig> = {
     type: "private",
     section: NO_RAIL_SECTION,
   },
+  // Every admin user's own Inbox, so no permission gates it: the server
+  // answers only with the person's own items, of kinds they may see. No rail
+  // section: it is reached from the Inbox button, which is no rail entry.
+  [ROUTES.INBOX]: {
+    component: InboxPage,
+    screenName: "Inbox",
+    type: "private",
+    section: NO_RAIL_SECTION,
+  },
 
   // Users routes
   [ROUTES.USERS]: {
@@ -417,6 +439,20 @@ export const routeConfig: Record<string, RouteConfig> = {
     // Its own rail section rather than Collections': the page exists to cross
     // collection boundaries, so highlighting one collection's rail while
     // showing every collection's work would point at the wrong thing.
+    section: overridableBy("translations"),
+  },
+  // One document in one language. Gated by reading the document, in
+  // `lib/routing`, as its editor is.
+  [ROUTES.TRANSLATION_ENTRY]: {
+    component: TranslationEntryPage,
+    screenName: collectionScreen,
+    type: "private",
+    section: overridableBy("translations"),
+  },
+  [ROUTES.TRANSLATION_SINGLE]: {
+    component: TranslationSinglePage,
+    screenName: singleScreen,
+    type: "private",
     section: overridableBy("translations"),
   },
 
@@ -644,6 +680,16 @@ export const routeConfig: Record<string, RouteConfig> = {
     requiresBuilder: true,
     section: builderSection("collections"),
   },
+  // The schema journal's page, linked at the end of the Builders panel. Only
+  // where the builder runs; its page opens for super admins alone, as the
+  // journal's read answers only them.
+  [ROUTES.BUILDER_SCHEMA_CHANGES]: {
+    component: SchemaChangesPage,
+    screenName: "Schema changes",
+    type: "private",
+    requiresBuilder: true,
+    section: builderSection("collections"),
+  },
 
   // Settings routes
   // Any grant that reaches SOMETHING in the panel may open the panel's own URL.
@@ -829,6 +875,15 @@ export const routeConfig: Record<string, RouteConfig> = {
     screenName: settingsScreen(ROUTES.SETTINGS_BACKGROUND_JOBS),
     type: "private",
     requiredPermission: "manage-background-jobs",
+    section: overridableBy("settings"),
+  },
+  // The Activity log is read with its own permission, the one its read
+  // routes ask; anyone else gets the same refusal as any missing permission.
+  [ROUTES.SETTINGS_ACTIVITY_LOG]: {
+    component: ActivityLogPage,
+    screenName: settingsScreen(ROUTES.SETTINGS_ACTIVITY_LOG),
+    type: "private",
+    requiredPermission: "read-activity-log",
     section: overridableBy("settings"),
   },
   // Workflows are read by whoever may read settings or change them, as the

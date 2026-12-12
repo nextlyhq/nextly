@@ -101,6 +101,13 @@ export interface CollectionMetadata {
    * reads it back so a Builder-authored opt-out survives a restart.
    */
   webhooks?: StoredWebhookRecording | null;
+
+  /**
+   * The slug of the review workflow this collection's Schema Builder definition names,
+   * or null where it names none. Persisted on the `workflow` column; start-up
+   * judges it by the workflows registry.
+   */
+  workflow?: string | null;
   admin?: {
     group?: string;
     icon?: string;
@@ -322,6 +329,12 @@ export class DynamicCollectionRegistryService extends BaseService {
           revalidate: metadata.revalidate ?? null,
           // Webhook recording policy (or null). Stored as JSON like `revalidate`.
           webhooks: metadata.webhooks ?? null,
+          // The workflow a Builder collection names, only where it names one: a
+          // row without one leaves the column out, as a database not yet migrated
+          // to it has none.
+          ...(typeof metadata.workflow === "string"
+            ? { workflow: metadata.workflow }
+            : {}),
           configPath: metadata.configPath,
           schemaHash: metadata.schemaHash,
           schemaVersion: metadata.schemaVersion ?? 1,

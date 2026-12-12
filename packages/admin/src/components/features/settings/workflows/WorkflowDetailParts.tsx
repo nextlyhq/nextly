@@ -16,9 +16,9 @@ import { useState } from "react";
 import { apiErrorMessage } from "@admin/lib/api/parseApiError";
 import type { WorkflowSummary } from "@admin/types/workflows";
 
+import { useWorkflowUsersPhrase } from "./entity-names";
 import type { WorkflowSettingsAccess } from "./workflow-permissions";
-import { attachmentsPhrase } from "./workflow-settings-model";
-import { DefinedInCodeBadge } from "./WorkflowList";
+import { WorkflowSourceBadge } from "./WorkflowList";
 
 /** A titled card of the page, named by its heading. */
 export function Section({
@@ -73,15 +73,20 @@ function CopyPathButton({ path }: { path: string }): React.JSX.Element {
   );
 }
 
-/** Under the page's title: defined in code, where it is registered, and who uses it. */
+/**
+ * Under the page's title: built in or defined in code, where it is registered (the built-in one
+ * is registered by no file), and who uses it, each named as the Workflows list names it
+ * (`useEntityNames`), or that nothing does yet.
+ */
 export function WorkflowHeaderDescription({
   workflow,
 }: {
   workflow: WorkflowSummary;
 }): React.JSX.Element {
+  const users = useWorkflowUsersPhrase(workflow);
   return (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-      <DefinedInCodeBadge />
+      <WorkflowSourceBadge builtIn={workflow.builtIn} />
       {workflow.configPath !== null && (
         <span className="inline-flex flex-wrap items-center gap-1">
           Registered in{" "}
@@ -91,7 +96,7 @@ export function WorkflowHeaderDescription({
           <CopyPathButton path={workflow.configPath} />
         </span>
       )}
-      <span>Used by {attachmentsPhrase(workflow)}</span>
+      <span>{users === "" ? "Not used yet" : `Used by ${users}`}</span>
     </span>
   );
 }

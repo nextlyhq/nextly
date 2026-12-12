@@ -670,15 +670,18 @@ export function welcomePageDocument(
 }
 
 /** The slice of the Nextly client the demo seeder uses. */
+// Seeding is trusted server work, and asks for it on each call.
 export interface DemoStore {
   find(args: {
     collection: string;
     where: { slug: { equals: string } };
     limit: number;
+    overrideAccess?: boolean;
   }): Promise<{ items: Array<{ id?: unknown; content?: unknown }> }>;
   create(args: {
     collection: string;
     data: Record<string, unknown>;
+    overrideAccess?: boolean;
   }): Promise<{ item: { id?: unknown } }>;
 }
 
@@ -698,6 +701,7 @@ async function storedRow(
   slug: string
 ): Promise<{ id: string; content?: unknown } | undefined> {
   const existing = await nextly.find({
+    overrideAccess: true,
     collection,
     where: { slug: { equals: slug } },
     limit: 1,
@@ -726,6 +730,7 @@ async function ensure(
   const fields = await data();
   try {
     const made = await nextly.create({
+      overrideAccess: true,
       collection,
       data: { ...fields, slug, status: "published" },
     });

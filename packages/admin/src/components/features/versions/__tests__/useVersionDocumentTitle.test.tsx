@@ -63,14 +63,14 @@ describe("useVersionDocumentTitle — a collection entry", () => {
 
     // `useAsTitle` wins over the conventional `title`, which is the author's
     // decision and the reason the setting exists.
-    expect(forEntry().result.current).toBe("Ada writes a compiler");
+    expect(forEntry().result.current.title).toBe("Ada writes a compiler");
   });
 
   it("falls back to a conventional field when none is nominated", () => {
     collectionMock.mockReturnValue({ data: { fields: [field("title")] } });
     entryMock.mockReturnValue({ data: { title: "Untitled draft" } });
 
-    expect(forEntry().result.current).toBe("Untitled draft");
+    expect(forEntry().result.current.title).toBe("Untitled draft");
   });
 
   /**
@@ -82,11 +82,11 @@ describe("useVersionDocumentTitle — a collection entry", () => {
     collectionMock.mockReturnValue({ data: { fields: [field("title")] } });
     entryMock.mockReturnValue({ data: { title: "   " } });
 
-    expect(forEntry().result.current).toBe("posts · e1");
+    expect(forEntry().result.current.title).toBe("posts · e1");
   });
 
   it("names the entry by slug and id before anything has loaded", () => {
-    expect(forEntry().result.current).toBe("posts · e1");
+    expect(forEntry().result.current.title).toBe("posts · e1");
   });
 
   /**
@@ -102,7 +102,58 @@ describe("useVersionDocumentTitle — a collection entry", () => {
         entryId: "e2",
       })
     );
-    expect(forEntry().result.current).not.toBe(other.result.current);
+    expect(forEntry().result.current.title).not.toBe(
+      other.result.current.title
+    );
+  });
+});
+
+/**
+ * Whether the name is final. The stand-in always says something, but a
+ * surface laid out around the name (the comparison's trail) has to know when
+ * it will stop changing, or the real name arriving moves what follows it.
+ */
+describe("useVersionDocumentTitle — whether the name is final", () => {
+  it("is not final before anything has loaded", () => {
+    expect(forEntry().result.current).toEqual({
+      title: "posts · e1",
+      known: false,
+    });
+  });
+
+  it("is not final while the entry is still out", () => {
+    collectionMock.mockReturnValue({ data: { fields: [field("title")] } });
+    expect(forEntry().result.current.known).toBe(false);
+  });
+
+  it("is not final while the collection, which names the title field, is out", () => {
+    entryMock.mockReturnValue({ data: { title: "Hello" } });
+    expect(forEntry().result.current.known).toBe(false);
+  });
+
+  it("is final once both have answered, the stand-in included", () => {
+    collectionMock.mockReturnValue({ data: { fields: [field("title")] } });
+    entryMock.mockReturnValue({ data: { title: "" } });
+    expect(forEntry().result.current).toEqual({
+      title: "posts · e1",
+      known: true,
+    });
+  });
+
+  it("is final when a read fails, so the trail is not held for ever", () => {
+    collectionMock.mockReturnValue({ data: undefined, isError: true });
+    entryMock.mockReturnValue({ data: undefined, isError: true });
+    expect(forEntry().result.current.known).toBe(true);
+  });
+
+  it("is final for a single once its schema has answered", () => {
+    const single = () =>
+      renderHook(() =>
+        useVersionDocumentTitle({ kind: "single", slug: "site-settings" })
+      ).result.current.known;
+    expect(single()).toBe(false);
+    singleSchemaMock.mockReturnValue({ data: { label: "Site settings" } });
+    expect(single()).toBe(true);
   });
 });
 
@@ -114,12 +165,12 @@ describe("useVersionDocumentTitle — a single", () => {
 
   it("uses the single's label", () => {
     singleSchemaMock.mockReturnValue({ data: { label: "Site settings" } });
-    expect(forSingle().result.current).toBe("Site settings");
+    expect(forSingle().result.current.title).toBe("Site settings");
   });
 
   it("falls back to the slug, which is what the URL shows", () => {
     singleSchemaMock.mockReturnValue({ data: { label: "  " } });
-    expect(forSingle().result.current).toBe("site-settings");
+    expect(forSingle().result.current.title).toBe("site-settings");
   });
 
   /**
@@ -132,7 +183,7 @@ describe("useVersionDocumentTitle — a single", () => {
     entryMock.mockReturnValue({ data: { title: "An entry" } });
     singleSchemaMock.mockReturnValue({ data: { label: "A single" } });
 
-    expect(forEntry().result.current).toBe("An entry");
+    expect(forEntry().result.current.title).toBe("An entry");
   });
 });
 

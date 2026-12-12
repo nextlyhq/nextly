@@ -1,19 +1,26 @@
 /**
  * `/api/notices` — the signed-in person's own notices.
  *
- *   GET  /api/notices?tab=&unread=&open=&done=&page=&limit=
+ *   GET  /api/notices?tab=&kind=&group=&unread=&open=&done=&page=&limit=
  *                               a page, the most recently written first
  *   GET  /api/notices/count     `{ total, forYou, alerts, critical }`
+ *   GET  /api/notices/kinds     the kinds the person may receive
+ *   GET    /api/notices/settings  the person's notification settings
+ *   PATCH  /api/notices/settings  change one kind's `{ kind, inApp?, email? }`
+ *   DELETE /api/notices/settings  every kind back at its defaults
  *   POST /api/notices/read      mark `{ ids }` or `{ all: true, tab? }` read
  *   POST /api/notices/unread    mark `{ ids }` unread again
  *   POST /api/notices/done      file `{ ids }` away as Done
  *   POST /api/notices/undone    bring `{ ids }` back from Done
  *
- * `tab` is `for-you` or `alerts`, the Inbox's two tabs; absent means both.
- * `open=true` keeps only alerts still open; `done=true` lists the Done items
- * in place of the tabs. A group of a kind's live items is one row, with its
- * count. Everything added since the notices list first shipped (the tabs, the
- * counts' fields, `open`, `done`, `/unread`, `/done`, `/undone`) is
+ * `tab` is `for-you` or `alerts`, the Inbox's two tabs, or `done`, the Inbox
+ * page's Done view; absent means both tabs. `done=true` is the older spelling
+ * of `tab=done`. `open=true` keeps only alerts still open. `kind` keeps one
+ * kind's items, and with it `group` lists the members of one of its groups
+ * apart, the key a collapsed row carries. A group of a kind's live items is
+ * otherwise one row, with its count. Everything added since the notices list
+ * first shipped (the tabs, the counts' fields, `open`, `done`, `kind`,
+ * `group`, `/kinds`, `/settings`, `/unread`, `/done`, `/undone`) is
  * experimental until the Inbox is complete.
  *
  * The person is ALWAYS the signed-in user, never a parameter, so nobody can
@@ -26,6 +33,12 @@
 import { z } from "zod";
 
 import { container } from "../di";
+import { wholeListMeta } from "../dispatcher/helpers/service-envelope";
+import { NOTICE_NAME_MAX } from "../domains/notices/notice-kinds";
+import {
+  namesASwitch,
+  NOTICE_SETTING_SWITCHES,
+} from "../domains/notices/notice-settings";
 import {
   NOTICE_TABS,
   type NoticesService,
@@ -35,7 +48,12 @@ import { NextlyError } from "../errors/nextly-error";
 
 import { PRIVATE_NO_STORE_HEADERS } from "./authenticated-read";
 import { readBoundedJsonBody } from "./read-json-body";
-import { respondAction, respondData, respondList } from "./response-shapes";
+import {
+  respondAction,
+  respondData,
+  respondList,
+  respondMutation,
+} from "./response-shapes";
 import { signedInPerson } from "./signed-in-person";
 import { withErrorHandler } from "./with-error-handler";
 
@@ -68,17 +86,69 @@ function service(): NoticesService {
   return container.get<NoticesService>("noticesService");
 }
 
-/** One of the Inbox's tabs, or a refusal; absent means both. */
-function tabParam(params: URLSearchParams): NoticeTab | undefined {
+/** The views a list may ask for: the Inbox's two tabs, or the Done view. */
+const LIST_VIEWS = [...NOTICE_TABS, "done"] as const;
+
+/**
+ * The view a list asks for, as the service's filter says it: one of the
+ * Inbox's tabs, or the Done view (`tab=done`, or the older `done=true`), or a
+ * refusal. Absent means both tabs.
+ */
+function viewParams(params: URLSearchParams): {
+  tab?: NoticeTab;
+  done?: boolean;
+} {
   const value = params.get("tab");
-  if (value === null) return undefined;
-  const tab = tabName.safeParse(value);
-  if (!tab.success) {
+  const done = flagParam(params, "done");
+  if (value === null) return done === undefined ? {} : { done };
+  const view = z.enum(LIST_VIEWS).safeParse(value);
+  if (!view.success) {
     throw NextlyError.invalidInput({
-      message: `\`tab\` must be one of: ${NOTICE_TABS.join(", ")}.`,
+      message: `\`tab\` must be one of: ${LIST_VIEWS.join(", ")}.`,
     });
   }
-  return tab.data;
+  if (view.data !== "done") {
+    return done === undefined ? { tab: view.data } : { tab: view.data, done };
+  }
+  // `tab=done` and `done=false` ask for two different views.
+  if (done === false) {
+    throw NextlyError.invalidInput({
+      message: "`tab=done` cannot be read with `done=false`.",
+    });
+  }
+  return { done: true };
+}
+
+/** A kind's key, as the kind filter names it: at most a stored kind's length. */
+const kindName = z.string().min(1).max(NOTICE_NAME_MAX);
+
+/** A group's key as the list gives it to a collapsed row: a SHA-256 digest. */
+const groupName = z.string().regex(/^[0-9a-f]{64}$/);
+
+/**
+ * The kind a list is narrowed to, and with it one of its groups, or a
+ * refusal: a group is always read with its kind, since a group never spans
+ * two.
+ */
+function kindParams(params: URLSearchParams): {
+  kind?: string;
+  group?: string;
+} {
+  const kind = params.get("kind");
+  const group = params.get("group");
+  if (kind !== null && !kindName.safeParse(kind).success) {
+    throw NextlyError.invalidInput({
+      message: `\`kind\` must be a notice kind's key, at most ${NOTICE_NAME_MAX} characters.`,
+    });
+  }
+  if (group === null) return kind === null ? {} : { kind };
+  if (kind === null || !groupName.safeParse(group).success) {
+    throw NextlyError.invalidInput({
+      message:
+        "`group` must be a group's key as the list gives it, read with its `kind`.",
+    });
+  }
+  return { kind, group };
 }
 
 /** `name=true` or `name=false`, or a refusal; absent means not asked. */
@@ -109,13 +179,14 @@ export const getNotices = withErrorHandler(async (req: Request) => {
   const auth = await signedInPerson(req, "have notices");
   const params = new URL(req.url).searchParams;
   const page = await service().find({
-    userId: auth.userId,
-    tab: tabParam(params),
+    ...viewParams(params),
+    ...kindParams(params),
     unread: flagParam(params, "unread"),
     open: flagParam(params, "open"),
-    done: flagParam(params, "done"),
     page: wholeParam(params, "page"),
     limit: wholeParam(params, "limit"),
+    // The signed-in person last, so nothing in the query could name another.
+    userId: auth.userId,
   });
   const totalPages = Math.ceil(page.total / page.limit);
   return respondList(
@@ -147,6 +218,31 @@ export const getNoticeCount = withErrorHandler(async (req: Request) => {
   const counts = await service().counts(auth.userId);
   // Spread into a plain record, the shape the response helper takes.
   return respondData({ ...counts }, { headers: PRIVATE_NO_STORE_HEADERS });
+});
+
+/**
+ * The kinds the signed-in person may receive now, each with its label and the
+ * view its items are listed in: what the Inbox page's kind filter offers.
+ * Decided by the rule every notices read follows, so a kind the person would
+ * not be shown is never offered.
+ *
+ * @experimental
+ */
+export const getNoticeKinds = withErrorHandler(async (req: Request) => {
+  const auth = await signedInPerson(req, "have notices");
+  const kinds = await service().kinds(auth.userId);
+  return respondList(
+    kinds,
+    {
+      total: kinds.length,
+      page: 1,
+      limit: Math.max(kinds.length, 1),
+      totalPages: 1,
+      hasNext: false,
+      hasPrev: false,
+    },
+    { headers: PRIVATE_NO_STORE_HEADERS }
+  );
 });
 
 export const markNoticesRead = withErrorHandler(async (req: Request) => {
@@ -220,4 +316,61 @@ export const markNoticesUndone = withErrorHandler(async (req: Request) => {
   const ids = await markIdsOf(req);
   const marked = await service().markUndone({ userId: auth.userId, ids });
   return respondAction("Notices moved back to the Inbox.", { marked });
+});
+
+/** A change to one kind's switches: the kind, and either or both switches. */
+const settingChangeBody = z
+  .object({ kind: kindName, ...NOTICE_SETTING_SWITCHES })
+  .strict()
+  .refine(namesASwitch);
+
+/**
+ * The signed-in person's notification settings: one row per kind they may
+ * receive, with their two switches, the kind's defaults, how its email goes,
+ * what is locked and the site's own switch.
+ *
+ * @experimental
+ */
+export const getNoticeSettings = withErrorHandler(async (req: Request) => {
+  const auth = await signedInPerson(req, "have notices");
+  const settings = await service().settingsOf(auth.userId);
+  return respondList(settings, wholeListMeta(settings.length), {
+    headers: PRIVATE_NO_STORE_HEADERS,
+  });
+});
+
+/**
+ * Change one kind's switches for the signed-in person. Refused for a kind
+ * they may not receive, Email on a kind that can't be emailed, and both off
+ * on a critical kind.
+ *
+ * @experimental
+ */
+export const updateNoticeSetting = withErrorHandler(async (req: Request) => {
+  const auth = await signedInPerson(req, "have notices");
+  const parsed = settingChangeBody.safeParse(
+    await readBoundedJsonBody(req, MAX_MARK_READ_BYTES, { route: "notices" })
+  );
+  if (!parsed.success) {
+    throw NextlyError.invalidInput({
+      message:
+        "The body must be `{ kind, inApp?, email? }`, naming at least one switch.",
+    });
+  }
+  const { kind, ...change } = parsed.data;
+  // The signed-in person, never one the body names.
+  const item = await service().updateSetting(auth.userId, kind, change);
+  return respondMutation("Notification setting saved.", item);
+});
+
+/**
+ * "Reset to defaults": every kind back at its defaults for the signed-in
+ * person.
+ *
+ * @experimental
+ */
+export const resetNoticeSettings = withErrorHandler(async (req: Request) => {
+  const auth = await signedInPerson(req, "have notices");
+  const reset = await service().resetSettings(auth.userId);
+  return respondAction("Notification settings reset to defaults.", { reset });
 });

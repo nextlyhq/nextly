@@ -27,6 +27,7 @@
 "@nextlyhq/module-specifiers": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
+"@nextlyhq/mcp": patch
 ---
 
 A Button can be set to "Disabled" (Content tab, "Visitors can't press it."), offered only while it has no link. It is then drawn as a real disabled `<button>`, and wears the values its styles set in a new style state, Disabled. The State menu offers Disabled on a Button and in a Button style's editor, and on no other block or style; while it is edited, the canvas shows the selected Button in its Disabled look. A link Button never wears it. On the editor's canvas a disabled Button is marked `aria-disabled` instead, so a click still selects it; the render context says it is the canvas with a new experimental `canvas` flag, which a preview of a working draft doesn't set.

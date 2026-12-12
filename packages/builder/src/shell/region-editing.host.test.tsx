@@ -39,7 +39,7 @@ import {
   type EditingTargetState,
   type RegionEditing,
 } from "./editing-target";
-import { useEditorState, type EditorState } from "../editor-state";
+import { useEditorState, type EditorState } from "../store/editor-state";
 import { InspectorPanel } from "../inspector/inspector-panel";
 import { BlockKeyboardActions } from "./keyboard-actions";
 import { InsertPanel } from "../panels/add/insert-panel";

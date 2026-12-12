@@ -23,6 +23,8 @@ export interface Receiver {
 export interface ReceiverOptions {
   /** Accept the connection and never answer. */
   silent?: boolean;
+  /** Answer each request this long after it arrived whole. */
+  delayMs?: number;
 }
 
 /** A local HTTP receiver standing in for the ingest address. */
@@ -37,7 +39,9 @@ export async function startReceiver(
     req.on("end", () => {
       requests.push({ path: req.url ?? "", headers: { ...req.headers } });
       bodies.push(JSON.parse(raw));
-      if (!opts.silent) res.end("{}");
+      if (opts.silent) return;
+      if (opts.delayMs) setTimeout(() => res.end("{}"), opts.delayMs);
+      else res.end("{}");
     });
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));

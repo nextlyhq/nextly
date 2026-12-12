@@ -42,9 +42,9 @@ import type {
   LinkTarget,
   LinkTargetQuery,
 } from "./content-controls";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { InspectorPanel } from "../inspector-panel";
-import { labelNotInName } from "../../label-in-name.fixture";
+import { labelNotInName } from "../../shared/label-in-name.fixture";
 import { commitLinkChanges } from "./link-control";
 
 beforeAll(() => {

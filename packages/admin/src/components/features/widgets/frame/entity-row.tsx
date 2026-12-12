@@ -288,7 +288,7 @@ function RowMenu({
           <DropdownMenuItem
             key={item.id}
             onSelect={item.onSelect}
-            className={cn(item.destructive && "text-destructive")}
+            variant={item.destructive ? "destructive" : undefined}
           >
             {item.label}
           </DropdownMenuItem>

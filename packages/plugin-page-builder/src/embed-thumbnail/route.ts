@@ -20,10 +20,7 @@
  *
  * @module @nextlyhq/plugin-page-builder/embed-thumbnail/route
  */
-import {
-  detectEmbed,
-  type ThumbnailSource,
-} from "@nextlyhq/blocks-react";
+import { detectEmbed, type ThumbnailSource } from "@nextlyhq/blocks-react";
 import { NextlyError, type PluginRouteContext } from "@nextlyhq/plugin-sdk";
 import { z } from "nextly/zod";
 
@@ -52,7 +49,9 @@ const PICTURE_TYPES: Readonly<Record<string, string>> = {
 };
 
 /** The request: the Embed's link as stored. */
-const COPY_BODY = z.object({ link: z.string().trim().min(1).max(2048) }).strict();
+const COPY_BODY = z
+  .object({ link: z.string().trim().min(1).max(2048) })
+  .strict();
 
 /** The part of an oEmbed answer read: where its picture is. */
 const OEMBED_ANSWER = z.object({ thumbnail_url: z.string().url() });
@@ -91,7 +90,8 @@ function noThumbnail(): NextlyError {
 /** The refusal for a provider that did not hand over a usable picture. */
 function notFetched(reason: string): NextlyError {
   return NextlyError.serviceUnavailable({
-    publicMessage: "The video's thumbnail couldn't be fetched. Try again later.",
+    publicMessage:
+      "The video's thumbnail couldn't be fetched. Try again later.",
     logMessage: "Embed thumbnail fetch failed",
     logContext: { reason },
   });
@@ -236,9 +236,10 @@ async function earlierCopy(
   // names, alt text and captions holding these words, newest first, so an
   // older copy can sit behind newer files that only mention the name.
   for (let page = 1; page <= MAX_SEARCH_PAGES; page += 1) {
+    // Read as the plugin itself: a media read naming nobody is a visitor's.
     const { data, pagination } = await ctx.services.media.listMedia(
       { search: name, type: "image", limit: SEARCH_PAGE, page },
-      {}
+      { as: "system" }
     );
     const found = data.find(file => isCopy(file.originalFilename));
     if (found !== undefined) {

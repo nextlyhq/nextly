@@ -76,7 +76,7 @@ function renderTable(
 async function rowActionsOf(index: number): Promise<string[]> {
   const user = userEvent.setup();
   await user.click(
-    table().getAllByRole("button", { name: "Row actions" })[index]
+    table().getAllByRole("button", { name: /^Actions for / })[index]
   );
   const menu = await screen.findByRole("menu");
   const labels = within(menu)
@@ -92,7 +92,9 @@ const table = () =>
 /** The labels of the first row's action menu, once opened. */
 async function firstRowActions(): Promise<string[]> {
   const user = userEvent.setup();
-  await user.click(table().getAllByRole("button", { name: "Row actions" })[0]);
+  await user.click(
+    table().getAllByRole("button", { name: /^Actions for / })[0]
+  );
   const menu = await screen.findByRole("menu");
   return within(menu)
     .getAllByRole("menuitem")

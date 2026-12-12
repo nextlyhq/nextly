@@ -364,15 +364,17 @@ describe("the limits a site sets", () => {
 });
 
 describe("the core block library", () => {
-  it("declares no islands, so a page of core blocks adds no JavaScript", () => {
+  it("declares one island, the Form's page post, so any other page of core blocks adds no JavaScript", () => {
     // The nightly Lighthouse budget measures the BYTES on a real page in a
     // real browser; this says which blocks would be responsible if that number
-    // ever moved, which the browser cannot.
+    // ever moved, which the browser cannot. The Form's is the small client
+    // part a form posting to its own page draws its answer with; it works
+    // without JavaScript too.
     const declared = (coreBlocks as AnyBlockDefinition[])
       .filter(block => block.island !== undefined)
       .map(block => block.name);
 
-    expect(declared).toEqual([]);
+    expect(declared).toEqual(["core/form"]);
   });
 
   it("has a Menu that declares no island, so a page with a Menu loads no script for it", () => {

@@ -262,6 +262,44 @@ describe("runUnitInTries on MySQL in one transaction", () => {
       busy,
     ]);
   });
+
+  it("runs `reopened` first in each transaction opened again after a schema statement, never after the last", async () => {
+    // A lock taken before the first statement is let go by the CREATE's implicit commit; the
+    // caller takes it again before the row change, and not once the unit's last statement left
+    // the session in autocommit.
+    const create = "CREATE TABLE helper (id int)";
+    const count = "UPDATE counters SET n = n + 1";
+    const index = "CREATE INDEX helper_id ON helper (id)";
+    const { adapter, sent } = mysqlAdapter({});
+
+    await runUnitInTries(
+      adapter,
+      [create, count, index],
+      unit,
+      async () => {},
+      {
+        ...run,
+        before: () => {
+          sent.push("before");
+          return Promise.resolve();
+        },
+        reopened: () => {
+          sent.push("reopened");
+          return Promise.resolve();
+        },
+      }
+    );
+
+    const ofUnit = sent.filter(s => !s.includes("autocommit"));
+    expect(ofUnit).toEqual([
+      "before",
+      create,
+      "START TRANSACTION",
+      "reopened",
+      count,
+      index,
+    ]);
+  });
 });
 
 describe("runUnitInTries while a deleting save's hold is asked", () => {

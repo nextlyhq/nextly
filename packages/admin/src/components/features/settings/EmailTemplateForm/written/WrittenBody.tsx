@@ -660,10 +660,7 @@ function BlockCard({
                       Show only when…
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      className="text-destructive"
-                      onSelect={remove}
-                    >
+                    <DropdownMenuItem variant="destructive" onSelect={remove}>
                       Remove
                     </DropdownMenuItem>
                   </DropdownMenuContent>

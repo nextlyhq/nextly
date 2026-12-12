@@ -115,3 +115,79 @@ describe("the users list's outline", () => {
     }
   });
 });
+
+/**
+ * A role's badge is a fixed height, so a long name wrapped inside it spilled
+ * over the next badge, and a second role wrapped onto a second line made that
+ * row taller than every other row and than the list's outline. Each user's
+ * roles are one line: the first, cut short, and a count naming the rest.
+ */
+describe("the users list's roles", () => {
+  function withRoles(roles: { id: string; name: string }[]): void {
+    useUsers.mockReturnValue({
+      data: {
+        items: [
+          {
+            id: "abcdefgh123456",
+            name: "Mona Lisa",
+            email: "mona@example.com",
+            roles,
+            createdAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+        meta: { page: 1, pageSize: 10, totalItems: 1, totalPages: 1 },
+      },
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+      error: null,
+    });
+  }
+
+  it("draws one badge for one role, its whole name on hover", () => {
+    withRoles([{ id: "r1", name: "editor" }]);
+    render(<UserTable />);
+    const table = within(screen.getByRole("table"));
+    const name = table.getByText("editor");
+    expect(name.closest("[title]")?.getAttribute("title")).toBe("editor");
+    expect(table.queryByText(/^\+\d/)).toBeNull();
+  });
+
+  it("draws the first role and a count naming the others, on one line", () => {
+    withRoles([
+      { id: "r1", name: "editor" },
+      { id: "r2", name: "translator" },
+      { id: "r3", name: "reviewer" },
+    ]);
+    render(<UserTable />);
+    const table = within(screen.getByRole("table"));
+    expect(table.getByText("editor")).toBeTruthy();
+    // The others are not badges of their own, which is what wrapped.
+    expect(table.queryByText("translator")).toBeNull();
+    const count = table.getByText("+2");
+    const badge = count.parentElement;
+    expect(badge?.getAttribute("title")).toBe("translator, reviewer");
+    // A reader who cannot see the count still hears who the others are.
+    expect(
+      within(badge as HTMLElement).getByText("and translator, reviewer")
+    ).toBeTruthy();
+    // One line: the cell lays its badges out in a row that never wraps.
+    expect(count.closest(".flex")?.className).not.toMatch(/flex-wrap/);
+  });
+
+  it("cuts a long name short inside its badge rather than wrapping it", () => {
+    withRoles([{ id: "r1", name: "E2E Limited 1796356031233-Bb15s3 1" }]);
+    render(<UserTable />);
+    const table = within(screen.getByRole("table"));
+    expect(
+      table.getByText("E2E Limited 1796356031233-Bb15s3 1").className
+    ).toMatch(/\btruncate\b/);
+  });
+
+  it("says when a user has no role", () => {
+    withRoles([]);
+    render(<UserTable />);
+    const table = within(screen.getByRole("table"));
+    expect(table.getByText("No role")).toBeTruthy();
+  });
+});

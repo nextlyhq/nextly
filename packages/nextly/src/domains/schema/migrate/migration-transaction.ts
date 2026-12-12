@@ -110,6 +110,15 @@ export interface StatementTryBound {
    * always has.
    */
   readonly beforeResume?: (db: unknown) => Promise<void>;
+  /**
+   * Run on MySQL where a schema statement's implicit commit ended the unit's transaction and the
+   * transaction opens again for the statements after it: with the handle they run on, before the
+   * next of them. A row lock `before` took was let go by that commit, so a caller whose lock must
+   * come before what those statements lock takes it again here. Not run after the unit's last
+   * statement, which leaves the session in autocommit, nor on another dialect. Absent, nothing
+   * runs.
+   */
+  readonly reopened?: (db: unknown) => Promise<void>;
   /** Told the id of the connection the unit's statements run on, once it is known. */
   readonly onSession?: (session: string) => void;
   /**
@@ -622,6 +631,9 @@ async function reopenAfterMysqlImplicitCommit(
   await bound?.beforeStatement?.();
   if (at.index === at.total - 1) return true;
   await tx.execute("START TRANSACTION");
+  // The commit let go of every row lock the transaction held, so what must be locked before the
+  // statements still to run is locked again here, first in the new transaction.
+  await bound?.reopened?.(tx.db);
   return false;
 }
 

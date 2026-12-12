@@ -30,12 +30,20 @@ import { UnchangedFieldsToggle } from "./UnchangedFieldsToggle";
 import type { NoChanges, VersionChanges } from "./version-changes";
 import { useHoldsWithheld } from "./withheld-fields-context";
 
-/** What the editor says when no authored field changed. */
-const NO_CHANGES_IN_EDITOR: Record<NoChanges, string> = {
-  system: "Only system fields changed.",
-  unseen: "No changes in the fields you can read.",
-  identical: "No changes from the version before it.",
-};
+/**
+ * What the editor says when no authored field changed, naming what the
+ * version is compared with ("the version before it", "the current draft").
+ */
+function noChangesText(whenNone: NoChanges, comparedWith: string): string {
+  switch (whenNone) {
+    case "system":
+      return "Only system fields changed.";
+    case "unseen":
+      return "No changes in the fields you can read.";
+    case "identical":
+      return `No changes from ${comparedWith}.`;
+  }
+}
 
 /** The DOM id of a changed field's card, so a move can bring it into view. */
 export function changeAnchorId(name: string): string {
@@ -168,6 +176,11 @@ export interface VersionChangesFormProps {
    * and the restore of one. Absent where no restore is offered.
    */
   restoreField?: VersionFieldRestore;
+  /**
+   * What the version is compared with, as a sentence names it; the version
+   * before it unless another baseline was chosen.
+   */
+  comparedWith?: string;
 }
 
 /** The restore of one field, from a version's changes. */
@@ -264,6 +277,7 @@ export function VersionChangesForm({
   showUnchanged,
   onToggleUnchanged,
   restoreField,
+  comparedWith = "the version before it",
 }: VersionChangesFormProps): JSX.Element {
   const inLayout = new Set(
     fields.flatMap(field =>
@@ -320,7 +334,7 @@ export function VersionChangesForm({
       )}
       {order.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          {NO_CHANGES_IN_EDITOR[changes.whenNone]}
+          {noChangesText(changes.whenNone, comparedWith)}
         </p>
       ) : null}
       <UnchangedFieldsToggle

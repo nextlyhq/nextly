@@ -37,28 +37,21 @@ import {
   AUDIT_TARGET_PRINCIPAL_KIND_LENGTH,
 } from "./widths";
 
-// Append-only by application convention, with two exceptions the application
-// itself performs and an operator hardening this table has to allow for:
+// Append-only. Rows are inserted, deleted only by the retention pass
+// (`domains/audit/prune`) and edited only by erasure and a rename; the
+// grants that make PostgreSQL hold the site's database user to that are in
+// `docs/audit-log/append-only.mdx`: INSERT, SELECT and DELETE (retention) on
+// both tables, and UPDATE of these columns only:
 //
-//   REVOKE UPDATE, DELETE ON audit_log FROM app_role;
-//   GRANT UPDATE (ip_address, user_agent, identity_erased_at)
-//     ON audit_log TO app_role;
-//   GRANT DELETE ON audit_log TO app_role;
+//   audit_log:    ip_address, user_agent, identity_erased_at, metadata
+//                 (erasing a person), actor_principal_id, target_principal_id
+//                 (erasing a person a plugin defines)
+//   activity_log: user_name, user_email, identity_erased_at (erasing a
+//                 person), collection (renaming a collection or Single)
 //
-// UPDATE, column-scoped: erasing the address and client a deleted account
-// connected from is an UPDATE, and it runs inside the deletion's transaction,
-// so a blanket revoke makes deleting a user fail. Scoping it to those three
-// columns keeps every other one immutable while allowing exactly that erasure.
-//
-// DELETE: retention needs it. `audit.retention.authMaxAgeMs` prunes rows past
-// their window, and a role without DELETE fails every pass silently, since
-// retention must never fail the request that offered it — so the table grows
-// unbounded while the setting reads as enforced. Revoke it only together with
-// `audit: { retention: { authMaxAgeMs: false } }`, so the configuration says
-// what the privileges actually do.
-//
-// The append-only posture and these two duties only look contradictory while
-// the grant is all-or-nothing.
+// A grant narrower than that makes deleting a user or renaming a collection
+// fail. The page is the list that counts: `domains/audit/__tests__/append-only`
+// reads it, and fails on an edit of either table outside it.
 /**
  * Who stands behind the row's actor: the agent that acted for them, the door,
  * the credential, the agent session, an approval, a standing grant, an undo,
@@ -124,8 +117,16 @@ export function auditLogColumns() {
     }),
     // Who acted, by kind: "staff", "apiKey", "core", "anonymous" (nobody
     // identified, as on a failed sign-in), or a plugin's kind of signed-in
-    // person ("<plugin>:<name>"). NULL on rows written before the column
-    // existed, which read as they always did.
+    // person ("<plugin>:<name>"). Also, for the machinery that acts on its
+    // own: "automation", "release", "plugin", "deployment", and "system",
+    // read as "core" is. An automation's or a release's row names the person
+    // behind the run (who it runs as, who scheduled it) in `actor_user_id`,
+    // so erasing them reaches it; a plugin's, a deployment's or the system's
+    // names no person there or in the principal columns. NULL on rows
+    // written before the column existed, which read as they always did. Each
+    // value is read as one of the eight actor kinds by
+    // `domains/audit/actor-kinds`, which is where a new value is given its
+    // kind and where this contract is set out.
     actorKind: varchar("actor_kind", { length: AUDIT_ACTOR_KIND_LENGTH }),
     // A plugin-defined person, named apart from the staff columns above: a
     // person's id in `actor_user_id` would be read as a staff user's, and
@@ -179,6 +180,16 @@ export function activityLogColumns() {
      * id, or a system caller's name, and the reader knows which. The accountable
      * human is derived rather than stored twice: for a key that is the key's
      * owner, which the keys table holds and outlives this row.
+     *
+     * Beside `user`, `apiKey`, `system` and `principal`, the machinery that
+     * acts on its own has a value of its own: `automation` (a job or a
+     * schedule), `release` (a scheduled publish), `plugin` and `deployment`.
+     * For an automation or a release, `user_id` holds the person behind the
+     * run (who it runs as, who scheduled it), so erasing them reaches the row;
+     * for a plugin it holds the plugin's name, and for the system or a
+     * deployment `system`, never a person. Each value is read as one of the
+     * eight actor kinds by `domains/audit/actor-kinds`, where this contract
+     * is set out; every value fits MySQL's 16 characters.
      *
      * NULL on rows written before this existed. Those are all user writes, since
      * no other kind was recordable — a fact about the old gate rather than an

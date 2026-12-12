@@ -51,8 +51,8 @@ import {
 /**
  * System health, for super-admins: one status line, then the Nextly version,
  * the environment, the database, whether its connection is encrypted,
- * migrations, storage, email and background jobs; and "Copy diagnostics" and
- * "Details" at its foot. Details opens a drawer adding the runtime, the plugins
+ * migrations, storage, email, background jobs and whether scheduled work is
+ * running; and "Copy diagnostics" and "Details" at its foot. Details opens a drawer adding the runtime, the plugins
  * and the exact report "Copy diagnostics" copies.
  *
  * A declared widget's view: the frame draws loading and error, and this draws

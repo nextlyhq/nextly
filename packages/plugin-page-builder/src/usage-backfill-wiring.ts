@@ -27,6 +27,7 @@ import {
   type ClassUsageDirectApi,
 } from "./class-usage-runtime";
 import { componentUsageIndex } from "./component-usage";
+import { formUsageIndex } from "./form-usage";
 import type { SingleToWalk } from "./host-rewrite/site";
 import { lastIdOf } from "./paged-walk";
 import { tokenUsageIndex } from "./token-usage";
@@ -123,6 +124,7 @@ export function hostGeneration(host: BackfillHost): string {
     classIndex: usageTableOf(classUsageIndex).name,
     componentIndex: usageTableOf(componentUsageIndex).name,
     tokenIndex: usageTableOf(tokenUsageIndex).name,
+    formIndex: usageTableOf(formUsageIndex).name,
   });
 }
 
@@ -344,6 +346,11 @@ export function usageBackfillDeps(host: BackfillHost): UsageBackfillDeps {
             usageTableOf(tokenUsageIndex),
             write => walk.fenced(write)
           ),
+          formIndex: fencedUsageTableStore(
+            host.db,
+            usageTableOf(formUsageIndex),
+            write => walk.fenced(write)
+          ),
           scope: scope.scope,
           collection: scope.entity,
           field: scope.field,
@@ -411,6 +418,7 @@ export async function forgetGoneScopes(
     usageTableOf(classUsageIndex),
     usageTableOf(componentUsageIndex),
     usageTableOf(tokenUsageIndex),
+    usageTableOf(formUsageIndex),
   ];
   const gone = new Map<string, BackfillScope | null>();
   for (const key of recordedGone) {

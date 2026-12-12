@@ -33,7 +33,11 @@ import {
   type Tx,
 } from "../address-claims/claim-store";
 
-import { HOME_IN_CODE_REFUSAL, HOME_PAGE_NOT_PUBLISHED } from "./words";
+import {
+  HOME_IN_CODE_REFUSAL,
+  HOME_PAGE_NOT_PUBLISHED,
+  HOME_ROOT_HELD,
+} from "./words";
 
 /** What choosing the home page reads and writes through. */
 export interface HomePageDeps {
@@ -52,6 +56,21 @@ export interface HomePageDeps {
   readonly withTransaction: <T>(work: (tx: Tx) => Promise<T>) => Promise<T>;
   /** How a refusal names the document in the way. */
   readonly describe: (tx: Tx) => DescribeHolder;
+  /**
+   * Tell the site's record of who holds each public address what the pages
+   * `ids` hold now that the root has moved, on `tx`: answered with whether
+   * one was refused, an address another page holds there. The root is that
+   * page's public address while it is the homepage (`siteRoot`), so the
+   * sitemap and its canonical link follow the choice.
+   */
+  readonly recheck?: (tx: Tx, ids: readonly string[]) => Promise<boolean>;
+  /**
+   * Whether a choice's transaction ended on a conflict a new attempt can get
+   * past (a deadlock, a serialization failure): see {@link chooseHomePage}.
+   */
+  readonly retryable?: (error: unknown) => boolean;
+  /** Wait `ms` between attempts; a timer unless a test stands in for it. */
+  readonly pause?: (ms: number) => Promise<void>;
 }
 
 /** The site's root in each of `locales`. */
@@ -66,15 +85,10 @@ function rootsIn(locales: readonly string[]): ServedAddress[] {
  * The page holding the site's root in its default language, as last
  * committed, or null when no page is the home page.
  */
-export async function homePageId(deps: HomePageDeps): Promise<string | null> {
-  const root = servedAddress(deps.defaultLocale(), "/");
-  if (root === null) return null;
-  const held = await committedHolderAt(deps.claims, root);
-  return held !== null &&
-    held.kind === "address" &&
-    held.holder.collection === deps.pages
-    ? held.holder.id
-    : null;
+export function homePageId(deps: HomePageDeps): Promise<string | null> {
+  // The one reading of the root every surface shares: the admin's choice, a
+  // page's canonical link and the sitemap never disagree about the homepage.
+  return rootPageIn(deps.claims, deps.pages, deps.defaultLocale());
 }
 
 /** What a choice changed: the page now home, and the one before it. */
@@ -100,20 +114,109 @@ async function chooseHomePage(
   deps: HomePageDeps,
   id: string | null
 ): Promise<HomePageChange> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await chooseOnce(deps, id);
+    } catch (error) {
+      if (attempt >= CHOICE_ATTEMPTS || deps.retryable?.(error) !== true) {
+        throw error;
+      }
+      await (deps.pause ?? sleep)(retryDelay(attempt));
+    }
+  }
+}
+
+/**
+ * How many times a choice is attempted. It holds the root's claims and then
+ * tells the site's address record, which a save of the same page locks in
+ * the other order (the record at core's address check, then the claims), so
+ * a save of the homepage at the same moment can end one of the two as a
+ * deadlock. The database picks which; where it picks the choice, the choice
+ * runs again, as a new transaction that reads what the save committed. A
+ * save it picks answers its own "save it again".
+ */
+const CHOICE_ATTEMPTS = 3;
+
+/** The wait before attempt `attempt + 1`: growing, with jitter. */
+function retryDelay(attempt: number): number {
+  return attempt * 25 + Math.floor(Math.random() * 25);
+}
+
+/** A timer of `ms`. */
+function sleep(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+/** One attempt of {@link chooseHomePage}, in one transaction. */
+async function chooseOnce(
+  deps: HomePageDeps,
+  id: string | null
+): Promise<HomePageChange> {
   const roots = rootsIn(deps.locales());
   return deps.withTransaction(async tx => {
     if (id === null) {
       const current = await rootHolders(deps.claims, tx, roots);
       await giveUpRootsBut(deps, tx, current, null);
-      return { page: null, previous: previousPage(deps, current) };
+      const previous = previousPage(deps, current);
+      await recheckPages(deps, tx, [previous]);
+      return { page: null, previous };
     }
     const next: Holder = { collection: deps.pages, id };
     await requirePublishedPage(deps, tx, next);
     const current = await rootHolders(deps.claims, tx, roots);
     await giveUpRootsBut(deps, tx, current, next);
     await takeRoot(deps, tx, next, roots);
-    return { page: id, previous: previousPage(deps, current) };
+    const previous = previousPage(deps, current);
+    await recheckPages(deps, tx, [previous, id]);
+    return { page: id, previous };
   });
+}
+
+/**
+ * What the pages `ids` hold, told to the site's address record on `tx`
+ * after the root moved: the old homepage its own address again, the new one
+ * the root. Refused, the whole choice rolls back, so the store and the record
+ * never disagree about who is served at the root.
+ */
+async function recheckPages(
+  deps: HomePageDeps,
+  tx: Tx,
+  ids: readonly (string | null)[]
+): Promise<void> {
+  if (deps.recheck === undefined) return;
+  const pages = [...new Set(ids.filter((id): id is string => id !== null))];
+  if (pages.length === 0) return;
+  if (await deps.recheck(tx, pages)) return;
+  throw NextlyError.conflict({
+    reason: "state",
+    message: HOME_ROOT_HELD,
+    logContext: { reason: "home-root-held", pages },
+  });
+}
+
+/**
+ * The page `pages` serves at the site's root in `locale`, or null where none
+ * does: read on `tx` inside a save, as it holds it, else as last committed.
+ * What core asks to answer the root as that page's public address.
+ */
+export async function rootPageIn(
+  claims: Claims,
+  pages: string,
+  locale: string,
+  tx?: Tx
+): Promise<string | null> {
+  const root = servedAddress(locale, "/");
+  if (root === null) return null;
+  if (tx !== undefined) {
+    const holders = await rootHolders(claims, tx, [root]);
+    return holders.find(holder => holder.collection === pages)?.id ?? null;
+  }
+  const held = await committedHolderAt(claims, root);
+  return held !== null &&
+    held.kind === "address" &&
+    held.holder.collection === pages
+    ? held.holder.id
+    : null;
 }
 
 /** The page that was the homepage, among the root's holders, or null. */

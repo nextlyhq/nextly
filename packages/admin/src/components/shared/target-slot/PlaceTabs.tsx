@@ -171,6 +171,16 @@ function drawnBadge(
 }
 
 /**
+ * The count as the tab draws it: in full up to 99, then "99+". The tab's
+ * name begins with the same words, so it is read from here for both.
+ */
+function shownCount(count: number, t: ReturnType<typeof useT>): string {
+  return count > LARGEST_DRAWN_COUNT
+    ? t("nextly.places.tabBadgeOverflow", { count: LARGEST_DRAWN_COUNT })
+    : String(count);
+}
+
+/**
  * One function per tab, the same for as long as the strip is mounted, so a
  * tab may name it in an effect's dependencies without running the effect on
  * every render: each calls `set` (itself the same function throughout) with
@@ -312,9 +322,10 @@ export interface PlaceTabEntry {
   /** The tab's label, in the plugin's words. */
   label: string;
   /**
-   * The trigger's accessible name where the tab shows a count: its label
-   * with what the count means ("SEO (3 things to fix)"). Absent, the
-   * trigger's text names it.
+   * The trigger's accessible name where the tab shows a count: what it shows,
+   * the label and the count, then what the count means ("SEO 3, 3 things to
+   * fix"). It begins with what is shown, so a person who names the tab by
+   * what they see reaches it. Absent, the trigger's text names it.
    */
   accessibleName?: string;
   /** What the trigger shows: the label, and the count where there is one. */
@@ -373,6 +384,7 @@ export function usePlaceTabs<P extends AdminPlaceId>({
         : {
             accessibleName: t("nextly.places.tabWithBadge", {
               tab: tab.label,
+              count: shownCount(badge.count, t),
               badge: badge.label,
             }),
           }),
@@ -541,9 +553,11 @@ function PlaceTabPanelBody<P extends AdminPlaceId>({
 
 /**
  * What a contributed tab's trigger shows: its label, and its count when it
- * has one. The count is drawn for sight and said in words, with the label,
- * as the tab's name (`accessibleName`), so a screen reader hears
- * "SEO (3 things to fix)" rather than "SEO 3".
+ * has one. The count is drawn for sight and said in words after it, in the
+ * tab's name (`accessibleName`), so a screen reader hears "SEO 3, 3 things to
+ * fix" rather than "SEO 3". A space parts the label from the count: the
+ * trigger lays them out apart either way, but without it the two read as one
+ * word ("SEO3"), and the name would no longer begin with what is shown.
  */
 function PlaceTabTriggerContent({
   label,
@@ -559,6 +573,7 @@ function PlaceTabTriggerContent({
   return (
     <>
       {label}
+      {badge === undefined ? null : " "}
       {badge === undefined ? null : (
         <span
           aria-hidden="true"
@@ -571,11 +586,7 @@ function PlaceTabTriggerContent({
               : "bg-muted text-muted-foreground"
           )}
         >
-          {badge.count > LARGEST_DRAWN_COUNT
-            ? t("nextly.places.tabBadgeOverflow", {
-                count: LARGEST_DRAWN_COUNT,
-              })
-            : badge.count}
+          {shownCount(badge.count, t)}
         </span>
       )}
     </>

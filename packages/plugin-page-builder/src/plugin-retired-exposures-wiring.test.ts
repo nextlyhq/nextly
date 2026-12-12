@@ -12,33 +12,17 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
+import { fakeInitContext } from "./__tests__/plugin-init-context";
 import { COMPONENTS_SLUG } from "./collections/components";
 import { pageBuilder, type PageBuilderOptions } from "./plugin";
 
 /** The registrations `init` makes, as `phase collection` pairs. */
 async function registrations(options?: PageBuilderOptions): Promise<string[]> {
   const on = vi.fn();
+  const base = fakeInitContext();
   await pageBuilder(options).init?.({
-    self: {
-      collections: {},
-      singles: {},
-      name: "@nextlyhq/plugin-page-builder",
-    },
-    hooks: {
-      on,
-      off: vi.fn(),
-      onBeforeOperation: vi.fn(),
-      offBeforeOperation: vi.fn(),
-      onInTransaction: vi.fn(),
-      offInTransaction: vi.fn(),
-      onCollectionDelete: vi.fn(),
-    },
-    services: {
-      collections: { getCollection: vi.fn(async () => ({})) },
-      plugins: {},
-    },
-    config: {},
-    logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
+    ...base,
+    hooks: { ...base.hooks, on },
   } as never);
   return on.mock.calls.map(([phase, collection]) => `${phase} ${collection}`);
 }

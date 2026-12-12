@@ -70,6 +70,7 @@ test("System health says how the install stands, fact by fact, and opens Details
     "Storage",
     "Email",
     "Background jobs",
+    "Scheduled work",
   ]);
   await expect(card.getByTestId("system-health-database")).toContainText(
     /^SQLite \d+\.\d+\.\d+ · \d+ ms$/
@@ -77,6 +78,13 @@ test("System health says how the install stands, fact by fact, and opens Details
   await expect(card.getByTestId("system-health-jobs")).toContainText(
     /\d+ queued · \d+ failed \(24 h\)/
   );
+  // When the last jobs pass ran, or never: the server answered the line,
+  // rather than the card falling back to saying it could not check.
+  await expect(
+    card
+      .getByTestId("system-health-scheduledWork")
+      .getByTestId("system-health-value")
+  ).toHaveText(/^(Never ran|Last ran )/);
   // The registry may or may not answer from the test machine; either way the
   // installed version is shown, and "Latest" only beside a check that succeeded.
   await expect(card.getByTestId("system-health-version")).toContainText(

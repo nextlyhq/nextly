@@ -85,6 +85,9 @@ type Entry = (typeof ENTRIES)[number];
 /** A statement's text with its spacing made uniform, so only content differs. */
 const normalized = (text: string): string => text.replace(/\s+/g, " ").trim();
 
+/** How far the clocks move between two recorded starts; see `recordStart`. */
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+
 /**
  * How many times each statement in `a` was sent beyond its count in `b`,
  * sorted, so a failure names what one start sent and the other did not.
@@ -150,6 +153,7 @@ describe.each(getConfiguredTestDialects())(
     }, 180_000);
 
     afterEach(async () => {
+      vi.useRealTimers();
       await stopEverything();
       vi.unstubAllEnvs();
       _resetEnvCache();
@@ -159,6 +163,14 @@ describe.each(getConfiguredTestDialects())(
     /** Every statement one production start sends, begun as `entry` says. */
     async function recordStart(entry: Entry): Promise<string[]> {
       vi.stubEnv("NODE_ENV", "production");
+      // Some reads are paced by the clock, not by the start: the RBAC epoch is
+      // read again at most once a second (by `Date`), and the stored
+      // languages' fingerprint and the stored schema version every second or
+      // two (by `performance`). A start that took longer would send them more
+      // often, however it was begun. So both clocks stand still while a start
+      // is recorded (see the test), and move a day on before each, so every
+      // recording begins with those reads due, as a fresh process does.
+      vi.advanceTimersByTime(ONE_DAY_MS);
       // Only to find the driver to record on: the recorder is installed on the
       // driver's prototypes, so the start's own connections are recorded too.
       const probe = await adapterFor();
@@ -200,6 +212,9 @@ describe.each(getConfiguredTestDialects())(
     it.each(ENTRIES)(
       "begun by %s, sends the same statements as the Direct API's start, each as often",
       async entry => {
+        // The clocks only move when a recording moves them (`recordStart`):
+        // timers still run as they would.
+        vi.useFakeTimers({ toFake: ["Date", "performance"] });
         // A first production start after the setup may still write what the
         // setup left out; started once beforehand, the database is as every
         // later start finds it, so both recorded starts begin alike.

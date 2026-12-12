@@ -279,6 +279,15 @@ export async function keepDeniedAtStored(input: {
 export interface UnreadValues {
   /** The document as it stands, with the pending change its editors are shown. */
   stored: Record<string, unknown>;
+  /**
+   * `stored` as an ordinary read serves it: built by the caller, which knows
+   * the schema and opens every value the schema stores as JSON, at the level
+   * its field declares — the entry's own columns and, through a field group's
+   * schema, what one of its instances holds. The rules below judge this
+   * document, so a rule reads each value the way a read serves it: a text
+   * field as the string it holds, whatever the text is.
+   */
+  openStored: (document: Record<string, unknown>) => Record<string, unknown>;
   /** Applies the writer's field READ rules to the document it is given, in place. */
   applyRules: (document: Record<string, unknown>) => Promise<void>;
 }
@@ -294,10 +303,9 @@ async function withUnread(
   update: Record<string, unknown>,
   unread: UnreadValues
 ): Promise<Record<string, unknown>> {
-  const stored: Record<string, unknown> = {};
-  for (const key of Object.keys(unread.stored)) {
-    assign(stored, key, opened(unread.stored[key]));
-  }
+  // The document as a read serves it, so a rule judges each stored value the
+  // way a read serves it: the schema decides what opens, at every level.
+  const stored = unread.openStored(unread.stored);
   // Copies, since what is put back must reach neither the row nor the caller's own values.
   const kept = detachData(update);
   const views = [stored, overlayRecord(stored, kept)].map(detachData);
@@ -310,17 +318,6 @@ async function withUnread(
     }
   }
   return kept;
-}
-
-/** A container kept as JSON text, opened; any other value as it is. */
-function opened(value: unknown): unknown {
-  if (typeof value !== "string") return value;
-  try {
-    const parsed: unknown = JSON.parse(value);
-    return isRecord(parsed) || Array.isArray(parsed) ? parsed : value;
-  } catch {
-    return value;
-  }
 }
 
 /** The value at `key` where a record holds it, and nothing where it was taken out. */
@@ -1313,7 +1310,7 @@ function hasOwn(record: object, key: string): boolean {
  * them. Only an object made from `{}` or from a null prototype carries
  * children worth descending into.
  */
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return false;
   }

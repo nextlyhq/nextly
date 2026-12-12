@@ -1,7 +1,7 @@
 // Collection and dynamic content types for the admin app
 
 import type { RemovedFromCodeMark } from "./removed-from-code";
-import type { WorkflowStepKind } from "./workflows";
+import type { WorkflowFallback, WorkflowStepKind } from "./workflows";
 
 /**
  * All supported field types in Nextly
@@ -291,6 +291,11 @@ export interface Collection extends RemovedFromCodeMark {
     }[];
   } | null;
   /**
+   * The workflow a Schema Builder collection's definition names that this start could not use,
+   * so it has none; `null` (or absent) where there is none.
+   */
+  workflowFallback?: WorkflowFallback | null;
+  /**
    * Why drafts are off, when the configuration asked for them. With
    * `localized-component`, a draft saved before the rule may still be held,
    * and the editor reads it (`readsHeldDraft`).
@@ -408,6 +413,8 @@ export interface CreateCollectionPayload {
   /** Whether writes are recorded to the webhook outbox. Default true; false
    *  keeps the collection's content out of the outbox and every delivery. */
   webhooks?: boolean;
+  /** The review workflow it names, by slug; absent for none. */
+  workflow?: string;
   /** Whether to auto-generate createdAt/updatedAt. Default true. */
   timestamps?: boolean;
   fields: FieldDefinition[];
@@ -438,6 +445,8 @@ export interface UpdateCollectionPayload {
   /** Toggle webhook recording. Default true; false keeps the collection's
    *  content out of the outbox and every delivery. */
   webhooks?: boolean;
+  /** The review workflow it names, by slug; null removes it. */
+  workflow?: string | null;
   /** i18n: toggle translatable fields. Toggling on adds the companion `_locales`
    *  table (migration-gated, via the schema-change preview). */
   localized?: boolean;

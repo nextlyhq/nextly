@@ -100,6 +100,13 @@ export function SendTestDialog({
               description:
                 "The provider returned unsuccessful. Check your provider configuration.",
             });
+          } else if (res.held) {
+            // Taken, and kept: a held site sends nothing, a test included.
+            toast.warning("Test kept, unsent", {
+              description:
+                "This site is held, so nothing is sent. The test waits in Email › Activity.",
+            });
+            onOpenChange(false);
           } else if (res.delivery && !res.delivery.delivers) {
             toast.warning("Test written to the server log", {
               description: `${res.delivery.provider} delivers nothing. Add an email provider in Settings to receive it.`,

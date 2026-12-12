@@ -40,7 +40,7 @@ import {
 import { ArrowLeft, Plus, Search } from "lucide-react";
 import * as React from "react";
 
-import { EDITOR_WORDS } from "../../editor-words";
+import { EDITOR_WORDS } from "../../glossary/editor-words";
 
 import { FontCatalogueView, type FontCatalogue } from "./font-catalogue-view";
 import {

@@ -28,7 +28,7 @@ import type {
 } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import type { SharedStyleOffer } from "../styles/shared-style-target";
 
 import {

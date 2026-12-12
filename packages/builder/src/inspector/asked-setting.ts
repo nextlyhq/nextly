@@ -16,7 +16,7 @@
  */
 import * as React from "react";
 
-import type { SettingAsked } from "../editor-asks";
+import type { SettingAsked } from "../store/editor-asks";
 
 import { withSectionFold } from "./panel-folds";
 import { usePanelFolds } from "./panel-folds-context";

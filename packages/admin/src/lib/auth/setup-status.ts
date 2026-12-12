@@ -15,6 +15,43 @@
 import { publicApi } from "../api/publicApi";
 import { parsePasswordRule, setPasswordRule } from "../password-rule";
 
+/** A server variable that locks the usage-data switch off, by its name. */
+export type UsageDataLock = "DO_NOT_TRACK" | "NEXTLY_TELEMETRY_DISABLED";
+
+/**
+ * Where the first-admin screen's "Share anonymous usage data" switch starts,
+ * and the server variable locking it, if any.
+ */
+export interface SetupUsageData {
+  /** Off only where the installer wrote the person's "no" into the project. */
+  startsOn: boolean;
+  lockedBy: UsageDataLock | null;
+}
+
+/**
+ * The usage-data switch's start from a setup-status answer. A server that
+ * does not say (an older one, or the fail-safe path) reads as ticked and
+ * unlocked, the switch's own default; any lock but the two variables reads as
+ * none.
+ */
+function parseSetupUsageData(
+  answer: { usageData?: unknown } | undefined
+): SetupUsageData {
+  const raw = answer?.usageData;
+  const value =
+    raw !== null && typeof raw === "object"
+      ? (raw as { startsOn?: unknown; lockedBy?: unknown })
+      : {};
+  return {
+    startsOn: value.startsOn !== false,
+    lockedBy:
+      value.lockedBy === "DO_NOT_TRACK" ||
+      value.lockedBy === "NEXTLY_TELEMETRY_DISABLED"
+        ? value.lockedBy
+        : null,
+  };
+}
+
 /** What setup-status answers, as the admin reads it. */
 export interface SetupStatus {
   /**
@@ -32,6 +69,8 @@ export interface SetupStatus {
    * server that does not say, and the fail-safe path, both read as no.
    */
   allowRegistration: boolean;
+  /** Where the first-admin screen's usage-data switch starts. */
+  usageData: SetupUsageData;
 }
 
 /**
@@ -57,6 +96,7 @@ async function fetchSetupStatus(): Promise<SetupStatus> {
           requiresSetupToken?: unknown;
           allowRegistration?: unknown;
           passwordRule?: unknown;
+          usageData?: unknown;
         }
       | undefined
     >("/auth/setup-status");
@@ -73,6 +113,7 @@ async function fetchSetupStatus(): Promise<SetupStatus> {
       isSetup: typeof result?.isSetup === "boolean" ? result.isSetup : true,
       requiresSetupToken: result?.requiresSetupToken !== false,
       allowRegistration: result?.allowRegistration === true,
+      usageData: parseSetupUsageData(result),
     };
   } catch {
     return {
@@ -80,6 +121,7 @@ async function fetchSetupStatus(): Promise<SetupStatus> {
       isSetup: true,
       requiresSetupToken: true,
       allowRegistration: false,
+      usageData: parseSetupUsageData(undefined),
     };
   }
 }

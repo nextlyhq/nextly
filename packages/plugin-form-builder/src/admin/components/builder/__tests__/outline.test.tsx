@@ -176,6 +176,19 @@ describe("the outline of fields", () => {
     );
   });
 
+  // On a phone the row hides its text's last span, meant to be the badges.
+  // If the shared row put another part last, a phone would lose that part
+  // (the label, or the type and name) instead, so the order is held here.
+  it("keeps the badges as the last span of a row's text", async () => {
+    view();
+    await screen.findByRole("list", { name: "Form fields" });
+    const last = row("Topic")!.lastElementChild;
+    expect(last?.tagName).toBe("SPAN");
+    expect(last).toHaveTextContent("Required");
+    expect(last).not.toHaveTextContent("Topic");
+    expect(last).not.toHaveTextContent("Dropdown");
+  });
+
   it("adds a field below a row with /", async () => {
     const { user, savedNames } = view();
     await screen.findByRole("list", { name: "Form fields" });

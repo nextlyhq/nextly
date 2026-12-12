@@ -32,7 +32,7 @@ import {
 } from "vitest";
 
 import { BuilderShell } from "../shell/builder-shell";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { InspectorPanel } from "./inspector-panel";
 import {
   MAX_SECTION_FOLDS,

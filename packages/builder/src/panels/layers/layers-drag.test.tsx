@@ -39,7 +39,7 @@ import {
   vi,
 } from "vitest";
 
-import { useEditorState, type EditorState } from "../../editor-state";
+import { useEditorState, type EditorState } from "../../store/editor-state";
 
 /*
  * The engine's `locateNode`, counted and passed through, so a test can see how

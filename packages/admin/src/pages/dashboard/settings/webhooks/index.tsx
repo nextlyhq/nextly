@@ -6,6 +6,7 @@ import { useCallback, useState } from "react";
 
 import { SettingsLayout } from "@admin/components/features/settings/SettingsLayout";
 import { DeleteWebhookDialog } from "@admin/components/features/webhooks/DeleteWebhookDialog";
+import { resendOffer } from "@admin/components/features/webhooks/status";
 import { WebhookTable } from "@admin/components/features/webhooks/WebhookTable";
 import { Plus } from "@admin/components/icons";
 import { PageContainer } from "@admin/components/layout/page-container";
@@ -20,6 +21,7 @@ import {
   useWebhooks,
 } from "@admin/hooks/queries/useWebhooks";
 import { useCan } from "@admin/hooks/useCan";
+import { markOfferJustOpened } from "@admin/hooks/useEndpointHealthActions";
 import { apiErrorMessage } from "@admin/lib/api/parseApiError";
 import { navigateTo } from "@admin/lib/navigation";
 import type { WebhookEndpointSummary } from "@admin/types/webhooks";
@@ -61,11 +63,20 @@ const WebhooksContent: React.FC = () => {
       doUpdate(
         { id: webhook.id, input: { enabled: !webhook.enabled } },
         {
-          onSuccess: () => {
+          onSuccess: saved => {
             toast.success(
               webhook.enabled ? "Endpoint disabled" : "Endpoint enabled",
               { description: `"${webhook.name}" was updated.` }
             );
+            // Enabling one the site had disabled opens the offer to resend
+            // what it missed, which is answered on its page: go there, where
+            // the offer is said once and takes focus.
+            if (resendOffer(saved) !== null) {
+              markOfferJustOpened(saved.id);
+              navigateTo(
+                buildRoute(ROUTES.SETTINGS_WEBHOOKS_EDIT, { id: saved.id })
+              );
+            }
           },
           onError: (err: Error) => {
             toast.error("Update failed", { description: apiErrorMessage(err) });
