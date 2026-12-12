@@ -21,7 +21,10 @@ import {
   unregisterComponent,
   type DocumentPanelSectionProps,
 } from "@admin/lib/plugins/component-registry";
-import type { PanelOrderEntry } from "@admin/lib/plugins/document-surfaces";
+import type {
+  PanelOrderEntry,
+  PlacedPanelSection,
+} from "@admin/lib/plugins/document-surfaces";
 
 import { DocumentPanel, PanelSectionsAboveForm } from "../DocumentPanel";
 
@@ -101,7 +104,7 @@ const section = (
   id: string,
   title: string,
   component: string
-): PanelOrderEntry => ({
+): PlacedPanelSection => ({
   kind: "section",
   id,
   plugin: "@acme/designs",
