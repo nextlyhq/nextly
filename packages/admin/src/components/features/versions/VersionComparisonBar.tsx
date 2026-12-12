@@ -82,6 +82,12 @@ export interface VersionComparisonBarProps {
   /** The inline or side-by-side toggle, where there are changes to lay out. */
   layoutToggle?: React.ReactNode;
   /**
+   * Whether the document has the Draft/Published lifecycle, which decides
+   * how the label names the version's state; a document without it records
+   * its own status word, said as recorded. True where the caller cannot say.
+   */
+  lifecycle?: boolean;
+  /**
    * Overrides the bar's own card surface, for a host that draws it inside a
    * band of its own (the editor's banners under its document bar).
    */
@@ -112,8 +118,15 @@ function countText(changes: ChangesState): string {
 /**
  * Whether the version was published, said in words beside the author, so the
  * label says what this version was rather than what the document is now.
+ * With the Draft/Published lifecycle the two words cover every status; a
+ * document without it records its own ("archived"), which is said as it was
+ * recorded rather than being called a draft.
  */
-function publishedWord(about: VersionMeta): string {
+function publishedWord(about: VersionMeta, lifecycle: boolean | undefined) {
+  if (lifecycle === false) {
+    const status = about.status;
+    return status.charAt(0).toUpperCase() + status.slice(1);
+  }
   return about.status === "published" ? "Published" : "Draft";
 }
 
@@ -124,7 +137,8 @@ function publishedWord(about: VersionMeta): string {
  */
 function versionLabelParts(
   versionNo: number,
-  about: VersionMeta | null
+  about: VersionMeta | null,
+  lifecycle: boolean | undefined
 ): { lead: string; detail: string | null } {
   if (about === null) return { lead: `Version ${versionNo}`, detail: null };
   const when = formatDateTime(about.createdAt);
@@ -134,7 +148,7 @@ function versionLabelParts(
     ...(about.locale ? [about.locale.toUpperCase()] : []),
     ...(about.label ? [when] : []),
     versionAuthorLabel(about),
-    publishedWord(about),
+    publishedWord(about, lifecycle),
     `v${versionNo}`,
   ].join(" · ");
   return { lead: about.label ? `“${about.label}”` : when, detail };
@@ -144,11 +158,13 @@ function versionLabelParts(
 function ViewingLine({
   versionNo,
   about,
+  lifecycle,
 }: {
   versionNo: number;
   about: VersionMeta | null;
+  lifecycle: boolean | undefined;
 }) {
-  const { lead, detail } = versionLabelParts(versionNo, about);
+  const { lead, detail } = versionLabelParts(versionNo, about, lifecycle);
   return (
     <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
       <History
@@ -326,6 +342,7 @@ function FullComparisonLinks({
 export function VersionComparisonBar({
   versionNo,
   about,
+  lifecycle,
   comparedWith,
   pair,
   compare,
@@ -361,7 +378,7 @@ export function VersionComparisonBar({
           History
         </Button>
       ) : null}
-      <ViewingLine versionNo={versionNo} about={about} />
+      <ViewingLine versionNo={versionNo} about={about} lifecycle={lifecycle} />
       <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
         {compare ? (
           <ComparedWithPicker compare={compare} />

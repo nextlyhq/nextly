@@ -30,11 +30,12 @@ function version(overrides: Partial<VersionMeta> = {}): VersionMeta {
   };
 }
 
-function renderBar(about: VersionMeta | null) {
+function renderBar(about: VersionMeta | null, lifecycle?: boolean) {
   return render(
     <VersionComparisonBar
       versionNo={3}
       about={about}
+      {...(lifecycle === undefined ? {} : { lifecycle })}
       comparedWith={{ kind: "version", versionNo: 2 }}
       changes={{
         kind: "ready",
@@ -86,5 +87,23 @@ describe("the version's own label in the comparison bar", () => {
     renderBar(version({ status: "published" }));
 
     expect(screen.queryByText("Changed")).not.toBeInTheDocument();
+  });
+
+  it("says a document's own status word where there is no draft/published lifecycle", () => {
+    // A document without the lifecycle records its own status ("archived"),
+    // which is not a draft; calling it one would say the version was
+    // unpublished work.
+    renderBar(version({ status: "archived" }), false);
+
+    expect(viewingLine()).toHaveTextContent("Archived");
+    expect(viewingLine()).not.toHaveTextContent("Draft");
+  });
+
+  it("keeps the two lifecycle words where the lifecycle exists", () => {
+    const draft = renderBar(version({ status: "draft" }), true);
+    expect(viewingLine()).toHaveTextContent("Draft");
+    draft.unmount();
+    renderBar(version({ status: "published" }), true);
+    expect(viewingLine()).toHaveTextContent("Published");
   });
 });
