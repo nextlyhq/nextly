@@ -219,7 +219,8 @@ test.describe("a past version in the editor", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 1024, height: 900 });
-    const title = "A title written long enough to be cut in the top bar trail";
+    const title =
+      "A title written long enough to be cut in the top bar's trail";
     expect(title.length).toBe(60);
     const created = await page.request.post(ENTRIES, {
       data: { title, summary: "a summary" },
