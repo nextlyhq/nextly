@@ -109,7 +109,38 @@ function countText(changes: ChangesState): string {
   }
 }
 
-/** What is shown: the version's title, then when, by whom, and its number. */
+/**
+ * Whether the version was published, said in words beside the author, so the
+ * label says what this version was rather than what the document is now.
+ */
+function publishedWord(about: VersionMeta): string {
+  return about.status === "published" ? "Published" : "Draft";
+}
+
+/**
+ * The version's own label: its name, or else when it was saved, first; then
+ * when (after a name), by whom, whether it was published, and its number
+ * second. Until the version's record has arrived, its number alone.
+ */
+function versionLabelParts(
+  versionNo: number,
+  about: VersionMeta | null
+): { lead: string; detail: string | null } {
+  if (about === null) return { lead: `Version ${versionNo}`, detail: null };
+  const when = formatDateTime(about.createdAt);
+  // The language leads the detail on a localized document, since the version
+  // reads in it whatever language the editor is in.
+  const detail = [
+    ...(about.locale ? [about.locale.toUpperCase()] : []),
+    ...(about.label ? [when] : []),
+    versionAuthorLabel(about),
+    publishedWord(about),
+    `v${versionNo}`,
+  ].join(" · ");
+  return { lead: about.label ? `“${about.label}”` : when, detail };
+}
+
+/** What is shown: the version's own label, its name or time leading. */
 function ViewingLine({
   versionNo,
   about,
@@ -117,17 +148,7 @@ function ViewingLine({
   versionNo: number;
   about: VersionMeta | null;
 }) {
-  // The language leads the detail on a localized document, since the version
-  // reads in it whatever language the editor is in; the number joins where
-  // the title is a name rather than it.
-  const detail = about
-    ? [
-        ...(about.locale ? [about.locale.toUpperCase()] : []),
-        formatDateTime(about.createdAt),
-        versionAuthorLabel(about),
-        ...(about.label ? [`v${versionNo}`] : []),
-      ].join(" · ")
-    : null;
+  const { lead, detail } = versionLabelParts(versionNo, about);
   return (
     <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
       <History
@@ -135,8 +156,7 @@ function ViewingLine({
         aria-hidden="true"
       />
       <span className="text-foreground">
-        Viewing{" "}
-        <span className="font-semibold">{versionTitle(versionNo, about)}</span>
+        Viewing <span className="font-semibold">{lead}</span>
       </span>
       {detail ? (
         <span className="text-xs text-muted-foreground">{detail}</span>

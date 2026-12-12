@@ -168,6 +168,82 @@ test.describe("a past version in the editor", () => {
     await expect(bar).toHaveCount(0);
   });
 
+  for (const [width, height] of [
+    [1440, 900],
+    [390, 844],
+  ] as const) {
+    test(`at ${width}px: the first change is in view, with nothing of the live document above it`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height });
+      const id = await noteWithTwoVersions(page);
+      await showNewestVersion(page, id);
+
+      // The live title, its address and its id line step aside.
+      await expect(
+        page.getByRole("textbox", { name: "Title", exact: true })
+      ).toHaveCount(0);
+      await expect(page.getByText("ID:", { exact: true })).toHaveCount(0);
+      // The first change is on screen without scrolling.
+      const first = page.getByRole("region", { name: /, changed$/ }).first();
+      await expect(first).toBeVisible();
+      const box = await first.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.y).toBeLessThan(height);
+      // The version says what it was, not what the document is now.
+      await expect(
+        page.getByRole("region", { name: "Comparison" }).getByText(/· v\d+$/)
+      ).toBeVisible();
+    });
+  }
+
+  for (const width of [1024, 1440]) {
+    test(`at ${width}px with History open: History keeps its word and shows as pressed`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      const id = await noteWithTwoVersions(page);
+      await gotoAdmin(page, `/collections/history-notes/${id}?history=1`);
+
+      const history = page
+        .getByRole("banner")
+        .getByRole("button", { name: "History" });
+      await expect(history).toBeVisible({ timeout: 30_000 });
+      await expect(history).toHaveAttribute("aria-pressed", "true");
+      // The word itself is shown, not only spoken.
+      await expect(history.getByText("History", { exact: true })).toBeVisible();
+    });
+  }
+
+  test("at 1024px with History open: a 60-character title shows in full, and the trail carries it whole", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1024, height: 900 });
+    const title = "A title written long enough to be cut in the top bar trail";
+    expect(title.length).toBe(60);
+    const created = await page.request.post(ENTRIES, {
+      data: { title, summary: "a summary" },
+    });
+    expect(created.ok(), await created.text()).toBe(true);
+    const { item } = (await created.json()) as { item: { id: string } };
+
+    await gotoAdmin(page, `/collections/history-notes/${item.id}?history=1`);
+    const field = page.getByRole("textbox", { name: "Title", exact: true });
+    await expect(field).toHaveValue(title, { timeout: 30_000 });
+    // In full below the top row: nothing of it scrolled out of the box.
+    expect(
+      await field.evaluate(
+        element => element.scrollWidth <= element.clientWidth + 1
+      )
+    ).toBe(true);
+    // The trail's last item may be cut on screen; what it holds is whole.
+    await expect(
+      page
+        .getByRole("navigation", { name: "Breadcrumb" })
+        .locator('[aria-current="page"]')
+    ).toHaveText(title);
+  });
+
   test("compares with another baseline in place, and a reload keeps it", async ({
     page,
   }) => {

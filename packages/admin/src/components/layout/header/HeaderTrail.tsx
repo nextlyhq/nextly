@@ -259,6 +259,8 @@ export function BarTrail({
           <span
             aria-current="page"
             className="block truncate font-medium text-foreground"
+            // Cut short on a narrow bar, so a pointer gets the whole text too.
+            title={typeof current === "string" ? current : undefined}
           >
             {current}
           </span>
