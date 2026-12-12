@@ -216,10 +216,22 @@ function asTheWalkerReads(
   within: readonly FieldConfig[]
 ): Parameters<typeof holdsTranslatedText>[0] {
   const under = within.reduceRight<FieldConfig>(
-    (inner, group) => ({ ...group, fields: [inner] }),
+    (inner, wrapper) => ({ ...asGroupForTheWalk(wrapper), fields: [inner] }),
     field
   );
   return { type: "group", fields: [withoutRowIdentity(under)] };
+}
+
+/**
+ * The wrapper as the walker reads it: a layout row is a wrapper, not a value
+ * level, and is read through as the group its children stand in for — left
+ * as a row, the text beneath it is never examined.
+ */
+function asGroupForTheWalk(wrapper: FieldConfig): FieldConfig {
+  if (!isNamedField(wrapper) && (wrapper as { type: string }).type === "row") {
+    return { ...wrapper, type: "group" };
+  }
+  return wrapper;
 }
 
 /** `field` with every repeater's row `id` left out, down the tree. */
@@ -237,7 +249,7 @@ function withoutRowIdentity(field: FieldConfig): FieldConfig {
   }
   if (Array.isArray(own.fields)) {
     const kept = (own.fields as unknown[]).map(child =>
-      withoutRowIdentity(child as FieldConfig)
+      withoutRowIdentity(asGroupForTheWalk(child as FieldConfig))
     );
     return { ...field, fields: kept } as FieldConfig;
   }

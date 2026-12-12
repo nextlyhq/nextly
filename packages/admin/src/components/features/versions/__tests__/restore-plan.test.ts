@@ -562,6 +562,32 @@ describe("restorePlan, another language's version in this editor", () => {
     });
   });
 
+  it("holds back a translated repeater under an unnamed row wrapper", () => {
+    // A layout row is a wrapper, not a value level: the walker must see
+    // through it, or the repeater's text beneath is never examined and the
+    // restore would put the other language's captions into this editor.
+    const laidOut = {
+      type: "group",
+      label: "Layout",
+      fields: [{ type: "row", fields: [slides] }],
+    };
+    const rows = restorePlan(
+      input({
+        fields: [laidOut] as unknown as FieldConfig[],
+        snapshot: { slides: [{ id: "a", caption: "Uno", position: 1 }] },
+        current: { slides: [{ id: "a", caption: "One", position: 2 }] },
+        translatable: new Set(),
+        versionLocale: "es",
+        editorLocale: "en",
+      })
+    );
+
+    expect(rows.find(row => row.name === "slides")).toMatchObject({
+      chosen: false,
+      disabled: "other-language",
+    });
+  });
+
   it("restores a version of the editor's own language in full", () => {
     const rows = restorePlan(
       input({
