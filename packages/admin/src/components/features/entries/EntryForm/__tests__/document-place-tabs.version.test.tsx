@@ -29,6 +29,7 @@ import {
   cleanup,
   createTestQueryClient,
   screen,
+  waitFor,
 } from "@admin/__tests__/utils";
 import {
   HeaderTrail,
@@ -41,6 +42,7 @@ import {
 import {
   changesCountText,
   type VersionChanges,
+  type VersionDiff,
 } from "@admin/components/features/versions/version-changes";
 import { PREVIOUS_BASELINE } from "@admin/components/features/versions/version-pairing";
 import { registerComponent } from "@admin/lib/plugins/component-registry";
@@ -53,8 +55,20 @@ const SIGNED_IN = "11111111-1111-4111-8111-111111111111";
 // set per case.
 const meta = vi.hoisted(() => ({
   contributions: undefined as AdminContributionsMeta | undefined,
+  /**
+   * The comparison the server answers with, as the diff reads' fixture: the
+   * real comparison chain — host, pair, changes, readable membership — runs
+   * over it, so what the badges say is computed, not mocked in.
+   */
+  diff: { current: null as unknown },
   user: { id: "11111111-1111-4111-8111-111111111111" } as { id: string } | null,
   changes: null as VersionChanges | null,
+  /**
+   * The fields the comparison covers readably, changed or not — set per
+   * case, so a test can hold a field the current schema no longer names and
+   * see which total counts it.
+   */
+  readable: [] as readonly string[],
 }));
 
 // The version on screen, as the history panel would publish it.
@@ -126,6 +140,21 @@ vi.mock("../AutosaveRecoveryBanner", () => ({
 
 // The document bar, as the place the history panel's publication arrives
 // through: it publishes the version a test has set, as the panel does.
+// The comparison the server answers with: the two diff reads the
+// comparison chain makes, answered by the fixture a test has set.
+vi.mock("@admin/hooks/queries/useVersions", async importOriginal => ({
+  ...(await importOriginal<object>()),
+  useVersionDiff: () => ({
+    data: meta.diff.current ?? undefined,
+    isError: false,
+    refetch: () => {},
+  }),
+  useBaselineDiff: () => ({
+    data: undefined,
+    isError: false,
+    refetch: () => {},
+  }),
+}));
 vi.mock("../DocumentBar", () => ({
   DocumentBar: () => {
     const { setViewing } = useDocumentHistory();
@@ -157,27 +186,6 @@ vi.mock(
         </>
       );
     },
-    // The comparison of the version on screen: the version before it, whose
-    // answer is the fixture a test has set.
-    useViewedComparison: () => ({
-      comparedWith: { kind: "version", versionNo: 2 },
-      pair: { from: 2, to: 3 },
-      failed: false,
-      retry: () => {},
-    }),
-    useViewedChanges: () => ({
-      changes: meta.changes,
-      state:
-        meta.changes === null
-          ? { kind: "reading" }
-          : {
-              kind: "ready",
-              changed: meta.changes.byField.size,
-              total: meta.changes.total,
-              incomplete: meta.changes.incomplete,
-              whenNone: meta.changes.whenNone,
-            },
-    }),
   })
 );
 // The "Compared with" choice, as the address keeps it: the version before it.
@@ -191,17 +199,6 @@ vi.mock(
       compare: PREVIOUS_BASELINE,
       setCompare: () => {},
     }),
-  })
-);
-// The server offers no other baseline, so the comparison read is the
-// version before it, whose answer the fixture names.
-vi.mock(
-  "@admin/components/features/versions/version-pairing",
-  async importOriginal => ({
-    ...(await importOriginal<
-      typeof import("@admin/components/features/versions/version-pairing")
-    >()),
-    useOfferedBaselines: () => ({ offered: [], answers: {} }),
   })
 );
 
@@ -242,23 +239,17 @@ const entry = {
 } as never;
 
 const SEO_TAB = "@acme/a/admin#SeoTab";
-registerComponent(
-  SEO_TAB,
-  ((props: Record<string, unknown>) => {
-    drawn.seo = props;
-    setters.seo = props.setBadge as (badge: unknown) => void;
-    return <p data-testid="seo-tab">seo tab</p>;
-  }) as never
-);
+registerComponent(SEO_TAB, ((props: Record<string, unknown>) => {
+  drawn.seo = props;
+  setters.seo = props.setBadge as (badge: unknown) => void;
+  return <p data-testid="seo-tab">seo tab</p>;
+}) as never);
 const EXTRAS_TAB = "@acme/a/admin#ExtrasTab";
-registerComponent(
-  EXTRAS_TAB,
-  ((props: Record<string, unknown>) => {
-    drawn.extras = props;
-    setters.extras = props.setBadge as (badge: unknown) => void;
-    return <p data-testid="extras-tab">extras tab</p>;
-  }) as never
-);
+registerComponent(EXTRAS_TAB, ((props: Record<string, unknown>) => {
+  drawn.extras = props;
+  setters.extras = props.setBadge as (badge: unknown) => void;
+  return <p data-testid="extras-tab">extras tab</p>;
+}) as never);
 
 /** One tab that edits the document's seo field, and one that edits none. */
 function deliverTabs(): void {
@@ -335,9 +326,26 @@ function readChanges(): VersionChanges {
 }
 
 /** The editor with both tabs delivered, on the version, its comparison read. */
+/**
+ * The comparison the server answers with: every named field changed, for the
+ * pair the default baseline makes (the version before it, against the one on
+ * screen).
+ */
+function diffFixture(names: readonly string[]): VersionDiff {
+  return {
+    from: 2,
+    to: 3,
+    locale: null,
+    hasChanges: true,
+    fields: names.map(name => changedField(name)),
+  } as VersionDiff;
+}
+
 function renderOnVersion() {
   deliverTabs();
   meta.changes = readChanges();
+  meta.readable = ["title", "seo", "body"];
+  meta.diff.current = diffFixture(["title", "seo", "body"]);
   viewed.current = versionOnScreen();
   return renderEditor();
 }
@@ -349,6 +357,8 @@ beforeEach(() => {
   meta.contributions = undefined;
   meta.user = { id: SIGNED_IN };
   meta.changes = null;
+  meta.readable = [];
+  meta.diff.current = null;
   viewed.current = null;
   drawn.seo = undefined;
   drawn.extras = undefined;
@@ -379,21 +389,30 @@ describe("the place tabs on a past version of a document", () => {
     ).toBeTruthy();
   });
 
-  it("a tab that edits fields carries what changed in them, in words and beside its label", () => {
+  it("a tab that edits fields carries what changed in them, in words and beside its label", async () => {
     renderOnVersion();
 
     const words = changesCountText({ changed: 1, total: 1, incomplete: false });
     const seo = screen.getByRole("tab", { name: /^SEO/ });
-    expect(seo).toHaveAccessibleName(`SEO 1, ${words}`);
+    // eslint-disable-next-line no-console
+    console.log(
+      "DEBUG strip:",
+      screen.getByRole("tablist").outerHTML.slice(0, 500)
+    );
+    // eslint-disable-next-line no-console
+    console.log("DEBUG seo props:", JSON.stringify(drawn.seo ?? {}));
+    await waitFor(() => expect(seo).toHaveAccessibleName(`SEO 1, ${words}`));
     expect(pillOf(seo)).toHaveTextContent("1");
   });
 
-  it("the content tab carries what changed outside the fields the tabs edit", () => {
+  it("the content tab carries what changed outside the fields the tabs edit", async () => {
     renderOnVersion();
 
     const words = changesCountText({ changed: 2, total: 2, incomplete: false });
     const content = screen.getByRole("tab", { name: /^Content/ });
-    expect(content).toHaveAccessibleName(`Content 2, ${words}`);
+    await waitFor(() =>
+      expect(content).toHaveAccessibleName(`Content 2, ${words}`)
+    );
     expect(pillOf(content)).toHaveTextContent("2");
   });
 
@@ -432,6 +451,27 @@ describe("the place tabs on a past version of a document", () => {
     ).toHaveLength(0);
   });
 
+  it("counts a change the current schema no longer names, in a total that holds it", async () => {
+    deliverTabs();
+    meta.changes = readChanges();
+    // The comparison covers a field the version held that the content type
+    // no longer has: its change is real, and the total that holds it is the
+    // comparison's own readable membership, not the page's current fields.
+    meta.readable = ["title", "seo", "body", "ghost"];
+    meta.diff.current = diffFixture(["title", "seo", "body", "ghost"]);
+    viewed.current = versionOnScreen();
+    renderEditor();
+
+    // Title, body and the removed field changed outside the tabs' fields;
+    // the total holds all three, from the comparison's own membership.
+    const words = changesCountText({ changed: 3, total: 3, incomplete: false });
+    const content = screen.getByRole("tab", { name: /^Content/ });
+    await waitFor(() =>
+      expect(content).toHaveAccessibleName(`Content 3, ${words}`)
+    );
+    expect(pillOf(content)).toHaveTextContent("3");
+  });
+
   it("on the live document a tab is handed the control as before, and its own count stands", () => {
     deliverTabs();
     meta.changes = readChanges();
@@ -451,7 +491,7 @@ describe("the place tabs on a past version of a document", () => {
     expect(pillOf(seo)).toHaveTextContent("4");
   });
 
-  it("a count the page names stands, whatever the tab set itself", () => {
+  it("a count the page names stands, whatever the tab set itself", async () => {
     renderOnVersion();
 
     act(() => setters.seo?.({ count: 9, label: "9 things to fix" }));
@@ -460,7 +500,7 @@ describe("the place tabs on a past version of a document", () => {
     // The seo tab's pill stays the page's count of its own scope's changes.
     const words = changesCountText({ changed: 1, total: 1, incomplete: false });
     const seo = screen.getByRole("tab", { name: /^SEO/ });
-    expect(seo).toHaveAccessibleName(`SEO 1, ${words}`);
+    await waitFor(() => expect(seo).toHaveAccessibleName(`SEO 1, ${words}`));
     expect(pillOf(seo)).toHaveTextContent("1");
     // The page names the extras tab no count, so none shows whatever it set.
     const extras = screen.getByRole("tab", { name: "Extras" });

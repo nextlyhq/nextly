@@ -719,6 +719,7 @@ export function EntryForm({
     documentHistory,
     historicalFields,
     historicalValues,
+    compared,
   } = viewedVersionHost;
 
   // Whether this collection has Draft/Published status enabled at the meta
@@ -1878,6 +1879,11 @@ export function EntryForm({
                                       versionValues={
                                         historicalValues ?? undefined
                                       }
+                                      // Its count reads the same comparison
+                                      // the version's own bar does.
+                                      versionChanges={
+                                        compared?.changes ?? undefined
+                                      }
                                     >
                                       {/* The title first and largest, then the slug
                                   on the line under it. The slug is a write,
@@ -1972,6 +1978,7 @@ export function EntryForm({
                       answers a published version through the same surface. Its
                       comparison bar is drawn among the banners under the bar. */}
                                       <ViewedVersionBody
+                                        compared={compared ?? undefined}
                                         fields={
                                           shownHistoricalFields ?? contentFields
                                         }

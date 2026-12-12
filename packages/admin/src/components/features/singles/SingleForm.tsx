@@ -155,6 +155,7 @@ import {
   useViewedVersion,
   writeActionsHeld,
   ViewedVersionBody,
+  type ComparedVersionRead,
   versionAwareToolbarSlots,
 } from "@admin/components/features/versions/viewed-version-host";
 import { CONTENT_MEASURE_LENGTH } from "@admin/components/layout/content-measure";
@@ -586,6 +587,7 @@ function singleResetKey(document: SingleDocumentData, locale: unknown): string {
  * what the single renders on the live side of it.
  */
 function SingleFormFieldsPanel({
+  compared,
   document,
   historicalFields,
   historicalValues,
@@ -596,6 +598,8 @@ function SingleFormFieldsPanel({
   versionActionsHeld,
   versionBannerSlot,
 }: {
+  /** The comparison of the version on screen, resolved by the editor's host. */
+  compared: ComparedVersionRead | null;
   /** The document as loaded, which the form's place hands its blocks. */
   document: SingleDocumentData;
   historicalFields: FieldConfig[] | null;
@@ -611,6 +615,7 @@ function SingleFormFieldsPanel({
 }) {
   return (
     <ViewedVersionBody
+      compared={compared ?? undefined}
       fields={historicalFields ?? mainFields}
       values={historicalValues ?? undefined}
       actionsDisabled={versionActionsHeld}
@@ -1132,6 +1137,7 @@ export function SingleForm({
     documentHistory,
     historicalFields,
     historicalValues,
+    compared,
   } = viewedVersionHost;
   // One answer for every surface offering a write — the header reads the same
   // through the document-actions model, and the rail, the Languages menu and
@@ -2159,6 +2165,9 @@ export function SingleForm({
                                     versionValues={
                                       historicalValues ?? undefined
                                     }
+                                    versionChanges={
+                                      compared?.changes ?? undefined
+                                    }
                                   >
                                     <SingleIdentityFields
                                       titleField={titleField}
@@ -2225,6 +2234,7 @@ export function SingleForm({
                                     {/* Reading a past version replaces the document rather
                               than opening beside it — see the fields panel. */}
                                     <SingleFormFieldsPanel
+                                      compared={compared}
                                       document={document}
                                       singleSlug={schema.slug}
                                       historicalFields={shownHistoricalFields}

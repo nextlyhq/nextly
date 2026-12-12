@@ -34,23 +34,10 @@ import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
 import type { FieldValues, UseFormReturn } from "react-hook-form";
 
 import {
-  useDocumentHistory,
-  type ViewedVersion,
-} from "@admin/components/features/versions/document-history-context";
-import { useComparedWithAddress } from "@admin/components/features/versions/history-address";
-import {
   changesCountText,
   type VersionChanges,
 } from "@admin/components/features/versions/version-changes";
-import {
-  PREVIOUS_BASELINE,
-  useOfferedBaselines,
-} from "@admin/components/features/versions/version-pairing";
-import type { ComparisonFrom } from "@admin/components/features/versions/version-search-params";
-import {
-  useViewedChanges,
-  useViewedComparison,
-} from "@admin/components/features/versions/viewed-version-host";
+import type { ViewedVersionChanges } from "@admin/components/features/versions/viewed-version-host";
 import {
   PlaceTabs,
   type PlaceTabBadge,
@@ -140,35 +127,23 @@ type PastVersionDocumentTab = Extract<
 >;
 
 /**
- * Stands in for the version on screen while the live document shows, so the
- * comparison reads below may be called whatever the editor is showing. It is
- * asked for nothing: it names no baseline and no pair, so every query the
- * reads would make is switched off, and a count is never built from it.
- */
-const NO_VERSION: ViewedVersion = {
-  versionNo: 0,
-  snapshot: undefined,
-  locale: null,
-  withheld: [],
-  isLoading: false,
-  error: null,
-  scope: { kind: "collection", slug: "", entryId: "" },
-  comparedWith: { kind: "unknown" },
-  about: null,
-};
-
-/**
- * The badge for the changed fields of one tab's own scope, or none where the
- * version changed none of them.
+ * The badge for the changed fields of one tab's own scope, counted against
+ * the fields the comparison covers readably, or none where the version
+ * changed none of them.
  */
 function scopedBadge(
   fields: readonly string[],
-  changes: VersionChanges
+  changes: VersionChanges,
+  readableFields: readonly string[]
 ): PlaceTabBadge | null {
   const owned = new Set(fields);
   let changed = 0;
-  for (const name of changes.byField.keys()) {
-    if (owned.has(name)) changed += 1;
+  let total = 0;
+  for (const name of readableFields) {
+    if (owned.has(name)) {
+      total += 1;
+      if (changes.byField.has(name)) changed += 1;
+    }
   }
   return changed === 0
     ? null
@@ -176,7 +151,7 @@ function scopedBadge(
         count: changed,
         label: changesCountText({
           changed,
-          total: fields.length,
+          total,
           incomplete: changes.incomplete,
         }),
         tone: "neutral",
@@ -185,19 +160,21 @@ function scopedBadge(
 
 /**
  * The content tab's badge: the changed fields that no fitting tab takes
- * over. Its total is the page's fields less the taken ones; a changed field
- * outside them that the page's fields do not name either — one the version
- * held that the content type no longer has — is the content's to count, for
- * the page draws it or nothing does.
+ * over, counted against the same readable membership.
  */
 function contentBadge(
   fieldNames: readonly string[],
   taken: ReadonlySet<string>,
-  changes: VersionChanges
+  changes: VersionChanges,
+  readableFields: readonly string[]
 ): PlaceTabBadge | null {
   let changed = 0;
-  for (const name of changes.byField.keys()) {
-    if (!taken.has(name)) changed += 1;
+  let total = 0;
+  for (const name of readableFields) {
+    if (!taken.has(name)) {
+      total += 1;
+      if (changes.byField.has(name)) changed += 1;
+    }
   }
   return changed === 0
     ? null
@@ -205,7 +182,7 @@ function contentBadge(
         count: changed,
         label: changesCountText({
           changed,
-          total: fieldNames.length - taken.size,
+          total,
           incomplete: changes.incomplete,
         }),
         tone: "neutral",
@@ -216,15 +193,15 @@ function contentBadge(
  * Each delivered tab's count of the fields it takes over that the version on
  * screen changed against the comparison the reader chose, and the content's.
  *
- * The same reads the version's own frame makes, by the same query keys, so
- * this is no second fetch of the comparison. While nothing has been counted
- * — no version on screen, or the comparison still being read (or failed, or
- * refused) — every badge is suppressed, so a tab's own live-data badge never
- * stands in for an answer the page does not have.
+ * The comparison is the host's one reading, handed down (`versionChanges`) —
+ * the same answer the version's own frame draws, not a second read behind
+ * its own key. While nothing has been counted — no comparison in hand, or it
+ * is still being read (or failed, or refused) — every badge is suppressed,
+ * so a tab's own live-data badge never stands in for an answer the page does
+ * not have.
  */
 function usePastVersionTabCounts(
-  viewing: ViewedVersion | null,
-  chosen: ComparisonFrom,
+  versionChanges: ViewedVersionChanges | undefined,
   place: DocumentPlace,
   fieldNames: readonly string[]
 ): {
@@ -238,45 +215,31 @@ function usePastVersionTabCounts(
   // The tabs the strip draws, judged by the same rule it draws them by, so a
   // count is named for a tab that is on screen.
   const tabs = tabsFittingDocument(delivered, fieldNames);
-  // The version whose fields are counted, standing in while none shows.
-  const shown = viewing ?? NO_VERSION;
-  // One reading of the choice, as the version's own frame makes it: the
-  // version shown named as its own baseline says nothing, and reads as the
-  // default. With no version on screen the default stands too, and the
-  // stand-in asks for nothing.
-  const compare =
-    viewing === null || chosen === viewing.versionNo
-      ? PREVIOUS_BASELINE
-      : chosen;
-  const offered = useOfferedBaselines(
-    shown.scope,
-    shown.versionNo,
-    viewing !== null
-  );
-  const comparison = useViewedComparison(shown, compare, offered);
-  const { changes } = useViewedChanges(shown, comparison);
 
-  if (viewing === null || changes === null) {
+  if (versionChanges === undefined || versionChanges.changes === null) {
     return {
       counts: Object.fromEntries(tabs.map(tab => [tab.id, null])),
       contentCount: null,
     };
   }
 
+  // The fields the fitting tabs take over, which the content does not draw:
+  // a change in one belongs to its tab, not to the content.
+  const taken = fieldsTakenByTabs(tabs, fieldNames);
+  const changes = versionChanges.changes;
+  const readableFields = versionChanges.readableFields;
   return {
     counts: Object.fromEntries(
       tabs.map(tab => [
         tab.id,
         // A tab that names no fields takes over nothing the page could
         // count: no badge, rather than one invented for it.
-        tab.fields === undefined ? null : scopedBadge(tab.fields, changes),
+        tab.fields === undefined
+          ? null
+          : scopedBadge(tab.fields, changes, readableFields),
       ])
     ),
-    contentCount: contentBadge(
-      fieldNames,
-      fieldsTakenByTabs(tabs, fieldNames),
-      changes
-    ),
+    contentCount: contentBadge(fieldNames, taken, changes, readableFields),
   };
 }
 
@@ -287,6 +250,7 @@ export function DocumentPlaceTabs({
   fieldNames,
   viewingPastVersion,
   versionValues,
+  versionChanges,
   children,
 }: {
   /** The edit page's place, whose tabs this draws. */
@@ -312,6 +276,13 @@ export function DocumentPlaceTabs({
    * tab's past-version arm reads these rather than the live form.
    */
   versionValues?: Readonly<Record<string, unknown>>;
+  /**
+   * The comparison of the version on screen, as the editor's host resolved
+   * it, with the fields it covers readably; undefined while the live
+   * document shows, or the comparison has not landed. A tab's count reads
+   * this one answer, the version's own bar's.
+   */
+  versionChanges?: ViewedVersionChanges;
   /** The field column's own content. */
   children: ReactNode;
 }): ReactNode {
@@ -320,13 +291,10 @@ export function DocumentPlaceTabs({
   const { control } = form;
   const { readOnly, actionsDisabled } = documentLock;
   const shownTabChange = useContentFieldsCatchUp(form);
-  // The version the history publishes, and the baseline its reader chose:
-  // the counts are the page's own reading of the same comparison.
-  const { viewing } = useDocumentHistory();
-  const { compare: chosen } = useComparedWithAddress();
+  // The counts read the comparison the host resolved — the version's own
+  // bar reads it too.
   const versionCounts = usePastVersionTabCounts(
-    viewing,
-    chosen,
+    versionChanges,
     place,
     fieldNames
   );
