@@ -1,0 +1,470 @@
+/**
+ * The place tabs on a past version of a document: the strip is drawn again
+ * (while a version is on screen today it is withheld), each tab that edits
+ * fields of the document carries what the comparison says changed in them,
+ * the content tab carries what changed outside them, a tab that edits no
+ * field carries nothing, no count is shown while the comparison has not been
+ * read, a count the page names stands whatever the tab set itself, and the
+ * live document hands its tabs the form's control as before.
+ *
+ * The version is published the way the history panel publishes it, through
+ * the document-history context: the document bar stands in for the panel and
+ * calls `setViewing` with what a test has set. The comparison is answered by
+ * standing in for the two hooks that read it, so the fixture, not the
+ * server, names what changed. The version's own field body is stood in for
+ * as the layout tests stand the banners in: what is read here is the strip
+ * and what its tabs receive, not the version's fields.
+ */
+import { ShortcutProvider } from "@nextlyhq/ui";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { render } from "@testing-library/react";
+import type { AdminContributionsMeta } from "nextly/config";
+import type { ReactElement, ReactNode } from "react";
+import { useEffect } from "react";
+import { createPortal } from "react-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  act,
+  cleanup,
+  createTestQueryClient,
+  screen,
+} from "@admin/__tests__/utils";
+import {
+  HeaderTrail,
+  HeaderTrailProvider,
+} from "@admin/components/layout/header/HeaderTrail";
+import {
+  useDocumentHistory,
+  type ViewedVersion,
+} from "@admin/components/features/versions/document-history-context";
+import {
+  changesCountText,
+  type VersionChanges,
+} from "@admin/components/features/versions/version-changes";
+import { PREVIOUS_BASELINE } from "@admin/components/features/versions/version-pairing";
+import { registerComponent } from "@admin/lib/plugins/component-registry";
+import type { FieldDiff } from "@admin/services/versionApi";
+
+const SIGNED_IN = "11111111-1111-4111-8111-111111111111";
+
+// What the admin metadata delivers to the edit page's place, who is signed
+// in, and what the comparison of the version on screen has answered with,
+// set per case.
+const meta = vi.hoisted(() => ({
+  contributions: undefined as AdminContributionsMeta | undefined,
+  user: { id: "11111111-1111-4111-8111-111111111111" } as { id: string } | null,
+  changes: null as VersionChanges | null,
+}));
+
+// The version on screen, as the history panel would publish it.
+const viewed = vi.hoisted(() => ({ current: null as ViewedVersion | null }));
+
+// What each delivered tab was last drawn with, and the `setBadge` it was
+// last handed, read by the tests after a render.
+const drawn = vi.hoisted(() => ({
+  seo: undefined as Record<string, unknown> | undefined,
+  extras: undefined as Record<string, unknown> | undefined,
+}));
+const setters = vi.hoisted(() => ({
+  seo: undefined as ((badge: unknown) => void) | undefined,
+  extras: undefined as ((badge: unknown) => void) | undefined,
+}));
+
+vi.mock("@admin/context/providers/BrandingProvider", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("@admin/context/providers/BrandingProvider")
+  >()),
+  useBranding: () => ({ contributions: meta.contributions }),
+}));
+vi.mock("@admin/hooks/useDashboardUser", () => ({
+  useDashboardUser: () => ({ user: meta.user }),
+}));
+
+vi.mock("@admin/hooks/queries/useDocumentLock", () => ({
+  useDocumentLock: () => ({
+    state: { status: "held-by-me" },
+    takeOver: vi.fn(),
+    requestAccess: vi.fn(),
+  }),
+}));
+vi.mock("@admin/hooks/useAutosaveRecovery", () => ({
+  useAutosaveRecovery: () => ({
+    offer: null,
+    isResolved: true,
+    dismiss: () => {},
+    restore: () => {},
+  }),
+}));
+vi.mock("@admin/hooks/useDocumentAutosave", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("@admin/hooks/useDocumentAutosave")
+  >()),
+  useDocumentAutosave: () => ({ status: "idle", lastSavedAt: null }),
+}));
+vi.mock("@admin/hooks/useLocalization", () => ({
+  useLocalization: () => ({
+    enabled: false,
+    locales: [],
+    defaultLocale: "en",
+    fallback: true,
+    getLocale: () => undefined,
+  }),
+}));
+vi.mock("@admin/hooks/useCan", () => ({ useCan: () => true }));
+vi.mock("@admin/hooks/useCanRequest", async importOriginal => ({
+  ...(await importOriginal<typeof import("@admin/hooks/useCanRequest")>()),
+  useCanRequest: () => true,
+}));
+// The banners, as markers drawn whatever the document's state.
+vi.mock("../DocumentLockBanner", () => ({
+  DocumentLockBanner: () => <p>lock banner</p>,
+}));
+vi.mock("../AutosaveRecoveryBanner", () => ({
+  LiveDocumentRecoveryOffer: () => <p>recovery banner</p>,
+}));
+
+// The document bar, as the place the history panel's publication arrives
+// through: it publishes the version a test has set, as the panel does.
+vi.mock("../DocumentBar", () => ({
+  DocumentBar: () => {
+    const { setViewing } = useDocumentHistory();
+    useEffect(() => {
+      setViewing(viewed.current);
+    }, [setViewing]);
+    return <div data-testid="document-bar" />;
+  },
+}));
+
+vi.mock(
+  "@admin/components/features/versions/viewed-version-host",
+  async importOriginal => ({
+    ...(await importOriginal<
+      typeof import("@admin/components/features/versions/viewed-version-host")
+    >()),
+    ViewedVersionBody: ({
+      children,
+      bannerSlot,
+    }: {
+      children?: ReactNode;
+      bannerSlot?: HTMLElement | null;
+    }) => {
+      const banner = <p>version banner</p>;
+      return (
+        <>
+          {bannerSlot ? createPortal(banner, bannerSlot) : banner}
+          {children}
+        </>
+      );
+    },
+    // The comparison of the version on screen: the version before it, whose
+    // answer is the fixture a test has set.
+    useViewedComparison: () => ({
+      comparedWith: { kind: "version", versionNo: 2 },
+      pair: { from: 2, to: 3 },
+      failed: false,
+      retry: () => {},
+    }),
+    useViewedChanges: () => ({
+      changes: meta.changes,
+      state:
+        meta.changes === null
+          ? { kind: "reading" }
+          : {
+              kind: "ready",
+              changed: meta.changes.byField.size,
+              total: meta.changes.total,
+              incomplete: meta.changes.incomplete,
+              whenNone: meta.changes.whenNone,
+            },
+    }),
+  })
+);
+// The "Compared with" choice, as the address keeps it: the version before it.
+vi.mock(
+  "@admin/components/features/versions/history-address",
+  async importOriginal => ({
+    ...(await importOriginal<
+      typeof import("@admin/components/features/versions/history-address")
+    >()),
+    useComparedWithAddress: () => ({
+      compare: PREVIOUS_BASELINE,
+      setCompare: () => {},
+    }),
+  })
+);
+// The server offers no other baseline, so the comparison read is the
+// version before it, whose answer the fixture names.
+vi.mock(
+  "@admin/components/features/versions/version-pairing",
+  async importOriginal => ({
+    ...(await importOriginal<
+      typeof import("@admin/components/features/versions/version-pairing")
+    >()),
+    useOfferedBaselines: () => ({ offered: [], answers: {} }),
+  })
+);
+
+import { EntryForm } from "../EntryForm";
+
+function Providers({ children }: { children: ReactNode }): ReactElement {
+  return (
+    <QueryClientProvider client={createTestQueryClient()}>
+      <ShortcutProvider isApple={false}>
+        <HeaderTrailProvider>
+          <HeaderTrail />
+          {children}
+        </HeaderTrailProvider>
+      </ShortcutProvider>
+    </QueryClientProvider>
+  );
+}
+
+const posts = {
+  name: "posts",
+  slug: "posts",
+  label: "Posts",
+  labels: { singular: "Post", plural: "Posts" },
+  status: true,
+  fields: [
+    { name: "title", type: "text", label: "Title" },
+    { name: "seo", type: "text", label: "SEO" },
+    { name: "body", type: "text", label: "Body" },
+  ],
+} as never;
+
+const entry = {
+  id: "p1",
+  title: "Hello world",
+  seo: "Live seo",
+  body: "",
+  status: "draft",
+} as never;
+
+const SEO_TAB = "@acme/a/admin#SeoTab";
+registerComponent(
+  SEO_TAB,
+  ((props: Record<string, unknown>) => {
+    drawn.seo = props;
+    setters.seo = props.setBadge as (badge: unknown) => void;
+    return <p data-testid="seo-tab">seo tab</p>;
+  }) as never
+);
+const EXTRAS_TAB = "@acme/a/admin#ExtrasTab";
+registerComponent(
+  EXTRAS_TAB,
+  ((props: Record<string, unknown>) => {
+    drawn.extras = props;
+    setters.extras = props.setBadge as (badge: unknown) => void;
+    return <p data-testid="extras-tab">extras tab</p>;
+  }) as never
+);
+
+/** One tab that edits the document's seo field, and one that edits none. */
+function deliverTabs(): void {
+  meta.contributions = {
+    "collection.edit": {
+      tab: [
+        {
+          plugin: "@acme/a",
+          id: "acme-a.seo",
+          kind: "tab",
+          label: "SEO",
+          component: SEO_TAB,
+          fields: ["seo"],
+        },
+        {
+          plugin: "@acme/a",
+          id: "acme-a.extras",
+          kind: "tab",
+          label: "Extras",
+          component: EXTRAS_TAB,
+        },
+      ],
+    },
+  } as AdminContributionsMeta;
+}
+
+function renderEditor() {
+  return render(<EntryForm collection={posts} entry={entry} mode="edit" />, {
+    wrapper: Providers,
+  });
+}
+
+/** The version on screen: every field of the document, as it was stored. */
+function versionOnScreen(): ViewedVersion {
+  return {
+    versionNo: 3,
+    snapshot: { title: "Old title", seo: "Old seo", body: "Old body" },
+    locale: null,
+    withheld: [],
+    isLoading: false,
+    error: null,
+    scope: { kind: "collection", slug: "posts", entryId: "p1" },
+    comparedWith: { kind: "version", versionNo: 2 },
+    about: null,
+  };
+}
+
+/** One changed field of the comparison, as the server's answer names it. */
+function changedField(name: string): FieldDiff {
+  return {
+    kind: "value",
+    name,
+    label: name,
+    type: "text",
+    status: "changed",
+    before: "before",
+    after: "after",
+  } as FieldDiff;
+}
+
+/** The comparison's answer: every field of the document changed. */
+function readChanges(): VersionChanges {
+  return {
+    byField: new Map(
+      (["title", "seo", "body"] as const).map(name => [
+        name,
+        changedField(name),
+      ])
+    ),
+    total: 3,
+    incomplete: false,
+    whenNone: "unseen",
+  };
+}
+
+/** The editor with both tabs delivered, on the version, its comparison read. */
+function renderOnVersion() {
+  deliverTabs();
+  meta.changes = readChanges();
+  viewed.current = versionOnScreen();
+  return renderEditor();
+}
+
+/** The pill a trigger draws for its count, if it draws one. */
+const pillOf = (tab: HTMLElement) => tab.querySelector("[data-tab-badge]");
+
+beforeEach(() => {
+  meta.contributions = undefined;
+  meta.user = { id: SIGNED_IN };
+  meta.changes = null;
+  viewed.current = null;
+  drawn.seo = undefined;
+  drawn.extras = undefined;
+  setters.seo = undefined;
+  setters.extras = undefined;
+  window.localStorage.clear();
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  cleanup();
+  window.localStorage.clear();
+});
+
+describe("the place tabs on a past version of a document", () => {
+  it("draws the strip again: the content tab first, then the delivered tabs", () => {
+    renderOnVersion();
+
+    const content = screen.getByRole("tab", { name: /^Content/ });
+    const seo = screen.getByRole("tab", { name: /^SEO/ });
+    const extras = screen.getByRole("tab", { name: "Extras" });
+    // The content tab opens the strip and the delivered tabs follow it, in
+    // the order the server sent them.
+    expect(
+      content.compareDocumentPosition(seo) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(
+      seo.compareDocumentPosition(extras) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+  });
+
+  it("a tab that edits fields carries what changed in them, in words and beside its label", () => {
+    renderOnVersion();
+
+    const words = changesCountText({ changed: 1, total: 1, incomplete: false });
+    const seo = screen.getByRole("tab", { name: /^SEO/ });
+    expect(seo).toHaveAccessibleName(`SEO 1, ${words}`);
+    expect(pillOf(seo)).toHaveTextContent("1");
+  });
+
+  it("the content tab carries what changed outside the fields the tabs edit", () => {
+    renderOnVersion();
+
+    const words = changesCountText({ changed: 2, total: 2, incomplete: false });
+    const content = screen.getByRole("tab", { name: /^Content/ });
+    expect(content).toHaveAccessibleName(`Content 2, ${words}`);
+    expect(pillOf(content)).toHaveTextContent("2");
+  });
+
+  it("a tab that edits no field of the document shows no count", () => {
+    renderOnVersion();
+
+    const extras = screen.getByRole("tab", { name: "Extras" });
+    expect(pillOf(extras)).toBeNull();
+    expect(extras).toHaveAccessibleName("Extras");
+  });
+
+  it("hands a tab the version's values and a held document, and no control", () => {
+    renderOnVersion();
+
+    expect(drawn.seo?.control).toBeUndefined();
+    expect(drawn.seo?.pastVersion).toEqual({
+      values: { title: "Old title", seo: "Old seo", body: "Old body" },
+    });
+    expect(drawn.seo?.documentLock).toEqual({
+      readOnly: true,
+      actionsDisabled: true,
+    });
+  });
+
+  it("shows no count while the comparison has not been read", () => {
+    deliverTabs();
+    viewed.current = versionOnScreen();
+    // The comparison read is still on its way, so nothing names a count yet.
+    renderEditor();
+
+    expect(screen.getByRole("tab", { name: "Content" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "SEO" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Extras" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("tablist").querySelectorAll("[data-tab-badge]")
+    ).toHaveLength(0);
+  });
+
+  it("on the live document a tab is handed the control as before, and its own count stands", () => {
+    deliverTabs();
+    meta.changes = readChanges();
+    renderEditor();
+
+    expect(drawn.seo?.control).toBeDefined();
+    expect(drawn.seo?.pastVersion).toBeUndefined();
+    expect(drawn.seo?.documentLock).toEqual({
+      readOnly: false,
+      actionsDisabled: false,
+    });
+    // No count of the page's own is set on the live view, so a tab's own
+    // count is the one shown.
+    act(() => setters.seo?.({ count: 4, label: "4 things to fix" }));
+    const seo = screen.getByRole("tab", { name: /^SEO/ });
+    expect(seo).toHaveAccessibleName("SEO 4, 4 things to fix");
+    expect(pillOf(seo)).toHaveTextContent("4");
+  });
+
+  it("a count the page names stands, whatever the tab set itself", () => {
+    renderOnVersion();
+
+    act(() => setters.seo?.({ count: 9, label: "9 things to fix" }));
+    act(() => setters.extras?.({ count: 9, label: "9 things to fix" }));
+
+    // The seo tab's pill stays the page's count of its own scope's changes.
+    const words = changesCountText({ changed: 1, total: 1, incomplete: false });
+    const seo = screen.getByRole("tab", { name: /^SEO/ });
+    expect(seo).toHaveAccessibleName(`SEO 1, ${words}`);
+    expect(pillOf(seo)).toHaveTextContent("1");
+    // The page names the extras tab no count, so none shows whatever it set.
+    const extras = screen.getByRole("tab", { name: "Extras" });
+    expect(pillOf(extras)).toBeNull();
+    expect(extras).toHaveAccessibleName("Extras");
+  });
+});
