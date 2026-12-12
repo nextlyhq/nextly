@@ -38,7 +38,10 @@ import {
   type ViewedVersion,
 } from "@admin/components/features/versions/document-history-context";
 import { useComparedWithAddress } from "@admin/components/features/versions/history-address";
-import { changesCountText } from "@admin/components/features/versions/version-changes";
+import {
+  changesCountText,
+  type VersionChanges,
+} from "@admin/components/features/versions/version-changes";
 import {
   PREVIOUS_BASELINE,
   useOfferedBaselines,
@@ -155,6 +158,61 @@ const NO_VERSION: ViewedVersion = {
 };
 
 /**
+ * The badge for the changed fields of one tab's own scope, or none where the
+ * version changed none of them.
+ */
+function scopedBadge(
+  fields: readonly string[],
+  changes: VersionChanges
+): PlaceTabBadge | null {
+  const owned = new Set(fields);
+  let changed = 0;
+  for (const name of changes.byField.keys()) {
+    if (owned.has(name)) changed += 1;
+  }
+  return changed === 0
+    ? null
+    : {
+        count: changed,
+        label: changesCountText({
+          changed,
+          total: fields.length,
+          incomplete: changes.incomplete,
+        }),
+        tone: "neutral",
+      };
+}
+
+/**
+ * The content tab's badge: the changed fields that no fitting tab takes
+ * over. Its total is the page's fields less the taken ones; a changed field
+ * outside them that the page's fields do not name either — one the version
+ * held that the content type no longer has — is the content's to count, for
+ * the page draws it or nothing does.
+ */
+function contentBadge(
+  fieldNames: readonly string[],
+  taken: ReadonlySet<string>,
+  changes: VersionChanges
+): PlaceTabBadge | null {
+  let changed = 0;
+  for (const name of changes.byField.keys()) {
+    if (!taken.has(name)) changed += 1;
+  }
+  return changed === 0
+    ? null
+    : {
+        count: changed,
+        label: changesCountText({
+          changed,
+          total: fieldNames.length - taken.size,
+          incomplete: changes.incomplete,
+        }),
+        tone: "neutral",
+      };
+}
+
+/**
  * Each delivered tab's count of the fields it takes over that the version on
  * screen changed against the comparison the reader chose, and the content's.
  *
@@ -205,57 +263,21 @@ function usePastVersionTabCounts(
     };
   }
 
-  // The fields the fitting tabs take over, which the content does not draw:
-  // a change in one belongs to its tab, not to the content.
-  const taken = fieldsTakenByTabs(tabs, fieldNames);
-  const counts: Record<string, PlaceTabBadge | null> = {};
-  for (const tab of tabs) {
-    // A tab that names no fields takes over nothing the page could count:
-    // no badge, rather than one invented for it.
-    if (tab.fields === undefined) {
-      counts[tab.id] = null;
-      continue;
-    }
-    const owned = new Set(tab.fields);
-    let changed = 0;
-    for (const name of changes.byField.keys()) {
-      if (owned.has(name)) changed += 1;
-    }
-    counts[tab.id] =
-      changed === 0
-        ? null
-        : {
-            count: changed,
-            label: changesCountText({
-              changed,
-              total: tab.fields.length,
-              incomplete: changes.incomplete,
-            }),
-            tone: "neutral",
-          };
-  }
-  // The content's own fields are those no fitting tab takes over. Its total
-  // is the page's fields less the taken ones; a changed field outside them
-  // that the page's fields do not name either — one the version held that
-  // the content type no longer has — is the content's to count, for the page
-  // draws it or nothing does.
-  let contentChanged = 0;
-  for (const name of changes.byField.keys()) {
-    if (!taken.has(name)) contentChanged += 1;
-  }
-  const contentCount: PlaceTabBadge | null =
-    contentChanged === 0
-      ? null
-      : {
-          count: contentChanged,
-          label: changesCountText({
-            changed: contentChanged,
-            total: fieldNames.length - taken.size,
-            incomplete: changes.incomplete,
-          }),
-          tone: "neutral",
-        };
-  return { counts, contentCount };
+  return {
+    counts: Object.fromEntries(
+      tabs.map(tab => [
+        tab.id,
+        // A tab that names no fields takes over nothing the page could
+        // count: no badge, rather than one invented for it.
+        tab.fields === undefined ? null : scopedBadge(tab.fields, changes),
+      ])
+    ),
+    contentCount: contentBadge(
+      fieldNames,
+      fieldsTakenByTabs(tabs, fieldNames),
+      changes
+    ),
+  };
 }
 
 export function DocumentPlaceTabs({
