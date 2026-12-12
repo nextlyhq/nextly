@@ -4,6 +4,7 @@ import { openSiteUsage, openToolsUsage } from "../index.js";
 
 import {
   MACHINE_ID,
+  recordingFetch,
   SITE_ID,
   startReceiver,
   watchConnections,
@@ -15,8 +16,19 @@ import {
 
 const DEBUG = { NEXTLY_TELEMETRY_DEBUG: "1" };
 
+/**
+ * This build's project, set per case: the workspace's source is unreleased,
+ * so without this every run would name the test project and a line that
+ * named the wrong one would go unseen.
+ */
+const build = vi.hoisted(() => ({ project: "test" as "test" | "production" }));
+vi.mock("../usage/build-stamp.js", () => ({
+  buildProject: () => build.project,
+}));
+
 afterEach(() => {
   vi.restoreAllMocks();
+  build.project = "test";
 });
 
 async function withReceiver(
@@ -79,7 +91,9 @@ describe("debug mode", () => {
       const printed = stderr.mock.calls.map(([chunk]) => String(chunk));
       expect(printed).toHaveLength(source === "installer" ? 2 : 1);
       for (const line of printed) {
-        expect(line).toMatch(/^nextly usage data \(debug, not sent\): \w+ \{/);
+        expect(line).toMatch(
+          /^nextly usage data \(debug, not sent, project test\): \w+ \{/
+        );
         expect(line).toContain(`"source":"${source}"`);
       }
     }
@@ -114,7 +128,7 @@ describe("debug mode", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(log).toHaveBeenCalledTimes(1);
     expect(String(log.mock.calls[0]?.[0])).toMatch(
-      /^nextly usage data \(debug, not sent\): daily_summary \{.*"plugins_other":1/
+      /^nextly usage data \(debug, not sent, project test\): daily_summary \{.*"plugins_other":1/
     );
   });
 
@@ -137,6 +151,57 @@ describe("debug mode", () => {
     expect(lines).toHaveLength(1);
     expect(lines[0]).not.toContain("error_code");
   });
+
+  // The project a run's events would go to, named where the line is printed:
+  // the very project the sender sends the same run's events to.
+  it.each([
+    ["production", {}, "production"],
+    ["production", { NEXTLY_TELEMETRY_PROJECT: "test" }, "test"],
+    ["production", { NEXTLY_TELEMETRY_PROJECT: " TEST " }, "test"],
+    ["test", {}, "test"],
+    ["test", { NEXTLY_TELEMETRY_PROJECT: "production" }, "test"],
+  ] as const)(
+    "a %s build with %j names the project %s, the one its events go to",
+    async (built, mark, project) => {
+      build.project = built;
+      const open = (env: Record<string, string>, extra: object) =>
+        openToolsUsage({
+          source: "cli",
+          nextlyVersion: "1.2.3",
+          distinctId: MACHINE_ID,
+          machineEnabled: true,
+          env,
+          ...extra,
+        });
+      const event = {
+        command: "schema pull",
+        alias: false,
+        environment: "none",
+      } as const;
+
+      const lines: string[] = [];
+      open(
+        { ...DEBUG, ...mark },
+        {
+          debugWrite: (line: string) => lines.push(line),
+        }
+      ).capture("command_run", event);
+      expect(lines[0]).toMatch(
+        new RegExp(
+          `^nextly usage data \\(debug, not sent, project ${project}\\): command_run \\{`
+        )
+      );
+
+      // The same run, not in debug mode, sends to that project.
+      const recorder = recordingFetch();
+      const live = open({ ...mark }, { fetch: recorder.fetch });
+      live.capture("command_run", event);
+      await live.flush();
+      expect((recorder.calls[0]?.body as { project: string }).project).toBe(
+        project
+      );
+    }
+  );
 
   it("prints nothing while usage data is off, since nothing would be sent", () => {
     const lines: string[] = [];

@@ -51,7 +51,9 @@ const PRELOAD = pathToFileURL(
   )
 ).href;
 
-const DEBUG_PREFIX = "nextly usage data (debug, not sent): ";
+/** The start of each line debug mode prints, whichever project it names. */
+const DEBUG_PREFIX =
+  /^nextly usage data \(debug, not sent, project (?:test|production)\): /;
 
 /** The base properties every CLI event carries, beside its own. */
 const BASE = [
@@ -177,10 +179,12 @@ function run(
 function printedEvents(stderr: string): Record<string, unknown>[] {
   return stderr
     .split("\n")
-    .filter(line => line.startsWith(`${DEBUG_PREFIX}command_run `))
+    .filter(line => DEBUG_PREFIX.test(line))
+    .map(line => line.replace(DEBUG_PREFIX, ""))
+    .filter(event => event.startsWith("command_run "))
     .map(
-      line =>
-        JSON.parse(line.slice(`${DEBUG_PREFIX}command_run `.length)) as Record<
+      event =>
+        JSON.parse(event.slice("command_run ".length)) as Record<
           string,
           unknown
         >
@@ -357,7 +361,7 @@ describe("the event's name, and what it never carries", () => {
       for (const { result } of runs) {
         const line = result.stderr
           .split("\n")
-          .find(each => each.startsWith(DEBUG_PREFIX));
+          .find(each => DEBUG_PREFIX.test(each));
         expect(line).not.toContain(MARKER);
       }
     },
@@ -816,7 +820,7 @@ describe("the notice", () => {
       expect(first.stdout).not.toContain("Anonymous usage data");
       const lines = first.stderr.split("\n");
       const notice = lines.indexOf("Anonymous usage data");
-      const event = lines.findIndex(line => line.startsWith(DEBUG_PREFIX));
+      const event = lines.findIndex(line => DEBUG_PREFIX.test(line));
       expect(notice, first.stderr).toBeGreaterThanOrEqual(0);
       expect(event).toBeGreaterThan(notice);
       expect(

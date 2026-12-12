@@ -5,3 +5,6 @@
 // variables. Re-exported rather than copied, so the product keeps one list of
 // CI markers.
 export { detectIsCi } from "./environment.js";
+// Whether a site's process is a test run (a test runner, or `CI`): what a site
+// asks before it schedules any usage-data work, without loading the client.
+export { siteTestRun } from "./usage/guard-site.js";
