@@ -50,6 +50,7 @@ import type { UserContext } from "../domains/singles/types";
 import { NextlyError } from "../errors/nextly-error";
 import { originalErrorOf } from "../errors/original-error";
 import { SHARED_PART } from "../schemas/content-events";
+import { registeredSlugsOfKind } from "../services/lib/registered-content-slugs";
 
 import type { PaginationMeta } from "./response-shapes";
 import {
@@ -622,6 +623,15 @@ async function documentExists(
 ): Promise<boolean> {
   if (subject.kind === "single") {
     return (await resolveSingleDocumentId(subject.slug)) === subject.id;
+  }
+  // A collection the registry no longer holds has no documents: its slug may
+  // be gone, or a Single may have taken it, and the lookup would fail as a
+  // fault rather than answer. Its history is then a deleted document's,
+  // judged by that gate. A registry that cannot answer says nothing, so the
+  // lookup decides as before.
+  const collections = await registeredSlugsOfKind("collection");
+  if (collections.reachable && !collections.slugs.includes(subject.slug)) {
+    return false;
   }
   const result = await getService("collectionsHandler").getEntry({
     collectionName: subject.slug,

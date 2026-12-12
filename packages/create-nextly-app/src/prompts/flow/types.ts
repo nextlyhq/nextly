@@ -42,6 +42,12 @@ interface QuestionBase<V extends FlowValue> {
   when?: (answers: FlowAnswers) => boolean;
   /** How the answer reads in its answered line; the option labels by default. */
   answerText?: (value: V, answers: FlowAnswers) => string;
+  /**
+   * A line that says why the answer starts where it does, or what follows
+   * from it: under the question, or under a typed answer. Nothing when it
+   * returns nothing.
+   */
+  note?: FromAnswers<string | undefined>;
 }
 
 export interface SelectQuestion extends QuestionBase<string> {
@@ -52,12 +58,29 @@ export interface SelectQuestion extends QuestionBase<string> {
 export interface MultiSelectQuestion extends QuestionBase<readonly string[]> {
   kind: "multiselect";
   options: readonly FlowOption[];
+  /**
+   * A list too long to read through: typing narrows it to the options whose
+   * label, hint or value hold what was typed. Only such a list can lock
+   * options on, since only its prompt keeps them ticked.
+   */
+  filterable?: {
+    /** Options that stay ticked whatever is pressed. */
+    locked?: readonly string[];
+    /** At least this many ticked before the answer is given, or why not. */
+    atLeast?: { count: number; message: string };
+  };
 }
 
 export interface TextQuestion extends QuestionBase<string> {
   kind: "text";
   /** A message when the text can't be used; nothing when it can. */
-  validate?: (value: string) => string | undefined;
+  validate?: (value: string, answers: FlowAnswers) => string | undefined;
+  /**
+   * The text as shown while it is typed, for an answer that may hold a
+   * secret. It must keep the text's length, so the cursor stays where the
+   * person is typing.
+   */
+  mask?: (value: string) => string;
 }
 
 export type FlowQuestion = SelectQuestion | MultiSelectQuestion | TextQuestion;

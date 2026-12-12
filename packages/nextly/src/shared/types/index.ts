@@ -11,6 +11,7 @@
 
 import type { AuthenticatedScope } from "../../auth/authenticated-scope";
 import type { RequestActor } from "../../auth/request-actor";
+import type { UpdateDryRun } from "../../domains/collections/services/update-dry-run";
 import { maskingServiceLogger } from "../../observability/mask-emails";
 import type { HookExemptRead } from "../../services/collections/trust-grant";
 
@@ -68,6 +69,13 @@ export interface RequestContext {
    * by `findEntryById`.
    */
   wholeDocumentFallback?: boolean;
+  /**
+   * @experimental Make the update and roll it back: it answers the entry the
+   * update would store, and stores nothing. Read only by `updateEntry`; every
+   * other method refuses it, since it would otherwise make the write it was
+   * asked only to try. See `update-dry-run`.
+   */
+  dryRun?: UpdateDryRun;
   /** Unique request identifier for tracing/logging */
   requestId?: string;
   /**

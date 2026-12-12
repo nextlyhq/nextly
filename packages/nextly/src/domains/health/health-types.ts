@@ -42,6 +42,27 @@ export interface JobsHealth {
 }
 
 /**
+ * Whether scheduled work is running: nothing to report, late (a warning) or
+ * not running (critical). Declared here, where nothing is imported, so the
+ * widget's types reach none of the rule's own imports; the rule
+ * (`scheduled-work-state`) answers in it.
+ */
+export type ScheduledWorkLevel = "none" | "late" | "not-running";
+
+/**
+ * Whether scheduled work is running, as the admin is handed it: the rule's
+ * answer (`scheduled-work-state`) in plain JSON.
+ */
+export interface ScheduledWorkHealth {
+  /** Nothing to report, late (a warning) or not running (critical). */
+  level: ScheduledWorkLevel;
+  /** When the last jobs pass started, as ISO text, or `null` for "never". */
+  lastPassStartedAt: string | null;
+  /** How many releases and single-document schedules are overdue: missed. */
+  missedReleases: number;
+}
+
+/**
  * The installed version against its channel's newest: the newest itself,
  * behind it, or unknown when the newest could not be read.
  */

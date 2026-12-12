@@ -36,8 +36,14 @@ describe("the Home page seed", () => {
     expect(await seedHomePage(store, { setAsHome: true })).toEqual({
       created: 1,
     });
+    // Seeding is trusted server work: the shared instance is checked, and a
+    // visitor may not create a page.
+    expect(store.find).toHaveBeenCalledWith(
+      expect.objectContaining({ overrideAccess: true })
+    );
     expect(store.create).toHaveBeenCalledWith(
       expect.objectContaining({
+        overrideAccess: true,
         collection: "pages",
         data: expect.objectContaining({
           title: "Home",

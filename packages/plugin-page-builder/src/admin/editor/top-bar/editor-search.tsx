@@ -93,7 +93,7 @@ export function SearchButton({
       variant="outline"
       // A square at the editor's control height while it shows only its icon,
       // as the bar's other icon buttons are; wide again where the key hint shows.
-      className="w-[var(--nx-builder-control-height)] px-0 @min-[1500px]/topbar:w-auto @min-[1500px]/topbar:px-[var(--nx-builder-control-padding-x)]"
+      className="nx-pb-top-bar__icon-button nx-pb-search__button"
       title={
         hint === null ? "Search and commands" : `Search and commands (${hint})`
       }
@@ -101,15 +101,11 @@ export function SearchButton({
       aria-keyshortcuts="Meta+K Control+K"
       onClick={onOpen}
     >
-      <Search className="size-4" aria-hidden="true" />
+      <Search className="nx-pb-setting__icon" aria-hidden="true" />
       {/* The key hint gives way first when the top bar is short of room, so
           the save state beside it never has to wrap and its recovery offer
           fits at 1440; the title still names the key. */}
-      {hint === null ? null : (
-        <kbd className="rounded border border-border bg-muted px-1 font-mono text-[11px] text-muted-foreground @max-[1500px]/topbar:hidden">
-          {hint}
-        </kbd>
-      )}
+      {hint === null ? null : <kbd className="nx-pb-search__keys">{hint}</kbd>}
     </Button>
   );
 }
@@ -243,7 +239,7 @@ function pageCommand(item: PageItem, nameCollection: boolean): BuilderCommand {
     id: `page:${item.collection}:${item.id}`,
     label: item.title,
     group: PAGES_GROUP,
-    icon: <FileText className="size-4" />,
+    icon: <FileText className="nx-pb-setting__icon" />,
     // Says only what tells two pages apart at a glance.
     ...detailOf(item, nameCollection),
     verb: "Open",

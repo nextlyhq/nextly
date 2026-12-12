@@ -21,7 +21,14 @@ vi.mock("../../../domains/jobs/jobs-runner", () => ({
   runSweepNow: async (database: unknown, registry: unknown, slug: string) => {
     handed.push({ database, registry, slug });
     seenRequests.push(currentRequest());
-    return { claimed: 1, done: 1, failed: 0, retried: 0, unrecorded: 0 };
+    return {
+      claimed: 1,
+      done: 1,
+      failed: 0,
+      retried: 0,
+      cancelled: 0,
+      unrecorded: 0,
+    };
   },
 }));
 

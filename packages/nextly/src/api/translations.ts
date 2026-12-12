@@ -65,6 +65,7 @@ import {
   authenticatedRead,
   readCaller,
   PRIVATE_NO_STORE_HEADERS,
+  type AuthenticatedRead,
 } from "./authenticated-read";
 import { respondList } from "./response-shapes";
 import { withErrorHandler } from "./with-error-handler";
@@ -100,7 +101,7 @@ function parseState(raw: string | null): TranslationFilterState {
   return match;
 }
 
-function parseLimit(raw: string | null): number {
+export function parseLimit(raw: string | null): number {
   if (raw === null || raw === "") return DEFAULT_LIMIT;
   const n = Number(raw);
   if (!Number.isFinite(n)) return DEFAULT_LIMIT;
@@ -179,7 +180,7 @@ function configuredLocalization(): SanitizedLocalizationConfig | undefined {
  * which is both alarming and completely wrong, and nothing in the response
  * would hint that the language was the problem.
  */
-function assertConfiguredLocale(locale: string): string {
+export function assertConfiguredLocale(locale: string): string {
   const localization = configuredLocalization();
   if (localization === undefined) {
     throw NextlyError.validation({
@@ -235,11 +236,13 @@ function assertConfiguredLocale(locale: string): string {
  * fields are already on the registry record, so this narrows the candidate set
  * before any authorization or query work is done.
  */
-async function localizedCollections(): Promise<
+export async function localizedCollections(): Promise<
   (LocalizedCollectionRef & {
     useAsTitle: string | undefined;
     hasStatus: boolean;
     tableName: string;
+    /** The collection's declared fields, as its labels and its companion are built from. */
+    fields: readonly unknown[];
   })[]
 > {
   const registry = container.get<CollectionRegistryService>(
@@ -256,6 +259,7 @@ async function localizedCollections(): Promise<
       // The physical main table, carried so the staleness probe can name the companion without
       // loading a schema. Required on the record, so there is nothing to fall back to.
       tableName: c.tableName,
+      fields: c.fields ?? [],
     }));
 }
 
@@ -344,6 +348,73 @@ async function resolveStalenessCapability<
 }
 
 /**
+ * The authenticated request and the language it asks about, refusing a request that names
+ * none. Required rather than defaulted to the site default: a list for a language nobody
+ * asked about is a list of work that is not theirs. `answeredBy` names the list in the
+ * refusal, as the endpoint that refuses calls itself.
+ */
+export async function authenticatedLocaleRead(
+  req: Request,
+  answeredBy: "worklist" | "queue"
+): Promise<AuthenticatedRead & { requested: string }> {
+  const { auth, searchParams } = await authenticatedRead(req);
+  const requested = searchParams.get("locale");
+  if (requested === null || requested === "") {
+    throw NextlyError.validation({
+      errors: [
+        {
+          path: "locale",
+          code: "required",
+          message: `A \`locale\` is required: the ${answeredBy} answers for one language.`,
+        },
+      ],
+    });
+  }
+  return { auth, searchParams, requested };
+}
+
+/**
+ * Which of `localized` the caller may read in `locale`, and — where `probeStaleness` is
+ * set — which of those readable ones can answer the staleness question.
+ *
+ * The read decision is told the languages a list in `locale` reads: the one worked on,
+ * and those its titles are read in, the default language and each it falls back to, as
+ * the list read resolves them. The staleness probe runs after it, so only collections
+ * the caller can read reach the database (`resolveStalenessCapability`).
+ */
+export async function readableLocalizedSources<
+  T extends LocalizedCollectionRef & { tableName: string },
+>(
+  caller: ReadCaller,
+  locale: string,
+  localized: readonly T[],
+  probeStaleness: boolean
+): Promise<{
+  readable: Set<string>;
+  staleCapability: {
+    collections: (T & { canAnswerStaleness: boolean })[];
+    probeFailed: string[];
+  } | null;
+}> {
+  const titleLanguages = readLanguagesFor(
+    configuredLocalization(),
+    undefined
+  ).locales;
+  const readable = await withRuleLanguage(
+    { locale, locales: [...new Set([...titleLanguages, locale])] },
+    () =>
+      readableCollections(
+        caller,
+        localized.map(c => c.slug)
+      )
+  );
+  const staleCapability = probeStaleness
+    ? await resolveStalenessCapability(localized, readable)
+    : null;
+  return { readable, staleCapability };
+}
+
+/**
  * GET /api/translations
  *
  * Query params:
@@ -352,22 +423,10 @@ async function resolveStalenessCapability<
  *   - limit:  1..200 (default: 50)
  */
 export const getTranslationWorklist = withErrorHandler(async (req: Request) => {
-  const { auth, searchParams } = await authenticatedRead(req);
-  const requested = searchParams.get("locale");
-  // Required, and refused rather than defaulted to the site default: a worklist
-  // for a language nobody asked about is a list of work that is not theirs.
-  if (requested === null || requested === "") {
-    throw NextlyError.validation({
-      errors: [
-        {
-          path: "locale",
-          code: "required",
-          message:
-            "A `locale` is required: the worklist answers for one language.",
-        },
-      ],
-    });
-  }
+  const { auth, searchParams, requested } = await authenticatedLocaleRead(
+    req,
+    "worklist"
+  );
   const state = parseState(searchParams.get("state"));
   const limit = parseLimit(searchParams.get("limit"));
   const page = parsePage(searchParams.get("page"), limit);
@@ -391,32 +450,19 @@ export const getTranslationWorklist = withErrorHandler(async (req: Request) => {
   // `skippedCollections` — where its work is never queried AND its slug is
   // named back to someone with no right to know it exists.
   const localized = await localizedCollections();
-  // The read decision is told the languages this worklist reads: the one
-  // worked on, and those its titles are read in, the default language and
-  // each it falls back to, as the list read below resolves them.
-  const titleLanguages = readLanguagesFor(
-    configuredLocalization(),
-    undefined
-  ).locales;
-  const readable = await withRuleLanguage(
-    { locale, locales: [...new Set([...titleLanguages, locale])] },
-    () =>
-      readableCollections(
-        caller,
-        localized.map(c => c.slug)
-      )
-  );
-  // 🔴 Resolved ONLY for the state that reads it. The probe introspects, and a negative verdict is
-  // deliberately not remembered, so asking for every state would put one catalogue read per
-  // collection on every worklist request for a capability four of the five states never consult.
+  // 🔴 Staleness resolved ONLY for the state that reads it. The probe introspects, and a negative
+  // verdict is deliberately not remembered, so asking for every state would put one catalogue read
+  // per collection on every worklist request for a capability four of the five states never consult.
   //
   // For `stale` it is unavoidable and the cost is accepted: this is an admin screen that already
   // fans out one query per collection, a collection that CAN answer is remembered and costs
   // nothing after the first ask, and the cost ends when the operator migrates.
-  const staleCapability =
+  const { readable, staleCapability } = await readableLocalizedSources(
+    caller,
+    locale,
+    localized,
     state === "stale"
-      ? await resolveStalenessCapability(localized, readable)
-      : null;
+  );
   const withStaleCapability = staleCapability?.collections ?? localized;
 
   // Classified once. The two lists are complements of one decision, so deriving them from two

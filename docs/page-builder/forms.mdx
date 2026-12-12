@@ -172,10 +172,12 @@ In this order, each before the work it guards:
    A form with a file field is the exception: see below.
 3. A post with the spam trap filled is answered exactly as a success, and goes no further:
    nothing is read, counted, sent on or stored.
-4. Each visitor address may send 10 posts a minute. The count is kept in the deployment's
-   shared limit store (`rateLimit.store`), so every instance counts the same posts. Where
-   the address can't be read (`security.trustProxy` is off), every visitor shares one
-   allowance.
+4. Each visitor address may send 10 posts a minute, or as many as
+   `pageBuilder({ formSendsPerMinute })` sets: a whole number from 1 to 10,000. The count
+   is kept in the deployment's shared limit store (`rateLimit.store`), so every instance
+   counts the same posts. Where the address can't be read (`security.trustProxy` is off),
+   every visitor shares one allowance, so a site with many visitors behind one address
+   may want a higher number.
 5. The form is read from the **published** document `_form` names, by `_node`. A form only
    a draft holds, a node that isn't a form, or a document that isn't published is refused.
    The fields, the address answers go to and the message shown all come from the stored
@@ -191,7 +193,7 @@ itself in the address it posts to: its hidden fields (`_form`, `_node`, `_return
 `_item` and `_locale` where it has them) are in the action's query too. So the route knows
 the form, and the most its post may hold, before it reads a byte of the post:
 
-1. The post is counted against the visitor's 10 a minute first, the spam trap's too.
+1. The post is counted against the visitor's sends a minute first, the spam trap's too.
 2. The form is read from the published document, and its description from its provider.
 3. The post is read only up to 64 KB plus what the form's file fields take together: each
    field's largest file (`maxSize`) times the files it takes (`maxFiles`, one where

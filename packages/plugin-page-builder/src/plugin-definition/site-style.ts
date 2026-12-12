@@ -181,6 +181,8 @@ export function routesForSiteStyle(
         usageSourceOf(ctx.self.collections, tokenUsageIndex, ctx.services.jobs),
       // A block type's own default styles are a use, read per request.
       blocks: () => def.blocks.all(),
+      // The pages the index cannot cover, read for the Colours clean-up.
+      uncovered: uncoveredPagesOf,
       inUse: (ctx, readNamed) =>
         variableRemovalChecks({
           usage: usageSourceOf(
@@ -229,9 +231,11 @@ export function judgeDesignStarter(
   const slug = ctx.self.singles[SITE_STYLE_SLUG] ?? SITE_STYLE_SLUG;
   return judgeStarterAtStart(def.state, {
     facts: async () => {
+      // Read as the system, as the boot step reads everything it judges: a
+      // user call naming nobody is a visitor's, and is refused.
       const accounts = await ctx.services.users.listUsers(
         { pagination: { limit: 1 } },
-        {}
+        { as: "system" }
       );
       return {
         accounts: accounts.pagination.total > 0,

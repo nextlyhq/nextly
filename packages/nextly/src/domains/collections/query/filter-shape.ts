@@ -27,7 +27,7 @@ import { NextlyError } from "../../../errors/nextly-error";
 import { TRANSLATION_FILTER_STATES } from "../../i18n/translation-filter-states";
 
 import { parseNearQuery, parseWithinQuery } from "./geo-utils";
-import { TRANSLATED_KEY } from "./reserved-filter-keys";
+import { TRANSLATED_KEY, TRANSLATION_QUEUE_KEY } from "./reserved-filter-keys";
 import {
   isWorkflowKey,
   WORKFLOW_KEY_PURPOSE,
@@ -321,6 +321,13 @@ function fieldProblems(
       code: "FILTER_MISPLACED_KEY",
       message: `"${TRANSLATED_KEY}" filters by language and may only be given at the top level of a filter, as { "${TRANSLATED_KEY}": { "locale": "…", "state": "…" } }.`,
     });
+    return;
+  }
+  // The translation queue's condition is the queue's own: it reaches the read
+  // as `translationQueueFilter`, never in a filter. Named by a caller, at any
+  // depth, it is refused as a key no collection can be filtered on.
+  if (key === TRANSLATION_QUEUE_KEY) {
+    into.push(unknownFieldProblem(path, key));
     return;
   }
   // The workflow keys are conditions on other tables, read only at the top

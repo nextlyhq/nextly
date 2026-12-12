@@ -90,10 +90,15 @@ async function storedKeysOf(
   const library = mediaNamespaceOf(reader);
   if (library === undefined) return new Map();
   const read = async (): Promise<StoredKeys | null> => {
+    // Trusted, as the renderer's image reads are: the instance's reads are
+    // checked unless they ask, and a font the page draws is the library's
+    // own, whoever opens the page.
     const rows = library.findByIDs
-      ? await library.findByIDs({ ids })
+      ? await library.findByIDs({ overrideAccess: true, ids })
       : await Promise.all(
-          ids.map(id => library.findByID({ id, disableErrors: true }))
+          ids.map(id =>
+            library.findByID({ overrideAccess: true, id, disableErrors: true })
+          )
         );
     return rows.flatMap(row =>
       row !== null &&

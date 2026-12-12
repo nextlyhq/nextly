@@ -25,6 +25,11 @@ import {
 // Creating a collection changes the schema and the dashboard's cards, as for the other specs
 // that create one.
 test.describe.configure({ lock: [LOCK.dashboard, LOCK.schema] });
+// Wide enough for a field's settings to dock beside its list, as they do on
+// a wide screen: at 1280 px, beside the Builders panel, they open over the
+// list as a dialog instead, which keeps the toolbar's Save out of reach
+// until it closes, and these save with a field's settings open.
+test.use({ viewport: { width: 1440, height: 900 } });
 
 const API = "/admin/api";
 
@@ -71,11 +76,11 @@ test("fixes the error and saves", async ({ page }) => {
     // The count brings the field back into view from another field's settings.
     await page.getByTestId("field-row-summary").click();
     await expect(
-      page.getByRole("textbox", { name: "Name", exact: true })
+      page.getByRole("textbox", { name: "Name in the database and API" })
     ).toHaveValue("summary");
     await showError.click();
     await expect(
-      page.getByRole("textbox", { name: "Name", exact: true })
+      page.getByRole("textbox", { name: "Name in the database and API" })
     ).toHaveValue("kind");
 
     // A value of its own clears the error everywhere, and the save stores it.

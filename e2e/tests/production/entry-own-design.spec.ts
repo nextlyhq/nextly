@@ -278,8 +278,12 @@ test.describe("an entry's own design", () => {
       await gotoAdmin(page, `/collections/posts/${redesignedId}`);
       await showDocumentPanel(page);
       const section = page.getByRole("region", { name: "Design", exact: true });
+      // Offered in the card's ⋯ menu since the card became one line.
       await section
-        .getByRole("button", { name: "Give this post its own design" })
+        .getByRole("button", { name: "More design actions" })
+        .click();
+      await page
+        .getByRole("menuitem", { name: /^Give this post its own design/ })
         .click();
       await expect(section).toContainText("Own design · not published");
       await expect(section).toContainText(
@@ -440,8 +444,9 @@ test.describe("an entry's own design", () => {
       await expect(confirm).toBeEnabled({ timeout: 30_000 });
       await confirm.click();
       await expect(dialog).toBeHidden();
-      // With no template either, the post is drawn with nothing.
-      await expect(section).toContainText("No template");
+      // With no template either, the post is drawn with nothing: the card
+      // says the collection has no design yet.
+      await expect(section).toContainText("Design: none yet");
 
       expect((await designs(api, redesignedId)).items).toEqual([]);
       await servedAt(

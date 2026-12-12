@@ -5,6 +5,9 @@
  *                               a page, the most recently written first
  *   GET  /api/notices/count     `{ total, forYou, alerts, critical }`
  *   GET  /api/notices/kinds     the kinds the person may receive
+ *   GET    /api/notices/settings  the person's notification settings
+ *   PATCH  /api/notices/settings  change one kind's `{ kind, inApp?, email? }`
+ *   DELETE /api/notices/settings  every kind back at its defaults
  *   POST /api/notices/read      mark `{ ids }` or `{ all: true, tab? }` read
  *   POST /api/notices/unread    mark `{ ids }` unread again
  *   POST /api/notices/done      file `{ ids }` away as Done
@@ -17,8 +20,8 @@
  * apart, the key a collapsed row carries. A group of a kind's live items is
  * otherwise one row, with its count. Everything added since the notices list
  * first shipped (the tabs, the counts' fields, `open`, `done`, `kind`,
- * `group`, `/kinds`, `/unread`, `/done`, `/undone`) is experimental until the
- * Inbox is complete.
+ * `group`, `/kinds`, `/settings`, `/unread`, `/done`, `/undone`) is
+ * experimental until the Inbox is complete.
  *
  * The person is ALWAYS the signed-in user, never a parameter, so nobody can
  * read or mark another person's notices however the request is written. An API
@@ -30,7 +33,12 @@
 import { z } from "zod";
 
 import { container } from "../di";
+import { wholeListMeta } from "../dispatcher/helpers/service-envelope";
 import { NOTICE_NAME_MAX } from "../domains/notices/notice-kinds";
+import {
+  namesASwitch,
+  NOTICE_SETTING_SWITCHES,
+} from "../domains/notices/notice-settings";
 import {
   NOTICE_TABS,
   type NoticesService,
@@ -40,7 +48,12 @@ import { NextlyError } from "../errors/nextly-error";
 
 import { PRIVATE_NO_STORE_HEADERS } from "./authenticated-read";
 import { readBoundedJsonBody } from "./read-json-body";
-import { respondAction, respondData, respondList } from "./response-shapes";
+import {
+  respondAction,
+  respondData,
+  respondList,
+  respondMutation,
+} from "./response-shapes";
 import { signedInPerson } from "./signed-in-person";
 import { withErrorHandler } from "./with-error-handler";
 
@@ -303,4 +316,61 @@ export const markNoticesUndone = withErrorHandler(async (req: Request) => {
   const ids = await markIdsOf(req);
   const marked = await service().markUndone({ userId: auth.userId, ids });
   return respondAction("Notices moved back to the Inbox.", { marked });
+});
+
+/** A change to one kind's switches: the kind, and either or both switches. */
+const settingChangeBody = z
+  .object({ kind: kindName, ...NOTICE_SETTING_SWITCHES })
+  .strict()
+  .refine(namesASwitch);
+
+/**
+ * The signed-in person's notification settings: one row per kind they may
+ * receive, with their two switches, the kind's defaults, how its email goes,
+ * what is locked and the site's own switch.
+ *
+ * @experimental
+ */
+export const getNoticeSettings = withErrorHandler(async (req: Request) => {
+  const auth = await signedInPerson(req, "have notices");
+  const settings = await service().settingsOf(auth.userId);
+  return respondList(settings, wholeListMeta(settings.length), {
+    headers: PRIVATE_NO_STORE_HEADERS,
+  });
+});
+
+/**
+ * Change one kind's switches for the signed-in person. Refused for a kind
+ * they may not receive, Email on a kind that can't be emailed, and both off
+ * on a critical kind.
+ *
+ * @experimental
+ */
+export const updateNoticeSetting = withErrorHandler(async (req: Request) => {
+  const auth = await signedInPerson(req, "have notices");
+  const parsed = settingChangeBody.safeParse(
+    await readBoundedJsonBody(req, MAX_MARK_READ_BYTES, { route: "notices" })
+  );
+  if (!parsed.success) {
+    throw NextlyError.invalidInput({
+      message:
+        "The body must be `{ kind, inApp?, email? }`, naming at least one switch.",
+    });
+  }
+  const { kind, ...change } = parsed.data;
+  // The signed-in person, never one the body names.
+  const item = await service().updateSetting(auth.userId, kind, change);
+  return respondMutation("Notification setting saved.", item);
+});
+
+/**
+ * "Reset to defaults": every kind back at its defaults for the signed-in
+ * person.
+ *
+ * @experimental
+ */
+export const resetNoticeSettings = withErrorHandler(async (req: Request) => {
+  const auth = await signedInPerson(req, "have notices");
+  const reset = await service().resetSettings(auth.userId);
+  return respondAction("Notification settings reset to defaults.", { reset });
 });

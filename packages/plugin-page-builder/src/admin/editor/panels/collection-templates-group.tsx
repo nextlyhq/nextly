@@ -129,7 +129,7 @@ export function CollectionTemplatesGroup({
   return (
     <section
       aria-label="Collection templates"
-      className="grid gap-1.5"
+      className="nx-pb-templates-group"
       data-pages-group={TEMPLATES_GROUP}
     >
       <GroupToggle
@@ -157,7 +157,7 @@ function GroupBody({
 }): React.JSX.Element | null {
   if (read.error !== null) {
     return (
-      <div className="grid justify-items-start gap-2 text-sm text-muted-foreground">
+      <div className="nx-pb-pages__failed">
         <p>Couldn&rsquo;t load the collection templates.</p>
         <Button
           type="button"
@@ -249,7 +249,10 @@ function GroupRows({
   return (
     <>
       {dialog}
-      <ul aria-label="Collection templates" className="grid gap-0.5">
+      <ul
+        aria-label="Collection templates"
+        className="nx-pb-templates-group__list"
+      >
         {items.map(template => (
           <TemplateRow
             key={template.id}
@@ -287,21 +290,18 @@ function TemplateRow({
         onClick={onOpen}
         // Linked: said after the row's name, as its mark shows it.
         aria-describedby={familyId}
-        className="flex w-full min-w-0 items-center gap-2.5 rounded-md px-1.5 py-1 text-left text-sm hover:bg-[color:var(--nx-builder-hover)]"
+        className="nx-pb-templates-group__row"
       >
-        <span
-          aria-hidden="true"
-          className="h-[30px] w-[46px] shrink-0 overflow-hidden rounded-sm border border-[color:var(--nx-builder-border)]"
-        >
+        <span aria-hidden="true" className="nx-pb-templates-group__picture">
           {picture}
         </span>
-        <span className="grid min-w-0">
-          <span className="truncate font-medium">
+        <span className="nx-pb-templates-group__words">
+          <span className="nx-pb-templates-group__name">
             {template.collectionLabel}
           </span>
-          <span className="truncate text-xs text-muted-foreground">{note}</span>
+          <span className="nx-pb-templates-group__note">{note}</span>
         </span>
-        <span aria-hidden="true" className="ml-auto flex shrink-0">
+        <span aria-hidden="true" className="nx-pb-templates-group__mark">
           <ReuseMark family="linked" id={familyId} />
         </span>
       </button>
@@ -329,24 +329,24 @@ function EmptyGroup({
 }): React.JSX.Element {
   const named = withPages[0];
   return (
-    <div className="grid gap-2 px-1.5 pb-1">
+    <div className="nx-pb-templates-group__empty">
       <TemplateIntro
         singular={named?.label ?? TEMPLATE_INTRO_WORDS.anyEntry}
         address={named?.address ?? null}
         place="panel"
       />
       {offered.length === 0 ? null : (
-        <div className="grid justify-items-start gap-1">
+        <div className="nx-pb-templates-group__offers">
           {offered.map(entry => (
             <Button
               key={entry.collection}
               type="button"
               size="sm"
               variant="outline"
-              className="h-auto whitespace-normal py-1 text-left"
+              className="nx-pb-templates-group__offer"
               onClick={() => onChoose(entry.collection)}
             >
-              <Plus aria-hidden="true" className="size-3.5" />
+              <Plus aria-hidden="true" className="nx-pb-pages__new-icon" />
               {OWN_DESIGN_WORDS.designEach(entry.label)}
             </Button>
           ))}
@@ -381,15 +381,16 @@ function NewTemplateMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          className="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-sm text-muted-foreground hover:bg-[color:var(--nx-builder-hover)] hover:text-[color:var(--nx-builder-text)]"
-        >
-          <Plus aria-hidden="true" className="size-3.5" />
+        <button type="button" className="nx-pb-templates-group__new">
+          <Plus aria-hidden="true" className="nx-pb-pages__new-icon" />
           New collection template
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start">
+      <DropdownMenuContent
+        align="start"
+        // Outside the panel: the builder's tokens its heading is drawn with.
+        className="nx-builder-tokens"
+      >
         {withPages.map(item)}
         {others.length === 0 ? null : (
           // A group named by its heading, so a screen reader announces the
@@ -397,7 +398,7 @@ function NewTemplateMenu({
           <DropdownMenuGroup aria-labelledby={othersHeading}>
             <DropdownMenuLabel
               id={othersHeading}
-              className="text-xs text-muted-foreground"
+              className="nx-pb-templates-group__other-heading"
             >
               {TEMPLATE_INTRO_WORDS.otherCollections}
             </DropdownMenuLabel>

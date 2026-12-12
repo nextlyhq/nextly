@@ -49,5 +49,38 @@ describe.each(getConfiguredTestDialects())(
       ).toBe(true);
       expect(await m.get("probe.cas")).toEqual({ ...first, printed: true });
     });
+
+    it("stores a key in one statement, whether or not it exists", async () => {
+      const m = await meta(dialect);
+      await m.upsert("probe.upsert", { n: 1 });
+      expect(await m.get("probe.upsert")).toEqual({ n: 1 });
+      await m.upsert("probe.upsert", { n: 2 });
+      expect(await m.get("probe.upsert")).toEqual({ n: 2 });
+    });
+
+    it("lands a write of a new key another transaction is inserting, once that one commits", async () => {
+      const m = await meta(dialect);
+      const adapter = current?.adapter;
+      if (adapter === undefined) throw new Error("no harness");
+      // The second writer is another request: started outside the first's
+      // transaction, and let go once that transaction's insert is made.
+      let go: () => void = () => undefined;
+      const started = new Promise<void>(resolve => {
+        go = resolve;
+      });
+      const later = started.then(() =>
+        m.upsert("probe.race", { by: "second" })
+      );
+      await adapter.transaction(async tx => {
+        await m.insertIfAbsent("probe.race", { by: "first" }, tx.getDrizzle());
+        // Sent while the insert is uncommitted. On PostgreSQL and MySQL it
+        // waits on the key's lock: a read-then-insert would find no row,
+        // then fail on the key once the first commits.
+        go();
+        await new Promise(resolve => setTimeout(resolve, 200));
+      });
+      await later;
+      expect(await m.get("probe.race")).toEqual({ by: "second" });
+    });
   }
 );

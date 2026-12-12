@@ -174,12 +174,37 @@ describe("a page's self-hosted font address", () => {
       filename: "2026/12/a1-acme.woff2",
       mediaCollection: "site-images",
     });
-    expect(media.findByIDs).toHaveBeenCalledWith({ ids: [FONT_ID] });
+    expect(media.findByIDs).toHaveBeenCalledWith({
+      overrideAccess: true,
+      ids: [FONT_ID],
+    });
     expect(url).toBe(`${FACE_URL}?v=${versionOf("2026/12/a1-acme.woff2")}`);
     // The page itself expires with the library, not only the route's own.
     expect(watched.routes.at(-1)?.tags).toEqual(
       expect.arrayContaining(["nextly:media", "nextly:site-images"])
     );
+  });
+
+  it("reads the font file as trusted, where a visitor may not read the library", async () => {
+    // The shared instance is checked: a read that does not ask for trust is
+    // a visitor's, refused here as on a site whose Public role cannot read
+    // media. The page still names the font's version.
+    const { url } = await fontsDrawn({
+      filename: "2026/12/a1-acme.woff2",
+      findByIDs: async args => {
+        if ((args as { overrideAccess?: boolean }).overrideAccess !== true) {
+          throw new Error("Authentication required.");
+        }
+        return [
+          {
+            id: FONT_ID,
+            filename: "2026/12/a1-acme.woff2",
+            mimeType: "font/woff2",
+          },
+        ];
+      },
+    });
+    expect(url).toBe(`${FACE_URL}?v=${versionOf("2026/12/a1-acme.woff2")}`);
   });
 
   it("draws the stored address when the file cannot be read", async () => {

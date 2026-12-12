@@ -78,6 +78,11 @@ function documentTrail(input: DocumentTrailInput): HeaderTrailValue {
 type WithoutTitle<T> = T extends unknown ? Omit<T, "title"> : never;
 
 export type DocumentTrailProps = WithoutTitle<DocumentTrailInput> & {
+  /**
+   * Whether the editor is laid out for a phone by its own width (its panel a
+   * sheet, `document-panel-mode`): the trail is then the way back alone.
+   */
+  compact?: boolean;
   /** The form holding the title, which the trail follows as it is typed. */
   control: Control<Record<string, unknown>>;
   titleName: string;
@@ -90,9 +95,10 @@ export type DocumentTrailProps = WithoutTitle<DocumentTrailInput> & {
 export function DocumentTrail({
   control,
   titleName,
+  compact = false,
   ...input
 }: DocumentTrailProps): null {
   const title: unknown = useWatch({ control, name: titleName });
-  useHeaderTrail(documentTrail({ ...input, title }));
+  useHeaderTrail({ ...documentTrail({ ...input, title }), compact });
   return null;
 }

@@ -10,7 +10,8 @@
  * validation messages), so a visitor reads one voice; the rest follow the
  * register those messages take in each language. A site gives its own words
  * per language in the plugin's `words` option, for any language, and they
- * come first, word by word.
+ * come before the plugin's, word by word. Words an author saves in the admin
+ * (`utils/saved-visitor-words`) come before both.
  *
  * @module utils/visitor-words
  */
@@ -295,25 +296,31 @@ function siteWordsAt(
 }
 
 /**
- * The words visitors read in `locale`: for each word, the site's own for the
- * locale or its base language, then the plugin's for either, then English.
+ * The words visitors read in `locale`: for each word, the author's saved
+ * words for the locale or its base language, then the site's `words` option
+ * for either, then the plugin's own for either, then English. A saved word
+ * for one language is never read for another.
  */
 export function visitorWordsFor(
   locale: string | undefined,
-  site: SiteVisitorWords = {}
+  site: SiteVisitorWords = {},
+  saved: SiteVisitorWords = {}
 ): VisitorWords {
   const codes = codesFor(locale);
   const shipped =
     codes
       .map(code => BUILT_IN_VISITOR_WORDS[code])
       .find(words => words !== undefined) ?? BUILT_IN_VISITOR_WORDS.en;
-  const own = codes.flatMap(code => {
-    const words = siteWordsAt(site, code);
-    return words === undefined ? [] : [words];
-  });
+  // Most decisive first: each layer's exact language, then its base language.
+  const own = [saved, site].flatMap(layer =>
+    codes.flatMap(code => {
+      const words = siteWordsAt(layer, code);
+      return words === undefined ? [] : [words];
+    })
+  );
   const keys = Object.keys(shipped) as (keyof VisitorWords)[];
   return keys.reduce<VisitorWords>((words, key) => {
-    // A blank word a site gives is taken as none given.
+    // A blank word given is taken as none given.
     const given = own
       .map(each => each[key])
       .find(word => typeof word === "string" && word.trim() !== "");

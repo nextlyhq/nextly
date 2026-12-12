@@ -252,27 +252,41 @@ async function upsert(
   if (existing !== undefined) {
     // Applied over whatever version is current: the row is the plugin's
     // own bookkeeping, never edited beside it.
-    await ctx.services.collections.updateEntry(slug, existing.id, {
-      ...values,
-      _overwrite: true,
-    });
+    await ctx.services.collections.updateEntry(
+      slug,
+      existing.id,
+      {
+        ...values,
+        _overwrite: true,
+      },
+      { as: "system" }
+    );
     return;
   }
   try {
-    await ctx.services.collections.createEntry(slug, {
-      pathKey: sha256(path),
-      path,
-      ...values,
-    });
+    await ctx.services.collections.createEntry(
+      slug,
+      {
+        pathKey: sha256(path),
+        path,
+        ...values,
+      },
+      { as: "system" }
+    );
   } catch (error) {
     // Another request made the row first: change that one.
     if (!NextlyError.isCode(error, "DUPLICATE")) throw error;
     const made = await readCodePage(ctx, path);
     if (made === undefined) throw error;
-    await ctx.services.collections.updateEntry(slug, made.id, {
-      ...values,
-      _overwrite: true,
-    });
+    await ctx.services.collections.updateEntry(
+      slug,
+      made.id,
+      {
+        ...values,
+        _overwrite: true,
+      },
+      { as: "system" }
+    );
   }
 }
 

@@ -1,7 +1,8 @@
 /**
  * Deleting a media item removes every file stored for it, on every adapter.
  *
- * An upload stores the original and a thumbnail. An item uploaded before image
+ * An upload stores the original, a thumbnail and two admin thumbnails (96
+ * and 320 px, WebP), each recorded by its URL alone. An item uploaded before image
  * sizes were removed also holds its sizes, each a file of its own named in the
  * row's `sizes`, and its delete still removes them. Each file is under a key
  * of its own: on local disk and S3 `YYYY/MM/<uuid>-<name>`,
@@ -195,11 +196,18 @@ describe("deleting a media item", () => {
     onLocalDisk();
     const id = await uploadPhoto();
     const stored = await onDisk();
-    // The original, its thumbnail and its two stored sizes, each in a date
-    // folder: without the folders the case would not reach the defect.
-    expect(stored).toHaveLength(4);
+    // The original, its thumbnail, its two admin thumbnails and its two
+    // stored sizes, each in a date folder: without the folders the case
+    // would not reach the defect.
+    expect(stored).toHaveLength(6);
     expect(stored.every(file => /^\d{4}\/\d{2}\//.test(file))).toBe(true);
-    expect(stored.some(file => file.includes("-thumb_"))).toBe(true);
+    expect(stored.some(file => file.includes("-thumb_photo"))).toBe(true);
+    expect(stored.some(file => file.includes("-thumb_96_photo.webp"))).toBe(
+      true
+    );
+    expect(stored.some(file => file.includes("-thumb_320_photo.webp"))).toBe(
+      true
+    );
 
     const result = await service.deleteMedia(id);
 
@@ -222,7 +230,8 @@ describe("deleting a media item", () => {
         ],
       });
       const id = await uploadPhoto();
-      expect(bucket.files.size).toBe(4);
+      // The original, its thumbnail, its two admin thumbnails and two sizes.
+      expect(bucket.files.size).toBe(6);
 
       const result = await service.deleteMedia(id);
 
@@ -236,7 +245,7 @@ describe("deleting a media item", () => {
   it("leaves nothing of the items deleted in bulk", async () => {
     onLocalDisk();
     const ids = [await uploadPhoto(), await uploadPhoto()];
-    expect(await onDisk()).toHaveLength(8);
+    expect(await onDisk()).toHaveLength(12);
 
     await service.deleteMediaBulk(ids);
 
@@ -603,8 +612,9 @@ describe("a file another item also refers to", () => {
         return result;
       }
     );
-    // The search reads exactly the columns `storedFilesOf` needs, and the
-    // type the resized copies an item can have are read from.
+    // The search reads exactly the columns `storedFilesOf` needs (the
+    // admin thumbnails' URLs among them), and the type the resized copies an
+    // item can have are read from.
     vi.spyOn(db.adapter, "getDrizzle").mockImplementation(relations => {
       const drizzle = getDrizzle(relations);
       return new Proxy(drizzle, {
@@ -616,7 +626,10 @@ describe("a file another item also refers to", () => {
             const read = Object.keys(fields ?? {})
               .sort()
               .join(",");
-            if (read === "filename,mimeType,sizes,thumbnailUrl,url") {
+            if (
+              read ===
+              "filename,mimeType,sizes,thumbnail320Url,thumbnail96Url,thumbnailUrl,url"
+            ) {
               lookedAfterCommit.push(committed);
             }
             return target.select(fields as never);

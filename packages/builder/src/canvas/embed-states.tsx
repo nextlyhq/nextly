@@ -35,7 +35,6 @@ import { Button } from "@nextlyhq/ui";
 import { MonitorPlay } from "lucide-react";
 import * as React from "react";
 
-import type { EditorState } from "../store/editor-state";
 import type { Rect } from "../geometry";
 import {
   designIsWritable,
@@ -43,6 +42,7 @@ import {
   propIsWritable,
 } from "../inspector/inspector";
 import { CANVAS_ROOT_CLASS } from "../shell-state";
+import type { EditorState } from "../store/editor-state";
 
 import { CHROME_ATTRIBUTE } from "./canvas-chrome";
 import { useCanvasFrame } from "./canvas-frame-context";

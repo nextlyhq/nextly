@@ -602,9 +602,9 @@ function TabMatches({
   if (!shown || count === undefined) return null;
   return (
     <span className="nx-pb-design__tab-count">
-      <span className="sr-only">, </span>
+      <span className="nx-sr-only">, </span>
       {count}
-      <span className="sr-only">{count === 1 ? " match" : " matches"}</span>
+      <span className="nx-sr-only">{count === 1 ? " match" : " matches"}</span>
     </span>
   );
 }

@@ -983,6 +983,9 @@ export class MySqlAdapter extends DrizzleAdapter {
         commit() {},
         rollback() {},
         dooms: () => true,
+        // No savepoint of its own, so a savepoint the context set inside it
+        // outlives it.
+        flat: true,
       })
     );
   }

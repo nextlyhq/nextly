@@ -27,20 +27,20 @@ import { Button, detectApplePlatform, Input, Label } from "@nextlyhq/ui";
 import * as React from "react";
 
 import { BindableField } from "../bindings/binding-controls";
-import type { EditorState } from "../store/editor-state";
 import {
   effectShrinksLink,
   LINK_EFFECT_WORDS,
   LINK_HINT_WORDS,
   LINK_NAME_WORDS,
 } from "../glossary/editor-words";
-import { useLiveDraft } from "../store/live-draft";
 import { layerLabel } from "../panels/layers/layers";
 import { keyHint, spokenKeyHint } from "../shell/key-hint";
 import {
   useVisitorUnreadable,
   VisitorUnreadableNote,
 } from "../shell/visitor-unreadable-context";
+import type { EditorState } from "../store/editor-state";
+import { useLiveDraft } from "../store/live-draft";
 
 import { commitOnEnter } from "./commit-on-enter";
 import {

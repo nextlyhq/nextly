@@ -225,6 +225,26 @@ export function sanitizedChange(input: {
   };
 }
 
+/**
+ * The outbox's actor for an actor as a domain names it (`kind`, and an `id`
+ * where it has one): a person as a user, an API key as itself, and anything
+ * the outbox has no kind for (a release, an agent, a plugin-defined person,
+ * the system) as the system. The one mapping, so a workflow move's event and
+ * a release's name the same actor alike.
+ */
+export function outboxActorOf(actor: {
+  kind: string;
+  id?: string;
+}): WebhookActor {
+  if (actor.kind === "person" && actor.id !== undefined) {
+    return { type: "user", id: actor.id };
+  }
+  if (actor.kind === "apiKey" && actor.id !== undefined) {
+    return { type: "apiKey", id: actor.id };
+  }
+  return { type: "system" };
+}
+
 /** Input to {@link buildEnvelope}. All identity/time values are caller-supplied. */
 export interface BuildEnvelopeInput {
   /** ULID; caller-generated so the envelope stays deterministic. */

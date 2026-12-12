@@ -16,6 +16,7 @@ import {
   SETTINGS_NAV,
   isSettingsNavItemActive,
   isSettingsNavItemVisible,
+  settingsPanelSlugs,
   visibleSettingsNav,
   type SettingsNavAccess,
   type SettingsNavGate,
@@ -74,7 +75,7 @@ describe("settings nav table", () => {
 
   it("files each destination under its group, in order", () => {
     expect(shape(superuser)).toEqual([
-      ["Site", ["General", "Email", "Workflows", "Languages"]],
+      ["Site", ["General", "Email", "Workflows", "Languages", "Activity log"]],
       ["People", ["Users", "Roles"]],
       ["Developers", ["API Keys", "Webhooks", "Background Jobs"]],
     ]);
@@ -132,6 +133,7 @@ describe("visibility", () => {
     ["read-users", [["People", ["Users"]]]],
     ["read-roles", [["People", ["Roles"]]]],
     ["manage-background-jobs", [["Developers", ["Background Jobs"]]]],
+    ["read-activity-log", [["Site", ["Activity log"]]]],
   ])(
     "shows a reader holding only %s the groups they can open something in",
     (permission, expected) => {
@@ -157,6 +159,25 @@ describe("visibility", () => {
       g => g.items.map(i => i.id)
     );
     expect(ids).not.toContain("email");
+  });
+
+  it("offers the Activity log after Languages, only to a holder of View activity log", () => {
+    const item = SETTINGS_NAV.find(g => g.id === "site")?.items.at(-1);
+    expect(item).toMatchObject({
+      id: "activity-log",
+      href: ROUTES.SETTINGS_ACTIVITY_LOG,
+      gate: { kind: "permission", permission: "read-activity-log" },
+    });
+    const without = visibleSettingsNav(holding("read-settings")).flatMap(g =>
+      g.items.map(i => i.id)
+    );
+    expect(without).not.toContain("activity-log");
+  });
+
+  it("lets a holder of View activity log alone into Settings", () => {
+    // The panel's slugs decide whether the rail shows Settings and whether
+    // `/admin/settings` opens, so the page is reachable on this grant alone.
+    expect(settingsPanelSlugs()).toContain("read-activity-log");
   });
 
   it("drops the Developers group for a reader who can open none of it", () => {

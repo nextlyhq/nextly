@@ -319,9 +319,15 @@ describe.each(getConfiguredTestDialects())(
         await boot(dialect);
         const id = await approvedPage();
         const state = await readReviewState(stateDb(), pagePart(id));
-        await updateReviewState(stateDb(), pagePart(id), state!.revision, {
-          definitionHash: "an-earlier-definition",
-        });
+        await updateReviewState(
+          stateDb(),
+          pagePart(id),
+          state!.revision,
+          {
+            definitionHash: "an-earlier-definition",
+          },
+          "gated"
+        );
 
         const verdict = await judgeAndSettle(publishing(pages, id));
 
@@ -351,7 +357,8 @@ describe.each(getConfiguredTestDialects())(
               by: "rita",
               at: new Date("2026-11-02T10:00:00.000Z"),
             },
-          }
+          },
+          "gated"
         );
         const banner = { kind: "single", slug: BANNER } as const;
 
@@ -442,7 +449,8 @@ describe.each(getConfiguredTestDialects())(
             tx as unknown as ReviewStatesDb,
             pagePart(id),
             before.revision,
-            { stage: "review", approval: null }
+            { stage: "review", approval: null },
+            "gated"
           );
         });
 

@@ -61,6 +61,7 @@ import { getCoreVersion } from "../../plugins/core-version";
 import { databaseEnvError, printCliError, toCliError } from "../errors";
 import { cliErrorDocsUrl } from "../errors/registry";
 import type { CommandContext, GlobalOptions } from "../program";
+import { recordRunErrorCode } from "../usage-data/run-error";
 import { createCliAdapter, validateDatabaseEnv } from "../utils/adapter";
 import { loadConfig } from "../utils/config-loader";
 import {
@@ -119,6 +120,8 @@ export async function runRepairColumns(
       "../../domains/schema/repair-columns/report-json"
     );
     const cliError = toCliError(error);
+    // The code its document names goes with the run's usage data, as the text shape's would.
+    recordRunErrorCode(cliError.code);
     return {
       document: couldNotRunDocument({
         nextlyVersion: getCoreVersion(),

@@ -67,6 +67,7 @@ import { withJournalMetadata } from "../../../blog-fixture/metadata";
 import { homepageSingle } from "../../../lib/homepage-single";
 import { pagesRoute } from "../../../lib/pages-route";
 import { siteReader } from "../../../lib/site-content";
+import { publicPageSegment } from "../../../lib/public-page-segment";
 import { pathsOrRoot } from "../../../lib/static-params";
 
 /**
@@ -131,4 +132,8 @@ export async function generateStaticParams(): Promise<
 }
 
 export const { generateMetadata } = route;
+// `instant = false`: the route may wait for its page (`lib/public-page-segment`).
+export const { instant } = publicPageSegment(
+  process.env.__NEXT_CACHE_COMPONENTS
+);
 export default route.ContentPage;

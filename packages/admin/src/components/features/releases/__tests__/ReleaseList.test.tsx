@@ -491,7 +491,10 @@ describe("the row menu", () => {
       ])
     );
     render(<ListOnPage />);
-    await user.click(table().getByRole("button", { name: "Row actions" }));
+    // Named for the release it acts on.
+    await user.click(
+      table().getByRole("button", { name: "Actions for Spring launch" })
+    );
     expect(await screen.findByText("Schedule…")).toBeTruthy();
     expect(screen.getByText("Delete…")).toBeTruthy();
     // A draft that may be deleted is not also offered a discard.
@@ -513,7 +516,7 @@ describe("the row menu", () => {
       ])
     );
     render(<ListOnPage />);
-    await user.click(table().getByRole("button", { name: "Row actions" }));
+    await user.click(table().getByRole("button", { name: /^Actions for / }));
     expect(await screen.findByText("Reschedule…")).toBeTruthy();
     expect(screen.getByText("Publish now…")).toBeTruthy();
     expect(screen.getByText("Cancel release…")).toBeTruthy();
@@ -532,7 +535,7 @@ describe("the row menu", () => {
       ])
     );
     render(<ListOnPage />);
-    await user.click(table().getByRole("button", { name: "Row actions" }));
+    await user.click(table().getByRole("button", { name: /^Actions for / }));
     expect(await screen.findByText("Discard…")).toBeTruthy();
     expect(screen.getByText("Open")).toBeTruthy();
   });

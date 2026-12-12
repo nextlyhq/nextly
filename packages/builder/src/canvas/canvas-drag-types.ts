@@ -14,9 +14,9 @@ import type {
 } from "@nextlyhq/blocks-engine";
 import type * as React from "react";
 
+import type { SlotSource } from "../panels/add/inserter";
 import type { EditorState } from "../store/editor-state";
 import type { LockDropRefusal } from "../store/lock-refusal";
-import type { SlotSource } from "../panels/add/inserter";
 
 import type { DropRefusal, DropTarget } from "./drop-targets";
 

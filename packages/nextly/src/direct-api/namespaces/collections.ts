@@ -54,6 +54,7 @@ import {
   createErrorFromSingleResult,
   isNotFoundError,
   mergeConfig,
+  suppliedByCall,
 } from "./helpers";
 import { hiddenFieldRead } from "./hidden-fields";
 
@@ -786,7 +787,9 @@ export async function rewriteField(
   ctx: NextlyContext,
   args: RewriteFieldArgs | RewriteSingleFieldArgs
 ): Promise<MutationResult<FieldRewriteResult>> {
-  const config = mergeConfig(ctx.defaultConfig, args);
+  // Read as the access check reads a call: an `undefined` it forwards keeps
+  // the instance's setting rather than replacing it.
+  const config = mergeConfig(ctx.defaultConfig, suppliedByCall(args));
   // The request is the call's own fields alone: the instance's default
   // language would otherwise reach a shared field, which takes none.
   const request = parseFieldRewrite({
@@ -802,8 +805,8 @@ export async function rewriteField(
   const access = accessOptions(config);
   const caller = {
     user: access.user,
-    // Trusted unless the call says otherwise, as every Direct API call is.
-    overrideAccess: access.overrideAccess !== false,
+    // Trusted only where asked, as every Direct API call is.
+    overrideAccess: access.overrideAccess === true,
     authenticatedScope: access.authenticatedScope,
   };
   // A Single's rewrite goes through the Single's own write path.

@@ -16,6 +16,7 @@ import type {
 import type {
   CreateWebhookInput,
   CreatedWebhook,
+  ResendMissedEventsResult,
   RotateWebhookInput,
   UpdateWebhookInput,
   WebhookEndpointSummary,
@@ -139,6 +140,34 @@ export async function testEndpoint(id: string): Promise<WebhookTestResult> {
   };
 }
 
+/**
+ * Resend the events an endpoint missed while the site had it disabled after
+ * failing, once, as new deliveries. Offered after a person enables it again;
+ * answering ends the offer. 409 while it is still disabled or with no offer.
+ */
+async function resendMissedEvents(
+  id: string
+): Promise<ResendMissedEventsResult> {
+  const result = await fetcher<MutationResponse<ResendMissedEventsResult>>(
+    `/webhooks/${id}/missed-events/resend`,
+    { method: "POST" },
+    true
+  );
+  return result.item;
+}
+
+/**
+ * Decline that offer: nothing is resent and the offer ends. 409 while the
+ * endpoint is still disabled or with no offer.
+ */
+async function declineMissedEvents(id: string): Promise<void> {
+  await fetcher<ActionResponse<{ id: string }>>(
+    `/webhooks/${id}/missed-events/decline`,
+    { method: "POST" },
+    true
+  );
+}
+
 /** The type of {@link webhookApi}. */
 type WebhookApiType = {
   readonly listWebhooks: typeof listWebhooks;
@@ -151,6 +180,8 @@ type WebhookApiType = {
   readonly expireOldSecrets: typeof expireOldSecrets;
   readonly revealSecret: typeof revealSecret;
   readonly testEndpoint: typeof testEndpoint;
+  readonly resendMissedEvents: typeof resendMissedEvents;
+  readonly declineMissedEvents: typeof declineMissedEvents;
 };
 
 export const webhookApi: WebhookApiType = {
@@ -164,4 +195,6 @@ export const webhookApi: WebhookApiType = {
   expireOldSecrets,
   revealSecret,
   testEndpoint,
+  resendMissedEvents,
+  declineMissedEvents,
 } as const;

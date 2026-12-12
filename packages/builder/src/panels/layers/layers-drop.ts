@@ -54,13 +54,13 @@ import {
 import { movingSubtree } from "../../canvas/drop-targets";
 import { indentSlot } from "../../canvas/keyboard-move";
 import type { Point } from "../../geometry";
+import type { BuilderOp, OpPosition, SlotAddress } from "../../op-vocabulary";
 import {
   lockedBlockWording,
   lockRefusalWording,
   type LockRefusalFacts,
 } from "../../store/lock-refusal";
 import { lockBlockingMove } from "../../store/locking";
-import type { BuilderOp, OpPosition, SlotAddress } from "../../op-vocabulary";
 
 import { pathTo } from "./layers";
 

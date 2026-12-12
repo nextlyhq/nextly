@@ -148,7 +148,9 @@ const rowOf = (page: Page, title: string) =>
 
 /** The labels in `title`'s row menu, read and then closed. */
 async function rowMenu(page: Page, title: string): Promise<string[]> {
-  await rowOf(page, title).getByRole("button", { name: "Row actions" }).click();
+  await rowOf(page, title)
+    .getByRole("button", { name: /^Actions for / })
+    .click();
   const menu = page.getByRole("menu");
   await expect(menu).toBeVisible();
   const labels = (await menu.getByRole("menuitem").allTextContents()).map(
@@ -259,7 +261,7 @@ for (const theme of ["light", "dark"] as const satisfies readonly Theme[]) {
     await gotoAdmin(page, "/collections/posts", theme);
 
     await rowOf(page, DRAFT_TITLE)
-      .getByRole("button", { name: "Row actions" })
+      .getByRole("button", { name: /^Actions for / })
       .click();
     await page.getByRole("menuitem", { name: "Fixture: inspect" }).click();
 

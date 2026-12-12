@@ -305,6 +305,13 @@ function extractFieldFunctions(
     if (nestedMap) {
       out.fields = nestedMap;
       hasAny = true;
+    } else if (hasAny) {
+      // The container's own functions registered above, with nothing
+      // function-bearing below it: the entry stays a container in the map, so
+      // a caller asking what hides inside containers sees this one too. Empty
+      // walks descend into nothing, and a container without functions of its
+      // own still registers no entry at all.
+      out.fields = {};
     }
   }
 

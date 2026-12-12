@@ -319,6 +319,17 @@
   white-space: nowrap;
 }
 
+/*
+ * In a style row, the Font's value counts for nothing in the least room the
+ * row needs, as a list's chosen value doesn't (\`style-inspector.css\`): a
+ * font named by its role ("Headings font (Bebas Neue)") made the field that
+ * wide at the panel's narrowest, and "Font family" beside it was cut.
+ */
+.nx-style-inspector .nx-font-pick__value {
+  flex: 1 1 0;
+  inline-size: 0;
+}
+
 .nx-font-pick__value[data-placeholder],
 .nx-font-pick[data-unknown] .nx-font-pick__value {
   color: var(--nx-muted-foreground);

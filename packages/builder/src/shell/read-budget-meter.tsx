@@ -40,11 +40,11 @@ import {
 import * as React from "react";
 
 import type { CanvasRegion } from "../canvas/canvas-regions";
-import type { EditorState } from "../store/editor-state";
 import { PAGE_LOADS_WORDS } from "../glossary/words";
 import { blockNameOf, type ComponentTitleOf } from "../panels/layers/layers";
 import { BuilderPopoverContent } from "../popups/builder-popover";
 import { BUILDER_TOKENS_CLASS } from "../shell-state";
+import type { EditorState } from "../store/editor-state";
 
 import {
   COUNT_FAILED_NAME,

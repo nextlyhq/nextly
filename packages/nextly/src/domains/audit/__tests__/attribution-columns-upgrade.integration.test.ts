@@ -72,8 +72,26 @@ interface Db {
   };
 }
 
+/**
+ * The Activity log read's indexes over these columns, on both trails: an
+ * install from before the columns had none of them either.
+ */
+const READ_INDEXES: [table: string, index: string][] = [
+  ["activity_log", "idx_activity_log_door"],
+  ["audit_log", "idx_audit_log_agent_name"],
+  ["audit_log", "idx_audit_log_agent_session"],
+  ["audit_log", "idx_audit_log_door"],
+];
+
 /** An install from before the columns: the current schema without them. */
 async function removeAttributionSchema(fresh: FreshDatabase): Promise<void> {
+  for (const [table, index] of READ_INDEXES) {
+    await fresh.exec(
+      fresh.dialect === "mysql"
+        ? `DROP INDEX ${index} ON ${table}`
+        : `DROP INDEX ${index}`
+    );
+  }
   for (const index of ACTIVITY_INDEXES) {
     await fresh.exec(
       fresh.dialect === "mysql"
@@ -123,6 +141,9 @@ async function expectAgentIndexes(fresh: FreshDatabase): Promise<void> {
   expect(
     await fresh.indexColumnsOf("activity_log", "idx_activity_log_agent_session")
   ).toEqual(["agent_session_id", "created_at"]);
+  for (const [table, index] of READ_INDEXES) {
+    expect(await fresh.indexesOf(table)).toContain(index);
+  }
 }
 
 /** An app with no migration files, so only the core phase has work to do. */

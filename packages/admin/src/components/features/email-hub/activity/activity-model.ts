@@ -40,6 +40,9 @@ export interface ActivityRow {
   erased: boolean;
 }
 
+/** Why a held queued email waits, in the list and its sheet. */
+export const HELD_DETAIL = "Nothing is sent while the site is held.";
+
 /** What the outcome filter offers: a delivery's two, and queued email's states. */
 export type OutcomeFilter =
   | "any"
@@ -48,6 +51,7 @@ export type OutcomeFilter =
   | "waiting"
   | "retrying"
   | "sending"
+  | "held"
   | "cancelled";
 
 /** The outcome filter's choices, in the order it offers them. */
@@ -61,6 +65,7 @@ export const OUTCOME_FILTERS: ReadonlyArray<{
   { value: "retrying", label: "Retrying" },
   { value: "waiting", label: "Waiting" },
   { value: "sending", label: "Sending" },
+  { value: "held", label: "Held" },
   { value: "cancelled", label: "Cancelled" },
 ];
 
@@ -227,6 +232,9 @@ export function whatHappened(row: ActivityRow, now: Date): WhatHappened {
       return { title: dueText(row.nextAttemptAt, now, "First attempt") };
     case "sending":
       return { title: "With the provider now" };
+    // Held stays as it is until a person chooses: no attempt is due.
+    case "held":
+      return { title: "Held", detail: HELD_DETAIL };
     case "sent":
       return { title: "Sent" };
     case "retrying": {
@@ -258,6 +266,9 @@ export function outcomeBadge(row: ActivityRow): {
       return { label: "Retrying", variant: "warning" };
     case "sending":
       return { label: "Sending", variant: "info" };
+    // Red, as held is everywhere in the admin.
+    case "held":
+      return { label: "Held", variant: "destructive" };
     case "waiting":
       return { label: "Waiting", variant: "default" };
     case "cancelled":

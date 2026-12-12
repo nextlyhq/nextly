@@ -26,7 +26,7 @@ const WORKFLOWS_PAGE = {
 
 /** Where a developer reads how workflows are defined and what the API offers. */
 const WORKFLOWS_DOCS =
-  "https://nextlyhq.com/docs/api-reference/rest-api#workflows-experimental";
+  "https://nextlyhq.com/docs/api-reference/rest-api#workflows";
 
 export const WorkflowsContent: React.FC = () => {
   const { data, error, refetch } = useWorkflows();

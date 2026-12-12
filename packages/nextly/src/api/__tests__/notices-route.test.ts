@@ -25,6 +25,9 @@ const { requireAuthentication, service } = vi.hoisted(() => ({
     markUnread: vi.fn(async () => 1),
     markDone: vi.fn(async () => 5),
     markUndone: vi.fn(async () => 6),
+    settingsOf: vi.fn(async () => [{ kind: "workflows.assigned" }]),
+    updateSetting: vi.fn(async () => ({ kind: "workflows.assigned" })),
+    resetSettings: vi.fn(async () => 3),
     kinds: vi.fn(async () => [
       { key: "workflows.assigned", label: "Assigned to you", tab: "for-you" },
     ]),
@@ -44,10 +47,13 @@ const {
   getNotices,
   getNoticeCount,
   getNoticeKinds,
+  getNoticeSettings,
   markNoticesDone,
   markNoticesRead,
   markNoticesUndone,
   markNoticesUnread,
+  resetNoticeSettings,
+  updateNoticeSetting,
 } = await import("../notices");
 
 const session = { userId: "alice", authMethod: "session" };
@@ -62,11 +68,21 @@ beforeEach(() => {
 
 const get = (path: string) =>
   new Request(`https://example.test/api/notices${path}`);
-const post = (body: unknown, path = "read") =>
+const post = (body: unknown, path = "read", method = "POST") =>
   new Request(`https://example.test/api/notices/${path}`, {
-    method: "POST",
+    method,
     body: JSON.stringify(body),
     headers: { "Content-Type": "application/json" },
+  });
+const settings = (method: string, body?: unknown) =>
+  new Request("https://example.test/api/notices/settings", {
+    method,
+    ...(body === undefined
+      ? {}
+      : {
+          body: JSON.stringify(body),
+          headers: { "Content-Type": "application/json" },
+        }),
   });
 
 describe("/api/notices", () => {
@@ -310,6 +326,51 @@ describe("/api/notices", () => {
     expect(service.markRead).not.toHaveBeenCalled();
   });
 
+  it("reads, changes and resets the signed-in person's notification settings, whatever the request names", async () => {
+    const read = await getNoticeSettings(
+      new Request("https://example.test/api/notices/settings?userId=bob")
+    );
+    expect(read.status).toBe(200);
+    expect(await read.json()).toMatchObject({
+      items: [{ kind: "workflows.assigned" }],
+    });
+    expect(read.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(service.settingsOf.mock.calls).toEqual([["alice"]]);
+
+    const changed = await updateNoticeSetting(
+      settings("PATCH", { kind: "workflows.assigned", email: false })
+    );
+    expect(changed.status).toBe(200);
+    expect(await changed.json()).toMatchObject({
+      item: { kind: "workflows.assigned" },
+    });
+    expect(service.updateSetting.mock.calls).toEqual([
+      ["alice", "workflows.assigned", { email: false }],
+    ]);
+
+    const reset = await resetNoticeSettings(settings("DELETE"));
+    expect(await reset.json()).toMatchObject({ reset: 3 });
+    expect(service.resetSettings.mock.calls).toEqual([["alice"]]);
+  });
+
+  it.each([
+    [
+      "another person's id",
+      { kind: "workflows.assigned", email: false, userId: "bob" },
+    ],
+    ["no switch", { kind: "workflows.assigned" }],
+    ["no kind", { email: false }],
+    [
+      "a switch that is not true or false",
+      { kind: "workflows.assigned", email: "off" },
+    ],
+  ])("refuses a settings change naming %s", async (_, body) => {
+    expect((await updateNoticeSetting(settings("PATCH", body))).status).toBe(
+      400
+    );
+    expect(service.updateSetting).not.toHaveBeenCalled();
+  });
+
   it("refuses an API key on every route, before reading anything", async () => {
     // Notices are a person's own inbox in the admin; a key has none.
     requireAuthentication.mockResolvedValue({
@@ -320,6 +381,11 @@ describe("/api/notices", () => {
       await getNotices(get("")),
       await getNoticeCount(get("/count")),
       await getNoticeKinds(get("/kinds")),
+      await getNoticeSettings(get("/settings")),
+      await updateNoticeSetting(
+        settings("PATCH", { kind: "workflows.assigned", email: false })
+      ),
+      await resetNoticeSettings(settings("DELETE")),
       await getNotices(get("?tab=done&kind=workflows.assigned&unread=true")),
       await markNoticesRead(post({ all: true })),
       await markNoticesRead(post({ all: true, tab: "alerts" })),
@@ -335,6 +401,9 @@ describe("/api/notices", () => {
     expect(service.find).not.toHaveBeenCalled();
     expect(service.counts).not.toHaveBeenCalled();
     expect(service.kinds).not.toHaveBeenCalled();
+    expect(service.settingsOf).not.toHaveBeenCalled();
+    expect(service.updateSetting).not.toHaveBeenCalled();
+    expect(service.resetSettings).not.toHaveBeenCalled();
     expect(service.markRead).not.toHaveBeenCalled();
     expect(service.markUnread).not.toHaveBeenCalled();
     expect(service.markDone).not.toHaveBeenCalled();

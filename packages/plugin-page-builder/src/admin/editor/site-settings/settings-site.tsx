@@ -147,19 +147,20 @@ export function SiteSettingsDialog({
         }
       >
         <DialogContent
-          className="flex h-[min(85vh,720px)] max-w-[680px] flex-col gap-0 p-0"
+          // The builder's tokens, which site code and Advanced are drawn with.
+          className="nx-builder-tokens nx-pb-site-settings"
           // The site's own fields (the breakpoints, the code).
           onKeyDown={keepEnterFromThePage}
         >
-          <DialogHeader className="px-6 pt-6">
+          <DialogHeader className="nx-pb-site-settings__header">
             <DialogTitle>Site settings</DialogTitle>
-            <DialogDescription className="sr-only">
+            <DialogDescription className="nx-sr-only">
               {
                 "The site's screen sizes and code, which apply to the live site at once."
               }
             </DialogDescription>
           </DialogHeader>
-          <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
+          <div className="nx-pb-site-settings__body">
             <SiteTab
               site={site}
               breakpoints={breakpoints}
@@ -320,9 +321,9 @@ function SiteTab({
 }): JSX.Element | null {
   if (site.data === undefined) {
     return site.error === null ? null : (
-      <div className="flex items-center gap-3 pt-4 text-sm">
+      <div className="nx-pb-site-tab__failed">
         <AlertCircle
-          className="size-4 shrink-0 text-destructive"
+          className="nx-pb-setting__icon nx-pb-setting__icon--fixed nx-pb-site-tab__failed-icon"
           aria-hidden="true"
         />
         <span>{"The site's settings could not be loaded."}</span>
@@ -428,23 +429,23 @@ function SiteSettings({
     },
   };
   return (
-    <div className="space-y-6 pt-2">
+    <div className="nx-pb-site-tab">
       <Alert variant="warning">
-        <TriangleAlert className="size-4" aria-hidden="true" />
+        <TriangleAlert className="nx-pb-setting__icon" aria-hidden="true" />
         <AlertDescription>
           Changes here apply to the live site immediately.
         </AlertDescription>
       </Alert>
       <section
         aria-labelledby="settings-breakpoints-title"
-        className="space-y-2"
+        className="nx-pb-page-settings__section"
         // Kept mounted while the code is open, so a breakpoint draft stays.
         hidden={codeOpen}
       >
-        <h3 id="settings-breakpoints-title" className="text-sm font-semibold">
+        <h3 id="settings-breakpoints-title" className="nx-pb-setting__title">
           {SCREEN_SIZE_WORDS.screenSizes}
         </h3>
-        <p className="text-sm text-muted-foreground">
+        <p className="nx-pb-setting__note">
           Widths your styles can change at. Each applies at that width and
           below.
         </p>
@@ -636,13 +637,13 @@ function SiteDefaultLine({ read }: { read: SiteSettingsRead }): JSX.Element {
   return (
     <section
       aria-label="Site default header & footer"
-      className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-sm"
+      className="nx-pb-site-default"
     >
       <p>
-        <span className="text-muted-foreground">
+        <span className="nx-pb-site-default__label">
           Site default header & footer:
         </span>{" "}
-        <span className="font-medium">{name}</span>
+        <span className="nx-pb-site-default__name">{name}</span>
       </p>
       {openSets !== null ? (
         // In the text colour, underlined, as is the link below: the primary
@@ -651,7 +652,7 @@ function SiteDefaultLine({ read }: { read: SiteSettingsRead }): JSX.Element {
         <button
           type="button"
           onClick={openSets}
-          className="text-sm font-medium text-foreground underline underline-offset-4"
+          className="nx-pb-site-default__link"
         >
           Change in Pages ▸ Header & footer
         </button>
@@ -660,10 +661,10 @@ function SiteDefaultLine({ read }: { read: SiteSettingsRead }): JSX.Element {
           href={href}
           target="_blank"
           rel="noopener noreferrer"
-          className="text-sm font-medium text-foreground underline underline-offset-4"
+          className="nx-pb-site-default__link"
         >
           Change in Pages ▸ Header & footer
-          <span className="sr-only"> (opens in a new tab)</span>
+          <span className="nx-sr-only"> (opens in a new tab)</span>
         </a>
       )}
     </section>

@@ -34,6 +34,7 @@ import {
   type TurnIntoPlan,
 } from "@nextlyhq/blocks-engine";
 
+import { blockLabel } from "../panels/add/inserter-catalog";
 import {
   lockedBlockWording,
   lockRefusalWording,
@@ -41,7 +42,6 @@ import {
 } from "../store/lock-refusal";
 import { lockBlockingDelete } from "../store/locking";
 import { refusalAnnouncement } from "../store/move-refusal";
-import { blockLabel } from "../panels/add/inserter-catalog";
 
 import { placementWording } from "./drag-refusal";
 

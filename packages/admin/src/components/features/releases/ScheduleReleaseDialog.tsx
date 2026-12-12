@@ -38,6 +38,7 @@ import { useReturnFocusOnClose } from "./dialog-opener";
 import { blockerSummary } from "./release-blockers";
 import { describeHiddenNeedFix, hiddenTotal } from "./release-hidden";
 import { instantFor, readerZone } from "./release-timezone";
+import { ScheduledWorkScheduleNote } from "./ScheduledWorkWarnings";
 import { ScheduleMomentField } from "./ScheduleMomentField";
 import { useMinuteClock } from "./useMinuteClock";
 
@@ -207,6 +208,10 @@ export function ScheduleReleaseDialog({
               }
               autoFocus
             />
+
+            {/* Said before the schedule is confirmed, and blocking nothing:
+                the release is kept and goes out once scheduled work runs. */}
+            <ScheduledWorkScheduleNote />
 
             <ScheduleNotices
               inThePast={inThePast}

@@ -39,9 +39,9 @@ import {
   type RetiredExposures,
 } from "@nextlyhq/blocks-engine";
 
-import type { EditorState } from "../../store/editor-state";
 import { fieldLabel, propLabel } from "../../inspector/inspector";
 import type { BuilderOp } from "../../op-vocabulary";
+import type { EditorState } from "../../store/editor-state";
 import { blockLabel } from "../add/inserter";
 
 /**

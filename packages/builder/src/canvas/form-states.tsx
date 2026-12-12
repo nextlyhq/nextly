@@ -29,7 +29,6 @@ import { walkNodes } from "@nextlyhq/blocks-engine";
 import { Select, SelectContent, SelectTrigger } from "@nextlyhq/ui";
 import * as React from "react";
 
-import type { EditorState } from "../store/editor-state";
 import type { Rect } from "../geometry";
 import type {
   ContentServices,
@@ -49,6 +48,7 @@ import {
 } from "../inspector/content/form-source-control";
 import { lockViewOf, propIsWritable, propPatch } from "../inspector/inspector";
 import { CANVAS_ROOT_CLASS } from "../shell-state";
+import type { EditorState } from "../store/editor-state";
 
 import { CHROME_ATTRIBUTE } from "./canvas-chrome";
 import { useCanvasFrame } from "./canvas-frame-context";

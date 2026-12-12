@@ -20,10 +20,11 @@ import {
 } from "@admin/components/shared/loading-frame/outlines";
 import { toast } from "@admin/components/ui";
 import {
-  resolvePluginColumns,
   type DataTableSelection,
   type NextlyColumn,
+  resolvePluginColumns,
   type RowAction,
+  rowActionsName,
 } from "@admin/components/ui/table/data-table";
 import {
   HeldPluginRegistrations,
@@ -440,6 +441,7 @@ export default function UserTable(): JSX.Element {
           primaryColumn="name"
           selection={selection}
           rowActions={rowActions}
+          rowActionsLabel={user => rowActionsName(user.name || user.email)}
           registryKey={USERS_LIST}
           ariaLabel="Users table"
           pagination={

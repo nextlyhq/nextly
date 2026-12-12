@@ -6,14 +6,17 @@
  * resolve them.
  */
 
+import { EMAIL_NOT_SENDING_NOTICE } from "../../domains/email/email-not-sending";
 import { EmailErrorCode } from "../../domains/email/errors";
 import { activeEmailRetention } from "../../domains/email/retention-config";
 import { getAttachmentLimits } from "../../domains/email/services/attachment-limits";
 import { EmailDeliveryService } from "../../domains/email/services/email-delivery-service";
 import type { EmailAttachmentSource } from "../../domains/email/services/email-service";
+import { siteHeldGate } from "../../domains/environments/held/gate";
 import { readStoredFile } from "../../domains/files/stored-files";
 import type { JobRegistry } from "../../domains/jobs/job-registry";
 import { runJobNow } from "../../domains/jobs/jobs-runner";
+import { registerNoticeKind } from "../../domains/notices/notice-kinds";
 import { MetaRetentionGate } from "../../domains/retention/gate";
 import {
   buildRetentionRunner,
@@ -88,6 +91,10 @@ export function asAttachmentReadError(
 
 export function registerEmailServices(ctx: RegistrationContext): void {
   const { adapter, logger, config, storage } = ctx;
+
+  // The alert raised while the site's email isn't going out. Registered with
+  // the feature, so no boot can find email stuck without being able to say so.
+  registerNoticeKind(EMAIL_NOT_SENDING_NOTICE);
 
   // EmailDeliveryService — the durable record of what was sent. Registered
   // first because the provider service resolves it for test sends.
@@ -241,7 +248,9 @@ export function registerEmailServices(ctx: RegistrationContext): void {
       // A queued email's first attempt: its job, run now through the same
       // claim a jobs trigger takes, so the two never attempt it twice.
       jobId =>
-        runJobNow(adapter, container.get<JobRegistry>("jobRegistry"), jobId)
+        runJobNow(adapter, container.get<JobRegistry>("jobRegistry"), jobId),
+      // Asked in front of every send: a held site keeps each email unsent.
+      siteHeldGate
     );
   });
 }

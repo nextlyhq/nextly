@@ -89,6 +89,27 @@ describe("a slug that became reserved in this version", () => {
       "content-releases",
       "background-jobs",
       "email-deliveries",
+      "activity-log",
     ]);
+  });
+
+  it("tells an `activity-log` owner the rule changed too", () => {
+    // Read where an operator meets it, a Single as well as a collection: the
+    // name became reserved when the Activity log gained its own permission.
+    for (const result of [
+      validateCollectionConfig({
+        slug: "activity-log",
+        fields: [{ name: "title", type: "text" }],
+      } as unknown as CollectionConfig),
+      validateSingleConfig({
+        slug: "activity-log",
+        fields: [{ name: "title", type: "text" }],
+      } as unknown as SingleConfig),
+    ]) {
+      const message = reservedError(result.errors.map(e => e.message));
+      expect(message).toContain("became a reserved system resource");
+      expect(message).toContain("read-activity-log");
+      expect(message).toContain("must rename it");
+    }
   });
 });

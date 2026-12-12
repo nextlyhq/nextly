@@ -30,9 +30,11 @@ import {
 } from "@nextlyhq/plugin-sdk/admin";
 
 import { FORM_EDITOR_VIEW, FORM_PAGES_CELL } from "../form-pages";
+import { VISITOR_WORDS_PAGE } from "../visitor-words-contract";
 
 import { FormPagesCell } from "./components/placements/FormPagesCell";
 import { SubmissionsView } from "./components/submissions/SubmissionsView";
+import { VisitorWordsPage } from "./components/visitor-words/VisitorWordsPage";
 import { FormBuilderView } from "./FormBuilderView";
 import { SubmissionPage } from "./SubmissionPage";
 
@@ -45,6 +47,8 @@ export {
   FormPagesCell,
   type FormPagesCellProps,
 } from "./components/placements/FormPagesCell";
+// The Forms section's Visitor words screen, at the path its page declares.
+export { VisitorWordsPage } from "./components/visitor-words/VisitorWordsPage";
 
 // ============================================================================
 // Dashboard Widgets
@@ -120,4 +124,5 @@ registerComponents({
   [SUBMISSIONS_VIEW_PATH]: SubmissionsView,
   [SUBMISSION_PAGE_PATH]: SubmissionPage,
   [FORM_PAGES_CELL]: FormPagesCell,
+  [VISITOR_WORDS_PAGE.component]: VisitorWordsPage,
 });

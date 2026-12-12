@@ -32,6 +32,7 @@ import type { JSX } from "react";
 import { useEffect, useId, useState } from "react";
 
 import { Pagination } from "@admin/components/shared/pagination";
+import { Link } from "@admin/components/ui/link";
 import { PAGINATION } from "@admin/constants/pagination";
 import { cn } from "@admin/lib/utils";
 
@@ -44,6 +45,7 @@ import type {
   Notice,
   ReceivableKind,
 } from "./notices-api";
+import { NOTIFICATION_SETTINGS_HREF } from "./settings/notification-settings-href";
 import { MAX_CHOSEN, useInboxSelection } from "./useInboxSelection";
 import {
   tabCount,
@@ -132,7 +134,17 @@ export function InboxPage(): JSX.Element {
 
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-sm text-muted-foreground">{INBOX_RULES}</p>
+      <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+        <span>{INBOX_RULES}</span>
+        {/* Underlined in the text's own colour, as the admin's links are:
+            a site's primary colour need not read at AA as small text. */}
+        <Link
+          href={NOTIFICATION_SETTINGS_HREF}
+          className="rounded-sm font-medium text-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          Notification settings
+        </Link>
+      </p>
       <Root
         value={view}
         onValueChange={value => {

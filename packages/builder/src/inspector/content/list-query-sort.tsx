@@ -32,8 +32,8 @@ import {
 import { GripVertical, MoreHorizontal, Plus } from "lucide-react";
 import * as React from "react";
 
-import { ChoiceList } from "../../shared/choice-list";
 import { BuilderPopoverContent } from "../../popups/builder-popover";
+import { ChoiceList } from "../../shared/choice-list";
 
 import { LoopPicker } from "./collection-loop-controls";
 import type { LoopListField } from "./content-controls";

@@ -90,11 +90,11 @@ export function PageGeneral({
   });
   const home = useIsHomePage(address?.page);
   return (
-    <div className="space-y-6">
+    <div className="nx-pb-page-settings__tab">
       {home && address !== null ? (
         <HomepageIdentity fieldName={fieldName} address={address} open={open} />
       ) : identity === null && address === null ? null : (
-        <section className="space-y-2">
+        <section className="nx-pb-page-settings__section">
           {identity}
           {address === null ? null : (
             <NestedAddressHint address={address} open={open} />
@@ -103,7 +103,7 @@ export function PageGeneral({
       )}
       {headerFooter}
       {holdsHiddenCode ? (
-        <p className="text-sm text-muted-foreground" data-page-code-line="">
+        <p className="nx-pb-setting__note" data-page-code-line="">
           {PAGE_CODE_HIDDEN_LINE}
         </p>
       ) : null}
@@ -142,9 +142,9 @@ export function DocumentGeneral({
 }: Pick<PageGeneralProps, "fieldName" | "share" | "place">): JSX.Element {
   const fields = useEntryFieldsPanel(fieldName, { presentation: "dialog" });
   return (
-    <div className="space-y-6">
+    <div className="nx-pb-page-settings__tab">
       {fields === null ? null : (
-        <section className="space-y-2">{fields}</section>
+        <section className="nx-pb-page-settings__section">{fields}</section>
       )}
       <SearchPlace
         place={place}
@@ -171,9 +171,9 @@ function NestedAddressHint({
   const path = useSavedAddress(address, open).data?.path;
   if (path === null || path === undefined) return null;
   return (
-    <p className="text-xs text-muted-foreground" data-nested-address-hint="">
+    <p className="nx-pb-setting__hint" data-nested-address-hint="">
       To put this page beneath another, use / in its address, as in{" "}
-      <span className="font-mono">docs/getting-started</span>.
+      <span className="nx-pb-setting__mono">docs/getting-started</span>.
     </p>
   );
 }
@@ -207,24 +207,28 @@ function HomepageIdentity({
   });
   const path = useSavedAddress(address, open).data?.path ?? null;
   return (
-    <section className="space-y-2" data-homepage-address="">
+    <section className="nx-pb-page-settings__section" data-homepage-address="">
       {title}
-      <div role="group" aria-labelledby="homepage-address" className="pt-3">
-        <p id="homepage-address" className="text-sm font-medium">
+      <div
+        role="group"
+        aria-labelledby="homepage-address"
+        className="nx-pb-page-settings__home"
+      >
+        <p id="homepage-address" className="nx-pb-setting__label">
           Address
         </p>
-        <p className="flex items-center gap-2 pt-1 text-sm">
-          <span className="font-mono">/</span>
+        <p className="nx-pb-page-settings__home-address">
+          <span className="nx-pb-setting__mono">/</span>
           <Badge variant="outline">{HOMEPAGE_BADGE}</Badge>
         </p>
         {path === null || path === "/" ? null : (
-          <p className="pt-1 text-xs text-muted-foreground">
+          <p className="nx-pb-setting__hint nx-pb-page-settings__home-line">
             {homePageAddressLine(path)}
           </p>
         )}
       </div>
       {own}
-      <p className="text-xs text-muted-foreground">{OWN_ADDRESS_NOTE}</p>
+      <p className="nx-pb-setting__hint">{OWN_ADDRESS_NOTE}</p>
     </section>
   );
 }
@@ -235,15 +239,18 @@ function HomepageIdentity({
  */
 function ShareSection({ share }: { share: SharePreview }): JSX.Element {
   return (
-    <section aria-labelledby="settings-share-title" className="space-y-2">
-      <h3 id="settings-share-title" className="text-sm font-semibold">
+    <section
+      aria-labelledby="settings-share-title"
+      className="nx-pb-page-settings__section"
+    >
+      <h3 id="settings-share-title" className="nx-pb-setting__title">
         Search and sharing
       </h3>
       <SharePreviewCard share={share} />
-      <p className="text-xs text-muted-foreground">
+      <p className="nx-pb-setting__hint">
         {"Approximate: your site's metadata may differ."}
       </p>
-      <p className="text-sm text-muted-foreground">
+      <p className="nx-pb-setting__note">
         {
           "Built from this page's title, first heading and first image. The SEO plugin lets you set them yourself."
         }
@@ -255,27 +262,24 @@ function ShareSection({ share }: { share: SharePreview }): JSX.Element {
 /** How a shared link would look: image, title and description. */
 function SharePreviewCard({ share }: { share: SharePreview }): JSX.Element {
   return (
-    <figure
-      aria-label="Share preview"
-      className="max-w-[420px] overflow-hidden rounded-md border border-border"
-    >
+    <figure aria-label="Share preview" className="nx-pb-share-card">
       {share.image === undefined ? null : share.image.kind === "url" ? (
         <img
           src={adminMediaSrc(share.image.url)}
           alt=""
-          className="h-40 w-full border-b border-border object-cover"
+          className="nx-pb-share-card__image"
         />
       ) : (
-        <div className="flex h-40 items-center justify-center border-b border-border bg-muted text-xs text-muted-foreground">
+        <div className="nx-pb-share-card__no-image">
           {share.image.kind === "media"
             ? "Image from the media library"
             : "Image from another site"}
         </div>
       )}
-      <figcaption className="grid gap-0.5 px-3 py-2.5">
-        <span className="text-sm font-semibold">{share.title}</span>
+      <figcaption className="nx-pb-share-card__caption">
+        <span className="nx-pb-setting__title">{share.title}</span>
         {share.description === undefined ? null : (
-          <span className="line-clamp-2 text-sm text-muted-foreground">
+          <span className="nx-pb-setting__note nx-pb-share-card__description">
             {share.description}
           </span>
         )}

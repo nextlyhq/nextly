@@ -100,7 +100,10 @@ export async function ensureSuperAdmin(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Nextly instance from getNextly() has dynamic shape
   nextly: any
 ): Promise<{ created: number }> {
-  const existing = await nextly.users.findOne({ search: DEV_USER.email });
+  const existing = await nextly.users.findOne({
+    overrideAccess: true,
+    search: DEV_USER.email,
+  });
   if (existing) return { created: 0 };
 
   // Bootstrap permissions + super-admin via the framework's documented
@@ -123,6 +126,7 @@ async function seedCategories(nextly: any, data: SeedData) {
   let created = 0;
   for (const c of data.categories) {
     const existing = await nextly.find({
+      overrideAccess: true,
       collection: "categories",
       where: { slug: { equals: c.slug } },
       limit: 1,
@@ -132,6 +136,7 @@ async function seedCategories(nextly: any, data: SeedData) {
       continue;
     }
     const result = await nextly.create({
+      overrideAccess: true,
       collection: "categories",
       data: c,
     });
@@ -147,6 +152,7 @@ async function seedTags(nextly: any, data: SeedData) {
   let created = 0;
   for (const t of data.tags) {
     const existing = await nextly.find({
+      overrideAccess: true,
       collection: "tags",
       where: { slug: { equals: t.slug } },
       limit: 1,
@@ -156,6 +162,7 @@ async function seedTags(nextly: any, data: SeedData) {
       continue;
     }
     const result = await nextly.create({
+      overrideAccess: true,
       collection: "tags",
       data: t,
     });
@@ -174,7 +181,11 @@ async function seedMedia(nextly: any, filenames: string[]) {
     // dedicated nextly.media namespace - nextly.find({ collection: "media" })
     // routes through the dynamic-collections handler which only knows
     // about user-defined collections from nextly.config.ts.
-    const existing = await nextly.media.find({ search: filename, limit: 1 });
+    const existing = await nextly.media.find({
+      overrideAccess: true,
+      search: filename,
+      limit: 1,
+    });
     const matched = existing.items.find(
       (m: { filename?: string }) => m.filename === filename
     );
@@ -184,6 +195,7 @@ async function seedMedia(nextly: any, filenames: string[]) {
     }
     const buffer = await fs.readFile(path.join(SEED_DIR, "media", filename));
     const media = await nextly.media.upload({
+      overrideAccess: true,
       file: {
         data: buffer,
         name: filename,
@@ -209,6 +221,7 @@ async function seedPosts(
   let created = 0;
   for (const p of data.posts) {
     const existing = await nextly.find({
+      overrideAccess: true,
       collection: "posts",
       where: { slug: { equals: p.slug } },
       limit: 1,
@@ -226,6 +239,7 @@ async function seedPosts(
       : undefined;
 
     await nextly.create({
+      overrideAccess: true,
       collection: "posts",
       data: {
         title: p.title,
@@ -268,19 +282,23 @@ async function seedPosts(
  * call a type error here rather than a runtime failure during a seed.
  */
 interface BlockPageStore {
+  // The seed is trusted server work, and asks for it on each call.
   find(args: {
     collection: string;
     where: { slug: { equals: string } };
     limit: number;
+    overrideAccess?: boolean;
   }): Promise<{ meta: { total: number } }>;
   create(args: {
     collection: string;
     data: Record<string, unknown>;
+    overrideAccess?: boolean;
   }): Promise<unknown>;
 }
 
 async function seedBlockPages(nextly: BlockPageStore) {
   const existing = await nextly.find({
+    overrideAccess: true,
     collection: "block-pages",
     where: { slug: { equals: KITCHEN_SINK_SLUG } },
     limit: 1,
@@ -289,6 +307,7 @@ async function seedBlockPages(nextly: BlockPageStore) {
 
   try {
     await nextly.create({
+      overrideAccess: true,
       collection: "block-pages",
       data: {
         title: KITCHEN_SINK_TITLE,
@@ -358,12 +377,14 @@ async function seedForms(
     media: {
       upload(args: {
         file: { data: Buffer; name: string; mimetype: string; size: number };
+        overrideAccess?: boolean;
       }): Promise<{ id: unknown }>;
     };
   }
 ) {
   return seedSampleForms(nextly, async file => {
     const media = await nextly.media.upload({
+      overrideAccess: true,
       file: { ...file, size: file.data.length },
     });
     return String(media.id);
@@ -372,12 +393,14 @@ async function seedForms(
 
 /** The Direct API's user fields, as the seed uses them. */
 interface UserFieldStore {
+  // The seed is trusted server work, and asks for it on each call.
   userFields: {
-    find(): Promise<
-      Array<{ name: string }> | { items?: Array<{ name: string }> }
-    >;
+    find(args?: {
+      overrideAccess?: boolean;
+    }): Promise<Array<{ name: string }> | { items?: Array<{ name: string }> }>;
     create(args: {
       data: { name: string; label: string; type: string };
+      overrideAccess?: boolean;
     }): Promise<unknown>;
   };
 }
@@ -390,11 +413,12 @@ interface UserFieldStore {
  * while the field itself can no longer be changed there.
  */
 async function seedUserFields(nextly: UserFieldStore): Promise<void> {
-  const found = await nextly.userFields.find();
+  const found = await nextly.userFields.find({ overrideAccess: true });
   const fields = Array.isArray(found) ? found : (found.items ?? []);
   if (!fields.some(field => field.name === "jobTitle")) {
     try {
       await nextly.userFields.create({
+        overrideAccess: true,
         data: { name: "jobTitle", label: "Job title", type: "text" },
       });
     } catch (error) {
@@ -474,7 +498,7 @@ export async function seedForce(): Promise<SeedResult> {
  */
 export async function seedIfEmpty(): Promise<SeedResult> {
   const nextly = await getNextly({ config });
-  const existing = await nextly.users.find({ limit: 1 });
+  const existing = await nextly.users.find({ overrideAccess: true, limit: 1 });
   if (existing.meta.total > 0) {
     /*
      * The content seeders are gated on an empty database because they write

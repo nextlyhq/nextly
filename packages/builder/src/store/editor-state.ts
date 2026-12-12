@@ -64,6 +64,12 @@ import {
   type BlockSelection,
   type SelectionMode,
 } from "../canvas/selection";
+import { applyOps, type BuilderOp } from "../op-vocabulary";
+import {
+  compositionRefusal,
+  type CompositionRefusal,
+} from "../panels/add/inserter";
+
 import {
   useEditorAsks,
   type AskedSetting,
@@ -90,11 +96,6 @@ import {
 } from "./lock-refusal";
 import { hostLocksOf, lockSourcesOf, useLockDefinitions } from "./lock-sources";
 import { refusalAnnouncement } from "./move-refusal";
-import { applyOps, type BuilderOp } from "../op-vocabulary";
-import {
-  compositionRefusal,
-  type CompositionRefusal,
-} from "../panels/add/inserter";
 import {
   insteadThrough,
   type ApplyGroup,
