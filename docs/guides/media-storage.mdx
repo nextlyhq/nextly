@@ -10,7 +10,7 @@ Nextly's media system is plugin-based. The default is local disk storage -- zero
 | Adapter                          | Services                                                           | When to use                          |
 |----------------------------------|--------------------------------------------------------------------|--------------------------------------|
 | Built-in (local disk)            | Local filesystem under `./.nextly/uploads/`                         | Development, single-server self-host with a persistent disk |
-| `@nextlyhq/storage-s3`           | AWS S3, Cloudflare R2, MinIO, DigitalOcean Spaces, Supabase Storage | Most production deployments          |
+| `@nextlyhq/storage-s3`           | Amazon S3 and S3-compatible services (Cloudflare R2, DigitalOcean Spaces, Supabase Storage, self-hosted servers) | Most production deployments          |
 | `@nextlyhq/storage-vercel-blob`  | Vercel Blob                                                         | Vercel deployments                    |
 | `@nextlyhq/storage-uploadthing`  | Uploadthing                                                         | Uploadthing users                     |
 
@@ -146,7 +146,7 @@ export default defineConfig({
 Detection cascade (first match wins):
 
 1. `BLOB_READ_WRITE_TOKEN` set -> **Vercel Blob**.
-2. `S3_BUCKET` (+ `S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`) set -> **S3** (also covers R2, MinIO, Supabase Storage, DigitalOcean Spaces).
+2. `S3_BUCKET` (+ `S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`) set -> **S3** (also covers S3-compatible services: Cloudflare R2, DigitalOcean Spaces, Supabase Storage and self-hosted servers).
 3. `UPLOADTHING_TOKEN` set -> **Uploadthing**.
 4. None of the above -> **Local disk** (`./.nextly/uploads/`).
 
@@ -215,21 +215,26 @@ s3Storage({
 })
 ```
 
-### MinIO (self-hosted)
+### Self-hosted S3-compatible servers
 
-MinIO requires path-style URLs:
+A server you run yourself needs its `endpoint` and, almost always, path-style URLs:
 
 ```typescript
 s3Storage({
-  bucket: "my-bucket",
-  region: "us-east-1",
-  accessKeyId: process.env.MINIO_ACCESS_KEY!,
-  secretAccessKey: process.env.MINIO_SECRET_KEY!,
-  endpoint: "http://localhost:9000",
+  bucket: process.env.S3_BUCKET!,
+  region: process.env.S3_REGION!,
+  accessKeyId: process.env.AWS_ACCESS_KEY_ID!,
+  secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY!,
+  endpoint: process.env.S3_ENDPOINT!, // e.g. "https://s3.example.com"
   forcePathStyle: true,
+  publicUrl: process.env.S3_PUBLIC_URL, // e.g. "https://s3.example.com/my-bucket"
   collections: { media: true },
 })
 ```
+
+Any server that speaks the S3 API works the same way, for example Garage, RustFS or SeaweedFS. Set `publicUrl` to the address files are served from: the bucket's path-style address (`{endpoint}/{bucket}`) or a CDN in front of it. Without it, file URLs point at Amazon S3 (`https://{bucket}.s3.{region}.amazonaws.com/...`). For the bucket's own address to load in a browser, the bucket must allow anonymous reads (a bucket policy granting `s3:GetObject`).
+
+> **Running MinIO?** Your setup keeps working unchanged: the adapter speaks the standard S3 API. But MinIO's open-source edition is no longer maintained, so it gets no more security fixes. Keep it off the public internet, change the default keys, and plan a move to a maintained S3-compatible server: copy your files across with `rclone sync` or `mc mirror`, then change `S3_ENDPOINT` (and the keys) to point at the new server.
 
 ### DigitalOcean Spaces
 
@@ -270,9 +275,9 @@ s3Storage({
 | `region`            | `string`  | required                         | AWS region (use `"auto"` for R2).                                      |
 | `accessKeyId`       | `string`  | optional                         | Access key. Falls back to `AWS_ACCESS_KEY_ID` env var.                 |
 | `secretAccessKey`   | `string`  | optional                         | Secret key. Falls back to `AWS_SECRET_ACCESS_KEY` env var.             |
-| `endpoint`          | `string`  | --                               | Custom endpoint for S3-compatible services (R2, MinIO, Spaces, etc.).  |
+| `endpoint`          | `string`  | --                               | Custom endpoint for S3-compatible services (R2, Spaces, Supabase, self-hosted servers). |
 | `publicUrl`         | `string`  | --                               | Public CDN / custom domain URL for serving files.                      |
-| `forcePathStyle`    | `boolean` | `false`                          | Use path-style URLs (`https://endpoint/bucket/key`). Required for MinIO and Supabase. |
+| `forcePathStyle`    | `boolean` | `false`                          | Use path-style URLs (`https://endpoint/bucket/key`). Required for Supabase and most self-hosted servers. |
 | `acl`               | `string`  | `"private"`                      | Object ACL: `"private"`, `"public-read"`, `"bucket-owner-full-control"`, etc. |
 | `signedDownloads`   | `boolean` | `false`                          | Issue signed URLs for downloads of private objects.                     |
 | `signedUrlExpiresIn`| `number`  | `3600`                           | Signed URL expiry in seconds.                                          |
@@ -875,7 +880,7 @@ layout's `metadataBase`, which the starter templates set from your site's URL.
 | `UPLOADTHING_TOKEN`     | Uploadthing       |
 | (none of the above)     | Local disk         |
 
-### S3 / R2 / MinIO / Spaces / Supabase
+### S3 and S3-compatible services
 
 | Variable                | Description                                              |
 |-------------------------|----------------------------------------------------------|
@@ -883,9 +888,9 @@ layout's `metadataBase`, which the starter templates set from your site's URL.
 | `S3_REGION`             | Region (`"auto"` for R2).                                |
 | `AWS_ACCESS_KEY_ID`     | Access key ID.                                           |
 | `AWS_SECRET_ACCESS_KEY` | Secret access key.                                       |
-| `S3_ENDPOINT`           | Custom endpoint (R2, MinIO, Supabase, Spaces).            |
+| `S3_ENDPOINT`           | Custom endpoint (R2, Spaces, Supabase, self-hosted servers). |
 | `S3_PUBLIC_URL`         | Public URL for serving files.                             |
-| `S3_FORCE_PATH_STYLE`   | Set to `"true"` for MinIO and Supabase.                   |
+| `S3_FORCE_PATH_STYLE`   | Set to `"true"` for Supabase and most self-hosted servers. |
 
 ### Vercel Blob
 
