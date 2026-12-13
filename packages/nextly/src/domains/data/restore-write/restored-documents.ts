@@ -461,10 +461,16 @@ function unmatchedRowsIn(
   path: string,
   instance?: SharedStructureShape
 ): [string, string, string][] {
+  // Each record read by its own type's shape where its list holds several
+  // (`shapeOfRow`), at every depth: a zone's union would read another
+  // type's list under the same name as a group, and leave its rows unchecked.
   const nested = (record: Record<string, unknown>, at: string) => {
     const own =
-      shape ??
-      (instance === undefined ? undefined : shapeOfRow(record, instance));
+      shape !== null
+        ? shapeOfRow(record, shape)
+        : instance === undefined
+          ? undefined
+          : shapeOfRow(record, instance);
     return Object.entries(own?.inner ?? {}).flatMap(([name, inner]) =>
       unmatchedRowsIn(record[name], inner, `${at}.${name}`)
     );

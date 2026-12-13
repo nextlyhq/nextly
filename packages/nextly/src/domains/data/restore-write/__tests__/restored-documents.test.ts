@@ -416,6 +416,63 @@ describe("where a restored value belongs", () => {
     expect("documents" in shaped([{ id: "c", caption: "Eins" }])).toBe(true);
   });
 
+  it("reads each row of a zone inside a field group's instance by its own type's shape, at every depth", () => {
+    const blocks: SharedStructureShape = {
+      kind: "repeater",
+      texts: [],
+      // Every type's together: the first type's single group.
+      inner: { items: { kind: "group", texts: ["label"], inner: {} } },
+      byType: {
+        a: {
+          kind: "repeater",
+          texts: [],
+          inner: { items: { kind: "group", texts: ["label"], inner: {} } },
+        },
+        // The other type keeps a list of its own under the same name.
+        b: {
+          kind: "repeater",
+          texts: [],
+          inner: { items: { kind: "repeater", texts: ["label"], inner: {} } },
+        },
+      },
+    };
+    const instance: SharedStructureShape = {
+      kind: "group",
+      texts: ["metaTitle"],
+      inner: { blocks },
+    };
+    const shaped = (items: unknown[]) => {
+      const seo = {
+        id: "s",
+        blocks: [{ id: "k", _componentType: "b", items }],
+      };
+      return restoredDocuments(
+        {
+          ...entry({}, { title: "Hallo", seo }),
+          languages: {
+            en: language({ title: "Hello", seo }),
+            de: language({ title: "Hallo", seo }),
+          },
+        },
+        LANGUAGES,
+        true,
+        { ...BUCKETS, instanceShapes: new Map([["seo", instance]]) }
+      );
+    };
+
+    expect(shaped([{ label: "Eins" }])).toEqual({
+      issues: ["en", "de"].map(locale =>
+        expect.objectContaining({
+          path: "seo.blocks.0.items.0",
+          code: "ROW_ID_REQUIRED",
+          locale,
+        })
+      ),
+    });
+    // The control: the row with its id.
+    expect("documents" in shaped([{ id: "i", label: "Eins" }])).toBe(true);
+  });
+
   it("lets a language give a field group the default language gives none of", () => {
     expect(
       "documents" in
