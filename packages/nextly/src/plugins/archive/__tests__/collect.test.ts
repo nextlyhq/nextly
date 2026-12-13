@@ -642,6 +642,32 @@ describe("collectPluginArchives, what a plugin labels", () => {
     });
   });
 
+  it("keeps a turned-off plugin's { collection } references and leaves out its own visits", () => {
+    // A visit is the plugin's code, and its `prepare` would need a context
+    // a turned-off plugin does not have; reading ids in a collection is core's.
+    const archive: PluginArchiveDeclaration = {
+      collections: {
+        items: {
+          references: {
+            parentId: { collection: "items" },
+            title: { prepare: async () => new Set(), visit: value => value },
+          },
+        },
+      },
+    };
+    const fieldsOf = (definition: PluginDefinition) => [
+      ...(collected(definition)
+        .fieldReferences.collections.get("items")
+        ?.keys() ?? []),
+    ];
+
+    expect(fieldsOf(labelling(archive, { enabled: false }))).toEqual([
+      "parentId",
+    ]);
+    // The control: the same plugin turned on keeps both.
+    expect(fieldsOf(labelling(archive))).toEqual(["parentId", "title"]);
+  });
+
   describe("refuses, naming the plugin", () => {
     const cases: Array<{
       title: string;

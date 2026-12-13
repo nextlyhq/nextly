@@ -205,17 +205,25 @@ function idsIn(collection: string): PluginReferenceShape {
   };
 }
 
-/** The shape a field's declared references are walked by. */
+/**
+ * The shape a field's declared references are walked by, or `undefined` for
+ * a visit of a plugin that is turned off. A visit is the plugin's own code,
+ * which core never calls for a turned-off plugin (its field types' shapes are
+ * left out too), and its `prepare` would need a context such a plugin does
+ * not have. The ids it would read are left as they are; ids in a collection
+ * are read by core, so those references are kept.
+ */
 function fieldShape(
   plugin: string,
   where: string,
   field: string,
-  reference: unknown
-): PluginReferenceShape {
+  reference: unknown,
+  running: boolean
+): PluginReferenceShape | undefined {
   if (typeof reference === "object" && reference !== null) {
     const declared = reference as { visit?: unknown; collection?: unknown };
     if (typeof declared.visit === "function") {
-      return reference as PluginReferenceShape;
+      return running ? (reference as PluginReferenceShape) : undefined;
     }
     if (typeof declared.collection === "string") {
       return idsIn(declared.collection);
@@ -251,13 +259,37 @@ function checkNamedFields(
   }
 }
 
+/** How a plugin's declared reference shapes are taken in. */
+interface ShapeReading {
+  /** Whether the plugin is turned on, so its own visits may be called. */
+  readonly running: boolean;
+  readonly withSiteSlugs: (shape: PluginReferenceShape) => PluginReferenceShape;
+}
+
+/** The shapes an entity's declared field references are walked by. */
+function entityReferences(
+  plugin: string,
+  where: string,
+  entity: PluginArchiveEntity,
+  reading: ShapeReading
+): Map<string, PluginReferenceShape> {
+  const references = new Map<string, PluginReferenceShape>();
+  for (const [field, reference] of Object.entries(entity.references ?? {})) {
+    const shape = fieldShape(plugin, where, field, reference, reading.running);
+    if (shape !== undefined) {
+      references.set(field, reading.withSiteSlugs(shape));
+    }
+  }
+  return references;
+}
+
 /** One entity's labels and field references, checked against its fields. */
 function collectEntity(
   plugin: string,
   where: string,
   entity: PluginArchiveEntity,
   fields: ReadonlySet<string>,
-  withSiteSlugs: (shape: PluginReferenceShape) => PluginReferenceShape
+  reading: ShapeReading
 ): { labels: EntityLabels; references: Map<string, PluginReferenceShape> } {
   if (entity.label !== undefined && !isDataLabel(entity.label)) {
     refuse(
@@ -269,12 +301,7 @@ function collectEntity(
   }
   checkLabels(plugin, where, entity.fields ?? {}, fields);
   checkNamedFields(plugin, where, entity, fields);
-  const references = new Map(
-    Object.entries(entity.references ?? {}).map(([field, reference]) => [
-      field,
-      withSiteSlugs(fieldShape(plugin, where, field, reference)),
-    ])
-  );
+  const references = entityReferences(plugin, where, entity, reading);
   const labels: EntityLabels = {
     why: `labelled by the plugin "${plugin}" in its archive hook`,
     declared: [...fields],
@@ -350,7 +377,7 @@ export function collectEntities(
       where,
       entity,
       fields.get(slug) ?? new Set(),
-      withSiteSlugs
+      { running: definition.enabled !== false, withSiteSlugs }
     );
     labels[own[slug]] = each.labels;
     if (each.references.size > 0) {

@@ -10,13 +10,13 @@
  * passes on the ids the plugin reports; and one plugin's failed rebuild does
  * not stop the next one's.
  */
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { loadDialectTables } from "../../../database/dialect-tables";
 import type { ReferenceMap } from "../../../domains/data/references/reference-map";
 import { createOutgoingFilter } from "../../../domains/data/secrets/outgoing-filter";
 import type { ExtensionTable } from "../../../domains/schema/extension/types";
-import type { PluginContext } from "../../plugin-context";
+import type { PluginContext, PluginDefinition } from "../../plugin-context";
 import {
   exportPluginRows,
   importPluginRows,
@@ -529,6 +529,44 @@ describe("prepareReferenceShapes", () => {
       schema: null,
     });
   }
+
+  it("asks no context of a turned-off plugin whose collection declares a visit that prepares", async () => {
+    const archives = collectPluginArchives({
+      plugins: [
+        {
+          name: SHAPES,
+          version: "1.0.0",
+          nextly: "*",
+          enabled: false,
+          contributes: {
+            collections: [
+              { slug: "items", fields: [{ name: "links", type: "json" }] },
+            ] as unknown as NonNullable<
+              PluginDefinition["contributes"]
+            >["collections"],
+            archive: {
+              collections: {
+                items: {
+                  label: "content",
+                  references: {
+                    links: { prepare: async () => "never", visit: v => v },
+                  },
+                },
+              },
+            },
+          },
+        },
+      ],
+      schema: null,
+    });
+    const contextOf = vi.fn<PluginContextOf>(() => undefined);
+
+    const prepared = await prepareReferenceShapes({ archives, contextOf });
+
+    expect(contextOf).not.toHaveBeenCalled();
+    // Its visit is left out, so nothing of it is prepared.
+    expect([...prepared.fields.collections.keys()]).toEqual([]);
+  });
 
   it("reads a shape's lookups once per run, with its plugin's context, and hands them to every visit", async () => {
     const calls: unknown[] = [];

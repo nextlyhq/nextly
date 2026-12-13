@@ -196,7 +196,9 @@ export interface PluginDataImported {
  * @experimental A field of a plugin's collection or Single that holds ids
  * though it is not a relationship: `{ collection }` for an id, or a list of
  * them, in that collection (`media` for media items), or a visit over the
- * value, as a field type's references are declared.
+ * value, as a field type's references are declared. A visit is the plugin's
+ * own code, so it is left out while the plugin is turned off, and the ids it
+ * would read stay as they are; `{ collection }` is read by core either way.
  */
 export type PluginArchiveFieldReference =
   | { readonly collection: string }
