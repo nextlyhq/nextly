@@ -413,6 +413,28 @@ export const archivePlugin = definePlugin({
   },
 });
 
+export const TABLELESS_PLUGIN = "@test/archive-tableless";
+
+/** Letters people sent: personal. */
+export const letters = defineCollection({
+  slug: "archive-letters",
+  fields: [text({ name: "sender" })],
+});
+
+/**
+ * A plugin that keeps no table of its own, only a collection it labels: a
+ * site booted with it alone has no extension schema at all.
+ */
+export const tablelessPlugin = definePlugin({
+  name: TABLELESS_PLUGIN,
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+  contributes: {
+    collections: [letters],
+    archive: { collections: { "archive-letters": { label: "personal" } } },
+  },
+});
+
 /** A table of its own and no archive hook: "not included". */
 export const keptElsewhere = defineTable("kept", {
   id: col.id(),

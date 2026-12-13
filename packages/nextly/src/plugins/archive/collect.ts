@@ -160,6 +160,12 @@ export interface PluginArchives {
   };
 }
 
+/**
+ * A site where nothing declares a schema of its own has no extension schema
+ * at all; for an archive that is one with no tables and no added columns.
+ */
+const NO_SCHEMA: ArchiveSchema = { tables: [], entityColumns: new Map() };
+
 /** Column kinds whose values each site counts on its own. */
 const NUMBER_ID_KINDS: ReadonlySet<string> = new Set([
   "serial",
@@ -699,9 +705,14 @@ function addHooked(
  */
 export function collectPluginArchives(input: {
   readonly plugins: readonly PluginDefinition[];
-  readonly schema: ArchiveSchema;
+  /**
+   * The running extension schema: `null` where nothing declares a schema of
+   * its own, which is read as one with no tables.
+   */
+  readonly schema: ArchiveSchema | null;
 }): PluginArchives {
-  const { plugins, schema } = input;
+  const { plugins } = input;
+  const schema = input.schema ?? NO_SCHEMA;
   const gathered: Gathered = {
     hooked: [],
     notIncluded: [],

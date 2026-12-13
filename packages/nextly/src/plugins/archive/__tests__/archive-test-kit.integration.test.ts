@@ -30,6 +30,7 @@ import { asc } from "drizzle-orm";
 import { afterEach, expect, it } from "vitest";
 
 import { getInitializedPluginContext } from "../../../di/register";
+import { activeExtensionSchema } from "../../../domains/schema/extension/active-schema";
 import type { ReferenceMap } from "../../../domains/data/references/reference-map";
 import {
   archivePlugin,
@@ -39,6 +40,7 @@ import {
   notes,
   noteUsage,
   options,
+  tablelessPlugin,
   undoFragments,
 } from "../../__tests__/fixtures/archive-plugin";
 import { describeEachDialect } from "../../__tests__/helpers/dialect-matrix";
@@ -364,6 +366,31 @@ describeEachDialect(
           references
         )
       ).toEqual({ title: "Child", parentId: newItemId, verification: itemId });
+    });
+
+    it("archives a site whose plugins keep no table of their own, rather than refusing it", async () => {
+      const t = await createTestNextly({ dialect, plugins: [tablelessPlugin] });
+      current = t;
+      // The case under test: nothing declares a schema, so there is none.
+      expect(activeExtensionSchema()).toBeNull();
+      const sender = seed("letter-sender");
+      await t.nextly.create({
+        collection: "archive-letters",
+        data: { sender },
+      });
+      const kit = archiveTestKit(t);
+
+      expect(kit.archives.notIncluded).toEqual([]);
+      const exported = await kit.export({
+        kind: "export",
+        includePersonal: false,
+      });
+      expect(part(exported.parts, "collection", "archive-letters")).toEqual([]);
+      const withPeople = await kit.export({
+        kind: "export",
+        includePersonal: true,
+      });
+      expect(found(withPeople.parts, { sender })).toEqual(["sender"]);
     });
   }
 );

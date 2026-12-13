@@ -615,6 +615,17 @@ describe("collectPluginArchives, what a plugin labels", () => {
     expect(visited).toEqual(["z", "b"]);
   });
 
+  it("reads a site with no schema of its own as one with no tables", () => {
+    const archives = collectPluginArchives({
+      plugins: [labelling({ collections: { items: { label: "personal" } } })],
+      schema: null,
+    });
+
+    expect(archives.notIncluded).toEqual([]);
+    expect(archives.plugins.map(each => each.tables)).toEqual([[]]);
+    expect(archives.labels.entities.collections.items?.label).toBe("personal");
+  });
+
   it("labels its settings keys, and reads a turned-off plugin's labels too", () => {
     const archives = collected(
       labelling({ settings: { report: "runtime" } }, { enabled: false })

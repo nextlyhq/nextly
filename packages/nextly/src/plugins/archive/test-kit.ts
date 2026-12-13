@@ -285,13 +285,13 @@ function fieldsOf(t: TestNextly, entity: OutgoingEntity): FieldConfig[] {
  */
 export function archiveTestKit(t: TestNextly): ArchiveTestKit {
   const site = siteOf(t);
-  const schema = activeExtensionSchema();
-  if (schema === null) {
-    throw NextlyError.internal({
-      logContext: { reason: "archive-kit-without-a-booted-site" },
-    });
-  }
-  const archives = collectPluginArchives({ plugins: site.plugins, schema });
+  // A site whose plugins keep no tables has no extension schema, which the
+  // collection reads as an empty one. A site that never booted has no config
+  // service, and reading it above has already refused.
+  const archives = collectPluginArchives({
+    plugins: site.plugins,
+    schema: activeExtensionSchema(),
+  });
   return {
     archives,
     async export(profile, options = {}) {
