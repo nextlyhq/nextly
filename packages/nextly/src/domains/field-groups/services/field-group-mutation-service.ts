@@ -366,18 +366,33 @@ const writeScope = new AsyncLocalStorage<WriteScope>();
 
 /**
  * How one instance is judged: as the save path asks, or, in a restore's write
- * ({@link SaveComponentDataParams.exact}), as one being made whether its row
- * exists yet or not. A restore puts a whole document in place of what was
- * stored, so the check it makes before its transaction and its write judge
- * every instance alike.
+ * ({@link SaveComponentDataParams.exact}), by whether the target holds it.
+ *
+ * An instance the target holds at this place under the id it is given is
+ * written over in place, an update, which the restore judged before it wrote
+ * anything, against the document the target holds, by the update path's own
+ * pass (`keepDeniedAtStoredOnUpdate` and `keepDeniedInstanceValuesAtHeld`),
+ * refusing each value that update would keep as held. Its write rules are not
+ * run again here (`rules` false): run as a create's, they would refuse what
+ * the update allows. Any other instance is one the restore makes, judged as a
+ * create. Each is validated whole, as made, since a restore writes it whole.
  */
 function judgingOf(
   mode: "create" | "update",
-  storedId: string | undefined
-): { mode: "create" | "update"; storedId: string | undefined } {
-  return writeScope.getStore()?.exact === true
-    ? { mode: "create", storedId: undefined }
-    : { mode, storedId };
+  storedId: string | undefined,
+  /** The id the instance was given. */
+  givenId: unknown
+): {
+  mode: "create" | "update";
+  storedId: string | undefined;
+  rules: boolean;
+} {
+  if (writeScope.getStore()?.exact !== true) {
+    return { mode, storedId, rules: true };
+  }
+  const held =
+    mode === "update" && storedId !== undefined && storedId === givenId;
+  return { mode: "create", storedId: undefined, rules: !held };
 }
 
 /**
@@ -2965,26 +2980,29 @@ export class FieldGroupMutationService extends BaseService {
     }
     // As a restore's write judges it, where it is one (`judgingOf`), and with
     // what the field rules would change in silence refused there.
-    const { mode: judgedMode, storedId: judgedStoredId } = judgingOf(
-      mode,
-      storedId
-    );
+    const {
+      mode: judgedMode,
+      storedId: judgedStoredId,
+      rules,
+    } = judgingOf(mode, storedId, instance.id);
     refuseUnkeptInstanceId(instance);
-    const restoredHashes = await refusingSilentChanges(
-      instance,
-      {
-        code: "FIELD_NOT_WRITABLE",
-        message: "The person this restore runs for may not set this field.",
-      },
-      () =>
-        this.judgeInstanceForWrite(
+    const restoredHashes = rules
+      ? await refusingSilentChanges(
           instance,
-          componentFields,
-          judgedMode,
-          slug,
-          judgedStoredId
+          {
+            code: "FIELD_NOT_WRITABLE",
+            message: "The person this restore runs for may not set this field.",
+          },
+          () =>
+            this.judgeInstanceForWrite(
+              instance,
+              componentFields,
+              judgedMode,
+              slug,
+              judgedStoredId
+            )
         )
-    );
+      : new Set<string>();
     // Reduced in place, and before validation, because both halves of the write
     // depend on it. A validator is written against a field's public value, the
     // document id, and would otherwise be handed the populated row. The

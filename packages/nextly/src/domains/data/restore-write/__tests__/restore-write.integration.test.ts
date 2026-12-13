@@ -1509,6 +1509,98 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(read.seo?.priority ?? null).toBeNull();
   });
 
+  it("restores a value an update may set but a create may not on a field-group instance the target holds", async () => {
+    const t = await boot(dialect);
+    const id = "8c9d0e1f-2a3b-4c4d-9e5f-6a7b8c9d0e1a";
+    const instance = "9d0e1f2a-3b4c-4d5e-8f6a-7b8c9d0e1f2b";
+    const base = postInTwoLanguages(id);
+    const withSeo = (seo: Record<string, unknown>): RestoredEntry => ({
+      ...base,
+      values: { ...base.values, seo: { id: instance, weight: 1, ...seo } },
+    });
+    expect(await restore(t, withSeo({}))).toEqual({ restored: true, id });
+    // A value no one may give a new instance, set on the one the entry holds
+    // by an update.
+    await t.nextly.update({
+      collection: POSTS,
+      id,
+      locale: "en",
+      data: {
+        seo: {
+          id: instance,
+          weight: 1,
+          metaTitle: "Hello SEO",
+          secret: "kept",
+        },
+        status: "published",
+        _overwrite: true,
+      },
+    });
+
+    expect(await restore(t, withSeo({ secret: "kept" }))).toEqual({
+      restored: true,
+      id,
+    });
+
+    expect(
+      await t.nextly.findByID({ collection: POSTS, id, locale: "en" })
+    ).toMatchObject({ seo: { id: instance, secret: "kept" } });
+  });
+
+  it("still refuses a value a create may not set on a field-group instance the target does not hold", async () => {
+    const t = await boot(dialect);
+    const id = "0e1f2a3b-4c5d-4e6f-9a7b-8c9d0e1f2a3c";
+    const held = "1f2a3b4c-5d6e-4f7a-8b8c-9d0e1f2a3b4d";
+    const given = "2a3b4c5d-6e7f-4a8b-9c9d-0e1f2a3b4c5e";
+    const base = postInTwoLanguages(id);
+    expect(
+      await restore(t, {
+        ...base,
+        values: { ...base.values, seo: { id: held, weight: 1 } },
+      })
+    ).toEqual({ restored: true, id });
+
+    // An instance under another id is a new one, made by the restore.
+    expect(
+      await restore(t, {
+        ...base,
+        values: {
+          ...base.values,
+          seo: { id: given, weight: 1, secret: "made" },
+        },
+      })
+    ).toMatchObject({
+      restored: false,
+      issues: expect.arrayContaining([
+        expect.objectContaining({
+          path: "secret",
+          code: "FIELD_NOT_WRITABLE",
+        }),
+      ]),
+    });
+    expect(
+      await t.nextly.findByID({ collection: POSTS, id, locale: "en" })
+    ).toMatchObject({ seo: { id: held } });
+  });
+
+  it("keeps a value no update may change on a field-group instance the target holds, given back as held", async () => {
+    const t = await boot(dialect);
+    const id = "3b4c5d6e-7f8a-4b9c-8d0e-1f2a3b4c5d6f";
+    const instance = "4c5d6e7f-8a9b-4c0d-9e1f-2a3b4c5d6e7a";
+    const base = postInTwoLanguages(id);
+    const withSeo: RestoredEntry = {
+      ...base,
+      values: { ...base.values, seo: { id: instance, weight: 1, fixed: 5 } },
+    };
+    expect(await restore(t, withSeo)).toEqual({ restored: true, id });
+
+    expect(await restore(t, withSeo)).toEqual({ restored: true, id });
+
+    expect(
+      await t.nextly.findByID({ collection: POSTS, id, locale: "en" })
+    ).toMatchObject({ seo: { id: instance, fixed: 5 } });
+  });
+
   it("writes over a group only where its fields' rules let an update change what it holds", async () => {
     const t = await boot(dialect);
     const id = "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e";
