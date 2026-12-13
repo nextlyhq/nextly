@@ -25561,19 +25561,32 @@ export class CollectionMutationService extends BaseService {
     const moves = [];
     for (const restored of args.documents) {
       const row = restoredEventRow(args.written, restored);
-      const { document } = await this.readTxDocumentParts(tx, {
-        collectionName: args.slug,
-        tableName: args.tableName,
-        entryId: args.id,
+      // Its field groups read in that language, as its version reads them.
+      let relations: Awaited<
+        ReturnType<CollectionMutationService["buildFullSnapshotRelations"]>
+      >;
+      try {
+        relations = await this.buildFullSnapshotRelations(
+          tx,
+          args.id,
+          args.slug,
+          args.tableName,
+          args.fields,
+          manyToManyFieldsOf(args.fields),
+          restored.locale ?? undefined
+        );
+      } catch (error: unknown) {
+        throw markWriteIntegrityFailure(error);
+      }
+      const document = assembleDocument({
         parentRow: this.readShapeEventDocument(
           row,
           args.fields,
           args.tableName,
           reach
         ),
-        fields: args.fields,
-        manyToManyFields: manyToManyFieldsOf(args.fields),
-        needsRelations: true,
+        components: relations.components,
+        manyToMany: relations.manyToMany,
       });
       const previous = args.previous.get(restored.locale) ?? null;
       moves.push({
@@ -25720,22 +25733,19 @@ export class CollectionMutationService extends BaseService {
     const issues: RestoreIssue[] = [];
     for (const document of args.documents) {
       const held = args.previous?.get(document.locale);
+      const over = held
+        ? judgedOverHeld(fieldNamesOf(args.fields), document.values, held)
+        : { values: document.values, held: undefined };
       issues.push(
         ...(await withRuleLanguage(
           writeLanguagesFor(this.localization, document.locale ?? undefined),
           () =>
             silentChangeIssues(
-              held
-                ? judgedOverHeld(
-                    fieldNamesOf(args.fields),
-                    document.values,
-                    held
-                  )
-                : document.values,
+              over.values,
               document.locale,
               passes,
               "entry",
-              held
+              over.held
             )
         ))
       );

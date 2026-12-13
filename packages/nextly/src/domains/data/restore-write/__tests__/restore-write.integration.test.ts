@@ -26,6 +26,7 @@ import {
   fieldGroup,
   group,
   number,
+  repeater,
   text,
 } from "../../../../config";
 import {
@@ -187,6 +188,14 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
           fieldGroup({ name: "links", component: SEO, repeatable: true }),
           // Set when an entry is made, and never changed by an update.
           number({ name: "batch", access: { update: () => false } }),
+          // A list whose rows each hold a value no update may change.
+          repeater({
+            name: "items",
+            fields: [
+              number({ name: "size" }),
+              number({ name: "locked", access: { update: () => false } }),
+            ],
+          }),
           // A group holding a value no update may change beside one any may.
           group({
             name: "settings",
@@ -1243,6 +1252,70 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(
       await t.nextly.findByID({ collection: POSTS, id, locale: "en" })
     ).toMatchObject({ settings: { open: 3, locked: 2 } });
+  });
+
+  it("writes over a list's rows only where their fields' rules let an update change what they hold", async () => {
+    const t = await boot(dialect);
+    const id = "2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f";
+    const row = "3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a";
+    const base = postInTwoLanguages(id);
+    const withItems = (items: Record<string, unknown>[]): RestoredEntry => ({
+      ...base,
+      values: { ...base.values, items },
+    });
+    expect(
+      await restore(t, withItems([{ id: row, size: 1, locked: 2 }]))
+    ).toEqual({ restored: true, id });
+
+    // The protected value given back unchanged, beside a new one.
+    expect(
+      await restore(t, withItems([{ id: row, size: 3, locked: 2 }]))
+    ).toEqual({ restored: true, id });
+    // Left out of its row, it would be removed.
+    expect(await restore(t, withItems([{ id: row, size: 4 }]))).toMatchObject({
+      restored: false,
+      issues: ["en", "de"].map(locale => ({
+        path: "items.0.locked",
+        code: "FIELD_NOT_WRITABLE",
+        locale,
+      })),
+    });
+    expect(
+      await t.nextly.findByID({ collection: POSTS, id, locale: "en" })
+    ).toMatchObject({ items: [{ id: row, size: 3, locked: 2 }] });
+  });
+
+  it("records each language's status move with that language's field groups", async () => {
+    const t = await boot(dialect);
+    const id = "4e5f6a7b-8c9d-4e0f-9a1b-2c3d4e5f6a7b";
+    const entry = postInTwoLanguages(id);
+    expect(await restore(t, entry)).toEqual({ restored: true, id });
+
+    // The German translation, a draft, is put back published.
+    expect(
+      await restore(t, {
+        ...entry,
+        languages: {
+          ...entry.languages,
+          de: { ...entry.languages.de, status: "published" },
+        },
+      })
+    ).toEqual({ restored: true, id });
+
+    const events = await t.adapter.select<{
+      type: string;
+      resourceId: unknown;
+      payload: unknown;
+    }>("nextly_events");
+    const german = events.filter(
+      event =>
+        event.resourceId === id &&
+        event.type === "entry.published" &&
+        JSON.stringify(event.payload).includes('"locale":"de"')
+    );
+    expect(german).toHaveLength(1);
+    expect(JSON.stringify(german[0]?.payload)).toContain("Hallo SEO");
+    expect(JSON.stringify(german[0]?.payload)).not.toContain("Hello SEO");
   });
 
   it("keeps the change time of a language given no translated values", async () => {

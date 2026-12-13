@@ -59,11 +59,21 @@ function emptiedLike(value: unknown): unknown {
   );
 }
 
+/** The row of `held` a given row is, by its id; undefined for a new row. */
+function heldRowOf(row: unknown, held: readonly unknown[]): unknown {
+  if (!isRecord(row) || typeof row.id !== "string") return undefined;
+  return held.find(candidate => isRecord(candidate) && candidate.id === row.id);
+}
+
 /**
- * `given` with each value of `held` it lacks set to empty, at every depth of
- * a record (a group's fields, and a group's inside it).
+ * `given` with each value of `held` it lacks set to empty, at every depth: a
+ * group's fields, and the fields of each list row the held list has too,
+ * matched by the row's id.
  */
 function withRemovals(given: unknown, held: unknown): unknown {
+  if (Array.isArray(given) && Array.isArray(held)) {
+    return given.map(row => withRemovals(row, heldRowOf(row, held)));
+  }
   if (!isRecord(given) || !isRecord(held)) return given;
   const judged: Record<string, unknown> = { ...given };
   for (const [key, value] of Object.entries(held)) {
@@ -74,18 +84,37 @@ function withRemovals(given: unknown, held: unknown): unknown {
 }
 
 /**
+ * `held` laid out as `given` is, so a value is compared with the one it
+ * replaces at the same path: each list row of `given` beside the held row
+ * with its id (none for a new row), at every depth.
+ */
+function alignedWith(given: unknown, held: unknown): unknown {
+  if (Array.isArray(given) && Array.isArray(held)) {
+    return given.map(row => alignedWith(row, heldRowOf(row, held)));
+  }
+  if (!isRecord(given) || !isRecord(held)) return held;
+  const aligned: Record<string, unknown> = { ...held };
+  for (const key of Object.keys(given)) {
+    aligned[key] = alignedWith(given[key], held[key]);
+  }
+  return aligned;
+}
+
+/**
  * A restored document in one language as field access judges it over the
- * document the target holds (`held`): the given values, with each value the
- * held document has that the given one lacks set to empty, among `fieldNames`
- * and at every depth of a group. The write puts the given document in place
- * of the held one, so those values are removed, and the rules on each judge
- * the removal as a change to empty.
+ * document the target holds (`held`): `values`, the given values with each
+ * value the held document has that the given one lacks set to empty, among
+ * `fieldNames` and at every depth of a group or a list row; and `held`, laid
+ * out as the given values are (`alignedWith`), for each refusal to be
+ * compared with the value it replaces. The write puts the given document in
+ * place of the held one, so those values are removed, and the rules on each
+ * judge the removal as a change to empty.
  */
 export function judgedOverHeld(
   fieldNames: Iterable<string>,
   values: Record<string, unknown>,
   held: Record<string, unknown>
-): Record<string, unknown> {
+): { values: Record<string, unknown>; held: Record<string, unknown> } {
   const judged: Record<string, unknown> = { ...values };
   for (const name of fieldNames) {
     if (name in values) {
@@ -94,7 +123,10 @@ export function judgedOverHeld(
       judged[name] = emptiedLike(held[name]);
     }
   }
-  return judged;
+  return {
+    values: judged,
+    held: alignedWith(judged, held) as Record<string, unknown>,
+  };
 }
 
 /** The value at a dot-joined path of `value`, or undefined. */

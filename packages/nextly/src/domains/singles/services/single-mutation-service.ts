@@ -7696,12 +7696,13 @@ export class SingleMutationService extends BaseService {
         "Single"
       );
     }
+    const over = judgedOverHeld(fieldNames, document.values, held);
     return silentChangeIssues(
-      judgedOverHeld(fieldNames, document.values, held),
+      over.values,
       document.locale,
       passes,
       "Single",
-      held
+      over.held
     );
   }
 

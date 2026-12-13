@@ -206,6 +206,26 @@ describe("where a restored value belongs", () => {
     expect(buckets && [...buckets.rowLists].sort()).toEqual(["seo", "stats"]);
   });
 
+  it("finds a field group placed inside a layout container, as the write reaches it", () => {
+    const buckets = restoreBuckets(
+      { localizedFields: [{ name: "title" }] },
+      [
+        { name: "title", type: "text" },
+        {
+          type: "collapsible",
+          fields: [{ name: "seo", type: "component", component: "seo" }],
+        },
+      ],
+      true
+    );
+
+    expect(buckets && [...buckets.perLanguage].sort()).toEqual([
+      "seo",
+      "title",
+    ]);
+    expect(buckets && [...buckets.rowLists]).toEqual(["seo"]);
+  });
+
   it("refuses a row with no id in a list each language writes, where the entry has more than one language", () => {
     const rows = (de: unknown[]) =>
       restoredDocuments(

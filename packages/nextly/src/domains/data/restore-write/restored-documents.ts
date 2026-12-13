@@ -10,7 +10,10 @@
  *
  * @module domains/data/restore-write/restored-documents
  */
-import { isFieldGroupField } from "../../../collections/fields/guards";
+import {
+  directComponentFields,
+  type DirectField,
+} from "../../field-groups/direct-component-fields";
 import type { SanitizedLocalizationConfig } from "../../i18n/config/types";
 
 import type { RestoredEntry, RestoredLanguage, RestoreIssue } from "./types";
@@ -112,9 +115,11 @@ export function restoreBuckets(
   const shared = refs
     .filter(field => field.sharedStructure !== undefined)
     .map(field => field.name);
-  const groups = (fields as { name?: unknown; type: string }[])
-    .filter(field => isFieldGroupField(field))
-    .map(field => String(field.name));
+  // Every field group the entry's write reaches, a layout container's too,
+  // as the readiness of its translations is asked of them.
+  const groups = directComponentFields(fields as DirectField[]).map(field =>
+    String(field.name)
+  );
   return {
     localized: new Set(
       refs
