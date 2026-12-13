@@ -111,6 +111,41 @@ describe("the colours' groups and order", () => {
 });
 
 describe("moving a colour", () => {
+  it("moves nothing rather than write an order past what the site can store", () => {
+    const radii = Array.from({ length: 999 }, (_, at) => `radius.r${at}`);
+    const full: SiteTokenSet = {
+      tokens: [
+        ...SET.tokens,
+        ...radii.map(name => ({
+          name,
+          kind: "dimension" as const,
+          values: { light: "4px" },
+        })),
+      ],
+      order: radii,
+    };
+    // The colours' own order plus the radii's would be over a thousand.
+    expect(moveColour(full, "color.border", -1)).toBe(full);
+  });
+
+  it("keeps the order of every other kind that the order holds", () => {
+    const mixed: SiteTokenSet = {
+      ...SET,
+      order: ["space.lg", "radius.md", "space.4"],
+    };
+    const moved = moveColour(mixed, "color.border", -1);
+    expect(shape(moved)).toEqual([
+      "Brand: color.primary color.accent",
+      "Text and surfaces: color.text color.border color.muted",
+    ]);
+    // Their places among themselves are kept; colours are written first.
+    expect(moved.order?.filter(id => !id.startsWith("color."))).toEqual([
+      "space.lg",
+      "radius.md",
+      "space.4",
+    ]);
+  });
+
   it("moves up and down within its group", () => {
     expect(shape(moveColour(SET, "color.border", -1))).toEqual([
       "Brand: color.primary color.accent",

@@ -14,10 +14,14 @@ import type { BlockDocument } from "@nextlyhq/blocks-engine";
 /** Where the panel reads the templates: `GET /templates/panel`. */
 export const TEMPLATES_PANEL_ROUTE_PATH = "/templates/panel";
 
-/** How many entries a template draws. */
+/** How many entries a template draws, and the two counts it is made of. */
 export interface TemplateUse {
   /** The entries counted: the collection's entries, less own designs. */
   readonly entries: number;
+  /** Every entry of the collection. */
+  readonly total: number;
+  /** The entries a published design of their own serves instead. */
+  readonly own: number;
 }
 
 /** One collection template, as the panel lists it. */

@@ -172,6 +172,12 @@ export type CanvasFrameFallback = "other-origin" | "not-served" | "not-ready";
  */
 const SITE_PAGE_READY_WITHIN_MS = 20_000;
 
+/**
+ * How long the frame waits on a site's page before it shows `waiting`: long
+ * enough that a site answering at once never flashes it.
+ */
+const WAITING_SHOWN_AFTER_MS = 400;
+
 /** The page's colour scheme, stated on the chrome layer for its marks. */
 const PAGE_SCHEME_ATTRIBUTE = "data-nx-page-scheme";
 
@@ -288,6 +294,14 @@ export interface CanvasFrameProps {
    */
   onSourceFallback?: (reason: CanvasFrameFallback | null) => void;
   /**
+   * What stands in the page's place while the site's page is on its way: the
+   * frame hides that page until the canvas is drawn in it, so the site's
+   * layout around an empty mount point is never shown as if it were the page,
+   * and shows this once the wait has lasted a moment. Never shown on the
+   * editor's blank page, which has nothing to wait for.
+   */
+  waiting?: React.ReactNode;
+  /**
    * Told where the site's own layout draws around the page whenever that
    * changes: as the site's page arrives, as its layout draws a part later or
    * takes one away, and with nothing drawn once the frame is gone. Never told
@@ -343,7 +357,7 @@ function FramedCanvas({
   // The chrome drawn over the frame, apart from the markers the page's own
   // document is given.
   // The preview width control is the frame's own, never a page marker.
-  const { overlay, pinned, previewWidth, ...markers } = rest;
+  const { overlay, pinned, previewWidth, waiting, ...markers } = rest;
   const stage = React.useRef<HTMLDivElement | null>(null);
   const layer = React.useRef<HTMLDivElement | null>(null);
   const layerContent = React.useRef<HTMLDivElement | null>(null);
@@ -355,6 +369,7 @@ function FramedCanvas({
   const { shown, pending, refuse } = useShownSource(source, onSourceFallback);
   const { page, mountPoint } = useFramePage(frame, shown, refuse);
   const siteChrome = useSiteChrome(page, mountPoint, onSiteChrome);
+  const awaited = waitsForSite(shown, mountPoint);
 
   const region = useRegionSize(stage);
   const { height, scale } = frameLayout(width, statedHeight, region, zoom);
@@ -400,8 +415,10 @@ function FramedCanvas({
             height,
             transform: `scale(${String(scale)})`,
             ...frameColorScheme(markers.theme),
+            ...hiddenWhile(awaited),
           }}
         />
+        <FrameWaiting awaited={awaited}>{waiting}</FrameWaiting>
         <ChromeLayer
           layer={layer}
           content={layerContent}
@@ -431,6 +448,61 @@ function FramedCanvas({
       <FramePage mountPoint={mountPoint}>{children}</FramePage>
     </div>
   );
+}
+
+/** Whether the site's page is asked for, and the canvas not drawn in it yet. */
+function waitsForSite(
+  shown: CanvasFrameSource,
+  mountPoint: HTMLElement | null
+): boolean {
+  return "src" in shown && mountPoint === null;
+}
+
+/** Hidden while the site's page has no canvas drawn in it yet. */
+function hiddenWhile(
+  awaited: boolean
+): { visibility: "hidden" } | Record<string, never> {
+  return awaited ? { visibility: "hidden" } : {};
+}
+
+/**
+ * What the host gave the frame to wait with, over the frame's box at the top
+ * where the page starts, once the wait has lasted a moment.
+ */
+function FrameWaiting({
+  awaited,
+  children,
+}: {
+  awaited: boolean;
+  children: React.ReactNode;
+}): React.JSX.Element | null {
+  const shown = useShownAfter(awaited, WAITING_SHOWN_AFTER_MS);
+  if (!shown || children === undefined) return null;
+  return (
+    <div
+      data-nx-canvas-waiting=""
+      className="absolute inset-0 flex items-start justify-center pt-12"
+    >
+      {children}
+    </div>
+  );
+}
+
+/**
+ * Whether `active` has held for `ms`: false as soon as it stops, and again
+ * for its next stretch.
+ */
+function useShownAfter(active: boolean, ms: number): boolean {
+  const [due, setDue] = React.useState(false);
+  React.useEffect(() => {
+    if (!active) return;
+    const timer = setTimeout(() => setDue(true), ms);
+    return () => {
+      clearTimeout(timer);
+      setDue(false);
+    };
+  }, [active, ms]);
+  return active && due;
 }
 
 /**
@@ -631,12 +703,13 @@ function useShownSource(
   React.useEffect(() => {
     latest.current = onSourceFallback;
   }, [onSourceFallback]);
-  const asked = "src" in source;
   React.useEffect(() => {
     // Only a site's page can be fallen back from; the blank page is the
-    // fallback, so a host given that has nothing to be told.
-    if (asked) latest.current?.(reason);
-  }, [asked, reason]);
+    // fallback, so a host given that has nothing to be told. Said again for
+    // each new source, even for the reason the last one had: a host that
+    // tries the page again forgets the reason meanwhile.
+    if ("src" in source) latest.current?.(reason);
+  }, [source, reason]);
   return {
     shown: reason === null ? source : SRCDOC_FRAME_SOURCE,
     pending,
@@ -1082,7 +1155,8 @@ const PAGE_CHROME_TOKENS: readonly {
 }[] = [
   {
     // A header or footer's edge, and its outline and tag, which take the
-    // select hue for the page's ground as the block marks do.
+    // component purple for the page's ground, a region being a component
+    // shared by many pages.
     selector: ".nx-canvas-region",
     tokens: [
       "--nx-builder-border",
@@ -1090,6 +1164,10 @@ const PAGE_CHROME_TOKENS: readonly {
       "--nx-builder-select-on-dark",
       "--nx-builder-select-text-on-light",
       "--nx-builder-select-text-on-dark",
+      "--nx-builder-component-on-light",
+      "--nx-builder-component-on-dark",
+      "--nx-builder-component-text-on-light",
+      "--nx-builder-component-text-on-dark",
       "--nx-builder-halo",
     ],
   },

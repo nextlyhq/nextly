@@ -1,7 +1,8 @@
 /**
  * What the System health card draws, read from its `load` answer: one status
- * line, then eight facts (Nextly, Environment, Database, Connection,
- * Migrations, Storage, Email, Background jobs), each with its value, a status
+ * line, then nine facts (Nextly, Environment, Database, Connection,
+ * Migrations, Storage, Email, Background jobs, Scheduled work), each with its
+ * value, a status
  * chip where it has one, and what to do about a problem; and, for Details, the
  * runtime and the plugins.
  *
@@ -11,11 +12,12 @@
  * ## The counting rule
  *
  * **Problems:** a pending or failed migration, a failed schema change, a
- * failed storage write, and an unencrypted connection to a database on
- * another machine in production. **Warnings:** a connection whose encryption
- * could not be read, background jobs that failed in the last 24 hours, and no
- * email provider in production, where the site sends its password resets and
- * invitations. An available update, a slow database, queued jobs and a fact
+ * failed storage write, an unencrypted connection to a database on another
+ * machine in production, scheduled work that isn't running (a scheduled
+ * release missed), and a held site. **Warnings:** a connection whose encryption could not be
+ * read, background jobs that failed in the last 24 hours, scheduled work that
+ * is late, and no email provider in production, where the site sends its
+ * password resets and invitations. An available update, a slow database, queued jobs and a fact
  * that could not be read are shown and never counted.
  *
  * Every fact is read from the answer defensively: the answer reaches the
@@ -25,6 +27,8 @@
 
 import { adminHref } from "@admin/constants/routes";
 import { formatRelativeTime } from "@admin/lib/dashboard";
+
+import { heldHealthDetail, parseHeldReason } from "../environments/held-words";
 
 import { isRecord, isText } from "./answer-guards";
 
@@ -48,7 +52,8 @@ export type HealthFactId =
   | "migrations"
   | "storage"
   | "email"
-  | "jobs";
+  | "jobs"
+  | "scheduledWork";
 
 /** One fact of the card. */
 export interface HealthFact {
@@ -85,11 +90,21 @@ export const MIGRATIONS_DOCS =
 export const ENCRYPTION_DOCS =
   "https://nextlyhq.com/docs/database/encrypted-connections";
 
+/** Where setting up a runner, and the two levels, are explained. */
+export const SCHEDULED_WORK_DOCS =
+  "https://nextlyhq.com/docs/jobs#when-scheduled-work-stops";
+
+/** The Environment fact's note when whether the site is held could not be read. */
+export const HELD_UNREAD = "Couldn't check whether the site is held";
+
 /** What a fact says when its answer could not be read. */
 export const COULD_NOT_CHECK = "Couldn't check";
 
 const whole = (value: unknown): number =>
   typeof value === "number" && Number.isInteger(value) && value > 0 ? value : 0;
+
+const plural = (count: number, one: string, many: string): string =>
+  `${count} ${count === 1 ? one : many}`;
 
 /** A fact with nothing to count and no action, the shape most lines take. */
 function fact(
@@ -140,7 +155,11 @@ function production(data: Record<string, unknown>): boolean {
   return isRecord(data.environment) && data.environment.production === true;
 }
 
-/** The environment: the site's own name for it, else production or development. */
+/**
+ * The environment: the site's own name for it, else production or
+ * development. While the site is held, a problem: a red "Held" chip and why,
+ * in the held banner's own words.
+ */
 function environmentFact(data: Record<string, unknown>): HealthFact {
   const environment = data.environment;
   if (!isRecord(environment) || typeof environment.production !== "boolean") {
@@ -151,7 +170,22 @@ function environmentFact(data: Record<string, unknown>): HealthFact {
     : environment.production
       ? "Production"
       : "Development";
-  return fact("environment", "Environment", named);
+  // Held mode that could not be read is said so, never read as not held.
+  if (data.held === null) {
+    return fact("environment", "Environment", named, {
+      note: HELD_UNREAD,
+    });
+  }
+  const reason =
+    isRecord(data.held) && data.held.held === true
+      ? parseHeldReason(data.held.reason)
+      : null;
+  if (reason === null) return fact("environment", "Environment", named);
+  return fact("environment", "Environment", named, {
+    chip: { label: "Held", tone: "destructive" },
+    detail: heldHealthDetail(reason),
+    problems: 1,
+  });
 }
 
 const DIALECT_NAME: Readonly<Record<string, string>> = {
@@ -378,6 +412,61 @@ function jobsFact(data: Record<string, unknown>): HealthFact {
     : fact("jobs", "Background jobs", value);
 }
 
+const SET_UP_RUNNER: HealthAction = {
+  label: "How to fix",
+  href: SCHEDULED_WORK_DOCS,
+  external: true,
+};
+
+/**
+ * The scheduled work line: when the last jobs pass started, or never, and the
+ * server's verdict on it. Late is a warning; not running, a scheduled release
+ * missed, is a problem and says how many. The verdict is the server's alone:
+ * nothing here works out "late" from the time.
+ */
+function scheduledWorkFact(
+  data: Record<string, unknown>,
+  now: number
+): HealthFact {
+  const work = data.scheduledWork;
+  if (
+    !isRecord(work) ||
+    (work.lastPassStartedAt !== null && !isText(work.lastPassStartedAt))
+  ) {
+    return unread("scheduledWork", "Scheduled work");
+  }
+  const value = isText(work.lastPassStartedAt)
+    ? `Last ran ${formatRelativeTime(work.lastPassStartedAt, now)}`
+    : "Never ran";
+  switch (work.level) {
+    case "none":
+      return isText(work.lastPassStartedAt)
+        ? fact("scheduledWork", "Scheduled work", value, { chip: OK_CHIP })
+        : fact("scheduledWork", "Scheduled work", value);
+    case "late":
+      return fact("scheduledWork", "Scheduled work", value, {
+        chip: { label: "Late", tone: "warning" },
+        actions: [SET_UP_RUNNER],
+        warnings: 1,
+      });
+    case "not-running": {
+      const missed = whole(work.missedReleases);
+      return fact("scheduledWork", "Scheduled work", value, {
+        chip: { label: "Not running", tone: "destructive" },
+        ...(missed > 0
+          ? {
+              detail: `${plural(missed, "scheduled release", "scheduled releases")} missed`,
+            }
+          : {}),
+        actions: [SET_UP_RUNNER],
+        problems: 1,
+      });
+    }
+    default:
+      return unread("scheduledWork", "Scheduled work");
+  }
+}
+
 /** The card's facts, in their order, from whatever the answer holds. */
 export function systemHealthFacts(
   data: unknown,
@@ -395,11 +484,9 @@ export function systemHealthFacts(
     storageFact(answer, now),
     emailFact(answer),
     jobsFact(answer),
+    scheduledWorkFact(answer, now),
   ];
 }
-
-const plural = (count: number, one: string, many: string): string =>
-  `${count} ${count === 1 ? one : many}`;
 
 /**
  * The status line, counted from the facts: "Everything is working" with

@@ -37,6 +37,15 @@ export type PreviewLinkRequest =
        * spending the token immediately should ask for less.
        */
       ttlSeconds?: number;
+      /**
+       * Whether the link also shows the latest saved drafts of what the entry
+       * embeds (its header, footer and components), each only where its
+       * sharer may preview that draft. Absent reads them published, which is
+       * what a link handed to someone else always does.
+       *
+       * @experimental
+       */
+      embeddedDrafts?: boolean;
     }
   | {
       single: string;
@@ -54,7 +63,10 @@ export type PreviewLinkRequest =
  * the two cannot name a document differently.
  */
 export type PreviewLinkDocument =
-  | Omit<Extract<PreviewLinkRequest, { collection: string }>, "ttlSeconds">
+  | Omit<
+      Extract<PreviewLinkRequest, { collection: string }>,
+      "ttlSeconds" | "embeddedDrafts"
+    >
   | Omit<Extract<PreviewLinkRequest, { single: string }>, "ttlSeconds">;
 
 /** One live link, as the list shows it. */

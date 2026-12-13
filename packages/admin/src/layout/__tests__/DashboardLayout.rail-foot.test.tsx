@@ -18,6 +18,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { registerComponent } from "@admin/lib/plugins/component-registry";
 
+// The held banner asks the server; this suite is about the shell around it.
+vi.mock("@admin/components/features/environments/HeldBanner", () => ({
+  HeldBanner: () => null,
+}));
 vi.mock("@admin/components/layout/sidebar/DualSidebar", async () => {
   const { RailFootPluginPlace } = await import(
     "@admin/components/layout/sidebar/RailFootPluginItems"

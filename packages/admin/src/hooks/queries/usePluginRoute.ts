@@ -54,6 +54,7 @@ import { useEffect, useMemo, useRef } from "react";
 
 import { useBranding } from "@admin/context/providers/BrandingProvider";
 import { protectedApi } from "@admin/lib/api/protectedApi";
+import { getComponent } from "@admin/lib/plugins/component-registry";
 import { offeredHere } from "@admin/lib/plugins/place-entries";
 
 /** What one plugin-route read reports. */
@@ -308,6 +309,41 @@ function placeStartupRoutes(
 }
 
 /**
+ * The component paths of the parts at `place` that start reads as they open
+ * (`startupReads`) and are offered on this page: the parts a page waits for.
+ */
+function placeStartupParts(
+  delivered:
+    | Partial<Record<string, readonly DeliveredAdminEntry[]>>
+    | undefined,
+  ids: Readonly<Record<string, string | null | undefined>>
+): string[] {
+  const entries = Object.values(delivered ?? {}).flatMap(each => each ?? []);
+  return entries.flatMap(item =>
+    "builtIn" in item ||
+    !("component" in item) ||
+    typeof item.component !== "string" ||
+    (item.startupReads ?? []).length === 0 ||
+    !offeredHere(item, ids)
+      ? []
+      : [item.component]
+  );
+}
+
+/**
+ * Asks for a part's code now, where its component can say how: a component
+ * whose code loads on its first draw may carry a `preload` that fetches it
+ * ahead (the page builder's lazy parts do). Any other component is left
+ * alone, as is a part not registered yet.
+ */
+function preloadPartCode(path: string): void {
+  const component: unknown = getComponent(path);
+  if (typeof component !== "function") return;
+  const preload: unknown = Reflect.get(component, "preload");
+  if (typeof preload === "function") preload();
+}
+
+/**
  * One delivered part's started reads, as full routes: none for a core part
  * or one not offered on this page, and none for a read naming an id the page
  * does not have.
@@ -370,10 +406,22 @@ export function usePlaceStartupReads(
     );
     return [...new Set(each)];
   }, [contributions, startsKey]);
+  // The parts whose reads these are: their code is asked for with their
+  // reads, so a part whose code loads on its first draw is not drawn empty,
+  // its answer in hand, and filled in a moment later.
+  const parts = useMemo(() => {
+    const each = (JSON.parse(startsKey) as PlaceStart[]).flatMap(start =>
+      start.ids === null
+        ? []
+        : placeStartupParts(contributions?.[start.place], start.ids)
+    );
+    return [...new Set(each)];
+  }, [contributions, startsKey]);
   const startedKey = useRef<string | null>(null);
-  const key = JSON.stringify(routes);
+  const key = JSON.stringify([routes, parts]);
   if (startedKey.current !== key) {
     startedKey.current = key;
+    for (const part of parts) preloadPartCode(part);
     for (const route of routes) {
       startedReads.add(route);
       void queryClient.prefetchQuery({

@@ -42,7 +42,7 @@ async function openType(page: Page): Promise<Locator> {
       .getByRole("button", { name: "Design", exact: true })
       .click();
   }
-  await panel.getByRole("tab", { name: "Type" }).click();
+  await panel.getByRole("tab", { name: "Text" }).click();
   return panel;
 }
 
@@ -63,8 +63,9 @@ test("the Fonts header lines up with the other headers, with Manage fonts… at 
   await openEditorWith(page, NODES, HEADING);
   const panel = await openType(page);
 
-  const fonts = panel.getByRole("region", { name: "Fonts", exact: true });
-  const heading = fonts.getByRole("heading", { name: "Fonts", exact: true });
+  // Named by its fold button, "Fonts, 2", as every folding section is.
+  const fonts = panel.getByRole("region", { name: /^Fonts, \d+$/ });
+  const heading = fonts.getByRole("heading", { name: /^Fonts, \d+$/ });
   await expect(heading).toBeVisible({ timeout: 30_000 });
 
   // The Fonts header starts on the same vertical line as the section headers
@@ -102,7 +103,7 @@ test("the Fonts header lines up with the other headers, with Manage fonts… at 
   // A target of its own, at least 24px tall.
   expect(link.height).toBeGreaterThanOrEqual(24);
   // Above the fonts it heads.
-  const body = await box(fonts.getByRole("button", { name: /^Body font,/ }));
+  const body = await box(fonts.getByRole("button", { name: /^Body font \(/ }));
   expect(link.y + link.height).toBeLessThanOrEqual(body.y);
 
   // Open the Fonts screen and come back: focus is on the link again.
@@ -110,7 +111,7 @@ test("the Fonts header lines up with the other headers, with Manage fonts… at 
   const back = panel.getByRole("button", { name: "Back to Design" });
   await expect(back).toBeFocused();
   await back.click();
-  await expect(panel.getByRole("tab", { name: "Type" })).toHaveAttribute(
+  await expect(panel.getByRole("tab", { name: "Text" })).toHaveAttribute(
     "aria-selected",
     "true"
   );

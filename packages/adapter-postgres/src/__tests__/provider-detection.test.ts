@@ -106,6 +106,37 @@ describe("getProviderDefaults", () => {
   });
 });
 
+describe("getProviderDefaults inside next build", () => {
+  it("waits 30 s or more, under Next.js's 60 s page limit, for every provider on Vercel and off it", () => {
+    for (const serverless of [true, false]) {
+      for (const provider of ["standard", "neon", "supabase"] as const) {
+        const wait = getProviderDefaults(provider, {
+          serverless,
+          build: true,
+        }).connectionTimeoutMs;
+        expect(wait).toBeGreaterThanOrEqual(30_000);
+        expect(wait).toBeLessThan(60_000);
+      }
+    }
+  });
+
+  it("keeps every other setting where the build runs", () => {
+    for (const serverless of [true, false]) {
+      for (const provider of ["standard", "neon", "supabase"] as const) {
+        const running = getProviderDefaults(provider, { serverless });
+        const building = getProviderDefaults(provider, {
+          serverless,
+          build: true,
+        });
+        expect({ ...building, connectionTimeoutMs: 0 }).toEqual({
+          ...running,
+          connectionTimeoutMs: 0,
+        });
+      }
+    }
+  });
+});
+
 describe("getProviderDefaults inside serverless functions", () => {
   it("gives every provider the serverless pool: 3 connections, none kept, 5 s idle", () => {
     for (const provider of ["standard", "neon", "supabase"] as const) {

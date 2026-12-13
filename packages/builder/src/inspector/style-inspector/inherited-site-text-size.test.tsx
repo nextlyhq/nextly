@@ -22,7 +22,13 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { createBlockResolver, pageStyleTrace } from "@nextlyhq/blocks-react";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import * as React from "react";
 import {
   afterEach,
@@ -34,7 +40,7 @@ import {
   vi,
 } from "vitest";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { InheritedValue } from "./inherited-value";
 import { RenderedLengths } from "./rendered-lengths";
 import { styleControlsFor } from "../../styles/style-controls";
@@ -65,22 +71,37 @@ beforeAll(() => {
 
 const LTR = { writingMode: "horizontal-tb", direction: "ltr" } as const;
 
-/** One Heading 2 with nothing of its own set. */
-const PAGE = {
-  formatVersion: 1,
-  kind: "page",
-  nodes: [
-    {
-      id: "a",
-      type: "core/heading",
-      version: 1,
-      props: { text: "A heading", level: "h2" },
-    },
-  ],
-} as unknown as BlockDocument;
+/** One heading of this level with nothing of its own set. */
+function pageOf(level: string): BlockDocument {
+  return {
+    formatVersion: 1,
+    kind: "page",
+    nodes: [
+      {
+        id: "a",
+        type: "core/heading",
+        version: 1,
+        props: { text: "A heading", level },
+      },
+    ],
+  } as unknown as BlockDocument;
+}
 
-/** The Style tab of the heading, its Text section open. */
-function textSection(around?: (panel: React.JSX.Element) => React.JSX.Element) {
+/**
+ * The Style tab of a heading (Heading 2 unless another level is given), its
+ * Text section open; `h2Size` replaces the site's Heading 2 size.
+ */
+function textSection(
+  around?: (panel: React.JSX.Element) => React.JSX.Element,
+  level = "h2",
+  h2Size?: string
+) {
+  const PAGE = pageOf(level);
+  const tokens = defaultSiteTokens().map(token =>
+    h2Size !== undefined && token.name === "font-size.h2"
+      ? { ...token, values: { light: h2Size } }
+      : token
+  );
   const cascade = pageStyleTrace({
     document: PAGE,
     styleContext: {
@@ -110,9 +131,9 @@ function textSection(around?: (panel: React.JSX.Element) => React.JSX.Element) {
   const panel = (
     <StyleInspectorPanel
       editor={editor}
-      tokens={{ tokens: defaultSiteTokens() }}
+      tokens={{ tokens }}
       sideOrientation={LTR}
-      renderedTag="h2"
+      renderedTag={level}
       cascade={cascade}
     />
   );
@@ -134,7 +155,7 @@ describe("a heading's Font size while Site text sets it", () => {
     textSection();
     expect(
       screen.getByRole("textbox", {
-        name: /^Font size\s*From Site text: Heading 2$/,
+        name: /^Font size\s*Comes from Default text: Heading 2$/,
       })
     ).toBe(fontSize());
   });
@@ -156,14 +177,47 @@ describe("a heading's Font size while Site text sets it", () => {
     expect(fontSize().placeholder).not.toContain("--");
   });
 
-  it("shows the size the canvas draws it at, beside its unit", () => {
-    // Where the canvas has measured the heading: 36px at this device.
+  it("shows the site's own size in its unit, read out in px beside it", () => {
+    // Measured by the canvas too, at 36px here: the site's value still wins,
+    // in the rem it is written in. Heading 2 is 1.75rem, 28px.
     textSection(panel => (
       <RenderedLengths.Provider value={{ "font-size": "36px" }}>
         {panel}
       </RenderedLengths.Provider>
     ));
-    expect(fontSize().placeholder).toBe("36");
+    expect(fontSize().placeholder).toBe("1.75");
+    expect(
+      screen.getByRole("combobox", { name: "Unit for Font size" }).textContent
+    ).toBe("rem");
+    expect(screen.getByText("· 28 px")).toBeDefined();
+  });
+
+  it("reads H1's built-in size as 2.25 rem · 36 px, rem chosen under More", () => {
+    textSection(undefined, "h1");
+    expect(fontSize().placeholder).toBe("2.25");
+    const menu = screen.getByRole("combobox", { name: "Unit for Font size" });
+    expect(menu.textContent).toBe("rem");
+    expect(screen.getByText("· 36 px")).toBeDefined();
+    fireEvent.click(menu);
+    const rem = within(screen.getByRole("group", { name: "More" })).getByRole(
+      "option",
+      { name: "rem" }
+    );
+    expect(rem.getAttribute("data-state")).toBe("checked");
+  });
+
+  it("shows the size the canvas draws it at where the site's size is fluid", () => {
+    // A fluid size has no one value to show: the measured one, in px.
+    textSection(
+      panel => (
+        <RenderedLengths.Provider value={{ "font-size": "30px" }}>
+          {panel}
+        </RenderedLengths.Provider>
+      ),
+      "h2",
+      "clamp(1.5rem, 1rem + 2vw, 2rem)"
+    );
+    expect(fontSize().placeholder).toBe("30");
     expect(
       screen.getByRole("combobox", { name: "Unit for Font size" }).textContent
     ).toBe("px");

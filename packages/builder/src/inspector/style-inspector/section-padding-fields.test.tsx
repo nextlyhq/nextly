@@ -29,7 +29,7 @@ import {
 import * as React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { useEditorState, type EditorState } from "../../editor-state";
+import { useEditorState, type EditorState } from "../../store/editor-state";
 import { InspectorPanel } from "../inspector-panel";
 
 beforeAll(() => {
@@ -197,10 +197,32 @@ describe("a side's own value", () => {
   it('reads as "Custom" and keeps the value', () => {
     const own = at({ padding: { blockStart: "10px" } });
     mount(pageOf(nodeOf("s", "core/section", { styles: own })));
-    expect(chosen()).toEqual([]);
+    expect(chosen()).toEqual(["Custom"]);
     expect(screen.getByText(/^Custom:/)).toBeDefined();
     expect(screen.queryByText(HINT)).toBeNull();
     expect(stored()?.styles).toEqual(own);
+  });
+
+  it('says in "Custom"\'s tooltip the padding the sides hold', async () => {
+    mount(
+      pageOf(
+        nodeOf("s", "core/section", {
+          styles: at({ padding: { blockStart: "10px", inlineEnd: "2rem" } }),
+        })
+      )
+    );
+    fireEvent.pointerMove(choice("Custom"));
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    expect(tip.textContent).toContain("padding-block-start: 10px");
+    expect(tip.textContent).toContain("padding-inline-end: 2rem");
+  });
+
+  it("writes nothing when Custom itself is pressed", () => {
+    const own = at({ padding: { blockStart: "10px" } });
+    mount(pageOf(nodeOf("s", "core/section", { styles: own })));
+    fireEvent.click(choice("Custom"));
+    expect(stored()?.styles).toEqual(own);
+    expect(stored()?.props.paddingPreset).toBeUndefined();
   });
 
   it("set in the spacing box turns the preset to Custom; a preset again clears it in one step that one undo restores", async () => {
@@ -218,7 +240,7 @@ describe("a side's own value", () => {
     act(() => {
       editor().apply({ kind: "update", id: "s", patch: { styles: own } });
     });
-    expect(chosen()).toEqual([]);
+    expect(chosen()).toEqual(["Custom"]);
     expect(screen.getByText(/^Custom:/)).toBeDefined();
     expect(stored()?.props.paddingPreset).toBe("compact");
 
@@ -233,7 +255,7 @@ describe("a side's own value", () => {
     });
     expect(stored()?.styles).toEqual(own);
     expect(stored()?.props.paddingPreset).toBe("compact");
-    expect(chosen()).toEqual([]);
+    expect(chosen()).toEqual(["Custom"]);
 
     await act(async () => {
       await editor().redo();

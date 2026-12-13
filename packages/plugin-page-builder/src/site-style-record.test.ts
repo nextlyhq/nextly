@@ -1132,6 +1132,22 @@ describe("colour groups and the colour order", () => {
     }
   });
 
+  it("keeps an order that lists every kind, and an older one of colours only", () => {
+    const space = {
+      name: "space.card",
+      kind: "dimension",
+      values: { light: "24px" },
+    };
+    const mixed = ["space.card", "color.brand", "radius.md", "t-eyebrow"];
+    const checked = checkStoredTokens({ tokens: [brand, space], order: mixed });
+    expect(checked.issues).toEqual([]);
+    expect(checked.value?.order).toEqual(mixed);
+    expect(
+      checkStoredTokens({ tokens: [brand], order: ["color.brand"] }).value
+        ?.order
+    ).toEqual(["color.brand"]);
+  });
+
   it("refuses an order that is not a list of different code names", () => {
     for (const order of [
       "color.brand",

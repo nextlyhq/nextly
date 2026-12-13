@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 
 /**
- * "Inside its parent" in the Style tab, with the real editor: Width (and
- * Height under a Row or a Grid) in plain words, the line under each choice,
- * and what each writes.
+ * "Inside its parent" in the Style tab, with the real editor: Width in plain
+ * words, the line under each choice, and what each writes. Height is Size's,
+ * in every parent (`one-height.test.tsx`).
  */
 import {
   BASE_BREAKPOINT,
@@ -35,7 +35,7 @@ import {
   vi,
 } from "vitest";
 
-import { useEditorState, type EditorState } from "../../editor-state";
+import { useEditorState, type EditorState } from "../../store/editor-state";
 import { InspectorPanel } from "../inspector-panel";
 
 beforeAll(() => {
@@ -173,30 +173,54 @@ function stored(): Record<string, unknown> {
 }
 
 describe("Inside its parent", () => {
-  it("says what each Width choice does", () => {
+  it("says what a Width choice does only once the author makes it", () => {
     mount({ display: "flex" });
+    // Selected, the choice in force is not explained under the row.
+    expect(fields().textContent).not.toContain("As wide as its content.");
+    choose("Width", "Fit");
     expect(fields().textContent).toContain("As wide as its content.");
     choose("Width", "Fill");
     expect(fields().textContent).toContain("Takes the space it's given.");
+    expect(fields().textContent).not.toContain("As wide as its content.");
     choose("Width", "Fixed");
     expect(fields().textContent).toContain("A width you set.");
   });
 
-  it("offers Height in a Row and a Grid, not in a Stack", () => {
+  it("drops the line when another block is selected, and keeps it off on return", () => {
     mount({ display: "flex" });
-    expect(
-      within(fields()).queryByRole("radiogroup", { name: "Height" })
-    ).not.toBeNull();
-    cleanup();
-    mount({ display: "grid" });
-    expect(
-      within(fields()).queryByRole("radiogroup", { name: "Height" })
-    ).not.toBeNull();
-    cleanup();
-    mount({});
-    expect(
-      within(fields()).queryByRole("radiogroup", { name: "Height" })
-    ).toBeNull();
+    choose("Width", "Fit");
+    expect(fields().textContent).toContain("As wide as its content.");
+    act(() => editor().select("box"));
+    act(() => editor().select("button"));
+    expect(fields().textContent).not.toContain("As wide as its content.");
+  });
+
+  it("keeps each choice's words in its tooltip", async () => {
+    mount({ display: "flex" });
+    const fit = within(
+      within(fields()).getByRole("radiogroup", { name: "Width" })
+    ).getByRole("radio", { name: "Fit" });
+    fireEvent.pointerMove(fit);
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    expect(tip.textContent).toContain("As wide as its content.");
+  });
+
+  it("holds Width only, Height being Size's in a Row, a Grid and a Stack", () => {
+    const parents: readonly Record<string, string>[] = [
+      { display: "flex" },
+      { display: "grid" },
+      {},
+    ];
+    for (const parent of parents) {
+      mount(parent);
+      expect(
+        within(fields()).queryByRole("radiogroup", { name: "Width" })
+      ).not.toBeNull();
+      expect(
+        within(fields()).queryByRole("radiogroup", { name: "Height" })
+      ).toBeNull();
+      cleanup();
+    }
   });
 
   it("writes Fill in a Row as a share of the rest of the row", () => {
@@ -214,7 +238,10 @@ describe("Inside its parent", () => {
   it("shows a width field for Fixed, and writes what is typed", () => {
     mount({});
     choose("Width", "Fixed");
-    const field = within(fields()).getByLabelText("Width set");
+    // Size's own Width field, drawn under Width.
+    const field = fields().querySelector<HTMLInputElement>(
+      '[data-property="width"] input'
+    )!;
     fireEvent.change(field, { target: { value: "18rem" } });
     fireEvent.blur(field);
     expect(stored().width).toBe("18rem");
@@ -245,7 +272,7 @@ describe("Inside its parent", () => {
 });
 
 describe("Inside its parent, by the settings search", () => {
-  it("finds Height by its name, leaving Width out", () => {
+  it("finds Height by its name in Size, leaving Width out", () => {
     mount({ display: "flex" });
     fireEvent.change(
       screen.getByRole("searchbox", { name: "Find a setting" }),
@@ -253,12 +280,23 @@ describe("Inside its parent, by the settings search", () => {
         target: { value: "height" },
       }
     );
-    const axis = (name: string) =>
-      within(fields())
-        .getByRole("radiogroup", { name, hidden: true })
-        .closest("[hidden]");
-    expect(axis("Height")).toBeNull();
-    expect(axis("Width")).not.toBeNull();
+    const height = screen
+      .getAllByRole("radiogroup", { name: "Height", hidden: true })
+      .map(group =>
+        group.closest("[data-section]")?.getAttribute("data-section")
+      );
+    expect(height).toEqual(["size"]);
+    expect(
+      screen
+        .getByRole("radiogroup", { name: "Height", hidden: true })
+        .closest("[hidden]")
+    ).toBeNull();
+    // Nothing of Inside its parent is kept: its Width is hidden, or the
+    // section with it.
+    const width = document.querySelector(
+      '[data-control="inside-parent"] [role="radiogroup"]'
+    );
+    expect(width === null || width.closest("[hidden]") !== null).toBe(true);
   });
 });
 

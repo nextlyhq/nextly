@@ -28,6 +28,11 @@ import {
   type FollowerFill,
   type FollowerLimits,
 } from "./setting-bindings";
+import {
+  OWN_BLOCK_STYLE,
+  STYLE_PROP_PATH,
+  type BlockStyleIndex,
+} from "./style/component-style";
 import { isConditionGated } from "./visibility";
 
 // ---------------------------------------------------------------------------
@@ -77,6 +82,13 @@ export interface NodePlan {
   props: PropEdit[];
   /** `false` drops the node; `true` serves it unconditionally; absent leaves it alone. */
   visible?: boolean;
+  /**
+   * The block style a style property puts on the node: a block style's id,
+   * or `""` for the block's own look. Worn only where the resolution was
+   * given the site's block styles and the value is one of the node's type;
+   * otherwise the node keeps the style the component gave it.
+   */
+  blockStyle?: string;
   /** Instance content, keyed by the slot NAME on this node. */
   slots?: Map<string, PlannedSlot>;
   /** Prop path to the host placement's exposure that feeds it, in editor mode. */
@@ -162,10 +174,9 @@ export function planExposedProps(
   for (const property of usableExposures(definition.exposed)) {
     const fed = fedBy(property, relay);
     if (fed === undefined) continue;
-    // A visibility exposure drives the node, not a prop, so it is keyed by
-    // the node's own `visibility` whatever its stored path says.
-    const path =
-      property.type === "visibility" ? "visibility" : property.propPath;
+    // A visibility or style exposure drives the node, not a prop, so it is
+    // keyed by its type's own path whatever its stored path says.
+    const path = nodeLevelPath(property.type) ?? property.propPath;
     if (property.nodeId === "" || !isUsablePropPath(path)) continue;
     const key = `${property.nodeId}\u0000${path}`;
     const isSet = set.has(property.id);
@@ -369,7 +380,7 @@ function withBoundWinner(
   state: ExposedPropertyState,
   bound: ReadonlyMap<string, BoundWinner>
 ): ExposedPropertyState {
-  if (state.property.type === "visibility") return state;
+  if (nodeLevelPath(state.property.type) !== undefined) return state;
   const winner = bound.get(targetKey(state.property))?.property.id;
   if (winner === undefined) return state;
   const { shadowedBy: _literal, ...rest } = state;
@@ -393,7 +404,12 @@ function withBoundWinner(
  */
 export function variantPreview(
   definition: ComponentDocument,
-  variant: string
+  variant: string,
+  /**
+   * The site's block styles, so a style the variant sets is worn. Without
+   * them each block keeps the style the component gave it.
+   */
+  blockStyles?: BlockStyleIndex
 ): ComponentDocument {
   const chooser: BlockNode = {
     id: "",
@@ -407,36 +423,55 @@ export function variantPreview(
   const props = finalProps(nodeIndex(definition.nodes), applied);
   // The last in-force decision per node, as the plan for that node keeps it.
   const visible = new Map<string, boolean>();
+  const styles = new Map<string, string>();
   for (const { property, override } of applied) {
+    if (property.type === "style") {
+      styles.set(property.nodeId, styleDecision(override.value) as string);
+      continue;
+    }
     if (property.type !== "visibility") continue;
     const decided = visibilityDecision(override.value);
     if (decided !== undefined) visible.set(property.nodeId, decided);
   }
   return {
     ...definition,
-    nodes: previewForest(definition.nodes, props, visible),
+    nodes: previewForest(definition.nodes, {
+      props,
+      visible,
+      styles,
+      blockStyles,
+    }),
   };
+}
+
+/** What the preview writes over the component's nodes, by node id. */
+interface PreviewWrites {
+  readonly props: ReadonlyMap<string, Record<string, unknown>>;
+  readonly visible: ReadonlyMap<string, boolean>;
+  readonly styles: ReadonlyMap<string, string>;
+  readonly blockStyles: BlockStyleIndex | undefined;
 }
 
 /** One forest of the preview: written props, hidden nodes dropped, ids kept. */
 function previewForest(
   nodes: readonly BlockNode[],
-  props: ReadonlyMap<string, Record<string, unknown>>,
-  visible: ReadonlyMap<string, boolean>
+  writes: PreviewWrites
 ): BlockNode[] {
   return nodes.flatMap(node => {
-    const shown = visible.get(node.id);
+    const shown = writes.visible.get(node.id);
     if (shown === false) return [];
     const copy: BlockNode = { ...node };
-    const written = props.get(node.id);
+    const written = writes.props.get(node.id);
     if (written !== undefined) copy.props = written;
+    const style = writes.styles.get(node.id);
+    if (style !== undefined) wearBlockStyle(copy, style, writes.blockStyles);
     // Shown on purpose lifts the node's own gate, as the resolver does.
     if (shown === true) delete copy.visibility;
     if (node.slots !== undefined) {
       copy.slots = Object.fromEntries(
         Object.entries(node.slots).map(([name, inner]) => [
           name,
-          previewForest(inner, props, visible),
+          previewForest(inner, writes),
         ])
       );
     }
@@ -483,7 +518,7 @@ export function finalProps(
 ): ReadonlyMap<string, Record<string, unknown>> {
   const edits = new Map<string, PropEdit[]>();
   for (const { property, override } of applied) {
-    if (property.type === "visibility") continue;
+    if (nodeLevelPath(property.type) !== undefined) continue;
     const list = edits.get(property.nodeId) ?? [];
     list.push({
       path: property.propPath,
@@ -547,7 +582,10 @@ function lastWriteOver(
 /** True when a write to `b` changes the value `a` reads, or vice versa. */
 function reachesSameTarget(a: ExposedProperty, b: ExposedProperty): boolean {
   if (a.nodeId !== b.nodeId) return false;
-  if (a.type === "visibility" || b.type === "visibility") {
+  if (
+    nodeLevelPath(a.type) !== undefined ||
+    nodeLevelPath(b.type) !== undefined
+  ) {
     return a.type === b.type;
   }
   return (
@@ -614,7 +652,10 @@ function exposedState(
  */
 function erasesTarget(writer: ExposedProperty, row: ExposedProperty): boolean {
   if (writer.nodeId !== row.nodeId) return false;
-  if (writer.type === "visibility" || row.type === "visibility") {
+  if (
+    nodeLevelPath(writer.type) !== undefined ||
+    nodeLevelPath(row.type) !== undefined
+  ) {
     return writer.type === row.type;
   }
   return isPathPrefix(writer.propPath, row.propPath);
@@ -631,6 +672,11 @@ function valueAt(
     return winner === undefined
       ? inheritedVisibility(nodes.get(property.nodeId))
       : winner.override.value;
+  }
+  // A style the component gives the block is read from the site's block
+  // styles, which this view doesn't have: the editor reads it there.
+  if (property.type === "style") {
+    return winner === undefined ? undefined : winner.override.value;
   }
   const record =
     props.get(property.nodeId) ?? nodes.get(property.nodeId)?.props;
@@ -680,6 +726,9 @@ function inForce(
   if (stored === undefined) return undefined;
   if (property.type === "visibility") {
     return visibilityDecision(stored.value) === undefined ? undefined : stored;
+  }
+  if (property.type === "style") {
+    return styleDecision(stored.value) === undefined ? undefined : stored;
   }
   // The resolver refuses to write a path it cannot use — empty, doubled dots,
   // over the segment limit — and leaves the node untouched. Counting such an
@@ -1057,7 +1106,7 @@ function boundSettings(bindings: unknown): ReadonlyMap<string, unknown> {
  */
 function isBindableSetting(property: ExposedProperty): boolean {
   return (
-    property.type !== "visibility" &&
+    nodeLevelPath(property.type) === undefined &&
     property.nodeId !== "" &&
     isUsablePropPath(property.propPath)
   );
@@ -1072,6 +1121,11 @@ function applyExposure(
   if (entry.type === "visibility") {
     const decided = visibilityDecision(value);
     if (decided !== undefined) plan.visible = decided;
+    return;
+  }
+  if (entry.type === "style") {
+    const decided = styleDecision(value);
+    if (decided !== undefined) plan.blockStyle = decided;
     return;
   }
   const path = entry.propPath;
@@ -1092,6 +1146,50 @@ function visibilityDecision(value: OverrideValue): boolean | undefined {
   if (value === true) return true;
   if (value === false || isUnsetOverride(value)) return false;
   return undefined;
+}
+
+/**
+ * What a `style` override asks the block to wear, or nothing.
+ *
+ * A string only: a block style's id, or `""` for the block's own look.
+ * Clearing it is the block's own look, as clearing any value renders empty.
+ * Whether the id is one of the block's styles is the site's question, asked
+ * where the style is worn ({@link wearBlockStyle}).
+ */
+function styleDecision(value: OverrideValue): string | undefined {
+  if (typeof value === "string") return value;
+  return isUnsetOverride(value) ? OWN_BLOCK_STYLE : undefined;
+}
+
+/**
+ * The path a property that drives the node itself is keyed by, or
+ * `undefined` for one that drives a prop.
+ */
+function nodeLevelPath(type: unknown): string | undefined {
+  if (type === "visibility") return "visibility";
+  if (type === "style") return STYLE_PROP_PATH;
+  return undefined;
+}
+
+/**
+ * Put a style property's block style on a copy of a component's node, in
+ * place: its block style swapped, its shared style kept. Nothing changes
+ * without the site's block styles, or for a value that isn't one of the
+ * node's type (a deleted style, or another block's), so the node draws the
+ * style the component gave it.
+ *
+ * @experimental Settles with the component style property.
+ */
+export function wearBlockStyle(
+  node: { classes?: string[]; type: string },
+  value: string,
+  blockStyles: BlockStyleIndex | undefined
+): void {
+  if (blockStyles === undefined) return;
+  const worn = blockStyles.wear(node.classes, node.type, value);
+  if (worn === undefined) return;
+  if (worn.length === 0) delete node.classes;
+  else node.classes = worn;
 }
 
 /** Route instance slot content to the definition node and slot it fills. */

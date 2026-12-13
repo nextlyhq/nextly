@@ -19,6 +19,7 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
 import { canvasBlock } from "./support/canvas-frame";
+import { setCssNamesShown } from "./support/css-names";
 import { test } from "./support/test";
 
 const ENTRIES = "/admin/api/collections/pages/entries";
@@ -139,14 +140,21 @@ test.describe("a container's Arrange", () => {
     await expect(
       group(page, "Arrange").getByRole("radio", { name: "Stack" })
     ).toHaveAttribute("aria-checked", "true");
-    await expect(arrange(page).locator(".nx-arrange__css")).toHaveText(
-      "display: block"
-    );
-
-    await group(page, "Arrange").getByRole("radio", { name: "Row" }).click();
-    await expect(arrange(page).locator(".nx-arrange__css")).toHaveText(
-      "display: flex · flex-direction: row"
-    );
+    // No CSS line under Arrange while "Show CSS names" is off, as it is at
+    // first; with it on, the line says what the mode writes.
+    await expect(arrange(page).locator(".nx-arrange__css")).toHaveCount(0);
+    await setCssNamesShown(page, BOX, true);
+    try {
+      await expect(arrange(page).locator(".nx-arrange__css")).toHaveText(
+        "display: block"
+      );
+      await group(page, "Arrange").getByRole("radio", { name: "Row" }).click();
+      await expect(arrange(page).locator(".nx-arrange__css")).toHaveText(
+        "display: flex · flex-direction: row"
+      );
+    } finally {
+      await setCssNamesShown(page, BOX, false);
+    }
     await expect
       .poll(async () => {
         const [first, second, third] = await buttonBoxes(page);

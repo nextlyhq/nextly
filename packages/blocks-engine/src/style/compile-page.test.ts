@@ -204,6 +204,48 @@ describe("states", () => {
       ].join("\n")
     );
   });
+
+  it("compiles Disabled to :disabled or aria-disabled, after every other state", () => {
+    const out = css(
+      doc([
+        node("n1", {
+          disabled: { base: { color: "#555" } },
+          hover: { base: { color: "#222" } },
+        }),
+      ])
+    );
+    const cls = nodeClassName("n1");
+    // Last, so a disabled button the pointer is over still looks disabled:
+    // at equal weight the later rule wins.
+    expect(out).toBe(
+      [
+        `${PAGE_ROOT_SELECTOR} .${cls}:where(:hover) { color: #222 }`,
+        `${PAGE_ROOT_SELECTOR} .${cls}:where(:disabled, [aria-disabled="true"]) { color: #555 }`,
+      ].join("\n")
+    );
+  });
+
+  it("writes Disabled with no warning", () => {
+    const out = compilePageCss(
+      doc([node("n1", { disabled: { base: { color: "#555" } } })]),
+      CTX
+    );
+    expect(
+      out.warnings.filter(each => each.code === "invalid-style-state")
+    ).toEqual([]);
+  });
+
+  it("lets a preview force Disabled with its own marker", () => {
+    // The canvas shows a button in its Disabled look while the author edits
+    // that state, so the preview sheet must carry a class it can set.
+    const out = compilePageCss(
+      doc([node("n1", { disabled: { base: { color: "#555" } } })]),
+      { ...CTX, previewStates: true }
+    ).css;
+    expect(out).toBe(
+      `${PAGE_ROOT_SELECTOR} .${nodeClassName("n1")}:where(:disabled, [aria-disabled="true"], .${previewStateClass("disabled")}) { color: #555 }`
+    );
+  });
 });
 
 describe("breakpoints", () => {

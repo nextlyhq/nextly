@@ -1,7 +1,7 @@
 /**
- * A variable row's ⋯ menu: Rename, Duplicate, a colour's moves, the dark
- * value, and Remove or, for a variable the site's code supplies, Reset to
- * built-in.
+ * A variable row's ⋯ menu: Rename, Duplicate, its moves (a colour's with
+ * Move to group…), the dark value, and Remove or, for a variable the site's
+ * code supplies, Reset to built-in.
  *
  * Drawn as every Design ⋯ menu is ({@link design-menu-item}).
  *
@@ -19,7 +19,7 @@ import { Copy, Moon, Pencil, RotateCcw, Trash2 } from "lucide-react";
 import * as React from "react";
 
 import { RowMenuFrame } from "./block-style-row-menu";
-import { ColourMoveItems } from "./colour-move-items";
+import { ColourMoveItems, ValueMoveItems } from "./colour-move-items";
 import { DesignMenuItem } from "./design-menu-item";
 import {
   clearDarkValue,
@@ -86,14 +86,20 @@ export function RowMenu({
           <DesignMenuItem icon={Copy} onSelect={handOff(actions.onDuplicate)}>
             Duplicate
           </DesignMenuItem>
+          {/* Its own line above it, as a kind of action of its own. */}
           {entry.row.kind === "color" ? (
-            // Its own line above it, as a kind of action of its own.
             <ColourMoveItems
               row={entry.row}
               tokens={tokens}
               onChange={onChange}
             />
-          ) : null}
+          ) : (
+            <ValueMoveItems
+              row={entry.row}
+              tokens={tokens}
+              onChange={onChange}
+            />
+          )}
           <DarkValueItem
             entry={entry}
             token={token}

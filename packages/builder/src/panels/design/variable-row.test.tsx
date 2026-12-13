@@ -204,7 +204,7 @@ describe("the ⋯ menu", () => {
     expect(items(await openMenu("Brand"))).toEqual([
       "Rename",
       "Duplicate",
-      "Move up",
+      "Move up. Already at the top",
       "Move down",
       "Remove dark value",
       "Remove",
@@ -222,7 +222,7 @@ describe("the ⋯ menu", () => {
     expect(items(menu)).toEqual([
       "Rename",
       "Duplicate",
-      "Move up",
+      "Move up. Already at the top",
       "Move down",
       "Remove dark value",
       "Reset to built-in",
@@ -476,9 +476,8 @@ describe("how the ⋯ menu is drawn", () => {
     render(<Hosted tokens={SITE} />);
     const menu = await openMenu("Text");
     const entries = within(menu).getAllByRole("menuitem");
-    for (const entry of entries.filter(
-      each => !["Move up", "Move down"].includes(each.textContent ?? "")
-    )) {
+    // Every item, the moves included.
+    for (const entry of entries) {
       expect(
         entry.querySelector("svg.nx-vars__menu-icon"),
         entry.textContent ?? ""
@@ -514,6 +513,8 @@ describe("how the ⋯ menu is drawn", () => {
     expect(entries.map(entry => entry.textContent)).toEqual([
       "Rename",
       "Duplicate",
+      "Move up. Already at the top",
+      "Move down. Already at the bottom",
       "Remove",
     ]);
     for (const entry of entries) {

@@ -23,7 +23,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import { compositionRefusalReason } from "./composition-refusal";
-import { layersLockRefusalFor } from "../lock-refusal";
+import { layersLockRefusalFor } from "../store/lock-refusal";
 import { selectionDuplication } from "./selection-ops";
 
 import {
@@ -129,6 +129,23 @@ describe("toolbarActions", () => {
       );
       // The control: a set away from the edge moves, and says nothing.
       expect(actionOf(top, "move-down").reason).toBe(undefined);
+    });
+
+    it("marks a locked set's edge move, though the lock is what it says", () => {
+      // Unlocking would not give the set anywhere to go up, so a menu may
+      // leave Move up out; Move down is refused by the lock alone.
+      const locked = documentOf([
+        node("a", "acme/heading", { locked: true }),
+        node("b"),
+        node("c"),
+      ]);
+      const actions = toolbarActions(locked, "a", ["a", "b"]);
+      expect(actionOf(actions, "move-up").reason).toBe(
+        "Heading is locked. Unlock it to move it."
+      );
+      expect(actionOf(actions, "move-up").atEdge).toBe(true);
+      expect(actionOf(actions, "move-down").enabled).toBe(false);
+      expect(actionOf(actions, "move-down").atEdge).toBeUndefined();
     });
 
     it("says the same thing for a top-level block's parent and its outdent", () => {
@@ -303,6 +320,21 @@ describe("toolbarActions", () => {
     expect(actionOf(actions, "move-down").reason).toBe("Heading is locked.");
     expect(actionOf(actions, "delete").enabled).toBe(false);
     expect(actionOf(actions, "delete").reason).toBe("Heading is locked.");
+  });
+
+  it("says the lock for a locked block at an edge, and marks only the edge move", () => {
+    // The lock is the cause the author can act on, so it is what every
+    // surface says; Move up, with nowhere to go either way, is also marked
+    // as an edge so a menu can leave it out. Move down is not an edge.
+    const document = documentOf([
+      node("a", "acme/heading", { locked: true }),
+      node("b"),
+    ]);
+    const actions = toolbarActions(document, "a");
+
+    expect(actionOf(actions, "move-up").reason).toBe("Heading is locked.");
+    expect(actionOf(actions, "move-up").atEdge).toBe(true);
+    expect(actionOf(actions, "move-down").atEdge).toBeUndefined();
   });
 
   it("a lock does NOT stop a duplicate", () => {
@@ -776,9 +808,13 @@ describe("depthMoveActions", () => {
       ]),
     ]);
     const moves = depthMoveActions(document, "outer");
-    expect(moves.map(move => [move.id, move.enabled, move.reason])).toEqual([
-      ["move-in", false, "Heading inside this block is locked."],
-      ["move-out", false, "Heading inside this block is locked."],
+    // Move out at the top level is also an edge: it still says the lock,
+    // the cause the author can act on, but is marked so a menu leaves it out.
+    expect(
+      moves.map(move => [move.id, move.enabled, move.reason, move.atEdge])
+    ).toEqual([
+      ["move-in", false, "Heading inside this block is locked.", undefined],
+      ["move-out", false, "Heading inside this block is locked.", true],
     ]);
   });
 

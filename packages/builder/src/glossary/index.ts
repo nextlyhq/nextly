@@ -24,7 +24,7 @@ export {
   DESIGN_ACTION_WORDS,
   EDITOR_WORDS,
   type EditorWord,
-} from "../editor-words";
+} from "./editor-words";
 export {
   ADD_PANEL_WORDS,
   BOX_DESCRIPTION,
@@ -36,6 +36,8 @@ export {
   INDUSTRY_KEYWORDS,
   LINK_WORDS,
   MESSAGE_WORDS,
+  ONE_HEADER_WORDS,
+  PAGE_LOADS_WORDS,
   PANEL_TOGGLE_WORDS,
   POSITION_WORDS,
   PROPERTY_WORDS,
@@ -47,14 +49,27 @@ export {
   VERB_WORDS,
   changeForThis,
   connectedTo,
+  connectionNoLongerFits,
+  connectToAField,
   contentThisPageLoads,
+  disconnectKeeping,
+  disconnectNamed,
   headerAndFooterLabel,
   headerAndFooterNamed,
   letEachPageChange,
+  offerAsTheLink,
+  ownHeaderDeleteUnfinished,
+  ownHeaderKeptInUse,
+  ownHeaderKeptUnchecked,
+  ownHeaderMade,
+  overTheLoadLimit,
+  pageLoadsParts,
   propertiesCount,
   propertyCount,
   savedACopy,
+  settingConnectedTo,
   turnedIntoComponent,
   type ReuseFamily,
 } from "./words";
+export { PROPERTY_TIPS } from "./property-tips";
 export { RETIRED_WORDS } from "./retired-words";

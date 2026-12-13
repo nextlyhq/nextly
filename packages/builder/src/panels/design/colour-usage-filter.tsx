@@ -14,9 +14,11 @@
 import { tokenIdentity, type SiteTokenSet } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
+import { USAGE_COUNT_WORDS } from "../../glossary/words";
+
 import { keepsColour, type ColourFilter } from "./colour-usage";
 import type { VariableEntry, VariableGroup } from "./tokens-studio";
-import { usageState, type UsageState } from "./variable-usage";
+import { countedForGood, usageState, type UsageState } from "./variable-usage";
 import type { VariableUsageHere } from "./variable-usage-view";
 
 /** The choices, in the order they are offered. */
@@ -68,9 +70,13 @@ export function useColourFilter<G extends Listed>({
         stateOf(entry),
         usedOnPage?.has(entry.row.identity) === true
       ));
-  const counting =
-    filter === "unused" &&
-    colours.entries.some(entry => stateOf(entry) === "counting");
+  // A floor nothing is counting further is said as such, never as counting:
+  // the note would otherwise stay up for good.
+  const floors = colours.entries.filter(entry => stateOf(entry) === "counting");
+  const forGood = (entry: VariableEntry): boolean =>
+    countedForGood(usage?.reachOf(entry.row.identity));
+  const counting = filter === "unused" && floors.some(entry => !forGood(entry));
+  const notListable = filter === "unused" && !counting && floors.some(forGood);
   return {
     shown: shown.map(group =>
       group === colours
@@ -82,6 +88,7 @@ export function useColourFilter<G extends Listed>({
         value={filter}
         onChange={setFilter}
         counting={counting}
+        notListable={notListable}
       />
     ),
   };
@@ -129,10 +136,13 @@ function ColourUsageFilter({
   value,
   onChange,
   counting,
+  notListable,
 }: {
   value: ColourFilter;
   onChange: (value: ColourFilter) => void;
   counting: boolean;
+  /** Some colours' counts are floors nothing is counting further. */
+  notListable: boolean;
 }): React.JSX.Element {
   const buttons = React.useRef(new Map<ColourFilter, HTMLButtonElement>());
   const move = (by: -1 | 1): void => {
@@ -177,6 +187,11 @@ function ColourUsageFilter({
       {counting ? (
         <p className="nx-usage-filter__note" role="status">
           Counting usage…
+        </p>
+      ) : null}
+      {notListable ? (
+        <p className="nx-usage-filter__note" role="status">
+          {USAGE_COUNT_WORDS.unusedNotListable}
         </p>
       ) : null}
     </div>

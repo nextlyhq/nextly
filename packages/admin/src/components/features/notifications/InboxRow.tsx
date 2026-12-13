@@ -9,6 +9,11 @@
  * with no link is marked read where it is. Being shown never marks it read.
  * A read item's menu offers "Mark as unread".
  *
+ * An alert still open says so: "since 09:12 · stays until fixed", from when the
+ * problem was first reported, since reading it does not end it. A critical
+ * one is drawn on the danger status's surface. A row standing for a group of
+ * items says "grouped", with the newest one's time; opening it reads them all.
+ *
  * @module components/features/notifications/InboxRow
  */
 import {
@@ -22,9 +27,11 @@ import type { JSX, ReactNode } from "react";
 import { useRef } from "react";
 
 import { Link } from "@admin/components/ui/link";
+import { formatDateWithAdminTimezone } from "@admin/hooks/useAdminDateFormatter";
 import { formatRelativeTime } from "@admin/lib/dashboard";
 import { cn } from "@admin/lib/utils";
 
+import { AlertActions } from "./AlertActions";
 import { noticeSource } from "./notice-source";
 import type { Notice } from "./notices-api";
 import { useMarkNoticesRead, useMarkNoticesUnread } from "./useNotices";
@@ -42,6 +49,7 @@ export function InboxRow({
   onFollowLink: () => void;
 }): JSX.Element {
   const unread = notice.readAt === null;
+  const open = isOpenAlert(notice);
   const markRead = useMarkNoticesRead();
   const markUnread = useMarkNoticesUnread();
   const link = notice.subject.gone ? null : notice.subject.link;
@@ -54,7 +62,12 @@ export function InboxRow({
   // Opening is the one act that reads an item; an item already read is left
   // with the time it was first read.
   const markOpened = (): void => {
-    if (unread) markRead.mutate({ ids: [notice.id] });
+    if (unread) {
+      markRead.mutate({
+        ids: [notice.id],
+        ...(isOpenAlert(notice) ? { open: true } : {}),
+      });
+    }
   };
 
   const content = <InboxRowContent notice={notice} unread={unread} />;
@@ -62,35 +75,51 @@ export function InboxRow({
   return (
     <div
       ref={rowRef}
-      className="group flex items-start border-b border-border last:border-b-0"
-    >
-      {link ? (
-        <Link
-          href={link}
-          data-inbox-open=""
-          className={OPEN_CLASS}
-          onClick={() => {
-            markOpened();
-            onFollowLink();
-          }}
-          // A middle click opens the item in a new browser tab: it is
-          // opened, so it is read, though this Inbox stays open.
-          onAuxClick={event => {
-            if (event.button === 1) markOpened();
-          }}
-        >
-          {content}
-        </Link>
-      ) : (
-        <button
-          type="button"
-          data-inbox-open=""
-          className={OPEN_CLASS}
-          onClick={markOpened}
-        >
-          {content}
-        </button>
+      data-testid={open ? "inbox-open-alert" : undefined}
+      className={cn(
+        "group flex items-start border-b border-border last:border-b-0",
+        open && notice.critical && "bg-danger-surface"
       )}
+    >
+      {/* The opening control, and below it, outside it, what an open
+          alert offers to fix its problem. */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {link ? (
+          <Link
+            href={link}
+            data-inbox-open=""
+            className={OPEN_CLASS}
+            onClick={() => {
+              markOpened();
+              onFollowLink();
+            }}
+            // A middle click opens the item in a new browser tab: it is
+            // opened, so it is read, though this Inbox stays open.
+            onAuxClick={event => {
+              if (event.button === 1) markOpened();
+            }}
+          >
+            {content}
+          </Link>
+        ) : (
+          <button
+            type="button"
+            data-inbox-open=""
+            className={OPEN_CLASS}
+            onClick={markOpened}
+          >
+            {content}
+          </button>
+        )}
+        {open ? (
+          <AlertActions
+            notice={notice}
+            className="pb-3 pl-9 pr-4"
+            onOpened={markOpened}
+            onFollowLink={onFollowLink}
+          />
+        ) : null}
+      </div>
       {unread ? null : (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -133,14 +162,14 @@ export function InboxRow({
 }
 
 /** What a row says: the unread mark, the item's text, and when and where from. */
-function InboxRowContent({
+export function InboxRowContent({
   notice,
   unread,
 }: {
   notice: Notice;
   unread: boolean;
 }): ReactNode {
-  const source = noticeSource(notice.kind);
+  const source = noticeSource(notice);
   return (
     <>
       {/* The dot is a shape, present or absent, not a color change; the
@@ -150,7 +179,11 @@ function InboxRowContent({
         data-testid={unread ? "inbox-unread-dot" : undefined}
         className={cn(
           "mt-1.5 h-2 w-2 shrink-0 rounded-full",
-          unread ? "bg-primary" : "bg-transparent"
+          !unread
+            ? "bg-transparent"
+            : isOpenAlert(notice) && notice.critical
+              ? "bg-danger-solid"
+              : "bg-primary"
         )}
       />
       <span className="flex min-w-0 flex-col gap-0.5">
@@ -167,10 +200,62 @@ function InboxRowContent({
           <span className="text-xs text-muted-foreground">{notice.body}</span>
         ) : null}
         <span className="text-xs text-muted-foreground">
-          {formatRelativeTime(notice.createdAt)}
+          {whenLine(notice).join(" · ")}
           {source ? ` · ${source}` : null}
         </span>
       </span>
     </>
   );
+}
+
+/** An alert whose problem is not over yet. */
+export function isOpenAlert(notice: Notice): boolean {
+  return notice.intent === "operational" && notice.resolvedAt === null;
+}
+
+/**
+ * Whether an item may be marked Done: anything in For you, and an alert once
+ * it is fixed. An open alert stays until its problem is over.
+ */
+export function canBeDone(notice: Notice): boolean {
+  return notice.doneAt === null && !isOpenAlert(notice);
+}
+
+/**
+ * What a row says of when: how long ago it was last written, or for an open
+ * alert standing alone, since when the problem has lasted; then "grouped" for
+ * a row standing for several items, "stays until fixed" for an open alert,
+ * read or not, and "Fixed" with when for an alert whose problem is over, as
+ * the Inbox page keeps it.
+ */
+function whenLine(notice: Notice): string[] {
+  const grouped = notice.group !== null && notice.group.count > 1;
+  const open = isOpenAlert(notice);
+  const parts = [
+    open && !grouped
+      ? `since ${sinceTime(notice.createdAt)}`
+      : formatRelativeTime(notice.updatedAt),
+  ];
+  if (grouped) parts.push("grouped");
+  if (open) parts.push("stays until fixed");
+  if (notice.intent === "operational" && notice.resolvedAt !== null) {
+    parts.push(`Fixed ${formatRelativeTime(notice.resolvedAt)}`);
+  }
+  return parts;
+}
+
+/**
+ * When an open problem began, as a person reads it at a glance: the time of
+ * day when it began today ("09:12"), the date otherwise ("28 Nov"). In the
+ * admin's time zone, as every other date in the admin is, so the day and the
+ * time agree with them.
+ */
+function sinceTime(iso: string): string {
+  const day = { year: "numeric", month: "2-digit", day: "2-digit" } as const;
+  const today =
+    formatDateWithAdminTimezone(iso, day) ===
+    formatDateWithAdminTimezone(new Date(), day);
+  return today
+    ? formatDateWithAdminTimezone(iso, { hour: "2-digit", minute: "2-digit" })
+    : formatDateWithAdminTimezone(iso, { day: "numeric", month: "short" });
 }

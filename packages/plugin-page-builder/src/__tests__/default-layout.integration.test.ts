@@ -55,7 +55,6 @@ import {
 import { KEPT_AS_DEFAULT } from "../layout-removal/words";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
-import { settleDefaultLayout } from "./settle-default-layout";
 
 const SLUGS = {
   layouts: LAYOUTS_SLUG,
@@ -136,12 +135,9 @@ describe.each(getConfiguredTestDialects())(
         // `manage-page-builder-site` beside the collections' grants.
         seedPublic: true,
       });
-      // The boot starts its own seed without awaiting it (`onReady` runs
-      // before the Direct API serves). It is waited out and the default then
-      // settled (`settleDefaultLayout`), so every case begins from the
-      // settled seed rather than racing it.
-      const t = current;
-      await settleDefaultLayout(() => ensure(t));
+      // The boot waited for its own seed, so the default is settled here
+      // and every case begins from it rather than racing it.
+      await ensure(current);
       return current;
     }
 

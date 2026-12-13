@@ -23,6 +23,7 @@ import {
   selection,
 } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
 const PAGES = "/admin/api/collections/pages/entries";
@@ -69,6 +70,10 @@ async function openHomepage(page: Page): Promise<void> {
   if (await toggle.isVisible()) await toggle.click();
 }
 
+// It stores the homepage's title and opens the homepage in the builder, so it
+// holds the homepage's lock: no other spec writes the homepage meanwhile.
+test.describe.configure({ lock: [LOCK.homepage] });
+
 test.describe("where the builder shows a Single's values", () => {
   test.describe.configure({ timeout: 240_000 });
 
@@ -91,14 +96,16 @@ test.describe("where the builder shows a Single's values", () => {
     await gotoAdmin(page, `/collections/pages/${id}/builder?field=content`);
     await expect(await block(page, HEADING)).toBeVisible({ timeout: 60_000 });
     await clickBlock(page, HEADING);
-    await page.getByRole("button", { name: "Bind Text to a field" }).click();
+    await page.getByRole("button", { name: "Connect Text to a field" }).click();
     const picker = page.getByRole("listbox", { name: "Fields for Text" });
     await picker
       .getByRole("group", { name: /Homepage/ })
       .getByRole("option", { name: new RegExp(`^Title Welcome ${mark}`) })
       .click();
     await expect(
-      page.getByRole("button", { name: /^Text: bound to Title of Homepage/ })
+      page.getByRole("button", {
+        name: /^Text: connected to Title of Homepage/,
+      })
     ).toBeVisible();
     await pressSave(page);
     await expect(page.getByText(/^Saved/).first()).toBeVisible({

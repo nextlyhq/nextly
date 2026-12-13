@@ -18,6 +18,11 @@ import { LOCK } from "./support/locks";
 
 // Shares state with other specs; see support/locks.ts for what each lock guards.
 test.describe.configure({ lock: [LOCK.dashboard, LOCK.schema] });
+// Wide enough for a field's settings to dock beside its list, as they do on
+// a wide screen: at 1280 px, beside the Builders panel, they open over the
+// list as a dialog instead, which keeps the toolbar's Save out of reach
+// until it closes, and these save with a field's settings open.
+test.use({ viewport: { width: 1440, height: 900 } });
 
 const API = "/admin/api";
 
@@ -69,7 +74,7 @@ async function makeHeadlineShared(page: Page, slug: string): Promise<void> {
   // Exact: the field row's own button names its actions too ("… Edit headline …").
   await page.getByTestId("field-row-headline").click();
   await page.getByRole("tab", { name: "Advanced" }).click();
-  await page.getByRole("switch", { name: "Localized" }).click();
+  await page.getByRole("switch", { name: "Translatable" }).click();
   // No Apply: the settings panel keeps each change as it is made.
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("alertdialog")).toBeVisible();

@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import userEvent from "@testing-library/user-event";
+import { cloneElement } from "react";
 
 import { act, render, screen, within } from "@admin/__tests__/utils";
 import {
@@ -55,6 +56,22 @@ vi.mock("@admin/hooks/useLocalization", () => ({
       siteLocales.list.find(locale => locale.code === code),
   }),
 }));
+// Every language of the Languages menu answered as one the person may open and
+// change, so a row that offers its language offers to translate it.
+vi.mock("@admin/components/features/languages-menu/useLocaleMayChange", () => ({
+  useLocaleMayChange: (args: { enabled: boolean }) =>
+    args.enabled ? { read: true, update: true } : undefined,
+}));
+// Translation mode's source pane is not what these tests read, so it draws
+// the editor alone.
+vi.mock(
+  "@admin/components/features/entries/TranslationMode/TranslationPanes",
+  () => ({
+    TranslationPanes: ({ children }: { children: React.ReactNode }) => (
+      <>{children}</>
+    ),
+  })
+);
 vi.mock("@admin/hooks/queries/useReleases", async importOriginal => ({
   ...(await importOriginal<
     typeof import("@admin/hooks/queries/useReleases")
@@ -86,6 +103,11 @@ vi.mock(
     useEntryDetails: (input: unknown) => {
       details.asked(input);
       return details.answer;
+    },
+    // The panel reads the same answer, with whether it has come.
+    useEntryDetailsRead: (input: unknown) => {
+      details.asked(input);
+      return { details: details.answer, settled: true };
     },
   })
 );
@@ -137,72 +159,54 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("the Single editor's document panel", () => {
-  // The docked rail carries the language panel whenever the panel is docked,
-  // so the Single's pending shared change is said there too, not only in the
-  // inline panel the docked layout hides.
-  it("says in the docked panel while the Single's shared fields hold unpublished changes", () => {
+  it("hands the bar its languages, and draws none beside the fields", () => {
     siteLocales.list = [
       { code: "en", label: "English" },
       { code: "de", label: "German" },
     ];
-    const withShared = (pending: boolean) =>
-      ({
-        id: "s1",
-        title: "Hello",
-        status: "published",
-        _sharedChangesPending: pending,
-        _translations: {
-          en: { translated: true, status: "published" },
-          de: { translated: true, status: "published" },
-        },
-      }) as never;
-    const { unmount } = render(
-      <SingleForm
-        schema={schema}
-        document={withShared(true)}
-        locale="de"
-        onSubmit={vi.fn()}
-      />
-    );
-    expect(
-      within(dockedPanel()!).getByRole("status", {
-        name: "Shared changes pending",
-      })
-    ).toBeInTheDocument();
-    // And the inline panel, kept in the page while the docked layout hides
-    // it, says it too: both read the one answer.
-    expect(
-      screen.getAllByRole("status", {
-        name: "Shared changes pending",
-        hidden: true,
-      })
-    ).toHaveLength(2);
-    unmount();
-
-    // The control: the same docked panel without a pending shared change.
+    const onPublishOthers = vi.fn();
     render(
       <SingleForm
         schema={schema}
-        document={withShared(false)}
+        document={document}
         locale="de"
+        onSubmit={vi.fn()}
+        onPublishOthers={onPublishOthers}
+      />
+    );
+    const control = lastBar().languagesControl as React.ReactElement<
+      Record<string, unknown>
+    >;
+    expect(control.props).toMatchObject({
+      document,
+      hasStatus: true,
+      editorPath: "/admin/singles/landing-page",
+      locale: "de",
+      translating: false,
+      onPublishOthers,
+    });
+    expect(
+      within(dockedPanel()!).queryByRole("region", { name: "Language" })
+    ).toBeNull();
+  });
+
+  it("hands the bar no languages control for a Single that is not translated", () => {
+    siteLocales.list = [
+      { code: "en", label: "English" },
+      { code: "de", label: "German" },
+    ];
+    render(
+      <SingleForm
+        schema={Object.assign({}, schema, { localized: false }) as never}
+        document={document}
         onSubmit={vi.fn()}
       />
     );
-    expect(dockedPanel()).toBeInTheDocument();
-    expect(
-      within(dockedPanel()!).queryByRole("status", {
-        name: "Shared changes pending",
-      })
-    ).toBeNull();
-    expect(
-      screen.queryAllByRole("status", {
-        name: "Shared changes pending",
-        hidden: true,
-      })
-    ).toHaveLength(0);
+    // Not one that draws nothing: the bar reads that it has one.
+    expect(lastBar().languagesControl).toBeUndefined();
   });
 
-  it("reads what it is, Status, Last changed and For developers beside the fields, addressing the Single's releases by its slug", () => {
+  it("reads what it is, Status, Last changed and Details beside the fields, addressing the Single's releases by its slug", () => {
     renderEditor();
     const sections = within(dockedPanel()!)
       .getAllByRole("region")
@@ -212,7 +216,7 @@ describe("the Single editor's document panel", () => {
       "What this is",
       "Status",
       "Last changed",
-      "For developers",
+      "Details",
     ]);
     expect(screen.getByRole("region", { name: "Status" })).toHaveTextContent(
       "is a draft, not published yet."
@@ -421,11 +425,11 @@ describe("what the Single's panel says about the Single", () => {
     }
   });
 
-  it("gives the API address View API response reads, under For developers", () => {
+  it("gives the API address View API response reads, under Details", () => {
     renderEditor();
-    expect(
-      docked().getByRole("region", { name: "For developers" })
-    ).toHaveTextContent("/admin/api/singles/landing-page");
+    expect(docked().getByRole("region", { name: "Details" })).toHaveTextContent(
+      "/admin/api/singles/landing-page"
+    );
   });
 
   it("opens the Single's history from History", async () => {
@@ -464,5 +468,75 @@ describe("what the Single's panel says about the Single", () => {
     expect(
       within(lastChanged).queryByRole("button", { name: "History" })
     ).toBeNull();
+  });
+});
+
+describe("the Single's Languages button, with a language named to translate from", () => {
+  beforeEach(() => {
+    siteLocales.list = [
+      { code: "en", label: "English" },
+      { code: "de", label: "German" },
+    ];
+  });
+
+  /**
+   * Opens the Languages menu the editor hands its bar, editing German with
+   * English named as its source, and gives back German's row and whether the
+   * editor said German is being translated.
+   */
+  async function germanRow(
+    sourceDocument: Record<string, unknown> | undefined
+  ): Promise<{ translating: unknown; row: HTMLElement }> {
+    render(
+      <SingleForm
+        schema={schema}
+        document={document}
+        locale="de"
+        translation={{ from: "en", sourceDocument }}
+        onSubmit={vi.fn()}
+      />
+    );
+    const control = lastBar().languagesControl as React.ReactElement<
+      Record<string, unknown>
+    >;
+    // Nothing holding the language on screen, so German's row is drawn as a
+    // way to it whatever this editor's lock has settled to.
+    const { container } = render(
+      cloneElement(control, {
+        hold: {
+          viewingPastVersion: false,
+          recovering: false,
+          changeAwaiting: false,
+          documentHeld: false,
+        },
+      })
+    );
+    await userEvent.click(
+      within(container).getByRole("button", { name: /Languages/ })
+    );
+    const menu = await screen.findByRole("menu");
+    return {
+      translating: control.props.translating,
+      row: within(menu).getByRole("menuitem", { name: /^German/ }),
+    };
+  }
+
+  it("still offers Translate on the language while its source has not been read", async () => {
+    // No source document: the page is still reading it, or its read failed.
+    // No source pane is beside the fields, so German is not being translated.
+    const { translating, row } = await germanRow(undefined);
+    expect(translating).toBe(false);
+    expect(row).not.toHaveAttribute("aria-current");
+    // A way to German, wherever its translating is done.
+    expect(row.getAttribute("href")).toMatch(/[?&]locale=de(&|$)/);
+    expect(row.textContent).toMatch(/Translate$/);
+  });
+
+  it("marks the language as the one being translated once its source is read", async () => {
+    const { translating, row } = await germanRow({ title: "Hello" });
+    expect(translating).toBe(true);
+    expect(row).toHaveAttribute("aria-current", "true");
+    expect(row).not.toHaveAttribute("href");
+    expect(row.textContent).not.toMatch(/Translate$/);
   });
 });

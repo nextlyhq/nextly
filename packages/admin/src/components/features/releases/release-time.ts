@@ -152,10 +152,17 @@ export function releaseTimeOfDay(
 /**
  * The instant as one sentence, for a place with room for one line: a title
  * attribute, a notice, a screen reader's reading of the cell.
+ *
+ * `localLabel` names the clock the first time is read on: the reader's own
+ * by default, or the zone a view was turned to, where "your time" would be
+ * untrue.
  */
-export function releaseTimeSentence(text: ReleaseTimeText): string {
+export function releaseTimeSentence(
+  text: ReleaseTimeText,
+  localLabel = "your time"
+): string {
   if (!text.scheduled) return text.local;
-  return `${text.local} your time · ${text.scheduled.text} ${text.scheduled.zone} (as scheduled)`;
+  return `${text.local} ${localLabel} · ${text.scheduled.text} ${text.scheduled.zone} (as scheduled)`;
 }
 
 const MINUTE = 60_000;

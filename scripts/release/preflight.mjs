@@ -14,6 +14,24 @@ import {
 } from "./lib.mjs";
 import { checkCommand as checkPluginCatalogue } from "../build-plugin-catalogue.mjs";
 import { skillsVersionMismatches } from "./skills-version.mjs";
+import { stampWiringProblems } from "./stamp-usage-build.mjs";
+
+/**
+ * Prints the sending packages whose publish would not stamp their usage data,
+ * and says whether there were any. Only a stamped build sends usage data to
+ * production, and the stamp is written by each sending package's own publish
+ * scripts: a package missing them would publish a sender whose every event
+ * goes to the test project.
+ */
+function reportUnstampedPublishes(manifest) {
+  const unstamped = stampWiringProblems(manifest);
+  if (unstamped.length === 0) return false;
+  console.error("\nBlocked: a package's publish would not stamp its usage data");
+  for (const { name, reason } of unstamped) {
+    console.error(`  ${name}: ${reason}`);
+  }
+  return true;
+}
 
 /**
  * Whether the plugin catalogue blocks the release, printing why when it does.
@@ -69,8 +87,10 @@ async function main() {
     console.log(`  never published:      ${bootstrapNeeded.length}`);
   }
 
-  // The plugin catalogue is checked first; each check below can only add to it.
+  // The plugin catalogue and the usage-data stamp are checked first; each
+  // check below can only add to them.
   let blocked = pluginCatalogueBlocks();
+  if (reportUnstampedPublishes(manifest)) blocked = true;
 
   if (metadataErrors.length > 0) {
     blocked = true;

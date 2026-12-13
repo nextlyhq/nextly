@@ -35,7 +35,7 @@ import type {
   ContentServices,
   LoopCollection,
 } from "./content/content-controls";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { InspectorPanel } from "./inspector-panel";
 
 beforeAll(() => {
@@ -194,7 +194,7 @@ describe("a placement's setting bound to data", () => {
   it("binds the Title setting to each post's title, under the setting's key, naming the list", async () => {
     const editor = mount();
     fireEvent.click(
-      screen.getByRole("button", { name: "Bind Title to a field" })
+      screen.getByRole("button", { name: "Connect Title to a field" })
     );
     const list = await screen.findByRole("listbox", {
       name: "Fields for Title",
@@ -222,9 +222,9 @@ describe("a placement's setting bound to data", () => {
 
   it("offers no binding for a setting no field fills", () => {
     mount();
-    expect(screen.getByRole("button", { name: "Bind Title to a field" }));
+    expect(screen.getByRole("button", { name: "Connect Title to a field" }));
     expect(
-      screen.queryByRole("button", { name: "Bind Tone to a field" })
+      screen.queryByRole("button", { name: "Connect Tone to a field" })
     ).toBeNull();
   });
 
@@ -236,11 +236,11 @@ describe("a placement's setting bound to data", () => {
     });
     expect(
       await screen.findByRole("button", {
-        name: /^Title: bound to Title of each post/,
+        name: /^Title: connected to Title of each post/,
       })
     ).toBeTruthy();
     expect(
-      screen.queryByRole("button", { name: "Bind Title to a field" })
+      screen.queryByRole("button", { name: "Connect Title to a field" })
     ).toBeNull();
   });
 
@@ -252,11 +252,11 @@ describe("a placement's setting bound to data", () => {
       },
     });
     const chip = await screen.findByRole("button", {
-      name: /^Title: bound to/,
+      name: /^Title: connected to/,
     });
     fireEvent.keyDown(chip, { key: "Enter" });
     const unbind = await screen.findByRole("menuitem", {
-      name: "Unbind, keep the title",
+      name: "Disconnect, keep the title",
     });
     fireEvent.pointerUp(unbind, { pointerType: "mouse", button: 0 });
     await waitFor(() =>
@@ -286,7 +286,7 @@ describe("a placement's setting bound to data", () => {
       lockedCard
     );
     const unbind = (await screen.findByRole("button", {
-      name: "Unbind Title",
+      name: "Disconnect Title",
     })) as HTMLButtonElement;
     expect(unbind.disabled).toBe(false);
     fireEvent.click(unbind);
@@ -303,7 +303,7 @@ describe("a placement's setting bound to data", () => {
     expect(
       (
         screen.getByRole("button", {
-          name: "Bind Title to a field",
+          name: "Connect Title to a field",
         }) as HTMLButtonElement
       ).disabled
     ).toBe(true);

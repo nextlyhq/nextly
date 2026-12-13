@@ -102,10 +102,16 @@ const EVENTS: TemplateCreateFacts = {
   previewEntry: null,
 };
 
-/** The site accepts, and starts the template from `start`. */
+/** Every part an Article start can connect. */
+const EVERY_PART = ["title", "image", "date", "body"];
+
+/**
+ * The site accepts, starts the template from `start`, and says its Article
+ * start connects `connects`.
+ */
 const accepting =
-  (start = "article") =>
-  () => ({ refusals: [], start });
+  (start = "article", connects: readonly string[] = EVERY_PART) =>
+  () => ({ refusals: [], start, connects });
 
 function show(facts: TemplateCreateFacts, onOpenChange = vi.fn()) {
   render(
@@ -184,7 +190,7 @@ describe("the address", () => {
     expect((input as HTMLInputElement).value).toBe("events");
     expect(
       within(dialog).getByText(
-        "Each event gets a page at /events/<event address>. Only people who manage template routing can change it."
+        "Each event gets a page at /events/<event address>. Only someone with the “Manage template routing” permission can change it."
       )
     ).toBeTruthy();
     fireEvent.change(input, { target: { value: "" } });
@@ -345,7 +351,7 @@ describe("the start", () => {
   });
 
   it("is Blank where the collection has no title field, and the author may choose either", async () => {
-    answerDryRuns = accepting("blank");
+    answerDryRuns = accepting("blank", ["image", "date", "body"]);
     const { dialog } = show(POSTS);
     const blank = within(dialog).getByRole("radio", { name: /Blank/ });
     await waitFor(() =>
@@ -358,6 +364,36 @@ describe("the start", () => {
     fireEvent.click(await createEnabled(dialog));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0]).toMatchObject({ start: "article" });
+  });
+
+  it("names only the parts the site says Article connects, and its picture draws only those", async () => {
+    answerDryRuns = accepting("article", ["title", "date", "body"]);
+    const { dialog } = show(POSTS);
+    expect(
+      await within(dialog).findByText("Title, date and body, already connected")
+    ).toBeTruthy();
+    const article = within(dialog).getByRole("radio", { name: /Article/ });
+    const picture = article
+      .closest("label")
+      ?.querySelectorAll("[data-article-part]");
+    expect(
+      [...(picture ?? [])].map(bar => bar.getAttribute("data-article-part"))
+    ).toEqual(["date", "title", "body", "body"]);
+  });
+
+  it("names every part and draws every bar until the site has said", async () => {
+    answerDryRuns = null;
+    const { dialog } = show(POSTS);
+    expect(
+      within(dialog).getByText("Title, image, date and body, already connected")
+    ).toBeTruthy();
+    const article = within(dialog).getByRole("radio", { name: /Article/ });
+    const picture = article
+      .closest("label")
+      ?.querySelectorAll("[data-article-part]");
+    expect(
+      [...(picture ?? [])].map(bar => bar.getAttribute("data-article-part"))
+    ).toEqual(["date", "title", "image", "body", "body"]);
   });
 });
 

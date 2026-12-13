@@ -58,6 +58,20 @@ export {
 // surface. Re-exported by `@nextlyhq/plugin-sdk/admin` as experimental.
 export { FieldSettingsPanel } from "../components/field-ui";
 
+// One field's row in a list of fields, as every field-building surface draws
+// it: the type box, the label, the type and name, and badges as pills, with
+// the width badge a field below full width shows. Re-exported by
+// `@nextlyhq/plugin-sdk/admin` as experimental.
+export {
+  FieldListBadge,
+  FieldListRow,
+  FieldTypeMark,
+  widthBadge,
+} from "../components/field-ui/field-list-row";
+export type { FieldListRowBadge } from "../components/field-ui/field-list-row";
+export type { FieldListRowProps } from "../components/field-ui/field-list-row/FieldListRow";
+export type { WidthBadge } from "../components/field-ui/field-list-row/width-badge";
+
 export type {
   FieldSettingsControlProps,
   FieldSettingsField,

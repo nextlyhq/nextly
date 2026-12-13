@@ -1,10 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 
+import { aiTurnedOff, forgetAILock } from "../domains/ai/ai-switch";
 import { NextlyError } from "../errors/nextly-error";
 
 import {
+  aiProviderPermissions,
   capabilityProvider,
+  forgetCapabilityProviders,
+  permissionKey,
   recordCapabilityProviders,
   resolveProvides,
   validateCapabilities,
@@ -870,5 +874,118 @@ describe("the providers a boot records", () => {
         ])
       )
     ).toBe("capability-provided-twice");
+  });
+
+  it("answers which started plugin provides AI", () => {
+    recordCapabilityProviders([
+      plugin({
+        name: "@test/ai",
+        provides: ["ai"],
+        contributes: { services: { ai: () => ({}) } },
+      }),
+    ]);
+    expect(capabilityProvider("ai")).toBe("@test/ai");
+  });
+
+  it("records the permissions the AI provider contributes, and only its", () => {
+    recordCapabilityProviders([
+      plugin({
+        name: "@test/ai",
+        provides: ["ai"],
+        contributes: {
+          services: { ai: () => ({}) },
+          permissions: [{ action: "use", resource: "ai" }],
+        },
+      }),
+      plugin({
+        name: "@test/other",
+        contributes: { permissions: [{ action: "run", resource: "other" }] },
+      }),
+    ]);
+    expect([...aiProviderPermissions()]).toEqual([
+      permissionKey({ action: "use", resource: "ai" }),
+    ]);
+    // Forgotten with the providers, and none on a boot without an AI provider.
+    forgetCapabilityProviders();
+    expect(aiProviderPermissions().size).toBe(0);
+    recordCapabilityProviders([plugin({ provides: ["other"] })]);
+    expect(aiProviderPermissions().size).toBe(0);
+  });
+
+  it("refuses an AI provider that contributes no ai service", () => {
+    // Every AI run and status would ask a provider that cannot answer, so
+    // the boot says so rather than the first run.
+    expect(
+      reasonOf(() =>
+        recordCapabilityProviders([
+          plugin({ name: "@test/ai", provides: ["ai"] }),
+        ])
+      )
+    ).toBe("ai-service-missing");
+  });
+
+  it("refuses two AI providers", () => {
+    const aiPlugin = (name: string) =>
+      plugin({
+        name,
+        provides: ["ai"],
+        contributes: { services: { ai: () => ({}) } },
+      });
+    expect(
+      reasonOf(() =>
+        recordCapabilityProviders([aiPlugin("@test/a"), aiPlugin("@test/b")])
+      )
+    ).toBe("capability-provided-twice");
+  });
+});
+
+describe("the AI lock a boot records", () => {
+  // The lock reads the process's environment, so each case sets the variable
+  // and puts back what was there.
+  const saved = process.env.NEXTLY_AI;
+  afterEach(() => {
+    recordCapabilityProviders([]);
+    forgetAILock();
+    if (saved === undefined) delete process.env.NEXTLY_AI;
+    else process.env.NEXTLY_AI = saved;
+  });
+
+  it('locks AI off from the config\'s ai: "off" alone', () => {
+    delete process.env.NEXTLY_AI;
+    recordCapabilityProviders([], { ai: "off" });
+    expect(aiTurnedOff()).toBe(true);
+  });
+
+  it("locks AI off from NEXTLY_AI=off alone", () => {
+    process.env.NEXTLY_AI = "off";
+    recordCapabilityProviders([]);
+    expect(aiTurnedOff()).toBe(true);
+  });
+
+  it("keeps the environment's lock whatever the config says", () => {
+    // The environment wins: a config that says anything else, or nothing,
+    // cannot lift a lock set where the site is deployed.
+    process.env.NEXTLY_AI = "off";
+    recordCapabilityProviders([], { ai: "on" });
+    expect(aiTurnedOff()).toBe(true);
+    recordCapabilityProviders([], { ai: "off" });
+    expect(aiTurnedOff()).toBe(true);
+  });
+
+  it.each([undefined, "on", "OFF ", true, false, ""])(
+    "leaves AI on for a config ai of %j with no lock in the environment",
+    value => {
+      delete process.env.NEXTLY_AI;
+      recordCapabilityProviders([], { ai: value });
+      expect(aiTurnedOff()).toBe(false);
+    }
+  );
+
+  it("decides the lock once per boot, not on each read", () => {
+    delete process.env.NEXTLY_AI;
+    recordCapabilityProviders([], { ai: "off" });
+    // A later change to the environment does not lift the recorded lock.
+    process.env.NEXTLY_AI = "on";
+    expect(aiTurnedOff()).toBe(true);
   });
 });

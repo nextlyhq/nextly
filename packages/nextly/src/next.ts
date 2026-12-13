@@ -32,6 +32,7 @@ import {
 import { nextlyTracingIncludes } from "./next-runtime-includes";
 import { statedDialect } from "./shared/lib/stated-dialect";
 import { DEFAULT_MIGRATIONS_DIR } from "./shared/types/migrations-dir-default";
+import { getSvgSecurityHeaders } from "./storage/svg-security";
 
 // The files `withNextly` adds to every route's trace, for a config that is not
 // wrapped in it to add itself.
@@ -124,6 +125,117 @@ export const nextlyHtmlLimitedBots: RegExp = new RegExp(
   [NEXT_DEFAULT_HTML_LIMITED_BOTS, ...NEXTLY_ADDED_HTML_LIMITED_BOTS].join("|"),
   "i"
 );
+
+/** A path separator as a request may spell it: `/` or `%2F`. */
+const SENT_SLASH = `(?:\\/|%2[fF])`;
+
+/** Options for {@link nextlyUploadHeaders}. */
+export interface NextlyUploadHeadersOptions {
+  /**
+   * The address local uploads are served at: the local storage's
+   * `publicPath`. Defaults to `/uploads`, that setting's default.
+   */
+  publicPath?: string;
+}
+
+/** A rule of a Next.js config's `headers()`. */
+export interface NextlyHeaderRule {
+  source: string;
+  headers: { key: string; value: string }[];
+}
+
+/**
+ * Header rules for a Next.js config's `headers()`, for media stored on local
+ * disk. Next.js serves a file in `public/uploads` itself, as a static file,
+ * whenever it has it (every request in development, and every file present
+ * when a production server starts), so the uploads route never sees those
+ * requests and cannot set their headers. These rules send the same ones it
+ * does: `nosniff` on every upload, and on an SVG the policy that stops it
+ * running script or loading anything when opened directly
+ * (`getSvgSecurityHeaders`). An `<img>` or a CSS background draws it as
+ * before. `withNextly` adds them; a config not wrapped in it adds them
+ * itself:
+ *
+ * ```ts
+ * import { nextlyUploadHeaders } from "nextly/next";
+ * const nextConfig = {
+ *   async headers() {
+ *     return [...nextlyUploadHeaders()];
+ *   },
+ * };
+ * ```
+ */
+export function nextlyUploadHeaders(
+  options: NextlyUploadHeadersOptions = {}
+): NextlyHeaderRule[] {
+  const folder = (options.publicPath ?? "/uploads")
+    .split("/")
+    .filter(Boolean)
+    .map(segment => asSent(segment, false))
+    .join(SENT_SLASH);
+  const svg = getSvgSecurityHeaders();
+  return [
+    {
+      source: `/:nextlyUpload(${folder}${SENT_SLASH}.+)`,
+      headers: [
+        { key: "X-Content-Type-Options", value: svg["X-Content-Type-Options"] },
+      ],
+    },
+    {
+      // A name ending in `.svg` in any case, as an upload's type is read
+      // from its name case-insensitively, at any depth below the folder.
+      source: `/:nextlyUpload(${folder}${SENT_SLASH}.*${asSent(".svg", true)})`,
+      headers: Object.entries(svg).map(([key, value]) => ({ key, value })),
+    },
+  ];
+}
+
+/**
+ * A pattern for `text` as a request may spell it in an address: each
+ * character as itself or percent-encoded, in either hex case, and each
+ * letter in either case when `anyCase`.
+ *
+ * Next.js matches a header rule against the address as sent, but finds a
+ * static file by the address decoded, so `/uploads/icon.%73vg` is served
+ * `icon.svg`. A rule matching only the plain spelling would leave that
+ * request without the file's headers.
+ */
+function asSent(text: string, anyCase: boolean): string {
+  return [...text]
+    .map(char => {
+      const spellings = anyCase
+        ? [...new Set([char.toLowerCase(), char.toUpperCase()])]
+        : [char];
+      const alternatives = spellings.flatMap(spelling => [
+        spelling.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+        `%${hexAnyCase(spelling.charCodeAt(0))}`,
+      ]);
+      return `(?:${alternatives.join("|")})`;
+    })
+    .join("");
+}
+
+/** A byte's two hex digits, each letter in either case. */
+function hexAnyCase(code: number): string {
+  return [...code.toString(16).padStart(2, "0")]
+    .map(digit =>
+      /[a-f]/.test(digit) ? `[${digit}${digit.toUpperCase()}]` : digit
+    )
+    .join("");
+}
+
+/**
+ * The app's own `headers()`, with Nextly's upload rules after them, so an
+ * SVG upload keeps its stricter policy whatever a site-wide rule sets.
+ */
+function withUploadHeaders(
+  nextConfig: Record<string, unknown>
+): () => Promise<NextlyHeaderRule[]> {
+  const theirs = nextConfig.headers as
+    | (() => Promise<NextlyHeaderRule[]>)
+    | undefined;
+  return async () => [...((await theirs?.()) ?? []), ...nextlyUploadHeaders()];
+}
 
 /**
  * Wraps a Next.js config to add Nextly-required settings.
@@ -586,6 +698,9 @@ export function withNextly<T extends Record<string, unknown>>(
     // crawlers it names read each page's whole head in the first HTML.
     htmlLimitedBots: nextConfig.htmlLimitedBots ?? nextlyHtmlLimitedBots,
     rewrites: withRootFileRewrites(nextConfig, options),
+    // Local uploads Next.js serves as static files carry the headers the
+    // uploads route sends.
+    headers: withUploadHeaders(nextConfig),
   };
 }
 

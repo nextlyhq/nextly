@@ -27,10 +27,22 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
-import { and, desc, eq, gt, inArray, isNotNull } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 
 import { loadedDialect } from "../../database/dialect-tables";
 import { getDialectTables } from "../../database/index";
@@ -44,19 +56,25 @@ import { EMAIL_QUEUE_TABLE } from "../../schemas/email-queue/table-name";
 import type { emailQueueRecipientsMysql } from "../../schemas/email-queue-recipients/mysql";
 import type { emailQueueRecipientsPg } from "../../schemas/email-queue-recipients/postgres";
 import type { emailQueueRecipientsSqlite } from "../../schemas/email-queue-recipients/sqlite";
-import type { RowLockServer } from "../../shared/lib/row-lock";
+import {
+  rowLockStrength,
+  type RowLockServer,
+  type RowLockStrength,
+} from "../../shared/lib/row-lock";
 import { runAdapterTransaction } from "../../shared/lib/run-adapter-transaction";
 import {
   type PrincipalDigestDb,
   principalDigestTablesOf,
   readPrincipalDigests,
 } from "../audit/principal-digest";
+import { HELD_STATE, type HeldGate } from "../environments/held/gate";
 import {
   defineJob,
   type JobContext,
   type JobDefinition,
 } from "../jobs/job-registry";
 import { enqueueInTransaction } from "../jobs/jobs-repository";
+import { JOBS_TABLE } from "../jobs/jobs-table";
 import { openSetting, sealSetting } from "../plugins/settings-crypto";
 
 import { deliveriesTableFor } from "./deliveries-table";
@@ -68,7 +86,7 @@ import {
   QUEUED_EMAIL_MAX_ATTEMPTS,
   QUEUED_EMAIL_PRUNE_JOB,
 } from "./queued-email-job";
-import type { QueuedErasureDb } from "./queued-erasure";
+import type { EmailQueueTables, QueuedErasureDb } from "./queued-erasure";
 import {
   changeRecipients,
   changesObserved,
@@ -89,11 +107,16 @@ import { isTemplateCaused } from "./template-failure";
  * - `waiting`: stored, and its next attempt not yet made. Retrying is
  *   `waiting` with a failure recorded.
  * - `sending`: an attempt is with the provider.
+ * - `held`: kept unsent because the site is held (`environments/held`), with
+ *   no job and no attempt to follow; only a person's choice moves it on.
+ *   Not settled: its message is kept, and it is cancelled or erased as a
+ *   waiting email is.
  * - `sent`, `failed`, `cancelled`: settled, with no attempt to follow.
  */
 export type QueuedEmailState =
   | "waiting"
   | "sending"
+  | "held"
   | "sent"
   | "failed"
   | "cancelled";
@@ -427,11 +450,20 @@ export interface QueuedEmailInput {
   lockServer: RowLockServer;
   dialect: string;
   now: Date;
+  /**
+   * Store it held: the site is held, so it waits unsent, with no job to
+   * attempt it.
+   */
+  held?: boolean;
 }
 
-/** A stored queued email: its job, unless it was cancelled as it was stored. */
+/**
+ * A stored queued email: its job, unless it was cancelled as it was stored,
+ * or stored held, with no job.
+ */
 export type StoredQueuedEmail =
   | { id: string; state: "waiting"; jobId: string }
+  | { id: string; state: "held" }
   | { id: string; state: "cancelled" };
 
 /**
@@ -487,17 +519,24 @@ export async function storeQueuedEmail(
   // Sealed before anything is written, so a message that cannot be stored
   // (variables that refer to themselves) refuses the queue with nothing left.
   const message = sealQueuedMessage(input.message, id, input.secrets);
-  const { id: jobId } = await enqueueInTransaction(tx, {
-    slug: QUEUED_EMAIL_JOB,
-    input: { queuedId: id },
-    runAt: null,
-    runAsUserId: null,
-    now: input.now,
-  });
+  // A held email gets no job: nothing attempts it until a person chooses
+  // what happens to it, and no jobs pass counts it as overdue.
+  const jobId =
+    input.held === true
+      ? null
+      : (
+          await enqueueInTransaction(tx, {
+            slug: QUEUED_EMAIL_JOB,
+            input: { queuedId: id },
+            runAt: null,
+            runAsUserId: null,
+            now: input.now,
+          })
+        ).id;
   await db.insert(table).values({
     id,
     scope: input.scope,
-    state: "waiting",
+    state: jobId === null ? HELD_STATE : "waiting",
     jobId,
     message,
     principalKind: input.person?.kind ?? null,
@@ -510,7 +549,9 @@ export async function storeQueuedEmail(
     settledAt: null,
   });
   await insertRecipientDigests(db, input.dialect, id, input.message);
-  return { id, state: "waiting", jobId };
+  return jobId === null
+    ? { id, state: HELD_STATE }
+    : { id, state: "waiting", jobId };
 }
 
 /**
@@ -738,7 +779,20 @@ export interface QueuedAttemptDeps {
   sender: (scope: string) => QueuedEmailSender;
   /** The install's secrets, current first. */
   secrets: readonly string[];
+  /**
+   * Whether the site is held, asked before every attempt: a held site sends
+   * nothing. The site's own job always passes it; a test that leaves it out
+   * runs as a site that is not held.
+   */
+  held?: HeldGate;
 }
+
+/**
+ * What an attempt reads of its job's run: which attempt it is, its instant,
+ * and the job's id, which a run always has and a hand-back is fenced on.
+ */
+type AttemptContext = Pick<JobContext, "attempt" | "now"> &
+  Partial<Pick<JobContext, "jobId">>;
 
 /** The job's input: the queued email's id, and nothing of its message. */
 export type QueuedEmailJobInput = { queuedId: string };
@@ -753,6 +807,14 @@ export function queuedEmailKey(id: string): string {
 
 /** Failures an attempt's template caused (`thrownAttemptFailure`). */
 const TEMPLATE_FAILURES = new WeakSet<EmailFailure>();
+
+/**
+ * Failures of the site's own, found before any provider was asked: a queued
+ * message that can no longer be opened (its secret changed, say). Stored with
+ * a mark, so the rule for whether email is sending never reads one as the
+ * provider's (`failureIsTheProviders`).
+ */
+const LOCAL_FAILURES = new WeakSet<EmailFailure>();
 
 /**
  * The failure an attempt that threw is recorded with.
@@ -856,7 +918,7 @@ async function sendOnce(
 
 /**
  * A failure as the queue's row records it, with no address, and whether
- * the template caused it.
+ * the template, or anything else of the site's own, caused it.
  */
 function storedFailure(failure: EmailFailure): string {
   return JSON.stringify({
@@ -864,6 +926,7 @@ function storedFailure(failure: EmailFailure): string {
     ...(failure.status !== undefined ? { status: failure.status } : {}),
     reason: storableError(failure.reason),
     ...(TEMPLATE_FAILURES.has(failure) ? { template: true } : {}),
+    ...(LOCAL_FAILURES.has(failure) ? { local: true } : {}),
   });
 }
 
@@ -1022,12 +1085,15 @@ async function startAttempt(
   }
   opened ??= openQueuedMessage(held.message, row.id, deps.secrets);
   if (!opened) {
+    // The site's fault, not the provider's, which was never asked.
+    const unreadable: EmailFailure = {
+      retryable: false,
+      reason: "The queued message could not be read.",
+    };
+    LOCAL_FAILURES.add(unreadable);
     await settleRow(deps.adapter, row, facts, {
       state: "failed",
-      failure: {
-        retryable: false,
-        reason: "The queued message could not be read.",
-      },
+      failure: unreadable,
     });
     return undefined;
   }
@@ -1053,6 +1119,34 @@ async function messageCleared(
     .where(eq(table.id, id))
     .limit(1)) as Array<{ message: string | null }>;
   return held !== undefined && held.message === null;
+}
+
+/**
+ * What an attempt threw before any provider was asked (the queuing plugin's
+ * handler refusing the change to sending, or the row's own write), so the
+ * failure its last attempt is settled with is the site's own, never read as
+ * the provider's by "Email isn't sending".
+ */
+const THROWN_BEFORE_SEND = new WeakSet<object>();
+
+/** Run `work`, marking what it throws as thrown before any provider was asked. */
+async function beforeSend<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    // A thrown primitive cannot be marked, and is read as the provider's.
+    if (typeof error === "object" && error !== null) {
+      THROWN_BEFORE_SEND.add(error);
+    }
+    throw error;
+  }
+}
+
+/** Whether `error` was thrown before any provider was asked. */
+function thrownBeforeSend(error: unknown): boolean {
+  return (
+    typeof error === "object" && error !== null && THROWN_BEFORE_SEND.has(error)
+  );
 }
 
 async function awaitRetry(
@@ -1095,7 +1189,7 @@ async function awaitRetry(
 export async function attemptQueuedEmail(
   deps: QueuedAttemptDeps,
   input: QueuedEmailJobInput,
-  context: Pick<JobContext, "attempt" | "now">
+  context: AttemptContext
 ): Promise<void> {
   const db = deps.adapter.getDrizzle<QueueDb>();
   const table = emailQueueTableFor(deps.adapter.getCapabilities().dialect);
@@ -1106,13 +1200,21 @@ export async function attemptQueuedEmail(
     .limit(1)) as Array<{ id: string; scope: string; state: QueuedEmailState }>;
   if (!row || !ATTEMPTABLE.includes(row.state)) return;
 
+  // Before anything is opened or sent: a held site attempts nothing.
+  if (await keptByHeldSite(deps, row.id, context)) return;
+
   const facts: AttemptFacts = {
     queuedId: row.id,
     attempt: context.attempt,
     at: context.now,
   };
-  const message = await startAttempt(deps, row, facts);
-  if (!message) return;
+  const message = await beforeSend(() => startAttempt(deps, row, facts));
+  if (!message) {
+    // Settled without a send (a message that could not be read, or one a
+    // cancel cleared): checked as every other settled attempt is.
+    await checkSendingAfterAttempt(context.now);
+    return;
+  }
 
   let finals: FinalRecipient[] = [];
   let provider: SentProvider | undefined;
@@ -1154,6 +1256,8 @@ export async function attemptQueuedEmail(
   const told = recipients ? { recipients } : {};
   if (!failure) {
     await settleRow(deps.adapter, row, facts, { state: "sent", ...told });
+    // A send that goes through may be the one that ends an outage.
+    await checkSendingAfterAttempt(context.now);
     return;
   }
   if (!failure.retryable || context.attempt >= QUEUED_EMAIL_MAX_ATTEMPTS) {
@@ -1168,17 +1272,355 @@ export async function attemptQueuedEmail(
         ? { state: "cancelled", failure, ...told, cancel: { by: "request" } }
         : { state: "failed", failure, ...told }
     );
+    // A failure may be the start of an outage, or one going on.
+    await checkSendingAfterAttempt(context.now);
     return;
   }
-  if (!(await awaitRetry(deps.adapter, row, facts, { failure, ...told }))) {
-    return;
-  }
+  const retrying = await awaitRetry(deps.adapter, row, facts, {
+    failure,
+    ...told,
+  });
+  // Checked before the retry is handed back, as the job queue records it as
+  // this attempt's error and nothing runs after; and when a cancel settled
+  // the email instead, as every settled attempt is.
+  await checkSendingAfterAttempt(context.now);
+  if (!retrying) return;
   // To the job queue, which records this as the attempt's error and backs off.
   throw new NextlyError({
     code: "EXTERNAL_SERVICE_ERROR",
     publicMessage: `The queued email was not sent and will be tried again: ${storableError(failure.reason)}`,
     logContext: { queuedId: row.id, attempt: context.attempt },
   });
+}
+
+// ============================================================
+// Held mode
+// ============================================================
+
+/**
+ * How long an email handed back by a held site waits before the site that
+ * stamped the database attempts it: long enough that the held site's own
+ * jobs pass does not pick it up again at once.
+ */
+const HAND_BACK_DELAY_MS = 5 * 60_000;
+
+/**
+ * Whether the site is held, so this attempt sends nothing: on a copy the
+ * email is held; on the stamped database itself it is the stamped site's, and
+ * is handed back to it with a new job.
+ */
+async function keptByHeldSite(
+  deps: QueuedAttemptDeps,
+  id: string,
+  context: AttemptContext
+): Promise<boolean> {
+  const mode = await deps.held?.now();
+  if (mode?.held !== true) return false;
+  // One whose message a cancel cleared is settled cancelled by the attempt,
+  // which then sends nothing, rather than held with nothing to send.
+  if (await messageCleared(deps.adapter, id)) return false;
+  await (mode.holdsWaiting
+    ? holdQueuedEmail(deps.adapter, id, context.now)
+    : handBackQueuedEmail(deps.adapter, id, context));
+  return true;
+}
+
+/**
+ * Hold the queued email `id`: kept unsent, its message kept, with no attempt
+ * to follow. Fenced on it still being attemptable, so a cancel or an erasure
+ * that settled it first is left as it is. The job that reads it ends without
+ * a retry. A held site's attempt holds one this way, and so does a held site
+ * that queued one inside a transaction before it knew it was held.
+ *
+ * @experimental
+ */
+export async function holdQueuedEmail(
+  adapter: DrizzleAdapter,
+  id: string,
+  at: Date
+): Promise<void> {
+  const table = emailQueueTableFor(adapter.getCapabilities().dialect);
+  await adapter
+    .getDrizzle<QueueDb>()
+    .update(table)
+    .set({ state: HELD_STATE, updatedAt: at.getTime() })
+    .where(and(eq(table.id, id), inArray(table.state, ATTEMPTABLE)));
+}
+
+/**
+ * Hand the queued email `id` back to the site that stamped the database: a
+ * new job, due after `HAND_BACK_DELAY_MS`, takes the place of the one a held
+ * site ran, so the email is attempted by a site that is not held. The new job
+ * carries the attempts made before this run, and not this run, which sent
+ * nothing: the retry limit and the attempts a reader sees stay true. Its row
+ * is otherwise left as it was.
+ */
+async function handBackQueuedEmail(
+  adapter: DrizzleAdapter,
+  id: string,
+  context: AttemptContext
+): Promise<void> {
+  const dialect = adapter.getCapabilities().dialect;
+  const table = emailQueueTableFor(dialect);
+  const at = context.now;
+  await runAdapterTransaction<void, TransactionContext>(
+    run => adapter.transaction(ctx => run(ctx)),
+    async tx => {
+      // Once per job: a run of this job replayed after its hand-back
+      // committed finds the email on the new job already, and makes no
+      // second one. Read under the row's lock, so two runs cannot both pass.
+      const read = tx
+        .getDrizzle<QueueDb>()
+        .select({ jobId: table.jobId })
+        .from(table)
+        .where(eq(table.id, id))
+        .limit(1);
+      const strength = rowLockStrength({ dialect }, "exclusive");
+      const [current] = (await (strength !== null && read.for
+        ? read.for(strength)
+        : read)) as Array<{ jobId: string | null }>;
+      if (context.jobId !== undefined && current?.jobId !== context.jobId) {
+        return;
+      }
+      const { id: jobId } = await enqueueInTransaction(tx, {
+        slug: QUEUED_EMAIL_JOB,
+        input: { queuedId: id },
+        runAt: new Date(at.getTime() + HAND_BACK_DELAY_MS),
+        runAsUserId: null,
+        now: at,
+      });
+      await tx.update(
+        JOBS_TABLE,
+        { attempt_count: Math.max(0, context.attempt - 1) },
+        { and: [{ column: "id", op: "=", value: jobId }] }
+      );
+      await tx
+        .getDrizzle<QueueDb>()
+        .update(table)
+        .set({ jobId, updatedAt: at.getTime() })
+        .where(
+          and(
+            eq(table.id, id),
+            context.jobId === undefined
+              ? undefined
+              : eq(table.jobId, context.jobId),
+            inArray(table.state, ATTEMPTABLE)
+          )
+        );
+    }
+  );
+}
+
+/**
+ * Hold every queued email still to be sent, as a held site on a copy of a
+ * database does at start: the copy's emails are someone else's, and nothing
+ * sends them. That includes one copied while an attempt had it (`sending`):
+ * the attempt ran against the database the copy came from, and none runs
+ * here. One whose message a cancel cleared is left to its attempt, which
+ * settles it cancelled. Their jobs, when they run, find nothing to attempt.
+ *
+ * @returns How many were held
+ */
+export async function holdWaitingQueuedEmails(
+  adapter: DrizzleAdapter,
+  at: Date
+): Promise<number> {
+  const table = emailQueueTableFor(adapter.getCapabilities().dialect);
+  const db = adapter.getDrizzle<QueueDb>();
+  const waiting = and(
+    inArray(table.state, ATTEMPTABLE),
+    isNotNull(table.message)
+  );
+  const before = await countQueuedIn(adapter, waiting);
+  if (before === 0) return 0;
+  await db
+    .update(table)
+    .set({ state: HELD_STATE, updatedAt: at.getTime() })
+    .where(waiting);
+  return before;
+}
+
+/** How many queued emails `where` matches, counted in the database. */
+async function countQueuedIn(
+  adapter: DrizzleAdapter,
+  where: SQL | undefined
+): Promise<number> {
+  const table = emailQueueTableFor(adapter.getCapabilities().dialect);
+  const [row] = (await adapter
+    .getDrizzle<QueueDb>()
+    .select({ count: count() })
+    .from(table)
+    .where(where)
+    .limit(1)) as Array<{ count: number | string }>;
+  return Number(row?.count ?? 0);
+}
+
+/** Held emails read per statement when matching keys. */
+const HELD_KEY_BATCH = 500;
+
+/**
+ * Each held email of `scope` with a message, its message opened, until
+ * `visit` answers true: read in id-ordered pages, so every one is reached
+ * however many there are. Messages are kept only sealed, so each is opened
+ * here; one that cannot be opened is passed undefined.
+ */
+async function visitHeldMessages(
+  db: HeldPageDb,
+  queue: EmailQueueTables["queue"],
+  owner: HeldOwner,
+  secrets: readonly string[],
+  visit: (id: string, message: QueuedMessage | undefined) => boolean
+): Promise<void> {
+  let after: string | undefined;
+  for (;;) {
+    const rows = await heldPage(db, queue, owner, after);
+    for (const row of rows) {
+      const opened =
+        row.message === null
+          ? undefined
+          : openQueuedMessage(row.message, row.id, secrets);
+      if (visit(row.id, opened)) return;
+    }
+    if (rows.length < HELD_KEY_BATCH) return;
+    after = rows[rows.length - 1].id;
+  }
+}
+
+/**
+ * The held emails of `scope` sent with one of `keys`: what a send kept by a
+ * held site became, found for a caller that forgets its sends by key, as it
+ * would find their delivery records. Only held emails are read: a send made
+ * while not held left delivery records, which the key reaches already.
+ *
+ * @experimental
+ */
+export async function heldQueuedIdsWithKeys(
+  db: HeldPageDb,
+  queue: EmailQueueTables["queue"],
+  owner: HeldOwner,
+  keys: readonly string[],
+  secrets: readonly string[]
+): Promise<string[]> {
+  if (keys.length === 0) return [];
+  const wanted = new Set(keys);
+  const found: string[] = [];
+  await visitHeldMessages(db, queue, owner, secrets, (id, message) => {
+    const key = message ? callerKey(message) : undefined;
+    if (key !== undefined && wanted.has(key)) found.push(id);
+    return false;
+  });
+  return found;
+}
+
+/**
+ * What a held site's send with `key` meets among `scope`'s held emails:
+ * none with the key; one of the same message, which the send repeats; or one
+ * of another message, which the key may not name again. A send's key names
+ * one message, held or sent, as its claim does when the site is not held.
+ *
+ * @experimental
+ */
+export async function heldKeyMeets(
+  db: HeldPageDb,
+  queue: EmailQueueTables["queue"],
+  owner: HeldOwner,
+  key: string,
+  message: QueuedMessage,
+  secrets: readonly string[]
+): Promise<"none" | "repeat" | "different-message"> {
+  // As the message is stored and read back, so key order and absent fields
+  // cannot tell two copies of one message apart.
+  const asStored = parsedMessage(messageText(message));
+  let met: "none" | "repeat" | "different-message" = "none";
+  await visitHeldMessages(db, queue, owner, secrets, (_, held) => {
+    if (held === undefined || callerKey(held) !== key) return false;
+    met = isDeepStrictEqual(held, asStored) ? "repeat" : "different-message";
+    return true;
+  });
+  return met;
+}
+
+/** Whose held emails a read is of: the caller's scope, on its database. */
+export interface HeldOwner {
+  scope: string;
+  dialect: RowLockServer["dialect"];
+}
+
+/** A held email's id and sealed message. */
+interface HeldMessageRow {
+  id: string;
+  message: string | null;
+}
+
+/** The Drizzle surface the held pages are read through: a read in id order. */
+export interface HeldPageDb {
+  select(fields: unknown): {
+    from(table: unknown): {
+      where(condition: unknown): {
+        orderBy(order: unknown): {
+          limit(count: number): PromiseLike<unknown[]> & {
+            /** A locking read: on the Postgres and MySQL builders. */
+            for?(strength: RowLockStrength): PromiseLike<unknown[]>;
+          };
+        };
+      };
+    };
+  };
+}
+
+/**
+ * One page of the caller's held emails with a message, in id order after
+ * `after`: ordered, so the page's last id is where the next one starts. The
+ * scope is matched byte for byte, as every read of a caller's own emails is:
+ * MySQL's default collation would match another caller's whose name differs
+ * only by an accent or a case.
+ *
+ * A locking read where the server takes one: its readers run in a
+ * transaction that must see every held email committed before it, and on
+ * MySQL a plain read answers from the snapshot the transaction's first read
+ * took, which can predate one stored while it waited for its lock. Taken
+ * exclusive, since each reader writes on what it read: a forget cancels the
+ * emails it found, and under a shared lock two forgets of one scope would
+ * each wait for the other's to cancel its own.
+ */
+async function heldPage(
+  db: HeldPageDb,
+  queue: EmailQueueTables["queue"],
+  owner: HeldOwner,
+  after: string | undefined
+): Promise<HeldMessageRow[]> {
+  const read = db
+    .select({ id: queue.id, message: queue.message })
+    .from(queue)
+    .where(
+      and(
+        eq(queue.scope, owner.scope),
+        owner.dialect === "mysql"
+          ? sql`CAST(${queue.scope} AS BINARY) = CAST(${owner.scope} AS BINARY)`
+          : undefined,
+        eq(queue.state, HELD_STATE),
+        isNotNull(queue.message),
+        after === undefined ? undefined : gt(queue.id, after)
+      )
+    )
+    .orderBy(asc(queue.id))
+    .limit(HELD_KEY_BATCH);
+  const strength = rowLockStrength({ dialect: owner.dialect }, "exclusive");
+  return (await (strength !== null && read.for
+    ? read.for(strength)
+    : read)) as HeldMessageRow[];
+}
+
+/**
+ * How many queued emails are held, waiting unsent for a person's choice.
+ *
+ * @experimental
+ */
+export function countHeldQueuedEmails(
+  adapter: DrizzleAdapter
+): Promise<number> {
+  const table = emailQueueTableFor(adapter.getCapabilities().dialect);
+  return countQueuedIn(adapter, eq(table.state, HELD_STATE));
 }
 
 /**
@@ -1213,11 +1655,30 @@ export function createQueuedEmailJob(
             error,
             context
           ).catch(() => undefined);
+          // Settled failed: a failure the rule may count, checked as a
+          // settled attempt's outcome is.
+          await checkSendingAfterAttempt(context.now);
         }
         throw error;
       }
     },
   });
+}
+
+/**
+ * The "Email isn't sending" check every settled attempt ends with, loaded when
+ * an attempt first makes it: the rule and what it reads stay out of every
+ * module that imports the queue. Never throws, as the check itself never
+ * does; one that cannot be loaded is made by the next attempt.
+ */
+async function checkSendingAfterAttempt(now: Date): Promise<void> {
+  try {
+    const { checkEmailSendingQuietly } = await import("./email-not-sending");
+    await checkEmailSendingQuietly(now);
+  } catch {
+    // Not loadable here: the next attempt, the jobs runner or an Inbox read
+    // checks it.
+  }
 }
 
 /**
@@ -1234,6 +1695,7 @@ async function failExhausted(
 ): Promise<void> {
   const table = emailQueueTableFor(adapter.getCapabilities().dialect);
   const failure = thrownAttemptFailure(error);
+  if (thrownBeforeSend(error)) LOCAL_FAILURES.add(failure);
   const [row] = (await adapter
     .getDrizzle<QueueDb>()
     .select({ id: table.id, scope: table.scope })

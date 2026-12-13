@@ -120,9 +120,9 @@ describe("the overview's bindings to fix", () => {
   it("leads the page while there are any, with a link to review them", () => {
     show({ libraries: LIBRARIES, usedIn: USES }, 2);
     const notice = screen.getByTestId("overview-bindings");
-    expect(notice.textContent).toContain("2 bindings to fix.");
+    expect(notice.textContent).toContain("2 connected fields to fix.");
     expect(notice.textContent).toContain(
-      "A field changed after these blocks were bound to it."
+      "A field changed after these blocks were connected to it."
     );
     expect(
       within(notice).getByRole("link", { name: "Review" }).getAttribute("href")
@@ -139,7 +139,7 @@ describe("the overview's bindings to fix", () => {
   it("says one binding in the singular", () => {
     show({ libraries: LIBRARIES, usedIn: USES }, 1);
     expect(screen.getByTestId("overview-bindings").textContent).toContain(
-      "1 binding to fix."
+      "1 connected field to fix."
     );
   });
 

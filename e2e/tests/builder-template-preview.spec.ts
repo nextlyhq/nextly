@@ -133,6 +133,11 @@ function chip(page: Page) {
   return page.locator(".nx-preview-strip__chip");
 }
 
+/** The bar over the template's canvas, by the words it is announced by. */
+function templateBar(page: Page) {
+  return page.getByRole("region", { name: /^Editing the .+ template$/ });
+}
+
 test.describe("previewing a template with a real entry", () => {
   test.describe.configure({ timeout: 240_000 });
 
@@ -192,7 +197,7 @@ test.describe("previewing a template with a real entry", () => {
     expect(times).toEqual([...times].sort().reverse());
     expect(items.map(item => item.title)).toContain(draft);
 
-    await expect(page.getByText("Previewing", { exact: true })).toBeVisible();
+    await expect(templateBar(page)).toContainText("· Previewing");
     await expect(chip(page)).toHaveAccessibleName(
       `Previewing ${newest.title}, ${newest.status}`,
       { timeout: 30_000 }
@@ -240,7 +245,7 @@ test.describe("previewing a template with a real entry", () => {
 
     // The keys, from outside any field: each previews another post and
     // says which in a toast.
-    await page.getByText("Previewing", { exact: true }).click();
+    await templateBar(page).locator("p").click();
     const before = await chip(page).getAttribute("aria-label");
     await page.keyboard.press("Shift+Alt+ArrowDown");
     await expect(chip(page)).not.toHaveAccessibleName(before ?? "");
@@ -287,7 +292,7 @@ test.describe("previewing a template with a real entry", () => {
     });
     const notice = page.locator(".nx-preview-notice");
     await expect(notice).toContainText(
-      "No posts to preview. Bound text shows its fallback until there is one."
+      "No posts to preview. Connected text shows its fallback until there is one."
     );
     await expect(
       notice.getByRole("button", { name: "New post" })
@@ -337,7 +342,7 @@ test.describe("previewing a template with a real entry", () => {
         timeout: 30_000,
       });
       await expect(page.locator(".nx-preview-notice")).toContainText(
-        "No posts to preview. Bound text shows its fallback until there is one."
+        "No posts to preview. Connected text shows its fallback until there is one."
       );
       await expect(page.getByRole("button", { name: "New post" })).toHaveCount(
         0

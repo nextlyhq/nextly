@@ -366,3 +366,50 @@ describe("registryMediaProps", () => {
     expect(registryMediaProps(blocks, "test/not-registered")).toEqual([]);
   });
 });
+
+describe("a component's block style values", () => {
+  it("carries the styles a copy and a variant choose, and not the block's own look", () => {
+    const definition: ComponentDocument = {
+      formatVersion: 1,
+      kind: "component",
+      nodes: [
+        {
+          id: "chip",
+          type: "core/button",
+          version: 1,
+          props: {},
+          classes: ["chip-dark"],
+        },
+        {
+          id: "nested",
+          type: COMPONENT_INSTANCE_TYPE,
+          version: 1,
+          props: { componentId: "badge", overrides: { tone: "badge-loud" } },
+        },
+      ],
+      exposed: [
+        {
+          id: "look",
+          label: "Style",
+          nodeId: "chip",
+          propPath: "blockStyle",
+          type: "style",
+        },
+      ],
+      variants: {
+        active: { label: "Active", overrides: { look: "chip-yellow" } },
+        plain: { label: "Plain", overrides: { look: "" } },
+      },
+    };
+    const into = emptyReferences();
+    collectDocumentReferences(definition, into, {
+      mediaProps,
+      styleExposures: id => new Set(id === "badge" ? ["tone"] : []),
+    });
+    expect(sorted(into.classes)).toEqual([
+      "badge-loud",
+      "chip-dark",
+      "chip-yellow",
+    ]);
+  });
+});

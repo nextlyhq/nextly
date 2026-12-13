@@ -2,9 +2,11 @@
  * The canvas's "No header yet" band: where the site's default header &
  * footer set shows no header, a page following it draws the band in the
  * header's place, and only on the canvas, never on the published page.
- * "Create a header" makes one from the starter's design, puts it in the
- * default and opens it in place; "Use a component" puts a chosen one there;
- * an author who may not publish sets is told who can.
+ * "Create a header" makes one from the starter's design (the site's name, a
+ * Menu of its published pages and "Contact us", as a new site's starter
+ * header), puts it in the default and opens it in place; "Use a component"
+ * puts a chosen one there; an author who may not publish sets is told who
+ * can.
  *
  * Each case makes a set holding nothing the default, made before any header
  * is published here, so a first published header never fills the fresh
@@ -167,6 +169,52 @@ async function openBuilder(page: Page, id: string): Promise<Locator> {
   return band;
 }
 
+/** The site default's header component's stored document. */
+async function defaultHeaderContent(page: Page): Promise<unknown> {
+  const choices = (await (
+    await page.request.get(`${PLUGIN}/layouts/choices`)
+  ).json()) as {
+    items: { id: string; regions: { area: string; componentId: string }[] }[];
+    meta: { defaultLayout: string | null };
+  };
+  const id = choices.items
+    .find(item => item.id === choices.meta.defaultLayout)
+    ?.regions.find(region => region.area === "header")?.componentId;
+  expect(id, "the default has a header").toBeDefined();
+  const read = await page.request.get(
+    `${API}/collections/components/entries/${String(id)}`
+  );
+  expect(read.ok(), await read.text()).toBe(true);
+  const body = (await read.json()) as {
+    item?: { content?: unknown };
+    content?: unknown;
+  };
+  return (body.item ?? body).content;
+}
+
+/** The links of every Menu in a stored document. */
+function menuLinks(content: unknown): Record<string, unknown>[] {
+  const links: Record<string, unknown>[] = [];
+  const walk = (nodes: unknown): void => {
+    if (!Array.isArray(nodes)) return;
+    for (const node of nodes as Record<string, unknown>[]) {
+      if (node.type === "core/menu") {
+        const props = (node.props ?? {}) as { links?: unknown };
+        if (Array.isArray(props.links)) {
+          links.push(...(props.links as Record<string, unknown>[]));
+        }
+      }
+      for (const slot of Object.values(
+        (node.slots ?? {}) as Record<string, unknown>
+      )) {
+        walk(slot);
+      }
+    }
+  };
+  walk((content as { nodes?: unknown } | null)?.nodes);
+  return links;
+}
+
 function toast(page: Page, text: string | RegExp): Locator {
   return page.locator("[data-sonner-toast]").filter({ hasText: text });
 }
@@ -194,19 +242,37 @@ test("Create a header makes one from the starter's design, puts it in the defaul
   ).toBeVisible();
 
   // The new header in the band's place, from the starter's design, opened
-  // for editing in place.
+  // for editing in place: its page links one Menu, as a new site's starter
+  // header holds them.
   const header = (await canvasRoot(page)).locator('[data-nx-region="header"]');
   await expect(header).toContainText("Contact us", { timeout: 30_000 });
+  await expect(header.locator("nav")).toHaveCount(1);
   await expect(band).toHaveCount(0);
+  // Stored as one Menu holding the site's published pages (this page is
+  // one) by reference, with no list of pages.
+  const content = await defaultHeaderContent(page);
+  const types = JSON.stringify(content).match(/"core\/[a-z-]+"/g) ?? [];
+  expect(types.filter(type => type === '"core/menu"')).toHaveLength(1);
+  expect(types).not.toContain('"core/collection-loop"');
+  const links = menuLinks(content);
+  expect(links.length).toBeGreaterThan(0);
+  expect(links.length).toBeLessThanOrEqual(5);
+  for (const link of links) {
+    expect(Object.keys(link).sort()).toEqual(
+      ["entryCollection", "entryId", "id"].sort()
+    );
+  }
   const bar = page.locator(".nx-region-bar");
   await expect(bar.getByRole("button", { name: "Done" })).toBeVisible();
   await bar.getByRole("button", { name: "Done" }).click();
   await expect(bar).toHaveCount(0);
 
-  // Published: a visitor's page shows it.
+  // Published: a visitor's page shows it, its Menu among it.
   const after = await page.request.get(`/${slug}`);
   expect(after.ok()).toBe(true);
-  expect(await after.text()).toContain("Contact us");
+  const html = await after.text();
+  expect(html).toContain("Contact us");
+  expect(html).toContain('aria-label="Main menu"');
 });
 
 test("Use a component puts the one chosen in the default's header", async ({

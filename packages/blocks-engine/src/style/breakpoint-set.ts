@@ -65,3 +65,55 @@ export function inCascadeOrder(
     (a, b) => (b.maxWidth ?? Infinity) - (a.maxWidth ?? Infinity)
   );
 }
+
+/**
+ * The screen sizes a site has when it states none of its own: Tablet at 1024
+ * and Mobile at 640, the set the plugin's docs show a host stating.
+ *
+ * One set, read by every surface through {@link breakpointsOrBuiltIn}: the
+ * editor's canvas and the published page have to agree, or a Menu shows "☰"
+ * on one and its links on the other at the same width. A read-time fallback
+ * only, never written into a site's stored style, so a site that later states
+ * its own replaces it whole.
+ *
+ * Frozen, because it is one object shared by every render in the process: a
+ * caller sorting or editing it in place would change every other site's sizes.
+ *
+ * @experimental
+ */
+export const BUILT_IN_BREAKPOINTS: BreakpointSet = frozenSet(
+  [
+    { id: "tablet", label: "Tablet", maxWidth: 1024 },
+    { id: "mobile", label: "Mobile", maxWidth: 640 },
+  ],
+  []
+);
+
+/** A set frozen in place, its definitions and both axes included. */
+function frozenSet(
+  viewport: BreakpointDef[],
+  container: BreakpointDef[]
+): BreakpointSet {
+  for (const def of [...viewport, ...container]) Object.freeze(def);
+  Object.freeze(viewport);
+  Object.freeze(container);
+  return Object.freeze({ viewport, container });
+}
+
+/**
+ * The site's screen sizes: the set it states, else the built-in ones.
+ *
+ * Only an unstated set falls back. A set the site states is its own answer and
+ * is kept as it is, never merged with the built-in one, an empty set or a
+ * `null` included: a host that states none in code has said so. (A Site Style record storing an
+ * empty set is read as "not configured" before it gets here.)
+ *
+ * @experimental
+ */
+export function breakpointsOrBuiltIn<Stated extends BreakpointSet | null>(
+  set: Stated | undefined
+): Stated | BreakpointSet {
+  // `undefined` only, never `??`: a renderer reads a stated `null` as the
+  // site's own "none", which outranks any other tier and must survive here.
+  return set === undefined ? BUILT_IN_BREAKPOINTS : set;
+}

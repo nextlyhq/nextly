@@ -17,6 +17,7 @@
  */
 
 import type { PluginPermission } from "../plugins/contributions";
+import { APP_OWNER } from "../plugins/permissions/collect-permissions";
 
 import {
   PRESET_ROLE_SLUGS,
@@ -135,14 +136,26 @@ export interface PresetReachInputs {
  * - A collection's own permissions reach the presets the configuration opens
  *   it to; where it says nothing, those the grandfather record keeps for it;
  *   where neither does, none.
- * - A permission an app or a plugin declares with `presets` reaches those;
- *   one declared without them reaches every preset, as each one's rule
- *   decides (only Admin takes a plugin's permission, and Viewer its read).
+ * - A permission an app or a plugin declares with `presets` reaches those. A
+ *   plugin's is also for them: each takes it as its own meaning allows, an
+ *   Editor or an Author included (`resolvePreset`). A plugin's on a
+ *   collection's resource (matched whatever its case) reaches only those the
+ *   collection is opened to as well, so a site that closes the collection, by
+ *   its own `grants.presets` or the app's `presetGrants`, closes the plugin's
+ *   permission too; the app's own declaration keeps the presets it names. One
+ *   declared without
+ *   them reaches every preset, as each one's rule decides (only Admin takes a
+ *   plugin's permission, and Viewer its read).
  * - Everything else, the framework's own resources and Singles among them,
  *   reaches every preset, as before.
  */
 export function presetReachOf(inputs: PresetReachInputs): PresetReach {
   const collections = new Set(inputs.collectionSlugs);
+  // Each collection by its slug lower-cased, as permissions match resources,
+  // so a plugin's permission written as "Posts" is judged by posts' opening.
+  const collectionByLowerSlug = new Map(
+    [...collections].map(slug => [slug.toLowerCase(), slug])
+  );
   const { declarations, grandfathered } = inputs;
   const cache = new Map<string, ReadonlySet<string>>();
   const setOf = (key: string, presets: readonly string[]) => {
@@ -153,20 +166,33 @@ export function presetReachOf(inputs: PresetReachInputs): PresetReach {
     }
     return set;
   };
+  // The presets a collection is opened to: the configuration's word, else the
+  // grandfather record's, else none. Read the same way for the collection's
+  // own permissions and for a declared one on its resource.
+  const openedTo = (slug: string): readonly string[] =>
+    declarations.collections.get(slug) ?? grandfathered.get(slug) ?? [];
   return {
     presetsFor(permission: PresetPermission) {
       if (permission.owner !== null) {
         const key = permissionKey(permission.action, permission.resource);
         const declared = declarations.permissions.get(key);
-        return declared === undefined
-          ? undefined
-          : setOf(`permission:${key}`, declared);
+        if (declared === undefined) return undefined;
+        const collection =
+          permission.owner === APP_OWNER
+            ? undefined
+            : collectionByLowerSlug.get(permission.resource.toLowerCase());
+        if (collection === undefined) {
+          return setOf(`permission:${key}`, declared);
+        }
+        const opened = new Set(openedTo(collection));
+        return setOf(
+          `permission:${key}`,
+          declared.filter(preset => opened.has(preset))
+        );
       }
       const slug = permission.resource;
       if (!collections.has(slug)) return undefined;
-      const opened =
-        declarations.collections.get(slug) ?? grandfathered.get(slug) ?? [];
-      return setOf(`collection:${slug}`, opened);
+      return setOf(`collection:${slug}`, openedTo(slug));
     },
   };
 }

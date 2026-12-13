@@ -32,6 +32,7 @@
 
 import {
   expandSlotDefaults,
+  findNode,
   makeNode,
   placementTypesOf,
   canPlace,
@@ -50,7 +51,18 @@ import {
   type PlacementTarget,
   type PlacementVerdict,
   type SlotDefaultSource,
+  STYLE_CATALOG,
 } from "@nextlyhq/blocks-engine";
+
+import type { OpPosition } from "../../op-vocabulary";
+import {
+  layoutAddress,
+  planChildWidth,
+  readArrange,
+  type LayoutTiers,
+  type LayoutWrite,
+} from "../../styles/plain-layout";
+import { styleWriteOps } from "../../styles/style-values";
 
 import type {
   BlockInsertEntry,
@@ -362,6 +374,108 @@ export function nodeForEntry(
     // declared rather than chosen.
     expandSlotDefaults(entry.blockName, definitions, nesting)
   );
+}
+
+/** The block a new box is: the one generic container. */
+const BOX_TYPE = "core/box";
+
+/** The widest device, where a page's own values are written first. */
+const BASE = "base";
+
+/**
+ * A new block, as it starts where it lands: a Box added inside a container
+ * that lays its blocks out in a row starts as "Fill" under "Inside its
+ * parent", so boxes added side by side share the row evenly rather than each
+ * being as wide as its content, which is nothing.
+ *
+ * Its starting values are the ones the Style panel's own Fill writes
+ * ({@link planChildWidth}), read through the parent's Arrange as the panel
+ * reads it ({@link readArrange}), so the panel then shows "Fill" and a later
+ * choice there replaces it whole. Asked of the parent's own stored values at
+ * the widest device: a row a shared style makes is not seen here. Any other
+ * block, or a Box landing anywhere else, is returned as it was made. A new
+ * node is returned, never the made one changed.
+ *
+ * @param node - the block just made for this insert
+ * @param at - where it lands
+ * @param document - the document it lands in
+ */
+export function startingForPlace(
+  node: BlockNode,
+  at: OpPosition,
+  document: BlockDocument
+): BlockNode {
+  if (node.type !== BOX_TYPE || at.parentId === undefined) return node;
+  const parent = findNode(document.nodes, at.parentId);
+  if (parent === undefined) return node;
+  if (readArrange(storedTiers(parent), BASE).mode !== "row") return node;
+  return withWrites(
+    node,
+    planChildWidth(storedTiers(node), BASE, "row", "fill")
+  );
+}
+
+/**
+ * A node's own values at the widest device, as the layout layer reads them:
+ * as text, a stored number (a flex share) as its digits.
+ */
+function storedTiers(node: BlockNode): LayoutTiers {
+  const values: Record<string, string> = {};
+  for (const [property, value] of Object.entries(
+    node.styles?.base?.base ?? {}
+  )) {
+    if (typeof value === "string") values[property] = value;
+    else if (value !== undefined) values[property] = JSON.stringify(value);
+  }
+  return {
+    order: [BASE],
+    own: () => values,
+    inForce: () => values,
+    beneath: () => ({}),
+  };
+}
+
+/**
+ * The node with these writes made to its own values at the widest device,
+ * through the value layer the Style panel writes by, so each value is judged
+ * and stored as the panel would store it: a flex share as a number, a margin
+ * side inside `margin`. A write the layer refuses leaves the node as made.
+ */
+function withWrites(
+  node: BlockNode,
+  writes: readonly LayoutWrite[]
+): BlockNode {
+  const result = styleWriteOps(
+    node.id,
+    node.styles,
+    writes.flatMap(write =>
+      write.value === null
+        ? []
+        : [
+            {
+              address: {
+                state: "base" as const,
+                breakpoint: write.device,
+                ...layoutAddress(write.property),
+              },
+              value: storedForm(write.property, write.value),
+            },
+          ]
+    )
+  );
+  if (!result.ok || result.op === null || result.op.kind !== "update") {
+    return node;
+  }
+  const styles = result.op.patch.styles;
+  return styles === undefined ? node : { ...node, styles };
+}
+
+/** A planned value as the catalog stores it: a number where it is one. */
+function storedForm(property: string, value: string): string | number {
+  const shape = STYLE_CATALOG.find(entry => entry.property === property)?.shape;
+  if (shape?.kind !== "number") return value;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : value;
 }
 
 /**

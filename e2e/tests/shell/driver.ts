@@ -24,7 +24,7 @@ export const REGION_NAMES = {
   rail: "Editor panels",
   panel: null,
   canvas: "Canvas",
-  inspector: "Inspector",
+  inspector: "Right panel",
 } as const;
 
 export interface ShellDriver {

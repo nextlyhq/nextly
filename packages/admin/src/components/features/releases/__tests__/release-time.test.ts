@@ -54,6 +54,23 @@ describe("releaseTimeText", () => {
     );
   });
 
+  it("names the zone the times are read in, when that is not the reader's own", () => {
+    const text = releaseTimeText("2026-10-17T02:00:00.000Z", {
+      readerZone: "America/New_York",
+      scheduledZone: "Asia/Karachi",
+      now: 0,
+    });
+    // The default stays the reader's own clock, for every other caller.
+    expect(plain(text ? releaseTimeSentence(text) : null)).toMatch(
+      /10:00 PM your time · /
+    );
+    expect(
+      plain(text ? releaseTimeSentence(text, "America/New York") : null)
+    ).toBe(
+      "Fri, Oct 16, 2026 10:00 PM America/New York · Sat, Oct 17, 2026 7:00 AM Asia/Karachi (as scheduled)"
+    );
+  });
+
   it("gives only the scheduled zone's time when both clocks are on the same day", () => {
     const text = releaseTimeText("2026-10-17T04:00:00.000Z", {
       readerZone: "Europe/London",

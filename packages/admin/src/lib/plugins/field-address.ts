@@ -265,6 +265,51 @@ export function addressOfFormPath<F extends object>(
 }
 
 /**
+ * The paths these steps name in `values`, one for each combination of rows,
+ * outermost row first: each row spelled by `rowStep`, and left out, with every
+ * path through it, where that answers `undefined`. A path without rows names
+ * one path, its own. The one walk addresses and form paths are both read by.
+ */
+function pathsIn<F extends object>(
+  steps: readonly AddressStep<F>[],
+  values: Record<string, unknown> | undefined,
+  rowStep: (
+    repeater: F,
+    row: unknown,
+    index: number
+  ) => string | undefined
+): string[] {
+  const expand = (
+    from: number,
+    formParts: string[],
+    pathParts: string[]
+  ): string[] => {
+    const step = steps[from];
+    if (step === undefined) return [pathParts.join(".")];
+    if (step.kind === "name") {
+      return expand(
+        from + 1,
+        [...formParts, step.name],
+        [...pathParts, step.name]
+      );
+    }
+    const list = valueAtParts(values, formParts);
+    if (!Array.isArray(list)) return [];
+    return list.flatMap((row, index) => {
+      const spelled = rowStep(step.repeater, row, index);
+      return spelled === undefined
+        ? []
+        : expand(
+            from + 1,
+            [...formParts, String(index)],
+            [...pathParts, spelled]
+          );
+    });
+  };
+  return expand(0, [], []);
+}
+
+/**
  * Every address these steps name in `values`: one for each combination of
  * rows that have an id an address can carry, outermost row first. A path
  * without rows names one address, its own.
@@ -273,35 +318,21 @@ export function addressesIn<F extends object>(
   steps: readonly AddressStep<F>[],
   values: Record<string, unknown> | undefined
 ): string[] {
-  const expand = (
-    from: number,
-    formParts: string[],
-    addressParts: string[]
-  ): string[] => {
-    const step = steps[from];
-    if (step === undefined) return [addressParts.join(".")];
-    if (step.kind === "name") {
-      return expand(
-        from + 1,
-        [...formParts, step.name],
-        [...addressParts, step.name]
-      );
-    }
-    if (!rowsCarryIds(step.repeater)) return [];
-    const list = valueAtParts(values, formParts);
-    if (!Array.isArray(list)) return [];
-    return list.flatMap((row, index) => {
-      const id = idOfRow(row);
-      return id === undefined
-        ? []
-        : expand(
-            from + 1,
-            [...formParts, String(index)],
-            [...addressParts, id]
-          );
-    });
-  };
-  return expand(0, [], []);
+  return pathsIn(steps, values, (repeater, row) =>
+    rowsCarryIds(repeater) ? idOfRow(row) : undefined
+  );
+}
+
+/**
+ * Every form path these steps name in `values`: one for each combination of
+ * rows as they stand now, each row by its position, saved or not. A path
+ * without rows names one form path, its own.
+ */
+export function formPathsIn<F extends object>(
+  steps: readonly AddressStep<F>[],
+  values: Record<string, unknown> | undefined
+): string[] {
+  return pathsIn(steps, values, (_repeater, _row, index) => String(index));
 }
 
 /**

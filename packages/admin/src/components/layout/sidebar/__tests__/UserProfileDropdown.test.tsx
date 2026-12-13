@@ -1,339 +1,287 @@
-import type React from "react";
+// @vitest-environment jsdom
+/**
+ * The person's menu holds four rows: who they are (name, email and role, as
+ * plain text), Account settings, the theme as one row of three buttons, and
+ * Sign out after a divider. The interface language lives on Account settings
+ * and the help links in the rail's Help item, so neither is drawn here.
+ */
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { render, screen } from "@admin/__tests__/utils";
-import { AdminI18nProvider } from "@admin/context/providers/AdminI18nProvider";
+import { render } from "@admin/__tests__/utils";
+import { ThemeProvider } from "@admin/context/providers/ThemeProvider";
 import { navigateTo } from "@admin/lib/navigation";
 
 import { UserProfileDropdown } from "../UserProfileDropdown";
 
-/** The installed plugins: one with French strings, so French is offered. */
-vi.mock("@admin/context/providers/BrandingProvider", () => ({
-  useBranding: () => ({
-    plugins: [
-      {
-        name: "@acme/shop",
-        translations: {
-          en: { "acme-shop.cart.title": "Cart" },
-          fr: { "acme-shop.cart.title": "Panier" },
-        },
-      },
-    ],
-  }),
-}));
-
 vi.mock("@admin/lib/navigation", () => ({ navigateTo: vi.fn() }));
 
-// Signed in, as the menu only ever is.
-vi.mock("@admin/hooks/queries/useAuthSession", () => ({
-  useAuthSession: () => ({ data: { isSetup: true, isAuthenticated: true } }),
-}));
-
-const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
-vi.mock("@admin/components/ui/toaster", async importOriginal => ({
-  ...(await importOriginal<typeof import("@admin/components/ui/toaster")>()),
-  toast,
-}));
-
-/** The signed-in person as the server holds them, and what was written. */
-const me = vi.hoisted(() => ({
-  interfaceLanguage: null as string | null,
-  written: [] as Array<[string, unknown]>,
-  reads: 0,
-  /** The next save fails with this, as a network or server error would. */
-  failNext: null as Error | null,
-}));
-
-vi.mock("@admin/hooks/useApi", () => ({
-  useApi: () => ({
-    api: {
-      protected: {
-        get: async () => {
-          me.reads += 1;
-          return {
-            id: "u1",
-            name: "Ada",
-            email: "ada@example.com",
-            interfaceLanguage: me.interfaceLanguage,
-          };
-        },
-        patch: async (path: string, body: { interfaceLanguage: unknown }) => {
-          if (me.failNext) {
-            const failure = me.failNext;
-            me.failNext = null;
-            throw failure;
-          }
-          me.written.push([path, body]);
-          me.interfaceLanguage = body.interfaceLanguage as string | null;
-          return { message: "Profile updated.", item: {} };
-        },
-      },
-    },
-  }),
-}));
-
 afterEach(() => {
-  me.interfaceLanguage = null;
-  me.written = [];
-  me.reads = 0;
-  me.failNext = null;
-  toast.error.mockReset();
-  vi.restoreAllMocks();
+  vi.mocked(navigateTo).mockReset();
+  window.localStorage.clear();
 });
 
-function renderMenu() {
-  vi.spyOn(navigator, "language", "get").mockReturnValue("en-US");
+const ADA = {
+  id: "u1",
+  name: "Ada Lovelace",
+  email: "ada@example.com",
+  roleNames: ["Admin"],
+};
+
+/**
+ * The menu inside the admin's own container and theme, as the admin draws
+ * it, beside a page with a link of its own.
+ */
+function renderMenu(onLogout: () => void = () => {}) {
   return render(
-    <AdminI18nProvider signedIn>
-      <UserProfileDropdown
-        user={{ id: "u1", name: "Ada", email: "ada@example.com" }}
-        onLogout={() => {}}
-      />
-    </AdminI18nProvider>
-  );
-}
-
-async function openMenu(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole("button", { name: "User profile menu" }));
-}
-
-describe("the user menu's interface language", () => {
-  it("lists Follow the browser and every catalog's language, each named in itself", async () => {
-    const user = userEvent.setup();
-    renderMenu();
-    await openMenu(user);
-
-    expect(await screen.findByText("Interface language")).toBeTruthy();
-    // The language radios only: the menu's Theme choice is radios too.
-    const choices = screen
-      .getAllByRole("menuitemradio")
-      .map(item => item.textContent)
-      .filter(name => !["Light", "Dark", "System"].includes(name ?? ""));
-    expect(choices).toEqual(["Follow the browser", "English", "Français"]);
-    expect(
-      screen
-        .getByRole("menuitemradio", { name: "Follow the browser" })
-        .getAttribute("aria-checked")
-    ).toBe("true");
-  });
-
-  it("saves the choice through /me, and the menu then shows it chosen", async () => {
-    const user = userEvent.setup();
-    renderMenu();
-    await openMenu(user);
-
-    const french = await screen.findByRole("menuitemradio", {
-      name: "Français",
-    });
-    const readsBefore = me.reads;
-    await user.click(french);
-
-    await vi.waitFor(() =>
-      expect(me.written).toEqual([["/me", { interfaceLanguage: "fr" }]])
-    );
-    // The save re-reads the person, so every reader of them is refreshed,
-    // not only this menu.
-    await vi.waitFor(() => expect(me.reads).toBeGreaterThan(readsBefore));
-    await openMenu(user);
-    await vi.waitFor(() =>
-      expect(
-        screen
-          .getByRole("menuitemradio", { name: "Français" })
-          .getAttribute("aria-checked")
-      ).toBe("true")
-    );
-  });
-
-  it("following the browser again clears the stored language", async () => {
-    me.interfaceLanguage = "fr";
-    const user = userEvent.setup();
-    renderMenu();
-    await openMenu(user);
-
-    await user.click(
-      await screen.findByRole("menuitemradio", { name: "Follow the browser" })
-    );
-
-    await vi.waitFor(() =>
-      expect(me.written).toEqual([["/me", { interfaceLanguage: null }]])
-    );
-  });
-
-  it("shows a stored language the admin has no catalog for as chosen, marked not available", async () => {
-    // Its plugin removed, say: the admin falls back, and the menu still shows
-    // what is stored, which returns if the catalog does.
-    me.interfaceLanguage = "de";
-    const user = userEvent.setup();
-    renderMenu();
-    await openMenu(user);
-
-    const stored = await screen.findByRole("menuitemradio", {
-      name: "Deutsch (not available)",
-    });
-    expect(stored.getAttribute("aria-checked")).toBe("true");
-    expect(
-      screen
-        .getAllByRole("menuitemradio")
-        .filter(item => item.getAttribute("aria-checked") === "true")
-    ).toHaveLength(1);
-  });
-
-  it("tells the person when the choice could not be saved", async () => {
-    me.failNext = new Error("The connection was lost.");
-    const user = userEvent.setup();
-    renderMenu();
-    await openMenu(user);
-
-    await user.click(
-      await screen.findByRole("menuitemradio", { name: "Français" })
-    );
-
-    await vi.waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith(
-        "Your interface language could not be saved.",
-        { description: "The connection was lost." }
-      )
-    );
-    expect(me.written).toEqual([]);
-  });
-});
-
-describe("the user menu's My Account", () => {
-  it("My Account opens /admin/account", async () => {
-    // The person's own page, which they may always open; the users edit page
-    // asks a permission many of them lack.
-    const user = userEvent.setup();
-    renderMenu();
-    await openMenu(user);
-
-    await user.click(
-      await screen.findByRole("menuitem", { name: "My Account" })
-    );
-
-    expect(navigateTo).toHaveBeenCalledWith("/admin/account");
-  });
-});
-
-describe("the user menu's theme and help", () => {
-  function renderWith(
-    props: Partial<React.ComponentProps<typeof UserProfileDropdown>> = {}
-  ) {
-    vi.spyOn(navigator, "language", "get").mockReturnValue("en-US");
-    return render(
-      <AdminI18nProvider signedIn>
-        <UserProfileDropdown
-          user={{ id: "u1", name: "Ada", email: "ada@example.com" }}
-          onLogout={() => {}}
-          {...props}
-        />
-      </AdminI18nProvider>
-    );
-  }
-
-  it("offers the theme as a choice of three", async () => {
-    const user = userEvent.setup();
-    renderWith();
-    await openMenu(user);
-    expect(await screen.findByText("Theme")).toBeTruthy();
-    for (const name of ["Light", "Dark", "System"]) {
-      expect(
-        screen.getByRole("menuitemradio", { name: new RegExp(name) })
-      ).toBeTruthy();
-    }
-  });
-
-  it("lists Documentation, GitHub and Discord as links that open apart", async () => {
-    const user = userEvent.setup();
-    renderWith();
-    await openMenu(user);
-    expect(await screen.findByText("Help and community")).toBeTruthy();
-    for (const [name, href] of [
-      ["Documentation", "https://nextlyhq.com/docs"],
-      ["GitHub", "https://github.com/nextlyhq/nextly"],
-      ["Discord", "https://discord.gg/t2qN6H5tMj"],
-    ]) {
-      const link = screen.getByRole("menuitem", { name });
-      expect(link.getAttribute("href")).toBe(href);
-      expect(link.getAttribute("target")).toBe("_blank");
-    }
-  });
-
-  it("leaves out the links a plugin hides", async () => {
-    const user = userEvent.setup();
-    renderWith({ hidden: new Set(["github", "discord"]) });
-    await openMenu(user);
-    expect(
-      await screen.findByRole("menuitem", { name: "Documentation" })
-    ).toBeTruthy();
-    expect(screen.queryByRole("menuitem", { name: "GitHub" })).toBeNull();
-    expect(screen.queryByRole("menuitem", { name: "Discord" })).toBeNull();
-  });
-
-  it("drops the group when every link is hidden and no plugin adds one", async () => {
-    const user = userEvent.setup();
-    renderWith({ hidden: new Set(["github", "discord", "docs"]) });
-    await openMenu(user);
-    expect(await screen.findByText("Theme")).toBeTruthy();
-    expect(screen.queryByText("Help and community")).toBeNull();
-  });
-});
-
-describe("the user menu and the page behind it", () => {
-  /** The menu beside a page that holds a link of its own, as the admin does. */
-  function renderBesidePage() {
-    vi.spyOn(navigator, "language", "get").mockReturnValue("en-US");
-    return render(
-      <AdminI18nProvider signedIn>
+    <div className="nextly-admin" data-testid="admin">
+      <ThemeProvider>
         <main data-testid="page">
           <a href="#content">Skip to content</a>
         </main>
-        <UserProfileDropdown
-          user={{ id: "u1", name: "Ada", email: "ada@example.com" }}
-          onLogout={() => {}}
-        />
-      </AdminI18nProvider>
-    );
-  }
+        <UserProfileDropdown user={ADA} onLogout={onLogout} />
+      </ThemeProvider>
+    </div>
+  );
+}
 
-  it("leaves the page announced while the menu is open", async () => {
+const trigger = () => screen.getByRole("button", { name: "User profile menu" });
+
+/** Every row a person can act on in `menu`, in order: items and radios. */
+const rowsOf = (menu: HTMLElement) =>
+  Array.from(menu.querySelectorAll<HTMLElement>('[role^="menuitem"]'));
+
+async function openMenu(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(trigger());
+  return screen.findByRole("menu");
+}
+
+describe("the person's menu", () => {
+  it("holds who they are, Account settings, the theme row, a divider and Sign out, in that order", async () => {
     const user = userEvent.setup();
-    renderBesidePage();
-    await openMenu(user);
-    // POSITIVE CONTROL: the menu is open.
-    expect(await screen.findByRole("menu")).toBeInTheDocument();
+    renderMenu();
+    const menu = await openMenu(user);
 
-    // No ancestor of the page's link is hidden from assistive technology,
-    // while the link itself can still take focus.
-    const page = screen.getByTestId("page");
-    expect(page.closest("[aria-hidden='true']")).toBeNull();
+    // Every row a person can act on, in order: the three theme buttons are
+    // one row's group.
     expect(
-      screen.getByRole("link", { name: "Skip to content" })
-    ).toBeInTheDocument();
+      rowsOf(menu).map(
+        item => item.getAttribute("aria-label") ?? item.textContent
+      )
+    ).toEqual(["Account settings", "Light", "Dark", "System", "Sign out"]);
+
+    // The theme buttons sit in one group named Theme.
+    const theme = within(menu).getByRole("group", { name: "Theme" });
+    expect(
+      within(theme)
+        .getAllByRole("menuitemradio")
+        .map(item => item.getAttribute("aria-label"))
+    ).toEqual(["Light", "Dark", "System"]);
+
+    // One divider, between the theme row and Sign out.
+    const separators = within(menu).getAllByRole("separator");
+    expect(separators).toHaveLength(1);
+    const signOut = within(menu).getByRole("menuitem", { name: "Sign out" });
+    expect(
+      separators[0].compareDocumentPosition(signOut) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(
+      theme.compareDocumentPosition(separators[0]) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
   });
 
-  it("takes focus, moves by arrow keys, and gives focus back on Escape", async () => {
+  it("says who they are as text, not a link: name, then email and role", async () => {
     const user = userEvent.setup();
-    renderBesidePage();
-    const trigger = screen.getByRole("button", { name: "User profile menu" });
-    trigger.focus();
-    await user.keyboard("{Enter}");
+    renderMenu();
+    const menu = await openMenu(user);
 
+    const who = within(menu).getByTestId("user-menu-identity");
+    expect(who.textContent).toContain("Ada Lovelace");
+    expect(who.textContent).toContain("ada@example.com · Admin");
+    expect(within(who).queryByRole("link")).toBeNull();
+    expect(rowsOf(who)).toEqual([]);
+  });
+
+  it("cuts a long email short before the role, and bounds a long role, so neither leaves the menu", async () => {
+    const user = userEvent.setup();
+    renderMenu();
+    const menu = await openMenu(user);
+
+    // The browser cuts what is marked to truncate, and only within the width
+    // it is given. jsdom draws no layout, so this reads the marks that decide
+    // it: the email truncates and may shrink; the role keeps its width up to
+    // the line's greater part, then truncates too; the two never nest.
+    const email = within(menu).getByText("ada@example.com");
+    const role = within(menu).getByText("Admin");
+    expect(email).toHaveClass("truncate", "min-w-0");
+    expect(email).not.toHaveClass("shrink-0");
+    expect(role).toHaveClass("truncate", "shrink-0", "max-w-[60%]");
+    expect(email.contains(role) || role.contains(email)).toBe(false);
+    // The whole line stays readable on hover.
+    expect(email.parentElement).toHaveAttribute(
+      "title",
+      "ada@example.com · Admin"
+    );
+  });
+
+  it("offers no interface language, Documentation, GitHub or Discord", async () => {
+    const user = userEvent.setup();
+    renderMenu();
+    const menu = await openMenu(user);
+
+    for (const words of [
+      /interface language/i,
+      /follow the browser/i,
+      /documentation/i,
+      /github/i,
+      /discord/i,
+      /help and community/i,
+    ]) {
+      expect(within(menu).queryByText(words)).toBeNull();
+    }
+  });
+
+  it("opens Account settings", async () => {
+    const user = userEvent.setup();
+    renderMenu();
+    await openMenu(user);
+    await user.click(
+      screen.getByRole("menuitem", { name: "Account settings" })
+    );
+    expect(navigateTo).toHaveBeenCalledWith("/admin/account");
+  });
+
+  it("signs out", async () => {
+    const user = userEvent.setup();
+    const onLogout = vi.fn();
+    renderMenu(onLogout);
+    await openMenu(user);
+    await user.click(screen.getByRole("menuitem", { name: "Sign out" }));
+    expect(onLogout).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the person's menu's theme row", () => {
+  it("marks the current theme, applies a pick at once and keeps the menu open", async () => {
+    const user = userEvent.setup();
+    renderMenu();
+    await openMenu(user);
+    const theme = screen.getByRole("group", { name: "Theme" });
+    // POSITIVE CONTROL: the admin starts light, following the device.
+    expect(
+      within(theme)
+        .getByRole("menuitemradio", { name: "System" })
+        .getAttribute("aria-checked")
+    ).toBe("true");
+    expect(screen.getByTestId("admin")).not.toHaveClass("dark");
+
+    await user.click(
+      within(theme).getByRole("menuitemradio", { name: "Dark" })
+    );
+
+    expect(screen.getByTestId("admin")).toHaveClass("dark");
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    expect(
+      within(theme)
+        .getByRole("menuitemradio", { name: "Dark" })
+        .getAttribute("aria-checked")
+    ).toBe("true");
+    expect(
+      within(theme)
+        .getByRole("menuitemradio", { name: "System" })
+        .getAttribute("aria-checked")
+    ).toBe("false");
+  });
+});
+
+describe("the theme row's look", () => {
+  it("marks the chosen theme with the admin's neutral tokens, never the site's brand colours", async () => {
+    const user = userEvent.setup();
+    renderMenu();
+    await openMenu(user);
+    const theme = screen.getByRole("group", { name: "Theme" });
+    const buttons = within(theme).getAllByRole("menuitemradio");
+    // POSITIVE CONTROL: one button is chosen, and it is drawn raised.
+    const chosen = buttons.filter(
+      button => button.getAttribute("aria-checked") === "true"
+    );
+    expect(chosen).toHaveLength(1);
+    expect(chosen[0]).toHaveClass("bg-background", "shadow-sm");
+    // A site's branding sets the accent and primary colours; no button's
+    // fill or text reads them.
+    const brand = /(^|\s)(bg|text)-(accent|primary)(\/|\s|$)/;
+    for (const button of [...buttons, theme]) {
+      expect(button.className).not.toMatch(brand);
+    }
+  });
+});
+
+describe("the person's menu by keyboard", () => {
+  it("reaches every row, moves through the theme group with the arrow keys, and gives focus back on Escape", async () => {
+    const user = userEvent.setup();
+    renderMenu();
+    trigger().focus();
+    await user.keyboard("{Enter}");
     const menu = await screen.findByRole("menu");
     expect(menu.contains(document.activeElement)).toBe(true);
-    await user.keyboard("{ArrowDown}");
-    expect(document.activeElement?.getAttribute("role")).toMatch(/^menuitem/);
+
+    const focused = () =>
+      document.activeElement?.getAttribute("aria-label") ??
+      document.activeElement?.textContent;
+    // Opened from the keyboard, the first row has focus; Down walks the rest.
+    const walked: (string | null | undefined)[] = [focused()];
+    for (let step = 0; step < 4; step += 1) {
+      await user.keyboard("{ArrowDown}");
+      walked.push(focused());
+    }
+    expect(walked).toEqual([
+      "Account settings",
+      "Light",
+      "Dark",
+      "System",
+      "Sign out",
+    ]);
+
+    // Inside the theme group, Left and Right move between its buttons and
+    // wrap at either end.
+    await user.keyboard("{ArrowUp}{ArrowUp}");
+    expect(focused()).toBe("Dark");
+    await user.keyboard("{ArrowRight}");
+    expect(focused()).toBe("System");
+    await user.keyboard("{ArrowRight}");
+    expect(focused()).toBe("Light");
+    await user.keyboard("{ArrowLeft}");
+    expect(focused()).toBe("System");
+
+    // Enter picks the focused theme and keeps the menu open.
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("menu")).toBeInTheDocument();
 
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("menu")).toBeNull();
-    expect(document.activeElement).toBe(trigger);
+    expect(document.activeElement).toBe(trigger());
   });
 
-  it("closes on a click outside it", async () => {
+  it("reaches a theme button by typing its first letter, as any other row", async () => {
     const user = userEvent.setup();
-    renderBesidePage();
+    renderMenu();
+    trigger().focus();
+    await user.keyboard("{Enter}");
+    await screen.findByRole("menu");
+    await user.keyboard("d");
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Dark");
+  });
+
+  it("leaves the page announced while the menu is open, and closes on a click outside", async () => {
+    const user = userEvent.setup();
+    renderMenu();
     await openMenu(user);
-    expect(await screen.findByRole("menu")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("page").closest("[aria-hidden='true']")
+    ).toBeNull();
 
     await user.click(screen.getByTestId("page"));
     expect(screen.queryByRole("menu")).toBeNull();

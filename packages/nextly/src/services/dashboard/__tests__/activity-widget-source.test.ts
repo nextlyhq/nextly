@@ -147,6 +147,7 @@ describe("what it asks the feed", () => {
           agentName: "Claude Code",
           door: "command",
           approvedVia: "phone",
+          approvalDecision: "refused",
           deploymentHost: null,
           deploymentCommit: null,
           // Kept by the trail and handed to no card: never published.
@@ -187,6 +188,7 @@ describe("what it asks the feed", () => {
         "agentName",
         "door",
         "approvedVia",
+        "approvalDecision",
         "deploymentHost",
         "deploymentCommit",
       ].sort()
@@ -195,6 +197,7 @@ describe("what it asks the feed", () => {
       agentName: "Claude Code",
       door: "command",
       approvedVia: "phone",
+      approvalDecision: "refused",
     });
   });
 

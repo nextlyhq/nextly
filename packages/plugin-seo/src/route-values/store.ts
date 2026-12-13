@@ -169,10 +169,12 @@ async function rewrite(
 ): Promise<void> {
   // Applied over whatever version is current: the row is the plugin's own
   // bookkeeping, never edited beside it.
-  await ctx.services.collections.updateEntry(routeValuesSlug(ctx), id, {
-    codeValues: storedOf(record),
-    _overwrite: true,
-  });
+  await ctx.services.collections.updateEntry(
+    routeValuesSlug(ctx),
+    id,
+    { codeValues: storedOf(record), _overwrite: true },
+    { as: "system" }
+  );
 }
 
 /**
@@ -205,13 +207,17 @@ export async function recordRouteValues(
     }
   } else if (Object.keys(storedOf(kept)).length > 0) {
     try {
-      await ctx.services.collections.createEntry(routeValuesSlug(ctx), {
-        pageKey: key,
-        type: page.type,
-        pageId: keptId(page),
-        language: page.language,
-        codeValues: storedOf(kept),
-      });
+      await ctx.services.collections.createEntry(
+        routeValuesSlug(ctx),
+        {
+          pageKey: key,
+          type: page.type,
+          pageId: keptId(page),
+          language: page.language,
+          codeValues: storedOf(kept),
+        },
+        { as: "system" }
+      );
     } catch (error) {
       // Another request made the row first: change that one.
       if (!NextlyError.isCode(error, "DUPLICATE")) throw error;

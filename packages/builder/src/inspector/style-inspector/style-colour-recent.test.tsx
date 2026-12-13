@@ -26,7 +26,7 @@ import {
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { useEditorState, type EditorState } from "../../editor-state";
+import { useEditorState, type EditorState } from "../../store/editor-state";
 import { RecentColoursStore } from "../../panels/design/recent-colours";
 import type { PreferenceStore } from "../../shell-state";
 import { StyleInspectorPanel } from "./style-inspector-panel";
@@ -364,10 +364,11 @@ describe("a block's colour picker", () => {
 
   it("marks a raw colour stored on a block as not adapted to dark mode, as a recent one is", () => {
     mount(memory('["#ff0000"]'), "#ff0000");
-    expect(
-      screen.getByText(
-        "Not adapted to dark mode. Choose a variable to follow light and dark."
-      )
-    ).toBeTruthy();
+    // One line in sight, the advice after it for a screen reader and in its
+    // tooltip.
+    const note = screen.getByText("Not adapted to dark mode.").closest("p");
+    expect(note?.textContent).toBe(
+      "Not adapted to dark mode. Choose a variable to follow light and dark."
+    );
   });
 });

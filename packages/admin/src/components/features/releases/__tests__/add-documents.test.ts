@@ -10,10 +10,13 @@ import { describe, expect, it } from "vitest";
 import type { AddedReleaseMember } from "@admin/types/releases";
 
 import {
+  chipHolds,
   documentKey,
+  documentState,
   linkedOffer,
   membersToAdd,
   pickRefusal,
+  scopeChips,
   type PickerDocument,
 } from "../add-documents";
 
@@ -161,5 +164,90 @@ describe("what an add offers next", () => {
       inHiddenFields: 1,
       deletedCount: 2,
     });
+  });
+});
+
+describe("the collection chips", () => {
+  const posts = { kind: "collection" as const, slug: "posts", label: "Posts" };
+  const pages = { kind: "collection" as const, slug: "pages", label: "Pages" };
+  const home = { kind: "single" as const, slug: "home", label: "Homepage" };
+  const footer = { kind: "single" as const, slug: "footer", label: "Footer" };
+
+  it("offers All, then each collection listed, then one chip for the Singles", () => {
+    expect(scopeChips([posts, home, pages, footer]).map(c => c.label)).toEqual([
+      "All collections",
+      "Posts",
+      "Pages",
+      "Singles",
+    ]);
+  });
+
+  it("has no Singles chip where no Single is listed, and no chip for a scope not listed", () => {
+    // The scopes given are the ones the reader may act on, so a collection
+    // they may not publish or unpublish never reaches here and has no chip.
+    expect(scopeChips([posts]).map(c => c.label)).toEqual([
+      "All collections",
+      "Posts",
+    ]);
+  });
+
+  it("gives each chip a key of its own", () => {
+    const keys = scopeChips([posts, pages, home]).map(c => c.key);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it("holds every scope under All, its own collection under a collection's, and every Single under Singles", () => {
+    const [all, postsChip, , singles] = scopeChips([posts, pages, home]).map(
+      c => c.chip
+    );
+    expect([posts, pages, home].map(s => chipHolds(all!, s))).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    expect([posts, pages, home].map(s => chipHolds(postsChip!, s))).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    expect([posts, pages, home].map(s => chipHolds(singles!, s))).toEqual([
+      false,
+      false,
+      true,
+    ]);
+  });
+});
+
+describe("a listed document's state, said in words", () => {
+  it("says Draft for a draft, whatever its changes", () => {
+    expect(documentState({ ...post, status: "draft" })?.label).toBe("Draft");
+    expect(
+      documentState({ ...post, status: "draft", pendingChange: true })?.label
+    ).toBe("Draft");
+  });
+
+  it("says Changed for a published document with unpublished changes", () => {
+    expect(
+      documentState({ ...post, status: "published", pendingChange: true })
+    ).toEqual({ label: "Changed", tone: "warning" });
+  });
+
+  it("says Published for a published document with none, and for a Single, which is never checked", () => {
+    expect(
+      documentState({ ...post, status: "published", pendingChange: false })
+    ).toEqual({ label: "Published", tone: "success" });
+    expect(documentState({ ...post, status: "published" })?.label).toBe(
+      "Published"
+    );
+  });
+
+  it("says nothing yet of a published document whose check has not answered", () => {
+    expect(
+      documentState({ ...post, status: "published", pendingChange: null })
+    ).toBeNull();
+  });
+
+  it("says nothing for a status it does not recognise", () => {
+    expect(documentState({ ...post, status: null })).toBeNull();
   });
 });

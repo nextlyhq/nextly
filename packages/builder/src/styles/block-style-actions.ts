@@ -17,16 +17,17 @@
 
 import type { NamedClass } from "@nextlyhq/blocks-engine";
 
-import { EDITOR_WORDS } from "../editor-words";
+import { EDITOR_WORDS } from "../glossary/editor-words";
 import { blockLabel } from "../panels/add/inserter";
 
 import {
-  duplicateBlockStylePlan,
+  duplicateStylePlan,
   newBlockStylePlan,
   renameBlockStylePlan,
   withDefaultBlockStyle,
   withHiddenBlockStyle,
   type BlockStylePlan,
+  type BlockStyleStart,
 } from "./block-style-plans";
 
 /** A write that makes a block style: the new style's id, or why it wasn't made. */
@@ -36,8 +37,15 @@ export type BlockStyleMade =
 
 /** What the Block styles section asks of its host. */
 export interface BlockStyleActions {
-  /** Make a block style for a type, named by the author, from the ★ style's values. */
-  readonly create: (blockType: string, name: string) => Promise<BlockStyleMade>;
+  /**
+   * Make a block style for a type, named by the author, started from the
+   * style the author picked or Blank.
+   */
+  readonly create: (
+    blockType: string,
+    name: string,
+    start: BlockStyleStart
+  ) => Promise<BlockStyleMade>;
   /** Copy a block style, built-in or the site's own, as the site's own. */
   readonly duplicate: (id: string) => Promise<BlockStyleMade>;
   /** Rename a block style the site made: its name only, never its id or class name. */
@@ -62,11 +70,26 @@ export interface BlockStyleActions {
 /** The Block styles section's words, as decided. */
 export const BLOCK_STYLE_WORDS = {
   heading: EDITOR_WORDS.blockStyles as "Block styles",
-  line: "Saved looks for one kind of block. ★ is the look a block has until you pick another.",
+  line: "Saved styles for one kind of block. ★ Default is the style a block has until you pick another.",
   sharedLine: "Your own styles for any block.",
-  setDefault: "Set as default ★",
+  setDefault: "Set as default",
   defaultChip: "★ Default",
   hidden: "Hidden",
+  // How widely a style is used, on its card's tooltip and atop its ⋯ menu,
+  // where the site's count has no sentence of its own.
+  notUsed: "Not used",
+  notCounted: "Not counted yet",
+  // "Start from:", the choice a new style is made from.
+  startFrom: "Start from:",
+  blank: "Blank",
+  builtIn: "Built in",
+  yourOwn: "Your own",
+  name: "Name",
+  namePlaceholder: "e.g. Ghost",
+  create: "Create style",
+  cancel: "Cancel",
+  close: "Close",
+  notSaved: "This block style could not be saved.",
   edit: "Edit",
   rename: "Rename",
   duplicate: "Duplicate",
@@ -75,9 +98,40 @@ export const BLOCK_STYLE_WORDS = {
   remove: "Remove",
 } as const;
 
-/** "+ New button style": the add row that ends a block type's styles. */
+/** "New button style": the card that ends a type's styles, and its editor's title. */
 export function newStyleWords(blockTitle: string): string {
-  return `+ New ${blockTitle.toLowerCase()} style`;
+  return `New ${blockTitle.toLowerCase()} style`;
+}
+
+/** Under "Blank": what a style with no values of its own shows. */
+export function blankStartWords(blockTitle: string): string {
+  return `No values of its own. The ${blockTitle.toLowerCase()}’s base style shows.`;
+}
+
+/**
+ * How widely a block's own style is used: by every block of the type, since
+ * every other style of it is laid over this one. The site counts no blocks
+ * for it, so this says what it reaches instead of a number.
+ */
+export function ownStyleUseWords(blockTitle: string): string {
+  return `Every ${blockTitle.toLowerCase()} starts from this style`;
+}
+
+/**
+ * Why a block style's menu grays an action it lists, for an action round 1
+ * leaves out of that kind of style: Duplicate on the block's own style, which
+ * a new style starts from instead, and Hide on any style but a built-in one.
+ */
+export function grayedReasonWords(blockTitle: string): {
+  readonly duplicateOwn: string;
+  readonly hideOwn: string;
+  readonly hideSiteMade: string;
+} {
+  return {
+    duplicateOwn: `Start a new style from it with + ${newStyleWords(blockTitle)}`,
+    hideOwn: "The block's own style can't be hidden",
+    hideSiteMade: "Your own styles can be removed instead",
+  };
 }
 
 /**
@@ -121,7 +175,7 @@ async function making(
   const refused = await edit(composing(plan, made));
   if (refused !== undefined) return { ok: false, reason: refused };
   return made.id === undefined
-    ? { ok: false, reason: "This block style could not be saved." }
+    ? { ok: false, reason: BLOCK_STYLE_WORDS.notSaved }
     : { ok: true, id: made.id };
 }
 
@@ -139,13 +193,19 @@ export function blockStyleActionsOf(
   remove: RemoveClasses | undefined
 ): BlockStyleActions {
   return {
-    create: (blockType, name) =>
+    create: (blockType, name, start) =>
       making(edit, existing =>
-        newBlockStylePlan(existing, blockType, name, blockLabel(blockType))
+        newBlockStylePlan(
+          existing,
+          blockType,
+          name,
+          blockLabel(blockType),
+          start
+        )
       ),
     duplicate: id =>
       making(edit, existing =>
-        duplicateBlockStylePlan(existing, id, titleOf(existing, id))
+        duplicateStylePlan(existing, id, titleOf(existing, id))
       ),
     rename: (id, name) =>
       edit(

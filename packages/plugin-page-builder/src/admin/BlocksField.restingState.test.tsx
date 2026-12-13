@@ -127,6 +127,11 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   // A saved page around the field, so the card has the builder's address to
   // link to; outside a document, or before a first save, it has none.
   useDocumentIdentity: () => identity,
+  // The template's live address, read by the publish question: none here.
+  useDocumentValues: () => null,
+  useDocumentFieldsOfType: () => null,
+  usePublishPartsSection: () => undefined,
+  useBeforePublishParts: () => undefined,
   // The field's address as the admin gives it outside repeaters: its form
   // path. No case here draws a field inside a repeater's row.
   useFieldAddress: (_control: unknown, path: string) => ({ address: path }),
@@ -167,6 +172,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   useSuppressAdminChrome: () => {},
   useBeforeDocumentAction: () => {},
   // The header's controls the bar places; drawn by the admin, not here.
+  DocumentLanguages: () => null,
   DocumentSaveAndPublish: () => null,
   useDocumentLifeStage: () => null,
   useDocumentActions: () => documentActions,

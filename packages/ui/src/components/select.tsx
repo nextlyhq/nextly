@@ -143,7 +143,7 @@ function SelectContent({
       <SelectPrimitive.Content
         data-slot="select-content"
         className={cn(
-          "bg-popover text-popover-foreground  border border-border shadow-none rounded-lg z-9999 max-h-(--radix-select-content-available-height,20rem) min-w-32 overflow-hidden data-[state=open]:animate-zoom-in-95 data-[state=closed]:animate-zoom-out-95 data-[side=bottom]:animate-slide-in-from-top-2 data-[side=left]:animate-slide-in-from-right-2 data-[side=right]:animate-slide-in-from-left-2 data-[side=top]:animate-slide-in-from-bottom-2",
+          "relative bg-popover text-popover-foreground  border border-border shadow-none rounded-lg z-9999 max-h-(--radix-select-content-available-height,20rem) min-w-32 overflow-hidden data-[state=open]:animate-zoom-in-95 data-[state=closed]:animate-zoom-out-95 data-[side=bottom]:animate-slide-in-from-top-2 data-[side=left]:animate-slide-in-from-right-2 data-[side=right]:animate-slide-in-from-left-2 data-[side=top]:animate-slide-in-from-bottom-2",
           position === "popper" &&
             "data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1 data-[side=right]:translate-x-1 data-[side=top]:-translate-y-1",
           className
@@ -153,8 +153,10 @@ function SelectContent({
       >
         <SelectScrollUpButton />
         <SelectPrimitive.Viewport
+          // Room at each end for the scroll arrows drawn over it, so a row
+          // the keyboard moves to stops clear of them, never under one.
           className={cn(
-            "p-1",
+            "p-1 scroll-py-7",
             position === "popper" &&
               "h-(--radix-select-trigger-height) w-full min-w-(--radix-select-trigger-width) scroll-my-1"
           )}
@@ -228,8 +230,11 @@ function SelectScrollUpButton({
   return (
     <SelectPrimitive.ScrollUpButton
       data-slot="select-scroll-up-button"
+      // Over the list's edge, not in its flow: an arrow that took room
+      // would push every row down as it appeared, so a press landed on the
+      // row above the one under the pointer.
       className={cn(
-        "flex cursor-default items-center justify-center py-1",
+        "absolute inset-x-0 top-0 z-10 flex cursor-default items-center justify-center bg-popover py-1",
         className
       )}
       {...props}
@@ -247,8 +252,11 @@ function SelectScrollDownButton({
   return (
     <SelectPrimitive.ScrollDownButton
       data-slot="select-scroll-down-button"
+      // Over the list's edge, not in its flow: an arrow that took room
+      // would push every row down as it appeared, so a press landed on the
+      // row above the one under the pointer.
       className={cn(
-        "flex cursor-default items-center justify-center py-1",
+        "absolute inset-x-0 bottom-0 z-10 flex cursor-default items-center justify-center bg-popover py-1",
         className
       )}
       {...props}

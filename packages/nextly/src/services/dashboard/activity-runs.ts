@@ -18,6 +18,7 @@
 import {
   changesStatus,
   isSettingsChange,
+  isTranslationReview,
   publishes,
   updateLeavesOperationOpen,
 } from "./activity-changes";
@@ -47,11 +48,28 @@ function instantOf(value: unknown): number | undefined {
 }
 
 /**
- * How many parts a run key has, for the check that a key handed back is one
- * `runKeyOf` wrote: kind, reference, agent, agent session, door, approval
- * place, deployment host and commit, subject kind, collection and entry.
+ * Who stood behind a save, as far as its row's actor phrase says it: the agent
+ * and its session, the door, where an approval was decided and what was
+ * decided, and the deployment. Saves the row would word differently (approved
+ * on a phone, then refused there) stay apart, since a run shows its newest
+ * save's words for every save it counts.
  */
-export const RUN_KEY_PARTS = 11;
+const RUN_ATTRIBUTION = [
+  "agentName",
+  "agentSessionId",
+  "door",
+  "approvedVia",
+  "approvalDecision",
+  "deploymentHost",
+  "deploymentCommit",
+] as const;
+
+/**
+ * How many parts a run key has, for the check that a key handed back is one
+ * `runKeyOf` wrote: kind, reference, everything `RUN_ATTRIBUTION` names,
+ * subject kind, collection and entry.
+ */
+export const RUN_KEY_PARTS = 5 + RUN_ATTRIBUTION.length;
 
 /**
  * Who saved which document, for a row that may join a run; `undefined` for
@@ -81,20 +99,15 @@ export function runKeyOf(row: Record<string, unknown>): string | undefined {
   }
   if (isSettingsChange(row)) return undefined;
   if (changesStatus(row.metadata) || publishes(row.metadata)) return undefined;
+  // A review of a translation stands on its own: never joined to the saves
+  // around it.
+  if (isTranslationReview(row.metadata)) return undefined;
   // It cannot show it was not a publish or an unpublish, so a run would hide one if it was.
   if (updateLeavesOperationOpen(row)) return undefined;
   return JSON.stringify([
     row.actorType ?? "user",
     row.userId,
-    row.agentName ?? null,
-    row.agentSessionId ?? null,
-    // Everything else the row's actor phrase says: saves it would word
-    // differently (approved on a phone, then in the admin) stay apart, since a
-    // run shows its newest save's words for every save it counts.
-    row.door ?? null,
-    row.approvedVia ?? null,
-    row.deploymentHost ?? null,
-    row.deploymentCommit ?? null,
+    ...RUN_ATTRIBUTION.map(field => row[field] ?? null),
     row.subjectKind ?? null,
     row.collection,
     row.entryId,

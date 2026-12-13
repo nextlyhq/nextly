@@ -60,17 +60,13 @@ import * as ContextMenuPrimitive from "@radix-ui/react-context-menu";
 import { Check, ChevronRight, Circle } from "lucide-react";
 import * as React from "react";
 
+import {
+  MENU_ITEM_BASE,
+  menuItemVariantClasses,
+  type MenuItemVariant,
+} from "../lib/menu-item";
 import { cn } from "../lib/utils";
 import { usePortalContainer } from "../providers/portal-provider";
-
-/**
- * The item highlight, taken from the same reasoning as `DropdownMenu`: Radix sets
- * `data-highlighted` for both pointer hover and keyboard focus, so driving the highlight off
- * that one state keeps the two in sync, and `bg-muted` reads against the popover surface
- * without the full-contrast flip a solid `bg-primary` produces.
- */
-const menuItemBase =
-  "cursor-pointer transition-colors data-[highlighted]:bg-muted data-[highlighted]:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50";
 
 /**
  * The popover surface, shared by the root menu and every submenu.
@@ -125,7 +121,7 @@ const ContextMenuSubTrigger: React.ForwardRefExoticComponent<
     ref={ref}
     className={cn(
       "flex select-none items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none data-[state=open]:bg-muted [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
-      menuItemBase,
+      MENU_ITEM_BASE,
       inset && "pl-8",
       className
     )}
@@ -195,6 +191,11 @@ type ContextMenuItemProps = React.ComponentPropsWithoutRef<
   typeof ContextMenuPrimitive.Item
 > & {
   inset?: boolean;
+  /**
+   * @experimental `"destructive"` draws an action that deletes or discards
+   * in the destructive red, which it keeps while highlighted.
+   */
+  variant?: MenuItemVariant;
 };
 
 /** @experimental */
@@ -204,12 +205,14 @@ const ContextMenuItem: React.ForwardRefExoticComponent<
 > = React.forwardRef<
   React.ElementRef<typeof ContextMenuPrimitive.Item>,
   ContextMenuItemProps
->(({ className, inset, ...props }, ref) => (
+>(({ className, inset, variant, ...props }, ref) => (
   <ContextMenuPrimitive.Item
     ref={ref}
+    data-variant={variant}
     className={cn(
       "relative flex select-none items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
-      menuItemBase,
+      MENU_ITEM_BASE,
+      menuItemVariantClasses(variant),
       inset && "pl-8",
       className
     )}
@@ -236,7 +239,7 @@ const ContextMenuCheckboxItem: React.ForwardRefExoticComponent<
     ref={ref}
     className={cn(
       "relative flex select-none items-center rounded-sm py-1.5 pl-8 pr-2 text-sm outline-none",
-      menuItemBase,
+      MENU_ITEM_BASE,
       className
     )}
     checked={checked}
@@ -269,7 +272,7 @@ const ContextMenuRadioItem: React.ForwardRefExoticComponent<
     ref={ref}
     className={cn(
       "relative flex select-none items-center rounded-sm py-1.5 pl-8 pr-2 text-sm outline-none",
-      menuItemBase,
+      MENU_ITEM_BASE,
       className
     )}
     {...props}

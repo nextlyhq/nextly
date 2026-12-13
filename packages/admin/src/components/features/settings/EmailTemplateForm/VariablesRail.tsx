@@ -32,7 +32,7 @@ function VariableChip({
     <button
       type="button"
       onClick={() => onInsert(name)}
-      title={`Insert {{${name}}}`}
+      title={`Add {{${name}}}`}
       // Full-strength foreground on hover so the border state change is perceivable.
       className="inline-flex items-center gap-1 rounded-md border border-border bg-muted px-2 py-1 font-mono text-xs text-foreground transition-colors hover:border-foreground hover:bg-muted"
     >
@@ -98,10 +98,10 @@ export function VariablesRail({
       {locked ? null : (
         <div>
           <h4 className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            Insert a variable
+            Add a variable
           </h4>
           <p className="mb-2 text-xs text-muted-foreground">
-            Click to insert at the cursor. Built-in variables are always
+            Click to add it at the cursor. Built-in variables are always
             available.
           </p>
           <VariableChips declared={declared} onInsert={onInsert} />

@@ -290,10 +290,27 @@
   gap: 0.375rem;
 }
 
+/*
+ * "Tell search engines": a quiet heading over the flags, as a group's name
+ * reads elsewhere in the panel.
+ */
+.nx-link-options__heading {
+  margin: 0;
+  color: var(--nx-muted-foreground);
+  font-size: var(--nx-builder-font-size);
+  font-weight: 500;
+}
+
+/* The checkbox and its words on one line, the hint under the words. */
 .nx-link-options__flag {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: 0.375rem;
+  column-gap: 0.375rem;
+}
+
+.nx-link-options__hint {
+  grid-column: 2;
 }
 
 .nx-link-options__flag > label {

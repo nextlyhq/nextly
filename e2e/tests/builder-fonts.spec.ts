@@ -107,7 +107,7 @@ async function openFonts(page: Page): Promise<Locator> {
       .getByRole("button", { name: "Design", exact: true })
       .click();
   }
-  await panel.getByRole("tab", { name: "Type" }).click();
+  await panel.getByRole("tab", { name: "Text" }).click();
   await panel.getByRole("button", { name: "Manage fonts…" }).click();
   const fonts = panel.getByRole("region", { name: "Fonts" });
   await expect(
@@ -226,14 +226,18 @@ test("a Google font added in Design is previewed, picked in the inspector, and l
     await font.click();
     const list = page.getByRole("listbox");
     await expect(
-      list.getByRole("option", { name: "Fixture Sans" })
+      list.getByRole("option", { name: "Fixture Sans", exact: true })
     ).toBeVisible();
-    await expect(list.getByRole("option", { name: "System UI" })).toBeVisible();
+    await expect(
+      list.getByRole("option", { name: "System UI", exact: true })
+    ).toBeVisible();
     await expect(page.getByRole("dialog").getByRole("textbox")).toHaveCount(0);
     await expectNoAxeViolations(page, {
       include: '[data-slot="popover-content"]',
     });
-    await list.getByRole("option", { name: "Fixture Sans" }).click();
+    await list
+      .getByRole("option", { name: "Fixture Sans", exact: true })
+      .click();
     await expect.poll(() => canvasFamily(page)).toMatch(/^"?Fixture Sans"?,/);
 
     await pressSave(page);

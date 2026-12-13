@@ -35,13 +35,17 @@ import {
   structure,
 } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
-import { openDesignGroups } from "./support/design-groups";
+import { openDesignGroups, openTextTabGroup } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
 // The homepage Single is reseeded, and the site's text styles are changed
 // and put back.
-test.describe.configure({ lock: [LOCK.homepage, LOCK.siteStyle] });
+// The starter header's links are waited for on the canvas, and specs
+// editing headers swap the site default for a while: its lock as well.
+test.describe.configure({
+  lock: [LOCK.homepage, LOCK.siteStyle, LOCK.siteDefaultLayout],
+});
 
 const WINDOW = { width: 1568, height: 737 };
 const SITE_STYLE = "/admin/api/singles/site-style";
@@ -165,10 +169,11 @@ async function holdsThrough(
   // Asked first: setting up may itself add or take away a row, and the
   // baseline below is what the change is measured from.
   const { pointer, change } = await using(popup);
+  const contentHeight = () => popup.evaluate(element => element.scrollHeight);
   await settled(page);
   const side = await popup.getAttribute("data-nx-popup-side");
   const before = await boxOf(popup);
-  const height = await popup.evaluate(element => element.scrollHeight);
+  const height = await contentHeight();
   // Scrolled into view first: Playwright scrolls a control into view before
   // it acts on it, which would move it inside a popup that scrolls.
   await pointer.scrollIntoViewIfNeeded();
@@ -176,9 +181,7 @@ async function holdsThrough(
   const at = await boxOf(pointer);
   await change();
   await settled(page);
-  await expect
-    .poll(() => popup.evaluate(element => element.scrollHeight))
-    .not.toBe(height);
+  await expect.poll(contentHeight).not.toBe(height);
   await settled(page);
 
   const after = await boxOf(popup);
@@ -355,13 +358,16 @@ async function createPage(request: APIRequestContext): Promise<string> {
  */
 async function headerDrawn(page: Page): Promise<void> {
   const header = (await canvasRoot(page)).locator('[data-nx-region="header"]');
-  // Its name and its contact button, and its links to the site's pages: each
-  // is a Button block, and the page links are the ones that come late.
-  await expect
-    .poll(() => header.locator(".nx-bt-core--button").count(), {
-      timeout: 30_000,
-    })
-    .toBeGreaterThan(2);
+  // Its name and its contact button, then its links to the site's pages, the
+  // ones that come late. A starter header draws them with one Menu, with
+  // its links, its sample links or its empty box; one stored before the
+  // header held a Menu draws a Button block for each.
+  const linksDrawn = async (): Promise<boolean> =>
+    (await header.locator(".nx-bt-core--button").count()) > 2 ||
+    (await header
+      .locator(".nx-bt-core--menu li, .nx-bt-core--menu[data-nx-menu-empty]")
+      .count()) > 0;
+  await expect.poll(linksDrawn, { timeout: 30_000 }).toBe(true);
   // And no longer growing: the same height over half a second.
   const heights: number[] = [];
   await expect
@@ -419,10 +425,12 @@ test.describe("a builder popup holds still while its content changes", () => {
     await keepingSiteStyle(page.request, async () => {
       await openEditorWith(page, NODES, TEXT);
       const panel = await openDesign(page);
-      await panel.getByRole("tab", { name: /^Type/ }).click();
+      await panel.getByRole("tab", { name: /^Text/ }).click();
+      // A first visit opens only the tab's first section: open Site text.
+      await openTextTabGroup(panel, "Default text");
       const rows = panel
-        .getByRole("region", { name: "Site text" })
-        .getByRole("button", { name: /^Site text: / });
+        .getByRole("region", { name: "Default text" })
+        .getByRole("button", { name: /^Default text: / });
       // The lowest of the type size rows, as low in the window as it goes.
       const row = rows.filter({ hasNotText: /link/i }).last();
       await lowered(panel.locator(".nx-vars__body").first(), row);
@@ -509,7 +517,9 @@ test.describe("a builder popup holds still while its content changes", () => {
       await storeSiteStyle(page.request, { classes: [LEAD] });
       await openEditorWith(page, NODES, TEXT);
       const panel = await openDesign(page);
-      await panel.getByRole("tab", { name: /^Type/ }).click();
+      await panel.getByRole("tab", { name: /^Text/ }).click();
+      // A first visit opens only the tab's first section: open Text styles.
+      await openTextTabGroup(panel, "Text styles");
       const section = panel.getByRole("region", { name: "Text styles" });
       const row = section.getByRole("button", { name: /^Text styles: Lead\b/ });
       await lowered(panel.locator(".nx-vars__body").first(), row);
@@ -600,6 +610,14 @@ test.describe("a builder popup holds still while its content changes", () => {
         };
       },
     });
+    // Opened low, the popup is held to its room: the presets above the
+    // number kept their height, and the popup scrolls as a whole, so what
+    // the refusal pushed below its edge is reached by scrolling it.
+    const apply = page
+      .getByRole("dialog", { name: "Padding bottom" })
+      .getByRole("radio", { name: "All sides" });
+    await apply.scrollIntoViewIfNeeded();
+    await expect(apply).toBeInViewport();
   });
 
   test("the add picker, as its search narrows the blocks", async ({ page }) => {
@@ -661,10 +679,12 @@ test.describe("what may move a builder popup", () => {
   }) => {
     await openEditorWith(page, NODES, TEXT);
     const panel = await openDesign(page);
-    await panel.getByRole("tab", { name: /^Type/ }).click();
+    await panel.getByRole("tab", { name: /^Text/ }).click();
+    // A first visit opens only the tab's first section: open Site text.
+    await openTextTabGroup(panel, "Default text");
     const row = panel
-      .getByRole("region", { name: "Site text" })
-      .getByRole("button", { name: /^Site text: / })
+      .getByRole("region", { name: "Default text" })
+      .getByRole("button", { name: /^Default text: / })
       .first();
     await row.click();
     const popup = page.getByRole("dialog").first();

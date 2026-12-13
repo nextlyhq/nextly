@@ -12,6 +12,10 @@
  * - The settings added beside them render what they say: a Box or a Card
  *   links to an entry and opens in a new tab, and a Collection list renders
  *   the tag it is given.
+ * - One change on purpose: a linked Box or Card keeps its own tag and holds
+ *   its link, stretched over it, rather than becoming the link. Its stored
+ *   values are unchanged; its markup is pinned below beside the markup it
+ *   had, and the stylesheet that stretches the link is pinned on its own.
  */
 import {
   DOCUMENT_FORMAT_VERSION,
@@ -46,7 +50,14 @@ const node = (
 const words = (id: string, text: string): BlockNode =>
   node(id, "core/text", { text });
 
-/** The page's markup, without React's streaming scripts. */
+/** The stylesheet a linked container's link is stretched by, hoisted once. */
+const STRETCH_SHEET =
+  /<style data-precedence="default" data-href="nx-stretched-link">[^<]*<\/style>/;
+
+/**
+ * The page's markup, without React's streaming scripts and the stretched
+ * link's hoisted stylesheet, which is pinned on its own.
+ */
 async function markup(
   nodes: BlockNode[],
   context: PageContext = createStandaloneContext({})
@@ -60,7 +71,9 @@ async function markup(
     <PageRenderer document={document} blocks={blocks} context={context} />
   );
   const html = await new Response(stream).text();
-  return html.replace(/<script>[\s\S]*?<\/script>/g, "");
+  return html
+    .replace(/<script>[\s\S]*?<\/script>/g, "")
+    .replace(STRETCH_SHEET, "");
 }
 
 /**
@@ -87,7 +100,9 @@ const STORED: readonly (readonly [string, BlockNode[], string])[] = [
         words("b3", "An unusable link draws none"),
       ]),
     ],
-    '<div class="nx-pb-page"><a class="nx-pb-281l09f9qxc nx-bt-core--box" href="/pricing"><p class="nx-pb-1ck7dzrh02a nx-bt-core--text">A linked box</p></a><div class="nx-pb-1dlmdl9upku nx-bt-core--box"><p class="nx-pb-1d95dq3b5ok nx-bt-core--text">An unusable link draws none</p></div></div>',
+    // Before: <a class="nx-pb-281l09f9qxc nx-bt-core--box" href="/pricing">
+    // around the text. Now the box keeps its `aside`, its link first inside.
+    '<div class="nx-pb-page"><aside class="nx-pb-281l09f9qxc nx-bt-core--box" data-nx-linked=""><a href="/pricing" data-nx-stretched-link=""><span>/pricing</span></a><p class="nx-pb-1ck7dzrh02a nx-bt-core--text">A linked box</p></aside><div class="nx-pb-1dlmdl9upku nx-bt-core--box"><p class="nx-pb-1d95dq3b5ok nx-bt-core--text">An unusable link draws none</p></div></div>',
   ],
   [
     "columns",
@@ -106,7 +121,9 @@ const STORED: readonly (readonly [string, BlockNode[], string])[] = [
         words("k1", "A linked card"),
       ]),
     ],
-    '<div class="nx-pb-page"><a class="nx-pb-2agvzbk2ti9 nx-bt-core--card" href="https://example.com"><p class="nx-pb-1gqpnrvag2e nx-bt-core--text">A linked card</p></a></div>',
+    // Before: <a class="nx-pb-2agvzbk2ti9 nx-bt-core--card"
+    // href="https://example.com"> around the text. Now it keeps `article`.
+    '<div class="nx-pb-page"><article class="nx-pb-2agvzbk2ti9 nx-bt-core--card" data-nx-linked=""><a href="https://example.com" data-nx-stretched-link=""><span>https://example.com</span></a><p class="nx-pb-1gqpnrvag2e nx-bt-core--text">A linked card</p></article></div>',
   ],
   [
     // Its summary carries the toggle's part (its 44px height and focus
@@ -149,6 +166,23 @@ const STORED: readonly (readonly [string, BlockNode[], string])[] = [
 ];
 
 describe("a page stored before the containers' settings moved", () => {
+  it("carries the stretched link's stylesheet once a container links", async () => {
+    const box = STORED.find(([name]) => name === "box");
+    const stream = await renderToReadableStream(
+      <PageRenderer
+        document={{
+          formatVersion: DOCUMENT_FORMAT_VERSION,
+          kind: "page",
+          nodes: box?.[1] ?? [],
+        }}
+        blocks={blocks}
+        context={createStandaloneContext({})}
+      />
+    );
+    const html = await new Response(stream).text();
+    expect(html.match(new RegExp(STRETCH_SHEET, "g"))).toHaveLength(1);
+  });
+
   it.each(STORED)("renders its %s as it did", async (_, nodes, before) => {
     expect(await markup(nodes)).toBe(before);
   });
@@ -185,7 +219,7 @@ describe("the settings added beside them", () => {
       ),
     ]);
     expect(html).toMatch(
-      /<a class="[^"]*nx-bt-core--card" href="https:\/\/example.com" target="_blank" rel="sponsored noopener noreferrer">/
+      /<div class="[^"]*nx-bt-core--card" data-nx-linked=""><a href="https:\/\/example.com" target="_blank" rel="sponsored noopener noreferrer" data-nx-stretched-link="">/
     );
   });
 

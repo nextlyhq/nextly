@@ -173,4 +173,24 @@ describe("Inside its parent's Align, found where it is drawn", () => {
     const width = await widthUnder("row");
     expect(width?.options).toEqual(["Fill", "Fit", "Fixed"]);
   });
+  it("offers a line's Width as the panel draws it: Fill and Fixed, no Fit", async () => {
+    const { styleEntries } = await import("./settings-entries");
+    const { inspectStyle } = await import("./style-inspector/style-inspector");
+    const document = pageWith({ type: "core/divider", props: {} } as never);
+    const width = (family?: "line") =>
+      styleEntries(
+        inspectStyle(document, "a")?.sections ?? [],
+        inspectSelection(document, "a"),
+        undefined,
+        "row",
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        family
+      ).find(entry => entry.id === "child:width");
+    expect(width("line")?.options).toEqual(["Fill", "Fixed"]);
+    // Before the canvas has said it draws a line, every choice, as drawn.
+    expect(width()?.options).toEqual(["Fill", "Fit", "Fixed"]);
+  });
 });

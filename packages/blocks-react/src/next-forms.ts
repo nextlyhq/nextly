@@ -17,10 +17,15 @@
 import { cachedFind, requireNextly, servedAddress } from "nextly/runtime";
 import type { RenderContext, RequestLanguage } from "nextly/runtime";
 
+// The package's own server-function entry, by its published name, so the
+// bundle keeps it a module of its own whose `"use server"` Next.js honors.
+import { sendPageForm } from "@nextlyhq/blocks-react/form-send";
+
 import type {
   FormDrawing,
   FormReference,
   FormUnavailableDrawing,
+  PageFormSend,
   PageForms,
 } from "./context";
 import { emitPath, listPageSlug } from "./next-entry-paths";
@@ -121,13 +126,38 @@ async function returnPathOf(input: PageFormsInput): Promise<string> {
 }
 
 /**
- * The longest a kept description lives, in seconds. Nothing tells a page
- * when a provider's form changes (its fields, closing, opening), so a kept
- * description expires on its own, however long the page around it is kept.
+ * The longest a kept description lives, in seconds. A write to a form expires
+ * the tags its provider names ({@link tagsOf}), refreshing every page that
+ * draws it at once; this lifetime is for what changes the form with no write
+ * at all: its closing time passing, its response limit filling, or a
+ * provider that names no tags.
  */
 const DESCRIPTION_LIFETIME = 60;
 
-/** A description read as the public reads it, kept a short while. */
+/**
+ * The tags a change to `form` expires, as the service's provider names them:
+ * only non-blank strings, and none where it names none or fails to. A
+ * provider that cannot name its tags costs its pages the refresh a write
+ * brings, never the page itself.
+ */
+function tagsOf(service: SiteFormsService, form: FormReference): string[] {
+  if (typeof service.cacheTags !== "function") return [];
+  let named: unknown;
+  try {
+    named = service.cacheTags(form);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(named)) return [];
+  return named.filter(
+    (tag): tag is string => typeof tag === "string" && tag.trim() !== ""
+  );
+}
+
+/**
+ * A description read as the public reads it, kept under the tags a change to
+ * its form expires, and no longer than a short while.
+ */
 function cachedDescribe(
   service: SiteFormsService,
   locale: string | undefined,
@@ -139,7 +169,9 @@ function cachedDescribe(
     await cachedFind<FormDrawing | FormUnavailableDrawing>(
       async () => await service.describe(form, locale),
       {
-        tags: [],
+        // Read inside the page's render, so these tags are the page's too:
+        // the form's write refreshes exactly the pages that draw it.
+        tags: tagsOf(service, form),
         keyParts: [
           "nextly-form-description",
           scope ?? "",
@@ -175,6 +207,28 @@ export function ownPlugins(
 }
 
 /**
+ * How the page takes its forms' posts itself, where it can: its page builder
+ * takes posts on the page (`take`), and that page builder is the process's
+ * own, the one the page's server function reaches. A route given an
+ * instance of its own leaves its forms posting to that instance's receiver.
+ */
+function pageSend(
+  service: SiteFormsService,
+  input: PageFormsInput,
+  returnTo: string
+): PageFormSend | undefined {
+  if (input.plugins !== undefined || typeof service.take !== "function") {
+    return undefined;
+  }
+  return { action: sendPageForm, page: `${appBasePath()}${returnTo}` };
+}
+
+/** The app's base path without a trailing slash, or `""`. */
+function appBasePath(): string {
+  return (process.env.__NEXT_ROUTER_BASEPATH ?? "").replace(/\/+$/, "");
+}
+
+/**
  * The forms of the page a route draws, or `undefined` where the instance
  * offers no `site-forms` service, or none that can be read.
  */
@@ -203,11 +257,13 @@ export async function routedFormsFor(
     id: typeof input.entry.id === "string" ? input.entry.id : "",
     field: input.field,
   };
+  const send = pageSend(offered, input, returnTo);
   const formsOf = (document: string | undefined): PageForms => ({
     action: offered.action,
     returnTo,
     describe,
     ...(document === undefined ? {} : { document }),
+    ...(send === undefined ? {} : { send }),
   });
   return {
     page: formsOf(row.id === "" ? undefined : offered.documentOf(row)),

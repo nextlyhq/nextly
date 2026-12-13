@@ -94,6 +94,10 @@ export function bindingReportParts(def: Definition): BindingReportParts {
     namedQueries: namedQuerySource,
     // The site's blocks, whose definitions the bindings are read by.
     blocks: def.blocks,
+    // Where templates live and what each draws, the same targets a save
+    // judges a template's bindings with, so the report reads a template's
+    // bindings against the collection it draws.
+    templates: () => state.composition?.templates,
     // Documents read as the walk reads them, and the components they place as
     // visitors are served them.
     reading: () => {

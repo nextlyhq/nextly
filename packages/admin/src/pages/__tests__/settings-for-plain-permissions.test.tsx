@@ -80,10 +80,11 @@ function guardAdmits(
     : access.hasPermission(required);
 }
 
-/** The settings pages a reader sees, and the editing one an editor uses. */
+/**
+ * The settings pages a reader sees. User fields are added and edited on their
+ * page itself, which asks the change's grant when the change is saved.
+ */
 const SEEN = [ROUTES.SETTINGS, ROUTES.USERS_FIELDS];
-const EDITED = [ROUTES.USERS_FIELDS_EDIT];
-const CREATED = [ROUTES.USERS_FIELDS_CREATE];
 /**
  * The settings nav entries a settings reader is shown. The user fields screen
  * (in SEEN above) is reached from the Users page, not from an entry here.
@@ -103,37 +104,19 @@ describe("the settings pages, by plain permission", () => {
     const access = await accessFor(["read-settings", "update-settings"]);
 
     expect(access.capabilities.canViewSettings).toBe(true);
-    for (const route of [...SEEN, ...EDITED]) {
+    for (const route of SEEN) {
       expect(guardAdmits(route, access), route).toBe(true);
     }
     expect(navIds(access)).toEqual(expect.arrayContaining(NAV));
     // A plugin that names no permission of its own takes a settings change.
     expect(access.hasPermission(settingsPermissionAt([], "seo"))).toBe(true);
-    // Creating asks create, which this role does not hold.
-    for (const route of CREATED) {
-      expect(guardAdmits(route, access), route).toBe(false);
-    }
-  });
-
-  it("opens the edit pages to a role that may read settings, and not to one that may only update them", async () => {
-    // An edit page first loads what it shows, a read that asks
-    // `read-settings`: a reader opens it read-only, and a role holding only
-    // `update-settings` would be shown a form that cannot load.
-    const reader = await accessFor(["read-settings"]);
-    for (const route of EDITED) {
-      expect(guardAdmits(route, reader), route).toBe(true);
-    }
-    const updater = await accessFor(["update-settings"]);
-    for (const route of EDITED) {
-      expect(guardAdmits(route, updater), route).toBe(false);
-    }
   });
 
   it("shows a role still holding only manage-settings none of them, as the server refuses them", async () => {
     const access = await accessFor(["manage-settings"]);
 
     expect(access.capabilities.canViewSettings).toBe(false);
-    for (const route of [...SEEN, ...EDITED, ...CREATED]) {
+    for (const route of SEEN) {
       expect(guardAdmits(route, access), route).toBe(false);
     }
     expect(navIds(access)).not.toEqual(expect.arrayContaining(["general"]));
@@ -144,7 +127,7 @@ describe("the settings pages, by plain permission", () => {
     const access = await accessFor(["read-media"]);
 
     expect(access.capabilities.canViewSettings).toBe(false);
-    for (const route of [...SEEN, ...EDITED, ...CREATED]) {
+    for (const route of SEEN) {
       expect(guardAdmits(route, access), route).toBe(false);
     }
     expect(navIds(access)).not.toEqual(expect.arrayContaining(["general"]));

@@ -32,12 +32,18 @@ export type {
   DefaultDataProviderOptions,
   EntryContentCanvas,
   EntryContentNote,
+  EntryContentNoteAction,
   FormAfterSendingDrawing,
   FormDrawing,
   FormFieldDrawing,
   FormFieldKind,
   FormReference,
   FormUnavailableDrawing,
+  FormWordsDrawing,
+  FormRefusedAnswer,
+  FormSendAction,
+  FormSendState,
+  PageFormSend,
   ListBaseReader,
   NamedQueryFailure,
   NamedQueryFailureCode,
@@ -93,6 +99,29 @@ export {
 // A Form's picked form, by the rule the block draws with, for the editor's
 // panel, canvas notice and page checks. `@experimental`.
 export { pickedForm } from "./blocks/form";
+// A Menu's stored links as the page reads them, for the editor's panel and
+// page checks to read and write the same links, ids and one level of
+// dropdowns; and the name a link's label goes by on the canvas, which the
+// editor reads its link back from. `@experimental`.
+export {
+  menuLabelProp,
+  menuLinkOfLabelProp,
+  menuLinksOf,
+  type MenuLink,
+} from "./blocks/menu-links";
+// What marks an empty Menu's box on the editor's canvas, and why it is
+// empty, which the editor draws its empty state over. `@experimental`.
+export { MENU_EMPTY_ATTRIBUTE } from "./blocks/menu";
+// Where a Menu shows "☰": its choices that name no screen size, and the
+// width a choice shows it at, for the editor's panel to ask the rule the
+// Menu's own rules are written from. `@experimental`.
+export {
+  PHONE_MENU_ALWAYS,
+  PHONE_MENU_NEVER,
+  phoneMenuSizeOf,
+  phoneMenuWidthOf,
+  type PhoneMenuWidth,
+} from "./blocks/menu-phone";
 // Binding sources read on a server, carried to the editor's canvas and read
 // back there. `@experimental` with the editor's binding sources.
 export {
@@ -218,7 +247,17 @@ export { EMBED_EMPTY_ATTRIBUTE } from "./blocks/embed";
 export { type WhenClicked, whenClickedOf } from "./blocks/props";
 // The element a container preset (Section, Box) renders its root as, which an
 // editor reads to say what the page will hold.
-export { containerRootTag } from "./blocks/container-root";
+// Whether a block draws a stretched link (a linked Box, Card or Column),
+// which the editor asks to say that its Default Position is drawn as
+// Relative, as the page's compile draws it.
+export { containerRootTag, drawsStretchedLink } from "./blocks/container-root";
+// What a linked Box, Card or Column's link is named for screen readers, in
+// the order the page names it, which the editor shows and checks too.
+export {
+  stretchedLinkName,
+  writtenLinkName,
+  type StretchedLinkNaming,
+} from "./blocks/stretched-link";
 
 export { BlockBoundary, BlockList } from "./block-boundary";
 // `NODE_ID_ATTRIBUTE` is published deliberately: an editor hit-testing on the
@@ -229,11 +268,13 @@ export { BlockBoundary, BlockList } from "./block-boundary";
 // container to draw an affordance on asks this attribute rather than keeping
 // its own copy of the string the renderer emits. `LIST_ACTION_ATTRIBUTE` too:
 // the editor's canvas acts on the action a list's note offers by it, and
-// `LIST_REF_ATTRIBUTE` is the reference its copy action copies. The two Entry
-// content attributes are what the canvas's sheet draws that block's content
-// and notes by.
+// `LIST_REF_ATTRIBUTE` is the reference its copy action copies. Two of the
+// Entry content attributes are what the canvas's sheet draws that block's
+// content and notes by; the third names the action its note offers, which
+// the canvas acts on.
 export {
   EDITOR_NAMESPACE,
+  ENTRY_CONTENT_ACTION_ATTRIBUTE,
   ENTRY_CONTENT_DRAWN_ATTRIBUTE,
   ENTRY_CONTENT_NOTE_ATTRIBUTE,
   INSTANCE_ATTRIBUTE,
@@ -340,7 +381,12 @@ export {
   SITE_PAGE_DATA_LIMIT_SERVICE,
   siteCopyOf,
 } from "./resolver";
-export type { BlockResolver, SiteCopyMark, SiteFormsService } from "./resolver";
+export type {
+  BlockResolver,
+  FormPostTaken,
+  SiteCopyMark,
+  SiteFormsService,
+} from "./resolver";
 // What `offeredSiteBlocks` answers, a site's blocks read-only, and the views
 // it hands out.
 export type {
@@ -526,6 +572,9 @@ export type {
   BlockOrigin,
   BlockPart,
   BlockRenderResult,
+  // Reachable from `BlockDefinition.replacedContent`, the picture, video or
+  // embedded frame a block says it renders.
+  BlockReplacedContent,
   BlockSeoContribution,
   BlockSeoImage,
   BlockSupportValue,

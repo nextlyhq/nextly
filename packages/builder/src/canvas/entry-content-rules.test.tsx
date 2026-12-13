@@ -21,7 +21,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import { blockDuplication } from "./duplicate-block";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import {
   duplicationRefusal,
   entryContentRefusal,

@@ -42,9 +42,10 @@ import { PageErrorFallback } from "@admin/components/shared/error-fallbacks";
 import { QueryErrorBoundary } from "@admin/components/shared/query-error-boundary";
 import { toast } from "@admin/components/ui";
 import { Link } from "@admin/components/ui/link";
-import type {
-  NextlyColumn,
-  RowAction,
+import {
+  type NextlyColumn,
+  type RowAction,
+  rowActionsName,
 } from "@admin/components/ui/table/data-table";
 import {
   ListView,
@@ -830,6 +831,7 @@ function EmailProviderTable(): React.JSX.Element {
       onRowClick={canUpdate ? editProvider : undefined}
       primaryColumn="name"
       rowActions={rowActions}
+      rowActionsLabel={provider => rowActionsName(provider.name)}
       registryKey="email-providers"
       ariaLabel="Email providers table"
       emptyMessage="No email providers configured. Add a provider to start sending emails."

@@ -31,7 +31,7 @@ describe("ctx.services.media reads each write's service method when it is called
     );
     service.deleteDurably = deleteDurably;
 
-    await media.delete("m1");
+    await media.delete("m1", { as: "system" });
 
     expect(deleteDurably).toHaveBeenCalledTimes(1);
     expect(deleteDurably.mock.calls[0]?.[0]).toBe("m1");

@@ -248,7 +248,7 @@ describe("choices drawn as icons whatever the flow", () => {
       "Block",
       "Flex",
       "Grid",
-      "Hidden",
+      "None (hidden)",
     ]);
     // The table and ruby modes and the two-keyword spellings are not offered;
     // a stored one still shows, as the field lists a value it does not carry.
@@ -274,7 +274,7 @@ describe("choices drawn as icons whatever the flow", () => {
     expect(group?.rest).toEqual(["math-auto", "full-width", "full-size-kana"]);
   });
 
-  it("draws object fit as Cover, Fit inside and Stretch to fill, the rest under More", () => {
+  it("draws object fit as Cover, Contain and Stretch, the rest under More", () => {
     const values = keywordsOf("objectFit");
     const group = alignmentGroupFor("object-fit", values, ROW);
     expect(icons("object-fit", values, ROW)).toEqual([
@@ -284,8 +284,8 @@ describe("choices drawn as icons whatever the flow", () => {
     ]);
     expect(group?.options.map(option => option.label)).toEqual([
       "Cover",
-      "Fit inside",
-      "Stretch to fill",
+      "Contain",
+      "Stretch",
     ]);
     expect(group?.rest).toEqual(["none", "scale-down"]);
   });

@@ -34,8 +34,8 @@ import {
   revealedDefinitions,
   revealedForCanvas,
 } from "../conditions/applied-conditions";
-import type { AskedSetting } from "../editor-asks";
 import { layerLabel } from "../panels/layers/layers";
+import type { AskedSetting } from "../store/editor-asks";
 
 import type { PageFacts } from "./page-facts";
 
@@ -170,6 +170,11 @@ export interface ResolvedPage {
   readonly tokens?: SiteTokenSet;
   /** The site's edits to each block type's own look, by type. */
   readonly siteLooks: Readonly<Record<string, NodeStyles>>;
+  /**
+   * The site's styles, where the caller knows them: a Button wearing one
+   * that carries an icon draws it.
+   */
+  readonly classes?: readonly NamedClass[];
   /** What the caller knows of the page beyond its document; none given, none. */
   readonly facts: PageFacts;
 }
@@ -343,6 +348,7 @@ function resolvedPageOf(page: CheckedPage): ResolvedPage {
       : { definitions: page.definitions }),
     ...(page.tokens === undefined ? {} : { tokens: page.tokens }),
     siteLooks: blockDefaultsOf(page.namedClasses ?? []),
+    ...(page.namedClasses === undefined ? {} : { classes: page.namedClasses }),
     facts: page.facts ?? {},
   };
 }

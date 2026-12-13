@@ -48,6 +48,14 @@ export const ENTRY_CONTENT_DRAWN_ATTRIBUTE = "data-nx-entry-content-drawn";
  */
 export const ENTRY_CONTENT_NOTE_ATTRIBUTE = "data-nx-entry-content-note";
 
+/**
+ * The attribute naming the action an Entry content block's note offers on
+ * the editor's canvas, by its kind (`use-rich-text`): the renderer writes it
+ * on the note's button and the editor's canvas acts on a press of it, so one
+ * string decides it.
+ */
+export const ENTRY_CONTENT_ACTION_ATTRIBUTE = "data-nx-entry-content-action";
+
 /** The attribute an editor addresses a node by. Named, so one string decides it. */
 export const NODE_ID_ATTRIBUTE = "data-nx-node";
 

@@ -15,7 +15,7 @@ import {
   type PageCheck,
   type PageFinding,
 } from "./page-checks";
-import { labelNotInName } from "../label-in-name.fixture";
+import { labelNotInName } from "../shared/label-in-name.fixture";
 
 import { PageChecksList } from "./page-checks-list";
 

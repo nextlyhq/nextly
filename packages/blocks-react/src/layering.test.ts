@@ -132,11 +132,29 @@ function runtimeImports(file: string): string[] {
 
 /** Relative specifiers are internal: not gated, but they ARE followed (below). */
 function isInternal(specifier: string): boolean {
-  return specifier.startsWith(".") || specifier.startsWith("#");
+  return (
+    specifier.startsWith(".") ||
+    specifier.startsWith("#") ||
+    specifier in OWN_ENTRIES
+  );
 }
+
+/**
+ * The package's own entries its modules import by their published names
+ * rather than by relative path, so the bundle keeps each a module of its
+ * own whose directive a host honors (`tsdown.config.ts`). Followed into the
+ * graph as relative imports are, so what they import is held to the same
+ * rules as the modules that reach them.
+ */
+const OWN_ENTRIES: Readonly<Record<string, string>> = {
+  "@nextlyhq/blocks-react/form-state": "form-state.tsx",
+  "@nextlyhq/blocks-react/form-send": "form-send.ts",
+};
 
 /** Resolve a relative specifier to a file on disk, or null if it is not one. */
 function resolveRelative(fromFile: string, specifier: string): string | null {
+  const own = OWN_ENTRIES[specifier];
+  if (own !== undefined) return join(SRC_DIR, own);
   if (!specifier.startsWith(".")) return null;
 
   // `./next.js` is the standard ESM-TypeScript spelling and resolves to

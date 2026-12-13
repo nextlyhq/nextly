@@ -177,6 +177,7 @@ const clientEntries = [
   // uses them from builds SQL — so a client reaching the list through it would
   // reach the ORM, and one writing its own copy would drift from the server.
   "src/domains/i18n/translation-filter-states.ts",
+  "src/domains/i18n/translation-queue-states.ts",
   // The keys a filter may carry only at its top level, as their own entry. The
   // admin keeps exactly these at the top level beside its own filters, and the
   // module the server judges them in imports the shape check's graph -- so a
@@ -229,6 +230,13 @@ const clientEntries = [
   // it, and the module holds types alone, so the admin takes nothing more.
   // Internal: not a public API.
   "src/domains/widgets/core-widgets/data.ts",
+  // The AI contract's names and shapes, as their own entry: the admin types
+  // its AI status and run targets by them and a package that provides AI
+  // implements them, and the module imports nothing. Not re-exported from
+  // `nextly/runtime`: that entry's declarations import Next's types, and a
+  // re-export there moves them into the declaration chunk the client-safe
+  // entries share. Experimental, as the contract is.
+  "src/domains/ai/ai-contract.ts",
   // The query-parameter formats, so a caller writes one with the same code the
   // server reads it with. Imported by the admin's API Playground and by plugin
   // admin components, which is why it is a leaf rather than a root export.

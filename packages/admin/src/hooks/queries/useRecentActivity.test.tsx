@@ -209,9 +209,21 @@ describe("who a feed row names", () => {
       agentName: "Claude Code",
       door: "command",
       approvedVia: "phone",
+      approvalDecision: null,
       deploymentHost: null,
       deploymentCommit: null,
       actorIsKey: false,
+    });
+  });
+
+  it("carries a refused request's decision, and an older row's absent one as nothing", () => {
+    expect(
+      activityFromRow({ ...byAgent, approvalDecision: "refused" })?.attribution
+    ).toMatchObject({ approvedVia: "phone", approvalDecision: "refused" });
+    // A server older than the decision sends none: the helper reads that as
+    // approved, as before.
+    expect(activityFromRow(byAgent)?.attribution).toMatchObject({
+      approvalDecision: null,
     });
   });
 

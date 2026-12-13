@@ -43,6 +43,8 @@ let mayReadReleases = new Set<string>();
 
 const stopped = defineNoticeKind({
   key: "test.stopped",
+  intent: "activity",
+  label: "test.stopped",
   subjectType: "release",
   data: z.object({ title: z.string() }),
   render: (data, { subjectGone }) => ({
@@ -56,6 +58,8 @@ const stopped = defineNoticeKind({
 
 const plain = defineNoticeKind({
   key: "test.plain",
+  intent: "activity",
+  label: "test.plain",
   subjectType: "thing",
   data: z.object({ n: z.number() }),
   render: data => ({ title: `Thing ${data.n}` }),
@@ -221,18 +225,24 @@ describe.each(getConfiguredTestDialects())("notices (%s)", dialect => {
     const notices = await boot(dialect);
     const dated = defineNoticeKind({
       key: "test.dated",
+      intent: "activity",
+      label: "test.dated",
       subjectType: "thing",
       data: z.object({ at: z.date() }),
       render: () => ({ title: "dated" }),
     });
     const counted = defineNoticeKind({
       key: "test.counted",
+      intent: "activity",
+      label: "test.counted",
       subjectType: "thing",
       data: z.object({ n: z.bigint() }),
       render: () => ({ title: "counted" }),
     });
     const empty = defineNoticeKind({
       key: "test.empty",
+      intent: "activity",
+      label: "test.empty",
       subjectType: "thing",
       data: z.undefined(),
       render: () => ({ title: "empty" }),
@@ -526,6 +536,8 @@ describe.each(getConfiguredTestDialects())("notices (%s)", dialect => {
     const notices = await boot(dialect);
     const stray = defineNoticeKind({
       key: "test.stray",
+      intent: "activity",
+      label: "test.stray",
       subjectType: "thing",
       data: z.object({}),
       render: () => ({ title: "stray" }),
@@ -551,7 +563,7 @@ describe.each(getConfiguredTestDialects())("notices (%s)", dialect => {
     ).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
     expect(await notices.count({ userId: "alice" })).toBe(0);
   });
-  it("removes notices past the activity log's window, oldest first, and keeps the rest", async () => {
+  it("removes notices past the Inbox's window and keeps the rest", async () => {
     const notices = await boot(dialect);
     for (const n of [1, 2]) {
       await notices.record({
@@ -563,14 +575,10 @@ describe.each(getConfiguredTestDialects())("notices (%s)", dialect => {
       });
     }
     const day = 24 * 60 * 60 * 1000;
-    // Ninety-one days on, with a ninety-day window, both are old enough.
+    // Ninety-one days on, past the Inbox's ninety days, both are old enough.
     const later = () => new Date(Date.now() + 91 * day);
     expect(
-      await pruneNoticesSafely(
-        { db: current!.adapter as never, now: later },
-        90 * day,
-        5
-      )
+      await pruneNoticesSafely({ db: current!.adapter as never, now: later }, 5)
     ).toEqual({ removed: 2, started: true });
     expect(await notices.count({ userId: "alice" })).toBe(0);
 
@@ -583,7 +591,7 @@ describe.each(getConfiguredTestDialects())("notices (%s)", dialect => {
       data: { n: 3 },
     });
     expect(
-      await pruneNoticesSafely({ db: current!.adapter as never }, 90 * day, 5)
+      await pruneNoticesSafely({ db: current!.adapter as never }, 5)
     ).toEqual({ removed: 0, started: true });
     expect(await notices.count({ userId: "alice" })).toBe(1);
   });

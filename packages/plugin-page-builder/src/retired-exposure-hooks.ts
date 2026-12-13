@@ -54,6 +54,7 @@ import {
   type DocumentLimits,
   type RetiredExposures,
 } from "@nextlyhq/blocks-engine";
+import { DRY_RUN_CONTEXT } from "@nextlyhq/plugin-sdk";
 import type { HookContext } from "nextly";
 
 import { blocksFieldReach } from "./class-usage-blocks-fields";
@@ -351,9 +352,12 @@ function repairArgs(
    * waits: it takes the component's write lock, which that transaction holds,
    * and a later repair makes it.
    */
-  inTransaction = false
+  inTransaction = false,
+  /** Whether it runs for a dry run, which records nothing (`answerOnly`). */
+  dryRun = false
 ): ReconcileArgs {
   return {
+    ...(dryRun ? { answerOnly: true } : {}),
     history: args.ctx.services.versions,
     componentCollection: args.componentCollection,
     componentField: args.componentField,
@@ -607,7 +611,8 @@ async function ownRetired(
       repairArgs(
         args,
         collection?.status === true,
-        inCallersTransaction(context)
+        inCallersTransaction(context),
+        isDryRun(context)
       ),
       componentId
     );
@@ -772,6 +777,12 @@ function removeOwnKeys(
  */
 function inCallersTransaction(context: HookContext<unknown>): boolean {
   return (context as { executor?: unknown }).executor !== undefined;
+}
+
+/** Whether the hook runs for a dry run (`DRY_RUN_CONTEXT`). */
+function isDryRun(context: HookContext<unknown>): boolean {
+  const marked = (context as { context?: unknown }).context;
+  return isPlainRecord(marked) && marked[DRY_RUN_CONTEXT] === true;
 }
 
 /** A field of a row that may be absent. */

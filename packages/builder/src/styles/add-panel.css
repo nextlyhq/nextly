@@ -295,6 +295,79 @@
   font-weight: 600;
 }
 
+/*
+ * The place line as the Inside / After switch: two halves joined in one
+ * outlined pill, the pressed half filled with the accent.
+ */
+.nx-place-switch {
+  display: inline-flex;
+  min-width: 0;
+  border: 1px solid var(--nx-primary);
+  border-radius: 0.375rem;
+  overflow: hidden;
+}
+
+.nx-place-switch__half {
+  min-width: 0;
+  padding: 0.125rem 0.5625rem;
+  border: 0;
+  font: inherit;
+  font-weight: 500;
+  /* The line's own accent text, which meets AA on its tint. */
+  color: inherit;
+  background: var(--nx-builder-panel);
+  cursor: pointer;
+  /* A long block name keeps to one line and ends in an ellipsis. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nx-place-switch__half + .nx-place-switch__half {
+  border-left: 1px solid var(--nx-primary);
+}
+
+.nx-place-switch__half:hover {
+  background: color-mix(
+    in oklch,
+    var(--nx-primary) 14%,
+    var(--nx-builder-panel)
+  );
+}
+
+.nx-place-switch__half[aria-pressed="true"] {
+  color: var(--nx-builder-accent-text);
+  background: var(--nx-builder-accent);
+}
+
+/*
+ * A half that can't take the block in question: still focusable, so its
+ * reason can be read on hover and focus, and drawn quiet rather than gone.
+ */
+.nx-place-switch__half[aria-disabled="true"] {
+  color: var(--nx-muted-foreground);
+  background: var(--nx-builder-panel);
+  cursor: not-allowed;
+}
+
+/*
+ * Pressed, and unable to take the pointed block (both halves refuse it): the
+ * pressed half keeps a tint of the accent, so it still reads as the chosen
+ * one while its text is quiet.
+ */
+.nx-place-switch__half[aria-pressed="true"][aria-disabled="true"] {
+  background: color-mix(
+    in oklch,
+    var(--nx-primary) 18%,
+    var(--nx-builder-panel)
+  );
+}
+
+.nx-place-switch__half:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: -2px;
+}
+
 .nx-insert-panel__note {
   padding: 0.75rem;
   font-size: 0.8125rem;
@@ -1004,7 +1077,7 @@
   color: var(--nx-muted-foreground);
 }
 
-/* Where a tile goes when that is past the place the panel's line names. */
+/* Where a click on the tile puts the block, said on every card that has a place. */
 .nx-insert-popover__place {
   display: flex;
   align-items: center;
@@ -1028,9 +1101,13 @@
   color: var(--nx-muted-foreground);
 }
 
-/* A refused tile's reason is what the author came to read, so it is not muted. */
+/*
+ * A refused tile's reason is what the author came to read, so it is not
+ * muted: it is drawn in the editor's warning amber, the text half of the
+ * warning pair, which holds 4.5:1 on the panel in both themes.
+ */
 .nx-insert-popover__hint[data-refused="true"] {
-  color: var(--nx-foreground);
+  color: var(--nx-builder-warning-text);
 }
 
 /*

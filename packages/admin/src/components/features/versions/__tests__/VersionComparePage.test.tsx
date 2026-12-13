@@ -13,14 +13,39 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 import { render, screen, within } from "@admin/__tests__/utils";
 
-const { useVersionsMock, canMock, navigateMock, diffMountMock } = vi.hoisted(
-  () => ({
+const { useVersionsMock, canMock, navigateMock, diffMountMock, baselineMock } =
+  vi.hoisted(() => ({
     useVersionsMock: vi.fn(),
     canMock: vi.fn(),
     navigateMock: vi.fn(),
     diffMountMock: vi.fn(),
-  })
-);
+    baselineMock: vi.fn(),
+  }));
+
+/**
+ * The server's answer for a baseline with nothing to compare with: what these
+ * tests' documents say of every baseline, unless a test says otherwise. The
+ * page's own opening ask (what is live against the newest) is refused too, so
+ * it opens on the newest change.
+ */
+const NOTHING_TO_COMPARE = {
+  data: undefined,
+  error: Object.assign(new Error("Validation failed."), {
+    status: 400,
+    code: "VALIDATION_ERROR",
+    data: {
+      errors: [
+        {
+          path: "baseline",
+          code: "NO_BASELINE",
+          message: "Nothing is published in this language now.",
+        },
+      ],
+    },
+  }),
+  isLoading: false,
+  isError: true,
+};
 
 // Stubbed so these tests stay about the page. The real view fetches a diff of
 // its own; what matters here is whether it is asked to START OVER.
@@ -50,12 +75,9 @@ vi.mock("@admin/hooks/queries/useVersions", () => ({
   useVersionDiff: () => ({ data: undefined, isLoading: false, isError: false }),
   // Read only for a version a refused baseline names; none is refused here.
   useVersion: () => ({ data: undefined }),
-  // No baseline is named in these tests: the server is never asked.
-  useBaselineDiff: () => ({
-    data: undefined,
-    isLoading: false,
-    isError: false,
-  }),
+  // Asked for the page's opening pair and for the baselines its choices
+  // offer; refused unless a test says otherwise.
+  useBaselineDiff: (...a: unknown[]) => baselineMock(...a),
   scopeKey: (s: { kind: string; slug: string; entryId?: string }) => [
     s.kind,
     s.slug,
@@ -128,6 +150,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   canMock.mockReturnValue(true);
   useVersionsMock.mockReturnValue(listing([row(9), row(8)]));
+  baselineMock.mockReturnValue(NOTHING_TO_COMPARE);
 });
 
 describe("VersionComparePage — landmarks", () => {
@@ -192,6 +215,35 @@ describe("VersionComparePage — the way back", () => {
       "href",
       "/admin/collections/posts"
     );
+  });
+
+  /**
+   * A stand-in name replaced by the real one changes width and moves every
+   * crumb after it, so until the names are final the row is held blank. The
+   * control is the test above: with them final, the same props draw the
+   * trail whole.
+   */
+  it("holds the trail's row blank until its names are final", () => {
+    canMock.mockReturnValue(true);
+    render(
+      <VersionComparePage
+        scope={collection("e1")}
+        documentHref="/admin/collections/posts/e1"
+        readOnlyHref="/admin/collections/posts"
+        documentTitle="posts · e1"
+        listCrumb={{ label: "posts", href: "/admin/collections/posts" }}
+        trailKnown={false}
+      />
+    );
+
+    expect(screen.queryByText("posts · e1")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("navigation", { name: /breadcrumb/i })
+    ).not.toBeInTheDocument();
+    // The row is still there, as tall as the trail and hidden from both
+    // sight and assistive technology, so the heading under it stays put.
+    const held = document.querySelector('[aria-hidden="true"].invisible');
+    expect(held?.querySelector("nav ol li")).not.toBeNull();
   });
 
   it("asks about the permission the edit route actually guards", () => {
@@ -560,6 +612,17 @@ describe("VersionComparePage — choosing the two versions", () => {
     useVersionsMock.mockReturnValue(
       listing([row(9, "fr"), row(8, "de")], { hasNextPage: true })
     );
+    // The server has what is published to compare version 20 with.
+    baselineMock.mockImplementation(
+      (ask: { baseline: string | null; to?: number }) =>
+        ask.baseline === "published" && ask.to === 20
+          ? {
+              data: { from: 18, to: 20, fields: [] },
+              isLoading: false,
+              isError: false,
+            }
+          : NOTHING_TO_COMPARE
+    );
     render(
       <VersionComparePage
         scope={collection("e1")}
@@ -573,7 +636,7 @@ describe("VersionComparePage — choosing the two versions", () => {
     const older = within(screen.getByRole("combobox", { name: "Compare" }));
     expect(older.queryByRole("option", { name: /^Version 9/ })).toBeNull();
     expect(older.queryByRole("option", { name: /^Version 8/ })).toBeNull();
-    // The baselines stay, since the server pairs them itself.
+    // The baselines the server answers for stay, since it pairs them itself.
     expect(
       older.getByRole("option", { name: "Currently published" })
     ).toBeInTheDocument();

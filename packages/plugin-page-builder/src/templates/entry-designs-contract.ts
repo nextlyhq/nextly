@@ -123,6 +123,16 @@ export interface EntryDesignsMeta extends PaginationMeta {
    */
   readonly address: string | null;
   /**
+   * The asked entry's own page where the page builder serves the entries
+   * (`address` is set): its path, read as the caller, so only for an entry
+   * the caller may read, and only once it has a published version; null
+   * where it has none yet, where no single entry was asked about, or where
+   * the collection has no address.
+   *
+   * @experimental Settles when collection templates ship.
+   */
+  readonly entryPage: string | null;
+  /**
    * Whether the collection has pages (`collectionHasPages`): an address
    * declared in code, the page builder's or the site's own, or a template
    * already. Only then is the entry's Design card drawn. False where the

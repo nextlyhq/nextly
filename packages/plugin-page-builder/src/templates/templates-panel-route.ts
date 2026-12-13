@@ -27,8 +27,9 @@
  *   once, never a lookup per collection.
  * - "Used by N entries": counted AS THE SYSTEM and answered as numbers only,
  *   as a set's page count is: the collection's entries, less those with a
- *   design of their own. Two counts per listed template, which is one per
- *   collection with a template.
+ *   design of their own, with both counts it is made of, which the template
+ *   editor's bar says on hover. Two counts per listed template, which is one
+ *   per collection with a template.
  *
  * Gated by `read` on the templates collection, as the site named it.
  *
@@ -159,11 +160,11 @@ export async function readTemplatesPanel(
       : reads.publishedDocuments(published.map(row => row.id)),
     Promise.all(
       rows.map(async row => {
-        const [entries, own] = await Promise.all([
+        const [total, own] = await Promise.all([
           reads.entryCount(row.collection),
           reads.ownDesignCount(row.collection),
         ]);
-        return Math.max(0, entries - own);
+        return { entries: Math.max(0, total - own), total, own };
       })
     ),
   ]);
@@ -174,7 +175,7 @@ export async function readTemplatesPanel(
     collectionLabel: labels.get(row.collection) ?? row.collection,
     published: row.status === "published",
     document: documents.get(row.id) ?? null,
-    use: { entries: uses[index] ?? 0 },
+    use: uses[index] ?? { entries: 0, total: 0, own: 0 },
     address: servedAddressOf(
       reads.declaredAddresses,
       row.collection,

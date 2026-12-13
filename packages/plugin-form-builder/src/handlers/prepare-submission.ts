@@ -147,6 +147,13 @@ export interface SubmissionOriginMarks {
    * else; the hold checks it was made for the form's current version.
    */
   setKey?: string | null;
+  /**
+   * The plugin moving a visitor's file from the media library into private
+   * storage: the payload is the stored answers with one file's id replaced,
+   * written as they are. Not checked against the form as it is now, which
+   * would drop an answer to a field the form has since removed.
+   */
+  fileMove?: boolean;
 }
 
 /** Mark `row` as this plugin's own write, and hand it back. */

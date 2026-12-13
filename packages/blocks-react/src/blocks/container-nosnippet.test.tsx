@@ -92,6 +92,21 @@ describe("a container kept out of search previews", () => {
     expect(opening).toMatch(/ class="nx-/);
   });
 
+  // A linked Box or Card keeps its own tag, with its link drawn inside it,
+  // so the mark sits on an element Google reads it on, not on a link.
+  it.each([
+    ["core/box", "div"],
+    ["core/card", "section"],
+  ])("marks the root of a linked %s rendered as <%s>", async (type, as) => {
+    const { tag } = marked(
+      await rendered(type, as, {
+        nosnippet: true,
+        props: { as, link: "/pricing" },
+      })
+    );
+    expect(tag).toBe(as);
+  });
+
   it("marks the root of an Entry content drawing the entry's blocks", async () => {
     // The host composes the entry's blocks into its slot; it draws a <div>.
     const { tag, opening } = marked(

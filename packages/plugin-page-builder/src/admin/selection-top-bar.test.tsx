@@ -235,6 +235,10 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   loadInlineRichTextEditor: () => new Promise<never>(() => {}),
   usePluginClientConfig: () => undefined,
   useDocumentIdentity: () => null,
+  // The template's live address, read by the publish question: none here.
+  useDocumentValues: () => null,
+  useDocumentFieldsOfType: () => null,
+  usePublishPartsSection: () => undefined,
   navigateTo: vi.fn(),
   useDocumentLocale: () => null,
   usePluginRoute: () => ({
@@ -255,6 +259,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   useTrackedWrite: () => () => {},
   useBeforeDocumentAction: () => {},
   useDocumentSession: () => closedDocumentSession(),
+  DocumentLanguages: () => null,
   // The end column's counted control, saying whether there is work to save.
   DocumentSaveAndPublish: () => {
     counted.end += 1;

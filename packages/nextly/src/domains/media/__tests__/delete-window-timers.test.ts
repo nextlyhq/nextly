@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   afterDeleteWindow,
+  servicesReleaseCount,
   stopDeleteWindowTimers,
 } from "../delete-window-timers";
 
@@ -55,5 +56,14 @@ describe("a media delete's own timer", () => {
     afterDeleteWindow(10_500, next);
     await vi.advanceTimersByTimeAsync(10_500);
     expect(next.mock.calls[0]![0]()).toBe(false);
+  });
+
+  it("counts each release, with or without a timer armed, for the library's background sweep", () => {
+    const before = servicesReleaseCount();
+    stopDeleteWindowTimers();
+    expect(servicesReleaseCount()).toBe(before + 1);
+    afterDeleteWindow(10_500, async () => undefined);
+    stopDeleteWindowTimers();
+    expect(servicesReleaseCount()).toBe(before + 2);
   });
 });

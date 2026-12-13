@@ -16,6 +16,7 @@ import {
   placementsAsComponentsHoldThem,
   type BlockDocument,
   type DocumentLimits,
+  type NamedClass,
   type WorkAllowance,
 } from "@nextlyhq/blocks-engine";
 import {
@@ -174,6 +175,8 @@ export async function lockBaselines(args: {
   read: BoundedReader;
   limits: DocumentLimits;
   work: WorkAllowance;
+  /** The site's styles, so a copy wears its block style as drawn. */
+  namedClasses?: readonly NamedClass[] | undefined;
 }): Promise<unknown[]> {
   const read = await composedFormsRead({
     ...args,
@@ -202,6 +205,8 @@ export async function composedFormsRead(args: {
   read: BoundedReader;
   limits: DocumentLimits;
   work: WorkAllowance;
+  /** The site's styles, so a copy wears its block style as drawn. */
+  namedClasses?: readonly NamedClass[] | undefined;
 }): Promise<{ forms: unknown[]; complete: boolean }> {
   const { library, read, limits, work } = args;
   const forms: unknown[] = [];
@@ -217,6 +222,7 @@ export async function composedFormsRead(args: {
       read,
       limits,
       work,
+      namedClasses: args.namedClasses,
     });
     if (composed.incomplete || composed.stoppedShort) complete = false;
     forms.push(composed.composition.document);

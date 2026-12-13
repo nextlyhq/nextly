@@ -36,6 +36,17 @@ vi.mock(
   })
 );
 
+// Whether a preview link names a language is the mint's own answer, read
+// against a real registry and configuration in
+// `single-preview-link-language.integration.test.ts`. Here, only that the
+// schema read carries what that answer is, as given.
+vi.mock("../../../domains/preview/single-link-language", () => ({
+  singlePreviewLinkLanguage: vi.fn(async () => ({
+    required: true,
+    defaultLocale: "en",
+  })),
+}));
+
 vi.mock("../../../di/container", () => ({
   container: {
     has: vi.fn().mockReturnValue(false),
@@ -263,22 +274,28 @@ describe("dispatchSingles, single-doc reads (respondDoc)", () => {
     expect(response.status).toBe(200);
     const body = await response.json();
     // source: "code" means injectSingleDefaultFields returns the fields
-    // unchanged, so the body is the original doc plus THREE derived fields.
+    // unchanged, so the body is the original doc plus FOUR derived fields.
     // `draftsEnabled` is not decoration: it is how the admin learns whether a
     // status-less save will be stored as a working draft or written live, and
     // draft-split-eligibility.ts is explicit that every call site must derive
     // it from the same predicate -- a divergence shows the editor one
     // behaviour while the server performs the other. `workflow` names the
     // workflow attached to the Single, null where none is, so the editor
-    // knows before a save whether publishing waits for review.
+    // knows before a save whether publishing waits for review, and
+    // `workflowFallback` the one its definition file names that this start
+    // could not use, null where there is none, as every schema read says.
     // `ownIdentityFields` names the `title`/`slug` the author declared as
     // their own, which the editor saves as stored rather than pinning to the
     // Single's label and slug; read from the registry, which answers none.
+    // `previewLinkLanguage` says whether a preview link must name a language,
+    // as the mint decides it, so the editor never mints one it refuses.
     expect(body).toEqual({
       ...fakeSingle,
       draftsEnabled: false,
       ownIdentityFields: [],
       workflow: null,
+      workflowFallback: null,
+      previewLinkLanguage: { required: true, defaultLocale: "en" },
     });
     expect(body).not.toHaveProperty("data");
     expect(body).not.toHaveProperty("item");

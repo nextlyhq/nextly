@@ -12,7 +12,9 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { createErrorResponse } from "../auth/middleware/error-response";
 import { container } from "../di/container";
+import { copyVersionOf } from "../domains/media/copies/copy-rules";
 import { NextlyError } from "../errors/nextly-error";
 import { DEFAULT_READ_MAX_BYTES } from "../storage/fetch-stored-bytes";
 
@@ -30,10 +32,11 @@ const mocks = vi.hoisted(() => ({
    * passed while the route handed the manager over and could not serve a byte
    * on any backend.
    */
-  adapter: { read: vi.fn(), getPublicUrl: vi.fn() },
+  adapter: { read: vi.fn(), getPublicUrl: vi.fn(), getType: vi.fn() },
   manager: { getAdapterForCollection: vi.fn() },
   safeFetch: vi.fn(),
   requirePermission: vi.fn(),
+  visitorReadsSystemResource: vi.fn(),
 }));
 
 vi.mock("../init", () => ({
@@ -60,6 +63,10 @@ vi.mock("../utils/validate-external-url", async importOriginal => {
   return { ...actual, safeFetch: mocks.safeFetch };
 });
 
+vi.mock("../auth/resource-readable", () => ({
+  visitorReadsSystemResource: mocks.visitorReadsSystemResource,
+}));
+
 vi.mock("../auth/middleware", async importOriginal => {
   const actual = await importOriginal<typeof import("../auth/middleware")>();
   return { ...actual, requirePermission: mocks.requirePermission };
@@ -68,11 +75,13 @@ vi.mock("../auth/middleware", async importOriginal => {
 /** A GET through the real route table, as a browser would address it. */
 async function getRaw(
   mediaId: string,
-  options?: { requireAuth?: boolean }
+  options?: { requireAuth?: boolean; query?: string }
 ): Promise<Response> {
   const handlers = createMediaHandlers({ requireAuth: options?.requireAuth });
   return await handlers.GET(
-    new Request(`https://site.test/api/media/${mediaId}/raw`),
+    new Request(
+      `https://site.test/api/media/${mediaId}/raw${options?.query ?? ""}`
+    ),
     { params: Promise.resolve({ path: [mediaId, "raw"] }) }
   );
 }
@@ -97,6 +106,8 @@ beforeEach(() => {
   container.clear();
   mocks.manager.getAdapterForCollection.mockReturnValue(mocks.adapter);
   mocks.adapter.read.mockResolvedValue(WOFF2_BYTES);
+  // A cloud adapter: the route reads its bytes rather than a local file.
+  mocks.adapter.getType.mockReturnValue("s3");
 });
 
 /**
@@ -289,11 +300,12 @@ describe("the public byte route", () => {
     expect(options.maxBytes).not.toBe(20 * 1024 * 1024);
   });
 
-  it("REFUSES a type outside the servable set, and says nothing about it", async () => {
+  it("REFUSES a type outside the font set to a caller who may not read media, and says nothing about it", async () => {
     /*
      * The security property the whole design rests on. The route is reachable
-     * with no session, so if the mime gate stopped working, every stored
-     * object — a private PDF among them — would be readable by id.
+     * with no session, so if the gate for every type but a font stopped
+     * working, every stored object — a private PDF among them — would be
+     * readable by id.
      *
      * 404 rather than 403, because 403 answers the question "is there a record
      * here?", which is the question an anonymous caller must not be able to ask.
@@ -301,12 +313,38 @@ describe("the public byte route", () => {
      * bytes and then declined to send them would still have paid for them.
      */
     storedAs("application/pdf");
+    mocks.visitorReadsSystemResource.mockResolvedValue(false);
     const response = await getRaw("m1");
 
+    expect(mocks.visitorReadsSystemResource).toHaveBeenCalled();
     expect(response.status).toBe(404);
     expect(response.status).not.toBe(403);
     expect(mocks.adapter.read).not.toHaveBeenCalled();
     expect(await saysNotFound(response)).toEqual(NOT_FOUND);
+  });
+
+  it("REFUSES it on a GATED mount to a caller the permission check turns away", async () => {
+    storedAs("application/pdf");
+    // A signed-in caller without the read: refused outright, not a
+    // visitor the Public role could let in.
+    mocks.requirePermission.mockResolvedValue(
+      createErrorResponse(403, "Forbidden.", undefined, undefined, "FORBIDDEN")
+    );
+    const response = await getRaw("m1", { requireAuth: true });
+
+    expect(mocks.requirePermission).toHaveBeenCalled();
+    expect(response.status).toBe(404);
+    expect(mocks.adapter.read).not.toHaveBeenCalled();
+    expect(await saysNotFound(response)).toEqual(NOT_FOUND);
+  });
+
+  it("never asks the gate about a font", async () => {
+    storedAs("font/woff2");
+    mocks.visitorReadsSystemResource.mockResolvedValue(false);
+    const response = await getRaw("m1");
+
+    expect(response.status).toBe(200);
+    expect(mocks.visitorReadsSystemResource).not.toHaveBeenCalled();
   });
 
   it("serves the font on a GATED mount, with no session", async () => {
@@ -439,6 +477,128 @@ describe("the public byte route", () => {
     );
     const status = outcome instanceof Response ? outcome.status : 500;
     expect(status).not.toBe(404);
+  });
+});
+
+describe("how an item's own file is cached", () => {
+  const ICON = Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'/>");
+  const KEY = "2026/12/0b6f-icon.svg";
+
+  beforeEach(() => {
+    mocks.mediaService.findById.mockResolvedValue({
+      id: "m1",
+      filename: KEY,
+      mimeType: "image/svg+xml",
+      size: ICON.length,
+      url: `https://bucket.test/${KEY}`,
+    });
+    mocks.adapter.read.mockResolvedValue(ICON);
+    mocks.visitorReadsSystemResource.mockResolvedValue(true);
+  });
+
+  it("keeps it for a year only at an address naming the file's current version", async () => {
+    const current = await getRaw("m1", {
+      query: `?v=${copyVersionOf(KEY)}`,
+    });
+    expect(current.status).toBe(200);
+    expect(current.headers.get("cache-control")).toBe(
+      "public, max-age=31536000, immutable"
+    );
+  });
+
+  it("revalidates the bare address and one naming a replaced file's version", async () => {
+    // The address outlives a replaced file, so a year would keep the old one.
+    for (const query of ["", "?v=000000000000", "?v="]) {
+      const response = await getRaw("m1", { query });
+      expect(response.headers.get("cache-control")).toBe("public, no-cache");
+    }
+  });
+
+  it("is kept by the browser alone on the admin mount", async () => {
+    mocks.requirePermission.mockResolvedValue({ userId: "u1" });
+    const current = await getRaw("m1", {
+      requireAuth: true,
+      query: `?v=${copyVersionOf(KEY)}`,
+    });
+    expect(current.headers.get("cache-control")).toBe(
+      "private, max-age=31536000, immutable"
+    );
+    const bare = await getRaw("m1", { requireAuth: true });
+    expect(bare.headers.get("cache-control")).toBe("private, no-cache");
+  });
+});
+
+describe("how a font is cached", () => {
+  const KEY = "2026/04/face.woff2";
+
+  beforeEach(() => storedAs("font/woff2"));
+
+  it("keeps it for a year only at an address naming the file's current version", async () => {
+    const current = await getRaw("m1", { query: `?v=${copyVersionOf(KEY)}` });
+    expect(current.status).toBe(200);
+    expect(current.headers.get("cache-control")).toBe(
+      "public, max-age=31536000, immutable"
+    );
+  });
+
+  it("revalidates the bare address and one naming a replaced file's version", async () => {
+    // A replaced font keeps its id, so a year at these would keep the old one.
+    for (const query of ["", "?v=000000000000", "?v="]) {
+      const response = await getRaw("m1", { query });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("public, no-cache");
+    }
+  });
+
+  it("answers a revalidation naming the current file without its bytes", async () => {
+    const first = await getRaw("m1");
+    const tag = first.headers.get("etag");
+    expect(tag).toBe(`"${copyVersionOf(KEY)}"`);
+    const handlers = createMediaHandlers({});
+    const again = await handlers.GET(
+      new Request("https://site.test/api/media/m1/raw", {
+        headers: { "if-none-match": tag ?? "" },
+      }),
+      { params: Promise.resolve({ path: ["m1", "raw"] }) }
+    );
+    expect(again.status).toBe(304);
+    expect(again.headers.get("cache-control")).toBe("public, no-cache");
+  });
+
+  it("names a new version once the file is replaced, whatever it is called", async () => {
+    // A replace stores under a new key even for the same file name.
+    const before = await getRaw("m1");
+    mocks.mediaService.findById.mockResolvedValue({
+      id: "m1",
+      filename: "2026/12/1c9e-face.woff2",
+      mimeType: "font/woff2",
+      size: WOFF2_BYTES.length,
+    });
+    const after = await getRaw("m1", {
+      query: `?v=${copyVersionOf(KEY)}`,
+    });
+    expect(after.headers.get("etag")).not.toBe(before.headers.get("etag"));
+    // The old version's address is revalidated, not kept for a year.
+    expect(after.headers.get("cache-control")).toBe("public, no-cache");
+  });
+
+  it("is public on the admin mount too, since no gate is asked", async () => {
+    const response = await getRaw("m1", { requireAuth: true });
+    expect(response.status).toBe(200);
+    expect(mocks.requirePermission).not.toHaveBeenCalled();
+    expect(response.headers.get("cache-control")).toBe("public, no-cache");
+  });
+
+  it("serves only rows of the media library, so a private file is never kept by a shared cache", async () => {
+    // A private file lives in its own store with no media row: the library
+    // finds nothing, and the answer is the not-found one, cached by no one.
+    mocks.mediaService.findById.mockRejectedValue(NextlyError.notFound());
+    const response = await getRaw("m1");
+    expect(response.status).toBe(404);
+    expect(response.headers.get("cache-control") ?? "").not.toMatch(
+      /public|immutable/
+    );
+    expect(mocks.adapter.read).not.toHaveBeenCalled();
   });
 });
 

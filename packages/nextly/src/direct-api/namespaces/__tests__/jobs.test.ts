@@ -21,7 +21,7 @@ vi.mock("../../../di/container", () => ({
   },
 }));
 
-const { createJobsNamespace } = await import("../jobs");
+const { createJobsQueueNamespace } = await import("../jobs");
 
 /** The single argument the facade handed the repository. */
 function enqueued(): Record<string, unknown> {
@@ -37,7 +37,7 @@ beforeEach(() => {
 
 describe("nextly.jobs.queue", () => {
   it("queues under the task's slug", async () => {
-    await createJobsNamespace().queue({
+    await createJobsQueueNamespace().queue({
       task: "email:welcome",
       input: { userId: "u1" },
     });
@@ -49,7 +49,7 @@ describe("nextly.jobs.queue", () => {
   it("returns the row id and whether it deduped", async () => {
     enqueue.mockResolvedValueOnce({ id: "existing", deduped: true });
 
-    const result = await createJobsNamespace().queue({
+    const result = await createJobsQueueNamespace().queue({
       task: "t",
       input: null,
       dedupeKey: "k",
@@ -65,7 +65,7 @@ describe("nextly.jobs.queue", () => {
     // The storage layer's contract is `X | null`, never `undefined`. A facade
     // that passed the absence through would ask the adapter to interpret a
     // missing field, and the three dialects need not agree on what that means.
-    await createJobsNamespace().queue({ task: "t", input: null });
+    await createJobsQueueNamespace().queue({ task: "t", input: null });
 
     const row = enqueued();
     expect(row.runAt).toBeNull();
@@ -76,7 +76,7 @@ describe("nextly.jobs.queue", () => {
   it("passes a supplied runAt and runAs through", async () => {
     const runAt = new Date("2026-09-01T03:00:00.000Z");
 
-    await createJobsNamespace().queue({
+    await createJobsQueueNamespace().queue({
       task: "t",
       input: null,
       runAt,
@@ -117,7 +117,7 @@ describe("nextly.jobs.queue", () => {
     registered = false;
 
     await expect(
-      createJobsNamespace().queue({ task: "t", input: null })
+      createJobsQueueNamespace().queue({ task: "t", input: null })
     ).rejects.toThrow();
     expect(enqueue).not.toHaveBeenCalled();
   });

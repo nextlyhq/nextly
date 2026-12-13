@@ -61,9 +61,9 @@ import { TooltipProvider } from "@nextlyhq/ui";
 import { Plus } from "lucide-react";
 import * as React from "react";
 
-import { ChromeTooltip } from "../chrome-tooltip";
 import type { Point } from "../geometry";
 import { blockNameOf, type ComponentTitleOf } from "../panels/layers/layers";
+import { ChromeTooltip } from "../shared/chrome-tooltip";
 
 import { CANVAS_ROOT_CLASS, CHROME_ATTRIBUTE } from "./canvas";
 import { useCanvasFrame } from "./canvas-frame-context";
@@ -96,8 +96,8 @@ export interface StartOptions {
   /** "＋ Add a block" was pressed; `control` is the button. */
   readonly onStart: (control: HTMLElement) => void;
   /**
-   * "Insert a saved section" was pressed. Absent where a saved section cannot
-   * be inserted, and so is the button.
+   * "Add a saved section" was pressed. Absent where a saved section cannot
+   * be added, and so is the button.
    */
   readonly onSavedSection?: () => void;
   /** Starter pages an empty page can begin from; none, no row. */

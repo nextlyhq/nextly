@@ -7,6 +7,7 @@ import { Lock, User } from "@admin/components/icons";
 import type { OpenActivity } from "@admin/hooks/queries/useEmailActivity";
 import { formatDateWithAdminTimezone } from "@admin/hooks/useAdminDateFormatter";
 import { formatRelativeTime } from "@admin/lib/dashboard";
+import type { EmailRule } from "@admin/services/emailProviderApi";
 
 import {
   RECIPIENT_KIND_LABELS,
@@ -39,6 +40,11 @@ export interface ActivityListProps {
   onLoadMore: () => void;
   /** Opens a row's detail sheet; rows aren't openable without it. */
   onOpen?: (open: OpenActivity) => void;
+  /**
+   * The site's environment, where known: a row the log took names the local
+   * or staging site that writes every email there.
+   */
+  environment?: EmailRule["environment"];
 }
 
 /**
@@ -128,7 +134,12 @@ function attemptOf(row: ActivityRow): string | null {
     : null;
 }
 
-function viewOf(row: ActivityRow, names: ActivityNames, now: Date): RowView {
+function viewOf(
+  row: ActivityRow,
+  names: ActivityNames,
+  now: Date,
+  environment: EmailRule["environment"] | undefined
+): RowView {
   return {
     key: `${row.source}:${row.id}`,
     open: { source: row.source, id: row.id },
@@ -145,7 +156,7 @@ function viewOf(row: ActivityRow, names: ActivityNames, now: Date): RowView {
       recipientOf(row)
     ),
     recipient: recipientOf(row),
-    happened: whatHappened(row, now),
+    happened: whatHappened(row, now, environment),
   };
 }
 
@@ -367,8 +378,9 @@ export function ActivityList({
   isLoadingMore,
   onLoadMore,
   onOpen,
+  environment,
 }: ActivityListProps): JSX.Element {
-  const views = rows.map(row => viewOf(row, names, now));
+  const views = rows.map(row => viewOf(row, names, now, environment));
   return (
     <div className="space-y-3">
       <p className="flex items-start gap-2 text-xs text-muted-foreground">

@@ -8,11 +8,15 @@
  * @module insert-placement-words
  */
 import { findNode, type BlockDocument } from "@nextlyhq/blocks-engine";
-import type * as React from "react";
+import { TooltipProvider } from "@nextlyhq/ui";
+import { CornerDownRight } from "lucide-react";
+import * as React from "react";
 
+import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import { layerLabel } from "../layers/layers";
 
 import type { InsertionCandidate } from "./inserter";
+import type { PlaceChoice } from "./insertion-candidates";
 
 /**
  * One piece of a place's words: a place named by a block ("after Heading",
@@ -103,3 +107,116 @@ export function insertedAnnouncement(
 ): string {
   return `${label} added ${placeWords(document, candidate)}`;
 }
+
+/** What the switch is called, for a screen reader, as one group. */
+const PLACE_SWITCH_LABEL = "Where the next block goes";
+
+/**
+ * The Add panel's place line while a block that holds blocks is selected:
+ * "Inside <name> · After it", two halves of one switch. The pressed half is
+ * where the next click adds; pressing the other flips it for that add.
+ *
+ * A half that can't take the block in question stays focusable, marked
+ * `aria-disabled`, and says why on hover and focus: a disabled button would
+ * hide its reason from the keyboard. A polite live region beside it says the
+ * place in words, so a screen reader hears each change.
+ */
+export function PlaceSwitch({
+  document,
+  selectedId,
+  shown,
+  refusals,
+  status,
+  flash,
+  onChoose,
+}: {
+  document: BlockDocument;
+  /** The selected block the halves are inside and after. */
+  selectedId: string;
+  /** The half the next click uses. */
+  shown: PlaceChoice;
+  /** Why a half can't take the block in question, for each half that can't. */
+  refusals: Readonly<Partial<Record<PlaceChoice, string>>>;
+  /** The shown place in words, "Adding inside Box, at the end". */
+  status: string;
+  /** The canvas press the panel answered, while the line is highlighted. */
+  flash: number | undefined;
+  onChoose: (choice: PlaceChoice) => void;
+}): React.JSX.Element {
+  const id = React.useId();
+  const node = findNode(document.nodes, selectedId);
+  const name = node === undefined ? "the selected block" : layerLabel(node);
+  const half = (choice: PlaceChoice, words: string): React.JSX.Element => {
+    const refusal = refusals[choice];
+    const reasonId = `${id}-${choice}-why`;
+    const button = (
+      <button
+        type="button"
+        className="nx-place-switch__half"
+        aria-pressed={shown === choice}
+        aria-disabled={refusal === undefined ? undefined : true}
+        aria-describedby={refusal === undefined ? undefined : reasonId}
+        onClick={() => {
+          if (refusal === undefined) onChoose(choice);
+        }}
+        // The palette around it takes Enter for its highlighted tile and the
+        // arrows for its highlight; on a half they are the half's own.
+        onKeyDown={event => {
+          if (SWITCH_KEEPS_KEYS.has(event.key)) event.stopPropagation();
+        }}
+      >
+        {words}
+      </button>
+    );
+    // Always wrapped, the tooltip only switched off, so the half stays one
+    // element and keeps focus as the pointed tile changes what it can take.
+    return (
+      <ChromeTooltip content={refusal ?? ""} disabled={refusal === undefined}>
+        {button}
+      </ChromeTooltip>
+    );
+  };
+  // Each refused half's reason, for its description, kept out from between
+  // the halves so they stay side by side.
+  const reasons = (["inside", "after"] as const).map(choice =>
+    refusals[choice] === undefined ? null : (
+      <span key={choice} id={`${id}-${choice}-why`} className="nx-sr-only">
+        {refusals[choice]}
+      </span>
+    )
+  );
+  return (
+    <TooltipProvider delayDuration={300}>
+      <div
+        className="nx-insert-panel__placement"
+        data-switch=""
+        data-flash={flash === undefined ? undefined : ""}
+      >
+        <CornerDownRight aria-hidden="true" size={14} />
+        <span aria-hidden="true">Add:</span>
+        <span
+          role="group"
+          aria-label={PLACE_SWITCH_LABEL}
+          className="nx-place-switch"
+        >
+          {half("inside", `Inside ${name}`)}
+          {half("after", "After it")}
+        </span>
+        {reasons}
+        <span className="nx-sr-only" aria-live="polite">
+          {status}
+        </span>
+      </div>
+    </TooltipProvider>
+  );
+}
+
+/** The keys a switch half keeps from the palette around it. */
+const SWITCH_KEEPS_KEYS: ReadonlySet<string> = new Set([
+  "Enter",
+  " ",
+  "ArrowDown",
+  "ArrowUp",
+  "Home",
+  "End",
+]);

@@ -84,11 +84,16 @@ const CATALOG_PROPERTIES: ReadonlySet<string> = new Set(
  * what the new type supports, and pasting a style keeps what each target
  * supports and says how many settings didn't apply.
  *
+ * The Disabled state is kept only for a block that declares it may be
+ * disabled (`target.mayBeDisabled`): on any other no element can match it,
+ * and saving refuses it. Each of its values is counted as left out.
+ *
  * @experimental
  */
 export function supportedStylesOf(
   styles: NodeStyles | undefined,
-  supports: Record<string, boolean | Record<string, unknown>> | undefined
+  supports: Record<string, boolean | Record<string, unknown>> | undefined,
+  target: { readonly mayBeDisabled?: boolean | undefined } = {}
 ): { readonly styles: NodeStyles | undefined; readonly skipped: number } {
   if (styles === undefined) return { styles: undefined, skipped: 0 };
   const allowed = new Set(
@@ -97,6 +102,10 @@ export function supportedStylesOf(
   const kept: Record<string, Record<string, Record<string, unknown>>> = {};
   let skipped = 0;
   for (const [state, byDevice] of Object.entries(styles)) {
+    if (state === "disabled" && target.mayBeDisabled !== true) {
+      skipped += valueCount(byDevice);
+      continue;
+    }
     const keptDevices: Record<string, Record<string, unknown>> = {};
     for (const [device, values] of Object.entries(byDevice ?? {})) {
       const taken = keptValues(values, allowed);
@@ -109,6 +118,17 @@ export function supportedStylesOf(
     styles: Object.keys(kept).length === 0 ? undefined : kept,
     skipped,
   };
+}
+
+/** How many values a state holds across its devices: a whole state left out. */
+function valueCount(
+  byDevice: Readonly<Record<string, object | undefined>> | undefined
+): number {
+  let count = 0;
+  for (const values of Object.values(byDevice ?? {})) {
+    count += Object.keys(values ?? {}).length;
+  }
+  return count;
 }
 
 /** One state and device's values a block may keep, copied, and how many it may not. */

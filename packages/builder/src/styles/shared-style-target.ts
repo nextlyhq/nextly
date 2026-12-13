@@ -659,7 +659,7 @@ function sameLook(
 
 /** Why a style can't be detached when its look can't be kept exactly. */
 export const DETACH_LOOK_NOT_KEPT =
-  "This look depends on screen and container width together, so it can't be detached yet.";
+  "This style depends on screen and container width together, so it can't be detached yet.";
 
 /**
  * "Detach": keep the look on this block only. The style is taken off the

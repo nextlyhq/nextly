@@ -2,10 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   CATALOG_VERSION,
-  COMMAND_ROLES,
+  COMMAND_ENVIRONMENTS,
   INSTALL_SECTIONS,
   INSTALL_STEPS,
-  SITE_ROLES,
   USAGE_EVENTS,
   countRange,
   pageLabelFrom,
@@ -39,8 +38,14 @@ describe("the catalog's lists", () => {
     ]);
   });
 
-  it("gives a command every site role, plus none", () => {
-    expect([...COMMAND_ROLES]).toEqual([...SITE_ROLES, "none"]);
+  it("gives a command the three environments, plus none", () => {
+    // The nextly CLI holds the three to its environment service's own list.
+    expect([...COMMAND_ENVIRONMENTS]).toEqual([
+      "local",
+      "staging",
+      "production",
+      "none",
+    ]);
   });
 
   it("hands out the same catalog as plain data", () => {

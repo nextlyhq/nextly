@@ -16,18 +16,24 @@ import {
   type UseQueryResult,
 } from "@tanstack/react-query";
 
-import { toast } from "@admin/components/ui";
+// From its own module: the kit's index also brings the form parts, which the
+// admin's shell, where the Inbox lives, must not carry.
+import { toast } from "@admin/components/ui/toaster";
 
 import {
   noticesApi,
   type InboxCounts,
+  type InboxPageQuery,
+  type InboxPageResponse,
   type InboxTab,
+  type InboxView,
   type MarkNoticesRead,
   type NoticeListResponse,
+  type ReceivableKind,
 } from "./notices-api";
 
 /** Every Inbox read, so a mark refreshes them all at once. */
-const NOTICES_KEY = ["notices"] as const;
+export const NOTICES_KEY = ["notices"] as const;
 
 /** How often the count is asked again while the admin is visible. */
 const INBOX_REFRESH_MS = 60_000;
@@ -53,8 +59,8 @@ export function useNoticeList(
 }
 
 /**
- * How many items are unread, in all and in Alerts: one request that the Inbox
- * button and both tab counts read, so they always agree. It is asked again when
+ * The Inbox's counts (`InboxCounts`): one request that the Inbox button and
+ * both tab counts read, so they always agree. It is asked again when
  * the admin's browser tab regains focus and every minute while it is visible,
  * so a read in another browser or a new item shows without a reload.
  *
@@ -78,13 +84,96 @@ export function useUnreadNoticeCounts({
   });
 }
 
-/** A tab's share of the counts: Alerts is counted, For you is the rest. */
+/**
+ * The number a tab draws beside its name: For you its unread items, Alerts
+ * its alerts still open, read or not, since an alert stays until it is fixed.
+ */
+export function tabCount(
+  counts: InboxCounts | undefined,
+  tab: InboxTab
+): number {
+  if (counts === undefined) return 0;
+  return tab === "alerts" ? counts.alerts : counts.forYou;
+}
+
+/**
+ * A tab's unread items: what "Mark all read" there would mark, and, for
+ * Alerts, whether the Inbox opens on it. Alerts' is the unread rest of the
+ * total.
+ */
 export function tabUnread(
   counts: InboxCounts | undefined,
   tab: InboxTab
 ): number {
   if (counts === undefined) return 0;
-  return tab === "alerts" ? counts.alerts : counts.total - counts.alerts;
+  return tab === "alerts" ? counts.total - counts.forYou : counts.forYou;
+}
+
+/**
+ * One page of a view on the Inbox page, asked again on the counts' schedule
+ * so a mark made in another browser shows here too. While another page of
+ * the same view and filters loads, the page shown stays, so paging never
+ * empties the list in between; another view or filter never shows the rows
+ * of the one before it.
+ */
+export function useInboxPage(
+  query: InboxPageQuery
+): UseQueryResult<InboxPageResponse, Error> {
+  return useQuery({
+    queryKey: [...NOTICES_KEY, "page", query],
+    queryFn: () => noticesApi.page(query),
+    placeholderData: (previous, previousQuery) =>
+      previousQuery !== undefined &&
+      sameQuestion(previousQuery.queryKey[2], query)
+        ? previous
+        : undefined,
+    staleTime: 10_000,
+    refetchInterval: INBOX_REFRESH_MS,
+    refetchOnWindowFocus: "always",
+    retry: 1,
+  });
+}
+
+/** Whether a page asked before is of the same view and filters as `query`. */
+function sameQuestion(asked: unknown, query: InboxPageQuery): boolean {
+  if (typeof asked !== "object" || asked === null) return false;
+  const before = asked as Partial<InboxPageQuery>;
+  return (
+    before.view === query.view &&
+    before.kind === query.kind &&
+    before.unread === query.unread &&
+    before.limit === query.limit
+  );
+}
+
+/** The items a collapsed row stands for, asked for only once it is opened. */
+export function useInboxGroupMembers(
+  query: { view: InboxView; kind: string; group: string; unread?: boolean },
+  enabled: boolean
+): UseQueryResult<InboxPageResponse, Error> {
+  return useQuery({
+    queryKey: [...NOTICES_KEY, "group", query],
+    queryFn: () => noticesApi.groupMembers(query),
+    enabled,
+    staleTime: 10_000,
+    // On the page's own schedule, so the items listed change with its row.
+    refetchInterval: INBOX_REFRESH_MS,
+    refetchOnWindowFocus: "always",
+    retry: 1,
+  });
+}
+
+/**
+ * The kinds the person may receive, for the kind filter. They change only
+ * with the person's roles, so they are not asked for again on a schedule.
+ */
+export function useReceivableKinds(): UseQueryResult<ReceivableKind[], Error> {
+  return useQuery({
+    queryKey: [...NOTICES_KEY, "kinds"],
+    queryFn: () => noticesApi.kinds(),
+    staleTime: 5 * 60_000,
+    retry: 1,
+  });
 }
 
 /**
@@ -125,6 +214,40 @@ export function useMarkNoticesUnread(): UseMutationResult<
     mutationFn: (body: { ids: string[] }) => noticesApi.markUnread(body),
     onError: markFailed,
     // Read again however it ended, as marking read does.
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: [...NOTICES_KEY] }),
+  });
+}
+
+/**
+ * Mark items Done, then read every Inbox view again, however it ended. An
+ * alert still open is refused by the server; the page offers Done only on
+ * what may be Done, so a refusal is a race, said as any failed mark is.
+ */
+export function useMarkNoticesDone(): UseMutationResult<
+  { marked: number },
+  Error,
+  { ids: string[] }
+> {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { ids: string[] }) => noticesApi.markDone(body),
+    onError: markFailed,
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: [...NOTICES_KEY] }),
+  });
+}
+
+/** "Move back to Inbox", then read every Inbox view again, however it ended. */
+export function useMarkNoticesUndone(): UseMutationResult<
+  { marked: number },
+  Error,
+  { ids: string[] }
+> {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { ids: string[] }) => noticesApi.markUndone(body),
+    onError: markFailed,
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: [...NOTICES_KEY] }),
   });

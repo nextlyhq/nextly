@@ -10,6 +10,7 @@ import type { CollectionConfig, FieldDefinition, RequestContext } from "nextly";
 import type { ComponentType } from "react";
 
 import type { RedirectRelationships } from "./utils/redirect-target";
+import type { SiteVisitorWords } from "./utils/visitor-words";
 
 // ============================================================
 // Supporting Types
@@ -72,9 +73,12 @@ export interface FormEmailNotification {
   /** Source notification id; undefined for filter-injected emails. */
   notificationId?: string;
   /**
-   * The files that go with this email, by media id: the notification's own
-   * choice of file fields. Absent on a filter-injected email, which takes the
-   * files of the fields marked to attach to notification emails.
+   * The files that go with this email: the notification's own choice of file
+   * fields. Absent on a filter-injected email, which takes the files of the
+   * fields marked to attach to notification emails. Each is named by the id
+   * a file answer holds, under `mediaId` whatever it is: a visitor's private
+   * file is attached as one when the email is queued, and any other id as a
+   * media item, so a filter may add one of the site's own.
    */
   attachments?: Array<{ mediaId: string }>;
 }
@@ -544,14 +548,22 @@ export interface FormBuilderPluginOptions {
     maxFileSize?: number;
 
     /**
-     * Allowed file types (MIME types).
+     * Allowed file types (MIME types), for a file field that names none of
+     * its own. A visitor's file is also checked, by its bytes, against the
+     * types the private `form-files` collection takes: common images,
+     * documents, text, audio, video and zip, and each type listed here
+     * exactly (not a pattern such as `image/*`), except SVG, HTML, XML and
+     * script types, which are never taken.
      * @default ['image/*', 'application/pdf', 'text/*']
      */
     allowedMimeTypes?: string[];
 
     /**
-     * Collection to store uploaded files.
-     * @default 'media'
+     * Not read. Visitors' files are private files of the plugin's own
+     * `form-files` collection, never the media library; choose where they
+     * are kept by giving that collection a storage plugin.
+     *
+     * @deprecated Has no effect; remove it.
      */
     uploadCollection?: string;
   };
@@ -578,6 +590,25 @@ export interface FormBuilderPluginOptions {
      */
     fileUploads?: boolean;
   };
+
+  /**
+   * The words a form shows visitors that its author did not write, per
+   * language code: a dropdown's empty first choice ("Choose…"), the send
+   * button ("Submit"), the required marks, the messages a send comes back
+   * to, an "Other" choice's words and why an answer was refused. The plugin
+   * ships them in English, Spanish, French, German, Portuguese, Italian and
+   * Dutch; a page reads them in its own language, a regional code (`fr-CA`)
+   * falling back to its base language (`fr`), then English. Give any of
+   * them here, for any language, and yours come first, word by word.
+   *
+   * @example
+   * ```ts
+   * formBuilder({ words: { fr: { choose: "Faites un choix…" }, pl: { other: "Inne" } } })
+   * ```
+   *
+   * @experimental
+   */
+  words?: SiteVisitorWords;
 }
 
 // ============================================================
@@ -852,11 +883,120 @@ export interface TextareaFormField extends Omit<BaseFormField, "type"> {
 /**
  * Select dropdown field.
  */
-export interface SelectFormField extends Omit<BaseFormField, "type"> {
+export interface SelectFormField
+  extends Omit<BaseFormField, "type">,
+    ChoiceExtras {
   type: "select";
-  options: Array<{ label: string; value: string }>;
+  /**
+   * Its choices. A `description` is drawn only where the dropdown takes
+   * several (as checkboxes): a one-choice dropdown's options show one line.
+   */
+  options: Array<ChoiceOption>;
   defaultValue?: string | string[];
   allowMultiple?: boolean;
+  /**
+   * Whether a one-choice dropdown starts on an empty first choice, worded by
+   * its `placeholder` ("Choose…" without one). `false` draws none, so it
+   * starts on its default, or its first option. Absent, it starts empty.
+   */
+  startEmpty?: boolean;
+  /**
+   * How many choices a dropdown taking several asks for. Read only where
+   * `allowMultiple` is on.
+   *
+   * @experimental
+   */
+  choiceLimits?: ChoiceLimits;
+}
+
+/** One choice of a dropdown or a radio list. */
+export interface ChoiceOption {
+  /** What a visitor reads. */
+  label: string;
+  /** What is stored when it is chosen. */
+  value: string;
+  /** A second line under the label, on a radio list or a set of checkboxes. */
+  description?: string;
+  /**
+   * The media item drawn above the label, by id, where the field's
+   * `choicePictures` is `"images"`. A choice without one, or one whose image
+   * can't be read, draws its label alone.
+   *
+   * @experimental
+   */
+  image?: string;
+  /**
+   * The icon drawn above the label (`"lucide:star"`), where the field's
+   * `choicePictures` is `"icons"`.
+   *
+   * @experimental
+   */
+  icon?: string;
+  /**
+   * Where the field's `shuffleChoices` is on, this choice stays at the place
+   * it is stored at while the others move around it ("None of the above"
+   * last). Kept, unread, while the choices aren't shuffled.
+   *
+   * @experimental
+   */
+  keepInPlace?: boolean;
+}
+
+/**
+ * How a radio list's or a set of checkboxes' choices sit: one under another
+ * (`list`, the default), in two or three columns, or side by side, wrapping
+ * (`inline`). Columns become one while the form is narrower than 640 px.
+ *
+ * @experimental
+ */
+export type ChoiceLayout = "list" | "2-columns" | "3-columns" | "inline";
+
+/**
+ * An "Other" choice, last in the list, with a box for the visitor's own
+ * answer, which is stored as what they typed.
+ *
+ * @experimental
+ */
+export interface OtherChoice {
+  /** The choice's words. "Other" where none are set. */
+  label?: string;
+  /** Example text in its box. "Please say" where none is set. */
+  placeholder?: string;
+}
+
+/**
+ * What a radio list and a set of checkboxes (a dropdown taking several) may
+ * add to their choices. A one-choice dropdown draws none of them.
+ *
+ * @experimental
+ */
+export interface ChoiceExtras {
+  /** Draw each choice with its image or its icon, above its label. */
+  choicePictures?: "images" | "icons";
+  /** Offer "Other" with a box for the visitor's own answer. */
+  otherChoice?: OtherChoice;
+  /** How the choices sit. One under another where absent. */
+  choiceLayout?: ChoiceLayout;
+  /**
+   * Put the choices in a new order for each visitor, "Other" kept last, and
+   * each choice marked `keepInPlace` at the place it is stored at. It takes
+   * the visitor's browser running the page's script; without it they are in
+   * the order stored.
+   */
+  shuffleChoices?: boolean;
+}
+
+/**
+ * How many choices a set of checkboxes (a dropdown taking several) asks
+ * for: at least `min`, at most `max`, both, or the same number for exactly
+ * that many. An "Other" answer counts as one. An optional field may still be
+ * left with none.
+ *
+ * @experimental
+ */
+export interface ChoiceLimits {
+  min?: number;
+  max?: number;
 }
 
 /**
@@ -870,9 +1010,11 @@ export interface CheckboxFormField extends Omit<BaseFormField, "type"> {
 /**
  * Radio group field.
  */
-export interface RadioFormField extends Omit<BaseFormField, "type"> {
+export interface RadioFormField
+  extends Omit<BaseFormField, "type">,
+    ChoiceExtras {
   type: "radio";
-  options: Array<{ label: string; value: string }>;
+  options: Array<ChoiceOption>;
   defaultValue?: string;
 }
 
@@ -1293,6 +1435,9 @@ export interface ResolvedFormBuilderConfig {
 
   fields: FormFieldToggles;
 
+  /** `FormBuilderPluginOptions["words"]`, checked; none given is `{}`. */
+  words: SiteVisitorWords;
+
   /**
    * The collection-to-URL map, with the array shorthand already expanded.
    *
@@ -1352,6 +1497,7 @@ export interface ResolvedFormBuilderConfig {
   uploads: {
     maxFileSize: number;
     allowedMimeTypes: string[];
+    /** @deprecated Not read; visitors' files are kept in `form-files`. */
     uploadCollection: string;
   };
 

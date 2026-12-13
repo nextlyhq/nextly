@@ -1,12 +1,16 @@
 /**
  * Where a header & footer set's parts come from, in a real browser on the dev
  * server: "+ New header & footer" in the Pages panel with each of its three
- * starts; "+ Create a header" in a set's picker; and "Also used by <set>" with
+ * starts; "+ Create a header" in a set's picker, which makes the starter
+ * header with its Menu; and "Also used by <set>" with
  * "Make a separate copy", which points only this set at a copy.
  *
  * Seeded through the admin API: a header component, a footer, two published
  * sets naming the header, and a page naming the first, opened in the builder.
- * Nothing here changes the site default.
+ * An empty set is the site default while this file runs, made so before the
+ * header is published: a site's first published header fills a seeded
+ * default still holding its untouched starter, which other specs read. The
+ * previous default is put back afterwards.
  *
  * @module tests/builder-set-starts.spec
  */
@@ -14,9 +18,14 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 import { canvasRoot } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
-test.describe.configure({ mode: "serial", timeout: 180_000 });
+test.describe.configure({
+  mode: "serial",
+  timeout: 180_000,
+  lock: [LOCK.siteDefaultLayout],
+});
 
 const API = "/admin/api";
 const PLUGIN = `${API}/plugins/@nextlyhq/plugin-page-builder`;
@@ -34,6 +43,9 @@ interface Seeded {
 
 let seeded: Seeded | undefined;
 
+/** The default before this file changed it, put back at the end. */
+let previousDefault: string | null | undefined;
+
 async function idOf(
   response: Awaited<ReturnType<Page["request"]["post"]>>,
   what: string
@@ -45,9 +57,58 @@ async function idOf(
   return ((await response.json()) as { item: { id: string } }).item.id;
 }
 
+/** Make a header & footer set the site's default, through its one route. */
+async function makeDefault(page: Page, id: string): Promise<void> {
+  const csrf = (await (await page.request.get(`${API}/auth/csrf`)).json()) as {
+    token: string;
+  };
+  const made = await page.request.post(`${PLUGIN}/layouts/${id}/make-default`, {
+    headers: { "x-csrf-token": csrf.token, origin: new URL(page.url()).origin },
+    data: {},
+  });
+  expect(made.ok(), `make-default: ${made.status()} ${await made.text()}`).toBe(
+    true
+  );
+}
+
+/**
+ * An empty published set made the site's default, so no header published
+ * here fills the seeded default.
+ */
+async function emptyDefault(page: Page): Promise<void> {
+  const choices = (await (
+    await page.request.get(`${PLUGIN}/layouts/choices`)
+  ).json()) as { meta: { defaultLayout: string | null } };
+  previousDefault = choices.meta.defaultLayout;
+  const bare = await idOf(
+    await page.request.post(`${API}/collections/layouts/entries`, {
+      data: {
+        title: `Mooring ${STAMP}`,
+        slug: `mooring-${STAMP}`,
+        areas: [],
+        status: "published",
+      },
+    }),
+    "creating the empty default"
+  );
+  await makeDefault(page, bare);
+}
+
+test.afterAll(async ({ browser }) => {
+  if (previousDefault === undefined || previousDefault === null) return;
+  const page = await browser.newPage();
+  try {
+    await gotoAdmin(page, "/");
+    await makeDefault(page, previousDefault);
+  } finally {
+    await page.close();
+  }
+});
+
 async function seed(page: Page): Promise<Seeded> {
   if (seeded !== undefined) return seeded;
   await gotoAdmin(page, "/");
+  await emptyDefault(page);
   const header = await idOf(
     await page.request.post(`${API}/collections/components/entries`, {
       data: {
@@ -160,9 +221,12 @@ for (const [label, expectHeader] of [
     await expect(
       settings(page).getByRole("textbox", { name: "Name", exact: true })
     ).toHaveValue(name);
-    await expect(await region(page, "header")).toHaveCount(
-      expectHeader ? 1 : 0
-    );
+    const header = await region(page, "header");
+    await expect(header).toHaveCount(expectHeader ? 1 : 0);
+    // The starter header's design: its page links one Menu.
+    if (expectHeader) {
+      await expect(header.locator("nav")).toHaveCount(1, { timeout: 30_000 });
+    }
     // Back to the page it was asked from.
     await expect(
       page.getByRole("button", { name: `Back to Harbour page ${STAMP}` })
@@ -214,7 +278,12 @@ test("+ Create a header makes one and chooses it for the set", async ({
   await expect(page.locator("[data-sonner-toast]")).toContainText(
     "was created as this header & footer's header"
   );
-  await expect(await region(page, "header")).toBeVisible();
+  // The starter header's design: the site's name, one Menu of pages, and
+  // "Contact us".
+  const header = await region(page, "header");
+  await expect(header).toBeVisible();
+  await expect(header).toContainText("Contact us", { timeout: 30_000 });
+  await expect(header.locator("nav")).toHaveCount(1);
 });
 
 test("Also used by, and Make a separate copy points only this set at a copy", async ({

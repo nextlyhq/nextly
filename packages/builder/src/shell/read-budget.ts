@@ -24,6 +24,8 @@ import {
   type UnreadBlock,
 } from "@nextlyhq/blocks-react";
 
+import { PAGE_LOADS_WORDS, pageLoadsParts } from "../glossary/words";
+
 // The report and its kinds are the renderer's own, so the meter reads
 // exactly what the page's budget counted, by the same names.
 export { READ_KINDS };
@@ -103,13 +105,27 @@ export function readCount(value: number): string {
 }
 
 /**
- * The count as the meter writes it: "Page data: 430 of 500", or for a site
- * with no limit, "Page data: 12 (no limit)".
+ * The count as the meter writes it: "Content this page loads: 430 of 500",
+ * or for a site with no limit, "Content this page loads: 12 (no limit)".
  */
 export function pageDataCount(report: PageReadReport): string {
-  return Number.isFinite(report.cap)
-    ? `Page data: ${readCount(report.used)} of ${readCount(report.cap)}`
-    : `Page data: ${readCount(report.used)} (no limit)`;
+  const { prefix, count } = pageDataParts(report);
+  return `${prefix}${count}`;
+}
+
+/**
+ * The count in its two parts, "Content this page loads: " and "430 of 500",
+ * read from the glossary's one phrase: a crowded top bar draws the count
+ * alone once the words before it step aside.
+ */
+export function pageDataParts(report: PageReadReport): {
+  readonly prefix: string;
+  readonly count: string;
+} {
+  return pageLoadsParts(
+    readCount(report.used),
+    Number.isFinite(report.cap) ? readCount(report.cap) : undefined
+  );
 }
 
 /** Where a page stands, as the meter's accessible name says it. */
@@ -121,21 +137,22 @@ const STANDING_NAME: Record<Exclude<ReadBudgetStanding, "counting">, string> = {
 
 /**
  * The meter's accessible name: the count, where it stands, and that pressing
- * it explains ("Page data: 430 of 500, near the limit. What's this?").
+ * it explains ("Content this page loads: 430 of 500, near the limit. What's
+ * this?").
  */
 export function readBudgetName(report: PageReadReport | undefined): string {
   const standing = readBudgetStanding(report);
   if (report === undefined || standing === "counting") {
-    return "Page data: counting. What's this?";
+    return `${PAGE_LOADS_WORDS.name}: counting. What's this?`;
   }
   if (!Number.isFinite(report.cap)) {
-    return `Page data: ${readCount(report.used)}, no limit. What's this?`;
+    return `${PAGE_LOADS_WORDS.name}: ${readCount(report.used)}, no limit. What's this?`;
   }
   return `${pageDataCount(report)}, ${STANDING_NAME[standing]}. What's this?`;
 }
 
 /** The meter's words and name when the count could not be made. */
-export const COUNT_FAILED_NAME = "Page data: couldn't count. Retry";
+export const COUNT_FAILED_NAME: string = `${PAGE_LOADS_WORDS.countFailed}. Retry`;
 
 /** One block drawn without its data, with every read it went without. */
 export interface UnreadRow {

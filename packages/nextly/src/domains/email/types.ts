@@ -365,6 +365,46 @@ export interface EmailAttachmentInput {
 }
 
 /**
+ * @experimental A private file of a collection with `files` attached to one
+ * send, by its collection and entry id. Its bytes are read at each attempt,
+ * so a queued email holds the reference, never a copy of the file.
+ *
+ * Only a send's own attachments may name one, never a template's stored or
+ * declared defaults, and a plugin may name only its own collections' files.
+ *
+ * @example
+ * ```ts
+ * await ctx.services.email.queueWithTemplate("claim-received", to, vars, {
+ *   attachments: [{ file: { collection: "claim-files", id: fileId } }],
+ * });
+ * ```
+ */
+export interface EmailFileAttachmentInput {
+  /** The collection holding the file, and the file's entry id. */
+  file: { collection: string; id: string };
+  /** Override the file's own name in the outgoing email. */
+  filename?: string;
+}
+
+/**
+ * What one send may attach: a media library file, or a collection's private
+ * file. A template's defaults are media library files only.
+ */
+export type EmailSendAttachmentInput =
+  | EmailAttachmentInput
+  | EmailFileAttachmentInput;
+
+/** Whether a send's attachment names a private file rather than a media id. */
+export function isFileAttachment(
+  attachment: EmailSendAttachmentInput
+): attachment is EmailFileAttachmentInput {
+  return (
+    typeof (attachment as { file?: unknown }).file === "object" &&
+    (attachment as { file?: unknown }).file !== null
+  );
+}
+
+/**
  * Internal attachment shape after resolution (bytes in memory).
  *
  * Produced by the attachment resolver; consumed by provider adapters.

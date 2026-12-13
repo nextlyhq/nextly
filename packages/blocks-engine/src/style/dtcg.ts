@@ -103,11 +103,13 @@ import {
   fluidNoteFor,
   isKind,
   typedValue,
+  type AliasOf,
   type TypedValue,
   withFluidNote,
 } from "./dtcg-values";
 import { isTextStyle, type NamedClass } from "./named-class";
 import {
+  emitTokenBlocks,
   MAX_TOKEN_NAME_LENGTH,
   MAX_TOKEN_NAME_SEGMENTS,
   resolveTokenPrefix,
@@ -161,7 +163,7 @@ export function tokensToDtcg(
   const document: DtcgNode = {};
   const issues: ValidationIssue[] = [];
   const carried: DtcgNode = {};
-  const aliasOf = colourAliases(set.prefix, set.tokens);
+  const { aliasOf, colourValueOf } = colourAliases(set);
   const written: { token: SiteToken; typed: TypedValue }[] = [];
 
   for (const token of set.tokens) {
@@ -174,7 +176,7 @@ export function tokensToDtcg(
       issues.push(issue(naming));
       continue;
     }
-    const typed = typedValue(token, aliasOf);
+    const typed = typedValue(token, aliasOf, colourValueOf);
     if (typed === undefined) {
       // Keyed by the whole name: this is extension data, not a token tree, so
       // the format's ban on a period inside a name does not reach it.
@@ -324,24 +326,41 @@ export interface TokensToDtcgOptions {
  * A `var()` of a colour variable's custom property, under the site's prefix,
  * as an alias to that variable's path: how a shadow's colour variable is
  * written. Only a colour the file writes as a DTCG colour is named, so the
- * alias always resolves.
+ * alias always resolves. Beside it, the same variable's light value: how a
+ * shadow's colour variable drawn at an opacity is written, since an alias
+ * cannot carry one.
  */
-function colourAliases(
-  prefix: string | undefined,
-  tokens: readonly SiteToken[]
-): (reference: string) => string | undefined {
-  const written = resolveTokenPrefix(prefix).prefix;
-  const byProperty = new Map<string, string>();
-  for (const token of tokens) {
-    if (token.kind !== "color") continue;
-    if (exportNamingRefusal(token, "") !== undefined) continue;
-    if (typedValue(token) === undefined) continue;
-    const property = tokenCustomProperty(tokenIdentity(token), written);
-    if (!byProperty.has(property)) byProperty.set(property, `{${token.name}}`);
+function colourAliases(set: SiteTokenSet): {
+  aliasOf: AliasOf;
+  colourValueOf: AliasOf;
+} {
+  const written = resolveTokenPrefix(set.prefix).prefix;
+  // Each property's owner is the token the stylesheet declares it for, read
+  // from what `emitTokenBlocks` wrote rather than restated: the first token of
+  // ANY kind keeps a property, so a colour landing on one a dimension already
+  // holds is never declared, and a `var()` of it reads the dimension. Only an
+  // owner the file writes as a DTCG colour is named; any other owner names no
+  // colour at all.
+  const byProperty = new Map<string, { alias: string; light: string } | null>();
+  for (const token of emitTokenBlocks(set, ":root").emitted) {
+    byProperty.set(
+      tokenCustomProperty(tokenIdentity(token), written),
+      token.kind === "color" &&
+        exportNamingRefusal(token, "") === undefined &&
+        typedValue(token) !== undefined
+        ? { alias: `{${token.name}}`, light: token.values.light.trim() }
+        : null
+    );
   }
-  return reference => {
-    const named = /^var\(\s*(--[A-Za-z0-9_-]+)\s*\)$/.exec(reference.trim());
-    return named === null ? undefined : byProperty.get(named[1] ?? "");
+  const named = (reference: string) => {
+    const found = /^var\(\s*(--[A-Za-z0-9_-]+)\s*\)$/i.exec(reference.trim());
+    return found === null
+      ? undefined
+      : (byProperty.get(found[1] ?? "") ?? undefined);
+  };
+  return {
+    aliasOf: reference => named(reference)?.alias,
+    colourValueOf: reference => named(reference)?.light,
   };
 }
 

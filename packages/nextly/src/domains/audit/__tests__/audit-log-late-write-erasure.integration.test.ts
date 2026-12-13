@@ -42,7 +42,7 @@ interface AuditRow {
   ipAddress: string | null;
   userAgent: string | null;
   identityErasedAt: unknown;
-  metadata: { marker?: string } | string | null;
+  metadata: { marker?: string; strategy?: string } | string | null;
 }
 
 const ACTOR = { id: "audit-late-write-actor", email: "late@example.test" };
@@ -71,7 +71,12 @@ function droppedMetadataWarnings(warnings: unknown[]): unknown[] {
   );
 }
 
-/** The rows this test wrote — `audit_log` is a fixed, unprefixed system table. */
+/**
+ * The rows this test wrote — `audit_log` is a fixed, unprefixed system table.
+ * A plugin row carries the marker under the key its kind declares, `marker`;
+ * a core sign-in row under `strategy`, a fact its kind declares, since a core
+ * row keeps only its kind's declared facts.
+ */
 async function rowsFor(
   handle: TestNextly,
   marker: string
@@ -80,9 +85,9 @@ async function rowsFor(
   return all.filter(row => {
     const meta =
       typeof row.metadata === "string"
-        ? (JSON.parse(row.metadata) as { marker?: string })
+        ? (JSON.parse(row.metadata) as { marker?: string; strategy?: string })
         : row.metadata;
-    return meta?.marker === marker;
+    return meta?.marker === marker || meta?.strategy === marker;
   });
 }
 
@@ -107,7 +112,7 @@ describe.each(getConfiguredTestDialects())(
         actorUserId: ACTOR.id,
         ipAddress: "203.0.113.7",
         userAgent: "probe/1.0",
-        metadata: { marker },
+        metadata: { strategy: marker },
       });
 
       const [row] = await rowsFor(current, marker);
@@ -131,7 +136,7 @@ describe.each(getConfiguredTestDialects())(
         actorUserId: "audit-late-write-deleted-actor",
         ipAddress: "203.0.113.9",
         userAgent: "probe/2.0",
-        metadata: { marker },
+        metadata: { strategy: marker },
       });
 
       const [row] = await rowsFor(current, marker);
@@ -317,7 +322,7 @@ describe.each(getConfiguredTestDialects())(
         kind: "login-failed",
         ipAddress: "203.0.113.11",
         userAgent: "probe/3.0",
-        metadata: { marker },
+        metadata: { strategy: marker },
       });
 
       const [row] = await rowsFor(current, marker);

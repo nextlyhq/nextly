@@ -21,6 +21,14 @@ import {
 } from "./template-actions-route";
 import type { TemplateGuardSetup } from "./template-guard";
 
+/** What visitors may read of a collection, as core's field shapes answer. */
+const visitorShapes = vi.hoisted(() => ({
+  of: async (_ref: { collection: string }): Promise<unknown> => undefined,
+}));
+vi.mock("nextly/runtime", () => ({
+  bindingFieldShapes: (ref: { collection: string }) => visitorShapes.of(ref),
+}));
+
 vi.mock("@nextlyhq/plugin-sdk", async importOriginal => ({
   ...(await importOriginal<typeof import("@nextlyhq/plugin-sdk")>()),
   getCachedNextly: async () => ({ findByID: async () => null }),
@@ -44,13 +52,38 @@ const NOTES = {
   ],
 };
 
+/** Stories, written in rich text or with blocks, chosen per story. */
+const STORIES = {
+  slug: "stories",
+  labels: { singular: "Story", plural: "Stories" },
+  fields: [
+    { name: "title", type: "text" },
+    { name: "slug", type: "text" },
+    { name: "mode", type: "select", options: ["rich", "blocks"] },
+    {
+      name: "body",
+      type: "richText",
+      admin: { condition: { field: "mode", equals: "rich" } },
+    },
+    {
+      name: "layout",
+      type: "blocks",
+      admin: { condition: { field: "mode", equals: "blocks" } },
+    },
+  ],
+};
+
 const TEMPLATE_RIGHTS = ["create-templates"];
 const ROUTING = "manage-template-routing";
 
 /** A caller holding exactly `granted`, each as `<action>-<resource>`. */
 function contextFor(granted: readonly string[]) {
   const asked: string[] = [];
-  const records: Record<string, unknown> = { posts: POSTS, notes: NOTES };
+  const records: Record<string, unknown> = {
+    posts: POSTS,
+    notes: NOTES,
+    stories: STORIES,
+  };
   const createEntry = vi.fn(
     async (_collection: string, data: Record<string, unknown>) => ({
       item: { id: "t9", status: "draft", ...data },
@@ -97,7 +130,14 @@ function setupWith(guard: Partial<TemplateGuardSetup> = {}) {
   const addressHolderOf = vi.fn(async () => null);
   const readCollection = vi.fn(
     async (slug: string) =>
-      ({ posts: POSTS, notes: NOTES, events: { ...NOTES, slug } })[slug] ?? null
+      (
+        ({
+          posts: POSTS,
+          notes: NOTES,
+          stories: STORIES,
+          events: { ...NOTES, slug },
+        }) as Record<string, unknown>
+      )[slug] ?? null
   );
   const setup: TemplateActionsSetup = {
     guard: () => ({
@@ -112,6 +152,8 @@ function setupWith(guard: Partial<TemplateGuardSetup> = {}) {
       ...guard,
     }),
     waitingEntries: async () => 0,
+    servedEntries: async () => [],
+    followingEntries: async () => [],
   };
   return { setup, addressHolderOf, readCollection };
 }
@@ -190,7 +232,9 @@ describe("create-template", () => {
     ];
     expect(data.status).toBeUndefined();
     expect(data.address).toBeUndefined();
-    expect(data.content).toMatchObject({ kind: "template", nodes: [] });
+    // Filled with the Article start: Posts here has a title to connect.
+    expect(data.content).toMatchObject({ kind: "template" });
+    expect(JSON.stringify(data.content)).toContain('"$bind":"title"');
   });
 
   it("starts Blank where the collection has no title field, and as the request says", async () => {
@@ -408,5 +452,170 @@ describe("create-template", () => {
     });
     expect(createEntryInTransaction).toHaveBeenCalledOnce();
     expect(createEntry).not.toHaveBeenCalled();
+  });
+});
+
+describe("the Article start a create writes", () => {
+  /** Every block of a stored document, depth first. */
+  type Stored = {
+    id: string;
+    type: string;
+    bindings?: Record<string, { $bind: string }>;
+    slots?: Record<string, Stored[]>;
+  };
+  const blocksIn = (nodes: readonly Stored[]): Stored[] =>
+    nodes.flatMap(node => [
+      node,
+      ...blocksIn(Object.values(node.slots ?? {}).flat()),
+    ]);
+  const contentOf = (call: unknown): { nodes: Stored[] } => {
+    const [, data] = call as [string, Record<string, unknown>];
+    return data.content as { nodes: Stored[] };
+  };
+
+  it("fills an Article template with the layout its collection's fields give, and a Blank one with nothing", async () => {
+    const { ctx, createEntry } = contextFor(TEMPLATE_RIGHTS);
+    const { setup } = setupWith();
+
+    const article = await runTemplateAction(
+      ctx,
+      { action: { kind: "create-template", collection: "posts" } },
+      setup
+    );
+    const heading = blocksIn(contentOf(createEntry.mock.calls[0]).nodes).find(
+      node => node.type === "core/heading"
+    );
+    expect(heading?.bindings).toEqual({ text: { $bind: "title" } });
+    expect((article.item as TemplateActionResult).connects).toEqual(["title"]);
+
+    const blank = await runTemplateAction(
+      ctx,
+      {
+        action: {
+          kind: "create-template",
+          collection: "posts",
+          start: "blank",
+        },
+      },
+      setup
+    );
+    expect(contentOf(createEntry.mock.calls[1]).nodes).toEqual([]);
+    // What Article would connect is said whichever start is made.
+    expect((blank.item as TemplateActionResult).connects).toEqual(["title"]);
+  });
+
+  it("answers what Article connects on a dry run, judging the same layout the apply writes", async () => {
+    const { ctx, createEntry, createEntryInTransaction } =
+      contextFor(TEMPLATE_RIGHTS);
+    const { setup } = setupWith();
+
+    const judged = await runTemplateAction(
+      ctx,
+      {
+        action: { kind: "create-template", collection: "posts" },
+        dryRun: true,
+      },
+      setup
+    );
+    expect(createEntry).not.toHaveBeenCalled();
+    expect((judged.item as TemplateActionResult).connects).toEqual(["title"]);
+    // The whole layout, its ids aside, which are new on every create.
+    const types = (call: unknown) =>
+      JSON.parse(
+        JSON.stringify(contentOf(call), (key, value: unknown) =>
+          key === "id" ? undefined : value
+        )
+      ) as unknown;
+    await runTemplateAction(
+      ctx,
+      { action: { kind: "create-template", collection: "posts" } },
+      setup
+    );
+    // The dry run's write: (transaction, collection, data).
+    const [, ...judgedWrite] = createEntryInTransaction.mock
+      .calls[0] as unknown[];
+    expect(types(judgedWrite)).toEqual(types(createEntry.mock.calls[0]));
+    expect(JSON.stringify(types(createEntry.mock.calls[0]))).toContain(
+      '"$bind":"title"'
+    );
+  });
+
+  it("stores nothing that names the start: the template is its own copy", async () => {
+    const { ctx, createEntry } = contextFor(TEMPLATE_RIGHTS);
+    const { setup } = setupWith();
+    const create = () =>
+      runTemplateAction(
+        ctx,
+        { action: { kind: "create-template", collection: "posts" } },
+        setup
+      );
+    await create();
+    await create();
+
+    const [, data] = createEntry.mock.calls[0] as unknown as [
+      string,
+      Record<string, unknown>,
+    ];
+    expect(Object.keys(data).sort()).toEqual([
+      "collection",
+      "content",
+      "title",
+    ]);
+    expect(Object.keys(data.content as object).sort()).toEqual([
+      "formatVersion",
+      "kind",
+      "nodes",
+    ]);
+    // Two templates made from the same start share no block.
+    const ids = (call: unknown) =>
+      blocksIn(contentOf(call).nodes).map(node => node.id);
+    const first = ids(createEntry.mock.calls[0]);
+    const second = ids(createEntry.mock.calls[1]);
+    expect(first.length).toBeGreaterThan(0);
+    expect(first.filter(id => second.includes(id))).toEqual([]);
+  });
+});
+
+describe("the bodies of a collection that has both kinds", () => {
+  /** The conditions the created Stories template's blocks carry. */
+  async function conditionsOfStories(): Promise<unknown[]> {
+    const { ctx, createEntry } = contextFor(TEMPLATE_RIGHTS);
+    const { setup } = setupWith();
+    await runTemplateAction(
+      ctx,
+      { action: { kind: "create-template", collection: "stories" } },
+      setup
+    );
+    const [, data] = createEntry.mock.calls[0] as unknown as [
+      string,
+      { content: unknown },
+    ];
+    const found: unknown[] = [];
+    JSON.stringify(data.content, (key, value: unknown) => {
+      if (key === "conditions") found.push(value);
+      return value;
+    });
+    return found;
+  }
+
+  it("shows each on the choice visitors may read, judged against what they read", async () => {
+    visitorShapes.of = async () => [
+      { name: "title", type: "text" },
+      { name: "mode", type: "select", options: ["rich", "blocks"] },
+      { name: "body", type: "richText" },
+      { name: "layout", type: "blocks" },
+    ];
+    expect(await conditionsOfStories()).toEqual([
+      [[{ field: "mode", op: "equals", value: "blocks" }]],
+      [[{ field: "mode", op: "equals", value: "rich" }]],
+    ]);
+  });
+
+  it("shows both to everyone where visitors may read none of it, rather than bring a condition the save refuses", async () => {
+    visitorShapes.of = async () => undefined;
+    expect(await conditionsOfStories()).toEqual([]);
+    // And where what they read cannot be known.
+    visitorShapes.of = () => Promise.reject(new Error("registry down"));
+    expect(await conditionsOfStories()).toEqual([]);
   });
 });

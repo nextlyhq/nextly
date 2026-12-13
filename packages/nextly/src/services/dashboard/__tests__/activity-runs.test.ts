@@ -7,6 +7,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  activityEventOf,
   changedFieldsOf,
   changesStatus,
   isContentSave,
@@ -268,6 +269,23 @@ describe("a run of saves", () => {
         row({ createdAt: before(1), ...agent, door: "command" }),
       ])
     ).toEqual([1, 1]);
+    // An approved save and a refused one, decided in the same place.
+    expect(
+      counts([
+        row({
+          createdAt: before(0),
+          ...agent,
+          approvedVia: "phone",
+          approvalDecision: "approved",
+        }),
+        row({
+          createdAt: before(1),
+          ...agent,
+          approvedVia: "phone",
+          approvalDecision: "refused",
+        }),
+      ])
+    ).toEqual([1, 1]);
     // The key a cut page hands back is checked by its number of parts: the
     // count and the key itself must agree, or every cut run is refused.
     expect(JSON.parse(runKeyOf(row()) ?? "[]")).toHaveLength(RUN_KEY_PARTS);
@@ -353,5 +371,32 @@ describe("what a row changed", () => {
     ).toBe(true);
     // A row that does not say what it changed was a save by somebody.
     expect(update(null)).toBe(true);
+  });
+});
+
+describe("a review of a translation", () => {
+  // A suggestion dismissed or a translation kept as it is names the field it
+  // was of, but wrote no text: never a save, never joined to the saves around
+  // it, never an entry's latest save.
+  const review = (translation: string) =>
+    row({
+      locale: "es",
+      metadata: JSON.stringify({ changedFields: ["title"], translation }),
+    });
+
+  it("stands on its own between saves, and is no save of the entry", () => {
+    for (const translation of ["suggestion-dismissed", "kept-as-is"]) {
+      const reviewed = review(translation);
+      expect(runKeyOf(reviewed)).toBeUndefined();
+      expect(isContentSave(reviewed.action, reviewed.metadata)).toBe(false);
+      expect(activityEventOf(reviewed)).toBeUndefined();
+      expect(
+        counts([
+          row({ createdAt: before(0) }),
+          { ...reviewed, createdAt: before(1) },
+          row({ createdAt: before(2) }),
+        ])
+      ).toEqual([1, 1, 1]);
+    }
   });
 });

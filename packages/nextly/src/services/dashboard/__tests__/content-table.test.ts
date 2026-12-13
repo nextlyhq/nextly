@@ -11,7 +11,7 @@
  * and kept a page answers the same rows; only the calls tell the two apart.
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { count, find } = vi.hoisted(() => ({ count: vi.fn(), find: vi.fn() }));
 vi.mock("../../../direct-api/nextly", () => ({
@@ -85,6 +85,7 @@ function save(
     agentName: null,
     door: null,
     approvedVia: null,
+    approvalDecision: null,
     deploymentHost: null,
     deploymentCommit: null,
     locale: null,
@@ -980,5 +981,56 @@ describe("the Content overview's rows", () => {
       userName: "Ayesha",
       canUpdate: false,
     });
+  });
+});
+
+describe("the Content table and internal content types", () => {
+  // The registration flag the boot sets, and the configuration it registers: a plugin declaring
+  // one internal collection and one internal Single, whose registry rows carry no `admin` block.
+  const registration = globalThis as { __nextly_isRegistered?: boolean };
+  const config = {
+    plugins: [
+      {
+        contributes: {
+          collections: [
+            { slug: "forms" },
+            { slug: "form-submission-sends", internal: true },
+          ],
+          singles: [{ slug: "plugin-state", internal: true }],
+        },
+      },
+    ],
+  };
+
+  beforeEach(() => {
+    registration.__nextly_isRegistered = true;
+    const registry = containerGet.getMockImplementation();
+    containerGet.mockImplementation((name: string) =>
+      name === "config" ? config : registry?.(name)
+    );
+    collections = [
+      collection("posts", "Posts"),
+      collection("forms", "Forms"),
+      collection("form-submission-sends", "Submission sends"),
+    ];
+    singles = [
+      { slug: "home", label: "Home", tableName: "single_home" },
+      { slug: "plugin-state", label: "Plugin state", tableName: "single_ps" },
+    ];
+  });
+
+  afterEach(() => {
+    delete registration.__nextly_isRegistered;
+  });
+
+  it("neither draws nor counts a collection or Single the configuration declares internal", async () => {
+    const answer = await table(10);
+    const drawn = answer.rows.map(row => row.slug);
+    expect(drawn).not.toContain("form-submission-sends");
+    expect(drawn).not.toContain("plugin-state");
+    // A plugin's ordinary collection stays, as the dashboard has always shown it.
+    expect(new Set(drawn)).toEqual(new Set(["posts", "forms", "home"]));
+    expect(answer.total).toBe(3);
+    expect(answer.byKind).toMatchObject({ collection: 2, single: 1 });
   });
 });

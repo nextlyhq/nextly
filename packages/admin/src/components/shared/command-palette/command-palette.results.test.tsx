@@ -54,8 +54,8 @@ vi.mock("@admin/hooks/useSidebarContentLists", () => ({
     retry: retrySingles,
   }),
 }));
-vi.mock("@admin/hooks/queries/useCollections", () => ({
-  useEveryNavCollection: () => ({
+vi.mock("@admin/hooks/queries/useContentMenu", () => ({
+  useContentMenuCollections: () => ({
     data: offered,
     isLoading: false,
     error: null,
@@ -77,7 +77,22 @@ vi.mock("@admin/lib/navigation/useDocumentAddress", () => ({
       `/admin/singles/${document.slug}`,
 }));
 /** The site's branding answer; `showBuilder` absent while it is unknown. */
-let branding: { showBuilder?: boolean } = { showBuilder: true };
+let branding: { showBuilder?: boolean; plugins?: unknown[] } = {
+  showBuilder: true,
+};
+/** The runner the person's menu runs plugins' actions through, watched. */
+const runner = vi.hoisted(() => ({
+  runDeclaredAction: vi.fn(
+    async (
+      _action: unknown,
+      _rows: readonly unknown[]
+    ): Promise<{ ran: true } | { open: string }> => ({ ran: true })
+  ),
+}));
+vi.mock(
+  "@admin/components/features/entries/EntryList/declared-actions",
+  () => runner
+);
 vi.mock("@admin/context/providers/BrandingProvider", () => ({
   useBranding: () => branding,
 }));
@@ -336,5 +351,54 @@ describe("the palette for a role that reads three collections", () => {
     expect(actions.some(action => action.startsWith("New "))).toBe(false);
     expect(actions).not.toContain("Create user");
     expect(actions).not.toContain("Create role");
+  });
+});
+
+describe("plugins' person's-menu items past the menu's two", () => {
+  const menuPlugin = (name: string, item: Record<string, unknown>) => ({
+    name,
+    collections: [],
+    header: {
+      place: "menu",
+      item: { id: `${name}.user-menu`, icon: "Puzzle", ...item },
+    },
+  });
+  beforeEach(() => {
+    listed = [];
+    listedSingles = [];
+    offered = [];
+    mayCreate = [];
+    granted = new Set();
+    runner.runDeclaredAction.mockClear();
+    branding = {
+      showBuilder: true,
+      plugins: [
+        menuPlugin("@acme/support", { label: "Support desk", to: "/x" }),
+        menuPlugin("@acme/status", { label: "Status page", to: "/y" }),
+        menuPlugin("@acme/backup", {
+          label: "Back up now",
+          action: { run: { method: "POST", path: "/backup" } },
+        }),
+      ],
+    };
+  });
+
+  it("offers the third under Actions and runs it as the person's menu does", () => {
+    openPalette();
+    const actions = rowsUnder("Actions");
+    expect(actions).toContain("Back up now");
+    expect(actions).not.toContain("Support desk");
+    expect(actions).not.toContain("Status page");
+
+    fireEvent.click(screen.getByRole("option", { name: "Back up now" }));
+    expect(runner.runDeclaredAction).toHaveBeenCalledWith(
+      {
+        plugin: "@acme/backup",
+        id: "@acme/backup.user-menu",
+        action: { run: { method: "POST", path: "/backup" } },
+      },
+      []
+    );
+    expect(navigateTo).not.toHaveBeenCalled();
   });
 });

@@ -55,7 +55,11 @@ import type {
   ReadKind,
 } from "./context";
 import { listCollections } from "./list-collections";
-import { componentSource, layoutRegions } from "./next-documents";
+import {
+  componentSource,
+  embeddedDraftsFor,
+  layoutRegions,
+} from "./next-documents";
 import type { EntryPathReads } from "./next-entry-paths";
 import type { BlocksLayoutsProvider } from "./next-layouts";
 import {
@@ -160,7 +164,12 @@ async function readMediaById(
 ): Promise<PublicRecord> {
   if (!reads.budget.take({ kind: "related" })) return undefined;
   try {
-    const record = await media.findByID({ id, disableErrors: true });
+    // Trusted, as the renderer's other media reads are.
+    const record = await media.findByID({
+      overrideAccess: true,
+      id,
+      disableErrors: true,
+    });
     if (record === null) return null;
     return Object.fromEntries(
       ["id", ...fields]
@@ -447,6 +456,11 @@ export interface BindingSourcesArgs {
     findByID(args: {
       id: string;
       disableErrors?: boolean;
+      /**
+       * Set by the renderer, which reads an asset the page already shows: the
+       * instance's reads are checked unless they ask for trust.
+       */
+      overrideAccess?: boolean;
     }): Promise<Record<string, unknown> | null>;
   };
   /**
@@ -713,12 +727,16 @@ export function routeReadSources(args: {
     locale: context.locale,
     window,
   };
+  const drafts = () => embeddedDraftsFor(config, entry, context);
   return {
+    // The drafts of what the page embeds that this render may draw, asked
+    // once between the two reads and only if either has something to read.
     components: componentSource(
       config,
       readerFor(config),
       budget,
-      context.locale
+      context.locale,
+      drafts
     ),
     layout: async () =>
       await layoutRegions({
@@ -727,6 +745,7 @@ export function routeReadSources(args: {
         entry,
         locale: context.locale,
         budget,
+        drafts,
       }),
     bindings: async ask =>
       await readBindingSources({

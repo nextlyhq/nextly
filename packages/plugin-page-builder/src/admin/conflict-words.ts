@@ -41,8 +41,10 @@ const SETTING_LABELS: Readonly<Record<string, string>> = {
   prefix: "the variable prefix",
   darkMode: "the dark mode setting",
   fluidRange: "the fluid range",
-  siteText: "Site text",
-  order: "the color order",
+  siteText: "Default text",
+  // One order every Design list reads its own part of: colors, the other
+  // variables and text styles alike.
+  order: "the order in Design",
   builtInColoursShown: "the built-in colors setting",
 };
 

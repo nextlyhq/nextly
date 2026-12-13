@@ -31,6 +31,7 @@
 import { createHash } from "node:crypto";
 
 import {
+  classIconOf,
   COMPONENT_INSTANCE_TYPE,
   MAX_BREAKPOINTS_PER_AXIS,
   remapTokenReferences,
@@ -67,7 +68,7 @@ import {
 import {
   collectDocumentReferences,
   emptyReferences,
-  imageExposureIds,
+  exposureLookups,
 } from "./transfer-references";
 
 /** An item already on the site. */
@@ -377,6 +378,20 @@ function settle(
   return choice;
 }
 
+/**
+ * Whether a style here is the file's, as the import would write it: the same
+ * look binding (a box's shared style and a button's look with one name are
+ * not one class), the same values and the same icon (a style drawing another
+ * icon is another style).
+ */
+function sameStyleHere(named: NamedClass, written: NamedClass): boolean {
+  return (
+    named.blockType === written.blockType &&
+    sameJsonValue(named.styles, written.styles) &&
+    sameJsonValue(classIconOf(named), classIconOf(written))
+  );
+}
+
 /** Shared styles: reused when identical, else added, renamed or pointed at one here. */
 function planClasses(
   listed: readonly NamedClass[],
@@ -405,13 +420,7 @@ function planClasses(
       entry.orderIndex,
       maps
     );
-    // The same look binding too: a box's shared style and a button's look
-    // with one name and one look are not one class.
-    if (
-      named !== undefined &&
-      named.blockType === written.blockType &&
-      sameJsonValue(named.styles, written.styles)
-    ) {
+    if (named !== undefined && sameStyleHere(named, written)) {
       map.set(entry.id, named.id);
       ledger.reused.push({
         kind: "class",
@@ -660,9 +669,10 @@ function fileReferences(
   danglingMedia: string[];
   counts: Map<string, { styles: number; hides: number }>;
 } {
-  const images = new Map(
-    file.components.map(item => [item.id, imageExposureIds(item.content)])
-  );
+  // Each component's image and block style exposures, so the media and the
+  // styles its copies choose are counted among what the file brings.
+  const exposures = exposureLookups(file.components);
+
   const references = emptyReferences();
   const documents: BlockDocument[] = [
     ...file.components.map(item => item.content),
@@ -685,7 +695,7 @@ function fileReferences(
   for (const document of documents) {
     collectDocumentReferences(document, references, {
       mediaProps,
-      imageExposures: id => images.get(id) ?? new Set(),
+      ...exposures,
     });
     countStyles(document.settings?.styles);
     if (!Array.isArray(document.nodes)) continue;

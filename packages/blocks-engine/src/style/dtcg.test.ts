@@ -528,7 +528,7 @@ describe("import", () => {
       },
     });
     expect(read).toEqual([]);
-    expect(issues[0]?.message).toContain("could not be read");
+    expect(issues[0]?.message).toContain("its value isn't a color");
   });
 
   it("refuses a colour whose hex contradicts its components", () => {
@@ -545,7 +545,7 @@ describe("import", () => {
       },
     });
     expect(read).toEqual([]);
-    expect(issues[0]?.message).toContain("could not be read");
+    expect(issues[0]?.message).toContain("its value isn't a color");
   });
 
   it("still accepts a hex that merely rounded from its components", () => {
@@ -1849,10 +1849,10 @@ describe("what the reader reports it did not keep", () => {
           refusal: "may not contain",
         },
         {
-          label: "a name this site cannot author",
-          document: { Brand: badType },
-          at: "Brand",
-          refusal: '"Brand" is not a usable token name',
+          label: "a name with nothing to make a code name from",
+          document: { "★★": badType },
+          at: "★★",
+          refusal: "has no letters A to Z or numbers to make a code name from",
         },
         {
           label: "an id that is not a usable name",

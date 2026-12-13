@@ -34,7 +34,10 @@ export function routesForSiteCode(def: Definition): {
       personName: async id => {
         const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
         const nextly = await getCachedNextly();
-        const person = await nextly.users.findByID({ id });
+        const person = await nextly.users.findByID({
+          overrideAccess: true,
+          id,
+        });
         return typeof person?.name === "string" && person.name !== ""
           ? person.name
           : null;

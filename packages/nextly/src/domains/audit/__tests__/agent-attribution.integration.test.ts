@@ -36,7 +36,9 @@ import {
 } from "../../../plugins/test-nextly";
 import type { ActivityLogService } from "../../../services/dashboard/activity-log-service";
 import { allResources } from "../../../services/dashboard/readable-resources";
+import { UserMutationService } from "../../users/services/user-mutation-service";
 import { attachVersionAuthors } from "../../versions/author-hydration";
+import { actorWording, rowActor } from "../actor-kinds";
 import type { ActorAttribution } from "../attribution";
 import { buildAuditLogWriter } from "../audit-log-writer";
 
@@ -70,6 +72,7 @@ interface AttributedRow {
   approvalRequestId: string | null;
   approvedByUserId: string | null;
   approvedVia: string | null;
+  approvalDecision: string | null;
   grantId: string | null;
   undoesSessionId: string | null;
   deploymentHost: string | null;
@@ -149,6 +152,28 @@ async function activityRows(t: TestNextly): Promise<ActivityRow[]> {
 async function auditRows(t: TestNextly): Promise<AuditRow[]> {
   return t.adapter.select<AuditRow>("audit_log");
 }
+
+/**
+ * A person's name as a read resolves it from the accounts table: `null` once
+ * the account is gone.
+ */
+async function accountName(
+  t: TestNextly,
+  id: string | null
+): Promise<string | null> {
+  if (id === null) return null;
+  const [row] = await t.adapter.select<{ name: string | null }>("users", {
+    where: { and: [{ column: "id", op: "=", value: id }] },
+  });
+  return row?.name ?? null;
+}
+
+const silentLogger = {
+  debug: () => {},
+  info: () => {},
+  warn: () => {},
+  error: () => {},
+};
 
 function auditWriter(t: TestNextly) {
   return buildAuditLogWriter(name =>
@@ -281,6 +306,103 @@ describe.each(getConfiguredTestDialects())(
       expect(own?.agentName ?? null).toBeNull();
     });
 
+    it("records an approved and a refused request, each with who decided it and where", async () => {
+      const t = await boot(dialect);
+      const request = (requestId: string, decision: "approved" | "refused") =>
+        ({
+          door: "command",
+          agent: { name: "Claude Code", sessionId: SESSION_ID },
+          credentialId: PASS_ID,
+          approval: { requestId, approvedBy: APPROVER, via: "phone", decision },
+        }) satisfies ActorAttribution;
+      // An approved request runs its operation; a refused one runs nothing,
+      // and the decision is recorded on the trail as its own event.
+      await createAs(t, request("req-approved", "approved"));
+      const writer = auditWriter(t);
+      await writer.write({
+        kind: "role-assigned",
+        actorUserId: PERSON.id,
+        attribution: request("req-approved", "approved"),
+      });
+      await writer.write({
+        kind: "role-assigned",
+        actorUserId: PERSON.id,
+        attribution: request("req-refused", "refused"),
+      });
+
+      const [activity] = await activityRows(t);
+      expect(activity).toMatchObject({
+        approvalRequestId: "req-approved",
+        approvedByUserId: APPROVER,
+        approvedVia: "phone",
+        approvalDecision: "approved",
+      });
+      const audits = await auditRows(t);
+      const decided = (id: string) =>
+        audits.find(row => row.approvalRequestId === id);
+      expect(decided("req-approved")).toMatchObject({
+        approvalDecision: "approved",
+        approvedByUserId: APPROVER,
+        approvedVia: "phone",
+      });
+      expect(decided("req-refused")).toMatchObject({
+        approvalDecision: "refused",
+        approvedByUserId: APPROVER,
+        approvedVia: "phone",
+      });
+
+      // An activity row records an operation that ran, which a refused
+      // request never does: a refused decision is not stored there, and the
+      // row says nothing of an approval rather than calling it refused.
+      await createAs(t, request("req-refused-row", "refused"), "refused row");
+      await grantTo(t, PERSON.id, "read", ["posts"]);
+      const fed = (
+        await t.getService("activityLogService").getRecentActivity({
+          scope: allResources(),
+          caller: { user: { id: PERSON.id, roles: [] } },
+        })
+      ).activities;
+      expect(fed.find(row => row.entryTitle === "refused row")).toMatchObject({
+        approvedVia: null,
+        approvalDecision: null,
+      });
+      // The approved one reads back as approved, as the feed hands it on.
+      expect(fed.find(row => row.entryTitle !== "refused row")).toMatchObject({
+        approvedVia: "phone",
+        approvalDecision: "approved",
+      });
+    });
+
+    it("leaves the decision empty on a request recorded without one, which reads as approved", async () => {
+      const t = await boot(dialect);
+      await createAs(t, {
+        door: "command",
+        agent: { name: "Claude Code" },
+        approval: {
+          requestId: "req-legacy",
+          approvedBy: APPROVER,
+          via: "browser",
+        },
+      });
+      const [activity] = await activityRows(t);
+      expect(activity).toMatchObject({
+        approvalRequestId: "req-legacy",
+        approvalDecision: null,
+      });
+      // As the feed hands it to its readers.
+      await grantTo(t, PERSON.id, "read", ["posts"]);
+      const [row] = (
+        await t.getService("activityLogService").getRecentActivity({
+          scope: allResources(),
+          caller: { user: { id: PERSON.id, roles: [] } },
+        })
+      ).activities;
+      expect(row).toMatchObject({
+        approvedVia: "browser",
+        approvalDecision: null,
+      });
+    });
+
     it("records the approval on the row it let run", async () => {
       const t = await boot(dialect);
       const attribution: ActorAttribution = {
@@ -346,6 +468,82 @@ describe.each(getConfiguredTestDialects())(
         agentName: null,
         credentialId: null,
       });
+    });
+
+    it("reads an agent's rows, once the person it acted for is deleted, as the agent for Deleted user", async () => {
+      const t = await boot(dialect);
+      const attribution: ActorAttribution = {
+        door: "command",
+        agent: { name: "Claude Code", sessionId: SESSION_ID },
+        approval: { requestId: PASS_ID, approvedBy: APPROVER, via: "phone" },
+      };
+      await createAs(t, attribution);
+      await auditWriter(t).write({
+        kind: "login-succeeded",
+        actorUserId: PERSON.id,
+        attribution,
+      });
+
+      /**
+       * Each trail's row, worded as a reader is shown it. Each is picked by
+       * what it records, not by position: deleting the person writes a
+       * security row of its own, and an unordered read returns rows in the
+       * order the database keeps them, which MySQL takes from the random id.
+       */
+      async function worded(): Promise<Array<[string, string]>> {
+        const created = (await activityRows(t)).filter(
+          row => row.collection === "posts" && row.action === "create"
+        );
+        const signedIn = (await auditRows(t)).filter(
+          row => row.kind === "login-succeeded"
+        );
+        expect(created).toHaveLength(1);
+        expect(signedIn).toHaveLength(1);
+        const [activity] = created;
+        const [audit] = signedIn;
+        const activityActor = rowActor({
+          actorType: activity.actorType,
+          actorId: activity.userId,
+          agentName: activity.agentName,
+          approvedVia: activity.approvedVia,
+          approvalDecision: activity.approvalDecision,
+        });
+        const auditActor = rowActor({
+          actorType: audit.actorKind,
+          actorId: audit.actorUserId,
+          agentName: audit.agentName,
+          approvedVia: audit.approvedVia,
+          approvalDecision: audit.approvalDecision,
+        });
+        return [
+          [
+            activityActor.kind,
+            actorWording(activityActor, { name: activity.userName }),
+          ],
+          [
+            auditActor.kind,
+            actorWording(auditActor, {
+              name: await accountName(t, audit.actorUserId),
+            }),
+          ],
+        ];
+      }
+
+      // The control: before the deletion, both rows name the person.
+      expect(await worded()).toEqual([
+        ["agent", "Claude Code, for Sara Malik, approved on phone"],
+        ["agent", "Claude Code, for Sara Malik, approved on phone"],
+      ]);
+
+      await new UserMutationService(t.adapter, silentLogger).deleteUser(
+        PERSON.id
+      );
+
+      // The person is gone from both; the kind and the agent's name stay.
+      expect(await worded()).toEqual([
+        ["agent", "Claude Code, for Deleted user, approved on phone"],
+        ["agent", "Claude Code, for Deleted user, approved on phone"],
+      ]);
     });
 
     it("records a deployment's run by host and commit, on both trails", async () => {
@@ -446,11 +644,24 @@ describe.each(getConfiguredTestDialects())(
         "another agent"
       );
       await createAs(t, undefined, "by hand");
+      // An agent whose name was dropped (it held a credential) is still an
+      // agent: its session was kept.
+      await createAs(
+        t,
+        { door: "command", agent: { name: TOKEN, sessionId: "s-dropped" } },
+        "name dropped"
+      );
       // The feed authorizes each row's document as its reader: the person
       // reads the collection by a grant, as a reader on a real site would.
       await grantTo(t, PERSON.id, "read", ["posts"]);
 
-      const feed = (filters: { agentName?: string; agentSessionId?: string }) =>
+      const feed = (filters: {
+        agentName?: string;
+        agentSessionId?: string;
+        agentsOnly?: boolean;
+        agentsFor?: string;
+        door?: string;
+      }) =>
         t
           .getService("activityLogService")
           .getRecentActivity({
@@ -463,13 +674,42 @@ describe.each(getConfiguredTestDialects())(
             result.activities.map(row => [row.entryTitle, row.agentName])
           );
 
-      expect((await feed({})).length).toBe(4);
+      expect((await feed({})).length).toBe(5);
       expect((await feed({ agentName: "Claude Code" })).sort()).toEqual([
         ["first session", "Claude Code"],
         ["second session", "Claude Code"],
       ]);
       expect(await feed({ agentSessionId: SESSION_ID })).toEqual([
         ["first session", "Claude Code"],
+      ]);
+      // A session asked for in another spelling is the same session.
+      expect(await feed({ agentSessionId: SESSION_ID.toUpperCase() })).toEqual([
+        ["first session", "Claude Code"],
+      ]);
+      // Any agent's rows: the four an agent acted on, the one whose name was
+      // dropped among them, and not the person's own.
+      expect((await feed({ agentsOnly: true })).length).toBe(4);
+      expect(
+        (await feed({ agentsOnly: true })).map(([title]) => title)
+      ).not.toContain("by hand");
+      // The agents that acted for this person, and none for anyone else.
+      expect((await feed({ agentsFor: PERSON.id })).length).toBe(4);
+      expect(await feed({ agentsFor: APPROVER })).toEqual([]);
+      // A key's id is not a person: rows a key made never match `for`, even
+      // when the key's id is asked for.
+      await container
+        .get<ActivityLogService>("activityLogService")
+        .logActivityOrThrow({
+          actorType: "apiKey",
+          userId: "key-for-agents",
+          action: "update",
+          collection: "posts",
+          attribution: { door: "rest-key", agent: { name: "Cursor" } },
+        });
+      expect(await feed({ agentsFor: "key-for-agents" })).toEqual([]);
+      // One door.
+      expect(await feed({ door: "chat-app" })).toEqual([
+        ["another agent", "ChatGPT"],
       ]);
       // Each row says who stood behind it, as the readers draw it.
       const [row] = (

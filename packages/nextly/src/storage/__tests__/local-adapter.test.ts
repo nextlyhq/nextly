@@ -14,6 +14,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { consoleLogger } from "../../shared/types";
 import { isGeneratedStorageKey } from "../adapters/base-adapter";
 import {
+  firstFoundIn,
   LocalStorageAdapter,
   markLocalUploadsRouteLoaded,
   resetLocalAdapterState,
@@ -447,6 +448,170 @@ describe("LocalStorageAdapter", () => {
         await expect(prefixed.exists(escape)).resolves.toBe(false);
       });
     });
+  });
+});
+
+// A site's files kept in the folder an earlier version used stay readable,
+// servable and deletable at their keys until they are moved, and new files
+// go on being written there until a move starts.
+describe("LocalStorageAdapter with a previous folder", () => {
+  let root: string;
+  let current: string;
+  let previous: string;
+  let adapter: LocalStorageAdapter;
+
+  beforeEach(async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), "nextly-local-previous-"));
+    current = path.join(root, ".nextly", "uploads");
+    previous = path.join(root, "public", "uploads");
+    adapter = new LocalStorageAdapter({
+      basePath: current,
+      baseUrl: "/uploads",
+      previousBasePath: previous,
+    });
+  });
+
+  afterEach(async () => {
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  async function keep(folder: string, key: string, text: string) {
+    await fs.mkdir(path.dirname(path.join(folder, key)), { recursive: true });
+    await fs.writeFile(path.join(folder, key), text);
+  }
+
+  it("reads, serves and finds a file still in the previous folder", async () => {
+    await keep(previous, "2025/01/a.txt", "before");
+    expect((await adapter.read("2025/01/a.txt"))?.toString()).toBe("before");
+    expect(await adapter.exists("2025/01/a.txt")).toBe(true);
+    const opened = await adapter.openForServing("2025/01/a.txt");
+    expect(opened?.size).toBe("before".length);
+    await opened?.handle.close();
+  });
+
+  it("prefers the current folder's file to the previous one's", async () => {
+    await keep(previous, "k.txt", "old");
+    await keep(current, "k.txt", "new");
+    expect((await adapter.read("k.txt"))?.toString()).toBe("new");
+  });
+
+  it("deletes a key from both folders", async () => {
+    await keep(previous, "k.txt", "old");
+    await keep(current, "k.txt", "new");
+    await adapter.delete("k.txt");
+    expect(await fileExists(path.join(previous, "k.txt"))).toBe(false);
+    expect(await fileExists(path.join(current, "k.txt"))).toBe(false);
+  });
+
+  it("lists both folders once per key, leaving out the location record", async () => {
+    await keep(previous, "a.txt", "1");
+    await keep(previous, "b.txt", "2");
+    await keep(current, "b.txt", "2");
+    await keep(current, ".location", "moved");
+    const listed: string[] = [];
+    for await (const entry of adapter.list()) listed.push(entry.path);
+    expect(listed.sort()).toEqual(["a.txt", "b.txt"]);
+  });
+
+  it("writes to the previous folder while it holds files and no move has started", async () => {
+    await keep(previous, "2025/01/a.txt", "before");
+    const result = await adapter.upload(Buffer.from("x"), {
+      filename: "new.txt",
+      mimeType: "text/plain",
+    });
+    expect(await fileExists(path.join(previous, result.path))).toBe(true);
+  });
+
+  it("writes to the current folder on a site with nothing in the previous one", async () => {
+    const result = await adapter.upload(Buffer.from("x"), {
+      filename: "new.txt",
+      mimeType: "text/plain",
+    });
+    expect(await fileExists(path.join(current, result.path))).toBe(true);
+    expect(await fileExists(previous)).toBe(false);
+  });
+
+  it("writes where the location record says, once a move has started or been reversed", async () => {
+    await keep(previous, "2025/01/a.txt", "before");
+    await keep(current, ".location", "moved\n");
+    const moved = await adapter.upload(Buffer.from("x"), {
+      filename: "n.txt",
+      mimeType: "text/plain",
+    });
+    expect(await fileExists(path.join(current, moved.path))).toBe(true);
+
+    await keep(current, ".location", "moved-back\n");
+    const back = await adapter.upload(Buffer.from("x"), {
+      filename: "n.txt",
+      mimeType: "text/plain",
+    });
+    expect(await fileExists(path.join(previous, back.path))).toBe(true);
+  });
+
+  it("adds the uploads folder to .gitignore, unless a folder above it is ignored", async () => {
+    resetLocalAdapterState();
+    await fs.writeFile(path.join(root, ".gitignore"), "node_modules/\n");
+    await adapter.upload(Buffer.from("x"), {
+      filename: "a.txt",
+      mimeType: "text/plain",
+    });
+    expect(await fs.readFile(path.join(root, ".gitignore"), "utf8")).toContain(
+      "\n.nextly/uploads/\n"
+    );
+
+    resetLocalAdapterState();
+    await fs.writeFile(path.join(root, ".gitignore"), "/.nextly/\n");
+    await adapter.upload(Buffer.from("x"), {
+      filename: "b.txt",
+      mimeType: "text/plain",
+    });
+    expect(await fs.readFile(path.join(root, ".gitignore"), "utf8")).toBe(
+      "/.nextly/\n"
+    );
+  });
+
+  it("keeps a folder's real path once read, and so refuses a file once the folder is swapped for a link elsewhere", async () => {
+    await keep(current, "a.txt", "inside");
+    const first = await adapter.openForServing("a.txt");
+    expect(first).not.toBeNull();
+    await first?.handle.close();
+
+    // The folder becomes a link to another one holding a file of the same name.
+    const elsewhere = path.join(root, "elsewhere");
+    await keep(elsewhere, "a.txt", "outside");
+    await fs.rm(current, { recursive: true });
+    await fs.symlink(elsewhere, current);
+
+    expect(await adapter.openForServing("a.txt")).toBeNull();
+  });
+
+  it("asks the current folder again when both miss, as a move publishes there before it removes the original", async () => {
+    const asked: string[] = [];
+    // The current folder is asked before the copy arrives, the previous one
+    // after the original left: present throughout, missed by both.
+    let published = false;
+    const found = await firstFoundIn([current, previous], async folder => {
+      asked.push(folder);
+      if (folder === previous) published = true;
+      return folder === current && published ? "found" : null;
+    });
+    expect(found).toBe("found");
+    expect(asked).toEqual([current, previous, current]);
+  });
+
+  it("asks a single folder once", async () => {
+    let asks = 0;
+    const found = await firstFoundIn([current], async () => {
+      asks++;
+      return null;
+    });
+    expect(found).toBeNull();
+    expect(asks).toBe(1);
+  });
+
+  it("never serves the location record", async () => {
+    await keep(current, ".location", "moved");
+    expect(await adapter.openForServing(".location")).toBeNull();
   });
 });
 

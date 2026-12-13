@@ -333,3 +333,70 @@ describe("each row's search value", () => {
     expect(new Set(values).size).toBe(values.length);
   });
 });
+
+describe("plugins' person's-menu items past the menu's two", () => {
+  const menuPlugin = (name: string, item: Record<string, unknown>) =>
+    ({
+      name,
+      collections: [],
+      header: {
+        place: "menu",
+        item: { id: `${name}.user-menu`, icon: "Puzzle", ...item },
+      },
+    }) as unknown as PluginMetadata;
+  const support = menuPlugin("@acme/support", {
+    label: "Support desk",
+    to: "/admin/plugins/acme-support",
+  });
+  const status = menuPlugin("@acme/status", {
+    label: "Status page",
+    to: "https://status.example.com",
+  });
+  const backup = menuPlugin("@acme/backup", {
+    label: "Back up now",
+    action: { run: { method: "POST", path: "/backup" } },
+  });
+  const report = menuPlugin("@acme/report", {
+    label: "Report a problem",
+    to: "https://report.example.com",
+  });
+  const movedRows = (plugins: PluginMetadata[]) =>
+    paletteResults(sources({ plugins })).actions.filter(row =>
+      row.id.startsWith("action:plugin-menu:")
+    );
+
+  it("offers none while two or fewer are placed: those stay in the person's menu", () => {
+    expect(movedRows([support, status])).toEqual([]);
+  });
+
+  it("offers the third and later as actions, in plugin order, after the help links", () => {
+    const results = paletteResults(
+      sources({ plugins: [support, status, backup, report] })
+    );
+    expect(labels(results.actions)).toEqual([
+      "Open documentation",
+      "GitHub",
+      "Discord",
+      "Back up now",
+      "Report a problem",
+    ]);
+  });
+
+  it("runs an action item as the menu does, and opens a link item where it leads", () => {
+    const [action, link] = movedRows([support, status, backup, report]);
+    expect(action.pluginAction).toMatchObject({
+      plugin: "@acme/backup",
+      id: "@acme/backup.user-menu",
+      action: { run: { method: "POST", path: "/backup" } },
+    });
+    expect(action.href).toBeUndefined();
+    expect(link.pluginAction).toBeUndefined();
+    expect(link.href).toBe("https://report.example.com");
+    expect(link.external).toBe(true);
+  });
+
+  it("finds a moved item by its plugin's name too", () => {
+    const [action] = movedRows([support, status, backup]);
+    expect(action.keywords).toContain("@acme/backup");
+  });
+});

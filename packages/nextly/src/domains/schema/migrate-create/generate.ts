@@ -2059,7 +2059,19 @@ async function readTranslationRecords(
   snapshotSays: boolean;
   signOfTranslation: boolean;
 }> {
-  const fileHistory = await readCompanionHistory(args.migrationsDir);
+  // A table the previous snapshot holds with no list of translated columns leaves the answer to
+  // whether its companion is there to the files (`previousTranslation`), so the files' answer is
+  // checked against the snapshots for it: a companion dropped with its entity by a delete since
+  // is gone, though no companion file says so, and the entity made again under the same table
+  // starts with none (`readCompanionHistory`).
+  const unlisted = new Set(
+    (previous?.snapshot.tables ?? [])
+      .filter(table => table.localizedColumns === undefined)
+      .map(table => table.name)
+  );
+  const fileHistory = await readCompanionHistory(args.migrationsDir, {
+    recheck: mainTable => unlisted.has(mainTable),
+  });
   const snapshotSays = recordsTranslatedFields(previous);
   const signOfTranslation = fileHistory.anyFile || declaredTranslated(previous);
   return {

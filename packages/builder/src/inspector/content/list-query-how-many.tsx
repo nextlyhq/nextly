@@ -11,7 +11,7 @@ import { listPageCount, NAMED_QUERY_TEXT } from "@nextlyhq/blocks-engine";
 import { Input, Label, Switch } from "@nextlyhq/ui";
 import * as React from "react";
 
-import { useStoredDraft } from "../../stored-draft";
+import { useStoredDraft } from "../../store/stored-draft";
 
 import type { ContentServices, ListEntriesCount } from "./content-controls";
 import { readBound } from "./list-query-model";

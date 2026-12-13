@@ -7,10 +7,11 @@ import type {
 
 import {
   computeHiddenHeaderButtons,
-  headerControlsSettled,
   pluginHeaderItems,
   pluginItemPlace,
   pluginUserMenuItems,
+  splitPluginUserMenuItems,
+  type PluginUserMenuEntry,
 } from "./header-visibility";
 
 function plugin(
@@ -61,29 +62,34 @@ describe("computeHiddenHeaderButtons", () => {
   });
 });
 
-describe("headerControlsSettled", () => {
-  const ANSWERED = { workspace: false, permissions: false };
+describe("splitPluginUserMenuItems", () => {
+  const entry = (label: string): PluginUserMenuEntry => ({
+    plugin: `@acme/${label}`,
+    id: `${label}.user-menu`,
+    label,
+    icon: "Puzzle",
+    to: "/x",
+  });
+  const labels = (items: readonly PluginUserMenuEntry[]) =>
+    items.map(item => item.label);
 
-  it("is unsettled while the workspace answer is pending, Inbox or not", () => {
-    expect(headerControlsSettled({ ...ANSWERED, workspace: true }, true)).toBe(
-      false
-    );
-    expect(headerControlsSettled({ ...ANSWERED, workspace: true }, false)).toBe(
-      false
-    );
+  it("keeps one or two items in the person's menu and moves none to Help", () => {
+    for (const handed of [[entry("a")], [entry("a"), entry("b")]]) {
+      const { menu, help } = splitPluginUserMenuItems(handed);
+      expect(labels(menu)).toEqual(labels(handed));
+      expect(help).toEqual([]);
+    }
   });
 
-  it("waits on the permissions only where the Inbox may be offered", () => {
-    expect(
-      headerControlsSettled({ ...ANSWERED, permissions: true }, true)
-    ).toBe(false);
-    expect(
-      headerControlsSettled({ ...ANSWERED, permissions: true }, false)
-    ).toBe(true);
-  });
-
-  it("is settled once both answers are in", () => {
-    expect(headerControlsSettled(ANSWERED, true)).toBe(true);
+  it("keeps the first two in the menu and moves the rest to Help, in order", () => {
+    const { menu, help } = splitPluginUserMenuItems([
+      entry("a"),
+      entry("b"),
+      entry("c"),
+      entry("d"),
+    ]);
+    expect(labels(menu)).toEqual(["a", "b"]);
+    expect(labels(help)).toEqual(["c", "d"]);
   });
 });
 
@@ -158,7 +164,7 @@ describe("where a plugin's own item is drawn", () => {
     ).toEqual(["Run"]);
   });
 
-  it("orders several items in one place by plugin order, then label", () => {
+  it("orders several items in one place by plugin order, then as the plugins are registered", () => {
     const ordered = (name: string, order: number | undefined, label: string) =>
       ({
         name,
@@ -173,7 +179,7 @@ describe("where a plugin's own item is drawn", () => {
         ordered("@acme/b", undefined, "Beta"),
         ordered("@acme/d", 5, "Omega"),
       ]).map(item => item.label)
-    ).toEqual(["Omega", "Beta", "Zeta", "Alpha"]);
+    ).toEqual(["Omega", "Zeta", "Beta", "Alpha"]);
   });
 
   it("keeps the configured order for mounted items of equal order", () => {

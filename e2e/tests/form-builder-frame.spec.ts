@@ -11,6 +11,10 @@ import { ownSeat, test } from "./support/test";
 import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
 import { waitForShellAnswers } from "./support/shell-geometry";
+import { deleteFormsAfterThisFile } from "./support/made-forms";
+
+// The forms this file makes go when it ends (`support/made-forms`).
+const made = deleteFormsAfterThisFile();
 
 /** The form editor's pages, by tab label, and the address segment of each. */
 const PAGES: [string, string][] = [
@@ -69,6 +73,7 @@ async function savedForm(page: Page, name: string): Promise<string> {
   await expect(page).toHaveURL(/\/collections\/forms\/(?!create$)[^/]+$/, {
     timeout: 30_000,
   });
+  made.addFromUrl(page.url());
   await expect(saveState(page)).toHaveText("All changes saved");
   return new URL(page.url()).pathname.replace(/^\/admin/, "");
 }

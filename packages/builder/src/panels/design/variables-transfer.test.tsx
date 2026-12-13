@@ -8,6 +8,7 @@
 import {
   compileSiteSheet,
   emitTokenBlocks,
+  MAX_TOKEN_LABEL_LENGTH,
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
 import { Toaster } from "@nextlyhq/ui";
@@ -31,7 +32,7 @@ import {
   vi,
 } from "vitest";
 
-import { labelNotInName } from "../../label-in-name.fixture";
+import { labelNotInName } from "../../shared/label-in-name.fixture";
 import { useVariablesTransfer } from "./variables-transfer";
 
 /** The menu and its dialogs, hosted as the Design panel hosts them. */
@@ -40,12 +41,15 @@ function Host({
   readOnly = false,
   onChange = () => undefined,
   toaster = true,
+  lastGroup,
 }: {
   tokens: SiteTokenSet;
   readOnly?: boolean;
   onChange?: (tokens: SiteTokenSet) => void;
   /** Off where the toaster lives above the panel, as in the editor. */
   toaster?: boolean;
+  /** The colour group the author last opened in the Colours tab. */
+  lastGroup?: string;
 }): React.JSX.Element {
   const latest = React.useRef(tokens);
   const transfer = useVariablesTransfer({
@@ -56,6 +60,10 @@ function Host({
     currentTokens: () => latest.current,
     readOnly,
   });
+  const { noteGroup } = transfer.colours;
+  React.useEffect(() => {
+    if (lastGroup !== undefined) noteGroup(lastGroup);
+  }, [lastGroup, noteGroup]);
   return (
     <>
       <div data-testid="header">{transfer.menu}</div>
@@ -158,7 +166,7 @@ async function openMenu(): Promise<HTMLElement> {
 }
 
 /** The design token export's name: its words, then the format it draws. */
-const EXPORT_TOKENS = "Export design tokens (.json), DTCG 2025.10";
+const EXPORT_TOKENS = "Export variables (.json), DTCG 2025.10";
 
 async function choose(item: string): Promise<void> {
   await openMenu();
@@ -189,15 +197,17 @@ describe("the More design actions menu", () => {
     expect(button.querySelector("svg")).not.toBeNull();
   });
 
-  it("holds the four actions in order, the export's format drawn as a hint and said in its name", async () => {
+  it("holds the four actions in order, then Paste colors… and Style guide, the export's format drawn as a hint and said in its name", async () => {
     render(<Host tokens={WITH_DARK} />);
     const menu = await openMenu();
     const items = within(menu).getAllByRole("menuitem");
     expect(items.map(nameOf)).toEqual([
-      "Import design tokens…",
+      "Import variables…",
       EXPORT_TOKENS,
       "Export for Figma",
       "Copy CSS variables",
+      "Paste colors…",
+      "Style guide",
     ]);
     const tokensItem = items[1] as HTMLElement;
     const hint = tokensItem.querySelector(".nx-design-more__hint");
@@ -228,13 +238,31 @@ describe("the More design actions menu", () => {
     expect(document.activeElement).toBe(button);
   });
 
-  it("leaves Import out for an author who may not change the design", async () => {
+  it("opens Paste colors beside the menu, and gives focus back to the menu's button when it closes", async () => {
+    render(<Host tokens={WITH_DARK} />);
+    const button = screen.getByRole("button", { name: MORE });
+    const menu = await openMenu();
+    fireEvent.click(
+      within(menu).getByRole("menuitem", { name: "Paste colors…" })
+    );
+    const box = await screen.findByRole("dialog", { name: "Paste colors" });
+    expect(within(box).getByLabelText("One color per line")).toBeDefined();
+    fireEvent.keyDown(box, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Paste colors" })).toBeNull()
+    );
+    await waitFor(() => expect(document.activeElement).toBe(button));
+  });
+
+  it("leaves Import and Paste colors out for an author who may not change the design", async () => {
     render(<Host tokens={WITH_DARK} readOnly />);
     const menu = await openMenu();
     expect(within(menu).getAllByRole("menuitem").map(nameOf)).toEqual([
       EXPORT_TOKENS,
       "Export for Figma",
       "Copy CSS variables",
+      // The guide is only looked at, so it stays for a reader.
+      "Style guide",
     ]);
   });
 });
@@ -244,7 +272,7 @@ describe("an export ends with a toast", () => {
     render(<Host tokens={WITH_DARK} />);
     await choose(EXPORT_TOKENS);
     await toastSaying(
-      "Design tokens exported: variables, and dark values in a theme file (2 files)"
+      "Variables exported: variables, and dark values in a theme file (2 files)"
     );
     // Nothing lasting is drawn in the panel: no report, no Dismiss.
     expect(screen.getByTestId("panel").textContent).toBe("");
@@ -262,7 +290,7 @@ describe("an export ends with a toast", () => {
       />
     );
     await choose(EXPORT_TOKENS);
-    await toastSaying("Design tokens exported: variables (1 file)");
+    await toastSaying("Variables exported: variables (1 file)");
   });
 
   it("names the Figma files by mode", async () => {
@@ -325,9 +353,7 @@ describe("What wasn't exported", () => {
       />
     );
     await choose(EXPORT_TOKENS);
-    const toast = await toastSaying(
-      "Design tokens exported: variables (1 file)"
-    );
+    const toast = await toastSaying("Variables exported: variables (1 file)");
     fireEvent.click(
       within(toast).getByRole("button", { name: "What wasn't exported" })
     );
@@ -425,7 +451,7 @@ function aMinutePasses(): void {
 }
 
 describe("an import refused in part", () => {
-  it("keeps its message until it is dismissed, naming each refused value and why", async () => {
+  it("keeps its message in the panel until it is dismissed, naming each skipped value and why", async () => {
     onATestClock();
     const onChange = vi.fn();
     render(<Host tokens={WITH_DARK} onChange={onChange} />);
@@ -441,19 +467,20 @@ describe("an import refused in part", () => {
     });
     fireEvent.click(within(preview).getByRole("button", { name: "Import" }));
     expect(onChange).toHaveBeenCalledTimes(1);
-    const toast = await toastSaying(
-      "Imported 1 variable. 1 value was refused:"
+    const notice = await within(screen.getByTestId("panel")).findByRole(
+      "group",
+      { name: "Imported 1 variable. 1 value was skipped:" }
     );
-    expect(within(toast).getByText(/"motion\.ease"/).textContent).toMatch(
+    expect(within(notice).getByText(/"motion\.ease"/).textContent).toMatch(
       /has the type "cubicBezier", which this site has no token kind for/
     );
 
     // Long after a toast would have gone, it is still there.
     aMinutePasses();
-    expect(toast.isConnected).toBe(true);
+    expect(notice.isConnected).toBe(true);
 
-    fireEvent.click(within(toast).getByRole("button", { name: "Dismiss" }));
-    await waitFor(() => expect(toast.isConnected).toBe(false));
+    fireEvent.click(within(notice).getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(notice.isConnected).toBe(false));
   });
 
   it("lets a clean import's toast go by itself", async () => {
@@ -475,12 +502,15 @@ describe("an import refused in part", () => {
     await waitFor(() => expect(toast.isConnected).toBe(false));
   });
 
-  it("keeps a file it could not read on screen too, with the reason", async () => {
+  it("keeps a file it could not read in the panel too, with the reason", async () => {
     render(<Host tokens={WITH_DARK} />);
     await chooseFile("broken.json", "{");
-    const toast = await toastSaying(/not valid JSON/);
+    const notice = await within(screen.getByTestId("panel")).findByRole(
+      "group",
+      { name: /can't be read/ }
+    );
     expect(
-      within(toast).getByRole("button", { name: "Dismiss" })
+      within(notice).getByRole("button", { name: "Dismiss" })
     ).toBeDefined();
   });
 });
@@ -571,5 +601,236 @@ describe("Copy CSS variables", () => {
     render(<Host tokens={WITH_DARK} readOnly />);
     await choose("Copy CSS variables");
     await toastSaying(/CSS variables copied/);
+  });
+});
+
+/** A kit as people have one: names with spaces, string colors, groups. */
+const KIT = JSON.stringify({
+  Brand: {
+    "Yellow 50": { $type: "color", $value: "#FFFBE0" },
+    "Deep Blue": { $type: "color", $value: "rgb(30 64 175)" },
+  },
+  "Accent Pink": { $type: "color", $value: "hsl(330 80% 60%)" },
+  "bad one": { $type: "color", $value: "not a color" },
+});
+
+/** A site with two color groups of its own. */
+const GROUPED: SiteTokenSet = {
+  tokens: [
+    {
+      name: "color.ink",
+      kind: "color",
+      group: "Basics",
+      values: { light: "#111111" },
+    },
+    {
+      name: "color.sun",
+      kind: "color",
+      group: "Warm",
+      values: { light: "#ffcc00" },
+    },
+  ],
+};
+
+const SKIPPED_LINE =
+  "bad one: “not a color” isn't a color. Use a name like Brand blue and a value like #1E40AF.";
+
+/** The import preview once a file is chosen. */
+async function previewOf(text: string): Promise<HTMLElement> {
+  await chooseFile("kit.tokens.json", text);
+  return screen.findByRole("dialog", { name: "Import variables" });
+}
+
+/** Pick an option in the preview's group menu. */
+async function putInto(preview: HTMLElement, group: string): Promise<void> {
+  fireEvent.pointerDown(
+    within(preview).getByRole("combobox", {
+      name: "Put colors without a group in:",
+    }),
+    { button: 0, ctrlKey: false, pointerType: "mouse" }
+  );
+  fireEvent.click(await screen.findByRole("option", { name: group }));
+}
+
+describe("importing a kit with grouped colors", () => {
+  it("shows each new group of the file with its colors, marked as new", async () => {
+    render(<Host tokens={GROUPED} />);
+    const preview = await previewOf(KIT);
+    const brand = within(preview).getByRole("listitem", { name: /^Brand/ });
+    expect(within(brand).getByText("New group")).toBeDefined();
+    expect(within(brand).getByText("Yellow 50, Deep Blue")).toBeDefined();
+  });
+
+  it("asks where colors without a group go: the kit's groups, the file's, and New group…", async () => {
+    render(<Host tokens={GROUPED} />);
+    const preview = await previewOf(KIT);
+    const asked = within(preview).getByRole("region", {
+      name: "Colors without a group",
+    });
+    expect(within(asked).getByText("Accent Pink")).toBeDefined();
+    const menu = within(asked).getByRole("combobox", {
+      name: "Put colors without a group in:",
+    });
+    // It starts on the kit's last group, where such a color always landed.
+    expect(menu.textContent).toBe("Warm");
+    fireEvent.pointerDown(menu, {
+      button: 0,
+      ctrlKey: false,
+      pointerType: "mouse",
+    });
+    const options = await screen.findAllByRole("option");
+    expect(options.map(option => option.textContent)).toEqual([
+      "Basics",
+      "Warm",
+      "Brand",
+      "New group…",
+    ]);
+  });
+
+  it("starts the question on the group last opened in the Colours tab", async () => {
+    render(<Host tokens={GROUPED} lastGroup="Basics" />);
+    const preview = await previewOf(KIT);
+    expect(
+      within(preview).getByRole("combobox", {
+        name: "Put colors without a group in:",
+      }).textContent
+    ).toBe("Basics");
+  });
+
+  it("puts them in the group chosen, as one change", async () => {
+    const onChange = vi.fn();
+    render(<Host tokens={GROUPED} onChange={onChange} />);
+    const preview = await previewOf(KIT);
+    await putInto(preview, "Basics");
+    fireEvent.click(within(preview).getByRole("button", { name: "Import" }));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    const stored = onChange.mock.calls[0]?.[0] as SiteTokenSet;
+    const pink = stored.tokens.find(token => token.label === "Accent Pink");
+    expect(pink?.group).toBe("Basics");
+    expect(
+      stored.tokens.find(token => token.label === "Yellow 50")?.group
+    ).toBe("Brand");
+  });
+
+  it("makes a new group from a name typed for it, and waits for the name", async () => {
+    const onChange = vi.fn();
+    render(<Host tokens={GROUPED} onChange={onChange} />);
+    const preview = await previewOf(KIT);
+    await putInto(preview, "New group…");
+    const importing = within(preview).getByRole("button", { name: "Import" });
+    expect(importing).toHaveProperty("disabled", true);
+    fireEvent.change(
+      within(preview).getByRole("textbox", { name: "Group name" }),
+      {
+        target: { value: "Accents" },
+      }
+    );
+    fireEvent.click(importing);
+    const stored = onChange.mock.calls[0]?.[0] as SiteTokenSet;
+    expect(
+      stored.tokens.find(token => token.label === "Accent Pink")?.group
+    ).toBe("Accents");
+  });
+
+  it("asks nothing where no group could be offered, and imports at once", async () => {
+    const onChange = vi.fn();
+    render(<Host tokens={{ tokens: [] }} onChange={onChange} />);
+    const preview = await previewOf(
+      JSON.stringify({ "Accent Pink": { $type: "color", $value: "#e85c9f" } })
+    );
+    expect(
+      within(preview).queryByRole("region", { name: "Colors without a group" })
+    ).toBeNull();
+    fireEvent.click(within(preview).getByRole("button", { name: "Import" }));
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
+  it("lists the colors it asks nothing about, by name", async () => {
+    render(<Host tokens={{ tokens: [] }} />);
+    const preview = await previewOf(
+      JSON.stringify({ "Accent Pink": { $type: "color", $value: "#e85c9f" } })
+    );
+    const colors = within(preview).getByRole("listitem", { name: "Colors" });
+    expect(within(colors).getByText("Accent Pink")).toBeDefined();
+  });
+
+  it("takes a new group's name only where it can be stored", async () => {
+    render(<Host tokens={GROUPED} />);
+    const preview = await previewOf(KIT);
+    await putInto(preview, "New group…");
+    const name = within(preview).getByRole("textbox", { name: "Group name" });
+    expect(name).toHaveProperty("maxLength", MAX_TOKEN_LABEL_LENGTH);
+    fireEvent.change(name, {
+      target: { value: "g".repeat(MAX_TOKEN_LABEL_LENGTH + 1) },
+    });
+    expect(
+      within(preview).getByRole("button", { name: "Import" })
+    ).toHaveProperty("disabled", true);
+  });
+
+  it("asks nothing when every new color has a group", async () => {
+    render(<Host tokens={GROUPED} />);
+    const preview = await previewOf(
+      JSON.stringify({ Brand: { Blue: { $type: "color", $value: "#00f" } } })
+    );
+    expect(
+      within(preview).queryByRole("combobox", {
+        name: "Put colors without a group in:",
+      })
+    ).toBeNull();
+  });
+});
+
+describe("a value an import can't take", () => {
+  it("says what would work in the preview, with an example", async () => {
+    render(<Host tokens={GROUPED} />);
+    const preview = await previewOf(KIT);
+    expect(within(preview).getByText(SKIPPED_LINE)).toBeDefined();
+  });
+
+  it("stays in the panel after the import until it is dismissed", async () => {
+    onATestClock();
+    render(<Host tokens={GROUPED} />);
+    const preview = await previewOf(KIT);
+    fireEvent.click(within(preview).getByRole("button", { name: "Import" }));
+    const panel = screen.getByTestId("panel");
+    const head = "Imported 3 variables. 1 value was skipped:";
+    const notice = await within(panel).findByRole("group", { name: head });
+    expect(within(notice).getByText(SKIPPED_LINE)).toBeDefined();
+    // Drawn in the live region that was there before it.
+    expect(within(panel).getByRole("status").contains(notice)).toBe(true);
+    aMinutePasses();
+    expect(notice.isConnected).toBe(true);
+    fireEvent.click(within(notice).getByRole("button", { name: "Dismiss" }));
+    expect(within(panel).queryByRole("group", { name: head })).toBeNull();
+    // Focus goes back to the menu the import came from.
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: MORE })
+    );
+  });
+
+  it("is cleared when the next import starts", async () => {
+    render(<Host tokens={GROUPED} />);
+    const preview = await previewOf(KIT);
+    fireEvent.click(within(preview).getByRole("button", { name: "Import" }));
+    const panel = screen.getByTestId("panel");
+    const first = "Imported 3 variables. 1 value was skipped:";
+    await within(panel).findByRole("group", { name: first });
+    await choose("Import variables…");
+    expect(within(panel).queryByRole("group", { name: first })).toBeNull();
+    // A second import's own messages are its alone.
+    const second = await previewOf(
+      JSON.stringify({
+        Good: { $type: "color", $value: "#00f" },
+        "Other bad": { $type: "color", $value: "nope" },
+      })
+    );
+    expect(within(second).queryByText(SKIPPED_LINE)).toBeNull();
+    fireEvent.click(within(second).getByRole("button", { name: "Import" }));
+    const notice = await within(panel).findByRole("group", {
+      name: "Imported 1 variable. 1 value was skipped:",
+    });
+    expect(within(notice).queryByText(SKIPPED_LINE)).toBeNull();
+    expect(within(notice).getByText(/^Other bad: “nope”/)).toBeDefined();
   });
 });

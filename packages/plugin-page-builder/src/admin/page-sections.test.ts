@@ -144,6 +144,18 @@ describe("pageSections", () => {
     ]);
   });
 
+  it("reads a heading's line break as a space in its first line", () => {
+    // The list shows the line on one row and names the section with it, so
+    // a break the author typed reads as the space between its words.
+    const sections = sectionsOf(
+      page([block("a", "core/heading", { text: "YOUR WORKING\nPARTNER." })])
+    );
+
+    expect(sections.map(({ firstLine }) => firstLine)).toEqual([
+      "YOUR WORKING PARTNER.",
+    ]);
+  });
+
   it("lists only the sections the preview draws, numbered as drawn", () => {
     // A condition is decided per visitor at render time, so the preview, like
     // the published renderer, leaves the section out. Numbering it here would

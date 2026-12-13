@@ -68,8 +68,10 @@ export const en = {
   "nextly.places.document.content": "Content",
   "nextly.places.unavailable": "This part of the page couldn't be loaded.",
   // A contributed tab's name as a screen reader hears it while the tab shows
-  // a count: its label, then what the count means in words.
-  "nextly.places.tabWithBadge": "{tab} ({badge})",
+  // a count: what it shows, its label and the count as drawn, then what the
+  // count means in words. It begins with what is shown, so a person naming
+  // the tab by what they see reaches it.
+  "nextly.places.tabWithBadge": "{tab} {count}, {badge}",
   // A tab's count past what is drawn in full.
   "nextly.places.tabBadgeOverflow": "{count}+",
   // The page's own tab, beside a plugin's: every section of Account settings.
@@ -94,4 +96,28 @@ export const en = {
   "nextly.account.languageHint":
     "The language the admin is shown in for you. Follow the browser to use your browser's language when the admin has it.",
   "nextly.account.notifications": "Notifications",
+  // The Password section: changing one's own password, or, for an account
+  // with none set, that there is none to change. The new password's own rule messages are the
+  // shared password rule's, as every admin form that sets a password shows.
+  "nextly.account.passwordIntro":
+    "Changing your password signs you out everywhere, this browser included.",
+  "nextly.account.currentPassword": "Current password",
+  "nextly.account.newPassword": "New password",
+  "nextly.account.newPasswordHint":
+    "At least {min} characters, and not a commonly used password.",
+  "nextly.account.confirmPassword": "New password again",
+  "nextly.account.currentPasswordRequired": "Enter your current password.",
+  "nextly.account.currentPasswordWrong": "That isn't your current password.",
+  "nextly.account.confirmPasswordRequired": "Enter the new password again.",
+  "nextly.account.passwordsDiffer": "The two new passwords don't match.",
+  "nextly.account.passwordRefused":
+    "The site's password rules refused this password. Choose another.",
+  "nextly.account.changePassword": "Change password",
+  "nextly.account.changingPassword": "Changing…",
+  "nextly.account.passwordChanged":
+    "Your password was changed, and every session was signed out. Sign in with your new password.",
+  "nextly.account.passwordChangeFailed": "Your password could not be changed.",
+  "nextly.account.goToSignIn": "Go to sign in",
+  "nextly.account.noPassword":
+    "This account has no password set, so there is none to change here. If you sign in with single sign-on, you don't need one.",
 } as const;

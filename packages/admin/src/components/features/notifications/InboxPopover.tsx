@@ -2,13 +2,18 @@
 
 /**
  * The Inbox's popover: headed "Inbox", with "Mark all read" for the tab shown,
- * two tabs, "For you" and "Alerts", each with its unread count, and each tab's
- * newest items.
+ * two tabs, "For you" with its unread count and "Alerts" with its open alerts,
+ * and each tab's newest items. Alerts lists only the alerts still open, read
+ * or not: a fixed alert leaves it.
  *
  * It opens on Alerts while Alerts has unread items, and on For you otherwise,
  * since an unread alert is the likelier reason the count rose. The tab is
  * chosen once per opening, so marking items read while it is open never moves
  * the person to the other tab. Showing items marks none of them read.
+ *
+ * At its foot, "Open Inbox" leads to the Inbox page, where every item is
+ * kept, paged and filtered, and "Settings" to the person's notification
+ * settings; following either closes the popover.
  *
  * @module components/features/notifications/InboxPopover
  */
@@ -17,11 +22,15 @@ import { Content, List, Root, Trigger } from "@radix-ui/react-tabs";
 import type { JSX } from "react";
 import { useState } from "react";
 
+import { Link } from "@admin/components/ui/link";
+import { ROUTES } from "@admin/constants/routes";
 import { cn } from "@admin/lib/utils";
 
 import { InboxRow } from "./InboxRow";
 import type { InboxCounts, InboxTab } from "./notices-api";
+import { NOTIFICATION_SETTINGS_HREF } from "./settings/notification-settings-href";
 import {
+  tabCount,
   tabUnread,
   useMarkNoticesRead,
   useNoticeList,
@@ -81,8 +90,10 @@ export function InboxPopover({
   const nothingToMark =
     shown === null || shownUnread === 0 || markRead.isPending;
 
+  // Never wider than the screen beside the rail (72px) it opens from, so on a
+  // phone its header and the ends of its rows stay on screen.
   return (
-    <div className="flex max-h-[480px] w-96 flex-col">
+    <div className="flex max-h-[480px] w-96 max-w-[calc(100vw-5rem)] flex-col">
       <div className="flex items-center justify-between gap-2 px-4 pb-2 pt-3">
         <h2 id={headingId} className="text-sm font-semibold">
           Inbox
@@ -97,7 +108,11 @@ export function InboxPopover({
           className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
           onClick={() => {
             if (!nothingToMark && shown !== null) {
-              markRead.mutate({ all: true, tab: shown });
+              markRead.mutate({
+                all: true,
+                tab: shown,
+                ...(shown === "alerts" ? { open: true } : {}),
+              });
             }
           }}
         >
@@ -127,7 +142,7 @@ export function InboxPopover({
                 className="inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary data-[state=active]:bg-muted data-[state=active]:text-foreground"
               >
                 {label}{" "}
-                <TabCount tab={tab} count={tabUnread(counts.data, tab)} />
+                <TabCount tab={tab} count={tabCount(counts.data, tab)} />
               </Trigger>
             ))}
           </List>
@@ -146,14 +161,33 @@ export function InboxPopover({
           ))}
         </Root>
       )}
+      <div className="flex items-center border-t border-border px-4 py-2">
+        {/* In the text's own colour, not the brand's: a site's primary
+            colour is its own choice, and need not read at AA as small text. */}
+        <Link
+          href={ROUTES.INBOX}
+          onClick={onFollowLink}
+          className="rounded-sm text-sm font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          Open Inbox <span aria-hidden="true">→</span>
+        </Link>
+        <Link
+          href={NOTIFICATION_SETTINGS_HREF}
+          onClick={onFollowLink}
+          className="ml-auto rounded-sm text-sm text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          Settings
+        </Link>
+      </div>
     </div>
   );
 }
 
 /**
- * A tab's unread count, drawn beside its name and part of it, so the tab is
- * named, say, "Alerts 1 unread". Alerts draws its count in the danger status's
- * colors, as the Inbox button's own count is drawn.
+ * A tab's count, drawn beside its name and part of it, so the tab is named,
+ * say, "For you 2 unread" or "Alerts 1 open": For you counts its unread
+ * items, Alerts its alerts still open, read or not. Alerts draws its count in
+ * the danger status's colors, as the Inbox button's own count is drawn.
  */
 function TabCount({
   tab,
@@ -173,7 +207,7 @@ function TabCount({
       )}
     >
       {count > 99 ? "99+" : count}
-      <span className="sr-only"> unread</span>
+      <span className="sr-only">{tab === "alerts" ? " open" : " unread"}</span>
     </span>
   );
 }

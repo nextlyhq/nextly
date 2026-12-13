@@ -1,11 +1,11 @@
 # Nextly Monorepo: Agent Guide
 
-Nextly is an open-source, Next.js-native content platform: a CMS and a Visual
-Page Builder. Users define
-content schema in TypeScript (code-first) or visually (the Schema Builder), and
-it runs inside their own Next.js app with their own database (Postgres, MySQL,
-or SQLite via Drizzle ORM). This repository is the pnpm + Turborepo monorepo
-for all published packages. Status: alpha, all packages version in lockstep.
+Nextly is an open-source Next.js CMS with a visual page builder. It runs inside
+your Next.js app, keeps content in your own database, and is MIT licensed and
+in alpha. Users define content schema in TypeScript (code-first) or visually
+(the Schema Builder), and the database is Postgres, MySQL, or SQLite via
+Drizzle ORM. This repository is the pnpm + Turborepo monorepo for all
+published packages; all packages version in lockstep.
 
 Codex reads this file, and Claude Code reads `CLAUDE.md`, a copy of it that
 `pnpm instructions:sync` writes beside every `AGENTS.md` and
@@ -180,7 +180,7 @@ budget, the overrides and each operating system's caveats: the
   `storage-s3`, `storage-vercel-blob`, `storage-uploadthing`,
   `plugin-accounts`, `plugin-commerce`, `plugin-form-builder`, `plugin-mcp`, `plugin-page-builder`,
   `plugin-seo`,
-  `plugin-sdk`,
+  `plugin-sdk`, `mcp`,
   `blocks-engine`, `blocks-react`, `builder`,
   `create-nextly-app`, `eslint-config`, `eslint-plugin`, `module-specifiers`,
   `prettier-config`, `tsconfig`,

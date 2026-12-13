@@ -51,12 +51,18 @@ import {
   compositionRefusal,
   nodeForComponentEntry,
   placementTypesOf,
+  startingForPlace,
   type BlockInsertEntry,
   type ComponentInsertEntry,
   type SavedComponent,
   type SavedPattern,
 } from "./inserter";
 import { asksForSlider } from "./inserter-palette";
+import {
+  readChildWidth,
+  type LayoutTiers,
+  type LayoutValues,
+} from "../../styles/plain-layout";
 import { applyOp, type BuilderOp } from "../../ops";
 
 const base = {
@@ -263,9 +269,12 @@ describe("catalogFrom", () => {
     expect(placed("core/list")).toEqual({ kind: "unordered", items: [""] });
     // The citation stays empty too.
     expect(placed("core/quote")).toEqual({ text: "" });
+    // Its icon's place is stored as its default, After, as its type is; no
+    // icon is chosen, so it draws as a plain button.
     expect(placed("core/button")).toEqual({
       label: "Get started",
       type: "button",
+      iconPlace: "after",
     });
   });
 
@@ -2426,5 +2435,111 @@ describe("Gallery in the core catalog's search", () => {
 
   it("is found by grid, the word for what it is", () => {
     expect(gallery("grid").length).toBeGreaterThan(0);
+  });
+});
+
+/** A node's own base values as text, as the Style panel reads them. */
+function asText(node: BlockNode | undefined): LayoutValues {
+  const values: Record<string, string> = {};
+  for (const [property, value] of Object.entries(
+    node?.styles?.base?.base ?? {}
+  )) {
+    values[property] =
+      typeof value === "string" ? value : JSON.stringify(value);
+  }
+  return values as LayoutValues;
+}
+
+describe("startingForPlace", () => {
+  /** A block's stored base values, read as the Style panel reads them. */
+  function tiersOf(node: BlockNode): LayoutTiers {
+    const values = asText(node);
+    return {
+      order: ["base"],
+      own: () => values,
+      inForce: () => values,
+      beneath: () => ({}),
+    };
+  }
+
+  function box(id: string, styles?: BlockNode["styles"]): BlockNode {
+    return {
+      id,
+      type: "core/box",
+      version: 1,
+      props: {},
+      ...(styles === undefined ? {} : { styles }),
+      slots: { children: [] },
+    } as BlockNode;
+  }
+
+  const ROW = { base: { base: { display: "flex" } } };
+  const at = { parentId: "row", slot: "children", index: 0 } as const;
+  const pageOf = (parent: BlockNode): BlockDocument =>
+    ({ formatVersion: 1, kind: "page", nodes: [parent] }) as BlockDocument;
+
+  it("starts a Box added inside a row as Fill, so boxes side by side share it", () => {
+    const placed = startingForPlace(box("new"), at, pageOf(box("row", ROW)));
+    // Read back by the panel's own rule, under the row: Fill.
+    expect(readChildWidth(tiersOf(placed), "base", "row")).toEqual({
+      choice: "fill",
+    });
+    // Only its style: the node is otherwise the one made.
+    expect(placed.id).toBe("new");
+    expect(placed.slots).toEqual({ children: [] });
+  });
+
+  it("starts a Box in a reversed row as Fill too", () => {
+    const reversed = {
+      base: { base: { display: "flex", flexDirection: "row-reverse" } },
+    };
+    const placed = startingForPlace(
+      box("new"),
+      at,
+      pageOf(box("row", reversed))
+    );
+    expect(readChildWidth(tiersOf(placed), "base", "row")).toEqual({
+      choice: "fill",
+    });
+  });
+
+  it.each([
+    ["a Stack", undefined],
+    [
+      "a flex column",
+      { base: { base: { display: "flex", flexDirection: "column" } } },
+    ],
+    ["a Grid", { base: { base: { display: "grid" } } }],
+  ])("leaves a Box added inside %s as it was made", (_name, styles) => {
+    const made = box("new");
+    expect(startingForPlace(made, at, pageOf(box("row", styles)))).toBe(made);
+  });
+
+  it("leaves a Box added at the page's top level as it was made", () => {
+    const made = box("new");
+    expect(startingForPlace(made, { index: 0 }, pageOf(box("row", ROW)))).toBe(
+      made
+    );
+  });
+
+  it("leaves any other block added inside a row as it was made", () => {
+    const made = {
+      id: "words",
+      type: "core/paragraph",
+      version: 1,
+      props: {},
+    } as BlockNode;
+    expect(startingForPlace(made, at, pageOf(box("row", ROW)))).toBe(made);
+  });
+
+  it("keeps the made Box's own styles beside the Fill it starts with", () => {
+    const made = box("new", { base: { base: { padding: "1rem" } } });
+    const placed = startingForPlace(made, at, pageOf(box("row", ROW)));
+    expect(placed.styles?.base?.base?.padding).toBe("1rem");
+    // Stored as the panel stores it: a flex share as a number.
+    expect(placed.styles?.base?.base?.flexGrow).toBe(1);
+    expect(readChildWidth(tiersOf(placed), "base", "row").choice).toBe("fill");
+    // The made node is never changed in place.
+    expect(made.styles?.base?.base).toEqual({ padding: "1rem" });
   });
 });

@@ -5,15 +5,16 @@
  * empty mount point in the layout its published pages use, so the editor's
  * frame loads that page and draws the page being edited in it: the site's
  * global stylesheet reaches the canvas exactly as it reaches the published
- * page. Where the route cannot be shown, the canvas draws on the editor's own
- * blank page and a note above it says why.
+ * page. While the route's page is on its way, a loader stands in its place;
+ * where the route cannot be shown, the canvas draws on the editor's own blank
+ * page and a note above it says why, with "Try again".
  *
  * Black box like the rest of `e2e/`: no product code is imported.
  */
 import { expect, type Page, type Route } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
-import { canvasFrame, CANVAS_FRAME } from "./support/canvas-frame";
+import { canvasBlock, canvasFrame, CANVAS_FRAME } from "./support/canvas-frame";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
@@ -32,7 +33,14 @@ const BUILDER_URL = /\/admin\/singles\/homepage\/builder\?field=layout$/;
 const CANVAS_ROUTE = "/page-builder-canvas";
 /** What the note says when the route is set but cannot be shown. */
 const FALLBACK_NOTE =
-  "Shown without your site’s header, footer and styles. The site’s canvas page didn’t load. Details";
+  "Shown without your site’s header, footer and styles. The site’s canvas page didn’t load. Try again Details";
+/** What the note says when the site's page took too long to be ready. */
+const TOO_SLOW_NOTE =
+  "Showing your blocks without the site’s styles. The site took too long to answer. Try again Details";
+/** What stands in the page's place while the site's page is on its way. */
+const LOADER = "Loading this site’s styles and components…";
+/** How long the editor waits for the site's page to be ready. */
+const READY_LIMIT_MS = 20_000;
 
 const TEXTS = {
   heading: "A heading on the site",
@@ -103,13 +111,18 @@ function readType(
   ) as Promise<TypeReading>;
 }
 
-async function openBuilder(page: Page): Promise<void> {
+/** Open the homepage in the builder, without waiting for its canvas. */
+async function openBuilderPage(page: Page): Promise<void> {
   await gotoAdmin(page, "/singles/homepage");
   await page
     .locator(PAGE_BUILDER_CARD)
     .getByRole("link", { name: OPEN_BUILDER_ACTION })
     .click();
   await expect(page).toHaveURL(BUILDER_URL);
+}
+
+async function openBuilder(page: Page): Promise<void> {
+  await openBuilderPage(page);
   await expect(
     canvasFrame(page).locator(".nx-canvas").getByText(TEXTS.heading)
   ).toBeVisible({ timeout: 30_000 });
@@ -124,6 +137,44 @@ async function framePage(page: Page): Promise<string> {
 /** The note above the canvas saying it is drawn without the site's layout. */
 function siteLayoutNote(page: Page) {
   return page.locator('[data-canvas-state^="site-layout-"]');
+}
+
+/** The loader standing in the page's place over the canvas frame. */
+function frameLoader(page: Page) {
+  return page.locator("[data-nx-canvas-waiting]").getByText(LOADER);
+}
+
+/**
+ * Every block the page holds, listed in Layers and drawn on the canvas: the
+ * two agree.
+ */
+async function layersAndCanvasAgree(page: Page): Promise<void> {
+  const layers = page.getByRole("button", { name: "Layers", exact: true });
+  if ((await layers.getAttribute("aria-pressed")) !== "true") {
+    await layers.click();
+  }
+  const tree = page.getByRole("tree", { name: "Layers" });
+  for (const node of NODES) {
+    await expect(tree.locator(`[data-nx-layer="${node.id}"]`)).toHaveCount(1);
+    await expect(canvasBlock(page, node.id)).toBeVisible();
+  }
+}
+
+/**
+ * Hold the canvas route's requests back until `release` is called, then let
+ * them through to be served. A request the frame gave up on meanwhile is
+ * simply dropped.
+ */
+async function holdCanvasRoute(page: Page): Promise<() => void> {
+  let release: () => void = () => undefined;
+  const released = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  await answerCanvasRoute(page, async route => {
+    await released;
+    await route.continue();
+  });
+  return release;
 }
 
 /** Answer the canvas route's request with `answer`, for one test. */
@@ -272,5 +323,91 @@ test.describe("the canvas in the site's own layout", () => {
     );
     await expect(siteLayoutNote(page)).toHaveText(FALLBACK_NOTE);
     expect(await framePage(page)).toBe("about:srcdoc");
+  });
+
+  test("stands a loader in the page's place while the site's page is on its way, then draws the page", async ({
+    page,
+  }) => {
+    await seed(page);
+    const release = await holdCanvasRoute(page);
+    await openBuilderPage(page);
+    // Layers already lists the blocks; the canvas says it is loading rather
+    // than showing the site's layout with nothing in it.
+    await expect(frameLoader(page)).toBeVisible();
+    await expect(page.locator(CANVAS_FRAME)).toHaveCSS("visibility", "hidden");
+    await expect(siteLayoutNote(page)).toHaveCount(0);
+
+    release();
+    await expect(
+      canvasFrame(page).locator("[data-nx-canvas-mount] .nx-canvas")
+    ).toHaveCount(1);
+    await expect(frameLoader(page)).toHaveCount(0);
+    await expect(page.locator(CANVAS_FRAME)).toHaveCSS("visibility", "visible");
+    await layersAndCanvasAgree(page);
+  });
+
+  test("draws the blocks without the site's styles when the site takes too long, and Try again loads the site's page", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await seed(page);
+    const release = await holdCanvasRoute(page);
+    await openBuilderPage(page);
+    await expect(frameLoader(page)).toBeVisible();
+
+    // Past the limit: the editor's own page, with every block on it, never a
+    // blank canvas, and the note saying why.
+    await expect(siteLayoutNote(page)).toHaveAttribute(
+      "data-canvas-state",
+      "site-layout-not-ready",
+      { timeout: READY_LIMIT_MS + 15_000 }
+    );
+    await expect(siteLayoutNote(page)).toHaveText(TOO_SLOW_NOTE);
+    expect(await framePage(page)).toBe("about:srcdoc");
+    await expect(frameLoader(page)).toHaveCount(0);
+    await layersAndCanvasAgree(page);
+    // The help for developers, behind Details.
+    await expect(
+      siteLayoutNote(page).getByRole("link", { name: /^Details/ })
+    ).toHaveAttribute("href", /\/docs\/page-builder#/);
+
+    // The site answers now: Try again draws the page in its own layout.
+    release();
+    await siteLayoutNote(page)
+      .getByRole("button", { name: "Try again" })
+      .click();
+    await expect(
+      canvasFrame(page).locator("[data-nx-canvas-mount] .nx-canvas")
+    ).toHaveCount(1, { timeout: 30_000 });
+    expect(new URL(await framePage(page)).pathname).toBe(CANVAS_ROUTE);
+    await expect(siteLayoutNote(page)).toHaveCount(0);
+    await layersAndCanvasAgree(page);
+  });
+
+  test("offers Try again where the route answered with another page, and loads it once it is served", async ({
+    page,
+  }) => {
+    await seed(page);
+    let broken = true;
+    await answerCanvasRoute(page, route =>
+      broken
+        ? route.fulfill({
+            status: 500,
+            contentType: "text/html",
+            body: "<!doctype html><html><body><h1>Server error</h1></body></html>",
+          })
+        : route.continue()
+    );
+    await openBuilder(page);
+    await expect(siteLayoutNote(page)).toHaveText(FALLBACK_NOTE);
+    broken = false;
+    await siteLayoutNote(page)
+      .getByRole("button", { name: "Try again" })
+      .click();
+    await expect(
+      canvasFrame(page).locator("[data-nx-canvas-mount] .nx-canvas")
+    ).toHaveCount(1, { timeout: 30_000 });
+    await expect(siteLayoutNote(page)).toHaveCount(0);
+    await layersAndCanvasAgree(page);
   });
 });

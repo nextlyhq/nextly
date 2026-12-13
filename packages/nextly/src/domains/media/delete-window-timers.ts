@@ -21,7 +21,18 @@ interface DeleteWindowTimers {
 // registration that releases the services may load this module separately.
 const globalForDeleteTimers = globalThis as unknown as {
   __nextly_media_delete_timers?: DeleteWindowTimers;
+  __nextly_media_services_released?: number;
 };
+
+/**
+ * How many times the services have been released in this process. The
+ * library reads' background sweep notes it when a read offers a sweep, so a
+ * sweep queued before a release starts none after it, and one under way is
+ * told the services it holds have gone.
+ */
+export function servicesReleaseCount(): number {
+  return globalForDeleteTimers.__nextly_media_services_released ?? 0;
+}
 
 /**
  * Run `finish` after `delayMs`, unless the services are released first.
@@ -48,10 +59,14 @@ export function afterDeleteWindow(
 
 /**
  * Clear every armed timer, when the services they finish through are
- * released. What they would have finished stays marked, for the queued job
- * and the next library read.
+ * released, and count the release for the library reads' background sweep. What they would have finished stays marked, for the queued job
+ * and the library reads' background sweep.
  */
 export function stopDeleteWindowTimers(): void {
+  // Counted whether or not a timer is armed: the background sweep may be
+  // queued or running with none.
+  globalForDeleteTimers.__nextly_media_services_released =
+    servicesReleaseCount() + 1;
   const timers = globalForDeleteTimers.__nextly_media_delete_timers;
   if (timers === undefined) return;
   timers.stopped = true;

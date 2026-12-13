@@ -30,11 +30,14 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { EditorState } from "../editor-state";
 import { applyOps, type BuilderOp, type OpPosition } from "../op-vocabulary";
+import type { EditorState } from "../store/editor-state";
 
 /** The choosers a block can ask for when it is first added. */
-export type FirstAddChooser = "columns-layout" | "collection-source";
+export type FirstAddChooser =
+  | "columns-layout"
+  | "collection-source"
+  | "menu-pages";
 
 /**
  * The core blocks that ask for a choice when they are first added, by type,
@@ -45,6 +48,8 @@ const FIRST_ADD_CHOOSERS: ReadonlyMap<string, FirstAddChooser> = new Map([
   ["core/columns", "columns-layout"],
   // A Collection list asks which entries it shows, then how they start out.
   [COLLECTION_LIST_TYPE, "collection-source"],
+  // A Menu asks which pages it links to, so none is saved as a sample.
+  ["core/menu", "menu-pages"],
 ]);
 
 /** The chooser a block of this type asks for when first added, if any. */

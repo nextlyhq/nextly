@@ -39,6 +39,7 @@ import {
   Skeleton,
 } from "@admin/components/ui";
 import { useDashboardUser } from "@admin/hooks/useDashboardUser";
+import { adminMediaSrc } from "@admin/lib/media-utils";
 import { cn } from "@admin/lib/utils";
 import type {
   Release,
@@ -46,6 +47,10 @@ import type {
   ReleaseReadinessEntry,
 } from "@admin/types/releases";
 
+import {
+  zoneChoiceLabel,
+  type ReleaseZoneChoice,
+} from "./release-calendar-zones";
 import { describeHidden } from "./release-hidden";
 import {
   releaseOwnerView,
@@ -54,6 +59,7 @@ import {
   describeReadiness,
   RELEASE_ROW_STATUS,
   releaseWhenInstant,
+  releaseWhenZone,
   summariseReadiness,
   type ReleaseRowStatus,
 } from "./release-list";
@@ -223,39 +229,43 @@ export function ReleaseTitleCell({
 /**
  * When a release runs, ran, was due or was started, for the tab being read.
  *
- * The reader's time first, then how far away it is, then, only where the
- * release was scheduled on a clock that reads differently, the time it was
- * scheduled for there.
+ * In the zone chosen above the list first, then how far away it is, then,
+ * only where the release was scheduled on a clock that reads differently,
+ * the time it was scheduled for there.
  */
 export function ReleaseWhenCell({
   release,
   tab,
-  readerZone,
+  zone,
   now,
 }: {
   release: Release;
   tab: ReleaseListTab;
-  readerZone: string;
+  /** The zone the list's times are read in. */
+  zone: ReleaseZoneChoice;
   now: number;
 }): JSX.Element {
   const instant = releaseWhenInstant(release, tab);
-  // The scheduled zone belongs to the scheduled instant only. A draft's
-  // creation time or a run's finish was never "scheduled" anywhere.
-  const scheduledZone =
-    tab === "upcoming" || tab === "attention" ? release.timezone : null;
-  const text = releaseTimeText(instant, { readerZone, scheduledZone, now });
+  const text = releaseTimeText(instant, {
+    readerZone: zone.zone,
+    scheduledZone: releaseWhenZone(release, tab),
+    now,
+  });
   if (!text) {
     return <span className="text-sm text-muted-foreground">Not scheduled</span>;
   }
+  // "your time" only while the list is read on the reader's own clock;
+  // turned to another zone, the time is labelled with that zone's name.
+  const label = zoneChoiceLabel(zone);
   return (
     <span
       className="flex flex-col items-end gap-0.5 @md/table:min-w-[11rem] @md/table:items-start"
-      title={releaseTimeSentence(text)}
+      title={releaseTimeSentence(text, label)}
     >
       <span className="text-sm @md/table:whitespace-nowrap tabular-nums text-foreground">
         {text.local}
         {text.scheduled ? (
-          <span className="text-muted-foreground"> your time</span>
+          <span className="text-muted-foreground"> {label}</span>
         ) : null}
       </span>
       <span className="text-xs text-muted-foreground">{text.relative}</span>
@@ -376,7 +386,7 @@ function ReadinessLine({
       />
       <span className="text-muted-foreground">{label}</span>
       {summary.needFix > 0 ? (
-        <span className="flex items-center gap-1 font-medium text-destructive">
+        <span className="flex items-center gap-1 font-medium text-danger-text">
           <AlertCircle className="size-3" aria-hidden />
           {describeNeedFix(summary.needFix)}
         </span>
@@ -413,7 +423,9 @@ export function ReleaseOwnerCell({
   return (
     <span className={OWNER_ROW} title={known ? owner.name : undefined}>
       <Avatar className="size-7">
-        {known && owner.image ? <AvatarImage src={owner.image} alt="" /> : null}
+        {known && owner.image ? (
+          <AvatarImage src={adminMediaSrc(owner.image)} alt="" />
+        ) : null}
         <AvatarFallback className="bg-muted text-[11px] font-medium text-foreground">
           {known ? initialsOf(owner.name) : "?"}
         </AvatarFallback>

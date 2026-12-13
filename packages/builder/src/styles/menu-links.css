@@ -1,0 +1,145 @@
+/*
+ * A Menu's panel and canvas: its rows of links in Content › Links
+ * (`menu-links-control.tsx`), its first question (`menu-pages-picker.tsx`)
+ * and its empty state over the canvas (`menu-empty-states.tsx`).
+ *
+ * The rows are a Form's field rows (`form-fields.css`) with sub-links set in
+ * under their top link; the ⋯ fades through the panel's one row-action rule
+ * (`field-rows.css`). Every colour is an editor token, light and dark.
+ */
+
+/* Sub-links under their top link, set in by the width of a handle. */
+.nx-menu-links__sub {
+  margin-block: 0 0.25rem;
+  margin-inline: 1.5rem 0.25rem;
+}
+
+/* What a row says of its page: gone, or a draft. */
+.nx-menu-links__standing {
+  margin: 0;
+  padding: 0 0.5rem 0.375rem 1.625rem;
+  color: var(--nx-builder-warning-text);
+  font-size: var(--text-xs);
+}
+
+.nx-menu-links__standing[data-standing="unpublished"] {
+  color: var(--nx-builder-text-muted);
+}
+
+.nx-menu-links__pick-another {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.nx-menu-links__pick-another:focus-visible {
+  outline: 2px solid var(--nx-accent);
+  outline-offset: 1px;
+  border-radius: var(--radius-sm);
+}
+
+/* Where "Add sub-link" opens its picker: the row's end, taking no room. */
+.nx-menu-links__anchor {
+  align-self: flex-end;
+  inline-size: 0;
+  block-size: 0;
+}
+
+/* The first question's pages: one ticked row each, a long site scrolling. */
+.nx-menu-pages {
+  inline-size: 100%;
+  max-inline-size: 28rem;
+}
+
+.nx-menu-pages__search {
+  inline-size: 100%;
+}
+
+.nx-menu-pages__list {
+  display: grid;
+  gap: 0.125rem;
+  inline-size: 100%;
+  max-block-size: 16rem;
+  margin: 0;
+  padding: 0.25rem;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--nx-builder-border);
+  border-radius: var(--radius-sm);
+  background: var(--nx-background);
+}
+
+.nx-menu-pages__page {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-block-size: 2rem;
+  padding-inline: 0.375rem;
+  border-radius: var(--radius-sm);
+}
+
+.nx-menu-pages__page:hover {
+  background: var(--nx-builder-surface-raised);
+}
+
+.nx-menu-pages__words {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: baseline;
+  gap: 0.5rem;
+  min-inline-size: 0;
+  cursor: pointer;
+}
+
+.nx-menu-pages__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nx-menu-pages__path {
+  flex-shrink: 0;
+  color: var(--nx-builder-text-muted);
+  font-size: var(--text-xs);
+}
+
+.nx-menu-pages__draft {
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  color: var(--nx-builder-text-muted);
+  font-size: var(--text-xs);
+}
+
+/* The empty state's layer, over the canvas, as the first-add layer is. */
+.nx-menu-empty {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.nx-menu-empty__plate {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  pointer-events: auto;
+  border: 1px dashed var(--nx-builder-border);
+  border-radius: var(--radius-sm);
+  background: var(--nx-builder-surface-raised);
+  color: var(--nx-builder-text-muted);
+  font:
+    400 0.8125rem/1.4 var(--font-sans, system-ui),
+    sans-serif;
+  cursor: default;
+}
+
+.nx-menu-empty__add {
+  color: var(--nx-builder-text);
+  font-weight: 500;
+}

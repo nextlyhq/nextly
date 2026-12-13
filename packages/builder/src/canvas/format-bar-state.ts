@@ -16,6 +16,10 @@
 
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
 
+import type { Rect } from "../geometry";
+
+import { overlaps } from "./canvas-tab-places";
+
 /**
  * A block the bar makes the one the caret is in: a heading, a list or a
  * quote, and the paragraph pressing one of them again goes back to.
@@ -243,4 +247,55 @@ export const formatBar: FormatBarStore = createFormatBarStore();
 export function formatBarShown(state: FormatBarSnapshot): boolean {
   if (state.target === null) return false;
   return state.linking || state.turning || state.selection?.collapsed === false;
+}
+
+/**
+ * Where the format bar goes, in the overlay's coordinates: the first of these
+ * places that is on screen and covers neither the block bar nor the selected
+ * words.
+ *
+ * 1. Just above the words, where an author looks for it.
+ * 2. Just below them, where there is no room above or the block bar is there.
+ * 3. Just above, then just below, the block bar, for the case where the block
+ *    bar sits over or right beside the words and takes both of those.
+ *
+ * Every place keeps the bar's left edge at the words', held inside the
+ * canvas. One of the two below is always clear: below the words is clear of
+ * them, and where it meets the block bar, the block bar ends below the words,
+ * so below the block bar is clear of both. Below the words stays the answer
+ * should none be, as it covers no selected word.
+ *
+ * Kept apart from the measuring so the choice is tested without a layout.
+ *
+ * @param words - the selected words' box
+ * @param bar - the format bar's size
+ * @param width - the canvas's width, which the bar is kept inside
+ * @param blockBar - the block bar's box, where it is drawn
+ * @param gap - how far the bar sits from what it steps clear of
+ */
+export function formatBarPlace(
+  words: Rect,
+  bar: { readonly width: number; readonly height: number },
+  width: number,
+  blockBar: Rect | undefined,
+  gap: number
+): { readonly x: number; readonly y: number } {
+  const x = Math.max(0, Math.min(words.x, width - bar.width));
+  const below = words.y + words.height + gap;
+  const tops = [
+    words.y - bar.height - gap,
+    below,
+    ...(blockBar === undefined
+      ? []
+      : [blockBar.y - bar.height - gap, blockBar.y + blockBar.height + gap]),
+  ];
+  const clear = tops.find(y => {
+    if (y < 0) return false;
+    const box = { x, y, ...bar };
+    return (
+      !overlaps(box, words) &&
+      (blockBar === undefined || !overlaps(box, blockBar))
+    );
+  });
+  return { x, y: clear ?? below };
 }

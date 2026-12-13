@@ -18,6 +18,7 @@ import {
 import { Label } from "@nextlyhq/ui";
 import * as React from "react";
 
+import { MESSAGE_WORDS } from "../../glossary/words";
 import {
   FontChoicesContext,
   FontFamilyField,
@@ -445,7 +446,7 @@ export function UnsupportedField({
         labelledBy={labelId}
         label={actionName}
         stored={stored}
-        note={`This build has no control for ${leafKind} values.`}
+        note={MESSAGE_WORDS.settingNotEditable}
         onClear={onClear}
       />
     </div>

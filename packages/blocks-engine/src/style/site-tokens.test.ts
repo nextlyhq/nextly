@@ -1246,9 +1246,7 @@ describe("resolveSiteTokens", () => {
     });
     expect(resolved.builtInColoursShown).toBe(false);
     // Hidden, never removed: every built-in colour is still in the set.
-    expect(
-      resolved.tokens.filter(token => token.kind === "color").length
-    ).toBe(
+    expect(resolved.tokens.filter(token => token.kind === "color").length).toBe(
       resolveSiteTokens().tokens.filter(token => token.kind === "color").length
     );
     expect(resolveSiteTokens({ tokens: [] })).not.toHaveProperty(
@@ -2000,5 +1998,88 @@ describe("the built-in type sizes", () => {
     expect(resolveSiteTokens({ tokens: [], siteText }).siteText).toEqual(
       siteText
     );
+  });
+});
+
+describe("the built-in gap variables' names", () => {
+  // As the Design panel names a built-in: by the plain name it ships with.
+  const labelOf = (name: string) => tokenDisplayLabel({ name });
+
+  it("say Default gap and Gap between columns; paragraphs keep their space", () => {
+    expect(labelOf("space.stack")).toBe("Default gap");
+    expect(labelOf("space.columns")).toBe("Gap between columns");
+    expect(labelOf("space.paragraph")).toBe("Space between paragraphs");
+  });
+
+  it("are the names a site that changed their values reads, though it stored the names they had then", () => {
+    // A site's own value of a built-in is stored whole, its name with it: one
+    // stored before the gap variables had these names holds the earlier ones.
+    const resolved = resolveSiteTokens({
+      tokens: [
+        {
+          name: "space.stack",
+          kind: "dimension",
+          label: "Space between blocks",
+          values: { light: "2rem" },
+        },
+        {
+          name: "space.columns",
+          kind: "dimension",
+          label: "Space between columns",
+          values: { light: "3rem" },
+        },
+      ],
+    });
+    const of = (name: string) =>
+      resolved.tokens.find(token => token.name === name);
+    const shown = (name: string) => {
+      const token = of(name);
+      return token && tokenDisplayLabel(token);
+    };
+    // Shown under the names the Design panel gives them now.
+    expect(shown("space.stack")).toBe("Default gap");
+    expect(shown("space.columns")).toBe("Gap between columns");
+    // With the site's own values, under the names they always had.
+    expect(of("space.stack")).toMatchObject({
+      name: "space.stack",
+      values: { light: "2rem" },
+    });
+    expect(of("space.columns")).toMatchObject({
+      name: "space.columns",
+      values: { light: "3rem" },
+    });
+  });
+
+  it("CONTROL: leave a name the site gave a gap variable itself", () => {
+    const resolved = resolveSiteTokens({
+      tokens: [
+        {
+          name: "space.stack",
+          kind: "dimension",
+          label: "Breathing room",
+          values: { light: "2rem" },
+        },
+      ],
+    });
+    const token = resolved.tokens.find(each => each.name === "space.stack");
+    expect(token && tokenDisplayLabel(token)).toBe("Breathing room");
+  });
+
+  it("look up only the built-ins' own former names, never one an object inherits", () => {
+    // A duplicate name reaches the lookup with the earlier token as the one it
+    // replaces; a name every object answers to must not read as listed.
+    const resolved = resolveSiteTokens({
+      tokens: [
+        { name: "constructor", kind: "dimension", values: { light: "1rem" } },
+        {
+          name: "constructor",
+          kind: "dimension",
+          label: "Gutter",
+          values: { light: "2rem" },
+        },
+      ],
+    });
+    const token = resolved.tokens.find(each => each.name === "constructor");
+    expect(token).toMatchObject({ label: "Gutter", values: { light: "2rem" } });
   });
 });

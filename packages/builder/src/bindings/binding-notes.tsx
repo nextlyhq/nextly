@@ -8,6 +8,7 @@ import { Check, EyeOff } from "lucide-react";
 import * as React from "react";
 
 import type { UnbindAnswer } from "../composition-actions";
+import { CONNECT_WORDS } from "../glossary/words";
 import { fieldLabel } from "../inspector/inspector";
 
 /**
@@ -26,7 +27,9 @@ export function UnboundNote({ note }: { note: UnbindNote }): React.JSX.Element {
       {note.tone === "kept" ? <Check aria-hidden="true" size={14} /> : null}
       {note.tone === "private" ? <EyeOff aria-hidden="true" size={14} /> : null}
       <span>
-        {note.tone === "refused" ? note.text : `Unbound. ${note.text}`}
+        {note.tone === "refused"
+          ? note.text
+          : `${CONNECT_WORDS.disconnected} ${note.text}`}
       </span>
     </p>
   );

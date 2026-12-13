@@ -261,6 +261,18 @@ export function entryOf(
   return { id, title: titleOf(record, titleField) ?? ENTRIES_UNTITLED };
 }
 
+/**
+ * Whether a row has no readable title of its own, which {@link entryOf}
+ * labels with {@link ENTRIES_UNTITLED}: by the same rule, so the two never
+ * disagree on which rows are untitled.
+ */
+export function isUntitled(
+  row: Record<string, unknown>,
+  titleField: string | undefined
+): boolean {
+  return titleOf(row, titleField) === undefined;
+}
+
 /** The readable title a row holds in `titleField`, or `undefined` for none. */
 function titleOf(
   record: Record<string, unknown>,

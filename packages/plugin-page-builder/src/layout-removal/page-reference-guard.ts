@@ -67,6 +67,7 @@
  * @module layout-removal/page-reference-guard
  */
 import {
+  DRY_RUN_CONTEXT,
   NextlyError,
   type FieldRewriteRequest,
   type FieldRewriteResult,
@@ -598,10 +599,14 @@ async function clearDeletedOnPublish(
     );
     return undefined;
   }
-  args.warn(
-    "[page-builder] a page was published without its Layout because that Layout no longer exists; it uses the site default",
-    { pageId, layoutId: named, reason: DELETED_LAYOUT_CLEARED }
-  );
+  // Said of the publish that is made, not of a dry run of it, which the log
+  // would otherwise report as a page published.
+  if (hook.context?.[DRY_RUN_CONTEXT] !== true) {
+    args.warn(
+      "[page-builder] a page was published without its Layout because that Layout no longer exists; it uses the site default",
+      { pageId, layoutId: named, reason: DELETED_LAYOUT_CLEARED }
+    );
+  }
   return { ...sent, layout: null };
 }
 

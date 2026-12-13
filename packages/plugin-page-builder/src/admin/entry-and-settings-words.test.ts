@@ -28,7 +28,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { HEADER_FOOTER_WORDS } from "@nextlyhq/builder";
+import { HEADER_FOOTER_WORDS, PROPERTY_WORDS } from "@nextlyhq/builder";
 import { parseSource, walk } from "@nextlyhq/module-specifiers/parse-source";
 import type { Node as AstNode } from "oxc-parser";
 import { describe, expect, it } from "vitest";
@@ -62,7 +62,9 @@ const SCREENS: readonly string[] = [
   "plugin-seo/src/admin/SeoTab.tsx",
   "plugin-seo/src/admin/previews.tsx",
   "plugin-seo/src/tab/contributions.ts",
-  "builder/src/editor-words.ts",
+  "builder/src/glossary/editor-words.ts",
+  // The glossary's words, which the ⋯ menu and Page settings read.
+  "builder/src/glossary/words.ts",
   "builder/src/inspector/style-inspector/block-style-words.ts",
   "builder/src/canvas/page-start-words.ts",
   "builder/src/shell",
@@ -90,8 +92,9 @@ const DECIDED: readonly { word: string | RegExp; file: string }[] = [
     file: "plugin-page-builder/src/admin/PageBuilderCard.tsx",
   },
   {
-    word: "Open as form",
-    file: "plugin-page-builder/src/admin/editor/editor-more-menu.tsx",
+    // The ⋯ menu and Page settings read it from the builder's glossary.
+    word: "Open in the content editor",
+    file: "builder/src/glossary/words.ts",
   },
   {
     word: "Edit details",
@@ -117,34 +120,34 @@ const DECIDED: readonly { word: string | RegExp; file: string }[] = [
   ),
   {
     word: "Page settings",
-    file: "plugin-page-builder/src/admin/editor/document-settings-panel.tsx",
+    file: "plugin-page-builder/src/admin/editor/page-settings/document-settings-panel.tsx",
   },
   {
     word: /^Page settings · \{…\}$/,
-    file: "plugin-page-builder/src/admin/editor/settings-dialog.tsx",
+    file: "plugin-page-builder/src/admin/editor/page-settings/settings-dialog.tsx",
   },
-  ...["General", "Fields", "Code", "Site settings"].map(word => ({
+  ...["General", "Code", "Site settings"].map(word => ({
     word,
-    file: "plugin-page-builder/src/admin/editor/settings-dialog.tsx",
+    file: "plugin-page-builder/src/admin/editor/page-settings/settings-dialog.tsx",
   })),
   { word: "SEO", file: "plugin-seo/src/tab/contributions.ts" },
   // The page's Code tab: its CSS box and the line under it.
   {
     word: "CSS",
-    file: "plugin-page-builder/src/admin/editor/settings-code.tsx",
+    file: "plugin-page-builder/src/admin/editor/page-settings/settings-code.tsx",
   },
   {
     word: "CSS for this page only. Site-wide CSS lives in Site settings.",
-    file: "plugin-page-builder/src/admin/editor/settings-code.tsx",
+    file: "plugin-page-builder/src/admin/editor/page-settings/settings-code.tsx",
   },
   // Site settings → Code: its CSS box and the line under it.
   {
     word: "CSS",
-    file: "plugin-page-builder/src/admin/editor/site-code-settings.tsx",
+    file: "plugin-page-builder/src/admin/editor/site-settings/site-code-settings.tsx",
   },
   {
     word: /^CSS for every page of the site\. Write plain CSS; no \{…\} tags needed\.$/,
-    file: "plugin-page-builder/src/admin/editor/site-code-settings.tsx",
+    file: "plugin-page-builder/src/admin/editor/site-settings/site-code-settings.tsx",
   },
   // The checker's refusal of a pasted <style> tag, as either box says it.
   {
@@ -154,10 +157,6 @@ const DECIDED: readonly { word: string | RegExp; file: string }[] = [
   {
     word: "Shown on (from the builder)",
     file: "plugin-page-builder/src/shown-on-contract.ts",
-  },
-  {
-    word: "For developers",
-    file: "admin/src/components/features/entries/EntryForm/panels/SinglePanelSections.tsx",
   },
   ...["Pinned", "Recent", /^View all pins \(\{…\}\)$/].map(word => ({
     word,
@@ -175,7 +174,6 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   // find and type then.
   "plugin-page-builder/src/admin/TemplateCollectionField.tsx": [
     '"{…}" isn\'t among the collections you can see, so it is shown by its slug.',
-    "Couldn't list the collections. Type the collection's slug, or reload the page to try again.",
   ],
 };
 
@@ -383,6 +381,12 @@ describe("the entry and settings screens' words", () => {
     expect(NEW_PAGE_WORDS.headerFooter).toBe(
       HEADER_FOOTER_WORDS.headerAndFooter
     );
+  });
+
+  it("names the page's other fields More details, read from its glossary", () => {
+    // "Fields" means a content field only; the tab is drawn from the
+    // glossary's word (settings-dialog.test pins the tab row itself).
+    expect(PROPERTY_WORDS.moreDetails).toBe("More details");
   });
 
   it("reads the files it claims to", () => {

@@ -6,6 +6,8 @@
  * @module builder-speed/browser
  */
 
+import { signIn as signInThroughForm } from "../admin-speed/playground.mjs";
+
 import {
   BASE,
   HEADING,
@@ -15,7 +17,6 @@ import {
   USER,
   sleep,
 } from "./config.mjs";
-import { signIn as signInThroughForm } from "../admin-speed/playground.mjs";
 import { pageAgent, pageChecks } from "./page-agent.mjs";
 
 /** The canvas frame, as Playwright reaches it. */

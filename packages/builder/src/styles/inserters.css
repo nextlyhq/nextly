@@ -208,7 +208,44 @@
 
 .nx-page-start__starters {
   display: grid;
+  justify-items: center;
   gap: 0.5rem;
+}
+
+/*
+ * The one line the starter pages fold behind: a quiet text button with a
+ * chevron that says it opens, in the select blue, which keeps its contrast
+ * as small text on the panel in light and dark (the accent is a fill a brand
+ * may set too light to read).
+ */
+.nx-page-start__more {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 1.75rem;
+  padding: 0 0.25rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--nx-builder-select);
+  font:
+    500 0.8125rem/1 var(--font-sans, system-ui),
+    sans-serif;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.nx-page-start__more:hover {
+  text-decoration: underline;
+}
+
+.nx-page-start__more:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 2px;
+}
+
+.nx-page-start__more > svg {
+  flex: none;
 }
 
 /*
@@ -375,6 +412,9 @@
   .nx-page-start__add {
     border-color: ButtonText;
   }
+  .nx-page-start__more {
+    color: LinkText;
+  }
   .nx-page-start[data-drop-target] {
     outline-color: Highlight;
   }
@@ -528,6 +568,20 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/*
+ * A box too narrow for "Add a block" (an empty Box beside others in a Row,
+ * at the canvas's zoom) keeps its "+" alone rather than a cut-off "A…": the
+ * button's name still says what it does and where.
+ */
+.nx-empty-container-appenders__button {
+  container-type: inline-size;
+}
+@container (max-width: 8rem) {
+  .nx-empty-container-appenders__words {
+    display: none;
+  }
 }
 
 /* No ground of its own on hover: the overlay over the whole box says it,

@@ -27,10 +27,12 @@ import type { PageContext } from "../context";
 import { LAYOUT } from "./categories";
 import {
   CONTAINER_CHILD_GAP,
-  containerContentModel,
+  containerLinkProps,
   CONTAINER_SUPPORTS,
   CONTENT_WIDTH_PROPS,
-  renderContainer,
+  linkableContainer,
+  linkableContentModel,
+  renderLinkableContainer,
 } from "./container";
 import type { ContainerProps } from "./container";
 import { htmlTagProp } from "./html-tags";
@@ -79,58 +81,64 @@ export const COLUMN_BASE_STYLES = {
   base: { base: { minWidth: 0 } },
 } as const;
 
-export const column: BlockDefinition<ContainerProps, PageContext> = defineBlock(
-  {
-    name: COLUMN_BLOCK,
-    version: COLUMN_VERSION,
-    // What an author reads, in the Add panel and the block card: one plain
-    // line. What the block does, for whoever maintains it: One column of a
-    // core/columns row. A container with an identity, so it can be selected,
-    // styled and dropped into.
-    description: "One column inside Columns.",
-    // Palette metadata. The category is imported rather than spelled here so
-    // nineteen blocks cannot drift into nineteen headings; keywords are what
-    // let a search for a word the description never uses still find this.
-    editor: {
-      label: "Column",
-      icon: "column",
-      category: LAYOUT,
-      keywords: ["cell", "track"],
-    },
-    props: {
-      // Narrower than a box's list: a column is a layout child, and `aside` or
-      // `article` inside a row is nearly always a mistake the author meant to
-      // make one level up. Anything genuinely semantic belongs in the column
-      // rather than as the column.
-      as: htmlTagProp(["div"]),
-      ...CONTENT_WIDTH_PROPS,
-    },
-    defaultProps: COLUMN_DEFAULT_PROPS,
-    example: { props: { as: "div" } },
-    /**
-     * The CHILD half of the nesting rule, stated here rather than inferred from
-     * `core/columns`' allow-list.
-     *
-     * `block.ts` is explicit that neither half implies the other, and this is the
-     * direction that matters for the editor: without it a column is insertable
-     * anywhere, and an author who drops one onto the page root gets a container
-     * that looks like a box, is styled like a box, and is silently governed by a
-     * row that is not there.
-     */
-    parent: [COLUMNS_BLOCK],
-    // An unrestricted slot: a column holds anything a page holds. The row
-    // restricts what may be a COLUMN; it says nothing about what a column holds.
-    slots: {
-      // No declared starting children, for the same reason the slot is
-      // unrestricted: a column holds anything, so no starting block is more
-      // correct than none.
-      children: {},
-    },
-    baseStyles: COLUMN_BASE_STYLES,
-    childGap: CONTAINER_CHILD_GAP,
-    supports: CONTAINER_SUPPORTS,
-    // What it is as HTML follows the tag it renders.
-    contentModel: containerContentModel,
-    render: renderContainer,
-  }
-);
+// Marked as a linkable preset, so the page's compile and the editor know its
+// link is stretched over it (`linkableContainer`).
+export const column: BlockDefinition<ContainerProps, PageContext> =
+  linkableContainer(
+    defineBlock({
+      name: COLUMN_BLOCK,
+      version: COLUMN_VERSION,
+      // What an author reads, in the Add panel and the block card: one plain
+      // line. What the block does, for whoever maintains it: One column of a
+      // core/columns row. A container with an identity, so it can be selected,
+      // styled and dropped into.
+      description: "One column inside Columns.",
+      // Palette metadata. The category is imported rather than spelled here so
+      // nineteen blocks cannot drift into nineteen headings; keywords are what
+      // let a search for a word the description never uses still find this.
+      editor: {
+        label: "Column",
+        icon: "column",
+        category: LAYOUT,
+        keywords: ["cell", "track"],
+      },
+      props: {
+        // Narrower than a box's list: a column is a layout child, and `aside` or
+        // `article` inside a row is nearly always a mistake the author meant to
+        // make one level up. Anything genuinely semantic belongs in the column
+        // rather than as the column.
+        as: htmlTagProp(["div"]),
+        ...CONTENT_WIDTH_PROPS,
+        // A whole-column link, the same setting and the same stored values as
+        // a Box's and a Card's, drawn as theirs are.
+        ...containerLinkProps("column"),
+      },
+      defaultProps: COLUMN_DEFAULT_PROPS,
+      example: { props: { as: "div" } },
+      /**
+       * The CHILD half of the nesting rule, stated here rather than inferred from
+       * `core/columns`' allow-list.
+       *
+       * `block.ts` is explicit that neither half implies the other, and this is the
+       * direction that matters for the editor: without it a column is insertable
+       * anywhere, and an author who drops one onto the page root gets a container
+       * that looks like a box, is styled like a box, and is silently governed by a
+       * row that is not there.
+       */
+      parent: [COLUMNS_BLOCK],
+      // An unrestricted slot: a column holds anything a page holds. The row
+      // restricts what may be a COLUMN; it says nothing about what a column holds.
+      slots: {
+        // No declared starting children, for the same reason the slot is
+        // unrestricted: a column holds anything, so no starting block is more
+        // correct than none.
+        children: {},
+      },
+      baseStyles: COLUMN_BASE_STYLES,
+      childGap: CONTAINER_CHILD_GAP,
+      supports: CONTAINER_SUPPORTS,
+      // What it is as HTML follows the tag it renders, and its link.
+      contentModel: linkableContentModel,
+      render: renderLinkableContainer,
+    })
+  );

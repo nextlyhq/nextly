@@ -26,6 +26,11 @@ export const BUILDER_VIEW_COMPONENT =
  */
 export const SET_BUILDER_VIEW_PATH = "in-builder";
 
+/** A set's own screen in the builder, with no way back named. */
+export function setBuilderPath(collection: string, id: string): string {
+  return `/admin/collections/${encodeURIComponent(collection)}/${encodeURIComponent(id)}/${SET_BUILDER_VIEW_PATH}`;
+}
+
 /**
  * What the admin draws there: the set's header and footer around a
  * placeholder for the page, with the set's settings beside them.
@@ -139,3 +144,11 @@ export const LINKED_MARK_CELL_COMPONENT =
 /** The mark each row of the Saved sections list carries, the same way. */
 export const COPY_MARK_CELL_COMPONENT =
   "@nextlyhq/plugin-page-builder/admin#CopyMarkCell";
+
+/** The "Homepage" badge on the homepage's row of the Pages list. */
+export const HOMEPAGE_BADGE_CELL_COMPONENT =
+  "@nextlyhq/plugin-page-builder/admin#HomepageBadgeCell";
+
+/** What "Set as homepage…" opens on a row of the Pages list. */
+export const SET_HOMEPAGE_ROW_ACTION_COMPONENT =
+  "@nextlyhq/plugin-page-builder/admin#SetHomepageRowAction";

@@ -23,6 +23,7 @@ import {
   Switch,
 } from "@nextlyhq/ui";
 import type React from "react";
+import { useEffect, useRef } from "react";
 import { Controller, useFieldArray, useForm } from "react-hook-form";
 
 import {
@@ -68,6 +69,7 @@ function unavailableToChange(
 const EMPTY_VALUES: WebhookFormValues = {
   name: "",
   url: "",
+  hasSavedUrl: false,
   allEvents: false,
   eventTypes: [],
   headers: [],
@@ -87,7 +89,20 @@ export interface WebhookFormProps {
   eventTypesFailed?: boolean;
   /** Names of headers already configured (values are hidden), shown read-only. */
   existingHeaderNames?: string[];
-  onSubmit: (values: WebhookFormValues) => void;
+  /**
+   * On edit: the saved address's start (scheme, host, start of path). The
+   * address itself is never sent back, so the field starts empty and a typed
+   * address replaces it.
+   */
+  savedUrlPrefix?: string;
+  /**
+   * Save the values. It may answer with a promise of the values the endpoint
+   * holds once saved, or `null` when nothing was saved: the form then resets
+   * to them, so a save that keeps the page open leaves nothing unsaved.
+   */
+  onSubmit: (
+    values: WebhookFormValues
+  ) => void | Promise<WebhookFormValues | null>;
   isPending: boolean;
   submitLabel: string;
   pendingLabel: string;
@@ -98,6 +113,7 @@ export const WebhookForm: React.FC<WebhookFormProps> = ({
   eventTypes,
   eventTypesFailed = false,
   existingHeaderNames,
+  savedUrlPrefix,
   onSubmit,
   isPending,
   submitLabel,
@@ -107,6 +123,19 @@ export const WebhookForm: React.FC<WebhookFormProps> = ({
     resolver: zodResolver(webhookFormSchema),
     defaultValues: defaultValues ?? EMPTY_VALUES,
   });
+
+  // The endpoint's stored Enabled, as the page last read it. When something
+  // else on the page changes it (Enable in the endpoint's notice), only this
+  // field follows, value and default alike, so every other unsaved edit stays.
+  const storedEnabled = defaultValues?.enabled;
+  const seenEnabled = useRef(storedEnabled);
+  useEffect(() => {
+    if (storedEnabled === undefined || storedEnabled === seenEnabled.current) {
+      return;
+    }
+    seenEnabled.current = storedEnabled;
+    form.resetField("enabled", { defaultValue: storedEnabled });
+  }, [form, storedEnabled]);
 
   const headers = useFieldArray({ control: form.control, name: "headers" });
   const allEvents = form.watch("allEvents");
@@ -136,7 +165,12 @@ export const WebhookForm: React.FC<WebhookFormProps> = ({
       });
       return;
     }
-    onSubmit(values);
+    const saving = onSubmit(values);
+    if (saving instanceof Promise) {
+      void saving.then(saved => {
+        if (saved !== null) form.reset(saved);
+      });
+    }
   };
 
   const eventError = form.formState.errors.eventTypes?.message;
@@ -179,11 +213,22 @@ export const WebhookForm: React.FC<WebhookFormProps> = ({
             render={({ field, fieldState }) => (
               <FieldShell
                 label="Payload URL"
-                description="The HTTPS endpoint that receives signed events."
+                description={
+                  // On edit the saved address is named by its start only: it
+                  // is stored encrypted and never sent back, as a credential
+                  // field here never shows its value.
+                  savedUrlPrefix === undefined
+                    ? "The HTTPS endpoint that receives signed events."
+                    : `Saved address: ${savedUrlPrefix}… It is stored encrypted, so only its start is shown. Enter a new address to replace it.`
+                }
                 error={fieldState.error?.message}
               >
                 <Input
-                  placeholder="https://example.com/webhooks"
+                  placeholder={
+                    savedUrlPrefix === undefined
+                      ? "https://example.com/webhooks"
+                      : "Leave empty to keep the saved address"
+                  }
                   inputMode="url"
                   disabled={isPending}
                   {...field}

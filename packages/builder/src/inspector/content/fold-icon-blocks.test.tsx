@@ -19,7 +19,7 @@ import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { builderContentSectionsOf, inspectSelection } from "../inspector";
 import { contentEntries } from "../settings-entries";
 

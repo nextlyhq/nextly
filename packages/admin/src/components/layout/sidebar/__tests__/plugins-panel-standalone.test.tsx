@@ -50,7 +50,7 @@ function pageBuilder(placement?: string): PluginMetadata {
         count: { collection: "templates" },
       },
       {
-        label: "Bindings to fix",
+        label: "Connected fields to fix",
         to: "/admin/plugins/nextlyhq-plugin-page-builder/bindings-to-fix",
         group: "checks",
         badge: { attention: "page-builder/bindings-to-fix" },
@@ -74,7 +74,7 @@ const PAGE_BUILDER_ITEMS = [
   "Components",
   "Layouts",
   "Templates",
-  "Bindings to fix",
+  "Connected fields to fix",
 ];
 
 let branding = { plugins: [] } as unknown as AdminBranding;

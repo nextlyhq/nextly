@@ -196,12 +196,13 @@ test("a page's problems are counted on the tab", async ({ page }) => {
   /** The count beside the tab's label, as its name says it; none is 0. */
   const countOf = async () => {
     const name = (await seoTab(page).getAttribute("aria-label")) ?? "";
-    return Number(/\((\d+) things? to fix\)/.exec(name)?.[1] ?? 0);
+    return Number(/, (\d+) things? to fix$/.exec(name)?.[1] ?? 0);
   };
   // Too long a title, and no description from any level, besides what the
   // page's structured data lacks on this site.
+  // Named first by what it shows, the label and the count, then in words.
   await expect(seoTab(page)).toHaveAccessibleName(
-    /^SEO \(\d+ things to fix\)$/
+    /^SEO (\d+), \1 things to fix$/
   );
   const before = await countOf();
   expect(before).toBeGreaterThanOrEqual(2);

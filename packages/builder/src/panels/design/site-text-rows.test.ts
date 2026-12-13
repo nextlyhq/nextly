@@ -161,7 +161,7 @@ describe("a removal a row refuses", () => {
   it("names the rows using any of the variables", () => {
     const set = withTypeSize(SITE, "h1", "t-display");
     expect(siteTextUseWords(set, ["t-display", "t-display-line"])).toBe(
-      "Site text: Heading 1"
+      "Default text: Heading 1"
     );
     expect(siteTextUseWords(set, ["color.primary"])).toBeUndefined();
   });
@@ -172,7 +172,7 @@ describe("a removal a row refuses", () => {
       siteText: { h2: { fontSize: "var(--site-font-size-display)" } },
     };
     expect(siteTextUseWords(set, ["font-size.display"])).toBe(
-      "Site text: Heading 2"
+      "Default text: Heading 2"
     );
   });
 });

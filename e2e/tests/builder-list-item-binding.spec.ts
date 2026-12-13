@@ -113,7 +113,7 @@ test.describe("binding inside a collection list", () => {
       .toEqual(["A section title", "A section title", "A section title"]);
 
     await selectItemHeading(page);
-    await page.getByRole("button", { name: "Bind Text to a field" }).click();
+    await page.getByRole("button", { name: "Connect Text to a field" }).click();
     const picker = page.getByRole("listbox", { name: "Fields for Text" });
     await expect(picker).toBeVisible();
     // The item's fields first, named for the list's entries, then the page's
@@ -134,7 +134,7 @@ test.describe("binding inside a collection list", () => {
 
     await expect(
       page.getByRole("button", {
-        name: /^Text: bound to Title of each blog post/,
+        name: /^Text: connected to Title of each blog post/,
       })
     ).toBeVisible();
     // Each row now shows its own entry's title.
@@ -144,7 +144,9 @@ test.describe("binding inside a collection list", () => {
 
     // Reopened, the picker marks the item's Title as the field bound now.
     await page
-      .getByRole("button", { name: /^Text: bound to Title of each blog post/ })
+      .getByRole("button", {
+        name: /^Text: connected to Title of each blog post/,
+      })
       .click();
     await page.getByRole("menuitem", { name: "Change field…" }).click();
     const again = page.getByRole("listbox", { name: "Fields for Text" });

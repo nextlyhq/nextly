@@ -38,7 +38,8 @@ import * as React from "react";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { CANVAS_ROOT_CLASS } from "./canvas";
-import { useEditorState, type EditorState } from "../editor-state";
+import { useEditorState, type EditorState } from "../store/editor-state";
+import { MESSAGE_WORDS } from "../glossary/words";
 import type { SpacingBand } from "./spacing-bands";
 import {
   placeHandles,
@@ -659,7 +660,9 @@ describe("values a pixel drag must not overwrite", () => {
 
     expect(live?.undoDepth).toBe(0);
     expect(stored("margin", "blockStart")).toEqual({ $token: "space-4" });
-    expect(screen.getByRole("status").textContent).toMatch(/token/i);
+    expect(screen.getByRole("status").textContent).toBe(
+      MESSAGE_WORDS.sideUsesVariable
+    );
   });
 
   it("refuses auto, which is how a block is centred", () => {
@@ -785,7 +788,9 @@ describe("a side the gesture cannot write", () => {
     expect(live?.undoDepth).toBe(0);
     expect(stored("margin", "blockStart")).toBeUndefined();
     expect(stored("margin", "inlineStart")).toEqual({ $token: "space-4" });
-    expect(screen.getByRole("status").textContent).toMatch(/token/i);
+    expect(screen.getByRole("status").textContent).toBe(
+      MESSAGE_WORDS.sideUsesVariable
+    );
   });
 
   /*

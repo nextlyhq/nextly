@@ -16,6 +16,7 @@
  * @module domains/audit/attribution
  */
 
+import { CREDENTIAL_ID_PATTERN } from "../../auth/cli-credentials/refresh-token";
 import { looksLikeSecret } from "../../observability/credential-shapes";
 import { getNextlyLogger } from "../../observability/logger";
 import { redactCredentialsInText } from "../../observability/mask-emails";
@@ -29,8 +30,10 @@ import { ATTRIBUTION_NAME_LENGTH } from "../../schemas/audit/widths";
  * - `chat-app`: the chat-app door, with a chat app's connection;
  * - `rest-key`: the REST API, with a key an admin marked as an agent's;
  * - `deploy`: a deploy pipeline running the CLI against the live database.
+ *
+ * Exported so a reader offering the doors as filter choices lists these.
  */
-const ATTRIBUTION_DOORS = [
+export const ATTRIBUTION_DOORS = [
   "local",
   "command",
   "chat-app",
@@ -40,10 +43,37 @@ const ATTRIBUTION_DOORS = [
 
 export type AttributionDoor = (typeof ATTRIBUTION_DOORS)[number];
 
-/** Where a person said yes to an approval request. */
+/**
+ * Each door in plain words, as an export's Door column names it. Typed by the
+ * doors, so a door added without words fails to compile.
+ */
+export const ATTRIBUTION_DOOR_LABELS: Readonly<
+  Record<AttributionDoor, string>
+> = Object.freeze({
+  local: "On their own machine",
+  command: "Command line",
+  "chat-app": "AI app",
+  "rest-key": "API key",
+  deploy: "Deploy pipeline",
+});
+
+/**
+ * Whether `value` is a door the rows record. Exported so a reader filtering by
+ * one refuses exactly what no row could hold.
+ */
+export function isAttributionDoor(value: unknown): value is AttributionDoor {
+  return (ATTRIBUTION_DOORS as readonly unknown[]).includes(value);
+}
+
+/** Where a person decided an approval request. */
 const APPROVAL_PLACES = ["phone", "browser", "admin"] as const;
 
 export type ApprovalPlace = (typeof APPROVAL_PLACES)[number];
+
+/** What a person decided. */
+const APPROVAL_DECISIONS = ["approved", "refused"] as const;
+
+export type ApprovalDecision = (typeof APPROVAL_DECISIONS)[number];
 
 /**
  * The deployment that ran a command: a pipeline, named by its host and the
@@ -73,12 +103,17 @@ export interface ActorAttribution {
   };
   /** The pass, chat-app connection or key the call used, by its own id. */
   credentialId?: string;
-  /** The approval request this call ran under, and who said yes, where. */
+  /** The approval request this call ran under, and who decided it, where. */
   approval?: {
     requestId: string;
-    /** The user who approved, by id. */
+    /** The user who decided the request, by id. */
     approvedBy: string;
     via: ApprovalPlace;
+    /**
+     * What they decided. Omitted, the row records no decision, which reads as
+     * approved, as every row written before decisions were recorded does.
+     */
+    decision?: ApprovalDecision;
   };
   /** The standing grant ("always allow") that let this call run unasked. */
   grantId?: string;
@@ -97,6 +132,7 @@ export interface AttributionColumns {
   approvalRequestId: string | null;
   approvedByUserId: string | null;
   approvedVia: ApprovalPlace | null;
+  approvalDecision: ApprovalDecision | null;
   grantId: string | null;
   undoesSessionId: string | null;
   deploymentHost: string | null;
@@ -113,6 +149,7 @@ export const EMPTY_ATTRIBUTION_COLUMNS: Readonly<AttributionColumns> =
     approvalRequestId: null,
     approvedByUserId: null,
     approvedVia: null,
+    approvalDecision: null,
     grantId: null,
     undoesSessionId: null,
     deploymentHost: null,
@@ -154,9 +191,11 @@ export function isAttributionId(value: unknown): value is string {
   // The shape first, then the repository's own catalogue of credential
   // shapes: a short token (`glpat-` and twenty characters) fits an id's
   // length and alphabet, and only its known shape tells it apart.
+  // A command-line sign-in or agent pass is named by the one id shape its
+  // own module issues (`ncc_` and 32 hex digits), taken from there.
   return (
     typeof value === "string" &&
-    ID_PATTERN.test(value) &&
+    (ID_PATTERN.test(value) || CREDENTIAL_ID_PATTERN.test(value)) &&
     !looksLikeSecret(value)
   );
 }
@@ -198,12 +237,107 @@ export function storedName(value: unknown): string | undefined {
  * being at most 63 characters, so a long one is kept.
  */
 function holdsCredential(name: string): boolean {
+  return holdsKnownCredential(name) || LONG_UNBROKEN_RUN.test(name);
+}
+
+/**
+ * Whether `text` holds a credential of a known shape anywhere in it: one the
+ * running-text scanner finds, a whole value with a credential's shape, a
+ * Nextly API key, or an authorization value. The part of
+ * {@link holdsCredential} that judges by shape alone, without the long-run
+ * rule a name is held to, so a row's short facts (a request path, a
+ * collection's slug) are judged by the same shapes without a long path being
+ * taken for a token.
+ *
+ * An authorization value is judged by what follows its scheme, not by the
+ * scheme word: the shared shapes take any `Basic …` or `Bearer …` for a
+ * credential, which would drop ordinary text such as an API key named "Basic
+ * reporting". So the scheme words are taken out before the shared shapes
+ * read the text, and an authorization value counts only when it carries a
+ * token: a Bearer token of {@link BEARER_TOKEN_MIN} or more characters, or
+ * Basic credentials that decode to `user:password`.
+ */
+export function holdsKnownCredential(text: string): boolean {
+  const withoutSchemes = text.replace(AUTH_SCHEME_WORD, "");
   return (
-    looksLikeSecret(name) ||
-    redactCredentialsInText(name) !== name ||
-    NEXTLY_KEY.test(name) ||
-    LONG_UNBROKEN_RUN.test(name)
+    holdsBearerToken(text) ||
+    holdsBasicCredentials(text) ||
+    looksLikeSecret(withoutSchemes) ||
+    redactCredentialsInText(withoutSchemes) !== withoutSchemes ||
+    NEXTLY_KEY.test(text)
   );
+}
+
+/**
+ * An authorization scheme's word with the space after it, taken out whole so
+ * the value that followed is read as the start of the text, as the shared
+ * whole-value shapes read a value: "Bearer <token>" is read as "<token>".
+ */
+const AUTH_SCHEME_WORD = /\b(?:bearer|basic)\s+/gi;
+
+/** The shortest value after `Bearer` read as a token. */
+const BEARER_TOKEN_MIN = 16;
+
+/**
+ * `Bearer` and a token: an unbroken run of the token characters RFC 6750
+ * allows, however it is made up. An opaque token may be letters alone, so no
+ * digit is asked for; the length alone tells a token from a word such as
+ * "bearer bot".
+ */
+const BEARER_TOKEN = new RegExp(
+  `\\bbearer\\s+[A-Za-z0-9._~+/=-]{${BEARER_TOKEN_MIN},}`,
+  "i"
+);
+
+/** `Basic` and a base64 value, each one found in the text. */
+const BASIC_VALUE = /\bbasic\s+([A-Za-z0-9+/]{4,}={0,2})(?![A-Za-z0-9+/=])/gi;
+
+/** Whether `text` holds `Bearer` followed by a token. */
+function holdsBearerToken(text: string): boolean {
+  return BEARER_TOKEN.test(text);
+}
+
+/**
+ * Basic credentials as RFC 7617 defines them once decoded: a user id with no
+ * colon, which may be empty, a colon, and a password, neither holding a
+ * control character. Any script counts, so `admin:pässword` is one.
+ */
+const BASIC_CREDENTIALS = /^[^\p{Cc}:]*:[^\p{Cc}]*$/u;
+
+/** Decodes bytes as UTF-8, refusing any that are not valid UTF-8. */
+const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true });
+
+/** The text base64 decodes to, or `undefined` when it is not UTF-8 text. */
+function decodedText(base64: string): string | undefined {
+  try {
+    return STRICT_UTF8.decode(Buffer.from(base64, "base64"));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether `text` holds `Basic` followed by base64, padded or not, that
+ * decodes to `user:password`, which is what Basic credentials are. A word
+ * that merely uses base64's letters ("Basic reporting") has a length base64
+ * never has, or decodes to bytes that are not text or hold no colon, and is
+ * kept.
+ */
+function holdsBasicCredentials(text: string): boolean {
+  for (const match of text.matchAll(BASIC_VALUE)) {
+    const digits = match[1].replace(/=+$/, "");
+    // One digit past a whole group of four encodes no byte: not base64.
+    if (digits.length % 4 === 1) continue;
+    const decoded = decodedText(digits);
+    if (
+      decoded !== undefined &&
+      decoded.length > 1 &&
+      BASIC_CREDENTIALS.test(decoded)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** A Nextly API key's documented prefix, followed by its id. */
@@ -215,9 +349,10 @@ const LONG_UNBROKEN_RUN = /[^\s.]{64,}/;
 /**
  * Whether `value` holds a control character, NUL among them: PostgreSQL
  * cannot store a NUL, so a name holding one would fail the write being
- * recorded, and no name a person reads holds one.
+ * recorded, and no name a person reads holds one. Exported so a reader's
+ * filter refuses such a value before it reaches a query.
  */
-function holdsControlCharacter(value: string): boolean {
+export function holdsControlCharacter(value: string): boolean {
   for (const character of value) {
     const code = character.codePointAt(0) ?? 0;
     if (code < 0x20 || code === 0x7f) return true;
@@ -274,10 +409,21 @@ function approvalColumns(
   approval: ActorAttribution["approval"]
 ): Partial<AttributionColumns> {
   if (!approval) return {};
+  // A decision given but unreadable refuses the whole approval: a row naming
+  // a decider and a place with no decision reads as approved, so keeping the
+  // rest would claim an approval nobody recorded.
+  const decision: unknown = approval.decision;
+  if (
+    decision !== undefined &&
+    !(APPROVAL_DECISIONS as readonly unknown[]).includes(decision)
+  ) {
+    refused.push("approval.decision");
+    return {};
+  }
   return {
     approvalRequestId: idOf(refused, "approval.requestId", approval.requestId),
     approvedByUserId: idOf(refused, "approval.approvedBy", approval.approvedBy),
-    // Required whenever an approval is named: where the yes was given is
+    // Required whenever an approval is named: where the decision was made is
     // half of what the row says about it.
     approvedVia: wordOf(
       refused,
@@ -285,6 +431,7 @@ function approvalColumns(
       APPROVAL_PLACES,
       approval.via ?? ""
     ),
+    approvalDecision: (decision as ApprovalDecision | undefined) ?? null,
   };
 }
 
@@ -314,8 +461,10 @@ function deploymentColumns(
       deploymentHost: nameOf(refused, "deployment.host", deployment.machine),
     };
   }
-  const { commit } = deployment;
-  const valid = commit !== null && COMMIT_PATTERN.test(commit);
+  // Read as unknown: a caller past the types may hand anything, and the
+  // mapping refuses what it cannot read rather than throwing.
+  const commit: unknown = deployment.commit;
+  const valid = typeof commit === "string" && COMMIT_PATTERN.test(commit);
   if (commit !== null && !valid) refused.push("deployment.commit");
   return {
     deploymentHost: nameOf(refused, "deployment.host", deployment.pipeline),
@@ -327,6 +476,12 @@ function deploymentColumns(
 export interface AttributionOptions {
   /** Whether the row's actor is a person, whose erasure reaches the row. */
   actorIsPerson?: boolean;
+  /**
+   * Whether the row records an operation that ran (an activity row). A
+   * refused request runs nothing, so such a row cannot carry a refusal: one
+   * is refused there, and kept for the decision's own record (an audit row).
+   */
+  recordsAnOperationThatRan?: boolean;
 }
 
 /**
@@ -350,9 +505,21 @@ export function attributionColumns(
   // is erased with that person, and a machine's name can name them, so such a
   // row stores no deployment at all rather than one their erasure misses.
   let attribution = given;
-  if (options.actorIsPerson && given.deployment) {
+  // A deployment this mapping cannot read (not an object, from a caller past
+  // the types) is refused, never read into a throw.
+  const unreadable =
+    given.deployment !== undefined &&
+    (typeof given.deployment !== "object" || given.deployment === null);
+  if (unreadable || (options.actorIsPerson && given.deployment)) {
     refused.push("deployment");
-    attribution = { ...given, deployment: undefined };
+    attribution = { ...attribution, deployment: undefined };
+  }
+  if (
+    options.recordsAnOperationThatRan &&
+    given.approval?.decision === "refused"
+  ) {
+    refused.push("approval.decision");
+    attribution = { ...attribution, approval: undefined };
   }
   const columns: AttributionColumns = {
     ...EMPTY_ATTRIBUTION_COLUMNS,

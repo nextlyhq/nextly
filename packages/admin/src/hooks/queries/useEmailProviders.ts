@@ -316,12 +316,17 @@ export function useTestProvider(): UseMutationResult<
   });
 }
 
-/** The default sender, the provider set in code, and the environment. */
-export function useSendingSettings() {
+/**
+ * The default sender, the provider set in code, the run mode, and where the
+ * site's environment sends every email. `enabled: false` reads nothing, for
+ * a reader who may not read the email providers.
+ */
+export function useSendingSettings(options: { enabled?: boolean } = {}) {
   return useQuery<SendingSettings, Error>({
     queryKey: emailProviderKeys.settings(),
     queryFn: () => getSendingSettings(),
     staleTime: 60_000,
+    enabled: options.enabled ?? true,
   });
 }
 

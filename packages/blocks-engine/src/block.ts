@@ -377,6 +377,16 @@ export type BlockSupportValue = boolean | Record<string, boolean>;
  */
 export type BlockSupports = Record<string, BlockSupportValue>;
 
+/**
+ * The kinds of replaced content a block type may say it renders
+ * (`BlockDefinition.replacedContent`): a picture, a video, or an embedded
+ * frame.
+ *
+ * @experimental Re-exported to plugin authors as `@nextlyhq/plugin-sdk/blocks`.
+ *   Settles once a block outside the core library declares it.
+ */
+export type BlockReplacedContent = "picture" | "video" | "embed";
+
 /** A path to an editor component, resolved through the admin import map. */
 export type ComponentPath = string;
 
@@ -817,6 +827,33 @@ export interface BlockDefinition<
   parent?: readonly string[];
   /** Style capabilities this block opts into. */
   supports?: BlockSupports;
+  /**
+   * Declared by a block that can really be disabled: one that renders a
+   * control a visitor may be unable to press, such as a `<button>` with the
+   * `disabled` attribute. Only such a block may store values for the
+   * `disabled` style state; validation refuses them on any other, and the
+   * editor offers the state only here.
+   *
+   * Declared, not guessed from the markup, because a link can't be disabled
+   * on the web: a block that sometimes renders an `<a>` still declares this
+   * when its other form is a real button, and the compiled `:disabled` rule
+   * simply never matches the link.
+   *
+   * @experimental
+   */
+  mayBeDisabled?: boolean;
+  /**
+   * The replaced content this block renders, where it renders one: a
+   * picture, a video or an embedded frame. That is where a picture's settings
+   * (how it fits its box, its focal point) have an effect.
+   *
+   * Read where no page has drawn the block to look at: a style edited on its
+   * own judges what a block of this type renders by it. A block on the page
+   * is judged by what it draws there, whatever this says.
+   *
+   * @experimental Settles once a block outside the core library declares it.
+   */
+  replacedContent?: BlockReplacedContent;
   /**
    * Renders the block. May be async.
    *

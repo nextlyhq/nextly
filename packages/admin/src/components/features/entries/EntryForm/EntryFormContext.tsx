@@ -161,8 +161,16 @@ export interface DocumentPreview {
    * and get the tab blocked. It answers whether to go on; on `false` (or a
    * throw) the claimed tab closes and nothing opens, and it has already said
    * why. It never runs when the browser blocks the tab.
+   *
+   * `options.embeddedDrafts` also shows the latest saved drafts of what the
+   * document embeds (a page's header, footer and components), each only where
+   * the person previewing may preview it: for an editor that shows them, so
+   * its preview matches what it shows. `@experimental`.
    */
-  open: (before?: () => Promise<boolean>) => void | Promise<void>;
+  open: (
+    before?: () => Promise<boolean>,
+    options?: { readonly embeddedDrafts?: boolean }
+  ) => void | Promise<void>;
   /**
    * Opens the preview beside the form, as the document bar's Preview press
    * does, which folds the document panel. It only opens: pressed again while
@@ -299,7 +307,7 @@ export interface EntryFormContextProviderProps {
    * editor offers its own Preview action, so a field offers one on the same
    * terms. It takes the step `DocumentPreview.open` describes.
    */
-  openPreview?: (before?: () => Promise<boolean>) => void | Promise<void>;
+  openPreview?: DocumentPreview["open"];
 
   /**
    * The editor's opener for its preview beside the form. Pass it exactly

@@ -10,7 +10,13 @@
 // functions are distinct, so the declarations cannot be shared, and the
 // parity test is what holds them in step.
 // fallow-ignore-file code-duplication
-import { mysqlTable, varchar, datetime, json } from "drizzle-orm/mysql-core";
+import {
+  boolean,
+  datetime,
+  json,
+  mysqlTable,
+  varchar,
+} from "drizzle-orm/mysql-core";
 
 import { NOTICES_INDEXES, mysqlIndexes } from "../_internal/core-indexes-mysql";
 import { users } from "../users/mysql";
@@ -38,6 +44,15 @@ export const nextlyNoticesMysql = mysqlTable(
       .$defaultFn(() => new Date())
       .notNull(),
     readAt: datetime("read_at", { fsp: 3 }),
+    // One of the two intents; short, as the indexes it leads need.
+    intent: varchar("intent", { length: 16 }).notNull().default("activity"),
+    // A kind's group key, such as a webhook's address: as wide as a
+    // reference, so a group of one subject is never cut short.
+    groupKey: varchar("group_key", { length: 191 }),
+    resolvedAt: datetime("resolved_at", { fsp: 3 }),
+    doneAt: datetime("done_at", { fsp: 3 }),
+    updatedAt: datetime("updated_at", { fsp: 3 }),
+    critical: boolean("critical").notNull().default(false),
   },
   // The indexes are declared once, in `core-indexes`, for every dialect.
   table => mysqlIndexes(NOTICES_INDEXES, table)

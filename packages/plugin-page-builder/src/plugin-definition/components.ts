@@ -87,7 +87,7 @@ import {
 } from "./install-context";
 import { componentStoreOf, type PageBuilderOptions } from "./options";
 import type { Definition } from "./state";
-import type { UsageParts } from "./usage";
+import { usageParts, type UsageParts } from "./usage";
 
 /**
  * Wire the publish-readiness notice, unless the host turned it off.
@@ -602,7 +602,12 @@ export function routesForComponents(
       sourceOf: name => def.blocks.sourceOf(name),
     }),
     patternLibrary: patternLibraryRoute(),
-    componentLibrary: componentLibraryRoute(componentStoreOf(opts)),
+    // Each component with the pages using it, from the usage index, so the
+    // editor can say how widely a component reaches.
+    componentLibrary: componentLibraryRoute(
+      componentStoreOf(opts),
+      usageParts(def).componentUsagesOf()
+    ),
     savePattern: savePatternRoute(def.blocks),
     // What the editor may offer this caller: saving a pattern, making a
     // component or updating a pattern from a selection, and opening a
@@ -719,6 +724,9 @@ export function routesForComponents(
       reconcile: () => usage.reconcile,
       origins: () => usage.origins,
       blocks: def.blocks,
+      // The site's styles, so a detached copy keeps the style it wore.
+      siteClasses: async () =>
+        (await state.composition?.siteDefinitions?.())?.classes,
     }),
     // Delete component: the dry run, each step of the delete as the
     // person who started it, and its progress. A component's own delete

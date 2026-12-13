@@ -171,7 +171,7 @@ export async function getStorageFromEnv(): Promise<StoragePlugin[]> {
   // This enables zero-config development: just run `pnpm dev` and uploads work.
   const { localStorage } = await import("./adapters/local-plugin");
   consoleLogger.info(
-    "[Nextly] Storage: Local disk (no cloud env vars detected, using ./public/uploads)"
+    "[Nextly] Storage: Local disk (no cloud env vars detected, using ./.nextly/uploads)"
   );
   return [localStorage({ collections: { media: true } })];
 }

@@ -34,6 +34,7 @@ import {
   type DefinitionsById,
   type DocumentLimits,
   type LayoutRegion,
+  type NamedClass,
   type PaginatedList,
   type SiteSheetInput,
   type StyleCompileContext,
@@ -81,6 +82,11 @@ import {
   regateDocument,
   type PreparedDocument,
 } from "./prepare-document";
+import {
+  holdsStickyBlock,
+  STICKY_REGION_ATTRIBUTE,
+  StickyRegionRule,
+} from "./region-sticky";
 import type { BlockResolver } from "./resolver";
 import { entrySubjectOf, type ConditionGate } from "./visibility";
 
@@ -110,6 +116,13 @@ export interface PageReadTerms {
   readonly resolver: BlockResolver;
   readonly limits?: DocumentLimits | undefined;
   readonly styleContext?: StyleCompileContext | undefined;
+  /**
+   * The site's styles the page is drawn with, for a component copy's block
+   * style, as the renderer reconciles them.
+   *
+   * @experimental Settles with the component style property.
+   */
+  readonly namedClasses?: readonly NamedClass[] | undefined;
   /** The route's own zone, which a page's dates use before the site's. */
   readonly timeZone?: string | undefined;
   /** The site's named queries, a custom source's items read by. */
@@ -230,6 +243,9 @@ function drawn(
       ...(terms.styleContext === undefined
         ? {}
         : { styleContext: terms.styleContext }),
+      ...(terms.namedClasses === undefined
+        ? {}
+        : { namedClasses: terms.namedClasses }),
       ...(definitions.size === 0 ? {} : { definitions }),
     }),
   };
@@ -811,7 +827,9 @@ export type PageRendererElementProps = Omit<
  * region, and the Layout is the only place that knows which is which; the
  * attribute is the stable hook for a host's own CSS or a test, independent of
  * the markup a component draws inside. Neither wrapper adds a style: the
- * region's own page root carries every rule the component compiled to.
+ * region's own page root carries every rule the component compiled to. The
+ * one exception is a header holding a Sticky block, whose landmark and page
+ * root take no box so the block can stick (`region-sticky.ts`).
  *
  * The site sheet is emitted ONCE, by whichever document is drawn first. Every
  * document's own rules are anchored at one specificity and settled by source
@@ -908,9 +926,26 @@ export function drawWithRegions(args: {
       ),
       key,
     });
-    return area === "content"
-      ? drawn
-      : createElement(area, { key: area, "data-nextly-region": area }, drawn);
+    if (area === "content") return drawn;
+    // A header holding a Sticky block lets it stick against the page
+    // (`region-sticky.ts`); every other region is drawn as it always was.
+    if (area === "header" && holdsStickyBlock(props.document, props.prepared)) {
+      return createElement(
+        area,
+        {
+          key: area,
+          "data-nextly-region": area,
+          [STICKY_REGION_ATTRIBUTE]: "",
+        },
+        createElement(StickyRegionRule),
+        drawn
+      );
+    }
+    return createElement(
+      area,
+      { key: area, "data-nextly-region": area },
+      drawn
+    );
   });
 }
 

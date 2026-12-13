@@ -16,6 +16,7 @@ function part(over: Partial<PartReview> = {}): PartReview {
     stageLabel: "In review",
     stageColour: null,
     publishable: false,
+    reviewStage: true,
     enteredAt: null,
     enteredBy: null,
     assignee: null,
@@ -26,6 +27,7 @@ function part(over: Partial<PartReview> = {}): PartReview {
     steps: [],
     waitingFor: { kind: "roles", roles: [{ id: "r1", name: "Editors" }] },
     lastMove: null,
+    removedStage: null,
     reviewedVersionNo: null,
     ...over,
   };
@@ -135,16 +137,20 @@ describe("ReviewStatusLine", () => {
     );
     const line = screen.getByTestId("review-status-line");
     expect(line).toHaveTextContent("Draft · Waiting for review");
-    expect(line.querySelector(".bg-warning-solid")).not.toBeNull();
+    // The stage's shape is drawn in its colour's text token.
+    expect(
+      line.querySelector("[data-stage-glyph].text-warning-text")
+    ).not.toBeNull();
 
     rerender(
       <ReviewStatusLine status="draft" hasWorkingDraft={false} part={part()} />
     );
-    expect(
-      screen
-        .getByTestId("review-status-line")
-        .querySelector("[class*='-solid']")
-    ).toBeNull();
+    const glyph = screen
+      .getByTestId("review-status-line")
+      .querySelector("[data-stage-glyph]");
+    // Still a shape, in the line's own colour: no colour is guessed.
+    expect(glyph).not.toBeNull();
+    expect(glyph?.getAttribute("class")).not.toMatch(/-text\b/);
   });
 
   it("says a live page's changes are in review, and who they wait for", () => {
@@ -206,4 +212,123 @@ describe("ReviewStatusLine", () => {
     );
     expect(container).toBeEmptyDOMElement();
   });
+
+  it.each([
+    [
+      "drafting",
+      part({
+        stage: "drafting",
+        stageLabel: "Drafting",
+        steps: [SUBMIT],
+        reviewStage: false,
+      }),
+    ],
+    ["in-review", part({ steps: [APPROVE], reviewStage: true })],
+    [
+      "approved",
+      part({
+        stage: "approved",
+        stageLabel: "Approved",
+        publishable: true,
+        reviewStage: false,
+      }),
+    ],
+    [
+      "changes-requested",
+      part({
+        stage: "drafting",
+        stageLabel: "Drafting",
+        steps: [SUBMIT],
+        reviewStage: false,
+        lastMove: {
+          kind: "workflow-request-changes",
+          actor: { kind: "person", id: "rita", name: "Rita" },
+          at: "2026-11-17T09:00:00.000Z",
+          from: "inReview",
+          to: "drafting",
+          comment: "Shorten the intro.",
+        },
+      }),
+    ],
+  ])(
+    "draws the %s stage as words with its shape, never as a button",
+    (shape, given) => {
+      render(
+        <ReviewStatusLine status="draft" hasWorkingDraft={false} part={given} />
+      );
+      const line = screen.getByTestId("review-status-line");
+      const stage = line.querySelector("[data-stage-shape]");
+      expect(stage).toHaveAttribute("data-stage-shape", shape);
+      expect(stage).toHaveTextContent(given.stageLabel ?? given.stage ?? "");
+      // The shape is drawn for the eye; the words are what is read.
+      expect(stage?.querySelector("svg")).toHaveAttribute(
+        "aria-hidden",
+        "true"
+      );
+      expect(line.querySelector("button")).toBeNull();
+    }
+  );
 });
+
+describe("ReviewStatusLine, for a part left in a stage the workflow no longer has", () => {
+  // As the review state reads it: in the first stage, naming the stage it was stored in.
+  const removed = part({
+    stage: "drafting",
+    stageLabel: "Drafting",
+    stageColour: "#d97706",
+    reviewStage: false,
+    steps: [SUBMIT],
+    waitingFor: { kind: "user", id: "alice", name: "Alice" },
+    removedStage: { name: "factCheck", label: "Fact check" },
+  });
+
+  it("names the removed stage and what it is treated as, by the dashed square", () => {
+    render(
+      <ReviewStatusLine status="draft" hasWorkingDraft={false} part={removed} />
+    );
+    const line = screen.getByTestId("review-status-line");
+    expect(line).toHaveTextContent(
+      "Draft · Stage “Fact check” no longer exists · treated as Drafting"
+    );
+    // Nobody is waited for in a stage that is gone: it needs submitting again.
+    expect(line).not.toHaveTextContent("waiting for");
+    const stage = line.querySelector("[data-stage-shape]");
+    expect(stage).toHaveAttribute("data-stage-shape", "removed");
+    expect(stage).toHaveTextContent("Stage “Fact check” no longer exists");
+    const glyph = stage?.querySelector("svg");
+    expect(glyph).toHaveAttribute("aria-hidden", "true");
+    // Drawn in red, as the design draws a removed stage, not in the colour of the stage it
+    // reads as.
+    expect(glyph).toHaveClass("text-danger-text");
+    expect(glyph).not.toHaveClass("text-warning-text");
+  });
+
+  it("says the same on a live page, without calling them changes in a stage", () => {
+    render(
+      <ReviewStatusLine status="published" hasWorkingDraft part={removed} />
+    );
+    expect(screen.getByTestId("review-status-line")).toHaveTextContent(
+      "Published · Stage “Fact check” no longer exists · treated as Drafting"
+    );
+  });
+});
+
+const SUBMIT: PartReview["steps"][number] = {
+  name: "submit",
+  label: "Submit for review",
+  kind: "submit",
+  to: "inReview",
+  mayTake: true,
+  primary: true,
+  commentRequired: false,
+};
+
+const APPROVE: PartReview["steps"][number] = {
+  name: "approve",
+  label: "Approve",
+  kind: "approve",
+  to: "approved",
+  mayTake: true,
+  primary: true,
+  commentRequired: false,
+};

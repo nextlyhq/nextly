@@ -66,6 +66,31 @@ export function pageClaims(
 }
 
 /**
+ * `claims` with the site's root (`/`) in each of `locales` added, where the
+ * page is the home page: one that holds the root in any language.
+ *
+ * A page's own fields never name the root, so a page holds it only because
+ * the site chose it (`home-page/service`). Holding it in one language is
+ * what says it is the home page, and this is what gives it the root in a
+ * language the site has added since, as the start-up pass reconciles it.
+ * Kept whatever the page's own state, published or not: unpublishing the
+ * home page leaves `/` answering not found, and publishing it again makes
+ * it the home page again, without choosing it a second time.
+ */
+export function withRoot(
+  claims: PageClaims,
+  rootLocales: readonly string[],
+  locales: readonly string[]
+): PageClaims {
+  if (rootLocales.length === 0) return claims;
+  const roots = locales.flatMap(locale => {
+    const address = servedAddress(locale, "/");
+    return address === null ? [] : [address];
+  });
+  return { ...claims, addresses: [...roots, ...claims.addresses] };
+}
+
+/**
  * Whether the stored document `content` (a page's, a collection's
  * template's or an entry's own design's) splits a list into pages, so the
  * document it serves holds its address's later pages (`<address>/page/*`).

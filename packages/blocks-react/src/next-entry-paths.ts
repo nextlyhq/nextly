@@ -122,6 +122,30 @@ type RouteWhere = NonNullable<
   Parameters<NextlyContentReader["find"]>[0]["where"]
 >;
 
+/**
+ * What the slug resolver's reads keep of an answer: each row's id and slug,
+ * and how many rows matched.
+ */
+interface SlugRows {
+  readonly items: Record<string, unknown>[];
+  readonly meta?: { readonly total?: number };
+}
+
+/** `found` as {@link SlugRows}: each row's id and `slugField` alone. */
+function slugRowsOf(
+  found: { readonly items: readonly unknown[]; readonly meta?: unknown },
+  slugField: string
+): SlugRows {
+  const items = found.items.map(item =>
+    isPlainRecord(item)
+      ? { id: item.id, [slugField]: item[slugField] }
+      : // Kept as a row no link can be matched to, as it was read.
+        { id: undefined }
+  );
+  const total = isPlainRecord(found.meta) ? found.meta.total : undefined;
+  return typeof total === "number" ? { items, meta: { total } } : { items };
+}
+
 /** A link whose path waits on the ownership checks. */
 interface LinkCandidate {
   readonly id: string;
@@ -671,10 +695,43 @@ function slugPathResolver(
   // `find` rather than `findByID`, because the lifecycle scope has to be
   // applied BY THE READER: judging a returned `status` property would treat
   // an ordinary string field named `status` as the lifecycle column.
+  //
+  // Cached on a public route under the collection's tags, as the title
+  // field's read is: under Cache Components a page is prerendered, and a
+  // prerender refuses a read outside the cache that takes the current time,
+  // as the reader's does for the releases it applies. A Menu asks for the
+  // page's own address on every page it is on, so without the cache a public
+  // page holding one could not be built. The cache keeps only what these
+  // reads ask of the rows (their ids, their slugs and the count), never an
+  // entry's other fields.
   const routeFind = async (
     collection: string,
     // Taken from the reader's own signature rather than restated, so a filter
     // this package builds cannot drift from the one the reader accepts.
+    where: NonNullable<Parameters<NextlyContentReader["find"]>[0]["where"]>,
+    limit: number
+  ): Promise<SlugRows> => {
+    const read = async () =>
+      slugRowsOf(await trustedFind(collection, where, limit), slugField);
+    if (!isPublic) return await read();
+    return await cachedFind(read, {
+      tags: nextlyTags(collection),
+      keyParts: [
+        "nextly-entry-path-rows",
+        config.cacheScope ?? "",
+        config.locale ?? "",
+        scope,
+        String(overrideAccess),
+        slugField,
+        collection,
+        JSON.stringify(where),
+        String(limit),
+      ],
+      revalidate: await releaseBoundedRevalidate(config.revalidate),
+    });
+  };
+  const trustedFind = async (
+    collection: string,
     where: NonNullable<Parameters<NextlyContentReader["find"]>[0]["where"]>,
     limit: number
   ) =>

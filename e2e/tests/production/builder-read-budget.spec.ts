@@ -65,6 +65,9 @@ async function seed(
       title: `${mark} reads ${String(inner)}`,
       slug: `read-budget-${mark.toLowerCase()}-${String(inner)}`,
       status: "draft",
+      // Drawn without the site's header and footer, whose reads share the
+      // page's allowance: the count is then the page's own lists alone.
+      noHeaderFooter: true,
       content: {
         formatVersion: 1,
         kind: "page",
@@ -98,6 +101,8 @@ async function seedPublished(
       title: `${mark} published`,
       slug: `read-budget-${mark.toLowerCase()}-published`,
       status: "published",
+      // Without the site's header and footer, as `seed` makes its pages.
+      noHeaderFooter: true,
       content: {
         formatVersion: 1,
         kind: "page",
@@ -142,9 +147,9 @@ function meter(page: Page) {
 /** The page data line in Page settings, shown at every level. */
 function settingsLine(page: Page) {
   return page
-    .getByRole("complementary", { name: "Inspector" })
+    .getByRole("complementary", { name: "Right panel" })
     .getByRole("region", { name: "Page settings" })
-    .getByRole("button", { name: /^Page data:/ });
+    .getByRole("button", { name: /^Content this page loads:/ });
 }
 
 test.describe("the page data meter", () => {
@@ -160,17 +165,17 @@ test.describe("the page data meter", () => {
     // One read for the posts, and one for each of the forty inner lists of
     // each of the 10 posts.
     await expect(meter(page)).toHaveAccessibleName(
-      "Page data: 401 of 500, near the limit. What's this?",
+      "Content this page loads: 401 of 500, near the limit. What's this?",
       { timeout: 60_000 }
     );
     // Its tooltip says the same, for the shorter form a crowded bar draws.
     await expect(meter(page)).toHaveAttribute(
       "title",
-      "Page data: 401 of 500, near the limit. What's this?"
+      "Content this page loads: 401 of 500, near the limit. What's this?"
     );
     await expect(meter(page)).toHaveAttribute("data-standing", "near");
     await meter(page).click();
-    const panel = page.getByRole("dialog", { name: "Page data" });
+    const panel = page.getByRole("dialog", { name: "Content this page loads" });
     await expect(panel).toBeVisible();
     await expect(panel.getByText("Near the limit")).toBeVisible();
     await expect(panel.getByText("Warning from 400")).toBeVisible();
@@ -189,12 +194,12 @@ test.describe("the page data meter", () => {
     await ensurePosts(page.request, mark);
     await openBuilder(page, await seed(page.request, mark, 50));
     await expect(meter(page)).toHaveAccessibleName(
-      "Page data: 500 of 500, over the limit. What's this?",
+      "Content this page loads: 500 of 500, over the limit. What's this?",
       { timeout: 60_000 }
     );
     await expect(meter(page)).toHaveAttribute("data-standing", "over");
     await meter(page).click();
-    const panel = page.getByRole("dialog", { name: "Page data" });
+    const panel = page.getByRole("dialog", { name: "Content this page loads" });
     await expect(panel.getByText("Over the limit")).toBeVisible();
     await expect(
       panel.getByText(/^500 of 500 · (1 block comes|\d+ blocks come) up empty$/)
@@ -233,7 +238,7 @@ test.describe("the page data meter", () => {
     // Counted a moment after the canvas drew it: a heading and a text read
     // nothing.
     await expect(settingsLine(page)).toHaveAccessibleName(
-      "Page data: 0 of 500, within the limit. What's this?",
+      "Content this page loads: 0 of 500, within the limit. What's this?",
       { timeout: 20_000 }
     );
   });
@@ -245,18 +250,22 @@ test.describe("the page data meter", () => {
     const mark = `R${Date.now().toString(36)}`;
     await openBuilder(page, await seedPublished(page.request, mark));
     await expect(settingsLine(page)).toHaveAccessibleName(
-      "Page data: 0 of 500, within the limit. What's this?",
+      "Content this page loads: 0 of 500, within the limit. What's this?",
       { timeout: 30_000 }
     );
-    await expect(settingsLine(page)).toHaveText("Page data: 0 of 500");
+    await expect(settingsLine(page)).toHaveText(
+      "Content this page loads: 0 of 500"
+    );
     // Well under the limit, the top bar shows no meter.
     await expect(meter(page)).toHaveCount(0);
     // CONTROL: neither still counting nor a count that could not be made.
     await expect(
-      page.getByRole("button", { name: /^Page data: (counting|couldn't)/ })
+      page.getByRole("button", {
+        name: /^Content this page loads: (counting|couldn’t)/,
+      })
     ).toHaveCount(0);
     await settingsLine(page).click();
-    const panel = page.getByRole("dialog", { name: "Page data" });
+    const panel = page.getByRole("dialog", { name: "Content this page loads" });
     await expect(panel).toBeVisible();
     await expect(panel.getByText("Within the limit")).toBeVisible();
     await expect(panel.getByText("Limit 500 (the default)")).toBeVisible();

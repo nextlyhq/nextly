@@ -124,7 +124,7 @@ export function RichTextTablePlugin({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Table className="h-5 w-5" />
-            Insert Table
+            Add table
           </DialogTitle>
           <DialogDescription>
             Choose the number of rows and columns for your table.
@@ -214,7 +214,7 @@ export function RichTextTablePlugin({
           error={error}
           onCancel={() => handleOpenChange(false)}
           onConfirm={insertTable}
-          confirmLabel="Insert Table"
+          confirmLabel="Add table"
         />
       </DialogContent>
     </Dialog>

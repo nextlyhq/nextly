@@ -23,7 +23,7 @@ import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { CssNamesContext } from "../../inspector/css-names-context";
-import { labelNotInName } from "../../label-in-name.fixture";
+import { labelNotInName } from "../../shared/label-in-name.fixture";
 import { SiteFontRoles, type SiteFontRolesProps } from "./site-font-roles";
 import { withFontRole } from "./site-font-roles-model";
 
@@ -82,19 +82,19 @@ function openList(name: RegExp): HTMLElement {
 }
 
 describe("the Body and Headings fonts", () => {
-  it("shows Body as the site's own font and Headings as the same as body", () => {
+  it("names each role with its font, Body as the site's own and Headings as the same as body", () => {
     render(<Hosted />);
     expect(
-      screen.getByRole("button", { name: "Body font, Your site's own font" })
+      screen.getByRole("button", { name: "Body font (Your site's own font)" })
     ).toBeTruthy();
     expect(
-      screen.getByRole("button", { name: "Headings font, Same as body" })
+      screen.getByRole("button", { name: "Headings font (Same as body)" })
     ).toBeTruthy();
   });
 
   it("names each row by its own text, with no label laid over the Aa it draws", () => {
     render(<Hosted />);
-    for (const name of [/^Body font,/, /^Headings font,/]) {
+    for (const name of [/^Body font \(/, /^Headings font \(/]) {
       const row = screen.getByRole("button", { name });
       // A label over the row would have to hold the "Aa" specimen too, so
       // the row is named by text inside it, heard as it was before.
@@ -105,7 +105,7 @@ describe("the Body and Headings fonts", () => {
 
   it("lists the entry writing nothing, the site's fonts and the system's", () => {
     render(<Hosted />);
-    const list = openList(/^Body font,/);
+    const list = openList(/^Body font \(/);
     const options = within(list)
       .getAllByRole("option")
       .map(option => option.textContent);
@@ -121,7 +121,7 @@ describe("the Body and Headings fonts", () => {
 
   it("offers Same as body first in the Headings list", () => {
     render(<Hosted />);
-    const list = openList(/^Headings font,/);
+    const list = openList(/^Headings font \(/);
     expect(within(list).getAllByRole("option")[0]?.textContent).toBe(
       "Same as body"
     );
@@ -131,7 +131,7 @@ describe("the Body and Headings fonts", () => {
     const onSet = vi.fn();
     render(<Hosted onSet={onSet} />);
     fireEvent.click(
-      within(openList(/^Body font,/)).getByRole("option", { name: "Lora" })
+      within(openList(/^Body font \(/)).getByRole("option", { name: "Lora" })
     );
     expect(onSet).toHaveBeenCalledTimes(1);
     const set = onSet.mock.calls[0]?.[0] as SiteTokenSet;
@@ -140,7 +140,7 @@ describe("the Body and Headings fonts", () => {
     ).toBe('"Lora", serif');
     expect(set.siteText?.body).toEqual({ fontFamily: { $token: "font.body" } });
     expect(
-      screen.getByRole("button", { name: "Body font, Lora" })
+      screen.getByRole("button", { name: "Body font (Lora)" })
     ).toBeTruthy();
   });
 
@@ -150,10 +150,10 @@ describe("the Body and Headings fonts", () => {
       <Hosted tokens={withFontRole(SITE, "heading", "serif")} onSet={onSet} />
     );
     expect(
-      screen.getByRole("button", { name: "Headings font, Serif" })
+      screen.getByRole("button", { name: "Headings font (Serif)" })
     ).toBeTruthy();
     fireEvent.click(
-      within(openList(/^Headings font,/)).getByRole("option", {
+      within(openList(/^Headings font \(/)).getByRole("option", {
         name: "Same as body",
       })
     );
@@ -171,6 +171,79 @@ describe("the Body and Headings fonts", () => {
   });
 });
 
+describe("a role's font list", () => {
+  it("opens on a search, lists its sections and ends with Manage fonts…", () => {
+    render(<Hosted onManageFonts={() => {}} />);
+    const list = openList(/^Body font \(/);
+    expect(list.getAttribute("aria-label")).toBe(
+      "Body font (Your site's own font)"
+    );
+    // However short the list, the search is there and holds the keys.
+    expect(screen.getByRole("combobox", { name: "Search fonts" })).toBeTruthy();
+    // The list's own link, apart from the one on the Fonts header.
+    const body = list.closest<HTMLElement>(".nx-font-pick__body")!;
+    const manage = within(body).getByRole("button", { name: "Manage fonts…" });
+    expect(
+      list.compareDocumentPosition(manage) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+  });
+
+  it("draws each font's name in it, a site font through its preview-only name", () => {
+    render(<Hosted />);
+    const list = openList(/^Body font \(/);
+    const lora = within(list).getByRole("option", { name: "Lora" });
+    const name = lora.querySelector<HTMLElement>(".nx-font-pick__name");
+    expect(getComputedStyle(name!).fontFamily).toMatch(
+      /^"?nx-panel-font-\d+"?,/
+    );
+    // The name is still the option's text, read as any option is.
+    expect(lora.textContent).toBe("Lora");
+  });
+
+  it("draws the row's Aa in the role's font", () => {
+    render(<Hosted tokens={withFontRole(SITE, "body", '"Lora", serif')} />);
+    const row = screen.getByRole("button", { name: "Body font (Lora)" });
+    const specimen = row.querySelector<HTMLElement>(".nx-font-roles__specimen");
+    expect(getComputedStyle(specimen!).fontFamily).toMatch(/nx-panel-font-\d+/);
+  });
+});
+
+describe("the Fonts section's fold", () => {
+  /** Folds kept as a set, as the Design panel's are. */
+  function Folding({ folded }: { folded: string[] }): React.JSX.Element {
+    const [kept, setKept] = React.useState(new Set(folded));
+    return (
+      <Hosted
+        onManageFonts={() => {}}
+        folds={{
+          folded: kept,
+          onFold: (group, fold) => {
+            const next = new Set(kept);
+            if (fold) next.add(group);
+            else next.delete(group);
+            setKept(next);
+          },
+        }}
+      />
+    );
+  }
+
+  it("folds to its header, which keeps Manage fonts…, and opens again", () => {
+    render(<Folding folded={["font-roles"]} />);
+    const toggle = screen.getByRole("button", { name: "Fonts, 2" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("button", { name: /^Body font \(/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Manage fonts…" })).toBeTruthy();
+    // Marked as a group, so the panel's first visit opens it alone.
+    expect(toggle.closest("section")?.getAttribute("data-group")).toBe(
+      "font-roles"
+    );
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("button", { name: /^Body font \(/ })).toBeTruthy();
+  });
+});
+
 describe("a Headings font with no bold", () => {
   it("draws no missing-Bold line and offers no Add Bold", () => {
     // Lora is loaded at 400 only, so a browser fakes its bold headings.
@@ -183,7 +256,7 @@ describe("a Headings font with no bold", () => {
     );
     // The row draws Lora as the Headings font, so a missing bold is in play.
     expect(
-      screen.getByRole("button", { name: "Headings font, Lora" })
+      screen.getByRole("button", { name: "Headings font (Lora)" })
     ).toBeTruthy();
     expect(screen.queryByText(/has no Bold/)).toBeNull();
     expect(screen.queryByText(/fake bold/)).toBeNull();
@@ -207,7 +280,7 @@ describe("the Fonts header", () => {
     expect(manage.parentElement).toBe(head);
     expect(head?.lastElementChild).toBe(manage);
     // The rows come after the header, inside the same section.
-    const body = within(section).getByRole("button", { name: /^Body font,/ });
+    const body = within(section).getByRole("button", { name: /^Body font \(/ });
     expect(
       head!.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
@@ -241,9 +314,9 @@ describe("the Fonts header", () => {
     expect(manage.getAttribute("data-fonts-manage")).toBe("");
     fireEvent.click(manage);
     expect(onManageFonts).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("button", { name: /^Body font,/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Body font \(/ })).toBeNull();
     expect(
-      screen.queryByRole("button", { name: /^Headings font,/ })
+      screen.queryByRole("button", { name: /^Headings font \(/ })
     ).toBeNull();
   });
 
@@ -257,7 +330,9 @@ describe("the Fonts header", () => {
 describe("what a font writes", () => {
   it("is said on hover: the variable and the rule reading it", async () => {
     render(<Hosted tokens={withFontRole(SITE, "body", '"Lora", serif')} />);
-    fireEvent.pointerMove(screen.getByRole("button", { name: /^Body font,/ }));
+    fireEvent.pointerMove(
+      screen.getByRole("button", { name: /^Body font \(/ })
+    );
     const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
     expect(tip.textContent).toContain(
       '--site-font-body: "Lora", serif; .nx-pb-page { font-family: var(--site-font-body) }'
@@ -271,7 +346,7 @@ describe("what a font writes", () => {
       </CssNamesContext.Provider>
     );
     const item = screen
-      .getByRole("button", { name: /^Headings font,/ })
+      .getByRole("button", { name: /^Headings font \(/ })
       .closest(".nx-font-roles__item");
     expect(item?.textContent).toContain("font-family");
   });

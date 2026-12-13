@@ -1,20 +1,21 @@
 /**
  * `nextly.workflows`: a document's review state, taking a step, assigning, what waits for the
- * caller, steps or assignments over several documents, and the registered workflows and their
- * settings, from server code.
+ * caller, steps or assignments over several documents, the workflows and their settings, the
+ * workflows a Schema Builder collection or Single may name and those it could not use, from
+ * server code.
  *
  * Each runs the operation the REST route runs (`api/workflows`), so one caller gets one answer
- * through either door. A trusted call (the Direct API's default, `overrideAccess: true`) takes a
- * step as the system, which may not approve or request changes, and no read check holds it back.
- * A checked call (`overrideAccess: false`) names who it is for, as a REST request is signed in,
+ * through either door. A trusted call (`overrideAccess: true`) takes a step as the system, which
+ * may not approve or request changes, and no read check holds it back. A checked call (the
+ * default) names who it is for, as a REST request is signed in, one naming nobody is refused,
  * and is held to the same read check and step rules as that request; one made for an API key
  * names the key, by `apiKeyId`.
  *
  * @module direct-api/namespaces/workflows
- * @experimental
  */
 import type { PaginationMeta } from "../../api/response-shapes";
 import type { NamedRefusal } from "../../api/workflows";
+import type { WorkflowFallback } from "../../domains/workflows/registry";
 import type {
   DocumentReview,
   WaitingPart,
@@ -25,6 +26,7 @@ import type {
   TakeStepResult,
 } from "../../domains/workflows/steps";
 import type {
+  WorkflowCandidateSummary,
   WorkflowSettingsChange,
   WorkflowSettingsView,
   WorkflowSummary,
@@ -35,13 +37,13 @@ import type { DirectAPIConfig, RunAsPrincipal } from "../types/shared";
 import type { NextlyContext } from "./context";
 import { checkedCaller, runAsCaller } from "./helpers";
 
-/** Who a call is made for, beyond the Direct API's own options. @experimental */
+/** Who a call is made for, beyond the Direct API's own options. */
 export interface WorkflowCallArgs extends DirectAPIConfig, RunAsPrincipal {
   /** The API key a checked call is made for, by its id, where it is made for one. */
   apiKeyId?: string;
 }
 
-/** A document, as a call names it: an entry of a collection, or a Single. @experimental */
+/** A document, as a call names it: an entry of a collection, or a Single. */
 export type WorkflowDocumentRef =
   | { collection: string; id: string }
   | { single: string };
@@ -53,7 +55,6 @@ export interface WorkflowSeenPart {
   version: string;
 }
 
-/** @experimental */
 export interface WorkflowsNamespace {
   /** The document's review state, part by part. */
   reviewState(
@@ -109,11 +110,22 @@ export interface WorkflowsNamespace {
   list(
     args?: WorkflowCallArgs
   ): Promise<{ items: WorkflowSummary[]; meta: PaginationMeta }>;
+  /**
+   * The workflows a Schema Builder collection or Single may name, each with its stages as every
+   * surface shows them. A checked call asks what the Builder's schema saves ask.
+   */
+  candidates(
+    args?: WorkflowCallArgs
+  ): Promise<{ items: WorkflowCandidateSummary[]; meta: PaginationMeta }>;
+  /** The Schema Builder collections and Singles whose workflow this start could not use. */
+  fallbacks(
+    args?: WorkflowCallArgs
+  ): Promise<{ items: WorkflowFallback[]; meta: PaginationMeta }>;
   /** A workflow's settings: read them, or change them over the revision read. */
   settings: WorkflowSettingsNamespace;
 }
 
-/** `nextly.workflows.settings`. @experimental */
+/** `nextly.workflows.settings`. */
 export interface WorkflowSettingsNamespace {
   /** The workflow's settings, as they read now. */
   read(
@@ -165,8 +177,6 @@ const CALL_OPTIONS: ReadonlySet<string> = new Set(
 /**
  * A settings update's arguments without the options the call is made with: the change it asks
  * for, passed on whole.
- *
- * @experimental
  */
 export function settingsChangeOf(args: object): Record<string, unknown> {
   return Object.fromEntries(
@@ -174,7 +184,7 @@ export function settingsChangeOf(args: object): Record<string, unknown> {
   );
 }
 
-/** One assignment, as a call names it. @experimental */
+/** One assignment, as a call names it. */
 export interface WorkflowAssignmentInput {
   document: WorkflowDocumentRef;
   part: string | null;
@@ -183,7 +193,6 @@ export interface WorkflowAssignmentInput {
   dueAt?: Date | null;
 }
 
-/** @experimental */
 export function createWorkflowsNamespace(
   ctx: NextlyContext
 ): WorkflowsNamespace {
@@ -248,7 +257,7 @@ export function createWorkflowsNamespace(
                 path: "user",
                 code: "WORKFLOW_WAITING_NEEDS_A_CALLER",
                 message:
-                  "What waits is read for someone: make the call with `overrideAccess: false` and a `user`.",
+                  "What waits is read for someone: make the call with a `user`.",
               },
             ],
           });
@@ -263,6 +272,16 @@ export function createWorkflowsNamespace(
       runAsCaller(defaultConfig, args, async a => {
         const { operations, asker } = await prepared(a);
         return operations.list(asker);
+      }),
+    candidates: (args = {}) =>
+      runAsCaller(defaultConfig, args, async a => {
+        const { operations, asker } = await prepared(a);
+        return operations.candidates(asker);
+      }),
+    fallbacks: (args = {}) =>
+      runAsCaller(defaultConfig, args, async a => {
+        const { operations, asker } = await prepared(a);
+        return operations.fallbacks(asker);
       }),
     settings: {
       read: args =>

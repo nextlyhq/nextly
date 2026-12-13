@@ -212,7 +212,7 @@ describe("the list", () => {
       )?.textContent;
     };
     expect(lineOf("Block styles")).toBe(
-      "Saved looks for one kind of block. ★ is the look a block has until you pick another."
+      "Saved styles for one kind of block. ★ Default is the style a block has until you pick another."
     );
     expect(lineOf("Shared styles")).toBe("Your own styles for any block.");
     // Shown as text, not only said.
@@ -246,7 +246,7 @@ describe("the list", () => {
     expect(within(looks).getByText("Outline")).toBeTruthy();
   });
 
-  it("lists each block type's own look first, with the ★ Default chip and no count, and edits a look on a click", async () => {
+  it("lists each block type's own look first, with the ★ Default badge and no count, and edits a look on a click", async () => {
     const primary: NamedClass = {
       id: "look:core/button:primary",
       slug: "button-primary",
@@ -274,7 +274,7 @@ describe("the list", () => {
     });
     const looks = screen.getByRole("region", { name: "Block styles" });
     const rows = [
-      ...looks.querySelectorAll<HTMLElement>(".nx-block-styles__row"),
+      ...looks.querySelectorAll<HTMLElement>(".nx-block-styles__pick"),
     ];
     // What each row draws: its name is heard from a hidden text of its own.
     const drawn = (each: HTMLElement): string => {
@@ -286,9 +286,10 @@ describe("the list", () => {
       "ButtonPrimary★ Default",
       "ButtonOutline",
     ]);
-    // The own look says what it covers, on hover and to a screen reader.
-    expect(rows[0]?.getAttribute("aria-description")).toBe(
-      "Default · every Button starts from this look; other looks are laid on top"
+    // The own look says what it covers, in place of a count, to a screen
+    // reader as in its tooltip.
+    expect(nameOf(rows[0] as HTMLElement)).toBe(
+      "Primary, default, Every button starts from this style"
     );
     expect(rows.map(each => each.getAttribute("aria-pressed"))).toEqual([
       "false",
@@ -358,8 +359,12 @@ describe("the list", () => {
     const looks = screen.getByRole("region", { name: "Block styles" });
     const look = within(looks).getByRole("button", { name: /^Outline, / });
     expect(nameOf(look)).toBe("Outline, 2 blocks on this page · on 3 pages");
-    expect(look.getAttribute("title")).toBe(
-      "2 blocks on this page · on 3 pages"
+    // Said on hover and focus too, in the card's tooltip.
+    await act(async () => {
+      look.focus();
+    });
+    expect((await screen.findByRole("tooltip")).textContent).toBe(
+      "Outline2 blocks on this page · on 3 pages"
     );
     // The control: the shared style beside it says its page blocks the same way.
     expect(nameOf(row(/^Card, \.nx-c-card/))).toBe(
@@ -396,11 +401,13 @@ describe("the list", () => {
         .getAllByRole("button", { pressed: false })
         .map(each => nameOf(each));
     // The control: with no search, both are listed.
-    expect(lookNames()).toEqual(["Primary, default", "Square, default"]);
+    const primaryName = "Primary, default, Every button starts from this style";
+    const squareName = "Square, default, Every image starts from this style";
+    expect(lookNames()).toEqual([primaryName, squareName]);
     fireEvent.change(search, { target: { value: "Square" } });
-    expect(lookNames()).toEqual(["Square, default"]);
+    expect(lookNames()).toEqual([squareName]);
     fireEvent.change(search, { target: { value: "Primary" } });
-    expect(lookNames()).toEqual(["Primary, default"]);
+    expect(lookNames()).toEqual([primaryName]);
   });
 
   it("finds a look by a value it sets, as it finds a shared style", async () => {
@@ -2074,5 +2081,122 @@ describe("a removal under a search the host keeps", () => {
         screen.getByLabelText("Search Design")
       )
     );
+  });
+});
+
+describe("a row opening its style in the style editor", () => {
+  /** The panel with the style editor's ways in, and a class write. */
+  async function editable() {
+    const onEdit = vi.fn();
+    const written: NamedClass[][] = [];
+    const onEditClasses = vi.fn(
+      async (compose: (existing: readonly NamedClass[]) => unknown) => {
+        const out = compose([CARD, HERO, OLD]) as { classes?: NamedClass[] };
+        if (out.classes !== undefined) written.push(out.classes);
+        return undefined;
+      }
+    );
+    const view = await panel({
+      looks: { onEdit, editing: null },
+      onEditClasses: onEditClasses as never,
+      access: accessOf({}).access,
+    });
+    return { onEdit, onEditClasses, written, view };
+  }
+
+  /** A row's ⋯ menu, opened. */
+  async function menuOf(name: string) {
+    const more = screen.getByRole("button", {
+      name: `More actions for ${name}`,
+    });
+    fireEvent.pointerDown(more, { button: 0, pointerType: "mouse" });
+    return screen.findByRole("menu");
+  }
+
+  it("opens the style in the style editor on a click, as a block style's card does", async () => {
+    const { onEdit } = await editable();
+    fireEvent.click(row(/^Card/));
+    expect(onEdit).toHaveBeenCalledWith({ id: CARD.id, blockType: "" });
+    // Its details don't open: the click is the editor's.
+    expect(screen.queryByRole("dialog", { name: "Card" })).toBeNull();
+  });
+
+  it("marks the row of the style the editor has open", async () => {
+    await panel({
+      looks: { onEdit: vi.fn(), editing: { id: CARD.id, blockType: "" } },
+    });
+    expect(row(/^Card/).getAttribute("aria-pressed")).toBe("true");
+    expect(row(/^hero/).getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("offers Edit, Rename, Lock, Duplicate, Where it's used and Remove in its ⋯ menu", async () => {
+    await editable();
+    const menu = await menuOf("Card");
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map(item => item.textContent)
+    ).toEqual([
+      "Edit",
+      "Rename",
+      "Lock",
+      "Duplicate",
+      "Where it’s used…",
+      "Remove…",
+    ]);
+  });
+
+  it("opens the style's details from Rename, Lock, Where it's used and Remove", async () => {
+    await editable();
+    for (const item of ["Rename", "Lock", "Where it’s used…", "Remove…"]) {
+      const menu = await menuOf("Card");
+      fireEvent.click(within(menu).getByRole("menuitem", { name: item }));
+      const details = await screen.findByRole("dialog", { name: "Card" });
+      expect(details).toBeTruthy();
+      fireEvent.keyDown(details, { key: "Escape" });
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog", { name: "Card" })).toBeNull()
+      );
+    }
+  });
+
+  it("makes a copy with Duplicate, through the one copy every style's menu makes", async () => {
+    const { written } = await editable();
+    const menu = await menuOf("Card");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Duplicate" }));
+    await waitFor(() => expect(written).toHaveLength(1));
+    const copy = written[0]?.at(-1);
+    expect(copy).toMatchObject({ label: "Card copy", slug: "card-copy" });
+    expect(copy?.blockType).toBeUndefined();
+    expect(written[0]?.slice(0, 3)).toEqual([CARD, HERO, OLD]);
+  });
+
+  it("lays the row and its ⋯ on one line", async () => {
+    await editable();
+    const line = row(/^Card/).closest("li");
+    expect(line?.classList.contains("nx-vars__line")).toBe(true);
+    expect(
+      line?.querySelector('[aria-label="More actions for Card"]')
+    ).not.toBeNull();
+  });
+
+  it("opens its details from the menu again after the menu was closed with Escape", async () => {
+    await editable();
+    const first = await menuOf("Card");
+    fireEvent.keyDown(first, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    // The row is still the details' anchor: closing the menu gave focus to
+    // its own ⋯, not through the row's element.
+    expect(document.activeElement?.getAttribute("aria-label")).toBe(
+      "More actions for Card"
+    );
+    const again = await menuOf("Card");
+    fireEvent.click(within(again).getByRole("menuitem", { name: "Rename" }));
+    expect(await screen.findByRole("dialog", { name: "Card" })).toBeTruthy();
+  });
+
+  it("opens its details on a click where the host offers no style editor", async () => {
+    await panel();
+    expect(await open(/^Card/, "Card")).toBeTruthy();
   });
 });

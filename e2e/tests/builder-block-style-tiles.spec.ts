@@ -55,8 +55,11 @@ function section(id: string, words: string, classes?: readonly string[]) {
 }
 
 const inspector = (page: Page) => page.getByTestId("inspector");
+// Exact: a control whose value comes from a block style names its group
+// after that source ("Text align Comes from Hero block style"), which a part
+// match would find as well.
 const tiles = (page: Page) =>
-  inspector(page).getByRole("radiogroup", { name: "Block style" });
+  inspector(page).getByRole("radiogroup", { name: "Block style", exact: true });
 const bar = (page: Page) =>
   inspector(page).getByRole("region", { name: "What you're editing" });
 const designPanel = (page: Page) =>
@@ -130,7 +133,7 @@ test.describe("the Block style section", () => {
     await styleTabOf(page, FIRST);
     const line = inspector(page).locator(".nx-block-style__line");
     await expect(line).toHaveText(
-      "A saved style for every Section. Edit block styles"
+      "A block style for every Section. Edit block styles"
     );
     await line.getByRole("button", { name: "Edit block styles" }).click();
 

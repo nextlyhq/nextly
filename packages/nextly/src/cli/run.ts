@@ -9,8 +9,22 @@
  * @module cli/run
  */
 
+import { CommanderError, type Command } from "commander";
+
 import { loadProgramEnvironment } from "./environment";
+import { runRefusal } from "./errors/run-refusal";
 import { createProgram } from "./program";
+import { CommandRunUsage } from "./usage-data/run";
+
+/** What a caller other than the entry point adds to a run. */
+export interface RunCliOptions {
+  /**
+   * Adds commands to the program before it parses, as a test's own entry
+   * point does to run commands the CLI does not have (one that ends with a
+   * given exit code, a plugin's) through the run's one path.
+   */
+  extend?: (program: Command) => void;
+}
 
 /**
  * Runs the CLI for `argv` (`process.argv` from the entry point).
@@ -19,45 +33,47 @@ import { createProgram } from "./program";
  * the environment files are read in its `preAction` hook (`beforeAction`),
  * which only a command's action reaches, and before that command's work is
  * imported: that code may read `process.env` as it loads, and a configuration
- * it evaluates must see the run's mode as `NODE_ENV`. `--help`, `--version`
- * and an unknown command read neither. The error reporting is imported only
- * for a run that fails.
+ * it evaluates must see the run's mode as `NODE_ENV`. `--help` and `--version`
+ * read neither, and nor does an unknown command, unless usage data would be
+ * sent for it: then the files are read for the project's own "off" first. The
+ * error reporting is imported only for a run that fails.
  */
-export async function runCli(argv: readonly string[]): Promise<void> {
-  const program = createProgram({ beforeAction: loadProgramEnvironment });
+export async function runCli(
+  argv: readonly string[],
+  options: RunCliOptions = {}
+): Promise<void> {
+  // The run's usage data: one `command_run`, whichever way the run ends.
+  const usage = new CommandRunUsage(argv);
+  const program = createProgram({
+    beforeAction: loadProgramEnvironment,
+    onAction: (thisProgram, action) =>
+      usage.actionStarting(thisProgram, action),
+  });
+  options.extend?.(program);
+  usage.throwRefusals(program);
 
   try {
     await program.parseAsync([...argv]);
   } catch (error) {
-    // Best-effort telemetry: capture a typed failure event with no raw
-    // message or stack. Wrapped so a telemetry failure can never mask the
-    // underlying user-visible error.
-    try {
-      const telemetry = await import("@nextlyhq/telemetry");
-      telemetry.capture("command_failed", {
-        command: argv[2] ?? "unknown",
-        duration_ms: 0,
-        error_code: telemetry.classifyError(error, "other"),
-      });
-      await telemetry.shutdown();
-    } catch {
-      // Swallow.
+    // Commander's help and version answers, and its refusals of the words typed, come back here
+    // already printed, with its help hint: the run ends with Commander's own exit code.
+    if (error instanceof CommanderError) {
+      await usage.end(error.exitCode, error);
+      process.exit(error.exitCode);
     }
 
-    // Commander's own errors (a missing argument, an unknown option) were already printed by
-    // Commander, with its help hint; anything else is printed in the error shape, with the
-    // run's `--verbose`.
-    const commanderError =
-      error instanceof Error &&
-      "code" in error &&
-      typeof error.code === "string" &&
-      error.code.startsWith("commander.");
-    if (!commanderError) {
-      const { reportCliError } = await import("./errors/index");
-      const globals = program.opts<{ verbose?: boolean }>();
-      reportCliError(error, { verbose: globals.verbose === true });
-    }
+    // Anything else is printed in the error shape, with the run's `--verbose`, which records its
+    // stable code for the run's usage data.
+    const { reportCliError } = await import("./errors/index");
+    const globals = program.opts<{ verbose?: boolean }>();
+    reportCliError(error, { verbose: globals.verbose === true });
 
-    process.exit(1);
+    // A refusal of the run itself (database settings that name two databases, refused as the
+    // first line names the database) ends it with 2, as it does from inside a command.
+    const exitCode = runRefusal() === undefined ? 1 : 2;
+    await usage.end(exitCode, error);
+    process.exit(exitCode);
   }
+  // The run ended on its own: with the code a command set, or 0.
+  await usage.end(Number(process.exitCode ?? 0));
 }

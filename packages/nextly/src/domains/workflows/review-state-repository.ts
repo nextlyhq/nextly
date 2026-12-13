@@ -60,6 +60,11 @@ export interface ReviewState extends ReviewPart {
   dueAt: Date | null;
   approval: ReviewApproval | null;
   definitionHash: string;
+  /**
+   * The slug of the workflow the state was written under; null on a state written before it was
+   * recorded, which reads as the workflow its collection or Single has now.
+   */
+  workflow?: string | null;
   revision: number;
 }
 
@@ -118,6 +123,8 @@ interface ReviewStateRow {
   approvedBy: string | null;
   approvedAt: Date | string | number | null;
   definitionHash: string;
+  /** Absent on a read of a table from before the column. */
+  workflow?: string | null;
   revision: number | string;
 }
 
@@ -219,8 +226,6 @@ const ENTRY_IDS_PER_READ = 500;
 /**
  * Every part with a review state of each of `entryIds`, documents of one collection or Single:
  * a page of a list read at once, a statement per 500 documents, never one per document.
- *
- * @experimental
  */
 export async function readReviewStatesOfDocuments(
   db: ReviewStatesDb,
@@ -261,8 +266,6 @@ export interface ScopedStageFilter {
  * waits for them only where the part itself says so: its assignee, or its stage's default reviewer,
  * may not take it on that part (lost the step, or brought the part in where the step refuses
  * that).
- *
- * @experimental
  */
 export interface WaitingStageTerms extends ScopedStageFilter {
   unassigned: boolean;
@@ -271,8 +274,6 @@ export interface WaitingStageTerms extends ScopedStageFilter {
 /**
  * A caller's waiting list's terms: who they stand for (`mine`, the same in every stage, so named
  * once) and each stage they take a step out of.
- *
- * @experimental
  */
 export interface WaitingTerms {
   mine: readonly ReviewAssignee[];
@@ -386,8 +387,6 @@ function pastPosition(after: WaitingPosition): WhereClause {
  * Read a stage at a time, each read in the waiting index's order within its one stage (so its limit
  * stops the index scan, where an OR across stages would sort every match first), and merged: the
  * first `limit` of all of them are the first `limit` of the share.
- *
- * @experimental
  */
 export async function readWaitingReviewStates(
   db: ReviewStatesDb,
@@ -422,8 +421,6 @@ export async function readWaitingReviewStates(
 
 /**
  * Where `state` stands in the waiting list's order: its entry into the stage and its key.
- *
- * @experimental
  */
 export function waitingPosition(state: ReviewState): WaitingPosition {
   return {
@@ -436,8 +433,6 @@ export function waitingPosition(state: ReviewState): WaitingPosition {
 /**
  * Orders review states as a waiting read does: entry into the stage, then the row's own key (a
  * lowercase hex digest, so the database's order and this one agree).
- *
- * @experimental
  */
 export function waitingOrder(a: ReviewState, b: ReviewState): number {
   const at = a.enteredAt.getTime() - b.enteredAt.getTime();
@@ -466,7 +461,9 @@ export async function createReviewState(
   db: ReviewStatesDb,
   part: ReviewPart,
   state: Pick<ReviewState, "stage" | "enteredAt" | "definitionHash"> &
-    ReviewStateChange
+    ReviewStateChange,
+  /** The slug of the workflow the state is written under, as the caller judged it. */
+  workflow: string | null
 ): Promise<ReviewState> {
   const now = new Date();
   await db.insert(REVIEW_STATES_TABLE, {
@@ -483,6 +480,7 @@ export async function createReviewState(
       approval: null,
       ...state,
     }),
+    workflow,
     revision: 1,
     createdAt: now,
     updatedAt: now,
@@ -494,6 +492,7 @@ export async function createReviewState(
     dueAt: null,
     approval: null,
     ...state,
+    workflow,
     revision: 1,
   };
 }
@@ -506,12 +505,15 @@ export async function updateReviewState(
   db: ReviewStatesDb,
   part: ReviewPart,
   expectedRevision: number,
-  change: ReviewStateChange
+  change: ReviewStateChange,
+  /** The slug of the workflow the change is written under, as the caller judged it. */
+  workflow: string | null
 ): Promise<boolean> {
   const affected = await db.updateCount(
     REVIEW_STATES_TABLE,
     {
       ...toColumns(change),
+      ...workflowStamp(workflow),
       // Always moves, so MySQL, which counts changed rows rather than matched ones, reports a write
       // that changes nothing else as the write it is rather than as a miss.
       revision: expectedRevision + 1,
@@ -606,16 +608,49 @@ export function restampReviewStates(
   db: ReviewStatesDb,
   entity: Pick<ReviewDocument, "scopeKind" | "scopeSlug">,
   from: string,
-  to: string
+  to: string,
+  /** The slug of the workflow the states are written under, as the caller judged it. */
+  workflow: string | null
 ): Promise<number> {
   return db.updateCount(
     REVIEW_STATES_TABLE,
-    { definitionHash: to, updatedAt: new Date() },
+    {
+      definitionHash: to,
+      ...workflowStamp(workflow),
+      updatedAt: new Date(),
+    },
     {
       and: [
         { column: "scopeKind", op: "=", value: entity.scopeKind },
         { column: "scopeSlug", op: "=", value: entity.scopeSlug },
         { column: "definitionHash", op: "=", value: from },
+      ],
+    }
+  );
+}
+
+/**
+ * Records `workflow` on every review state of a collection or Single that records none yet (one
+ * written before the slug was recorded), leaving the rest of each row, its approval and revision
+ * among it, as it is. Answers how many were stamped.
+ *
+ * Such a state reads as the current workflow's, so its approval stands; stamped, a later change to
+ * a workflow of another slug finds it written under this one and withdraws it, though the two
+ * definitions hash alike. A state that records a slug is never touched.
+ */
+export function adoptUnstampedReviewStates(
+  db: ReviewStatesDb,
+  entity: Pick<ReviewDocument, "scopeKind" | "scopeSlug">,
+  workflow: string
+): Promise<number> {
+  return db.updateCount(
+    REVIEW_STATES_TABLE,
+    { workflow, updatedAt: new Date() },
+    {
+      and: [
+        { column: "scopeKind", op: "=", value: entity.scopeKind },
+        { column: "scopeSlug", op: "=", value: entity.scopeSlug },
+        { column: "workflow", op: "IS NULL", value: null },
       ],
     }
   );
@@ -735,6 +770,19 @@ function fromRow(row: ReviewStateRow): ReviewState {
           }
         : null,
     definitionHash: row.definitionHash,
+    workflow: row.workflow ?? null,
     revision: Number(row.revision),
   };
+}
+
+/**
+ * The workflow column a write over an existing state sets: the slug the caller wrote it under,
+ * and nothing where it has none, so a write never replaces a recorded slug with null (a state
+ * whose slug is lost would read as the current workflow's, and keep an approval given under
+ * another).
+ */
+function workflowStamp(workflow: string | null): {
+  workflow?: string;
+} {
+  return workflow === null ? {} : { workflow };
 }

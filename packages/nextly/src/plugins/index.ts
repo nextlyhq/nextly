@@ -29,6 +29,12 @@ export {
   type PluginAdminConfig,
   type PluginActionRegistry,
   type PluginAuditApi,
+  // `ctx.files` and what its calls take and answer (@experimental).
+  type PluginFilesApi,
+  type StoreFileInput,
+  type StoredFileInfo,
+  type StoredFileContent,
+  type PrivateFileStorageInfo,
   type PluginSecurityApi,
   type PluginCapabilities,
   type PluginConfig,

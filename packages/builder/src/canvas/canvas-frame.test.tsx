@@ -257,7 +257,9 @@ describe("the canvas frame", () => {
                 ? "Inter"
                 : name === "--nx-builder-select-on-light"
                   ? "rgb(37, 99, 235)"
-                  : "",
+                  : name === "--nx-builder-component-on-light"
+                    ? "rgb(122, 0, 223)"
+                    : "",
         } as CSSStyleDeclaration;
       }
     );
@@ -280,7 +282,8 @@ describe("the canvas frame", () => {
       return undefined;
     };
     // A header or footer's tag holds the admin's words, in its face; its
-    // outline and tag take their hue from the region's own select tokens.
+    // outline and tag take their hue from the component tokens handed to the
+    // region itself, which the frame's sheet can't reach otherwise.
     const words = ".nx-canvas-region__tag";
     expect(handed(words, "--font-sans")).toBe("Inter");
     expect(handed(".nx-canvas-region", "--nx-builder-border")).toBe(
@@ -288,6 +291,9 @@ describe("the canvas frame", () => {
     );
     expect(handed(".nx-canvas-region", "--nx-builder-select-on-light")).toBe(
       "rgb(37, 99, 235)"
+    );
+    expect(handed(".nx-canvas-region", "--nx-builder-component-on-light")).toBe(
+      "rgb(122, 0, 223)"
     );
     // The admin's face stays on its own words: the page's root, and the
     // region's site content, keep the site's own value of a shared name.

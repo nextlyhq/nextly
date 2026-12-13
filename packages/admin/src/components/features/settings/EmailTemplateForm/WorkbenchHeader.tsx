@@ -276,10 +276,7 @@ function HeaderActions({
 function DeleteItem({ menu }: { menu: WorkbenchMenu }) {
   if (menu.onDelete) {
     return (
-      <DropdownMenuItem
-        onSelect={menu.onDelete}
-        className="text-destructive focus:text-destructive"
-      >
+      <DropdownMenuItem onSelect={menu.onDelete} variant="destructive">
         <Trash2 className="h-4 w-4" />
         Delete
       </DropdownMenuItem>

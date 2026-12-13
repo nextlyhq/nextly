@@ -6,9 +6,10 @@
  * style can be edited and made the default again; a built-in style (one a
  * block or a plugin supplies in code) can be edited, duplicated, made the
  * default and hidden, never renamed or removed; a style the site made can be
- * edited, made the default, renamed, duplicated and removed. Where Set as
- * default, Rename or Remove does not apply, it stays in the menu grayed,
- * saying why, as every Design ⋯ menu draws it (`design-menu-item`).
+ * edited, made the default, renamed, duplicated and removed. An action that
+ * does not apply stays in the menu grayed, saying why, as every Design ⋯
+ * menu draws it (`design-menu-item`). The menu starts with how widely the
+ * style is used, the line its card's tooltip says.
  *
  * @module block-style-row-menu
  * @experimental Settles with the Styles tab's Block styles.
@@ -17,6 +18,7 @@
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   Input,
@@ -34,7 +36,10 @@ import {
 import * as React from "react";
 
 import { commitOnEnter } from "../../inspector/commit-on-enter";
-import { BLOCK_STYLE_WORDS } from "../../styles/block-style-actions";
+import {
+  BLOCK_STYLE_WORDS,
+  grayedReasonWords,
+} from "../../styles/block-style-actions";
 
 import { DesignMenuItem } from "./design-menu-item";
 
@@ -47,7 +52,7 @@ export interface BlockStyleOffers {
   /** "Hide" or "Show", or nothing for a style that can't be hidden. */
   readonly hide: "hide" | "show" | undefined;
   readonly remove: boolean;
-  /** Why Set as default, Rename or Remove is grayed, where it is. */
+  /** Why an action the menu lists is grayed, where it is. */
   readonly reasons: BlockStyleReasons;
 }
 
@@ -55,6 +60,8 @@ export interface BlockStyleOffers {
 export interface BlockStyleReasons {
   readonly setDefault?: string;
   readonly rename?: string;
+  readonly duplicate?: string;
+  readonly hide?: string;
   readonly remove?: string;
 }
 
@@ -88,14 +95,19 @@ const NO_OFFERS: BlockStyleOffers = {
   reasons: {},
 };
 
-/** The actions a style offers; a read-only role is offered none. */
+/**
+ * The actions a style offers, with why each one it doesn't is grayed; a
+ * read-only role is offered none. `blockTitle` names the type in a reason.
+ */
 export function blockStyleOffers(
   style: BlockStyleKind,
-  readOnly: boolean
+  readOnly: boolean,
+  blockTitle: string
 ): BlockStyleOffers {
   if (readOnly) return NO_OFFERS;
   const siteMade = !style.own && !style.builtIn;
   const builtInWorn = style.builtIn && !style.own;
+  const grayed = grayedReasonWords(blockTitle);
   return {
     edit: true,
     setDefault: !style.starred,
@@ -106,11 +118,14 @@ export function blockStyleOffers(
     reasons: {
       ...(style.starred ? { setDefault: WHY.starred } : {}),
       ...(siteMade
-        ? {}
+        ? { hide: grayed.hideSiteMade }
         : {
             rename: style.own ? WHY.ownName : WHY.builtInName,
             remove: style.own ? WHY.ownRemove : WHY.builtInRemove,
           }),
+      ...(style.own
+        ? { duplicate: grayed.duplicateOwn, hide: grayed.hideOwn }
+        : {}),
     },
   };
 }
@@ -135,14 +150,15 @@ export interface BlockStyleMenuActions {
 }
 
 /**
- * The row's ⋯ button and its menu. The menu key and Shift+F10 on the row
- * open it too, through `open`, and closing it then hands focus back to the
- * row (`returnTo`) rather than the ⋯. An item that hands focus elsewhere
- * (the name field, the style editor) says so, so closing the menu takes
- * focus nowhere.
+ * The card's ⋯ button and its menu, starting with how widely the style is
+ * used. The menu key and Shift+F10 on the card open it too, through `open`,
+ * and closing it then hands focus back to the card (`returnTo`) rather than
+ * the ⋯. An item that hands focus elsewhere (the name field, the style
+ * editor) says so, so closing the menu takes focus nowhere.
  */
 export function BlockStyleMenu({
   name,
+  useLine,
   offers,
   actions,
   open,
@@ -150,6 +166,8 @@ export function BlockStyleMenu({
   returnTo,
 }: {
   readonly name: string;
+  /** How widely the style is used: "Used on 6 blocks on 2 pages". */
+  readonly useLine: string;
   readonly offers: BlockStyleOffers;
   readonly actions: BlockStyleMenuActions;
   readonly open: boolean;
@@ -169,6 +187,10 @@ export function BlockStyleMenu({
     >
       {handOff => (
         <>
+          <DropdownMenuLabel className="nx-block-styles__menu-use">
+            {useLine}
+          </DropdownMenuLabel>
+          <DropdownMenuSeparator />
           <OfferedItem
             offered={offers.edit}
             icon={SquarePen}
@@ -195,12 +217,17 @@ export function BlockStyleMenu({
           </OfferedItem>
           <OfferedItem
             offered={offers.duplicate}
+            reason={offers.reasons.duplicate}
             icon={Copy}
             onSelect={handOff(actions.onDuplicate)}
           >
             {BLOCK_STYLE_WORDS.duplicate}
           </OfferedItem>
-          <HideItem hide={offers.hide} onHidden={actions.onHidden} />
+          <HideItem
+            hide={offers.hide}
+            reason={offers.reasons.hide}
+            onHidden={actions.onHidden}
+          />
           {offers.remove || offers.reasons.remove !== undefined ? (
             <DropdownMenuSeparator />
           ) : null}
@@ -236,15 +263,23 @@ function OfferedItem({
   return <DesignMenuItem {...item} danger={false} reason={reason} />;
 }
 
-/** Hide or Show, for a built-in style; nothing for any other. */
+/** Hide or Show, for a built-in style; Hide grayed with its reason for any other. */
 function HideItem({
   hide,
+  reason,
   onHidden,
 }: {
   hide: BlockStyleOffers["hide"];
+  reason: string | undefined;
   onHidden: BlockStyleMenuActions["onHidden"];
 }): React.JSX.Element | null {
-  if (hide === undefined) return null;
+  if (hide === undefined) {
+    return reason === undefined ? null : (
+      <DesignMenuItem icon={EyeOff} reason={reason}>
+        {BLOCK_STYLE_WORDS.hide}
+      </DesignMenuItem>
+    );
+  }
   return (
     <DesignMenuItem
       icon={hide === "hide" ? EyeOff : Eye}

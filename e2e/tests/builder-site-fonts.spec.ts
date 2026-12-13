@@ -34,7 +34,9 @@ import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { countEveryPage, writeHeaders } from "./support/usage-count";
 
-test.describe.configure({ lock: [LOCK.siteStyle] });
+// The site's starter header is read on the canvas, which specs editing
+// headers swap for a while: the site default's lock as well.
+test.describe.configure({ lock: [LOCK.siteStyle, LOCK.siteDefaultLayout] });
 
 const SITE_STYLE = "/admin/api/singles/site-style";
 const PAGES = "/admin/api/collections/pages/entries";
@@ -183,8 +185,9 @@ async function openType(page: Page) {
       .getByRole("button", { name: "Design", exact: true })
       .click();
   }
-  await panel.getByRole("tab", { name: /^Type/ }).click();
-  const fonts = panel.getByRole("region", { name: "Fonts", exact: true });
+  await panel.getByRole("tab", { name: /^Text/ }).click();
+  // Named by its fold button, "Fonts, 2", as every folding section is.
+  const fonts = panel.getByRole("region", { name: /^Fonts, \d+$/ });
   await expect(fonts).toBeVisible({ timeout: 30_000 });
   return { panel, fonts };
 }
@@ -196,7 +199,7 @@ async function pick(
   entry: string
 ): Promise<void> {
   const { fonts } = await openType(page);
-  await fonts.getByRole("button", { name: new RegExp(`^${role},`) }).click();
+  await fonts.getByRole("button", { name: new RegExp(`^${role} \\(`) }).click();
   await page
     .getByRole("listbox", { name: role })
     .getByRole("option", { name: entry, exact: true })
@@ -242,10 +245,10 @@ test("Body and Headings reach every page: the canvas, its header and footer, the
     const frame = await openBuilder(page);
     const { fonts } = await openType(page);
     await expect(
-      fonts.getByRole("button", { name: "Body font, Your site's own font" })
+      fonts.getByRole("button", { name: "Body font (Your site's own font)" })
     ).toBeVisible();
     await expect(
-      fonts.getByRole("button", { name: "Headings font, Same as body" })
+      fonts.getByRole("button", { name: "Headings font (Same as body)" })
     ).toBeVisible();
     await expect(
       fonts.getByRole("button", { name: "Manage fonts…" })
@@ -332,7 +335,7 @@ test("a Headings font with no bold draws no warning, and Undo and Redo reverse t
     // Lora is loaded at 400 only and draws the headings, yet nothing warns
     // about a missing bold and no "Add Bold" is offered.
     await expect(
-      fonts.getByRole("button", { name: "Headings font, Lora" })
+      fonts.getByRole("button", { name: "Headings font (Lora)" })
     ).toBeVisible();
     await expect(fonts.getByText(/has no Bold|fake bold/)).toHaveCount(0);
     await expect(fonts.getByRole("button", { name: "Add Bold" })).toHaveCount(
@@ -346,12 +349,12 @@ test("a Headings font with no bold draws no warning, and Undo and Redo reverse t
     await page.getByRole("button", { name: "Undo", exact: true }).click();
     await expect.poll(body).toBeUndefined();
     await expect(
-      fonts.getByRole("button", { name: "Body font, Your site's own font" })
+      fonts.getByRole("button", { name: "Body font (Your site's own font)" })
     ).toBeVisible();
     await page.getByRole("button", { name: "Redo", exact: true }).click();
     await expect.poll(body).toEqual({ fontFamily: { $token: "font.body" } });
     await expect(
-      fonts.getByRole("button", { name: "Body font, Serif" })
+      fonts.getByRole("button", { name: "Body font (Serif)" })
     ).toBeVisible();
   } finally {
     await seed(page, before);
@@ -400,7 +403,7 @@ test("the fonts are changed with the keyboard alone, fit the narrowest panel, an
       });
 
       // The keyboard alone: focus the row, open its list, move and pick.
-      const headings = fonts.getByRole("button", { name: /^Headings font,/ });
+      const headings = fonts.getByRole("button", { name: /^Headings font \(/ });
       await headings.focus();
       await page.keyboard.press("Enter");
       const list = page.getByRole("listbox", { name: "Headings font" });
@@ -424,7 +427,7 @@ test("the fonts are changed with the keyboard alone, fit the narrowest panel, an
       await expect
         .poll(async () => (await stored(page.request)).tokens?.siteText?.h1)
         .toMatchObject({ fontFamily: { $token: "font.heading" } });
-      await expect(headings).toHaveAccessibleName("Headings font, Lora");
+      await expect(headings).toHaveAccessibleName("Headings font (Lora)");
       await seed(page, { tokens: before.tokens, fonts: [LORA] });
     }
   } finally {
@@ -466,9 +469,12 @@ test("a role that may read Design but not change it sees the fonts and cannot ch
     const { fonts } = await openType(view);
     await expect(fonts).toContainText("Body font");
     await expect(fonts).toContainText("Your site's own font");
-    // Nothing to change: the one button is the way to the Fonts screen,
-    // which a reader sees read-only.
-    await expect(fonts.getByRole("button")).toHaveText(["Manage fonts…"]);
+    // Nothing to change: beside the section's fold, the one button is the
+    // way to the Fonts screen, which a reader sees read-only.
+    await expect(fonts.getByRole("button")).toHaveText([
+      /^Fonts\s*\d+$/,
+      "Manage fonts…",
+    ]);
     const headers = await writeHeaders(reader.context.request);
     const refused = await reader.context.request.patch(SITE_STYLE, {
       headers,

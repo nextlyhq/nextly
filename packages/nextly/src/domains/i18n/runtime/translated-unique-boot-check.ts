@@ -20,6 +20,7 @@ import {
   uniqueTranslatedColumns,
   type UniqueFieldLike,
 } from "../migration/companion-unique-indexes";
+import { hasTranslationsTable } from "../migration/derive-companion-spec";
 import { storesPerLanguage } from "../per-language-storage";
 
 import { companionTableExists } from "./companion-io";
@@ -68,8 +69,10 @@ export async function storedLocalizableEntities(
     rows: readonly StoredRow[]
   ): StoredLocalizableEntity[] =>
     rows
-      // Every entity whose translatable values live in a companion (`storesPerLanguage`).
-      .filter(row => storesPerLanguage(row))
+      // Every entity with a companion (`hasTranslationsTable`): one whose translatable values
+      // live per language and that has a field kept so. An entity without one has no companion
+      // to resolve or index, and asking the database about it costs a probe at every start.
+      .filter(row => hasTranslationsTable(row))
       .map(row => ({
         kind,
         slug: row.slug,

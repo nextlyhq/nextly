@@ -15,7 +15,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { describe, expect, it, vi } from "vitest";
 
-import { DESIGN_ACTION_WORDS } from "../../editor-words";
+import { DESIGN_ACTION_WORDS } from "../../glossary/editor-words";
 import {
   applyImport,
   exportDtcgWithTheme,
@@ -422,7 +422,7 @@ describe("an import carrying the site's own design data", () => {
     const plan = ready(planImport(files(source, []), into, { textStyles: [] }));
     expect(plan.extras.site?.siteText).toBeUndefined();
     expect(plan.skipped).toContain(
-      "Site text: Heading 2 kept this site's own settings, because a variable it uses, “font-size.custom”, wasn't imported."
+      "Default text: Heading 2 kept this site's own settings, because a variable it uses, “font-size.custom”, wasn't imported."
     );
     // Applied, or refused as changing nothing, the site keeps its own row.
     const applied = applyImport(plan, into, new Map());
@@ -728,7 +728,7 @@ describe("an import carrying the site's own design data", () => {
     );
     expect(plan.extras.site?.siteText).toEqual({ body: SITE.siteText?.body });
     expect(plan.skipped).toContain(
-      "Site text: Heading 2 kept this site's own settings, because the text style it follows isn't on this site."
+      "Default text: Heading 2 kept this site's own settings, because the text style it follows isn't on this site."
     );
   });
 
@@ -792,7 +792,7 @@ describe("an import carrying the site's own design data", () => {
       body: SITE.siteText?.body,
     });
     expect(plan.skipped).toContain(
-      "Site text: Heading 2 kept this site's own settings, because the text style it follows in the file, “Eyebrow”, wasn't imported."
+      "Default text: Heading 2 kept this site's own settings, because the text style it follows in the file, “Eyebrow”, wasn't imported."
     );
     const applied = applyImport(plan, into, new Map());
     if (!applied.ok) throw new Error(applied.error);

@@ -192,7 +192,9 @@ test("keeps the box at the inspector's default and minimum widths, with classic 
   expect(await boxIsWhole(page)).toBe(true);
 
   // To the minimum width, from the keyboard, as the divider allows.
-  const divider = page.getByRole("separator", { name: "Canvas and inspector" });
+  const divider = page.getByRole("separator", {
+    name: "Canvas and right panel",
+  });
   await divider.focus();
   await page.keyboard.press("End");
   await expect.poll(async () => (await inspectorState(page)).width).toBe(308);
@@ -305,7 +307,9 @@ test("at the narrowest panel a long value or variable ends in an ellipsis, whole
       );
       if (cut.overflows) {
         await sideField(box, side).hover();
-        await expect(page.getByRole("tooltip")).toHaveText(whole);
+        // The tooltip leads with what the setting does and ends with the
+        // CSS it writes; the whole value is between them.
+        await expect(page.getByRole("tooltip")).toContainText(whole);
         await page.mouse.move(0, 0);
       }
     }
@@ -313,7 +317,9 @@ test("at the narrowest panel a long value or variable ends in an ellipsis, whole
 
   // At the narrowest the shell allows, the box is still drawn, and the long
   // name does not fit its side: the case the ellipsis and tooltip are for.
-  const divider = page.getByRole("separator", { name: "Canvas and inspector" });
+  const divider = page.getByRole("separator", {
+    name: "Canvas and right panel",
+  });
   await divider.focus();
   await page.keyboard.press("End");
   expect(await drawnAsBox(page)).toBe(true);

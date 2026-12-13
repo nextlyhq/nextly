@@ -98,4 +98,23 @@ describe("the schema fingerprint", () => {
       vi.resetModules();
     }
   });
+
+  it("moves when how a document's bindings are judged changes", async () => {
+    // A release changing the judgement (a template judged against the
+    // collection it draws) checks every document once, so rows the earlier
+    // judgement wrote are replaced on an upgraded site.
+    const now = await schemaFingerprint(sources("g1"));
+    vi.resetModules();
+    vi.doMock("./rows", async importOriginal => ({
+      ...(await importOriginal<typeof import("./rows")>()),
+      BINDING_REPORT_JUDGEMENT: 999,
+    }));
+    try {
+      const raised = await import("./fingerprint");
+      expect(await raised.schemaFingerprint(sources("g1"))).not.toBe(now);
+    } finally {
+      vi.doUnmock("./rows");
+      vi.resetModules();
+    }
+  });
 });

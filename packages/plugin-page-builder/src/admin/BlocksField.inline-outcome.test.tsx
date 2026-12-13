@@ -231,6 +231,8 @@ vi.mock("./publish-offer", () => ({
   usePublishOffer: () => null,
   useFormPublishOffer: () => null,
   usePublishQuestion: () => ({ offer: () => Promise.resolve(), dialog: null }),
+  // No other blocks field of the document's: the editor stores its own.
+  useBlocksDocuments: () => null,
   // Page checks asks which parts aren't published; answered as unknown, so
   // it lists none and these tests stay on what they test.
   askReadiness: async () => null,
@@ -348,6 +350,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
     };
   },
   // The header's controls the bar places; drawn by the admin, not here.
+  DocumentLanguages: () => null,
   DocumentSaveAndPublish: () => null,
   useDocumentLifeStage: () => null,
   useDocumentActions: () => null,

@@ -76,7 +76,7 @@ test.describe("binding a prop from the inspector", () => {
     const id = await seed(page.request, title, false);
     await openHeading(page, id);
 
-    await page.getByRole("button", { name: "Bind Text to a field" }).click();
+    await page.getByRole("button", { name: "Connect Text to a field" }).click();
     // Focus moves into the picker, and its fields are grouped by source.
     const picker = page.getByRole("listbox", { name: "Fields for Text" });
     await expect(picker).toBeVisible();
@@ -89,7 +89,7 @@ test.describe("binding a prop from the inspector", () => {
       .click();
 
     await expect(
-      page.getByRole("button", { name: /^Text: bound to Title of this / })
+      page.getByRole("button", { name: /^Text: connected to Title of this / })
     ).toBeVisible();
     await expect
       .poll(() => drawnHeading(page), { timeout: 30_000 })
@@ -104,11 +104,15 @@ test.describe("binding a prop from the inspector", () => {
     const id = await seed(page.request, title, true);
     await openHeading(page, id);
 
-    const chip = page.getByRole("button", { name: /^Text: bound to Title/ });
+    const chip = page.getByRole("button", {
+      name: /^Text: connected to Title/,
+    });
     await chip.click();
-    await page.getByRole("menuitem", { name: "Unbind, keep the text" }).click();
+    await page
+      .getByRole("menuitem", { name: "Disconnect, keep the text" })
+      .click();
     await expect(
-      page.getByRole("status").filter({ hasText: "Unbound." })
+      page.getByRole("status").filter({ hasText: "Disconnected." })
     ).toBeVisible({
       timeout: 30_000,
     });
@@ -130,7 +134,7 @@ test.describe("binding a prop from the inspector", () => {
       title
     );
     await expect(
-      page.getByRole("button", { name: /^Text: bound to/ })
+      page.getByRole("button", { name: /^Text: connected to/ })
     ).toHaveCount(0);
   });
 });

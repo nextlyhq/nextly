@@ -8,4 +8,5 @@ import type { TypeScriptConfig } from "./config";
 export const DEFAULT_TYPESCRIPT_CONFIG: Required<TypeScriptConfig> = {
   outputFile: "./src/types/generated/nextly-types.ts",
   declare: true,
+  zod: false,
 };

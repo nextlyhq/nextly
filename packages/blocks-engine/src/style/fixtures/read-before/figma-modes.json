@@ -1,0 +1,89 @@
+{
+  "tokens": [
+    {
+      "name": "color.primitives.blue-900",
+      "kind": "color",
+      "values": {
+        "light": "#1D2B6B"
+      },
+      "extensions": {
+        "com.figma.variableId": "VariableID:1:2"
+      }
+    },
+    {
+      "name": "color.primitives.blue-300",
+      "kind": "color",
+      "values": {
+        "light": "#8FA7FF"
+      },
+      "extensions": {
+        "com.figma.variableId": "VariableID:1:3"
+      }
+    },
+    {
+      "name": "color.brand",
+      "kind": "color",
+      "values": {
+        "light": "#1D2B6B",
+        "dark": "#8FA7FF"
+      },
+      "extensions": {
+        "com.figma.variableId": "VariableID:1:4"
+      }
+    },
+    {
+      "name": "color.background",
+      "kind": "color",
+      "values": {
+        "light": "#FFFFFF",
+        "dark": "#111318"
+      },
+      "extensions": {
+        "com.figma.variableId": "VariableID:1:5"
+      }
+    },
+    {
+      "name": "space.md",
+      "kind": "dimension",
+      "values": {
+        "light": "16px"
+      },
+      "extensions": {
+        "com.figma.variableId": "VariableID:1:6"
+      }
+    },
+    {
+      "name": "motion.fast",
+      "kind": "duration",
+      "values": {
+        "light": "0.3s"
+      },
+      "extensions": {
+        "com.figma.variableId": "VariableID:1:7"
+      }
+    },
+    {
+      "name": "font.body",
+      "kind": "fontFamily",
+      "values": {
+        "light": "Inter"
+      },
+      "extensions": {
+        "com.figma.variableId": "VariableID:1:8"
+      }
+    },
+    {
+      "name": "copy.cta",
+      "kind": "custom",
+      "values": {
+        "light": "Start free"
+      },
+      "extensions": {
+        "com.figma.variableId": "VariableID:1:10"
+      }
+    }
+  ],
+  "issues": [
+    "\"flags.rounded\" is a true/false variable, which this site has no kind of variable for, so it was skipped."
+  ]
+}
