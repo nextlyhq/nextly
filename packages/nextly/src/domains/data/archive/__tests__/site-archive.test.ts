@@ -37,7 +37,7 @@ async function writeSmallSite() {
     history: true,
     mediaFiles: true,
     readAs: { overrideAccess: true },
-    madeBy: { kind: "agent", id: "agent-1", name: "Claude Code" },
+    madeBy: { kind: "agent", id: "agent-1", name: "Content agent" },
     madeFor: { kind: "person", id: "u1", name: "Sara" },
     site: { siteId: "site-1", environment: "production" },
     now: () => new Date(MADE_AT),

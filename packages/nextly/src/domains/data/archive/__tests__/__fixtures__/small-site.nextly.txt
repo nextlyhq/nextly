@@ -1,6 +1,6 @@
-SHA-256 of the file: 9ee871c4d7b8080b6ff11afa7aa40c71e470cf14b5f38819cc2390e3b8b6094c
+SHA-256 of the file: 4e899157f6da108f0fa581fc7933e8f0f77a0b8cc8169188a79d7e4171b0f160
 
-== manifest.json (1792 bytes)
+== manifest.json (1794 bytes)
 {
   "format": "nextly-archive",
   "formatVersion": 1,
@@ -11,7 +11,7 @@ SHA-256 of the file: 9ee871c4d7b8080b6ff11afa7aa40c71e470cf14b5f38819cc2390e3b8b
   "madeBy": {
     "kind": "agent",
     "id": "agent-1",
-    "name": "Claude Code"
+    "name": "Content agent"
   },
   "madeFor": {
     "kind": "person",

@@ -39,7 +39,7 @@ media/files/<sha256>                each media file once, named by the SHA-256 o
   that is not a plain file.
 - **Content is one entry per line.** Each line holds the entry's id, status, dates, author, the
   values its languages share, and each language's own values and status. A pending change not
-  yet published travels with its entry. Parts are split every 1,000 entries.
+  yet published travels with its entry. A part holds at most 1,000 entries or 8 MB.
 - **Media is stored once.** Two records of one file name the same SHA-256, and the file is in the
   archive once. Nextly hashes the bytes it writes, so a stale fingerprint on a record never names
   a file. A file can be left out and its records kept.
