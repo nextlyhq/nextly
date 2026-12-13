@@ -150,6 +150,15 @@ export function withoutWebhookUrl(text: string, url: string): string {
   );
 }
 
+/** A path segment percent-decoded, or as it is when it does not decode. */
+function decodedPart(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
 /**
  * The spellings of an address's key-bearing parts: the path with and without
  * its query, the query with and without its `?`, and each path segment and
@@ -173,9 +182,15 @@ function urlParts(url: string): string[] {
     search,
     search.slice(1),
     // Every hidden segment, plain word or not: a key can be made of letters.
+    // Each as the address holds it and as a receiver that decodes its route
+    // quotes it back (`receiver%2Dsecret` and `receiver-secret`).
     ...pathname
       .split("/")
-      .filter(segment => keyLike(segment) && segment !== shown),
+      .filter(segment => segment !== shown)
+      .flatMap(segment => [segment, decodedPart(segment)])
+      .filter(keyLike),
+    // The query's values come decoded already, and the query as written is
+    // taken out whole above.
     ...[...parsed.searchParams.values()].filter(keyLike),
   ];
 }
