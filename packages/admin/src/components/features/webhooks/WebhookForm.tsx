@@ -24,7 +24,12 @@ import {
 } from "@nextlyhq/ui";
 import type React from "react";
 import { useEffect, useRef } from "react";
-import { Controller, useFieldArray, useForm } from "react-hook-form";
+import {
+  Controller,
+  useFieldArray,
+  useForm,
+  type Control,
+} from "react-hook-form";
 
 import {
   SettingsRowGroup,
@@ -66,6 +71,10 @@ function unavailableToChange(
     .map(choice => choice.type);
 }
 
+/** What "Send from this staging site" says first, to everyone. */
+const STAGING_SWITCH_LEAD =
+  "This is a staging site: it sends this webhook's deliveries only while this is on.";
+
 const EMPTY_VALUES: WebhookFormValues = {
   name: "",
   url: "",
@@ -75,6 +84,7 @@ const EMPTY_VALUES: WebhookFormValues = {
   headers: [],
   clearExistingHeaders: false,
   enabled: true,
+  sendFromStaging: null,
 };
 
 export interface WebhookFormProps {
@@ -96,6 +106,14 @@ export interface WebhookFormProps {
    */
   savedUrlPrefix?: string;
   /**
+   * Whether the person may change "Send from this staging site", which the
+   * form shows only where its values carry the switch (`sendFromStaging` not
+   * `null`: on edit, on a staging site). Changing it asks the settings
+   * permission as well as the webhook's, so without both it is shown, off
+   * to the touch, saying who can.
+   */
+  canChangeStagingSwitch?: boolean;
+  /**
    * Save the values. It may answer with a promise of the values the endpoint
    * holds once saved, or `null` when nothing was saved: the form then resets
    * to them, so a save that keeps the page open leaves nothing unsaved.
@@ -108,12 +126,55 @@ export interface WebhookFormProps {
   pendingLabel: string;
 }
 
+/**
+ * "Send from this staging site", where the endpoint as read carries the
+ * switch (`stored` not `null`): only a staging site's read does, so a new
+ * endpoint and a local or production site's show none. Off to the touch for
+ * a person who may not change settings, and saying who can.
+ */
+function StagingSwitchField({
+  control,
+  stored,
+  canChange,
+  isPending,
+}: {
+  control: Control<WebhookFormValues>;
+  stored: boolean | null | undefined;
+  canChange: boolean;
+  isPending: boolean;
+}): React.ReactElement | null {
+  if (stored === undefined || stored === null) return null;
+  const who = canChange
+    ? "While off, each one is recorded as not sent."
+    : "Only people who may change settings can switch it.";
+  return (
+    <FormField
+      control={control}
+      name="sendFromStaging"
+      render={({ field, fieldState }) => (
+        <FieldShell
+          label="Send from this staging site"
+          description={`${STAGING_SWITCH_LEAD} ${who}`}
+          error={fieldState.error?.message}
+        >
+          <Switch
+            checked={field.value === true}
+            onCheckedChange={field.onChange}
+            disabled={isPending || !canChange}
+          />
+        </FieldShell>
+      )}
+    />
+  );
+}
+
 export const WebhookForm: React.FC<WebhookFormProps> = ({
   defaultValues,
   eventTypes,
   eventTypesFailed = false,
   existingHeaderNames,
   savedUrlPrefix,
+  canChangeStagingSwitch = false,
   onSubmit,
   isPending,
   submitLabel,
@@ -253,6 +314,13 @@ export const WebhookForm: React.FC<WebhookFormProps> = ({
                 />
               </FieldShell>
             )}
+          />
+
+          <StagingSwitchField
+            control={form.control}
+            stored={defaultValues?.sendFromStaging}
+            canChange={canChangeStagingSwitch}
+            isPending={isPending}
           />
         </SettingsSection>
 

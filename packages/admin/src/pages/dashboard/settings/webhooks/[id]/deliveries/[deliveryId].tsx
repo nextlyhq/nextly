@@ -12,6 +12,7 @@ import {
   formatDeliveryTimestamp,
   formatLatency,
   formatStatusCode,
+  notSentReason,
 } from "@admin/components/features/webhooks/deliveryStatus";
 import { ArrowLeft, Loader2, RefreshCw } from "@admin/components/icons";
 import { PageContainer } from "@admin/components/layout/page-container";
@@ -141,6 +142,8 @@ const DeliveryDetailContent: React.FC<{
 
   // Newest attempt first, without mutating the query cache's array in place.
   const attempts = [...delivery.attempts].reverse();
+  // Why the site's environment kept it from being sent, for such a delivery.
+  const notSent = notSentReason(delivery);
 
   return (
     <div className="space-y-8">
@@ -218,12 +221,19 @@ const DeliveryDetailContent: React.FC<{
                 </span>
               )}
             </MetaRow>
-            {delivery.lastError && (
-              <MetaRow label="Last error">
-                <span className="text-destructive break-words">
-                  {delivery.lastError}
-                </span>
+            {notSent !== undefined ? (
+              // Not an error: the site's environment kept it from being sent.
+              <MetaRow label="Reason">
+                <span className="break-words">{notSent}</span>
               </MetaRow>
+            ) : (
+              delivery.lastError && (
+                <MetaRow label="Last error">
+                  <span className="text-destructive break-words">
+                    {delivery.lastError}
+                  </span>
+                </MetaRow>
+              )
             )}
             <MetaRow label="Next attempt">
               {delivery.nextAttemptAt

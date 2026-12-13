@@ -31,6 +31,9 @@ const STATUS_PRESENTATION: Record<WebhookDeliveryStatus, StatusPresentation> = {
   // Red, as held is everywhere in the admin.
   held: { variant: "destructive", label: "Held" },
   failed: { variant: "destructive", label: "Failed" },
+  // Neutral: the site's environment kept it from being sent on purpose, so
+  // it is neither a failure nor waiting.
+  "not-sent": { variant: "default", label: "Not sent" },
 };
 
 /**
@@ -46,6 +49,21 @@ export function deliveryStatusPresentation(status: string): StatusPresentation {
   return known
     ? STATUS_PRESENTATION[known]
     : { variant: "default", label: status };
+}
+
+/**
+ * Why a delivery the site's environment kept from being sent was not sent,
+ * as a sentence ("Webhooks are off on local sites"), from the reason the
+ * server recorded as its last error ("Not sent: webhooks are off on local
+ * sites"); `undefined` for any other delivery.
+ */
+export function notSentReason(delivery: {
+  status: string;
+  lastError: string | null;
+}): string | undefined {
+  if (delivery.status !== "not-sent" || !delivery.lastError) return undefined;
+  const reason = delivery.lastError.replace(/^Not sent:\s*/, "");
+  return reason.charAt(0).toUpperCase() + reason.slice(1);
 }
 
 /** Status pill for a delivery row/detail. */

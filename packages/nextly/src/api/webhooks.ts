@@ -36,6 +36,7 @@ import { container } from "../di";
 import { offsetPaginationToMeta } from "../dispatcher/helpers/service-envelope";
 import {
   SYSTEM_READ_POLICY,
+  SYSTEM_WRITE_POLICY,
   WEBHOOK_DRAIN_GRANT,
   webhookGrant,
 } from "../domains/auth/system-write-policy";
@@ -104,6 +105,7 @@ const DELIVERY_STATUSES = [
   "retrying",
   "held",
   "failed",
+  "not-sent",
 ] as const;
 
 /**
@@ -635,7 +637,8 @@ export const createWebhook = withErrorHandler(
  * ends the endpoint's outstanding deliveries, which is why disabling does not
  * need its own route.
  *
- * Auth: **session only** + `update-webhooks`.
+ * Auth: **session only** + `update-webhooks`; a change that sets the staging
+ * switch ("Send from this staging site") also needs `update-settings`.
  *
  * Response: `{ message, item: WebhookEndpointSummary }` via `respondMutation`.
  */
@@ -658,6 +661,17 @@ export function updateWebhook(req: Request, id: string): Promise<Response> {
     } catch (err) {
       if (err instanceof z.ZodError) throw nextlyValidationFromZod(err);
       throw err;
+    }
+
+    // The staging switch decides whether a staging site calls another
+    // system, a safety setting of the site as much as a change to the
+    // webhook: setting it also asks what every settings change asks, before
+    // anything is written.
+    if (validated.sendFromStaging !== undefined) {
+      const settings = await requireAnyPermission(request, [
+        ...SYSTEM_WRITE_POLICY.settings.update.anyOf,
+      ]);
+      if (isErrorResponse(settings)) throw toNextlyAuthError(settings);
     }
 
     const service = await getWebhookService();
