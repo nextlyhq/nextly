@@ -80,6 +80,8 @@ const POSTS = "rw_posts";
 // A collection made in the Schema Builder, as development makes one.
 const PAGES = "rw_pages";
 const SEO = "rw_seo";
+// A field group that keeps nothing per language.
+const BADGE = "rw_badge";
 const SITE = "rw_site";
 // A Single whose only translated content is a field group.
 const BANNER = "rw_banner";
@@ -130,6 +132,10 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
     dialect,
     localization: LANGUAGES,
     fieldGroups: [
+      defineFieldGroup({
+        slug: BADGE,
+        fields: [text({ name: "label", localized: false })],
+      }),
       defineFieldGroup({
         slug: SEO,
         localized: true,
@@ -241,6 +247,7 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
           number({ name: "readingTime" }),
           fieldGroup({ name: "seo", component: SEO }),
           fieldGroup({ name: "links", component: SEO, repeatable: true }),
+          fieldGroup({ name: "badge", component: BADGE }),
           // Set when an entry is made, and never changed by an update.
           number({ name: "batch", access: { update: () => false } }),
           // A list whose rows each hold a value no update may change.
@@ -267,6 +274,14 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
             name: "box",
             access: {
               update: ({ data }) => data?.box !== null,
+            },
+            fields: [text({ name: "label" })],
+          }),
+          // A group whose own rule lets an update only clear it.
+          group({
+            name: "frame",
+            access: {
+              update: ({ data }) => data?.frame === null,
             },
             fields: [text({ name: "label" })],
           }),
@@ -1939,6 +1954,35 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       },
     };
     expect(await restore(t, banner)).toMatchObject(differs);
+
+    // A field group that keeps nothing per language shares all it holds.
+    const badge = "8f9a0b1c-2d3e-4f4a-8b5c-0d1e2f3a4b91";
+    expect(
+      await restore(t, {
+        ...entry,
+        id: "9a0b1c2d-3e4f-4a5b-9c6d-1e2f3a4b5ca2",
+        values: { ...entry.values, slug: "badged" },
+        languages: {
+          en: {
+            ...entry.languages.en,
+            values: { title: "Hello", badge: { id: badge, label: "New" } },
+          },
+          de: {
+            ...entry.languages.de,
+            values: { title: "Hallo", badge: { id: badge, label: "Neu" } },
+          },
+        },
+      })
+    ).toMatchObject({
+      restored: false,
+      issues: [
+        {
+          path: "badge.label",
+          code: "DIFFERS_FROM_DEFAULT_LANGUAGE",
+          locale: "de",
+        },
+      ],
+    });
   });
 
   it("refuses to remove a field group holding a value no update may change", async () => {
@@ -2214,6 +2258,27 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     // The controls: without the draft, each is written.
     expect(await restore(t, note)).toEqual({ restored: true, id: noteId });
     expect(await restore(t, notice)).toEqual({ restored: true, id: noticeId });
+  });
+
+  it("clears a group whose own rule lets an update only clear it, judging the rule on the null the restore writes", async () => {
+    const t = await boot(dialect);
+    const id = "0e1f2a3b-4c5d-4e6f-9a7b-9c0d1e2f3a80";
+    const base = postInTwoLanguages(id);
+    // Made with its value, which a create may set.
+    expect(
+      await restore(t, {
+        ...base,
+        values: { ...base.values, frame: { label: "Kept" } },
+      })
+    ).toEqual({ restored: true, id });
+
+    // Its children are judged in the empty group, its own rule on the null.
+    expect(
+      await restore(t, {
+        ...base,
+        values: { ...base.values, frame: null },
+      })
+    ).toEqual({ restored: true, id });
   });
 
   it("judges a group's own rule on what the restore writes, nothing where it gives nothing", async () => {
@@ -2877,10 +2942,11 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
           }
         )
       ).toEqual({ restored: true, id });
-      // The save's version stands (where retention keeps it), and the
-      // backup's of that number was never written.
+      // The save's version stands, and the backup's of that number was
+      // never written.
       const kept = await versionNext();
-      if (kept) expect(JSON.stringify(snapshotOf(kept))).toContain("Saved");
+      expect(kept).toBeDefined();
+      expect(JSON.stringify(snapshotOf(kept ?? {}))).toContain("Saved");
       expect(
         (await versionRowsOf(t, id)).some(row =>
           JSON.stringify(snapshotOf(row)).includes("From the backup")

@@ -266,6 +266,72 @@ describe("where a restored value belongs", () => {
     ).toBe(true);
   });
 
+  it("compares a field group's instances by their own type's shape", () => {
+    const zone: SharedStructureShape = {
+      kind: "group",
+      texts: ["caption"],
+      inner: {},
+      byType: {
+        // One type translates its caption; the other shares it.
+        a: { kind: "group", texts: ["caption"], inner: {} },
+        b: { kind: "group", texts: [], inner: {} },
+      },
+    };
+    const shaped = (en: unknown[], de: unknown[]) =>
+      restoredDocuments(
+        {
+          ...entry({}, { title: "Hallo", links: de }),
+          languages: {
+            en: language({ title: "Hello", links: en }),
+            de: language({ title: "Hallo", links: de }),
+          },
+        },
+        LANGUAGES,
+        true,
+        { ...BUCKETS, instanceShapes: new Map([["links", zone]]) }
+      );
+
+    expect(
+      shaped(
+        [{ id: "x", _componentType: "b", caption: "Same" }],
+        [{ id: "x", _componentType: "b", caption: "Anders" }]
+      )
+    ).toEqual({
+      issues: [
+        expect.objectContaining({
+          path: "links.0.caption",
+          code: "DIFFERS_FROM_DEFAULT_LANGUAGE",
+          locale: "de",
+        }),
+      ],
+    });
+    // The control: the type that translates it takes each language's own.
+    expect(
+      "documents" in
+        shaped(
+          [{ id: "y", _componentType: "a", caption: "Hello" }],
+          [{ id: "y", _componentType: "a", caption: "Hallo" }]
+        )
+    ).toBe(true);
+  });
+
+  it("lets a language give a field group the default language gives none of", () => {
+    expect(
+      "documents" in
+        restoredDocuments(
+          entry({}, { title: "Hallo", seo: { id: "s", weight: 1 } }),
+          LANGUAGES,
+          true,
+          {
+            ...BUCKETS,
+            instanceShapes: new Map([
+              ["seo", { kind: "group", texts: ["metaTitle"], inner: {} }],
+            ]),
+          }
+        )
+    ).toBe(true);
+  });
+
   it("takes a version with no language in a translated entry's history, and refuses one in a language the site lacks", () => {
     const version = (locale: string | null) => ({
       versionNo: locale === null ? 1 : 2,

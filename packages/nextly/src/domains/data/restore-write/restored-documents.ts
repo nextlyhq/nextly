@@ -16,7 +16,10 @@ import {
   type DirectField,
 } from "../../field-groups/direct-component-fields";
 import type { SanitizedLocalizationConfig } from "../../i18n/config/types";
-import type { SharedStructureShape } from "../../i18n/shared-structure";
+import {
+  shapeOfRow,
+  type SharedStructureShape,
+} from "../../i18n/shared-structure";
 
 import { changedPaths } from "./changed-paths";
 import type { RestoredEntry, RestoredLanguage, RestoreIssue } from "./types";
@@ -338,8 +341,13 @@ function disagreeingLanguages(
   return others.flatMap(document =>
     [...buckets.rowLists].flatMap(([name, shape]) => {
       // A language that gives none of it says nothing of it: its write
-      // leaves what the others write.
-      if (document.values[name] === undefined) return [];
+      // leaves what the others write. A field group's instances are written
+      // by each language that gives them, so neither side giving none
+      // disagrees; a list's or group's structure is the default language's.
+      const gives = (value: unknown) =>
+        value !== undefined && (shape !== null || value !== null);
+      if (!gives(document.values[name])) return [];
+      if (shape === null && !gives(first.values[name])) return [];
       const instance = buckets.instanceShapes?.get(name);
       const expected = sharedSkeleton(first.values[name], shape, instance);
       const given = sharedSkeleton(document.values[name], shape, instance);
@@ -389,17 +397,21 @@ function sharedSkeleton(
     : null;
 }
 
-/** {@link sharedSkeleton} for one record: its values but the translated ones. */
+/**
+ * {@link sharedSkeleton} for one record: its values but the translated ones,
+ * by its own type's shape where a field holds several (`shapeOfRow`).
+ */
 function recordSkeleton(
   record: Record<string, unknown>,
   shape: SharedStructureShape
 ): Record<string, unknown> {
+  const own = shapeOfRow(record, shape);
   return Object.fromEntries(
     Object.entries(record)
-      .filter(([key]) => !shape.texts.includes(key))
+      .filter(([key]) => !own.texts.includes(key))
       .map(([key, inner]) => [
         key,
-        key in shape.inner ? sharedSkeleton(inner, shape.inner[key]) : inner,
+        key in own.inner ? sharedSkeleton(inner, own.inner[key]) : inner,
       ])
   );
 }

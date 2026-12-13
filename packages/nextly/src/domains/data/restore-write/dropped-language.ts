@@ -13,7 +13,10 @@
  *
  * @module domains/data/restore-write/dropped-language
  */
-import type { SharedStructureShape } from "../../i18n/shared-structure";
+import {
+  shapeOfRow,
+  type SharedStructureShape,
+} from "../../i18n/shared-structure";
 
 /** Whether `value` is a plain record of named values. */
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -33,11 +36,13 @@ function withoutTranslations(
     return value.map(row => withoutTranslations(row, shape));
   }
   if (!isRecord(value)) return value;
+  // Its own type's shape, where a field holds several.
+  const own = shapeOfRow(value, shape);
   const out = { ...value };
-  for (const name of shape.texts) {
+  for (const name of own.texts) {
     if (name in out) out[name] = null;
   }
-  for (const [name, inner] of Object.entries(shape.inner)) {
+  for (const [name, inner] of Object.entries(own.inner)) {
     if (name in out) out[name] = withoutTranslations(out[name], inner);
   }
   return out;

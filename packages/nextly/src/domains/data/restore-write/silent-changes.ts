@@ -101,8 +101,10 @@ function withRemoved(
  * stores it, so a rule reading the document reads what it will hold. And
  * with each removed container in its empty form (`emptyLike`), the field
  * groups (`wholes`) as nothing, so the pass judges the held values inside
- * them: it looks inside no container given as nothing. Only the judgment sees
- * these; the write stores the values as given.
+ * them: it looks inside no container given as nothing. Of that second form
+ * only what lies inside a container is taken: a container's own rule is
+ * judged on what it will hold, in the first. Only the judgment sees these;
+ * the write stores the values as given.
  */
 function judgedForms(
   values: Record<string, unknown>,
@@ -189,10 +191,12 @@ export async function silentChangeIssues(
   const hashed = detachData(forms[0]);
   await passes.hashPasswords(hashed);
   const refused = new Set<string>();
-  for (const form of forms) {
+  for (const [index, form] of forms.entries()) {
     const allowed = detachData(form);
     await passes.applyFieldAccess(allowed);
     for (const path of differingPaths(form, allowed)) {
+      // The emptied form speaks for what is inside a container alone.
+      if (index > 0 && !path.includes(".")) continue;
       if (!unchangedAtTop(path, form, allowed, over?.held)) refused.add(path);
     }
   }

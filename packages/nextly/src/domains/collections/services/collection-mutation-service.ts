@@ -25115,18 +25115,7 @@ export class CollectionMutationService extends BaseService {
         await withComponentShapesOf(companion, executor),
         fields,
         translated,
-        translated
-          ? await fieldGroupShapes(
-              fields,
-              async slug =>
-                (await this.fieldGroupDataService?.getComponentDefinition(
-                  slug,
-                  executor
-                )) ?? null,
-              this.dialect,
-              executor
-            )
-          : undefined
+        translated ? await fieldGroupShapes(fields, executor) : undefined
       )
     );
     if ("issues" in shaped) return refused(shaped.issues);
@@ -25871,16 +25860,7 @@ export class CollectionMutationService extends BaseService {
       hashPasswords,
       // Its field groups' instance shapes: what a dropped language loses of
       // each instance (`droppedLanguageValues`).
-      instanceShapes: await fieldGroupShapes(
-        args.fields,
-        async slug =>
-          (await this.fieldGroupDataService?.getComponentDefinition(
-            slug,
-            executor
-          )) ?? null,
-        this.dialect,
-        executor
-      ),
+      instanceShapes: await fieldGroupShapes(args.fields, executor),
     };
     const issues: RestoreIssue[] = [];
     for (const document of args.documents) {

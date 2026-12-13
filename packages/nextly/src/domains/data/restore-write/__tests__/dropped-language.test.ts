@@ -51,6 +51,34 @@ describe("a dropped language's values", () => {
     });
   });
 
+  it("empties only what an instance's own type translates", () => {
+    const zone: SharedStructureShape = {
+      kind: "group",
+      texts: ["caption"],
+      inner: {},
+      byType: {
+        a: { kind: "group", texts: ["caption"], inner: {} },
+        b: { kind: "group", texts: [], inner: {} },
+      },
+    };
+    expect(
+      droppedLanguageValues(
+        {
+          blocks: [
+            { id: "1", _componentType: "a", caption: "Eins" },
+            { id: "2", _componentType: "b", caption: "Zwei" },
+          ],
+        },
+        new Map([["blocks", zone]])
+      )
+    ).toEqual({
+      blocks: [
+        { id: "1", _componentType: "a", caption: null },
+        { id: "2", _componentType: "b", caption: "Zwei" },
+      ],
+    });
+  });
+
   it("CONTROL: a field group holding nothing in the language gives nothing to judge", () => {
     expect(
       droppedLanguageValues({ seo: null }, new Map([["seo", SEO]]))

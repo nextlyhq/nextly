@@ -155,10 +155,7 @@ import {
   droppedLanguages,
   droppedLanguageValues,
 } from "../../data/restore-write/dropped-language";
-import {
-  type FieldGroupDefinitionOf,
-  fieldGroupShapes,
-} from "../../data/restore-write/field-group-shapes";
+import { fieldGroupShapes } from "../../data/restore-write/field-group-shapes";
 import { keepDeniedInstanceValuesAtHeld } from "../../data/restore-write/held-instances";
 import { openRestoreSeam } from "../../data/restore-write/open-seam";
 import type { RestoreWriteKey } from "../../data/restore-write/restore-write-key";
@@ -7495,12 +7492,7 @@ export class SingleMutationService extends BaseService {
         singleMeta.fields,
         translated,
         translated
-          ? await fieldGroupShapes(
-              singleMeta.fields,
-              slug => this.restoredFieldGroupDefinition(slug, executor),
-              this.adapter.dialect,
-              executor
-            )
+          ? await fieldGroupShapes(singleMeta.fields, executor)
           : undefined
       )
     );
@@ -7897,12 +7889,7 @@ export class SingleMutationService extends BaseService {
     const instanceShapes =
       dropped.length === 0
         ? new Map<string, SharedStructureShape>()
-        : await fieldGroupShapes(
-            singleMeta.fields,
-            slug => this.restoredFieldGroupDefinition(slug, executor),
-            this.adapter.dialect,
-            executor
-          );
+        : await fieldGroupShapes(singleMeta.fields, executor);
     for (const locale of dropped) {
       issues.push(
         ...(await inLanguage(locale, async () => {
@@ -7921,19 +7908,6 @@ export class SingleMutationService extends BaseService {
       );
     }
     return issues;
-  }
-
-  /** A field group's definition, read on the restore's transaction; null without the service. */
-  private async restoredFieldGroupDefinition(
-    slug: string,
-    executor: unknown
-  ): ReturnType<FieldGroupDefinitionOf> {
-    return (
-      (await this.fieldGroupDataService?.getComponentDefinition(
-        slug,
-        executor
-      )) ?? null
-    );
   }
 
   /**
