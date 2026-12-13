@@ -26,6 +26,7 @@ import {
   defineOperation,
   type OperationDefinition,
   type OperationEffects,
+  type RiskLevel,
 } from "../../definition";
 
 /** Why telemetry needs no permission: it is this machine's own setting. */
@@ -134,6 +135,11 @@ interface SettingChange {
   verb: "enable" | "disable" | "reset";
   summary: string;
   description: string;
+  /**
+   * How much harm it can do: `change` where the opposite command puts it back, `critical` where
+   * nothing can, as for an anonymous ID replaced for good.
+   */
+  level: Extract<RiskLevel, "change" | "critical">;
   effects: OperationEffects;
   /** What it sets, as its plan and its result name each. */
   sets: readonly string[];
@@ -153,9 +159,8 @@ function settingOperation(change: SettingChange): OperationDefinition {
     description: change.description,
     input: NO_INPUT,
     output: CHANGED,
-    // It changes what the command line does on this machine, and the opposite command puts it
-    // back; nobody else is reached.
-    level: "change",
+    // It changes only what the command line does on this machine; nobody else is reached.
+    level: change.level,
     effects: change.effects,
     doors: ["local"],
     permission: PROJECT,
@@ -192,6 +197,8 @@ const telemetryEnableOperation = settingOperation({
   summary: "Enable telemetry for this user",
   description:
     "Turns anonymous usage data on for this user on this machine. Sends nothing itself; a rule such as DO_NOT_TRACK still turns it off. `nextly telemetry disable` puts it back.",
+  // `nextly telemetry disable` puts it back.
+  level: "change",
   effects: SETTING_ONLY,
   sets: ["telemetry to enabled for this user"],
   apply: () => saveMachineUsageOn(),
@@ -203,6 +210,8 @@ const telemetryDisableOperation = settingOperation({
   summary: "Disable telemetry for this user",
   description:
     "Turns anonymous usage data off for this user on this machine, sending no last event. `nextly telemetry enable` puts it back.",
+  // `nextly telemetry enable` puts it back.
+  level: "change",
   effects: SETTING_ONLY,
   sets: ["telemetry to disabled for this user"],
   apply: () => saveMachineUsageOff(),
@@ -216,6 +225,8 @@ const telemetryResetOperation = settingOperation({
   summary: "Reset the anonymous ID and re-show the first-run notice",
   description:
     "Replaces this machine's anonymous usage-data ID with a new one, turns telemetry on for this user and shows the first-run notice again. The old ID is not kept. Sends nothing.",
+  // Undo can't bring the old anonymous ID back, so it is critical.
+  level: "critical",
   effects: { ...SETTING_ONLY, destroys: true, idempotent: false },
   sets: [
     "a new anonymous telemetry ID for this user",

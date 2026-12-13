@@ -42,6 +42,7 @@ import type { Command } from "commander";
 import { withBootedPlugins } from "../../cli/commands/plugin-hook-boot";
 import { createContext, type GlobalOptions } from "../../cli/context";
 import { databaseText } from "../../cli/database-target";
+import { DRY_RUN_DONE } from "../../cli/dry-run";
 import { runDatabaseTarget } from "../../cli/environment";
 import { connectionFailure } from "../../cli/errors/areas/database";
 import {
@@ -527,10 +528,7 @@ function outcomeText(
     }
     if (outcome.exitCode !== 0) return [];
     if (dryRun) {
-      return [
-        "Dry run: nothing was changed.",
-        ...(plan === undefined ? [] : planLines(plan)),
-      ];
+      return [DRY_RUN_DONE, ...(plan === undefined ? [] : planLines(plan))];
     }
     return doneLines(operation, outcome.result, style, run);
   };

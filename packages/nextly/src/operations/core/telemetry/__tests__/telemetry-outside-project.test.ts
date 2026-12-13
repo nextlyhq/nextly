@@ -77,4 +77,15 @@ describe("project work outside any project", () => {
     },
     NEXTLY_RUN_TIMEOUT * 2
   );
+
+  it(
+    "the same folder still refuses a command that works on the site's data (the control)",
+    async () => {
+      const refused = await runNextly(["migrate:status"], folder, env());
+      expect(refused.status, refused.stdout + refused.stderr).toBe(1);
+      expect(refused.stderr).toContain("DATABASE_URL_MISSING");
+      expect(readdirSync(folder)).toEqual([]);
+    },
+    NEXTLY_RUN_TIMEOUT
+  );
 });

@@ -53,11 +53,17 @@ vi.mock("../../cli/utils/config-loader", async importOriginal => ({
   },
 }));
 
+// Both ways the runner opens a database count: a run that changes nothing (a read, a dry run)
+// opens it read-only, any other run as every command does.
 vi.mock("../../cli/utils/adapter", async importOriginal => ({
   ...(await importOriginal<typeof import("../../cli/utils/adapter")>()),
   createCliAdapter: () => {
     reached.database += 1;
     return Promise.reject(new Error("a database was opened"));
+  },
+  openDryRunAdapter: () => {
+    reached.database += 1;
+    return Promise.reject(new Error("a database was opened read-only"));
   },
 }));
 

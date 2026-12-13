@@ -153,6 +153,7 @@ describe("the walk", () => {
       [
         {
           id: "widgets.new",
+          version: 1,
           command: ["widgets", "new"],
           summary: "New widget",
           doors: ["local"],

@@ -84,9 +84,10 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     doors: ["local"],
     chatExposed: false,
   },
-  // Replaces the anonymous ID for good, so it destroys, and each run makes a new one.
+  // Replaces the anonymous ID for good, so it destroys, and each run makes a new one; undo can't
+  // bring the old ID back, so it is critical.
   "telemetry.reset": {
-    level: "change",
+    level: "critical",
     alwaysAllow: true,
     raises: [],
     effects: { ...PLAIN, destroys: true, idempotent: false },

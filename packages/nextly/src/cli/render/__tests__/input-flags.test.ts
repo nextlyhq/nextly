@@ -30,6 +30,7 @@ function op(
 ): BuiltOperation {
   return {
     id: words.join("."),
+    version: 1,
     command: words,
     summary: `Run ${words.join(" ")}`,
     doors: ["local"],

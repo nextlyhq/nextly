@@ -77,9 +77,14 @@ describe("nextly telemetry --dry-run", () => {
     }
   );
 
-  it.each(["enable", "disable", "reset"])(
-    "%s --dry-run --json writes one document holding its plan, and opens no store",
-    async name => {
+  it.each([
+    ["enable", "change"],
+    ["disable", "change"],
+    // Undo can't bring the old anonymous ID back.
+    ["reset", "critical"],
+  ])(
+    "%s --dry-run --json writes one document holding its %s plan, and opens no store",
+    async (name, level) => {
       const run = await runProgram(["telemetry", name, "--dry-run", "--json"]);
       expect(run.code).toBe(0);
       expect(store.calls).toEqual([]);
@@ -88,7 +93,7 @@ describe("nextly telemetry --dry-run", () => {
         plan: { level: string; steps: string[] } | null;
       };
       expect(document.operation).toBe(`telemetry.${name}`);
-      expect(document.plan?.level).toBe("change");
+      expect(document.plan?.level).toBe(level);
       expect(document.plan?.steps.length).toBeGreaterThan(0);
     }
   );

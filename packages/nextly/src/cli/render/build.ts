@@ -15,12 +15,7 @@ import type { Command } from "commander";
 
 import { NextlyError } from "../../errors/nextly-error";
 import type { Door, OperationDefinition } from "../../operations/definition";
-import {
-  DATABASE_LINE,
-  declareFirstLine,
-  ownLine,
-  type FirstLine,
-} from "../first-line";
+import { DATABASE_LINE, declareFirstLine, type FirstLine } from "../first-line";
 import { lazyAction } from "../lazy-action";
 import {
   declareBuiltCommandKind,
@@ -30,17 +25,19 @@ import {
 import { addAliasCommands, type LeafOptions } from "./aliases";
 import { addOperationExitCodesHelp } from "./exit-codes";
 import { addOperationFlags, type FlaggedOperation } from "./flags";
+import { coreGroupDescription } from "./group-descriptions";
 import { singularAliasOf } from "./names";
+import { projectFirstLine } from "./project-first-line";
 import { addSiteFlag, declareSiteFlag } from "./site-flag";
 
 /**
- * What a built command is made from: an operation's ID, words, summary,
+ * What a built command is made from: an operation's ID and version, words, summary,
  * doors, the exit codes it adds and what decides its flags (`flags.ts`), and
  * the old names it still answers to, where it has any (`aliases.ts`).
  */
 export type BuiltOperation = Pick<
   OperationDefinition,
-  "id" | "command" | "summary" | "doors" | "exitCodes"
+  "id" | "version" | "command" | "summary" | "doors" | "exitCodes"
 > &
   FlaggedOperation &
   Partial<Pick<OperationDefinition, "aliases" | "permission" | "effects">>;
@@ -58,16 +55,15 @@ function onCliDoor(operation: Pick<BuiltOperation, "doors">): boolean {
 }
 
 /**
- * Project work opens no database, so its first line is its own text, printed once it has run;
- * only a warning Node prints while the runner loads is not taken for it. Any other operation
+ * The first line a built command starts with, from its operation's permission: project work opens
+ * no database, so it starts with its own output (`project-first-line.ts`); any other operation
  * reaches the site's database, which its first line names (`● local · …`) before anything loads.
  */
-const PROJECT_FIRST_LINE = ownLine(/^(?!\(node:\d+\) )/);
-
-/** The first line a built command starts with, from its operation's permission. */
-function firstLineOf(operation: Pick<BuiltOperation, "permission">): FirstLine {
+function firstLineOf(
+  operation: Pick<BuiltOperation, "id" | "version" | "dryRun" | "permission">
+): FirstLine {
   return operation.permission?.kind === "project"
-    ? PROJECT_FIRST_LINE
+    ? projectFirstLine(operation)
     : DATABASE_LINE;
 }
 
@@ -143,6 +139,11 @@ function groupUnder(
   // and exit handling) as every hand-registered command does.
   const group = parent.command(word, forOldName ? { hidden: true } : {});
   listGroups.add(group);
+  // Its help line, where core gives the group one; a group for old names only is hidden.
+  const described = forOldName
+    ? undefined
+    : coreGroupDescription(pathOf(group).split(" ").slice(1));
+  if (described !== undefined) group.description(described);
   const singular = forOldName ? undefined : singularAliasOf(word);
   if (singular !== undefined && childNamed(parent, singular) === undefined) {
     group.alias(singular);
