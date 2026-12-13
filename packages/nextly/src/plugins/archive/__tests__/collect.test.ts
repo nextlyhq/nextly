@@ -12,6 +12,8 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
+import { defineCollection, text } from "../../../config";
+
 import type {
   ExtensionColumn,
   ExtensionTable,
@@ -640,6 +642,52 @@ describe("collectPluginArchives, what a plugin labels", () => {
     expect(archives.labels.pluginSettings).toEqual({
       [PLUGIN]: { report: "runtime" },
     });
+  });
+
+  it("keeps the settings labels of a plugin named __proto__ as its own", () => {
+    const archives = collected(
+      labelling({ settings: { report: "runtime" } }, { name: "__proto__" })
+    );
+
+    // An own key, which the filter looks its owner up by.
+    expect(Object.hasOwn(archives.labels.pluginSettings, "__proto__")).toBe(
+      true
+    );
+    expect(archives.labels.pluginSettings["__proto__"]).toEqual({
+      report: "runtime",
+    });
+  });
+
+  it("counts the title and slug its define call added as core's values, not the author's fields", () => {
+    const definition: PluginDefinition = {
+      name: PLUGIN,
+      version: "1.0.0",
+      nextly: "*",
+      contributes: {
+        collections: [
+          defineCollection({
+            slug: "items",
+            fields: [text({ name: "body" })],
+          }),
+          defineCollection({
+            slug: "titled",
+            fields: [text({ name: "title" }), text({ name: "body" })],
+          }),
+        ],
+        archive: {
+          collections: {
+            items: { fields: { body: "personal", title: "content" } },
+            titled: { fields: { body: "personal" } },
+          },
+        },
+      },
+    };
+    const { collections } = collected(definition).labels.entities;
+
+    // The added ones may still be labelled by name, as `title` is here.
+    expect(collections.items?.declared).toEqual(["body"]);
+    // A title its author declared is the author's.
+    expect(collections.titled?.declared).toEqual(["title", "body"]);
   });
 
   it("reads a plugin that labels no settings key as one that labels none", () => {

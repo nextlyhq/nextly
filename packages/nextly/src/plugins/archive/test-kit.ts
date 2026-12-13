@@ -30,6 +30,7 @@ import {
   type OutgoingFilter,
   type UnlabelledWarning,
 } from "../../domains/data/secrets/outgoing-filter";
+import { declaredJsonReferencesOf } from "../../domains/media/usage/json-media-references";
 import type { FieldGroupSchemas } from "../../domains/media/usage/media-references";
 import { createPluginSettingsStore } from "../../domains/plugins/settings-store";
 import { activeExtensionSchema } from "../../domains/schema/extension/active-schema";
@@ -413,6 +414,8 @@ export function archiveTestKit(t: TestNextly): ArchiveTestKit {
           : shapes.fields.singles;
       return rewriteContentReferences(fieldsOf(t, entity), values, map, {
         fieldGroupSchemas: await fieldGroupSchemasOf(t),
+        // The ids its own `json` fields declare, as the stored rewrite reads.
+        declaredJsonReferences: declaredJsonReferencesOf(entity),
         pluginShapes: shapes.fieldTypes,
         fieldShapes: byKind.get(entity.slug),
       });

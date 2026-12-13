@@ -732,7 +732,10 @@ export function collectPluginArchives(input: {
     otherTables: {},
     collections: noEntities(),
     singles: noEntities(),
-    pluginSettings: {},
+    // Keyed by plugin name, which anyone may choose: without a prototype, a
+    // plugin named `__proto__` is an own key like any other, so the filter
+    // finds its labels.
+    pluginSettings: Object.create(null) as Gathered["pluginSettings"],
   };
   for (const definition of plugins) {
     const own = ownTables(schema, definition.name);

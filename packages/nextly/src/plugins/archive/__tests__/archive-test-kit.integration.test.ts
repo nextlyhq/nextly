@@ -426,6 +426,14 @@ describeEachDialect(
           }
         )
       ).toEqual({ sender, stamp: { answers: "moved" } });
+      // A media item's id its `json` field declares, rewritten by the media map.
+      expect(
+        await kit.rewriteEntry(
+          { kind: "collection", slug: "archive-letters" },
+          { seal: { image: "old-media", note: "old-media" } },
+          { ids: new Map([["media", new Map([["old-media", "new-media"]])]]) }
+        )
+      ).toEqual({ seal: { image: "new-media", note: "old-media" } });
     });
 
     it("hands each plugin's import only its own rows' ids, though two plugins name a table alike", async () => {

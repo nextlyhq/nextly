@@ -43,6 +43,7 @@ import {
   defineFieldGroup,
   defineSingle,
   fieldGroup,
+  json,
   relationship,
   text,
 } from "../../../../config";
@@ -471,12 +472,24 @@ export const stamp = defineFieldGroup({
   fields: [relationship({ name: "answers", relationTo: "archive-letters" })],
 });
 
-/** Letters people sent: personal. Each may carry a stamp. */
+/**
+ * Letters people sent: personal. Each may carry a stamp, and a seal whose
+ * `json` value names a media item by id, as its field declares.
+ */
 export const letters = defineCollection({
   slug: "archive-letters",
   fields: [
     text({ name: "sender" }),
     fieldGroup({ name: "stamp", component: "archive-stamp" }),
+    json({
+      name: "seal",
+      mediaReferences: value => {
+        const image = (value as { image?: unknown } | null)?.image;
+        return typeof image === "string"
+          ? [{ path: "image", mediaId: image }]
+          : [];
+      },
+    }),
   ],
 });
 

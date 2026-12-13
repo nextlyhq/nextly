@@ -12,6 +12,7 @@
  * @module plugins/archive/labels
  */
 
+import { ownIdentityFieldNames } from "../../collections/config/declared-config";
 import type { PluginReferenceShape } from "../../domains/data/references/plugin-reference-shapes";
 import type {
   EntityLabels,
@@ -166,11 +167,32 @@ function fieldNames(fields: readonly unknown[], into: Set<string>): void {
   }
 }
 
-/** The field names of each collection or Single a plugin declares, by declared slug. */
+/** The names a collection or Single keeps its fields under, and which its author declared. */
+interface EntityFields {
+  /** Every field a label, site-specific mark or reference may name. */
+  readonly names: ReadonlySet<string>;
+  /**
+   * The ones its author declared: all of them but a `title` or `slug` its
+   * `define*` call added, whose values are core's, as its id and dates are.
+   */
+  readonly authored: readonly string[];
+}
+
+/** The fields of one collection or Single a plugin declares. */
+function entityFields(fields: readonly unknown[]): EntityFields {
+  const names = new Set<string>();
+  fieldNames(fields, names);
+  const own = new Set<string>(ownIdentityFieldNames(fields));
+  const added = (name: string) =>
+    (name === "title" || name === "slug") && !own.has(name);
+  return { names, authored: [...names].filter(name => !added(name)) };
+}
+
+/** The fields of each collection or Single a plugin declares, by declared slug. */
 function declaredFields(
   definition: PluginDefinition,
   kind: "collections" | "singles"
-): Map<string, Set<string>> {
+): Map<string, EntityFields> {
   const entities =
     kind === "collections"
       ? [
@@ -178,12 +200,9 @@ function declaredFields(
           ...(definition.collections ?? []),
         ]
       : (definition.contributes?.singles ?? []);
-  const out = new Map<string, Set<string>>();
-  for (const entity of entities) {
-    const names = new Set<string>();
-    fieldNames(entity.fields, names);
-    out.set(entity.slug, names);
-  }
+  const out = new Map<string, EntityFields>();
+  for (const entity of entities)
+    out.set(entity.slug, entityFields(entity.fields));
   return out;
 }
 
@@ -288,7 +307,7 @@ function collectEntity(
   plugin: string,
   where: string,
   entity: PluginArchiveEntity,
-  fields: ReadonlySet<string>,
+  { names: fields, authored }: EntityFields,
   reading: ShapeReading
 ): { labels: EntityLabels; references: Map<string, PluginReferenceShape> } {
   if (entity.label !== undefined && !isDataLabel(entity.label)) {
@@ -304,7 +323,8 @@ function collectEntity(
   const references = entityReferences(plugin, where, entity, reading);
   const labels: EntityLabels = {
     why: `labelled by the plugin "${plugin}" in its archive hook`,
-    declared: [...fields],
+    // Only the author's: a field core added travels as core's values do.
+    declared: [...authored],
     ...(entity.label === undefined ? {} : { label: entity.label }),
     ...(entity.fields === undefined ? {} : { fields: entity.fields }),
     ...(entity.siteSpecific === undefined
@@ -376,7 +396,7 @@ export function collectEntities(
       plugin,
       where,
       entity,
-      fields.get(slug) ?? new Set(),
+      fields.get(slug) ?? { names: new Set(), authored: [] },
       { running: definition.enabled !== false, withSiteSlugs }
     );
     labels[own[slug]] = each.labels;
