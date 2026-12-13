@@ -46,6 +46,7 @@ import {
   decideDelivery,
   ENDPOINT_OFF_ERROR,
   NOT_SENT_STATUS,
+  nextAttemptDelayMs,
   notSentReason,
   switchedOnAsStored,
   webhookRuleOf,
@@ -570,19 +571,8 @@ async function attemptDelivery(
   // before anything is opened or signed: a local site sends none, a staging
   // site only those switched on for it. An endpoint turned off is judged
   // first, above, so its deliveries end as missed events read them.
-  const notSent = await notSentFor(deps.db, rule, row.webhookId);
-  if (notSent !== null) {
-    return finalized(
-      await finalizeDelivery(deps, row, now(), {
-        // Final, with no attempt made or due: the attempt log and count stay
-        // as they were, and nothing counts against the endpoint.
-        status: NOT_SENT_STATUS,
-        next_attempt_at: null,
-        last_error: notSent,
-      }),
-      "notSent"
-    );
-  }
+  const kept = await keptByEnvironment(deps, row, rule);
+  if (kept !== null) return kept;
 
   const body = payloadToBody(event.payload);
   if (body === null) {
@@ -810,6 +800,52 @@ async function attemptDelivery(
 }
 
 /**
+ * What the site's environment does with a claimed delivery before anything
+ * is sent: `null` to send it; else the counter it went to, its row written.
+ *
+ * - Not sent: final, with no attempt made or due; the attempt log and count
+ *   stay as they were, and nothing counts against the endpoint.
+ * - The staging switch could not be read: due again later, its attempts as
+ *   they were, since no request was made. Retried that way until the switch
+ *   can be read, so a database that is briefly unreachable never ends a
+ *   delivery it might have sent.
+ */
+async function keptByEnvironment(
+  deps: DeliverDeps,
+  row: DeliveryRow,
+  rule: WebhookRule | undefined
+): Promise<OutcomeBucket | null> {
+  const now = deps.now ?? (() => new Date());
+  let notSent: string | null;
+  try {
+    notSent = await notSentFor(deps.db, rule, row.webhookId);
+  } catch (err) {
+    deps.logger?.warn(
+      `webhook delivery ${row.id} could not read its webhook's staging switch; trying again later`,
+      { error: errorForLog(err) }
+    );
+    const at = now();
+    return finalized(
+      await finalizeDelivery(deps, row, at, {
+        next_attempt_at: new Date(
+          at.getTime() + nextAttemptDelayMs(Math.max(1, row.attemptCount))
+        ),
+      }),
+      "retried"
+    );
+  }
+  if (notSent === null) return null;
+  return finalized(
+    await finalizeDelivery(deps, row, now(), {
+      status: NOT_SENT_STATUS,
+      next_attempt_at: null,
+      last_error: notSent,
+    }),
+    "notSent"
+  );
+}
+
+/**
  * Why the site's environment keeps this endpoint's delivery from being sent,
  * or null when it is sent: no rule sends as addressed. The staging switch is
  * read fresh, and only where the rule has one.
@@ -829,7 +865,8 @@ async function notSentFor(
  * Whether a person switched this endpoint on for this staging site. Off
  * where the column is not there yet, on a database `nextly migrate` has not
  * reached: a staging site sends no webhook until it has. Any other failure
- * reaches the caller, which retries the delivery later rather than send it.
+ * reaches the caller, which tries the delivery again later, its attempts as
+ * they were, rather than send it.
  */
 async function stagingSwitchOf(
   db: DeliverDatabase,

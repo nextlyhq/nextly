@@ -13,7 +13,7 @@
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { render, screen } from "@admin/__tests__/utils";
+import { render, screen, waitFor, within } from "@admin/__tests__/utils";
 import type { WebhookEndpointSummary } from "@admin/types/webhooks";
 
 import EditWebhookPage from "../[id]";
@@ -126,6 +126,45 @@ describe("Send from this staging site", () => {
 
     expect(api.updateWebhook).toHaveBeenCalledWith("wh_1", {
       sendFromStaging: true,
+    });
+  });
+
+  it("follows another person's change read back with the page, so a rename doesn't undo it", async () => {
+    // Disabled by the site, so Enable in its notice saves and reads it back.
+    server.endpoint = {
+      ...endpoint(false),
+      enabled: false,
+      switchedOff: {
+        at: "2026-12-10T10:00:00.000Z",
+        reason: "503 Service Unavailable",
+        missedEvents: 0,
+        until: null,
+        failures: 5,
+        failingSince: "2026-12-09T10:00:00.000Z",
+      },
+    };
+    const user = userEvent.setup();
+    await page();
+    const toggle = () => screen.getByRole("switch", { name: SWITCH });
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+
+    // Meanwhile another person switches it on; Enable reads it back.
+    server.endpoint = { ...server.endpoint, sendFromStaging: true };
+    const notice = await screen.findByRole("status", {
+      name: "Disabled after failing",
+    });
+    await user.click(within(notice).getByRole("button", { name: "Enable" }));
+    await waitFor(() =>
+      expect(toggle().getAttribute("aria-checked")).toBe("true")
+    );
+
+    const name = screen.getByDisplayValue("Orders");
+    await user.clear(name);
+    await user.type(name, "Orders sync");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(api.updateWebhook).toHaveBeenLastCalledWith("wh_1", {
+      name: "Orders sync",
     });
   });
 

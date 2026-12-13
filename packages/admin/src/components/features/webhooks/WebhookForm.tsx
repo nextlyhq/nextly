@@ -29,6 +29,7 @@ import {
   useFieldArray,
   useForm,
   type Control,
+  type UseFormReturn,
 } from "react-hook-form";
 
 import {
@@ -168,6 +169,40 @@ function StagingSwitchField({
   );
 }
 
+/**
+ * A switch's stored value, as the page last read it, followed, value and
+ * default alike, when something else on the page changes it, so every other
+ * unsaved edit stays and a save sends the switch only where the person moved
+ * it from what the page last read:
+ *
+ * - Enabled, when Enable in the endpoint's notice turns the endpoint on;
+ * - "Send from this staging site", when that read-back brings another
+ *   person's change, which a rename must not undo. A person who had switched
+ *   it here loses nothing: a switch has two values, so a read that moved it
+ *   moved it to theirs.
+ *
+ * Answers the value as last read.
+ */
+function useSwitchFollowsStored(
+  form: UseFormReturn<WebhookFormValues>,
+  defaultValues: WebhookFormValues | undefined,
+  name: "enabled" | "sendFromStaging"
+): boolean | null | undefined {
+  const stored = defaultValues?.[name];
+  const seen = useRef(stored);
+  useEffect(() => {
+    if (stored === undefined || stored === seen.current) return;
+    seen.current = stored;
+    // Each field by its own name, so its value keeps its own type.
+    if (name === "sendFromStaging") {
+      form.resetField("sendFromStaging", { defaultValue: stored });
+    } else if (stored !== null) {
+      form.resetField("enabled", { defaultValue: stored });
+    }
+  }, [form, name, stored]);
+  return stored;
+}
+
 export const WebhookForm: React.FC<WebhookFormProps> = ({
   defaultValues,
   eventTypes,
@@ -185,18 +220,13 @@ export const WebhookForm: React.FC<WebhookFormProps> = ({
     defaultValues: defaultValues ?? EMPTY_VALUES,
   });
 
-  // The endpoint's stored Enabled, as the page last read it. When something
-  // else on the page changes it (Enable in the endpoint's notice), only this
-  // field follows, value and default alike, so every other unsaved edit stays.
-  const storedEnabled = defaultValues?.enabled;
-  const seenEnabled = useRef(storedEnabled);
-  useEffect(() => {
-    if (storedEnabled === undefined || storedEnabled === seenEnabled.current) {
-      return;
-    }
-    seenEnabled.current = storedEnabled;
-    form.resetField("enabled", { defaultValue: storedEnabled });
-  }, [form, storedEnabled]);
+  // Each switch follows its stored value when the page reads it again.
+  useSwitchFollowsStored(form, defaultValues, "enabled");
+  const storedStagingSwitch = useSwitchFollowsStored(
+    form,
+    defaultValues,
+    "sendFromStaging"
+  );
 
   const headers = useFieldArray({ control: form.control, name: "headers" });
   const allEvents = form.watch("allEvents");
@@ -318,7 +348,7 @@ export const WebhookForm: React.FC<WebhookFormProps> = ({
 
           <StagingSwitchField
             control={form.control}
-            stored={defaultValues?.sendFromStaging}
+            stored={storedStagingSwitch}
             canChange={canChangeStagingSwitch}
             isPending={isPending}
           />

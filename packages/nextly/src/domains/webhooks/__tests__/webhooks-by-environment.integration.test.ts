@@ -53,7 +53,15 @@ import {
   writeFirstStamp,
 } from "../../environments/stamp/store";
 import { MetaService } from "../../meta/services/meta-service";
-import type { DeliverTransport } from "../deliver";
+import {
+  deliverDueDeliveries,
+  type DeliverDatabase,
+  type DeliverTransport,
+} from "../deliver";
+import {
+  DEFAULT_MAX_ATTEMPTS,
+  type WebhookRuleSource,
+} from "../delivery-policy";
 import { runWebhookDrain, type WebhookDrainDatabase } from "../drain-runner";
 import {
   WebhookEndpointRegistry,
@@ -61,6 +69,7 @@ import {
 } from "../endpoint-registry";
 import { fanOutDueEvents } from "../fan-out";
 import { resetWebhookActivation } from "../recording-activation";
+import { decryptWebhookSecret } from "../secret";
 import { WebhookEndpointService } from "../services/webhook-endpoint-service";
 
 const POSTS = defineCollection({
@@ -312,6 +321,80 @@ describe.each(getConfiguredTestDialects())(
       ]);
     });
 
+    /** The events recorded so far, fanned out into waiting deliveries. */
+    async function fanOut(t: TestNextly): Promise<void> {
+      await fanOutDueEvents({
+        db: t.adapter as unknown as WebhookDrainDatabase,
+        loadEndpoints: () =>
+          new WebhookEndpointRegistry(
+            t.adapter as unknown as WebhookEndpointReader
+          ).getEnabledEndpointsFresh(),
+      });
+    }
+
+    it("a staging site tries a delivery again later, spending no attempt, when its switch can't be read", async () => {
+      const t = await site("staging");
+      const id = await webhook(t, "Orders", ORDERS);
+      await endpoints(t).updateEndpoint(id, { sendFromStaging: true }, PERSON);
+      await newEntry(t, "Hello");
+      await fanOut(t);
+      // One attempt left: one more counted would end it for good.
+      await t.adapter.update(
+        "nextly_webhook_deliveries",
+        { attempt_count: DEFAULT_MAX_ATTEMPTS - 1 },
+        { and: [{ column: "webhookId", op: "=", value: id }] }
+      );
+      const db = t.adapter as unknown as DeliverDatabase;
+      // The database briefly unreachable for the switch's read alone.
+      const unreachable = new Proxy(db, {
+        get(target, name) {
+          if (name === "select") {
+            return (table: string, options?: { columns?: string[] }) =>
+              options?.columns?.includes("sendFromStaging")
+                ? Promise.reject(new Error("connection reset"))
+                : target.select(table, options);
+          }
+          const value: unknown = Reflect.get(target, name);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      const staging: WebhookRuleSource = {
+        now: async () => ({ environment: "staging", route: "one-by-one" }),
+      };
+      const network = receiver();
+
+      await deliverDueDeliveries({
+        db: unreachable,
+        decryptSecret: decryptWebhookSecret,
+        transport: network.transport,
+        rule: staging,
+      });
+
+      expect(network.calls).toEqual([]);
+      const [waiting] = await t.adapter.select<{
+        status: string;
+        attemptCount: number;
+        nextAttemptAt: Date | null;
+      }>("nextly_webhook_deliveries", {
+        columns: ["status", "attemptCount", "nextAttemptAt"],
+      });
+      expect(waiting).toMatchObject({
+        status: "pending",
+        attemptCount: DEFAULT_MAX_ATTEMPTS - 1,
+      });
+      expect(waiting?.nextAttemptAt).toBeInstanceOf(Date);
+
+      // Once the switch can be read, the delivery goes out.
+      await deliverDueDeliveries({
+        db,
+        decryptSecret: decryptWebhookSecret,
+        transport: network.transport,
+        rule: staging,
+        now: () => new Date(Date.now() + 2 * 60 * 60 * 1000),
+      });
+      expect(network.calls).toEqual([ORDERS]);
+    });
+
     it("writes no webhook when the site's environment can't be decided", async () => {
       const t = await site("staging");
       const undecided = new WebhookEndpointService(
@@ -400,13 +483,7 @@ describe.each(getConfiguredTestDialects())(
         endpoints(t).updateEndpoint(orders, { sendFromStaging: true }, PERSON)
       ).rejects.toMatchObject({ code: "CONFLICT" });
       await newEntry(t, "Waiting");
-      await fanOutDueEvents({
-        db: t.adapter as unknown as WebhookDrainDatabase,
-        loadEndpoints: () =>
-          new WebhookEndpointRegistry(
-            t.adapter as unknown as WebhookEndpointReader
-          ).getEnabledEndpointsFresh(),
-      });
+      await fanOut(t);
       expect((await deliveries(t)).map(row => row.status)).toEqual([
         "pending",
         "pending",
