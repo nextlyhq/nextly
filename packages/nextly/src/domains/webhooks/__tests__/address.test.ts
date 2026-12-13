@@ -155,6 +155,32 @@ describe("withoutWebhookUrl", () => {
     expect(query).not.toContain("s3cret");
   });
 
+  it("takes out the query quoted without its ?", () => {
+    const out = withoutWebhookUrl("rejected token=s3cret", ADDRESS);
+    expect(out).not.toContain("s3cret");
+  });
+
+  it("takes out a long path segment or query value quoted on its own", () => {
+    const keyed =
+      "https://hooks.example.com/services/T0001/k3yInThePath?sig=Zx9qLm2Rt8";
+    const out = withoutWebhookUrl(
+      "segment k3yInThePath unknown; signature Zx9qLm2Rt8 expired",
+      keyed
+    );
+    expect(out).not.toContain("k3yInThePath");
+    expect(out).not.toContain("Zx9qLm2Rt8");
+  });
+
+  it("leaves the path's plain words and short parts, which carry no key", () => {
+    // `services` is shown in the prefix anyway, and `T0001` is too short to
+    // be taken out on its own without garbling unrelated text.
+    const out = withoutWebhookUrl(
+      "services: T0001 unreachable",
+      "https://hooks.example.com/services/T0001/k3yInThePath"
+    );
+    expect(out).toBe("services: T0001 unreachable");
+  });
+
   it("leaves text that does not quote the address as it is", () => {
     expect(withoutWebhookUrl("http 500", ADDRESS)).toBe("http 500");
   });

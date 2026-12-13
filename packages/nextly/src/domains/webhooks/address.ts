@@ -117,33 +117,55 @@ export function openWebhookUrl(stored: string, key?: string): string {
 }
 
 /**
+ * Characters a single path segment or query value needs before it is taken
+ * out on its own. A key is long; a shorter part (`in`, `v2`) is no secret,
+ * and taking it out would garble unrelated words in the text.
+ */
+const KEY_PART_MIN_LENGTH = 8;
+
+/**
  * Error text with the address taken out, so what a delivery records names the
  * host and never the address. A transport's message can quote the address it
- * was given, path and query included.
+ * was given, and a receiver's reply any part of it: the path, the query with
+ * or without its `?`, or the key alone.
  */
 export function withoutWebhookUrl(text: string, url: string): string {
   const host = webhookHost(url);
-  let parsed: URL | null = null;
-  try {
-    parsed = new URL(url);
-  } catch {
-    parsed = null;
-  }
   // The longest spelling first, so a shorter one never leaves the tail of a
   // longer one behind.
-  const spellings = [
-    url,
-    parsed?.href,
-    parsed ? `${parsed.pathname}${parsed.search}` : undefined,
-    // Each part on its own too: a receiver or a proxy can quote the path
-    // without its query, or the query alone, and either can carry the key.
-    parsed?.pathname,
-    parsed?.search,
-  ]
-    .filter((spelling): spelling is string => !!spelling && spelling.length > 1)
+  const spellings = [url, ...urlParts(url)]
+    .filter(spelling => spelling.length > 1)
     .sort((a, b) => b.length - a.length);
   return spellings.reduce(
     (out, spelling) => out.split(spelling).join(host),
     text
   );
+}
+
+/**
+ * The spellings of an address's key-bearing parts: the path with and without
+ * its query, the query with and without its `?`, and each path segment and
+ * query value long enough to be a key. A path segment the prefix may show (a
+ * plain word) is no secret and stays.
+ */
+function urlParts(url: string): string[] {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return [];
+  }
+  const { href, pathname, search } = parsed;
+  const keyLike = (part: string) => part.length >= KEY_PART_MIN_LENGTH;
+  return [
+    href,
+    `${pathname}${search}`,
+    pathname,
+    search,
+    search.slice(1),
+    ...pathname
+      .split("/")
+      .filter(segment => keyLike(segment) && !SHOWN_SEGMENT.test(segment)),
+    ...[...parsed.searchParams.values()].filter(keyLike),
+  ];
 }

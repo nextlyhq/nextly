@@ -28,6 +28,7 @@ import {
   openWebhookUrl,
   webhookUrlPrefix,
 } from "../address";
+import { sealStoredWebhookUrls } from "../seal-stored-urls";
 
 const MAIN_SECRET = "webhook-url-sealing-upgrade-main-secret";
 process.env.NEXTLY_SECRET = MAIN_SECRET;
@@ -132,6 +133,56 @@ describe.each(availableDialects())(
             url: ADDRESS,
             urlPrefix: null,
           });
+        }
+      );
+    }, 180_000);
+
+    it("leaves an address an older server changed after the read, even only in case, for the next run", async () => {
+      await withFreshDatabase(
+        dialect,
+        "nextly_webhook_urls_race",
+        async fresh => {
+          await migrateFresh(fresh, NO_MIGRATIONS);
+          await insertReadableWebhook(fresh, "w3");
+          const changedMeanwhile = ADDRESS.replace(
+            "k3yInThePath",
+            "K3YINTHEPATH"
+          );
+          type Query = {
+            select(fields: unknown): {
+              from(table: unknown): {
+                where(condition: unknown): Promise<unknown[]>;
+              };
+            };
+            update(table: unknown): unknown;
+          };
+          const real = fresh.db as Query;
+          // The step's own handle, except that once it has read the rows an
+          // older server replaces the address with one differing only in case.
+          const racing: Query = {
+            select: fields => ({
+              from: table => ({
+                where: async condition => {
+                  const rows = await real
+                    .select(fields)
+                    .from(table)
+                    .where(condition);
+                  await fresh.exec(
+                    `UPDATE nextly_webhooks SET url = '${changedMeanwhile}' WHERE id = 'w3'`
+                  );
+                  return rows;
+                },
+              }),
+            }),
+            update: table => real.update(table),
+          };
+
+          expect(
+            await sealStoredWebhookUrls(racing, fresh.dialect, MAIN_SECRET)
+          ).toBe(0);
+          // The newer address is left as written, readable, for the next run to
+          // seal, rather than overwritten with the old one sealed.
+          expect((await storedRow(fresh, "w3")).url).toBe(changedMeanwhile);
         }
       );
     }, 180_000);

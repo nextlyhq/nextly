@@ -12,7 +12,7 @@
  * @module domains/webhooks/seal-stored-urls
  */
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
-import { and, eq, isNull, like, or } from "drizzle-orm";
+import { and, eq, isNull, like, or, sql, type AnyColumn } from "drizzle-orm";
 
 import { NextlyError } from "../../errors";
 import { webhookTables } from "../../schemas/webhooks";
@@ -77,13 +77,30 @@ export async function sealStoredWebhookUrls(
       const result = await handle
         .update(t)
         .set(change)
-        .where(and(eq(t.id, row.id), eq(t.url, row.url)));
+        .where(and(eq(t.id, row.id), sameStoredUrl(t.url, row.url, dialect)));
       written += affectedRowCount(result, dialect);
     } catch (err) {
       throw sealWriteFailed(row.id, err);
     }
   }
   return written;
+}
+
+/**
+ * The condition a write holds to: the address is still exactly the one read.
+ * MySQL compares text under the column's collation, case-insensitive by
+ * default, which would let an address changed only in case meanwhile be
+ * overwritten with the old one sealed, so there both sides are compared as
+ * bytes. PostgreSQL and SQLite compare text exactly already.
+ */
+function sameStoredUrl(
+  column: AnyColumn,
+  url: string,
+  dialect: SupportedDialect
+) {
+  return dialect === "mysql"
+    ? sql`CAST(${column} AS BINARY) = CAST(${url} AS BINARY)`
+    : eq(column, url);
 }
 
 /** A stored address opened, or null when it was sealed with another key. */
