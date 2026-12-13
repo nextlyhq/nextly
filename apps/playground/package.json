@@ -38,7 +38,7 @@
     "@nextlyhq/plugin-seo": "workspace:^",
     "@nextlyhq/ui": "workspace:^",
     "drizzle-orm": "1.0.0-rc.4",
-    "mysql2": "^3.23.1",
+    "mysql2": "^3.26.5",
     "next": "^16.4.2",
     "nextly": "workspace:^",
     "pg": "^8.16.3",
