@@ -17,10 +17,13 @@ import {
   PART_MAX_LINES,
 } from "../format";
 import { openArchive, type ArchiveEntry } from "../read-archive";
+import { writeArchive, type ArchiveMediaFile } from "../write-archive";
 
 import {
+  bytesOf,
   entry,
   fixtureArchive,
+  fixtureParts,
   mediaRecord,
   sha256Of,
   tarFiles,
@@ -122,6 +125,64 @@ describe("writing an archive", () => {
       [contentPartPath("posts", 2), 1],
     ]);
     expect(manifest.counts.entries).toEqual({ posts: PART_MAX_LINES + 1 });
+  });
+});
+
+describe("a media file read again as the file is put together", () => {
+  /** The fixture archive's manifest and spool, put together with `file` in place of its one media file. */
+  async function assembled(file: ArchiveMediaFile): Promise<Buffer> {
+    const { manifest, spool } = await fixtureParts({
+      files: [PNG],
+      mediaRecords: [mediaRecord("m1", sha256Of(PNG))],
+    });
+    try {
+      return await bytesOf(
+        writeArchive({ manifest, spool, mediaFiles: [file] })
+      );
+    } finally {
+      await spool.dispose();
+    }
+  }
+
+  it("stops the file when its bytes no longer hash to the name they were stored under", async () => {
+    const changed = Buffer.from("pnh");
+    await expect(
+      assembled({
+        sha256: sha256Of(PNG),
+        size: PNG.length,
+        open: () => Promise.resolve(Readable.from([changed])),
+      })
+    ).rejects.toMatchObject({
+      logContext: expect.objectContaining({
+        reason: "archive-media-file-changed",
+      }),
+    });
+  });
+
+  it("stops the file when storage no longer holds it", async () => {
+    await expect(
+      assembled({
+        sha256: sha256Of(PNG),
+        size: PNG.length,
+        open: () => Promise.resolve(null),
+      })
+    ).rejects.toMatchObject({
+      logContext: expect.objectContaining({
+        reason: "archive-media-file-gone",
+      }),
+    });
+  });
+
+  it("writes it when its bytes are the ones hashed", async () => {
+    const bytes = await assembled({
+      sha256: sha256Of(PNG),
+      size: PNG.length,
+      open: () => Promise.resolve(Readable.from([Buffer.from(PNG)])),
+    });
+    const file = (await tarFiles(bytes)).find(
+      each => each.name === mediaFilePath(sha256Of(PNG))
+    );
+    expect(file?.body).toEqual(PNG);
   });
 });
 

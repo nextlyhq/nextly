@@ -167,8 +167,12 @@ export function writeArchive(contents: ArchiveContents): Readable {
   writeEntries(tar, { ...contents, manifest: checked.data }).catch(
     (error: unknown) => {
       const failure = error instanceof Error ? error : NextlyError.internal({});
-      tar.destroy(failure);
+      // The reader of the file is told; the tar is only stopped. tar-stream
+      // emits an error handed to `destroy` at once, and with nothing
+      // listening on the tar that would throw here instead.
       out.destroy(failure);
+      tar.unpipe(out);
+      tar.destroy();
     }
   );
   return out;

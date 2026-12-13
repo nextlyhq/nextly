@@ -17,7 +17,7 @@ import {
 import { countsOf } from "../../part-kinds";
 import { PartWriter } from "../../part-writer";
 import type { ArchiveManifest } from "../../schemas/manifest";
-import { createTempDirSpool } from "../../spool";
+import { createTempDirSpool, type ArchiveSpool } from "../../spool";
 import { writeArchive, type ArchiveMediaFile } from "../../write-archive";
 
 export const MADE_AT = "2026-12-01T09:30:00.000Z";
@@ -93,56 +93,66 @@ export interface FixtureContents {
   readonly mediaRecords?: ReadonlyArray<Record<string, unknown>>;
 }
 
+/** A fixture archive's manifest, and the spool its parts are in: the caller disposes of it. */
+export async function fixtureParts(contents: FixtureContents = {}): Promise<{
+  manifest: ArchiveManifest;
+  spool: ArchiveSpool;
+  files: ArchiveMediaFile[];
+}> {
+  const spool = await createTempDirSpool();
+  const writer = new PartWriter(spool);
+  await writer.json({ kind: "schema" }, SCHEMA_PATH, {
+    collections: [],
+    singles: [],
+    fieldGroups: [],
+  });
+  const lines = writer.lines({
+    description: { kind: "content", collection: "posts" },
+    pathOf: n => contentPartPath("posts", n),
+  });
+  for (const line of contents.entries ?? [entry("p1", "Hello")]) {
+    await lines.add(line);
+  }
+  await lines.end();
+  const records = writer.lines({
+    description: { kind: "media-index" },
+    pathOf: () => MEDIA_INDEX_PATH,
+    whole: true,
+  });
+  for (const record of contents.mediaRecords ?? []) await records.add(record);
+  await records.end();
+  const files = (contents.files ?? []).map(memoryFile);
+  const parts = writer.parts();
+  const manifest: ArchiveManifest = {
+    format: ARCHIVE_FORMAT,
+    formatVersion: ARCHIVE_FORMAT_VERSION,
+    profile: "export",
+    encryption: null,
+    nextlyVersion: "0.0.0-test",
+    madeAt: MADE_AT,
+    madeBy: { kind: "person", id: "u1", name: "Sara" },
+    madeFor: null,
+    source: { database: "sqlite", siteId: null, environment: "local" },
+    schemaHash: parts[0].sha256,
+    languages: null,
+    plugins: [],
+    notIncluded: [],
+    options: { history: false, mediaFiles: true },
+    counts: countsOf(parts, {
+      files: files.length,
+      fileBytes: files.reduce((sum, file) => sum + file.size, 0),
+    }),
+    parts: [...parts],
+  };
+  return { manifest, spool, files };
+}
+
 /** A fixture archive's manifest and bytes. */
 export async function fixtureArchive(
   contents: FixtureContents = {}
 ): Promise<{ manifest: ArchiveManifest; bytes: Buffer }> {
-  const spool = await createTempDirSpool();
+  const { manifest, spool, files } = await fixtureParts(contents);
   try {
-    const writer = new PartWriter(spool);
-    await writer.json({ kind: "schema" }, SCHEMA_PATH, {
-      collections: [],
-      singles: [],
-      fieldGroups: [],
-    });
-    const lines = writer.lines({
-      description: { kind: "content", collection: "posts" },
-      pathOf: n => contentPartPath("posts", n),
-    });
-    for (const line of contents.entries ?? [entry("p1", "Hello")]) {
-      await lines.add(line);
-    }
-    await lines.end();
-    const records = writer.lines({
-      description: { kind: "media-index" },
-      pathOf: () => MEDIA_INDEX_PATH,
-      whole: true,
-    });
-    for (const record of contents.mediaRecords ?? []) await records.add(record);
-    await records.end();
-    const files = (contents.files ?? []).map(memoryFile);
-    const parts = writer.parts();
-    const manifest: ArchiveManifest = {
-      format: ARCHIVE_FORMAT,
-      formatVersion: ARCHIVE_FORMAT_VERSION,
-      profile: "export",
-      encryption: null,
-      nextlyVersion: "0.0.0-test",
-      madeAt: MADE_AT,
-      madeBy: { kind: "person", id: "u1", name: "Sara" },
-      madeFor: null,
-      source: { database: "sqlite", siteId: null, environment: "local" },
-      schemaHash: parts[0].sha256,
-      languages: null,
-      plugins: [],
-      notIncluded: [],
-      options: { history: false, mediaFiles: true },
-      counts: countsOf(parts, {
-        files: files.length,
-        fileBytes: files.reduce((sum, file) => sum + file.size, 0),
-      }),
-      parts: [...parts],
-    };
     const bytes = await bytesOf(
       writeArchive({ manifest, spool, mediaFiles: files })
     );
