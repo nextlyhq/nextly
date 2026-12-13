@@ -79,9 +79,10 @@ export async function continueDataRunLocally(
   runId: string
 ): Promise<DataRunView> {
   const runs = dataRuns(deps);
+  // A run that does not exist is refused by the resume below, as every read
+  // of a missing run is.
   const found = await runs.get(runId);
-  if (found === null) throw NextlyError.notFound({ logContext: { runId } });
-  if (found.runsIn !== "local") {
+  if (found !== null && found.runsIn !== "local") {
     throw NextlyError.conflict({
       reason: "state",
       message:

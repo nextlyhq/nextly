@@ -1340,7 +1340,11 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
       expectedEntries(30).sort()
     );
 
-    // A run of the site's jobs runner is not this command's to take.
+    // A run that does not exist is refused, and so is one of the site's jobs
+    // runner, which is not this command's to take.
+    await expect(
+      continueDataRunLocally(deps, crypto.randomUUID())
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
     const queued = await runs.start({
       kind: FIXTURE_KIND,
       input: input(await folder()),
