@@ -22,6 +22,7 @@ import {
   type ArchiveDb,
   type Row,
 } from "./core-rows";
+import type { SnapshotRedaction } from "./documents";
 
 /** How many rows one read asks for. */
 const PAGE = 200;
@@ -30,12 +31,15 @@ const PAGE = 200;
 const VERSIONS_TABLE = "nextly_versions";
 
 /** A version's row, by column name, as its line carries it. */
-function versionLine(row: Row): Row {
+function versionLine(row: Row): Row & {
+  snapshot: unknown;
+  locale: string | null;
+} {
   return {
     entryId: row.entry_id,
     versionNo: row.version_no,
     status: row.status,
-    locale: row.locale ?? null,
+    locale: typeof row.locale === "string" ? row.locale : null,
     snapshot: jsonOf(row.snapshot),
     label: row.label ?? null,
     sourceVersionNo: row.source_version_no ?? null,
@@ -60,10 +64,12 @@ export async function writeVersionParts(args: {
   readonly writer: PartWriter;
   readonly scopeKind: "collection" | "single";
   readonly slug: string;
+  /** What a reader who is not trusted may not read, taken out of each snapshot. */
+  readonly redact?: SnapshotRedaction;
 }): Promise<void> {
   const lines = args.writer.lines({
-    description: { kind: "versions", of: args.slug },
-    pathOf: n => versionsPartPath(args.slug, n),
+    description: { kind: "versions", scope: args.scopeKind, of: args.slug },
+    pathOf: n => versionsPartPath(args.scopeKind, args.slug, n),
   });
   for await (const { kept } of keptRows({
     ...args,
@@ -78,7 +84,9 @@ export async function writeVersionParts(args: {
     },
     pageSize: PAGE,
   })) {
-    await lines.add(versionLine(kept));
+    const line = versionLine(kept);
+    await args.redact?.(line, args.scopeKind, args.slug);
+    await lines.add(line);
   }
   await lines.end();
 }

@@ -171,20 +171,49 @@ function mediaRow(id: string, filename: string, sha256: string | null) {
 }
 
 /** The small site: two posts, a Single, two media records of one file, its settings. */
-export function stubSite(): {
+export function stubSite(
+  options: {
+    /** More posts, after the two the golden file shows. */
+    readonly extraPosts?: number;
+    /** What the collection's read hooks do to a page the read answers. */
+    readonly readHook?: (
+      docs: Array<Record<string, unknown>>
+    ) => Array<Record<string, unknown>>;
+    /** Whether the site holds version history and working drafts. */
+    readonly versions?: boolean;
+    /** A Single with history, carrying the same slug as the posts collection. */
+    readonly singleNamedPosts?: boolean;
+  } = {}
+): {
   source: SiteArchiveSource;
   db: ReturnType<typeof stubDb>;
 } {
   const posts = [
     post("p1", "Hello", "Hello", "Hallo"),
     post("p2", "Second", "Second", null),
+    ...Array.from({ length: options.extraPosts ?? 0 }, (_, i) => {
+      const id = `p${String(i + 3).padStart(4, "0")}`;
+      return post(id, `Post ${id}`, `Post ${id}`, null);
+    }),
   ];
+  const singleVersion = {
+    ...versionRow("v3", "s1", 1),
+    scopeKind: "single",
+    scopeSlug: "posts",
+  };
   const db = stubDb({
-    dc_posts: [
-      { id: "p1", created_by: "u1" },
-      { id: "p2", created_by: null },
-    ],
-    nextly_versions: [versionRow("v1", "p1", 1), versionRow("v2", "p1", null)],
+    dc_posts: posts.map(doc => ({
+      id: doc.id,
+      created_by: doc.id === "p1" ? "u1" : null,
+    })),
+    nextly_versions:
+      options.versions === false
+        ? []
+        : [
+            versionRow("v1", "p1", 1),
+            versionRow("v2", "p1", null),
+            ...(options.singleNamedPosts ? [singleVersion] : []),
+          ],
     media_folders: [
       {
         id: "f1",
@@ -252,17 +281,28 @@ export function stubSite(): {
               status: false,
               schemaHash: "home-hash",
             },
+            ...(options.singleNamedPosts
+              ? [
+                  {
+                    slug: "posts",
+                    tableName: "single_posts",
+                    fields: [{ name: "intro", type: "text" }],
+                    status: false,
+                    schemaHash: "posts-single-hash",
+                  },
+                ]
+              : []),
           ]),
       },
       fieldGroups: { getAllComponents: () => Promise.resolve([]) },
     },
     entries: {
       listEntries: params => {
-        const after =
-          params.where !== undefined
-            ? String((params.where.id as { greater_than: string }).greater_than)
-            : "";
-        const docs = posts.filter(doc => doc.id > after).slice(0, params.limit);
+        const ids = (params.where?.id as { in?: string[] } | undefined)?.in;
+        const page = posts
+          .filter(doc => ids === undefined || ids.includes(doc.id))
+          .slice(0, params.limit);
+        const docs = options.readHook ? options.readHook(page) : page;
         return Promise.resolve({
           success: true,
           statusCode: 200,

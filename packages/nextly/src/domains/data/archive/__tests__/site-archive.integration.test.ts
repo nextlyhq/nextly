@@ -35,6 +35,7 @@ import {
   noHookPlugin,
   notes,
 } from "../../../../plugins/__tests__/fixtures/archive-plugin";
+import { userWhoMay } from "../../../../__tests__/fixtures/permission-holders";
 import { describeEachDialect } from "../../../../plugins/__tests__/helpers/dialect-matrix";
 import { collectPluginArchives } from "../../../../plugins/archive/collect";
 import {
@@ -70,6 +71,9 @@ const SEEDS = {
   adminEmail: `admin-${randomUUID()}@example.com`,
   memberPassword: `Pa55!${randomUUID()}`,
 };
+
+/** A field value no reader but a trusted one may read. */
+const INTERNAL_NOTE = `internal-note-${randomUUID()}`;
 
 /** A value that must leave, so the scan is shown to see inside the file. */
 const CONTENT_MARK = `content-mark-${randomUUID()}`;
@@ -112,6 +116,12 @@ async function boot(dialect: TestDialect): Promise<Site> {
         fields: [
           text({ name: "title", localized: false }),
           text({ name: "heading" }),
+          // Read by no one but a trusted reader.
+          text({
+            name: "internalNote",
+            localized: false,
+            access: { read: () => false },
+          }),
         ],
       }),
       defineCollection({
@@ -176,7 +186,12 @@ async function boot(dialect: TestDialect): Promise<Site> {
 
   const made = await t.nextly.create({
     collection: "posts",
-    data: { title: CONTENT_MARK, heading: "Hello", status: "published" },
+    data: {
+      title: CONTENT_MARK,
+      heading: "Hello",
+      internalNote: INTERNAL_NOTE,
+      status: "published",
+    },
     locale: "en",
     user: { id: author },
     overrideAccess: true,
@@ -200,7 +215,11 @@ async function boot(dialect: TestDialect): Promise<Site> {
   await new VersionsRepository(t.adapter).upsertWorkingDraft({
     ref: { scopeKind: "collection", scopeSlug: "posts", entryId: post },
     locale: "en",
-    snapshot: { title: CONTENT_MARK, heading: "Hello again" },
+    snapshot: {
+      title: CONTENT_MARK,
+      heading: "Hello again",
+      internalNote: INTERNAL_NOTE,
+    },
     createdBy: author,
   });
   await t.nextly.create({
@@ -331,11 +350,13 @@ interface ReadBack {
 
 async function archiveOf(
   site: Site,
-  options: Pick<SiteArchiveOptions, "history" | "mediaFiles">
+  options: Pick<SiteArchiveOptions, "history" | "mediaFiles"> & {
+    readAs?: SiteArchiveOptions["readAs"];
+  }
 ): Promise<ReadBack> {
   const written = await writeSiteArchive(sourceOf(site), {
-    ...options,
     readAs: { overrideAccess: true },
+    ...options,
     madeBy: { kind: "person", id: site.author, name: "Author" },
     madeFor: null,
     site: { siteId: null, environment: "local" },
@@ -406,7 +427,11 @@ describeEachDialect("a site written as one .nextly file", dialect => {
     expect(post?.workingDrafts).toEqual([
       expect.objectContaining({
         locale: "en",
-        snapshot: { title: CONTENT_MARK, heading: "Hello again" },
+        snapshot: {
+          title: CONTENT_MARK,
+          heading: "Hello again",
+          internalNote: INTERNAL_NOTE,
+        },
         createdBy: site.author,
       }),
     ]);
@@ -473,7 +498,7 @@ describeEachDialect("a site written as one .nextly file", dialect => {
 
   it("writes the version history when asked", async () => {
     const read = await archiveOf(site, { history: true, mediaFiles: false });
-    const versions = linesOf(read, "versions/posts/");
+    const versions = linesOf(read, "versions/collections/posts/");
     expect(versions.length).toBeGreaterThan(0);
     // The working draft goes with its entry, never into the history.
     expect(JSON.stringify(versions)).not.toContain("Hello again");
@@ -599,6 +624,49 @@ describeEachDialect("a site written as one .nextly file", dialect => {
         expect.objectContaining({ column: "scratch" })
       );
     }
+  });
+
+  it("carries for a person only what the person may read, in entries, pending changes and history alike", async () => {
+    const editor = await userWhoMay(site.t, randomUUID(), "read", [
+      "posts",
+      "members",
+    ]);
+    const control = await archiveOf(site, { history: true, mediaFiles: false });
+    // The control: a trusted archive holds the value in the entry, its
+    // pending change and its history.
+    const found = (read: ReadBack) =>
+      findSeededSecrets(
+        [{ where: "archive", content: read.bytes }],
+        [{ label: "internal", value: INTERNAL_NOTE }]
+      ).length;
+    expect(found(control)).toBeGreaterThan(0);
+    expect(
+      JSON.stringify(linesOf(control, "versions/collections/posts/"))
+    ).toContain(INTERNAL_NOTE);
+
+    const read = await archiveOf(site, {
+      history: true,
+      mediaFiles: false,
+      readAs: { overrideAccess: false, user: { id: editor } },
+    });
+    expect(found(read)).toBe(0);
+    const post = linesOf(read, "content/posts/").find(
+      line => line.id === site.post
+    );
+    expect(post?.values).toMatchObject({ title: CONTENT_MARK });
+    expect(post?.workingDrafts).toEqual([
+      expect.objectContaining({
+        snapshot: { title: CONTENT_MARK, heading: "Hello again" },
+      }),
+    ]);
+    expect(linesOf(read, "versions/collections/posts/").length).toBeGreaterThan(
+      0
+    );
+    // What the person may not read at all is left out and named.
+    expect(read.warnings.unreadable).toEqual(
+      expect.arrayContaining(["retired-ids", "saved-sections"])
+    );
+    expect(read.manifest.counts.entries).not.toHaveProperty("retired-ids");
   });
 
   it("writes each plugin's tables through its hook, and names the plugin with a table and no hook as not included", async () => {

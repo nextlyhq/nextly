@@ -52,13 +52,14 @@ import { jsonOf, type ArchiveDb } from "./core-rows";
 import {
   documentOf,
   entryPages,
-  ownersOf,
   singleDocument,
   workingDraftsOf,
   type EntryListing,
   type ReadAs,
   type SingleReading,
+  snapshotRedaction,
   type SiteLanguages,
+  type SnapshotRedaction,
 } from "./documents";
 import { writePluginParts, writeVersionParts } from "./history-and-plugins";
 import { writeMediaParts } from "./media-part";
@@ -136,6 +137,11 @@ export interface WrittenSiteArchive {
   readonly stream: Readable;
   /** What stayed home that the person should be told about. */
   readonly warnings: {
+    /**
+     * Collections and Singles left out because the reader may not read them,
+     * by slug: only ever for a reader who is not trusted.
+     */
+    readonly unreadable: readonly string[];
     /** Tables and columns kept home for want of a label. */
     readonly unlabelled: readonly UnlabelledWarning[];
     /** Media records whose file storage did not hold, by id. */
@@ -178,6 +184,8 @@ async function writeEntries(args: {
   readonly writer: PartWriter;
   readonly filter: ReturnType<typeof createOutgoingFilter>;
   readonly collections: RegistryRecord[];
+  readonly redact: SnapshotRedaction | undefined;
+  readonly unreadable: string[];
 }): Promise<void> {
   const { source, writer } = args;
   for (const collection of args.collections) {
@@ -185,19 +193,24 @@ async function writeEntries(args: {
       description: { kind: "content", collection: collection.slug },
       pathOf: n => contentPartPath(collection.slug, n),
     });
-    for await (const docs of entryPages({
+    for await (const page of entryPages({
       entries: source.entries,
+      db: source.db,
       collection: collection.slug,
+      table: collection.tableName,
       readAs: args.options.readAs,
       pageSize: ENTRY_PAGE,
+      refused: () => args.unreadable.push(collection.slug),
     })) {
+      const docs = page.docs;
       const ids = docs.map(doc => String(doc.id));
       // Who made an entry is never disclosed to a reader who is not trusted
-      // (a read leaves it out for anyone but its maker), so it is read only
-      // for a trusted reader; a person's own read carries no author.
-      const owners = args.options.readAs.overrideAccess
-        ? await ownersOf({ db: source.db, table: collection.tableName, ids })
-        : new Map<string, string | null>();
+      // (a read leaves it out for anyone but its maker), so it goes only
+      // with a trusted read; a person's own read carries no author.
+      const owners: ReadonlyMap<string, string | null> = args.options.readAs
+        .overrideAccess
+        ? page.owners
+        : new Map();
       const drafts = await workingDraftsOf({
         db: source.db,
         dialect: source.dialect,
@@ -205,6 +218,7 @@ async function writeEntries(args: {
         scopeKind: "collection",
         scopeSlug: collection.slug,
         ids,
+        redact: args.redact,
       });
       for (const doc of docs) {
         const document = documentOf(doc, source.languages);
@@ -226,6 +240,8 @@ async function writeSingles(args: {
   readonly writer: PartWriter;
   readonly filter: ReturnType<typeof createOutgoingFilter>;
   readonly singles: RegistryRecord[];
+  readonly redact: SnapshotRedaction | undefined;
+  readonly unreadable: string[];
 }): Promise<void> {
   const { source } = args;
   for (const single of args.singles) {
@@ -233,6 +249,7 @@ async function writeSingles(args: {
       singles: source.singles,
       slug: single.slug,
       readAs: args.options.readAs,
+      refused: () => args.unreadable.push(single.slug),
     });
     if (doc === undefined) continue;
     const document = documentOf(doc, source.languages);
@@ -243,6 +260,7 @@ async function writeSingles(args: {
       scopeKind: "single",
       scopeSlug: single.slug,
       ids: [document.id],
+      redact: args.redact,
     });
     await args.writer.json(
       { kind: "single", single: single.slug },
@@ -260,6 +278,7 @@ async function writeParts(
 ): Promise<{
   media: Awaited<ReturnType<typeof writeMediaParts>>;
   unlabelled: UnlabelledWarning[];
+  unreadable: string[];
 }> {
   const { archives } = source.plugins;
   const filter = createOutgoingFilter({
@@ -298,14 +317,23 @@ async function writeParts(
       mark: "content",
     })
   );
-  await writeEntries({ source, options, writer, filter, collections });
-  await writeSingles({ source, options, writer, filter, singles });
+  // Stored snapshots (pending changes, history) are judged field by field
+  // for a reader who is not trusted, as their live reads are.
+  const redact = snapshotRedaction(options.readAs);
+  const unreadable: string[] = [];
+  const shared = { source, options, writer, filter, redact, unreadable };
+  await writeEntries({ ...shared, collections });
+  await writeSingles({ ...shared, singles });
   if (options.history) {
     for (const [scopeKind, list] of [
       ["collection", collections],
       ["single", singles],
     ] as const) {
-      for (const record of list) {
+      // A collection or Single the reader may not read has no history to
+      // carry either.
+      for (const record of list.filter(
+        each => !unreadable.includes(each.slug)
+      )) {
         await writeVersionParts({
           db: source.db,
           dialect: source.dialect,
@@ -313,6 +341,7 @@ async function writeParts(
           writer,
           scopeKind,
           slug: record.slug,
+          redact,
         });
       }
     }
@@ -331,7 +360,7 @@ async function writeParts(
     filter,
     writer,
   });
-  return { media, unlabelled: filter.warnings() };
+  return { media, unlabelled: filter.warnings(), unreadable };
 }
 
 /**
@@ -346,7 +375,11 @@ export async function writeSiteArchive(
   const spool = options.spool ?? (await createTempDirSpool());
   try {
     const writer = new PartWriter(spool);
-    const { media, unlabelled } = await writeParts(source, options, writer);
+    const { media, unlabelled, unreadable } = await writeParts(
+      source,
+      options,
+      writer
+    );
     const parts = writer.parts();
     const schema = parts.find(part => part.kind === "schema");
     const files = media.files;
@@ -397,7 +430,7 @@ export async function writeSiteArchive(
     return {
       manifest,
       stream,
-      warnings: { unlabelled, missingMediaFiles: media.missing },
+      warnings: { unreadable, unlabelled, missingMediaFiles: media.missing },
     };
   } catch (error) {
     await spool.dispose();

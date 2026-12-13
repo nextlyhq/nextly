@@ -401,6 +401,11 @@
                 "type": "object",
                 "properties": {
                   "kind": { "type": "string", "const": "versions" },
+                  "scope": {
+                    "type": "string",
+                    "enum": ["collection", "single"],
+                    "description": "Whether the history is a collection's or a Single's."
+                  },
                   "of": {
                     "type": "string",
                     "minLength": 1,
@@ -431,7 +436,15 @@
                     "description": "How many lines the part holds."
                   }
                 },
-                "required": ["kind", "of", "path", "sha256", "bytes", "lines"],
+                "required": [
+                  "kind",
+                  "scope",
+                  "of",
+                  "path",
+                  "sha256",
+                  "bytes",
+                  "lines"
+                ],
                 "additionalProperties": false
               },
               {
@@ -979,6 +992,11 @@
                 "type": "object",
                 "properties": {
                   "kind": { "type": "string", "const": "versions" },
+                  "scope": {
+                    "type": "string",
+                    "enum": ["collection", "single"],
+                    "description": "Whether the history is a collection's or a Single's."
+                  },
                   "of": {
                     "type": "string",
                     "minLength": 1,
@@ -1009,7 +1027,15 @@
                     "description": "How many lines the part holds."
                   }
                 },
-                "required": ["kind", "of", "path", "sha256", "bytes", "lines"],
+                "required": [
+                  "kind",
+                  "scope",
+                  "of",
+                  "path",
+                  "sha256",
+                  "bytes",
+                  "lines"
+                ],
                 "additionalProperties": false
               },
               {

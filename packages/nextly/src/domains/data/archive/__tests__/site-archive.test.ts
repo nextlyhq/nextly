@@ -150,7 +150,7 @@ describe("a small site's archive", () => {
 
 describe("who the archive reads as", () => {
   it("carries each entry's author only for a trusted reader, since a read never tells anyone else", async () => {
-    const { source } = stubSite();
+    const { source } = stubSite({ versions: false });
     const written = await writeSiteArchive(source, {
       history: false,
       mediaFiles: false,
@@ -171,6 +171,87 @@ describe("who the archive reads as", () => {
       ["p1", null],
       ["p2", null],
     ]);
+  });
+});
+
+/** Every line of the parts whose path starts with `prefix`, as JSON. */
+async function linesUnder(
+  bytes: Buffer,
+  prefix: string
+): Promise<Array<Record<string, unknown>>> {
+  return (await tarFiles(bytes))
+    .filter(file => file.name.startsWith(prefix))
+    .flatMap(file =>
+      file.body
+        .toString("utf8")
+        .trim()
+        .split("\n")
+        .map(line => JSON.parse(line) as Record<string, unknown>)
+    );
+}
+
+/** A stub site written with no history and no files, as bytes. */
+async function writeStub(site: ReturnType<typeof stubSite>, history = false) {
+  const written = await writeSiteArchive(site.source, {
+    history,
+    mediaFiles: false,
+    readAs: { overrideAccess: true },
+    madeBy: null,
+    madeFor: null,
+    site: { siteId: null, environment: "local" },
+    now: () => new Date(MADE_AT),
+  });
+  return { manifest: written.manifest, bytes: await bytesOf(written.stream) };
+}
+
+describe("paging through a collection", () => {
+  it("writes every entry once when the read hooks reorder each page", async () => {
+    const site = stubSite({
+      extraPosts: 205,
+      readHook: docs => [...docs].reverse(),
+    });
+    const { bytes } = await writeStub(site);
+    const ids = (await linesUnder(bytes, "content/posts/")).map(
+      line => line.id
+    );
+    expect(ids).toHaveLength(207);
+    expect(new Set(ids).size).toBe(207);
+  });
+
+  it("goes on to the next page when the read hooks drop an entry from one", async () => {
+    const site = stubSite({ extraPosts: 205, readHook: docs => docs.slice(1) });
+    const { bytes } = await writeStub(site);
+    const ids = (await linesUnder(bytes, "content/posts/")).map(
+      line => line.id
+    );
+    // One entry dropped from each of the three pages, none of the rest.
+    expect(ids).toHaveLength(204);
+    expect(ids).toContain("p0207");
+  });
+});
+
+describe("history", () => {
+  it("keeps a collection's history apart from that of a Single with the same slug", async () => {
+    const { manifest, bytes } = await writeStub(
+      stubSite({ singleNamedPosts: true }),
+      true
+    );
+    const parts = manifest.parts.filter(part => part.kind === "versions");
+    expect(
+      parts.map(part => [part.kind === "versions" && part.scope, part.path])
+    ).toEqual([
+      ["collection", "versions/collections/posts/1.ndjson"],
+      ["single", "versions/singles/posts/1.ndjson"],
+    ]);
+    expect(
+      (await linesUnder(bytes, "versions/singles/posts/")).map(
+        line => line.entryId
+      )
+    ).toEqual(["s1"]);
+    const opened = await openArchive(Readable.from([bytes]));
+    for await (const each of opened.entries()) {
+      if (each.type === "lines") for await (const line of each.lines) void line;
+    }
   });
 });
 

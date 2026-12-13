@@ -1,6 +1,6 @@
-SHA-256 of the file: 4e899157f6da108f0fa581fc7933e8f0f77a0b8cc8169188a79d7e4171b0f160
+SHA-256 of the file: fbb45609e30c81463a45fc3436030399cd93968b712af39300cd4d85d14ea341
 
-== manifest.json (1794 bytes)
+== manifest.json (1827 bytes)
 {
   "format": "nextly-archive",
   "formatVersion": 1,
@@ -87,8 +87,9 @@ SHA-256 of the file: 4e899157f6da108f0fa581fc7933e8f0f77a0b8cc8169188a79d7e4171b
     },
     {
       "kind": "versions",
+      "scope": "collection",
       "of": "posts",
-      "path": "versions/posts/1.ndjson",
+      "path": "versions/collections/posts/1.ndjson",
       "sha256": "0a3948b4806ab50aa25561d4f609b1800a1d7db14316298565e74761cf9bec8a",
       "bytes": 309,
       "lines": 1
@@ -268,7 +269,7 @@ SHA-256 of the file: 4e899157f6da108f0fa581fc7933e8f0f77a0b8cc8169188a79d7e4171b
   "workingDrafts": []
 }
 
-== versions/posts/1.ndjson (309 bytes)
+== versions/collections/posts/1.ndjson (309 bytes)
 {
   "entryId": "p1",
   "versionNo": 1,

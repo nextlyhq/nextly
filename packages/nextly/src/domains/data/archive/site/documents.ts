@@ -15,9 +15,14 @@
  *
  * @module domains/data/archive/site/documents
  */
+import {
+  currentRedactionSchema,
+  redactSnapshotForUser,
+  type RedactionSchema,
+} from "../../../../api/versions-access";
 import { NextlyError } from "../../../../errors/nextly-error";
 import type { WhereFilter } from "../../../collections/query/query-operators";
-import type { UserContext } from "../../../collections/services/collection-types";
+import type { UserContext } from "../../../singles/types";
 import type { OutgoingFilter } from "../../secrets/outgoing-filter";
 
 import {
@@ -93,6 +98,21 @@ const DOCUMENT_KEYS = new Set([
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Whether a read was refused because the reader may not read it: a person who
+ * is not trusted and lacks the permission, or a rule that answered no. The
+ * archive leaves such a collection or Single out, and names it, rather than
+ * stopping; a trusted read is never refused, so for it a refusal is a fault.
+ */
+function refusedToReader(answer: ServiceAnswer, readAs: ReadAs): boolean {
+  // A refusal may be answered as "not found", so that it tells the reader
+  // nothing about what is there.
+  return (
+    !readAs.overrideAccess &&
+    (answer.statusCode === 403 || answer.statusCode === 404)
+  );
 }
 
 /** A refusal of a read the services would not answer. */
@@ -217,48 +237,91 @@ function accessOf(readAs: ReadAs): {
     : { overrideAccess: false, user: readAs.user };
 }
 
+/** One page of a collection's entries: their documents, and who made each. */
+export interface EntryPage {
+  readonly docs: Array<Record<string, unknown>>;
+  /** The maker of each entry on the page, by id, from its owner column. */
+  readonly owners: ReadonlyMap<string, string | null>;
+}
+
 /**
- * Every document of a collection, `pageSize` at a time in id order. Each page
- * is read after the last id of the one before, so an entry added or removed
- * while the archive is made moves no other entry in or out of a page.
+ * Every document of a collection, `pageSize` at a time in id order.
+ *
+ * Each page's ids are read from the collection's own table, after the last id
+ * of the page before, and only then are those entries read through the
+ * collection read. The read runs the collection's read hooks, which may
+ * reorder or drop what they hand back; paging by what they hand back would
+ * then repeat or stop early, so where the next page starts is taken from the
+ * table alone. Reading after the last id rather than by offset means an
+ * entry added or removed while the archive is made moves no other entry in or
+ * out of a page. The owner column, which no read answers, comes with the ids.
  */
 export async function* entryPages(args: {
   readonly entries: EntryListing;
+  readonly db: ArchiveDb;
   readonly collection: string;
+  /** The collection's table, as its registry records it. */
+  readonly table: string;
   readonly readAs: ReadAs;
   readonly pageSize: number;
-}): AsyncGenerator<Array<Record<string, unknown>>> {
+  /** Told when the reader may not read the collection: nothing of it is written. */
+  readonly refused: () => void;
+}): AsyncGenerator<EntryPage> {
   let after: string | undefined;
   for (;;) {
-    const answer = await args.entries.listEntries({
-      collectionName: args.collection,
-      limit: args.pageSize,
-      sort: "id",
+    const rows = await args.db.select<Row>(args.table, {
+      columns: ["id", "created_by"],
       ...(after === undefined
         ? {}
-        : { where: { id: { greater_than: after } } }),
+        : { where: { and: [{ column: "id", op: ">", value: after }] } }),
+      orderBy: [{ column: "id", direction: "asc" }],
+      limit: args.pageSize,
+    });
+    if (rows.length === 0) return;
+    const ids = rows.map(row => String(row.id));
+    const answer = await args.entries.listEntries({
+      collectionName: args.collection,
+      limit: ids.length,
+      sort: "id",
+      where: { id: { in: ids } },
       status: "all",
       depth: 0,
       translations: "all",
       translationStatus: true,
       ...accessOf(args.readAs),
     });
+    if (refusedToReader(answer, args.readAs)) {
+      args.refused();
+      return;
+    }
     const docs =
       answer.success && isRecord(answer.data) && Array.isArray(answer.data.docs)
         ? answer.data.docs.filter(isRecord)
         : undefined;
     if (docs === undefined) throw readRefused(args.collection, answer);
-    if (docs.length > 0) yield docs;
-    if (docs.length < args.pageSize) return;
-    after = String(docs[docs.length - 1].id);
+    yield {
+      docs,
+      owners: new Map(
+        rows.map(row => [
+          String(row.id),
+          typeof row.created_by === "string" ? row.created_by : null,
+        ])
+      ),
+    };
+    if (rows.length < args.pageSize) return;
+    after = ids[ids.length - 1];
   }
 }
 
-/** A Single's document, or `undefined` when nobody has saved it yet. */
+/**
+ * A Single's document; `undefined` when nobody has saved it yet, or when the
+ * reader may not read it (then `refused` is told).
+ */
 export async function singleDocument(args: {
   readonly singles: SingleReading;
   readonly slug: string;
   readonly readAs: ReadAs;
+  readonly refused: () => void;
 }): Promise<Record<string, unknown> | undefined> {
   const answer = await args.singles.get(args.slug, {
     status: "all",
@@ -270,6 +333,10 @@ export async function singleDocument(args: {
     createIfMissing: false,
     ...accessOf(args.readAs),
   });
+  if (refusedToReader(answer, args.readAs)) {
+    args.refused();
+    return undefined;
+  }
   if (answer.success && answer.data === undefined) return undefined;
   if (!answer.success || !isRecord(answer.data)) {
     throw readRefused(args.slug, answer);
@@ -277,31 +344,49 @@ export async function singleDocument(args: {
   return answer.data;
 }
 
-/**
- * Who made each of these entries, by id, from the collection's owner column:
- * a read never answers it, so a document readable by people other than its
- * maker does not disclose it, and the archive reads it here.
- */
-export async function ownersOf(args: {
-  readonly db: ArchiveDb;
-  readonly table: string;
-  readonly ids: readonly string[];
-}): Promise<Map<string, string | null>> {
-  if (args.ids.length === 0) return new Map();
-  const rows = await args.db.select<Row>(args.table, {
-    columns: ["id", "created_by"],
-    where: { and: [{ column: "id", op: "IN", value: [...args.ids] }] },
-  });
-  return new Map(
-    rows.map(row => [
-      String(row.id),
-      typeof row.created_by === "string" ? row.created_by : null,
-    ])
-  );
-}
-
 /** The table versions and working drafts are kept in. */
 const VERSIONS_TABLE = "nextly_versions";
+
+/**
+ * Takes out of a stored snapshot what the reader may not read, in place.
+ * A snapshot is stored whole, whoever may read which of its fields, so a
+ * reader who is not trusted gets each one through the same field rules its
+ * live read applies (`snapshotRedaction`).
+ */
+export type SnapshotRedaction = (
+  version: { snapshot: unknown; locale: string | null },
+  scopeKind: "collection" | "single",
+  slug: string
+) => Promise<void>;
+
+/**
+ * The redaction of stored snapshots for who the archive reads as: none for a
+ * trusted reader, who may read them as stored; the field read rules, each
+ * judged in the snapshot's language, for a person.
+ */
+export function snapshotRedaction(
+  readAs: ReadAs
+): SnapshotRedaction | undefined {
+  if (readAs.overrideAccess) return undefined;
+  const schemas = new Map<string, Promise<RedactionSchema>>();
+  return async (version, scopeKind, slug) => {
+    const key = `${scopeKind}:${slug}`;
+    let schema = schemas.get(key);
+    if (schema === undefined) {
+      // Read once per collection or Single, not once per snapshot.
+      schema = currentRedactionSchema(scopeKind, slug);
+      schemas.set(key, schema);
+    }
+    await redactSnapshotForUser(
+      version,
+      scopeKind,
+      slug,
+      readAs.user,
+      undefined,
+      await schema
+    );
+  };
+}
 
 /**
  * The working drafts (pending changes not yet published) of these entries or
@@ -315,8 +400,9 @@ export async function workingDraftsOf(args: {
   readonly scopeKind: "collection" | "single";
   readonly scopeSlug: string;
   readonly ids: readonly string[];
-}): Promise<Map<string, Row[]>> {
-  const out = new Map<string, Row[]>();
+  readonly redact?: SnapshotRedaction;
+}): Promise<Map<string, DraftLine[]>> {
+  const out = new Map<string, DraftLine[]>();
   if (args.ids.length === 0) return out;
   const table = coreTable(args.dialect, VERSIONS_TABLE);
   const rows = await args.db.select<Row>(VERSIONS_TABLE, {
@@ -337,19 +423,27 @@ export async function workingDraftsOf(args: {
     if (kept === null) continue;
     const entryId = String(kept.entry_id);
     const drafts = out.get(entryId) ?? [];
-    drafts.push(workingDraftLine(kept));
+    const line = workingDraftLine(kept);
+    await args.redact?.(line, args.scopeKind, args.scopeSlug);
+    drafts.push(line);
     out.set(entryId, drafts);
   }
   return out;
+}
+
+/** A working draft as the entry line carries it, before its schema checks it. */
+interface DraftLine extends Row {
+  locale: string | null;
+  snapshot: unknown;
 }
 
 /**
  * A working draft's row, by column name, as the entry line carries it;
  * checked against the line's schema when the line is written.
  */
-function workingDraftLine(row: Row): Row {
+function workingDraftLine(row: Row): DraftLine {
   return {
-    locale: row.locale ?? null,
+    locale: typeof row.locale === "string" ? row.locale : null,
     snapshot: jsonOf(row.snapshot),
     createdBy: row.created_by ?? null,
     createdAt: instantOf(row.created_at),

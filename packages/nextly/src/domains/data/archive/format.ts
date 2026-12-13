@@ -14,7 +14,8 @@
  * settings/site.json                  settings of this site only (a backup)
  * content/<collection>/<n>.ndjson     one entry per line
  * singles/<slug>.json                 one Single
- * versions/<slug>/<n>.ndjson          one version per line, when asked for
+ * versions/collections/<slug>/<n>.ndjson  one version per line, when asked for
+ * versions/singles/<slug>/<n>.ndjson       the same, for a Single
  * media/folders.ndjson                one media folder per line
  * media/index.ndjson                  one media record per line
  * plugins/<plugin>/<table>/<n>.ndjson one row per line, through the plugin's hook
@@ -104,8 +105,14 @@ export function singlePartPath(slug: string): string {
 }
 
 /** The `n`th part (from 1) of a collection's or a Single's version history. */
-export function versionsPartPath(slug: string, n: number): string {
-  return `versions/${segment(slug)}/${n}.ndjson`;
+export function versionsPartPath(
+  scope: "collection" | "single",
+  slug: string,
+  n: number
+): string {
+  // Apart by kind: a collection and a Single may carry the same slug.
+  const folder = scope === "collection" ? "collections" : "singles";
+  return `versions/${folder}/${segment(slug)}/${n}.ndjson`;
 }
 
 /** The `n`th part (from 1) of a plugin table's rows. */

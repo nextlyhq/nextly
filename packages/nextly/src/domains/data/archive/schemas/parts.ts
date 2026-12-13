@@ -117,7 +117,7 @@ export const singlePartSchema = z.strictObject({
   ...documentValues,
 });
 
-/** One line of `versions/<slug>/<n>.ndjson`: one version of a document. */
+/** One line of a version history part: one version of a document. */
 export const versionLineSchema = z.strictObject({
   entryId: idSchema,
   versionNo: z.int().min(1),

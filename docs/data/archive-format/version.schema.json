@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://nextlyhq.com/schemas/archive/v1/version.schema.json",
   "title": "Nextly archive version line",
-  "description": "One line of versions/<slug>/<n>.ndjson: one version of an entry or a Single.",
+  "description": "One line of versions/collections/<slug>/<n>.ndjson or versions/singles/<slug>/<n>.ndjson: one version of an entry or a Single.",
   "type": "object",
   "properties": {
     "entryId": { "type": "string", "minLength": 1, "maxLength": 255 },

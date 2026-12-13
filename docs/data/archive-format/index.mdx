@@ -27,7 +27,8 @@ settings/content.json               settings that move with content
 settings/site.json                  settings of the site alone (a backup only)
 content/<collection>/<n>.ndjson     one entry per line, with every language
 singles/<slug>.json                 one Single
-versions/<slug>/<n>.ndjson          one version per line, when history was asked for
+versions/collections/<slug>/<n>.ndjson  one version per line, when history was asked for
+versions/singles/<slug>/<n>.ndjson       the same, for a Single
 media/folders.ndjson                one media folder per line
 media/index.ndjson                  one media record per line
 plugins/<plugin>/<table>/<n>.ndjson one row per line, through the plugin's archive hook
@@ -70,7 +71,7 @@ format this release writes.
 | [`schema.schema.json`](https://github.com/nextlyhq/nextly/blob/main/docs/data/archive-format/schema.schema.json)             | `schema/schema.json`                              |
 | [`entry.schema.json`](https://github.com/nextlyhq/nextly/blob/main/docs/data/archive-format/entry.schema.json)               | one line of `content/<collection>/<n>.ndjson`     |
 | [`single.schema.json`](https://github.com/nextlyhq/nextly/blob/main/docs/data/archive-format/single.schema.json)             | `singles/<slug>.json`                             |
-| [`version.schema.json`](https://github.com/nextlyhq/nextly/blob/main/docs/data/archive-format/version.schema.json)           | one line of `versions/<slug>/<n>.ndjson`          |
+| [`version.schema.json`](https://github.com/nextlyhq/nextly/blob/main/docs/data/archive-format/version.schema.json)           | one line of `versions/collections/<slug>/<n>.ndjson` or `versions/singles/<slug>/<n>.ndjson` |
 | [`media-folder.schema.json`](https://github.com/nextlyhq/nextly/blob/main/docs/data/archive-format/media-folder.schema.json) | one line of `media/folders.ndjson`                |
 | [`media-record.schema.json`](https://github.com/nextlyhq/nextly/blob/main/docs/data/archive-format/media-record.schema.json) | one line of `media/index.ndjson`                  |
 | [`settings.schema.json`](https://github.com/nextlyhq/nextly/blob/main/docs/data/archive-format/settings.schema.json)         | `settings/content.json` and `settings/site.json`  |

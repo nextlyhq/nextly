@@ -67,7 +67,7 @@ export const PUBLISHED_ARCHIVE_SCHEMAS: Readonly<
   version: {
     title: "Nextly archive version line",
     description:
-      "One line of versions/<slug>/<n>.ndjson: one version of an entry or a Single.",
+      "One line of versions/collections/<slug>/<n>.ndjson or versions/singles/<slug>/<n>.ndjson: one version of an entry or a Single.",
     schema: versionLineSchema,
   },
   "media-folder": {

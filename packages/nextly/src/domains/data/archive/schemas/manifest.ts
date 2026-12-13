@@ -67,6 +67,9 @@ export const archivePartSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     kind: z.literal("versions"),
+    scope: z
+      .enum(["collection", "single"])
+      .describe("Whether the history is a collection's or a Single's."),
     of: nameSchema.describe("The collection's or Single's slug."),
     ...partBytes,
     lines,

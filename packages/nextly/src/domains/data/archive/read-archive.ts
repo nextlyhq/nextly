@@ -300,6 +300,11 @@ export interface OpenedArchive {
 export interface OpenArchiveOptions {
   /** The upgrade steps; the real ones unless a test hands its own. */
   readonly steps?: readonly ArchiveUpgradeStep[];
+  /**
+   * The longest line, or JSON part, read: `LINE_MAX_BYTES` unless a caller
+   * that reads smaller archives asks for less.
+   */
+  readonly maxLineBytes?: number;
 }
 
 /** The first entry, which must be the manifest, as written and as this version reads it. */
@@ -384,12 +389,22 @@ function checking(check: PartCheck): Transform {
   });
 }
 
+/** The refusal of a line longer than the reader takes. */
+function lineTooLong(path: string): NextlyError {
+  return damaged(
+    "This archive holds a line longer than Nextly reads.",
+    "archive-line-too-long",
+    { path }
+  );
+}
+
 /** The lines of an NDJSON part, each read, upgraded and checked. */
 async function* linesOf(
   stream: Readable,
   check: PartCheck,
   decode: (raw: unknown) => unknown,
-  path: string
+  path: string,
+  maxLineBytes: number
 ): AsyncGenerator<unknown> {
   let carry = Buffer.alloc(0);
   // Not destroyed when the reader stops part-way: the rest is then drained
@@ -399,18 +414,16 @@ async function* linesOf(
     carry = carry.length === 0 ? buffer : Buffer.concat([carry, buffer]);
     let newline = carry.indexOf(0x0a);
     while (newline !== -1) {
+      // Each whole line is held to the bound before it is decoded, however
+      // the stream happened to split it.
+      if (newline > maxLineBytes) throw lineTooLong(path);
       const line = carry.subarray(0, newline).toString("utf8");
       carry = carry.subarray(newline + 1);
       yield decode(parsedJson(line, path));
       newline = carry.indexOf(0x0a);
     }
-    if (carry.length > LINE_MAX_BYTES) {
-      throw damaged(
-        "This archive holds a line longer than Nextly reads.",
-        "archive-line-too-long",
-        { path }
-      );
-    }
+    // A line not yet ended is held to it too, so it cannot grow without end.
+    if (carry.length > maxLineBytes) throw lineTooLong(path);
   }
   // Every line the writer writes ends with a newline, so bytes left over
   // are a cut-off line: the checksum below says so, but say it first.
@@ -423,7 +436,8 @@ async function* linesOf(
 /** What the reader has met so far, for the checks at the end. */
 interface Seen {
   readonly parts: Set<string>;
-  files: number;
+  /** The media files met, by SHA-256: each may be there once. */
+  readonly files: Set<string>;
   fileBytes: number;
 }
 
@@ -453,6 +467,7 @@ function entryFor(
     readonly upgrade: ArchiveUpgrade;
     readonly manifest: ArchiveManifest;
     readonly seen: Seen;
+    readonly maxLineBytes: number;
   }
 ): Promise<Opened> | Opened {
   const { header } = item;
@@ -490,11 +505,11 @@ async function partEntry(
   stream: Readable,
   written: WrittenPart,
   part: ArchivePart,
-  context: { readonly upgrade: ArchiveUpgrade }
+  context: { readonly upgrade: ArchiveUpgrade; readonly maxLineBytes: number }
 ): Promise<Opened> {
   const check = new PartCheck(written);
   if (PART_KINDS[part.kind].layout === "json") {
-    const bytes = await bytesOf(stream, LINE_MAX_BYTES);
+    const bytes = await bytesOf(stream, context.maxLineBytes);
     check.update(bytes);
     check.done();
     const raw = parsedJson(bytes.toString("utf8"), part.path);
@@ -517,7 +532,8 @@ async function partEntry(
         counted,
         check,
         raw => valueOf(context.upgrade, written, part, raw),
-        part.path
+        part.path,
+        context.maxLineBytes
       ),
     },
     rest: drained(counted),
@@ -527,7 +543,12 @@ async function partEntry(
 
 /** A media file's entry: its bytes, refused at their end unless they hash to its name. */
 function mediaEntry(stream: Readable, sha256: string, seen: Seen): Opened {
-  seen.files += 1;
+  // A second copy of one file could stand in for another file of the same
+  // length, and every count would still add up.
+  if (seen.files.has(sha256)) {
+    throw damaged(DAMAGED, "archive-media-file-twice", { sha256 });
+  }
+  seen.files.add(sha256);
   const hash = createHash("sha256");
   const checked = new Transform({
     transform(chunk: Buffer, _encoding, done) {
@@ -566,7 +587,7 @@ function finalChecks(
     }
   }
   const counts = countsOf(manifest.parts, {
-    files: seen.files,
+    files: seen.files.size,
     fileBytes: seen.fileBytes,
   });
   if (!dequal(counts, manifest.counts)) {
@@ -590,11 +611,21 @@ export async function openArchive(
   options: OpenArchiveOptions = {}
 ): Promise<OpenedArchive> {
   const tar = tarEntries(source);
-  const first = await tar.next();
-  const { written, upgrade, manifest } = await readManifest(
-    first.done === true ? undefined : first.value,
-    options.steps ?? ARCHIVE_UPGRADE_STEPS
-  );
+  let opened: Awaited<ReturnType<typeof readManifest>>;
+  try {
+    const first = await tar.next();
+    opened = await readManifest(
+      first.done === true ? undefined : first.value,
+      options.steps ?? ARCHIVE_UPGRADE_STEPS
+    );
+  } catch (error) {
+    // A file refused at its manifest is let go: the tar stops reading the
+    // source, which the caller still owns.
+    await tar.return(undefined);
+    throw error;
+  }
+  const { written, upgrade, manifest } = opened;
+  const maxLineBytes = options.maxLineBytes ?? LINE_MAX_BYTES;
   const writtenParts = new Map(written.parts.map(part => [part.path, part]));
   const currentParts = new Map(manifest.parts.map(part => [part.path, part]));
   let started = false;
@@ -608,13 +639,14 @@ export async function openArchive(
         });
       }
       started = true;
-      const seen: Seen = { parts: new Set(), files: 0, fileBytes: 0 };
+      const seen: Seen = { parts: new Set(), files: new Set(), fileBytes: 0 };
       const context = {
         written: writtenParts,
         current: currentParts,
         upgrade,
         manifest,
         seen,
+        maxLineBytes,
       };
       for await (const item of tar) {
         const opened = await entryFor(item, context);

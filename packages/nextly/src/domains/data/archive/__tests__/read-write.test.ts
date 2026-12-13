@@ -283,6 +283,69 @@ describe("reading an archive", () => {
     ).rejects.toMatchObject({ code: "INVALID_INPUT" });
   });
 
+  it("lets go of its source when it refuses the manifest", async () => {
+    const { bytes } = await fixtureArchive({
+      entries: Array.from({ length: 200 }, (_, i) =>
+        entry(`p${i}`, `Post ${i}`)
+      ),
+    });
+    const newer = await withManifest(bytes, manifest => ({
+      ...manifest,
+      formatVersion: ARCHIVE_FORMAT_VERSION + 1,
+    }));
+    // Handed out a block at a time, so the source is still being read when
+    // the manifest is refused.
+    const blocks = Array.from(
+      { length: Math.ceil(newer.length / 512) },
+      (_, i) => newer.subarray(i * 512, (i + 1) * 512)
+    );
+    const source = Readable.from(blocks);
+    await expect(openArchive(source)).rejects.toMatchObject({
+      logContext: expect.objectContaining({ reason: "archive-version-newer" }),
+    });
+    expect(source.listenerCount("data")).toBe(0);
+  });
+
+  it("holds every line to the bound, however the stream splits it", async () => {
+    const { bytes } = await fixtureArchive();
+    // The whole part arrives in one chunk, newline and all.
+    await expect(
+      (async () => {
+        const opened = await openArchive(Readable.from([bytes]), {
+          maxLineBytes: 100,
+        });
+        for await (const each of opened.entries()) {
+          if (each.type === "lines")
+            for await (const line of each.lines) void line;
+        }
+      })()
+    ).rejects.toMatchObject({
+      logContext: expect.objectContaining({ reason: "archive-line-too-long" }),
+    });
+  });
+
+  it("refuses a media file that is there twice, standing in for another", async () => {
+    const one = Buffer.from("one");
+    const two = Buffer.from("two");
+    const { bytes } = await fixtureArchive({
+      files: [one, two],
+      mediaRecords: [
+        mediaRecord("m1", sha256Of(one)),
+        mediaRecord("m2", sha256Of(two)),
+      ],
+    });
+    const doubled = await altered(bytes, file =>
+      file.name === mediaFilePath(sha256Of(two))
+        ? { ...file, name: mediaFilePath(sha256Of(one)), body: one }
+        : file
+    );
+    await expect(readAll(doubled)).rejects.toMatchObject({
+      logContext: expect.objectContaining({
+        reason: "archive-media-file-twice",
+      }),
+    });
+  });
+
   it("refuses a file that is not a tar", async () => {
     await expect(
       openArchive(Readable.from([Buffer.from("not a tar".repeat(200))]))
