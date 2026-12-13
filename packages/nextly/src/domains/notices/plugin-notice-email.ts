@@ -36,13 +36,9 @@ import {
 /** The job that sends plugins' Inbox items by email. */
 export const PLUGIN_NOTICE_EMAIL_JOB = "notices:plugin-email";
 
-/** How long after an item its email waits for it to be read: an hour. */
-export const PLUGIN_NOTICE_EMAIL_DELAY_MS = 60 * 60 * 1000;
-
 const PLUGIN_NOTICE_EMAIL: NoticeEmail = {
   slug: PLUGIN_NOTICE_EMAIL_JOB,
   name: "plugin",
-  whileUnread: true,
   message: (notice, subject) => {
     // Only a plugin's kind: the job is never queued for core's, and a key
     // that is core's by now (its plugin removed) is not this job's to send.
@@ -68,7 +64,8 @@ export function createPluginNoticeEmailJob(
 
 /**
  * Queue a newly recorded plugin item's email, in the item's own transaction
- * so the job exists only if the item does, to run an hour from `now`.
+ * so the job exists only if the item does, as its kind's timing says: an hour
+ * from `now`, "if unread", the one timing a plugin's kind has.
  */
 export async function enqueuePluginNoticeEmail(
   tx: Pick<TransactionContext, "insert">,
@@ -79,11 +76,5 @@ export async function enqueuePluginNoticeEmail(
   // A person may turn a kind's email on for themselves where its default is
   // off, so only a kind that can never be emailed queues nothing.
   if (kind.channels?.email === "never") return;
-  await enqueueNoticeEmail(
-    tx,
-    PLUGIN_NOTICE_EMAIL_JOB,
-    noticeId,
-    now,
-    new Date(now.getTime() + PLUGIN_NOTICE_EMAIL_DELAY_MS)
-  );
+  await enqueueNoticeEmail(tx, PLUGIN_NOTICE_EMAIL_JOB, noticeId, now, kind);
 }

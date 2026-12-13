@@ -17,8 +17,15 @@ export const EMAIL_TIMING_WORDS: Record<NoticeEmailTiming, string> = {
 /** Why a critical kind's last switch on cannot be turned off. */
 export const CRITICAL_REASON = "Critical alerts always reach you one way";
 
+/** Why a critical kind's In the app is locked on where the site sends no email. */
+export const CRITICAL_NO_EMAIL_REASON =
+  "Critical alerts always reach your Inbox while email isn't set up on this site";
+
 /** What a kind that can never be emailed says in place of its Email switch. */
 export const NEVER_EMAILED = "can't email this one";
+
+/** What every kind's Email says in place of its switch where the site sends no email. */
+export const EMAIL_NOT_SET_UP = "Email isn't set up on this site";
 
 /** What a kind that can never be emailed says in place of In the app. */
 export const ALWAYS_IN_APP = "always";

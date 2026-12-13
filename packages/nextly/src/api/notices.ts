@@ -44,6 +44,7 @@ import {
   type NoticesService,
   type NoticeTab,
 } from "../domains/notices/notices-service";
+import { siteSendsEmail } from "../domains/notices/site-sends-email";
 import { NextlyError } from "../errors/nextly-error";
 
 import { PRIVATE_NO_STORE_HEADERS } from "./authenticated-read";
@@ -53,6 +54,7 @@ import {
   respondData,
   respondList,
   respondMutation,
+  type PaginationMeta,
 } from "./response-shapes";
 import { signedInPerson } from "./signed-in-person";
 import { withErrorHandler } from "./with-error-handler";
@@ -329,14 +331,24 @@ const settingChangeBody = z
  * receive, with their two switches, the kind's defaults, how its email goes,
  * what is locked and the site's own switch.
  *
- * @experimental
+ * `meta.emailSetUp` says whether the site can send email at all, so a screen
+ * says so rather than offering Email switches that would send nothing.
+ *
+ * @experimental `meta.emailSetUp`, with the rest of the route.
  */
 export const getNoticeSettings = withErrorHandler(async (req: Request) => {
   const auth = await signedInPerson(req, "have notices");
-  const settings = await service().settingsOf(auth.userId);
-  return respondList(settings, wholeListMeta(settings.length), {
-    headers: PRIVATE_NO_STORE_HEADERS,
-  });
+  // Asked once, and handed to the rows' rules: a critical kind's In the app
+  // is held on while the site sends no email.
+  const emailSetUp = await siteSendsEmail();
+  const settings = await service().settingsOf(auth.userId, emailSetUp);
+  // The canonical list envelope; whether the site sends email is a fact
+  // about the whole list, so it travels beside the page facts.
+  const meta: PaginationMeta & { emailSetUp: boolean } = {
+    ...wholeListMeta(settings.length),
+    emailSetUp,
+  };
+  return respondList(settings, meta, { headers: PRIVATE_NO_STORE_HEADERS });
 });
 
 /**
