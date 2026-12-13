@@ -360,7 +360,7 @@ describeEachDialect(
       // An item's parent named by id in a text field, rewritten by the field
       // reference the plugin declares; the rest of the entry as it was.
       expect(
-        kit.rewriteEntry(
+        await kit.rewriteEntry(
           { kind: "collection", slug: "archive-items" },
           { title: "Child", parentId: itemId, verification: itemId },
           references

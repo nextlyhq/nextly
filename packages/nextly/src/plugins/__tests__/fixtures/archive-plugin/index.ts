@@ -14,7 +14,8 @@
  *   again from `notes`.
  * - `archive-items` is archived like any collection; `archive-cache` is
  *   declared derived.
- * - the `item-links` field type declares the references its value holds.
+ * - the `item-links` field type declares the references its value holds,
+ *   reading once per run which link kinds hold an item's id.
  * - a column it adds to `users`, labelled personal.
  * - `options`: rows labelled by their key, as a key-value store's are.
  * - `undo_fragments`: runtime, carried in backups only; its export is told
@@ -321,23 +322,63 @@ const fragmentsTable: PluginArchiveTable = {
   },
 };
 
-/** Visit each `{ id }` in an `item-links` value, a list of the plugin's items. */
+/**
+ * How many times the `item-links` shape has read its lookups, for a test to
+ * see they are read once per run rather than once per value.
+ */
+export const itemLinksPrepared = { count: 0 };
+
+/**
+ * The link kinds whose `value` is an item's id, which only the plugin's own
+ * options say (`link-kind:<kind>` set to `item`): a value's text cannot tell
+ * them from any other kind, as an image chosen through a component's setting
+ * cannot be told from text.
+ */
+async function itemLinkKinds(ctx: PluginContext): Promise<ReadonlySet<string>> {
+  itemLinksPrepared.count += 1;
+  const rows = await ctx.db.select(options).all();
+  return new Set(
+    rows
+      .filter(row => row.key.startsWith("link-kind:") && row.value === "item")
+      .map(row => row.key.slice("link-kind:".length))
+  );
+}
+
+/** The item id one link names: its `id`, or its `value` for a kind that holds one. */
+function linkedItem(
+  link: Record<string, unknown>,
+  kinds: ReadonlySet<string>
+): "id" | "value" | undefined {
+  if (typeof link.id === "string") return "id";
+  return typeof link.kind === "string" &&
+    kinds.has(link.kind) &&
+    typeof link.value === "string"
+    ? "value"
+    : undefined;
+}
+
+/**
+ * Visit each item an `item-links` value names: `{ id }` always, and
+ * `{ kind, value }` when the lookups say that kind holds an item.
+ */
 function visitItemLinks(
   value: unknown,
-  at: (reference: { collection: string; id: string }) => string | undefined
+  at: (reference: { collection: string; id: string }) => string | undefined,
+  lookups: unknown
 ): unknown {
   if (!Array.isArray(value)) return value;
+  const kinds =
+    lookups instanceof Set ? (lookups as Set<string>) : new Set<string>();
   let changed = false;
   const out = value.map((link: unknown) => {
-    if (typeof link !== "object" || link === null || !("id" in link)) {
-      return link;
-    }
-    const id = (link as { id: unknown }).id;
-    if (typeof id !== "string") return link;
-    const next = at({ collection: "archive-items", id });
+    if (typeof link !== "object" || link === null) return link;
+    const record = link as Record<string, unknown>;
+    const key = linkedItem(record, kinds);
+    if (key === undefined) return link;
+    const next = at({ collection: "archive-items", id: String(record[key]) });
     if (next === undefined) return link;
     changed = true;
-    return { ...link, id: next };
+    return { ...record, [key]: next };
   });
   return changed ? out : value;
 }
@@ -398,7 +439,9 @@ export const archivePlugin = definePlugin({
       },
       derived: { tables: ["note_usage"], collections: ["archive-cache"] },
       columns: { users: { loyaltyPoints: "personal" } },
-      references: { "item-links": { visit: visitItemLinks } },
+      references: {
+        "item-links": { prepare: itemLinkKinds, visit: visitItemLinks },
+      },
       async rebuild(ctx) {
         const columns = ctx.db.table(noteUsage);
         await ctx.db.delete(noteUsage).where(isNotNull(columns.id));

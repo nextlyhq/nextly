@@ -2,7 +2,8 @@
  * A fixture plugin's archive hook collected on a booted site, on every
  * dialect: a plugin with a table and no hook listed as not included while
  * the archive is still made, and the references a plugin field type
- * declares found and rewritten by the walker under an app's rename.
+ * declares found and rewritten by the walker under an app's rename, the
+ * lookups its shape reads from the plugin's own data read once per run.
  *
  * The round trip through export, import and rebuild runs through
  * `archiveTestKit`, as a plugin package's own test would, in
@@ -21,9 +22,11 @@ import type { FieldConfig } from "../../../collections/fields/types";
 import {
   archivePlugin,
   ARCHIVE_PLUGIN,
+  itemLinksPrepared,
   keptElsewhere,
   NO_HOOK_PLUGIN,
   noHookPlugin,
+  options,
 } from "../../__tests__/fixtures/archive-plugin";
 import { describeEachDialect } from "../../__tests__/helpers/dialect-matrix";
 import type { PluginContext, PluginDefinition } from "../../plugin-context";
@@ -32,7 +35,11 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../test-nextly";
-import { exportPluginRows, type ExportedPluginRows } from "../calls";
+import {
+  exportPluginRows,
+  prepareReferenceShapes,
+  type ExportedPluginRows,
+} from "../calls";
 import { collectPluginArchives, type PluginArchives } from "../collect";
 
 let current: TestNextly | undefined;
@@ -144,43 +151,73 @@ describeEachDialect("a plugin's archive hook", dialect => {
     ]);
   });
 
-  it("finds and rewrites the references its field type declares, through the walker, under an app's rename", async () => {
+  it("finds and rewrites the references its field type declares, through the walker, under an app's rename, its lookups read once", async () => {
     // The app renames the plugin's collection; the plugin's visit still
     // names it by the slug it declares.
     const renamed = archivePlugin.rename?.({
       "archive-items": "renamed-items",
     });
     if (!renamed) throw new Error("the fixture plugin cannot be renamed");
-    const { archives } = await boot(dialect, [renamed, noHookPlugin]);
+    const { archives, ctx } = await boot(dialect, [renamed, noHookPlugin]);
+    // Only the plugin's own data says the `featured` kind holds an item.
+    await ctx.db.insert(options, [
+      { key: "link-kind:featured", value: "item" },
+    ]);
+    const before = itemLinksPrepared.count;
+    const prepared = await prepareReferenceShapes({
+      archives,
+      contextOf: getInitializedPluginContext,
+    });
     // A plugin's field type is outside core's field-type union, so a field
     // of it is written here as untyped config, as a stored schema reads.
     const fields = [
       { name: "links", type: "item-links" },
     ] as unknown as FieldConfig[];
-    const values = { links: [{ id: "item-a", label: "A" }, { id: "item-b" }] };
-    const context = { pluginShapes: archives.referenceShapes };
+    const values = {
+      links: [
+        { id: "item-a", label: "A" },
+        { id: "item-b" },
+        { kind: "featured", value: "item-c" },
+        { kind: "plain", value: "item-d" },
+      ],
+    };
+    const context = { pluginShapes: prepared.fieldTypes };
 
-    expect(listContentReferences(fields, values, context)).toEqual([
-      {
+    expect(listContentReferences(fields, values, context)).toEqual(
+      ["item-a", "item-b", "item-c"].map(id => ({
         kind: "link",
         fieldPath: "links",
         collection: "renamed-items",
-        id: "item-a",
-      },
-      {
-        kind: "link",
-        fieldPath: "links",
-        collection: "renamed-items",
-        id: "item-b",
-      },
-    ]);
+        id,
+      }))
+    );
     expect(
       rewriteContentReferences(
         fields,
         values,
-        { ids: new Map([["renamed-items", new Map([["item-a", "item-z"]])]]) },
+        {
+          ids: new Map([
+            [
+              "renamed-items",
+              new Map([
+                ["item-a", "item-z"],
+                ["item-c", "item-y"],
+                ["item-d", "item-x"],
+              ]),
+            ],
+          ]),
+        },
         context
       )
-    ).toEqual({ links: [{ id: "item-z", label: "A" }, { id: "item-b" }] });
+    ).toEqual({
+      links: [
+        { id: "item-z", label: "A" },
+        { id: "item-b" },
+        { kind: "featured", value: "item-y" },
+        { kind: "plain", value: "item-d" },
+      ],
+    });
+    // Two walks of four links each, and the lookups read once.
+    expect(itemLinksPrepared.count - before).toBe(1);
   });
 });

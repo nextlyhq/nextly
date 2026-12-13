@@ -264,8 +264,11 @@ export interface PluginArchiveDeclaration {
    * to `at` and stores what `at` answers in its place. An import uses it to
    * rewrite ids and media addresses that changed. A reference to a
    * collection the plugin contributes names it by the slug it declares; core
-   * looks it up as the site names it. A field type with none is read as
-   * JSON, for media addresses under `src` or `url`.
+   * looks it up as the site names it. A shape whose value cannot say on its
+   * own which parts are references declares `prepare(ctx)`, which core calls
+   * once per run, before any value is visited, and hands its answer to every
+   * visit as `lookups`. A field type with none is read as JSON, for media
+   * addresses under `src` or `url`.
    */
   readonly references?: Readonly<Record<string, PluginReferenceShape>>;
   /**

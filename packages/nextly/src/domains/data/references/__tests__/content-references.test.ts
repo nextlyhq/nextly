@@ -14,8 +14,8 @@ import {
 } from "../content-references";
 import { FIELD_REFERENCE_KINDS } from "../field-reference-kinds";
 import type {
-  PluginReferenceShape,
   PluginReferenceShapes,
+  PreparedReferenceShape,
 } from "../plugin-reference-shapes";
 import type { ReferenceMap } from "../reference-map";
 
@@ -538,7 +538,7 @@ describe("plugin field types", () => {
 });
 
 describe("a document's own field declared to hold ids", () => {
-  const formId: PluginReferenceShape = {
+  const formId: PreparedReferenceShape = {
     visit: (value, at) =>
       typeof value === "string"
         ? (at({ collection: "forms", id: value }) ?? value)

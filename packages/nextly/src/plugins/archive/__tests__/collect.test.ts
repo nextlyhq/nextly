@@ -250,12 +250,14 @@ describe("collectPluginArchives", () => {
     });
 
     const seen: unknown[] = [];
-    const visited = collected.referenceShapes
-      .get("item-links")
-      ?.visit("the value", reference => {
+    const visited = collected.referenceShapes.get("item-links")?.shape.visit(
+      "the value",
+      reference => {
         seen.push(reference);
         return undefined;
-      });
+      },
+      undefined
+    );
     expect(visited).toBe("the value");
     // Its own renamed collection as the site names it; another as it is.
     expect(seen).toEqual([
@@ -601,12 +603,16 @@ describe("collectPluginArchives, what a plugin labels", () => {
     );
     const shape = archives.fieldReferences.collections
       .get("renamed-items")
-      ?.get("parentId");
+      ?.get("parentId")?.shape;
     const seen: unknown[] = [];
-    const visited = shape?.visit(["a", "b"], reference => {
-      seen.push(reference);
-      return "id" in reference && reference.id === "a" ? "z" : undefined;
-    });
+    const visited = shape?.visit(
+      ["a", "b"],
+      reference => {
+        seen.push(reference);
+        return "id" in reference && reference.id === "a" ? "z" : undefined;
+      },
+      undefined
+    );
 
     expect(seen).toEqual([
       { collection: "renamed-items", id: "a" },

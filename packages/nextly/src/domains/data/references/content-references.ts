@@ -46,8 +46,8 @@ import {
 import { coreFieldReferenceKind } from "./field-reference-kinds";
 import type {
   PluginFieldReference,
-  PluginReferenceShape,
   PluginReferenceShapes,
+  PreparedReferenceShape,
 } from "./plugin-reference-shapes";
 import {
   mappedReference,
@@ -73,7 +73,7 @@ export interface ReferenceWalkContext {
    * as a plugin declares them for its collections. Read in place of the
    * field type's own reading.
    */
-  fieldShapes?: ReadonlyMap<string, PluginReferenceShape>;
+  fieldShapes?: ReadonlyMap<string, PreparedReferenceShape>;
   /**
    * The values are a translation row's (`<table>_locales`): a repeater there
    * holds its translated rows keyed by row id (`shared-structure`), not as a
@@ -99,7 +99,7 @@ type Answer = (reference: ContentReference) => string | undefined;
 interface Walk {
   schemas: FieldGroupSchemas;
   plugins: PluginReferenceShapes;
-  fields: ReadonlyMap<string, PluginReferenceShape>;
+  fields: ReadonlyMap<string, PreparedReferenceShape>;
   answer: Answer;
   /**
    * Whether the map moves this exact address, which makes a rich-text link
@@ -767,7 +767,7 @@ function walkPluginValue(
 
 /** A value read by a declared shape, a field type's or a field's own. */
 function walkShape(
-  shape: PluginReferenceShape,
+  shape: PreparedReferenceShape,
   value: unknown,
   fieldPath: string,
   walk: Walk

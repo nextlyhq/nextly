@@ -162,7 +162,9 @@ expectTypeOf<CoreSees>().toEqualTypeOf<{
 // answer one of the six labels or runtime a backup keeps; a table, a
 // collection or a Single may be carried in backups only; a collection's
 // fields are labelled by name, may be named as describing this site, and
-// may hold ids through `{ collection }` or a visit.
+// may hold ids through `{ collection }` or a visit; a reference shape may
+// read lookups once per run with the plugin's context, which each visit is
+// handed.
 interface LabelsSee {
   profile: PluginArchivePage["profile"];
   rowLabel: PluginArchiveRowLabel;
@@ -171,6 +173,8 @@ interface LabelsSee {
   entity: PluginArchiveEntity;
   fieldReference: PluginArchiveFieldReference;
   settings: PluginArchiveDeclaration["settings"];
+  prepareTakes: Parameters<NonNullable<PluginReferenceShape["prepare"]>>;
+  visitIsHanded: Parameters<PluginReferenceShape["visit"]>[2];
 }
 expectTypeOf<LabelsSee>().toEqualTypeOf<{
   profile:
@@ -190,6 +194,8 @@ expectTypeOf<LabelsSee>().toEqualTypeOf<{
   };
   fieldReference: { readonly collection: string } | PluginReferenceShape;
   settings: Readonly<Record<string, PluginArchiveRowLabel>> | undefined;
+  prepareTakes: [PluginContext];
+  visitIsHanded: unknown;
 }>();
 
 // Every new part together compiles inside `definePlugin`.

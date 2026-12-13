@@ -41,7 +41,9 @@ import type { TestNextly } from "../test-nextly";
 import {
   exportPluginRows,
   importPluginRows,
+  prepareReferenceShapes,
   rebuildPluginData,
+  type PreparedReferences,
   type ImportedPluginRows,
   type PluginRebuildOutcome,
 } from "./calls";
@@ -97,12 +99,16 @@ export interface ArchiveTestKit {
     parts: readonly ArchivePart[],
     options: { sameSite: boolean; references?: ReferenceMap }
   ): Promise<ArchiveTestImport>;
-  /** An entry's values with its references rewritten by `map`, as an import's second pass does. */
+  /**
+   * An entry's values with its references rewritten by `map`, as an import's
+   * second pass does. The plugins' reference shapes are made ready once, at
+   * the first call, as a run makes them ready once.
+   */
   rewriteEntry(
     entity: OutgoingEntity,
     values: Record<string, unknown>,
     map: ReferenceMap
-  ): Record<string, unknown>;
+  ): Promise<Record<string, unknown>>;
   /** Ask each plugin to rebuild, as an import or restore ends. */
   rebuild(imported: PluginDataImported): Promise<PluginRebuildOutcome>;
 }
@@ -292,6 +298,7 @@ export function archiveTestKit(t: TestNextly): ArchiveTestKit {
     plugins: site.plugins,
     schema: activeExtensionSchema(),
   });
+  let prepared: Promise<PreparedReferences> | undefined;
   return {
     archives,
     async export(profile, options = {}) {
@@ -332,13 +339,19 @@ export function archiveTestKit(t: TestNextly): ArchiveTestKit {
       }
       return { ids: rows, skipped: [...skipped] };
     },
-    rewriteEntry(entity, values, map) {
+    async rewriteEntry(entity, values, map) {
+      // The kit is one run: its shapes are made ready once, for every entry.
+      prepared ??= prepareReferenceShapes({
+        archives,
+        contextOf: getInitializedPluginContext,
+      });
+      const shapes = await prepared;
       const byKind =
         entity.kind === "collection"
-          ? archives.fieldReferences.collections
-          : archives.fieldReferences.singles;
+          ? shapes.fields.collections
+          : shapes.fields.singles;
       return rewriteContentReferences(fieldsOf(t, entity), values, map, {
-        pluginShapes: archives.referenceShapes,
+        pluginShapes: shapes.fieldTypes,
         fieldShapes: byKind.get(entity.slug),
       });
     },

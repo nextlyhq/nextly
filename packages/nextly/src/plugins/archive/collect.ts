@@ -18,10 +18,7 @@
  * @module plugins/archive/collect
  */
 
-import type {
-  PluginReferenceShape,
-  PluginReferenceShapes,
-} from "../../domains/data/references/plugin-reference-shapes";
+import type { PluginReferenceShape } from "../../domains/data/references/plugin-reference-shapes";
 import type {
   EntityLabels,
   RowLabel,
@@ -45,6 +42,7 @@ import {
   refuse,
   tableLabels,
   type CollectedEntities,
+  type DeclaredReferenceShape,
 } from "./labels";
 import type { PluginArchiveDeclaration, PluginArchiveTable } from "./types";
 
@@ -119,8 +117,11 @@ export interface PluginArchives {
   readonly derivedCollections: ReadonlySet<string>;
   /** Singles plugins rebuild rather than archive, by their slugs on this site. */
   readonly derivedSingles: ReadonlySet<string>;
-  /** The reference walker's shapes for the field types plugins add. */
-  readonly referenceShapes: PluginReferenceShapes;
+  /**
+   * The shapes of the field types plugins add, as declared: made ready for a
+   * run's walk by `prepareReferenceShapes`, which calls each `prepare`.
+   */
+  readonly referenceShapes: ReadonlyMap<string, DeclaredReferenceShape>;
   /**
    * The walker's shapes for fields of plugins' collections and Singles that
    * hold ids though they are not relationships, by slug on this site and
@@ -129,11 +130,11 @@ export interface PluginArchives {
   readonly fieldReferences: {
     readonly collections: ReadonlyMap<
       string,
-      ReadonlyMap<string, PluginReferenceShape>
+      ReadonlyMap<string, DeclaredReferenceShape>
     >;
     readonly singles: ReadonlyMap<
       string,
-      ReadonlyMap<string, PluginReferenceShape>
+      ReadonlyMap<string, DeclaredReferenceShape>
     >;
   };
   /**
@@ -454,14 +455,22 @@ function withSiteSlugs(
   collections: Readonly<Record<string, string>>
 ): PluginReferenceShape {
   return {
-    visit: (value, at) =>
-      shape.visit(value, reference =>
-        "collection" in reference
-          ? at({
-              ...reference,
-              collection: siteSlugOf(collections, reference.collection),
-            })
-          : at(reference)
+    // Its preparation, when it has one, as declared: called on the shape, so
+    // one written as a class keeps its `this`.
+    ...(shape.prepare === undefined
+      ? {}
+      : { prepare: async ctx => shape.prepare?.(ctx) }),
+    visit: (value, at, lookups) =>
+      shape.visit(
+        value,
+        reference =>
+          "collection" in reference
+            ? at({
+                ...reference,
+                collection: siteSlugOf(collections, reference.collection),
+              })
+            : at(reference),
+        lookups
       ),
   };
 }
@@ -605,7 +614,7 @@ interface Gathered {
   derivedTables: Set<string>;
   derivedCollections: Set<string>;
   derivedSingles: Set<string>;
-  referenceShapes: Map<string, PluginReferenceShape>;
+  referenceShapes: Map<string, DeclaredReferenceShape>;
   otherTables: Record<string, OtherTable>;
   collections: CollectedEntities;
   singles: CollectedEntities;
@@ -683,7 +692,7 @@ function addHooked(
   }
   for (const slug of each.derived.singles) gathered.derivedSingles.add(slug);
   for (const [type, shape] of each.references) {
-    gathered.referenceShapes.set(type, shape);
+    gathered.referenceShapes.set(type, { plugin, shape });
   }
   if (each.leftOut.length > 0) {
     gathered.notIncluded.push({

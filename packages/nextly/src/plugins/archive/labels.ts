@@ -288,12 +288,21 @@ function collectEntity(
   return { labels, references };
 }
 
+/**
+ * A reference shape as a plugin declares it, with the plugin it belongs to,
+ * whose context its `prepare` is called with.
+ */
+export interface DeclaredReferenceShape {
+  readonly plugin: string;
+  readonly shape: PluginReferenceShape;
+}
+
 /** One kind of entity a plugin labels: its collections, or its Singles. */
 export interface CollectedEntities {
   /** Labels by slug on this site. */
   readonly labels: Record<string, EntityLabels>;
   /** Field references by slug on this site, then by field name. */
-  readonly references: Map<string, ReadonlyMap<string, PluginReferenceShape>>;
+  readonly references: Map<string, ReadonlyMap<string, DeclaredReferenceShape>>;
 }
 
 /**
@@ -315,7 +324,7 @@ export function collectEntities(
   const labels: Record<string, EntityLabels> = {};
   const references = new Map<
     string,
-    ReadonlyMap<string, PluginReferenceShape>
+    ReadonlyMap<string, DeclaredReferenceShape>
   >();
   const noun = kind === "collections" ? "collection" : "Single";
   for (const [slug, entity] of Object.entries(archive[kind] ?? {})) {
@@ -344,7 +353,17 @@ export function collectEntities(
       withSiteSlugs
     );
     labels[own[slug]] = each.labels;
-    if (each.references.size > 0) references.set(own[slug], each.references);
+    if (each.references.size > 0) {
+      references.set(
+        own[slug],
+        new Map(
+          [...each.references].map(([field, shape]) => [
+            field,
+            { plugin, shape },
+          ])
+        )
+      );
+    }
   }
   return { labels, references };
 }
