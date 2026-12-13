@@ -68,6 +68,22 @@ export interface RestoredVersion {
   changedParts?: { locales: readonly string[]; shared: boolean } | null;
 }
 
+/**
+ * A working draft the entry held where it came from: a pending change not yet
+ * published, the shared one (`locale` null) or one language's.
+ */
+export interface RestoredWorkingDraft {
+  /** The language it holds; null for the shared part, or a document with no languages. */
+  locale: string | null;
+  /** The document as the draft holds it. */
+  snapshot: unknown;
+  createdBy: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+  /** The parts it holds; absent or null where the source did not record them. */
+  changedParts?: { locales: readonly string[]; shared: boolean } | null;
+}
+
 /** One entry or Single, as it was where it came from. */
 export interface RestoredEntry {
   kind: RestoredEntityKind;
@@ -101,6 +117,12 @@ export interface RestoredEntry {
    * one version in each language naming the run either way.
    */
   versions?: readonly RestoredVersion[];
+  /**
+   * Its working drafts, at most one per language and one shared. Each is
+   * stored as the entry's working draft once any the target held is set
+   * aside in its history.
+   */
+  workingDrafts?: readonly RestoredWorkingDraft[];
 }
 
 /** The run a restore write belongs to, and who it runs for. */

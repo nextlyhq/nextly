@@ -240,10 +240,15 @@ import {
   type RestoredDocument,
 } from "../../data/restore-write/restored-documents";
 import {
+  type HeldRevisions,
+  heldRevisionsOf,
   insertRestoredLanguageRow,
   restoredHistory,
+  restoredRevision,
   type RunVersion,
+  setAsideWorkingDrafts,
   storeRestoredHistory,
+  storeRestoredWorkingDrafts,
 } from "../../data/restore-write/restored-rows";
 import { restoredStatusIssues } from "../../data/restore-write/restored-status";
 import {
@@ -450,7 +455,10 @@ import {
   resolveDraftOverlay,
   type DraftDocumentConfig,
 } from "../../versions/draft-overlay";
-import { storeDraftSave } from "../../versions/draft-save";
+import {
+  BEFORE_RESTORE_LABEL,
+  storeDraftSave,
+} from "../../versions/draft-save";
 import {
   evaluateDraftSplitEligibility,
   heldBeforeTheRule,
@@ -2047,6 +2055,8 @@ function restoredEntryRow(
     collection: unknown;
     fields: FieldDefinition[];
     tableName: string;
+    /** The entry's counters as held, where the collection holds it. */
+    heldRevisions: HeldRevisions | undefined;
   },
   /** The entry's values, shaped as a create shapes them for its row. */
   data: Record<string, unknown>
@@ -2058,7 +2068,8 @@ function restoredEntryRow(
     created_at: entry.createdAt,
     updated_at: entry.updatedAt,
     created_by: entry.createdBy ?? null,
-    _revision: entry.revision,
+    // Past the held counter where the restore writes over the entry.
+    _revision: restoredRevision(entry.revision, args.heldRevisions?.main),
     ...restoredChangerColumns(entry.changedBy),
     _changed_at: entry.changedAt,
     ...(hasLifecycle(args.collection)
@@ -20020,7 +20031,7 @@ export class CollectionMutationService extends BaseService {
                   // The document as it stood before the restore, which this
                   // version writes nowhere: it changes no part.
                   changedParts: NO_PART,
-                  label: "Before restore",
+                  label: BEFORE_RESTORE_LABEL,
                 });
               };
             }
@@ -25147,10 +25158,21 @@ export class CollectionMutationService extends BaseService {
       })),
     ]);
     if (issues.length > 0) return refused(issues);
+    // Its counters as held, which the write moves past (`restoredRevision`).
+    const heldRevisions = target.held
+      ? await heldRevisionsOf(
+          tx,
+          this.dialect,
+          target.held,
+          companion?.companionTableName ?? null,
+          id
+        )
+      : undefined;
     const written = await this.writeRestoredEntry(tx, {
       entry,
       id,
       held,
+      heldRevisions,
       collection,
       fields,
       tableName,
@@ -25158,6 +25180,12 @@ export class CollectionMutationService extends BaseService {
       person: run.person,
     });
     await storeRestoredHistory(tx, ref, history.missing);
+    // Its pending changes kept in its history and cleared, so the editor
+    // shows what the restore wrote; then the backup's own, where it brings any.
+    if (held) {
+      await setAsideWorkingDrafts(tx, this.versionCapture, ref, run.runId);
+    }
+    await storeRestoredWorkingDrafts(tx, ref, entry.workingDrafts);
     // A version naming the run, in each language: of an entry the collection
     // held, after every version it keeps; of one new to it, only where it
     // came with no history of its own.
@@ -25920,6 +25948,8 @@ export class CollectionMutationService extends BaseService {
       id: string;
       /** Whether the collection holds the entry already. */
       held: boolean;
+      /** Its counters as held, where it holds the entry. */
+      heldRevisions: HeldRevisions | undefined;
       collection: unknown;
       fields: FieldDefinition[];
       tableName: string;
@@ -25969,7 +25999,8 @@ export class CollectionMutationService extends BaseService {
         this.dialect,
         firstLanguage,
         id,
-        first.language
+        first.language,
+        args.heldRevisions
       );
     }
     await this.saveRestoredFieldGroups(tx, {
@@ -26097,6 +26128,7 @@ export class CollectionMutationService extends BaseService {
       tableName: string;
       document: RestoredDocument;
       person: UserContext;
+      heldRevisions: HeldRevisions | undefined;
     }
   ): Promise<Record<string, unknown>> {
     const { document, fields } = args;
@@ -26125,7 +26157,8 @@ export class CollectionMutationService extends BaseService {
         this.dialect,
         language,
         args.id,
-        document.language
+        document.language,
+        args.heldRevisions
       );
     }
     await this.saveRestoredFieldGroups(tx, {

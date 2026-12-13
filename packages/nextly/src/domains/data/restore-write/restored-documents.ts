@@ -97,6 +97,43 @@ export interface RestoreBuckets {
 }
 
 /**
+ * The issues of the entry's given working drafts: one in a language the
+ * document does not keep, and two for the same language (or two shared),
+ * since a document holds one working draft in each.
+ */
+function workingDraftIssues(
+  entry: RestoredEntry,
+  known: (locale: string | null) => boolean
+): RestoreIssue[] {
+  const seen = new Set<string | null>();
+  return (entry.workingDrafts ?? []).flatMap((draft, index) => {
+    const path = `workingDrafts.${index}`;
+    const issues: RestoreIssue[] = [];
+    if (!known(draft.locale)) {
+      issues.push(
+        entryIssue(
+          path,
+          "UNKNOWN_LANGUAGE",
+          `A working draft is in "${String(draft.locale)}", which this document does not keep.`,
+          draft.locale
+        )
+      );
+    } else if (seen.has(draft.locale)) {
+      issues.push(
+        entryIssue(
+          path,
+          "DUPLICATE",
+          "A document holds one working draft in each language: this one is given twice.",
+          draft.locale
+        )
+      );
+    }
+    seen.add(draft.locale);
+    return issues;
+  });
+}
+
+/**
  * Which values belong where for a collection or Single with `companion`.
  * A field translated whole is given in each language's values alone. A list
  * or group keeping one structure in every language (`sharedStructure`) is
@@ -204,7 +241,10 @@ export function restoredDocuments(
         locale
       )
     );
-    issues.push(...historyIssues(entry, locale => locale === null));
+    issues.push(
+      ...historyIssues(entry, locale => locale === null),
+      ...workingDraftIssues(entry, locale => locale === null)
+    );
     if (issues.length > 0) return { issues };
     return {
       documents: [
@@ -240,6 +280,11 @@ export function restoredDocuments(
     // translated document's history may hold; one in a language the site
     // lacks is refused.
     ...historyIssues(
+      entry,
+      locale => locale === null || configured.has(locale)
+    ),
+    // The shared draft (null) and one in each of the site's languages.
+    ...workingDraftIssues(
       entry,
       locale => locale === null || configured.has(locale)
     ),

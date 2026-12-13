@@ -163,10 +163,15 @@ import {
   type RestoredDocument,
 } from "../../data/restore-write/restored-documents";
 import {
+  type HeldRevisions,
+  heldRevisionsOf,
   insertRestoredLanguageRow,
   restoredHistory,
+  restoredRevision,
   type RunVersion,
+  setAsideWorkingDrafts,
   storeRestoredHistory,
+  storeRestoredWorkingDrafts,
 } from "../../data/restore-write/restored-rows";
 import { restoredStatusIssues } from "../../data/restore-write/restored-status";
 import {
@@ -176,6 +181,7 @@ import {
 } from "../../data/restore-write/silent-changes";
 import type {
   RestoredEntry,
+  RestoredVersion,
   RestoreIssue,
   RestoreRun,
   RestoreWriteAnswer,
@@ -302,7 +308,10 @@ import {
   draftDocumentFacts,
   resolveDraftOverlay,
 } from "../../versions/draft-overlay";
-import { storeDraftSave } from "../../versions/draft-save";
+import {
+  BEFORE_RESTORE_LABEL,
+  storeDraftSave,
+} from "../../versions/draft-save";
 import { isDraftSplitEligible } from "../../versions/draft-split-eligibility";
 import {
   assertRewritableField,
@@ -6537,7 +6546,7 @@ export class SingleMutationService extends BaseService {
                 // The Single as it stood before the restore, which this
                 // version writes nowhere: it changes no part.
                 changedParts: NO_PART,
-                label: "Before restore",
+                label: BEFORE_RESTORE_LABEL,
               });
             }
 
@@ -7458,9 +7467,11 @@ export class SingleMutationService extends BaseService {
     const ref = { scopeKind: "single" as const, scopeSlug: slug, entryId: id };
     // The document the Single holds, locked before its history is read, so a
     // save that commits meanwhile is in the history this restore adds to.
-    const held = await readSingleForCreation<Record<string, unknown>>(
+    const held = await this.lockHeldSingle(
       tx,
-      singleMeta
+      singleMeta,
+      companion,
+      documents
     );
     const history = await restoredHistory(tx, ref, entry.versions);
     const statuses = restoredStatusIssues(entry, {
@@ -7471,31 +7482,17 @@ export class SingleMutationService extends BaseService {
     if (history.issues.length + statuses.length > 0) {
       return refused([...history.issues, ...statuses]);
     }
-    // The document the restore replaces, in each restored language, read as a
-    // save reads it: what an update's field rules judge a change against, and
-    // what the event names as the document replaced.
-    const heldId = held ? String(held.id) : null;
-    const previous =
-      heldId === null
-        ? null
-        : await this.heldSingleDocuments(
-            tx,
-            singleMeta,
-            companion,
-            heldId,
-            documents
-          );
     const issues = await this.restoreSingleIssues(tx, {
       singleMeta,
       id,
       companion,
       documents,
-      previous,
+      previous: held?.previous ?? null,
       person: run.person,
     });
     if (issues.length > 0) return refused(issues);
-    if (heldId !== null) {
-      await this.removeSingleDocument(tx, singleMeta, companion, heldId);
+    if (held) {
+      await this.removeSingleDocument(tx, singleMeta, companion, held.id);
     }
     await this.writeRestoredSingle(tx, {
       entry,
@@ -7504,9 +7501,91 @@ export class SingleMutationService extends BaseService {
       companion,
       documents,
       person: run.person,
+      heldRevisions: held?.revisions,
     });
-    // Which media items it uses, as a Single's save records it (see the
-    // collection seam).
+    await this.recordRestoredSingle(tx, {
+      entry,
+      id,
+      singleMeta,
+      companion,
+      documents,
+      missing: history.missing,
+      held,
+      run,
+    });
+    return { restored: true, id };
+  }
+
+  /**
+   * The document a Single holds, locked under its creation lock
+   * (`readSingleForCreation`) for the rest of the restore's transaction: its
+   * id; the document in each restored language, read as a save reads it,
+   * which an update's field rules judge a change against and the event names
+   * as the document replaced; and its counters, which the write moves past
+   * (`restoredRevision`) whatever the restored document's id, since a form
+   * edits the Single rather than one document of it. Null for a Single
+   * holding none.
+   */
+  private async lockHeldSingle(
+    tx: TransactionContext,
+    singleMeta: DynamicSingleRecord,
+    companion: CompanionSchema | null,
+    documents: readonly RestoredDocument[]
+  ): Promise<{
+    id: string;
+    previous: ReadonlyMap<string | null, Record<string, unknown>>;
+    revisions: HeldRevisions;
+  } | null> {
+    const row = await readSingleForCreation<Record<string, unknown>>(
+      tx,
+      singleMeta
+    );
+    if (!row) return null;
+    const id = String(row.id);
+    return {
+      id,
+      previous: await this.heldSingleDocuments(
+        tx,
+        singleMeta,
+        companion,
+        id,
+        documents
+      ),
+      revisions: await heldRevisionsOf(
+        tx,
+        this.adapter.dialect,
+        row,
+        companion?.companionTableName ?? null,
+        id
+      ),
+    };
+  }
+
+  /**
+   * What a restored Single's write leaves to do once its rows are written: the
+   * media items it uses, as a Single's save records them; its history, the
+   * given versions it lacks added; the pending changes of the document it
+   * replaced kept in that document's history and cleared, and the backup's
+   * own working drafts stored; the versions naming the run; its events; and,
+   * once it commits, the early stop of a scheduled release holding what it
+   * replaced.
+   */
+  private async recordRestoredSingle(
+    tx: TransactionContext,
+    args: {
+      entry: RestoredEntry;
+      id: string;
+      singleMeta: DynamicSingleRecord;
+      companion: CompanionSchema | null;
+      documents: readonly RestoredDocument[];
+      missing: readonly RestoredVersion[];
+      held: Awaited<ReturnType<SingleMutationService["lockHeldSingle"]>>;
+      run: RestoreRun;
+    }
+  ): Promise<void> {
+    const { entry, id, singleMeta, companion, documents, held, run } = args;
+    const slug = singleMeta.slug;
+    const ref = { scopeKind: "single" as const, scopeSlug: slug, entryId: id };
     const { recordSingleMediaUsage } = await import("./single-media-usage");
     await recordSingleMediaUsage(tx, this.mediaUsageDeps(), {
       slug,
@@ -7515,11 +7594,20 @@ export class SingleMutationService extends BaseService {
       fields: singleMeta.fields,
       companion,
     });
-    await storeRestoredHistory(tx, ref, history.missing);
+    await storeRestoredHistory(tx, ref, args.missing);
+    if (held) {
+      await setAsideWorkingDrafts(
+        tx,
+        this.versionCapture,
+        { ...ref, entryId: held.id },
+        run.runId
+      );
+    }
+    await storeRestoredWorkingDrafts(tx, ref, entry.workingDrafts);
     // A version naming the run, in each language: of the same document the
     // Single held, after every version it keeps; of one new to it, only where
     // it came with no history of its own.
-    const sameDocument = heldId === id;
+    const sameDocument = held?.id === id;
     const runVersions =
       sameDocument || entry.versions === undefined
         ? await this.recordRunSingleVersions(tx, {
@@ -7536,27 +7624,25 @@ export class SingleMutationService extends BaseService {
       id,
       locale: documents[0]?.locale ?? null,
       status: entry.status ?? null,
-      previous: previous?.get(documents[0]?.locale ?? null) ?? null,
+      previous: held?.previous.get(documents[0]?.locale ?? null) ?? null,
       sameDocument,
       runVersions,
       person: run.person,
     });
+    if (!held) return;
     // As a save of the Single hands it to the early stop once it is durable:
     // a scheduled release holding the document this replaced may now have a
     // hard problem, and is stopped then rather than at its instant.
-    if (heldId !== null) {
-      const documentIds = [...new Set([heldId, id])];
-      await this.afterCommit(() =>
-        stopReleasesHolding({
-          documents: documentIds.map(entryId => ({
-            scopeKind: "single" as const,
-            scopeSlug: slug,
-            entryId,
-          })),
-        })
-      );
-    }
-    return { restored: true, id };
+    const documentIds = [...new Set([held.id, id])];
+    await this.afterCommit(() =>
+      stopReleasesHolding({
+        documents: documentIds.map(entryId => ({
+          scopeKind: "single" as const,
+          scopeSlug: slug,
+          entryId,
+        })),
+      })
+    );
   }
 
   /**
@@ -7938,6 +8024,8 @@ export class SingleMutationService extends BaseService {
       companion: CompanionSchema | null;
       documents: readonly RestoredDocument[];
       person: UserContext;
+      /** The counters of the document the Single held, where it held one. */
+      heldRevisions: HeldRevisions | undefined;
     }
   ): Promise<void> {
     const { id, singleMeta, companion } = args;
@@ -7970,7 +8058,8 @@ export class SingleMutationService extends BaseService {
             hasStatus: companion.hasStatus,
           },
           id,
-          document.language
+          document.language,
+          args.heldRevisions
         );
       }
       await this.saveRestoredSingleGroups(
@@ -7988,7 +8077,12 @@ export class SingleMutationService extends BaseService {
    */
   private async insertRestoredSingleRow(
     tx: TransactionContext,
-    args: { entry: RestoredEntry; id: string; singleMeta: DynamicSingleRecord },
+    args: {
+      entry: RestoredEntry;
+      id: string;
+      singleMeta: DynamicSingleRecord;
+      heldRevisions: HeldRevisions | undefined;
+    },
     main: Record<string, unknown>,
     links: Record<string, string[]>
   ): Promise<void> {
@@ -7998,7 +8092,8 @@ export class SingleMutationService extends BaseService {
       id,
       created_at: entry.createdAt,
       updated_at: entry.updatedAt,
-      _revision: entry.revision,
+      // Past the held counter where the Single held a document.
+      _revision: restoredRevision(entry.revision, args.heldRevisions?.main),
       ...restoredChangerColumns(entry.changedBy),
       _changed_at: entry.changedAt,
     };

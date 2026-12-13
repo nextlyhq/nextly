@@ -19,14 +19,28 @@ import {
   systemColumnDriverValue,
   type SupportedDialect,
 } from "../../schema/services/runtime-schema-generator";
-import { CHANGED_AT_COLUMN } from "../../versions/document-revision";
+import { NO_PART } from "../../versions/changed-parts";
+import {
+  CHANGED_AT_COLUMN,
+  DOCUMENT_REVISION_COLUMN,
+  readLanguageRevisions,
+  revisionOf,
+} from "../../versions/document-revision";
+import { BEFORE_RESTORE_LABEL } from "../../versions/draft-save";
+import { snapshotRecord } from "../../versions/shared-publish-base";
+import type { VersionCaptureService } from "../../versions/version-capture-service";
 import {
   VersionsRepository,
   type VersionRef,
 } from "../../versions/versions-repository";
 
 import { restoredChangerColumns } from "./restored-columns";
-import type { RestoredLanguage, RestoredVersion, RestoreIssue } from "./types";
+import type {
+  RestoredLanguage,
+  RestoredVersion,
+  RestoredWorkingDraft,
+  RestoreIssue,
+} from "./types";
 
 /**
  * A version a restore recorded naming its run, in one language (null for a
@@ -37,6 +51,56 @@ export interface RunVersion {
   locale: string | null;
   versionNo: number | null;
   status: string | null;
+}
+
+/**
+ * The counters a document the target holds carries before a restore writes
+ * over it: its own row's, and each language row's by language. Each counter
+ * the restore writes over is moved past the held one (`restoredRevision`).
+ */
+export interface HeldRevisions {
+  main: number;
+  languages: ReadonlyMap<string, number>;
+}
+
+/**
+ * The counter a restore writes on a row: as given, on a row the target did
+ * not hold; past both the held counter and the given one, on a row it writes
+ * over. The counter exists to stop a save made from a stale read, so it never
+ * returns to a value a form opened before the restore may hold, nor to the
+ * backup's own, which a form may hold too.
+ */
+export function restoredRevision(
+  given: number,
+  held: number | undefined
+): number {
+  return held === undefined ? given : Math.max(held, given) + 1;
+}
+
+/**
+ * The counters of a document the target holds (`row`, its own row as read),
+ * read on the transaction before the restore writes over it: its row's, and
+ * each of its language rows' where it has a translation table.
+ */
+export async function heldRevisionsOf(
+  tx: TransactionContext,
+  dialect: SupportedDialect,
+  row: Record<string, unknown>,
+  companionTableName: string | null,
+  parentId: string
+): Promise<HeldRevisions> {
+  // Read through the counters' own model (`readLanguageRevisions`): the
+  // translation table's runtime model does not declare them.
+  const languages =
+    companionTableName === null
+      ? new Map<string, number>()
+      : ((
+          await readLanguageRevisions(
+            tx.getDrizzle<Parameters<typeof readLanguageRevisions>[0]>(),
+            { dialect, table: companionTableName, ids: [parentId] }
+          )
+        ).get(parentId) ?? new Map<string, number>());
+  return { main: revisionOf(row[DOCUMENT_REVISION_COLUMN]), languages };
 }
 
 /** One language's row as the write splits it from the entry's values. */
@@ -63,7 +127,9 @@ export async function insertRestoredLanguageRow(
   dialect: SupportedDialect,
   language: RestoredLanguageRow,
   parentId: string,
-  restored: RestoredLanguage
+  restored: RestoredLanguage,
+  /** The counters of the document the restore writes over, where it holds one. */
+  held?: HeldRevisions
 ): Promise<void> {
   const companionData = { ...language.companionData };
   if (language.hasStatus) {
@@ -87,7 +153,10 @@ export async function insertRestoredLanguageRow(
         language.companionTableName,
         dialect
       ),
-      _revision: restored.revision,
+      [DOCUMENT_REVISION_COLUMN]: restoredRevision(
+        restored.revision,
+        held?.languages.get(language.writeLocale)
+      ),
       ...restoredChangerColumns(restored.changedBy),
       [CHANGED_AT_COLUMN]:
         restored.changedAt === null
@@ -180,6 +249,65 @@ export async function storeRestoredHistory(
       createdBy: version.createdBy,
       createdAt: version.createdAt,
       updatedAt: version.updatedAt,
+    });
+  }
+}
+
+/**
+ * Set aside the working drafts a document the target holds has, as a restore
+ * writes over it: each, the shared one and each language's, is kept in the
+ * document's history as a version named as a restore's undo point
+ * (`BEFORE_RESTORE_LABEL`), naming the run and authored by whoever wrote the
+ * draft, and is then cleared. The editor then shows the restored content,
+ * and the pending change can be brought back from history: a restore only
+ * adds, and loses no work.
+ */
+export async function setAsideWorkingDrafts(
+  tx: TransactionContext,
+  capture: VersionCaptureService,
+  ref: VersionRef,
+  runId: string
+): Promise<void> {
+  const repository = new VersionsRepository(tx);
+  const drafts = await repository.findAllWorkingDrafts(ref);
+  if (drafts.length === 0) return;
+  for (const draft of drafts) {
+    await capture.capture(tx, {
+      ref,
+      status: "draft",
+      snapshot: snapshotRecord(draft.snapshot),
+      createdBy: draft.createdBy,
+      importRunId: runId,
+      locale: draft.locale,
+      sourceVersionNo: null,
+      fieldSources: null,
+      // It keeps what the restore replaced and writes nowhere, as every
+      // restore's undo point.
+      changedParts: NO_PART,
+      label: BEFORE_RESTORE_LABEL,
+      // A working draft exists only under the Draft and Published lifecycle.
+      lifecycle: true,
+    });
+  }
+  await repository.deleteAllWorkingDrafts(ref);
+}
+
+/** The entry's given working drafts, each stored as it was recorded. */
+export async function storeRestoredWorkingDrafts(
+  tx: TransactionContext,
+  ref: VersionRef,
+  drafts: readonly RestoredWorkingDraft[] | undefined
+): Promise<void> {
+  const repository = new VersionsRepository(tx);
+  for (const draft of drafts ?? []) {
+    await repository.insertRestoredWorkingDraft({
+      ref,
+      locale: draft.locale,
+      snapshot: draft.snapshot,
+      createdBy: draft.createdBy,
+      createdAt: draft.createdAt,
+      updatedAt: draft.updatedAt,
+      parts: draft.changedParts ?? null,
     });
   }
 }

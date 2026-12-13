@@ -831,6 +831,47 @@ export class VersionsRepository {
     await this.db.insert(TABLE, row, { returning: [] });
   }
 
+  /**
+   * Store a restored document's working draft as it was recorded where it
+   * came from: its language, snapshot, author, dates and parts are given, not
+   * decided here. Only the restore write calls it, once any working draft the
+   * document held is set aside; every other draft is written as it is edited
+   * ({@link upsertWorkingDraft}).
+   */
+  async insertRestoredWorkingDraft(input: {
+    ref: VersionRef;
+    locale: string | null;
+    snapshot: unknown;
+    createdBy: string | null;
+    createdAt: Date;
+    updatedAt: Date;
+    parts: ChangedParts | null;
+  }): Promise<void> {
+    await this.db.insert(
+      TABLE,
+      {
+        id: crypto.randomUUID(),
+        scopeKind: input.ref.scopeKind,
+        scopeSlug: input.ref.scopeSlug,
+        entryId: input.ref.entryId,
+        // A working draft, as `upsertWorkingDraft` stores one.
+        versionNo: null,
+        status: "draft",
+        isAutosave: false,
+        snapshot: this.serializeSnapshot(input.snapshot),
+        label: null,
+        locale: input.locale,
+        draftKey: workingDraftKey(input.ref, input.locale),
+        sourceVersionNo: null,
+        ...storedParts(input.parts),
+        createdBy: input.createdBy,
+        createdAt: input.createdAt,
+        updatedAt: input.updatedAt,
+      },
+      { returning: [] }
+    );
+  }
+
   /** Fetch the working draft (snapshot included) for a document in one locale. */
   async findWorkingDraft(
     ref: VersionRef,

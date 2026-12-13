@@ -440,6 +440,17 @@ function snapshotOf(row: Record<string, unknown>): Record<string, unknown> {
   ) as Record<string, unknown>;
 }
 
+/** The languages (null for the shared one) a document holds a working draft in. */
+async function draftLocalesOf(
+  t: TestNextly,
+  id: string
+): Promise<(string | null)[]> {
+  return (await versionRowsOf(t, id))
+    .filter(row => row.versionNo == null && !row.isAutosave)
+    .map(row => (row.locale as string | null) ?? null)
+    .sort((a, b) => String(a).localeCompare(String(b)));
+}
+
 /** Every version row an entry or Single document has, as stored. */
 function versionRowsOf(
   t: TestNextly,
@@ -458,11 +469,19 @@ function versionRowsOf(
 async function expectPostAsGiven(
   t: TestNextly,
   dialect: TestDialect,
-  entry: RestoredEntry
+  entry: RestoredEntry,
+  /**
+   * The counters it should read back where they are not the given ones: a
+   * write over an entry moves each past the held and the given counter.
+   */
+  revisions?: { main: number; languages: Record<string, number> }
 ): Promise<void> {
   const row = await postRowOf(t, entry.id);
   expect(row).toBeDefined();
-  expect(systemValuesOf(row ?? {})).toEqual(systemValuesGiven(entry));
+  expect(systemValuesOf(row ?? {})).toEqual({
+    ...systemValuesGiven(entry),
+    ...(revisions ? { revision: revisions.main } : {}),
+  });
   const table = await tableOf(t, POSTS);
   const languages = await t.adapter.select<Record<string, unknown>>(
     `${table}_locales`,
@@ -485,9 +504,19 @@ async function expectPostAsGiven(
   );
   // What each language row keeps beside its values, which its own model
   // does not declare, so a plain select does not return it.
+  const given = languageColumnsGiven(entry);
   expect(
     await languageColumns(t, dialect, `${table}_locales`, entry.id)
-  ).toEqual(languageColumnsGiven(entry));
+  ).toEqual(
+    revisions
+      ? Object.fromEntries(
+          Object.entries(given).map(([locale, columns]) => [
+            locale,
+            { ...columns, revision: revisions.languages[locale] },
+          ])
+        )
+      : given
+  );
   for (const [locale, language] of Object.entries(entry.languages)) {
     expect(
       await t.nextly.findByID({ collection: POSTS, id: entry.id, locale })
@@ -758,7 +787,9 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       updatedAt: single.updatedAt.getTime(),
       firstPublishedAt: single.firstPublishedAt?.getTime(),
       status: "published",
-      revision: 9,
+      // Past the counter of the document it replaced, which a first read
+      // made at 1, and the given one: a form opened on it is refused.
+      revision: single.revision + 1,
     });
     const kept = await languageColumns(
       t,
@@ -1037,12 +1068,36 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     });
     // The backup, without the value it never held.
     const { readingTime: _never, ...values } = backup.values;
+    // The counters the edits left, which the restore moves past.
+    const heldMain = Number((await postRowOf(t, id))?._revision);
+    const heldLanguages = await languageColumns(
+      t,
+      dialect,
+      `${await tableOf(t, POSTS)}_locales`,
+      id
+    );
 
     expect(
       await restore(t, { ...backup, values }, { ...runOf(), runId: "run-2" })
     ).toEqual({ restored: true, id });
 
-    await expectPostAsGiven(t, dialect, { ...backup, values });
+    await expectPostAsGiven(
+      t,
+      dialect,
+      { ...backup, values },
+      {
+        main: Math.max(heldMain, backup.revision) + 1,
+        languages: Object.fromEntries(
+          Object.entries(backup.languages).map(([locale, language]) => [
+            locale,
+            Math.max(
+              Number(heldLanguages[locale]?.revision ?? 0),
+              language.revision
+            ) + 1,
+          ])
+        ),
+      }
+    );
     const restoredRow = await postRowOf(t, id);
     expect(restoredRow?.reading_time ?? restoredRow?.readingTime ?? null).toBe(
       null
@@ -1376,6 +1431,225 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
         )
         .map(event => Number(event.versionNo))
     ).toEqual([germanVersion]);
+  });
+
+  it("moves an entry's edit token past any a form could hold when it writes over it", async () => {
+    const t = await boot(dialect);
+    const id = "7b8c9d0e-1f2a-4b3c-8d4e-5f6a7b8c9d0f";
+    const entry = postInTwoLanguages(id);
+    const tokenOf = async () =>
+      (
+        (await t.nextly.findByID({ collection: POSTS, id, locale: "en" })) as {
+          _rev?: unknown;
+        }
+      )._rev;
+    expect(await restore(t, entry)).toEqual({ restored: true, id });
+    // The backup's own token, as a read of the restored entry gives it.
+    const backupToken = await tokenOf();
+    await t.nextly.update({
+      collection: POSTS,
+      id,
+      locale: "en",
+      data: { title: "Edited", status: "published", _overwrite: true },
+    });
+    // The token a form opened before the restore holds.
+    const heldToken = await tokenOf();
+
+    expect(await restore(t, entry)).toEqual({ restored: true, id });
+
+    for (const token of [heldToken, backupToken]) {
+      await expect(
+        t.nextly.update({
+          collection: POSTS,
+          id,
+          locale: "en",
+          data: { title: "Stale", _rev: token },
+        })
+      ).rejects.toMatchObject({ code: "STALE_VERSION" });
+    }
+    expect(
+      await t.nextly.findByID({ collection: POSTS, id, locale: "en" })
+    ).toMatchObject({ title: "Hello" });
+  });
+
+  it("moves a Single's edit token past any a form could hold when it writes over it", async () => {
+    const t = await boot(dialect);
+    const id = "8c9d0e1f-2a3b-4c4d-9e5f-6a7b8c9d0e10";
+    const base = postInTwoLanguages(id);
+    const { createdBy: _author, versions: _none, ...rest } = base;
+    const single: RestoredEntry = {
+      ...rest,
+      kind: "single",
+      slug: SITE,
+      values: { title: "Site", slug: SITE, year: 2024 },
+      languages: {
+        en: { ...base.languages.en, values: { headline: "Welcome" } },
+      },
+    };
+    const tokenOf = async () =>
+      (
+        (await t.nextly.findSingle({ slug: SITE, locale: "en" })) as {
+          _rev?: unknown;
+        }
+      )._rev;
+    expect(await restore(t, single)).toEqual({ restored: true, id });
+    const backupToken = await tokenOf();
+    await t.nextly.updateSingle({
+      slug: SITE,
+      locale: "en",
+      data: { headline: "Edited", status: "published", _overwrite: true },
+    });
+    const heldToken = await tokenOf();
+
+    expect(await restore(t, single)).toEqual({ restored: true, id });
+
+    for (const token of [heldToken, backupToken]) {
+      await expect(
+        t.nextly.updateSingle({
+          slug: SITE,
+          locale: "en",
+          data: { headline: "Stale", _rev: token },
+        })
+      ).rejects.toMatchObject({ code: "STALE_VERSION" });
+    }
+  });
+
+  it("sets an entry's pending changes aside in its history when it writes over it, and the editor reads the restored content", async () => {
+    const t = await boot(dialect);
+    const id = "9d0e1f2a-3b4c-4d5e-8f6a-7b8c9d0e1f21";
+    const entry = postInTwoLanguages(id);
+    expect(await restore(t, entry)).toEqual({ restored: true, id });
+    // Pending changes held over the published entry: an English one and one
+    // to the values shared by every language.
+    await t.nextly.update({
+      collection: POSTS,
+      id,
+      locale: "en",
+      data: { title: "Pending en", _overwrite: true },
+    });
+    await t.nextly.update({
+      collection: POSTS,
+      id,
+      locale: "en",
+      data: { rank: 77, _overwrite: true },
+    });
+    expect(await draftLocalesOf(t, id)).toEqual(["en", null]);
+
+    expect(await restore(t, entry, { ...runOf(), runId: "run-2" })).toEqual({
+      restored: true,
+      id,
+    });
+
+    expect(await draftLocalesOf(t, id)).toEqual([]);
+    const setAside = (await versionRowsOf(t, id))
+      .filter(row => row.label === "Before restore")
+      .map(row => ({
+        locale: row.locale ?? null,
+        run: row.importRunId,
+        held: JSON.stringify(snapshotOf(row)),
+      }))
+      .sort((a, b) => String(a.locale).localeCompare(String(b.locale)));
+    expect(setAside.map(({ locale, run }) => ({ locale, run }))).toEqual([
+      { locale: "en", run: "run-2" },
+      { locale: null, run: "run-2" },
+    ]);
+    expect(setAside.map(row => row.held).join(" ")).toContain("Pending en");
+    expect(setAside.map(row => row.held).join(" ")).toContain("77");
+    expect(
+      await t.nextly.findByID({
+        collection: POSTS,
+        id,
+        locale: "en",
+        draft: true,
+      })
+    ).toMatchObject({ title: "Hello", rank: 3 });
+  });
+
+  it("makes the backup's own working draft the entry's, once the held one is set aside", async () => {
+    const t = await boot(dialect);
+    const id = "0e1f2a3b-4c5d-4e6f-9a7b-8c9d0e1f2a32";
+    const entry = postInTwoLanguages(id);
+    expect(await restore(t, entry)).toEqual({ restored: true, id });
+    await t.nextly.update({
+      collection: POSTS,
+      id,
+      locale: "en",
+      data: { title: "Pending en", _overwrite: true },
+    });
+    const backupDraft = {
+      locale: "en",
+      snapshot: { title: "Backup draft", slug: "hello", rank: 3 },
+      createdBy: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      createdAt: at("2024-02-01T08:00:00.000Z"),
+      updatedAt: at("2024-02-02T08:00:00.000Z"),
+    };
+
+    expect(
+      await restore(t, { ...entry, workingDrafts: [backupDraft] })
+    ).toEqual({ restored: true, id });
+
+    const drafts = (await versionRowsOf(t, id)).filter(
+      row => row.versionNo == null && !row.isAutosave
+    );
+    expect(
+      drafts.map(row => ({
+        locale: row.locale,
+        title: snapshotOf(row).title,
+        createdBy: row.createdBy,
+        updatedAt: moment(row.updatedAt),
+      }))
+    ).toEqual([
+      {
+        locale: "en",
+        title: "Backup draft",
+        createdBy: backupDraft.createdBy,
+        updatedAt: backupDraft.updatedAt.getTime(),
+      },
+    ]);
+    expect(
+      (await versionRowsOf(t, id)).some(
+        row =>
+          row.label === "Before restore" &&
+          JSON.stringify(snapshotOf(row)).includes("Pending en")
+      )
+    ).toBe(true);
+  });
+
+  it("sets a Single's pending change aside in its history when it writes over it", async () => {
+    const t = await boot(dialect);
+    const id = "1f2a3b4c-5d6e-4f7a-8b8c-9d0e1f2a3b43";
+    const base = postInTwoLanguages(id);
+    const { createdBy: _author, versions: _none, ...rest } = base;
+    const single: RestoredEntry = {
+      ...rest,
+      kind: "single",
+      slug: SITE,
+      values: { title: "Site", slug: SITE, year: 2024 },
+      languages: {
+        en: { ...base.languages.en, values: { headline: "Welcome" } },
+      },
+    };
+    expect(await restore(t, single)).toEqual({ restored: true, id });
+    await t.nextly.updateSingle({
+      slug: SITE,
+      locale: "en",
+      data: { headline: "Pending", _overwrite: true },
+    });
+    expect((await draftLocalesOf(t, id)).length).toBeGreaterThan(0);
+
+    expect(await restore(t, single)).toEqual({ restored: true, id });
+
+    expect(await draftLocalesOf(t, id)).toEqual([]);
+    expect(
+      (await versionRowsOf(t, id)).some(
+        row =>
+          row.label === "Before restore" &&
+          JSON.stringify(snapshotOf(row)).includes("Pending")
+      )
+    ).toBe(true);
+    expect(
+      await t.nextly.findSingle({ slug: SITE, locale: "en", draft: true })
+    ).toMatchObject({ headline: "Welcome" });
   });
 
   it("keeps the change time of a language given no translated values", async () => {

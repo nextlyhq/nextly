@@ -329,6 +329,41 @@ describe("where a restored value belongs", () => {
     ).toBe(true);
   });
 
+  it("refuses a working draft in a language the site lacks, or two in one language", () => {
+    const draft = (locale: string | null) => ({
+      locale,
+      snapshot: {},
+      createdBy: null,
+      createdAt: at,
+      updatedAt: at,
+    });
+    const withDrafts = (locales: (string | null)[]) =>
+      restoredDocuments(
+        {
+          ...entry({}, { title: "Hallo" }),
+          workingDrafts: locales.map(draft),
+        },
+        LANGUAGES,
+        true,
+        BUCKETS
+      );
+
+    expect(withDrafts(["fr", "en", "en"])).toEqual({
+      issues: [
+        expect.objectContaining({
+          path: "workingDrafts.0",
+          code: "UNKNOWN_LANGUAGE",
+        }),
+        expect.objectContaining({
+          path: "workingDrafts.2",
+          code: "DUPLICATE",
+        }),
+      ],
+    });
+    // The control: the shared draft and one in each language.
+    expect("documents" in withDrafts([null, "en", "de"])).toBe(true);
+  });
+
   it("CONTROL: with no buckets, as for a collection without languages, refuses neither", () => {
     expect(
       "documents" in

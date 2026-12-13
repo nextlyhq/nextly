@@ -64,8 +64,22 @@ export function restoredStatusIssues(
       ([locale, language]): [string, unknown] => [locale, language.status]
     ),
   ];
+  // A working draft exists only under the Draft and Published lifecycle.
+  const drafts: RestoreIssue[] =
+    !rule.lifecycle && (entry.workingDrafts?.length ?? 0) > 0
+      ? [
+          {
+            path: "workingDrafts",
+            code: "NOT_HELD",
+            message:
+              "This keeps no drafts, so a restore cannot store a working draft.",
+            locale: null,
+          },
+        ]
+      : [];
   return [
     ...required,
+    ...drafts,
     ...asked.flatMap(([locale, status]) => {
       if (absent(status)) return [];
       const refusal = unknownStatusRefusal({ status }, rule.governed);
