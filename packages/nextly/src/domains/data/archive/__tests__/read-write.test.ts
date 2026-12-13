@@ -260,6 +260,29 @@ describe("reading an archive", () => {
     );
   });
 
+  it("passes on the error of a source that fails, rather than calling the file damaged", async () => {
+    const { bytes } = await fixtureArchive();
+    const lost = new Error("connection reset");
+    const source = new Readable({
+      read() {
+        this.push(bytes.subarray(0, 512));
+        this.destroy(lost);
+      },
+    });
+    await expect(openArchive(source)).rejects.toBe(lost);
+  });
+
+  it("refuses a file cut off part-way through a part, rather than waiting for the rest", async () => {
+    const { bytes } = await fixtureArchive({
+      entries: Array.from({ length: 50 }, (_, i) =>
+        entry(`p${i}`, `Post ${i}`)
+      ),
+    });
+    await expect(
+      readAll(bytes.subarray(0, Math.floor(bytes.length / 2)))
+    ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+  });
+
   it("refuses a file that is not a tar", async () => {
     await expect(
       openArchive(Readable.from([Buffer.from("not a tar".repeat(200))]))

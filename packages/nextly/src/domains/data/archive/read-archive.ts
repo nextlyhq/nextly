@@ -27,7 +27,7 @@
  * @module domains/data/archive/read-archive
  */
 import { createHash, type Hash } from "node:crypto";
-import { Transform, type Readable } from "node:stream";
+import { PassThrough, Transform, type Readable } from "node:stream";
 
 import { dequal } from "dequal";
 import { extract as tarExtract, type Headers } from "tar-stream";
@@ -103,10 +103,18 @@ interface TarEntry {
 }
 
 /**
+ * Why the tar stopped: the bytes were not a tar (a refusal of the file), or
+ * the source failed (its own error).
+ */
+interface Failure {
+  readonly failed: "tar" | "source";
+  readonly error: Error;
+}
+
+/**
  * Settles when `stream` ends or closes, or fails with its error. Listened for
- * from the moment the stream is made: tar-stream's entries are streams of the
- * `readable-stream` package, whose ending Node's own `finished` does not see
- * once it has happened.
+ * from the moment the stream is made, so an end that has already happened is
+ * never waited for.
  */
 function endOf(stream: Readable): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -122,14 +130,29 @@ function endOf(stream: Readable): Promise<void> {
  */
 async function* tarEntries(source: Readable): AsyncGenerator<TarEntry> {
   const extract = tarExtract();
-  const queue: Array<TarEntry | Error | null> = [];
+  const queue: Array<TarEntry | Failure | null> = [];
   let wake: (() => void) | undefined;
-  const push = (item: TarEntry | Error | null) => {
+  const push = (item: TarEntry | Failure | null) => {
     queue.push(item);
     wake?.();
     wake = undefined;
   };
-  extract.on("entry", (header: Headers, stream: Readable, next: () => void) => {
+  // The entry being read, which a failure of the tar or its source must end:
+  // its reader would otherwise wait for bytes that never come.
+  let current: Readable | undefined;
+  const fail = (failure: Failure) => {
+    push(failure);
+    current?.destroy(failure.error);
+  };
+  extract.on("entry", (header: Headers, entry: Readable, next: () => void) => {
+    // Read through a stream of Node's own: tar-stream's entries are streams of
+    // the `readable-stream` package, which neither end nor fail an iteration
+    // when the tar stops part-way, so a reader of one would wait for ever.
+    const stream = entry.pipe(new PassThrough());
+    current = stream;
+    entry.once("end", () => {
+      if (current === stream) current = undefined;
+    });
     const ended = endOf(stream);
     // Settled on its own as well, so a stream that fails is not an
     // unhandled rejection before anything awaits it.
@@ -137,8 +160,18 @@ async function* tarEntries(source: Readable): AsyncGenerator<TarEntry> {
     push({ header, stream, ended, next });
   });
   extract.on("finish", () => push(null));
-  extract.on("error", (error: Error) => push(error));
-  source.on("error", (error: Error) => push(error));
+  extract.on("error", (error: Error) =>
+    fail({
+      failed: "tar",
+      error: damaged(NOT_AN_ARCHIVE, "archive-not-a-tar", {
+        cause: error.message,
+      }),
+    })
+  );
+  source.on("error", (error: Error) => {
+    fail({ failed: "source", error });
+    extract.destroy();
+  });
   source.pipe(extract);
   try {
     for (;;) {
@@ -149,11 +182,10 @@ async function* tarEntries(source: Readable): AsyncGenerator<TarEntry> {
       }
       const item = queue.shift();
       if (item === null || item === undefined) return;
-      if (item instanceof Error) {
-        throw damaged(NOT_AN_ARCHIVE, "archive-not-a-tar", {
-          cause: item.message,
-        });
-      }
+      // A file that is not a tar is the file's fault; a source that could
+      // not be read (a lost connection, a missing file) is not, and its own
+      // error says what happened.
+      if ("failed" in item) throw item.error;
       yield item;
       item.stream.resume();
       await item.ended;
@@ -332,6 +364,16 @@ function valueOf(
   return parsed.data;
 }
 
+/**
+ * `from` piped into `to`, with a failure of `from` (the tar cut off, its
+ * source lost) failing `to` too: a pipe alone would leave `to` open, and its
+ * reader waiting.
+ */
+function piped<T extends Transform>(from: Readable, to: T): T {
+  from.once("error", error => to.destroy(error));
+  return from.pipe(to);
+}
+
 /** A pass-through that counts and hashes what goes through it into `check`. */
 function checking(check: PartCheck): Transform {
   return new Transform({
@@ -466,7 +508,7 @@ async function partEntry(
   }
   // Counted on its way to the lines, so a reader that stops part-way leaves
   // the rest to be counted as it is drained, and the part is checked whole.
-  const counted = stream.pipe(checking(check));
+  const counted = piped(stream, checking(check));
   return {
     entry: {
       type: "lines",
@@ -501,7 +543,7 @@ function mediaEntry(stream: Readable, sha256: string, seen: Seen): Opened {
       );
     },
   });
-  const bytes = stream.pipe(checked);
+  const bytes = piped(stream, checked);
   return {
     entry: { type: "media-file", sha256, stream: bytes },
     rest: drained(bytes),
