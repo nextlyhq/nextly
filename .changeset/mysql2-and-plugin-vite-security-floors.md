@@ -30,4 +30,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-`@nextlyhq/adapter-mysql` and `create-nextly-app` now require `mysql2` 3.26.5 or later. Earlier 3.x releases carry ten advisories, among them a critical SQL injection on non-UTF-8 connection charsets (GHSA-jxvc-9hcf-fw42). A plugin scaffolded with `create-nextly-app --template plugin` now asks for Vite 7.3.8 or later, past a remote code execution through the Vite dev server (GHSA-p4f5-76q4-ffq7).
+`@nextlyhq/adapter-mysql` and `create-nextly-app` now require `mysql2` 3.26.5 or later. Earlier 3.x releases carry ten advisories, among them a critical SQL injection on non-UTF-8 connection charsets (GHSA-jxvc-9hcf-fw42). mysql2 3.26 no longer fetches a MySQL 8 server's RSA key over a connection without TLS, so a login that fails with `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED` needs TLS (the adapter's `ssl` option) or, on a network you trust, `allowPublicKeyRetrieval=true` in the connection URL. A plugin scaffolded with `create-nextly-app --template plugin` now asks for Vite 7.3.8 or later, past a remote code execution through the Vite dev server (GHSA-p4f5-76q4-ffq7).

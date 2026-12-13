@@ -147,6 +147,3 @@ allowBuilds:
   msgpackr-extract: false
   sharp: true
   unrs-resolver: true
-
-minimumReleaseAgeExclude:
-  - rimraf@6.1.5
