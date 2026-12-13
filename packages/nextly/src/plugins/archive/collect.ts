@@ -57,8 +57,26 @@ export interface CollectedPluginArchive {
   readonly plugin: string;
   /** Its tables, in the order an import writes them. */
   readonly tables: readonly CollectedArchiveTable[];
+  /**
+   * Its own collections' slugs on this site, by the slug it declares them
+   * with, which an app may rename.
+   */
+  readonly collections: Readonly<Record<string, string>>;
   /** The declaration as the plugin wrote it, for its `rebuild`. */
   readonly declaration: PluginArchiveDeclaration;
+}
+
+/**
+ * The slug this site gives `slug` when it names one of the plugin's own
+ * collections as the plugin declares it, else `slug` as it is: a plugin
+ * names its own collections by the slugs it declares, and an app's rename
+ * must not leave those references pointing nowhere.
+ */
+export function siteSlugOf(
+  collections: Readonly<Record<string, string>>,
+  slug: string
+): string {
+  return Object.hasOwn(collections, slug) ? collections[slug] : slug;
 }
 
 /** Why a plugin's tables are left out of an archive. */
@@ -281,6 +299,20 @@ function collectTable(
       { table: name }
     );
   }
+  // Rows and labels travel as plain objects, here and in the outgoing filter,
+  // where a property by this name sets the prototype rather than a value:
+  // such a column would be dropped without a word, so it is refused.
+  const unsupported = table.columns.find(
+    column => column.key === "__proto__" || column.name === "__proto__"
+  );
+  if (unsupported !== undefined) {
+    refuse(
+      plugin,
+      "archive-column-name-unsupported",
+      `table "${name}" has a column named "__proto__", which an archive cannot carry.`,
+      { table: name }
+    );
+  }
   const columns = new Map(
     table.columns.map(column => [column.key, column.name])
   );
@@ -382,7 +414,8 @@ function collectDerived(
 /** The reference shapes a plugin declares, for field types it adds. */
 function collectReferences(
   definition: PluginDefinition,
-  archive: PluginArchiveDeclaration
+  archive: PluginArchiveDeclaration,
+  collections: Readonly<Record<string, string>>
 ): Array<[string, PluginReferenceShape]> {
   const own = new Set(
     (definition.contributes?.fieldTypes ?? []).map(type => type.type)
@@ -404,8 +437,31 @@ function collectReferences(
         { fieldType: type }
       );
     }
-    return [type, shape];
+    return [type, withSiteSlugs(shape, collections)];
   });
+}
+
+/**
+ * The shape with each reference it reports to one of the plugin's own
+ * collections named as this site names it. The visit has no context to
+ * resolve a renamed slug itself, and the walker looks the reference up in
+ * the import's map by the site's slug.
+ */
+function withSiteSlugs(
+  shape: PluginReferenceShape,
+  collections: Readonly<Record<string, string>>
+): PluginReferenceShape {
+  return {
+    visit: (value, at) =>
+      shape.visit(value, reference =>
+        "collection" in reference
+          ? at({
+              ...reference,
+              collection: siteSlugOf(collections, reference.collection),
+            })
+          : at(reference)
+      ),
+  };
 }
 
 /** The columns `plugin` added to the core table `table`, by key. */
@@ -464,6 +520,21 @@ function leftOut(
 }
 
 /**
+ * The label a plugin gave a column it added to a core table. Read as own
+ * keys only: a column keyed like an `Object.prototype` member (`toString`)
+ * must find no label, not the inherited function.
+ */
+function ownLabel(
+  columns: PluginArchiveDeclaration["columns"],
+  table: string,
+  key: string
+): DataLabel | undefined {
+  if (columns === undefined || !Object.hasOwn(columns, table)) return undefined;
+  const labels = columns[table];
+  return Object.hasOwn(labels, key) ? labels[key] : undefined;
+}
+
+/**
  * Every column a plugin added to a core table, labelled by its enabled
  * plugin's declaration or left unlabelled, so the outgoing filter keeps an
  * unlabelled one home and says so.
@@ -483,7 +554,7 @@ function contributedColumns(
     const added = columns.flatMap(column => {
       const owner = column.contributedBy;
       if (owner?.kind !== "plugin") return [];
-      const label = declared.get(owner.id)?.[table]?.[column.key];
+      const label = ownLabel(declared.get(owner.id), table, column.key);
       return [
         label === undefined
           ? { name: column.name }
@@ -528,10 +599,16 @@ function collectPlugin(
     collectTable(definition.name, name, table, own)
   );
   checkColumnLabels(schema, definition.name, archive);
+  const { collections } = resolvePluginSelf(definition);
   return {
-    collected: { plugin: definition.name, tables, declaration: archive },
+    collected: {
+      plugin: definition.name,
+      tables,
+      collections,
+      declaration: archive,
+    },
     derived: collectDerived(definition, archive, own),
-    references: collectReferences(definition, archive),
+    references: collectReferences(definition, archive, collections),
     leftOut: leftOut(own, archive),
   };
 }

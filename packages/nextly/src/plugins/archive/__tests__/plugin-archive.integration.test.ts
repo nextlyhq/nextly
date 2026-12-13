@@ -45,7 +45,7 @@ import {
   noteUsage,
 } from "../../__tests__/fixtures/archive-plugin";
 import { describeEachDialect } from "../../__tests__/helpers/dialect-matrix";
-import type { PluginContext } from "../../plugin-context";
+import type { PluginContext, PluginDefinition } from "../../plugin-context";
 import {
   createTestNextly,
   type TestDialect,
@@ -70,12 +70,15 @@ const PLUGINS = [archivePlugin, noHookPlugin];
 const OLD_ADDRESS = "https://cdn.example/old.png";
 const NEW_ADDRESS = "https://cdn.example/new.png";
 
-async function boot(dialect: TestDialect): Promise<{
+async function boot(
+  dialect: TestDialect,
+  plugins: PluginDefinition[] = PLUGINS
+): Promise<{
   app: TestNextly;
   ctx: PluginContext;
   archives: PluginArchives;
 }> {
-  const app = await createTestNextly({ dialect, plugins: PLUGINS });
+  const app = await createTestNextly({ dialect, plugins });
   current = app;
   const ctx = getInitializedPluginContext(ARCHIVE_PLUGIN);
   const schema = getActiveExtensionSchema(dialect);
@@ -83,7 +86,7 @@ async function boot(dialect: TestDialect): Promise<{
   return {
     app,
     ctx,
-    archives: collectPluginArchives({ plugins: PLUGINS, schema }),
+    archives: collectPluginArchives({ plugins, schema }),
   };
 }
 
@@ -145,6 +148,34 @@ async function importAll(
     rows.set(table.name, own);
   }
   return rows;
+}
+
+/** The target's counters by id and notes by title, as the import left them. */
+async function targetState(ctx: PluginContext) {
+  const counterRows = await ctx.db
+    .select(counters)
+    .orderBy(asc(ctx.db.table(counters).id))
+    .all();
+  const noteRows = await ctx.db
+    .select(notes)
+    .orderBy(asc(ctx.db.table(notes).title))
+    .all();
+  return {
+    counters: counterRows.map(row => ({
+      id: row.id,
+      slug: row.slug,
+      value: row.value,
+    })),
+    notes: noteRows.map(row => ({
+      id: row.id,
+      title: row.title,
+      itemId: row.itemId,
+      imageUrl: row.imageUrl,
+      apiToken: row.apiToken,
+      counterId: row.counterId,
+      scratch: row.scratch,
+    })),
+  };
 }
 
 describeEachDialect("a plugin's archive hook", dialect => {
@@ -296,37 +327,16 @@ describeEachDialect("a plugin's archive hook", dialect => {
     };
 
     await importAll(target.archives, pages, references);
-    // Written twice, as a run that stopped part-way writes its batch again.
-    await importAll(target.archives, pages, references);
-
-    const targetCounters = await target.ctx.db
-      .select(counters)
-      .orderBy(asc(target.ctx.db.table(counters).id))
-      .all();
-    expect(targetCounters.map(row => [row.slug, row.value])).toEqual([
+    const first = await targetState(target.ctx);
+    expect(first.counters.map(row => [row.slug, row.value])).toEqual([
       ["unrelated", 1],
       ["visits", 10],
       ["downloads", 5],
     ]);
-    const idOf = new Map(targetCounters.map(row => [row.slug, row.id]));
+    const idOf = new Map(first.counters.map(row => [row.slug, row.id]));
     // Not the source's ids: the target counts its own.
     expect(idOf.get("visits")).not.toBe(byslug.get("visits"));
-
-    const targetNotes = await target.ctx.db
-      .select(notes)
-      .orderBy(asc(target.ctx.db.table(notes).title))
-      .all();
-    expect(
-      targetNotes.map(row => ({
-        id: row.id,
-        title: row.title,
-        itemId: row.itemId,
-        imageUrl: row.imageUrl,
-        apiToken: row.apiToken,
-        counterId: row.counterId,
-        scratch: row.scratch,
-      }))
-    ).toEqual([
+    expect(first.notes).toEqual([
       {
         id: sourceNotes[0].id,
         title: "Alpha",
@@ -355,6 +365,10 @@ describeEachDialect("a plugin's archive hook", dialect => {
         scratch: null,
       },
     ]);
+    // Written again, as a run that stopped part-way writes its batch again:
+    // the same rows, unchanged.
+    await importAll(target.archives, pages, references);
+    expect(await targetState(target.ctx)).toEqual(first);
 
     // --- The rebuild makes the derived table again from what was imported.
     expect(await target.ctx.db.select(noteUsage).all()).toEqual([]);
@@ -370,8 +384,14 @@ describeEachDialect("a plugin's archive hook", dialect => {
     );
   });
 
-  it("finds and rewrites the references its field type declares, through the walker", async () => {
-    const { archives } = await boot(dialect);
+  it("finds and rewrites the references its field type declares, through the walker, under an app's rename", async () => {
+    // The app renames the plugin's collection; the plugin's visit still
+    // names it by the slug it declares.
+    const renamed = archivePlugin.rename?.({
+      "archive-items": "renamed-items",
+    });
+    if (!renamed) throw new Error("the fixture plugin cannot be renamed");
+    const { archives } = await boot(dialect, [renamed, noHookPlugin]);
     // A plugin's field type is outside core's field-type union, so a field
     // of it is written here as untyped config, as a stored schema reads.
     const fields = [
@@ -384,13 +404,13 @@ describeEachDialect("a plugin's archive hook", dialect => {
       {
         kind: "link",
         fieldPath: "links",
-        collection: "archive-items",
+        collection: "renamed-items",
         id: "item-a",
       },
       {
         kind: "link",
         fieldPath: "links",
-        collection: "archive-items",
+        collection: "renamed-items",
         id: "item-b",
       },
     ]);
@@ -398,7 +418,7 @@ describeEachDialect("a plugin's archive hook", dialect => {
       rewriteContentReferences(
         fields,
         values,
-        { ids: new Map([["archive-items", new Map([["item-a", "item-z"]])]]) },
+        { ids: new Map([["renamed-items", new Map([["item-a", "item-z"]])]]) },
         context
       )
     ).toEqual({ links: [{ id: "item-z", label: "A" }, { id: "item-b" }] });

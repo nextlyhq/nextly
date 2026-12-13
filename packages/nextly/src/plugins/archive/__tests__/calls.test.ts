@@ -214,6 +214,38 @@ describe("exportPluginRows", () => {
     ).toBe("not refused");
   });
 
+  it("judges progress against the cursor it asked with, whatever the hook does to that object", async () => {
+    // The hook advances the very object it was handed and answers it.
+    const advancing = (page: PluginArchivePage) => {
+      const cursor = page.cursor as { after: number };
+      cursor.after += 1;
+      return { rows: [], cursor };
+    };
+    expect(
+      await refusal(() =>
+        exported(advancing, { cursor: { after: 1 }, limit: 10 })
+      )
+    ).toBe("not refused");
+    // The same keys in another order are the same cursor: no progress.
+    expect(
+      await refusal(() =>
+        exported(() => ({ rows: [], cursor: { group: "a", after: 1 } }), {
+          cursor: { after: 1, group: "a" },
+          limit: 10,
+        })
+      )
+    ).toBe("archive-cursor-did-not-move");
+    // Array order still counts.
+    expect(
+      await refusal(() =>
+        exported(() => ({ rows: [], cursor: [2, 1] }), {
+          cursor: [1, 2],
+          limit: 10,
+        })
+      )
+    ).toBe("not refused");
+  });
+
   it("refuses a limit that is not a positive whole number, and a plugin that is not running", async () => {
     expect(
       await refusal(() =>
@@ -280,6 +312,27 @@ describe("importPluginRows", () => {
     expect(batch.rows).toEqual([{ id: "n1", apiToken: "t", retired: 1 }]);
   });
 
+  it("refuses a row where a column the table no longer has is named as one of its keys", async () => {
+    const { archives, seen } = hooked(() => ({ rows: [], cursor: null }));
+    const [archive] = archives.plugins;
+
+    // `api_token` becomes `apiToken`, and an archived `apiToken` column
+    // would then hide or replace it.
+    expect(
+      await refusal(() =>
+        importPluginRows({
+          archive,
+          table: archive.tables[0],
+          rows: [{ id: "n1", api_token: "current", apiToken: "retired" }],
+          ids,
+          sameSite: true,
+          contextOf,
+        })
+      )
+    ).toBe("archive-row-key-collision");
+    expect(seen).toEqual([]);
+  });
+
   it("answers ids through the import's maps, and keeps what they do not name", async () => {
     let lookups: unknown[] = [];
     const { archives } = hooked(() => ({ rows: [], cursor: null }), {
@@ -316,6 +369,40 @@ describe("importPluginRows", () => {
       40,
       undefined,
     ]);
+  });
+
+  it("looks up a collection the plugin contributes by the slug this site gives it", async () => {
+    let found: unknown;
+    const { archives } = hooked(() => ({ rows: [], cursor: null }), {
+      imported: batch => {
+        found = [
+          batch.ids.id("items", "old-item"),
+          batch.ids.id("renamed-items", "old-item"),
+        ];
+      },
+    });
+    const archive = {
+      ...archives.plugins[0],
+      collections: { items: "renamed-items" },
+    };
+    await importPluginRows({
+      archive,
+      table: archive.tables[0],
+      rows: [],
+      ids: {
+        references: {
+          ids: new Map([
+            ["renamed-items", new Map([["old-item", "new-item"]])],
+          ]),
+        },
+        rows: new Map(),
+      },
+      sameSite: false,
+      contextOf,
+    });
+
+    // By the slug it declares, or as the site names it.
+    expect(found).toEqual(["new-item", "new-item"]);
   });
 
   it("leaves a same-site-only table out on another site, and writes it on its own", async () => {
@@ -379,41 +466,92 @@ describe("importPluginRows", () => {
     expect(await refusal(() => reporting({ ids: "3:40" }))).toBe(
       "archive-import-ids-invalid"
     );
+    // A hole in the list is checked like any other pair.
+    expect(await refusal(() => reporting({ ids: new Array(1) }))).toBe(
+      "archive-import-ids-invalid"
+    );
+    // An answer that is not a report would read as "no ids changed".
+    expect(await refusal(() => reporting(40))).toBe(
+      "archive-import-answer-invalid"
+    );
+    expect(await refusal(() => reporting(null))).toBe(
+      "archive-import-answer-invalid"
+    );
+    expect(await reporting(undefined)).toEqual({ written: true, ids: [] });
+    expect(await reporting({})).toEqual({ written: true, ids: [] });
   });
 });
 
 describe("rebuildPluginData", () => {
   const imported: PluginDataImported = { runId: "run-1", kind: "restore" };
 
-  it("calls each plugin's rebuild once with its context and the run, and goes on past a failure", async () => {
-    const calls: unknown[] = [];
-    const failing = hooked(() => ({ rows: [], cursor: null }), {
+  it("calls each plugin's rebuild once with its own context and the run, and goes on past a failure", async () => {
+    const calls: Array<{ plugin: string; ctx: unknown; event: unknown }> = [];
+    const contexts = new Map<string, PluginContext>([
+      ["@test/fails", { marker: "fails" } as unknown as PluginContext],
+      ["@test/passes", { marker: "passes" } as unknown as PluginContext],
+    ]);
+    const rebuilding = (
+      name: string,
+      rebuild: PluginArchiveDeclaration["rebuild"]
+    ) => ({
+      name,
+      version: "1.0.0",
+      nextly: "*",
+      contributes: { archive: { rebuild } },
+    });
+    const archives = collectPluginArchives({
+      plugins: [
+        rebuilding("@test/fails", (ctx, event) => {
+          calls.push({ plugin: "@test/fails", ctx, event });
+          // Not an Error, and not even turnable into text.
+          throw Object.create(null);
+        }),
+        rebuilding("@test/passes", (ctx, event) => {
+          calls.push({ plugin: "@test/passes", ctx, event });
+        }),
+      ],
+      schema: { tables: [], entityColumns: new Map() },
+    });
+
+    const outcome = await rebuildPluginData({
+      archives,
+      imported,
+      contextOf: name => contexts.get(name),
+    });
+
+    expect(calls).toEqual([
+      {
+        plugin: "@test/fails",
+        ctx: contexts.get("@test/fails"),
+        event: imported,
+      },
+      {
+        plugin: "@test/passes",
+        ctx: contexts.get("@test/passes"),
+        event: imported,
+      },
+    ]);
+    expect(outcome).toEqual({
+      rebuilt: ["@test/passes"],
+      failed: [
+        {
+          plugin: "@test/fails",
+          reason: "the rebuild failed with a value that is not an error",
+        },
+      ],
+    });
+  });
+
+  it("records a rebuild's error by its message", async () => {
+    const { archives } = hooked(() => ({ rows: [], cursor: null }), {
       rebuild: () => {
         throw new Error("index unavailable");
       },
-    }).archives;
-    const passing = hooked(() => ({ rows: [], cursor: null }), {
-      rebuild: (ctx, event) => {
-        calls.push({ ctx, event });
-      },
-    }).archives;
-    const both: PluginArchives = {
-      ...passing,
-      plugins: [
-        { ...failing.plugins[0], plugin: PLUGIN },
-        { ...passing.plugins[0], plugin: PLUGIN },
-      ],
-    };
-
-    const outcome = await rebuildPluginData({
-      archives: both,
-      imported,
-      contextOf,
     });
 
-    expect(calls).toEqual([{ ctx: CONTEXT, event: imported }]);
-    expect(outcome).toEqual({
-      rebuilt: [PLUGIN],
+    expect(await rebuildPluginData({ archives, imported, contextOf })).toEqual({
+      rebuilt: [],
       failed: [{ plugin: PLUGIN, reason: "index unavailable" }],
     });
   });

@@ -56,7 +56,9 @@ export interface PluginArchiveIds {
   /**
    * The id that the entry or media item stored in the archive as `id`, in
    * `collection`, has on this site: a new one when the import gave it a new
-   * one (an import as copies), else the same.
+   * one (an import as copies), else the same. A collection the plugin
+   * contributes may be named by the slug it declares, however the site
+   * renamed it.
    */
   id(collection: string, id: string): string;
   /** The address the media file stored in the archive at `url` has on this site. */
@@ -187,8 +189,10 @@ export interface PluginArchiveDeclaration {
    * The references a value of each field type this plugin adds holds, by the
    * field type's `type`: one visit over the value that hands each reference
    * to `at` and stores what `at` answers in its place. An import uses it to
-   * rewrite ids and media addresses that changed. A field type with none is
-   * read as JSON, for media addresses under `src` or `url`.
+   * rewrite ids and media addresses that changed. A reference to a
+   * collection the plugin contributes names it by the slug it declares; core
+   * looks it up as the site names it. A field type with none is read as
+   * JSON, for media addresses under `src` or `url`.
    */
   readonly references?: Readonly<Record<string, PluginReferenceShape>>;
   /**

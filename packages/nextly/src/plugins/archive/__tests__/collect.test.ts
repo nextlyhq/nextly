@@ -17,6 +17,7 @@ import type {
 } from "../../../domains/schema/extension/types";
 import type { PluginDefinition } from "../../plugin-context";
 import { collectPluginArchives, type ArchiveSchema } from "../collect";
+import type { PluginReferenceShape } from "../../../domains/data/references/plugin-reference-shapes";
 import type { PluginArchiveDeclaration, PluginArchiveTable } from "../types";
 
 const PLUGIN = "@test/archived";
@@ -228,14 +229,39 @@ describe("collectPluginArchives", () => {
     expect([...collected.derivedSingles]).toEqual(["summary"]);
   });
 
-  it("hands the walker the reference shapes of the field types a plugin adds", () => {
-    const shape = { visit: (value: unknown) => value };
+  it("hands the walker the reference shapes of the field types a plugin adds, its own collections named as the site names them", () => {
+    const shape: PluginReferenceShape = {
+      visit(value, at) {
+        at({ collection: "items", id: "a" });
+        at({ collection: "posts", id: "b" });
+        at({ url: "/x.png" });
+        return value;
+      },
+    };
     const collected = collectPluginArchives({
-      plugins: [plugin({ references: { "item-links": shape } })],
+      plugins: [
+        plugin(
+          { references: { "item-links": shape } },
+          { renameMap: { items: "renamed-items" } }
+        ),
+      ],
       schema: schemaOf([]),
     });
 
-    expect(collected.referenceShapes.get("item-links")).toBe(shape);
+    const seen: unknown[] = [];
+    const visited = collected.referenceShapes
+      .get("item-links")
+      ?.visit("the value", reference => {
+        seen.push(reference);
+        return undefined;
+      });
+    expect(visited).toBe("the value");
+    // Its own renamed collection as the site names it; another as it is.
+    expect(seen).toEqual([
+      { collection: "renamed-items", id: "a" },
+      { collection: "posts", id: "b" },
+      { url: "/x.png" },
+    ]);
   });
 
   it("labels the columns plugins add to core tables, leaving an unlabelled one and other tables' columns unlabelled", () => {
@@ -256,6 +282,8 @@ describe("collectPluginArchives", () => {
                 contributedBy: own,
               }),
               column("badge", "badge", "text", { contributedBy: other }),
+              // Keyed like an inherited member: it finds no label there.
+              column("toString", "to_string", "text", { contributedBy: own }),
             ],
           ],
           // A collection's table: not one the outgoing filter takes columns for.
@@ -268,7 +296,11 @@ describe("collectPluginArchives", () => {
     });
 
     expect(collected.labels.contributedColumns).toEqual({
-      users: [{ name: "loyalty_points", label: "personal" }, { name: "badge" }],
+      users: [
+        { name: "loyalty_points", label: "personal" },
+        { name: "badge" },
+        { name: "to_string" },
+      ],
     });
   });
 
@@ -393,6 +425,28 @@ describe("collectPluginArchives", () => {
       ).toMatchObject({
         code: "PLUGIN_RESOLUTION_ERROR",
         reason,
+        plugin: PLUGIN,
+      });
+    });
+
+    it("a table with a column named __proto__, which plain objects drop", () => {
+      const odd = ownTable(PLUGIN, "odd", [
+        column("id", "id", "varchar", { primaryKey: true }),
+        column("__Proto__", "__proto__"),
+      ]);
+      expect(
+        refusedFor(() =>
+          collectPluginArchives({
+            plugins: [
+              plugin({
+                tables: { odd: { labels: { id: "content" }, ...calls } },
+              }),
+            ],
+            schema: schemaOf([odd]),
+          })
+        )
+      ).toMatchObject({
+        reason: "archive-column-name-unsupported",
         plugin: PLUGIN,
       });
     });

@@ -30,10 +30,11 @@ import { NextlyError } from "../../errors/nextly-error";
 import { jsonOnly } from "../json-round-trip";
 import type { PluginContext } from "../plugin-context";
 
-import type {
-  CollectedArchiveTable,
-  CollectedPluginArchive,
-  PluginArchives,
+import {
+  siteSlugOf,
+  type CollectedArchiveTable,
+  type CollectedPluginArchive,
+  type PluginArchives,
 } from "./collect";
 import type {
   PluginArchiveIds,
@@ -84,6 +85,22 @@ export interface ExportedPluginRows {
   readonly rows: Record<string, unknown>[];
   /** Where the next page starts, or `null` when this was the last. */
   readonly cursor: JsonValue | null;
+}
+
+/**
+ * A JSON value written with every object's keys in order, so two values
+ * that differ only in key order are written alike. Array order is kept.
+ */
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_key, inner: unknown) =>
+    isRecord(inner)
+      ? Object.fromEntries(
+          Object.keys(inner)
+            .sort()
+            .map(key => [key, inner[key]])
+        )
+      : inner
+  );
 }
 
 /** The cursor as it will be stored, refusing one JSON would change. */
@@ -141,6 +158,9 @@ export async function exportPluginRows(args: {
     });
   }
   const context = contextFor(args.contextOf, plugin, table.name);
+  // Taken before the hook runs: a hook may advance the cursor object it was
+  // handed and answer that same object.
+  const asked = canonicalJson(page.cursor);
   const answer: unknown = await table.declaration.export(context, page);
   if (!isRecord(answer) || !Array.isArray(answer.rows)) {
     throw refuse(plugin, table.name, "archive-page-not-rows");
@@ -153,11 +173,9 @@ export async function exportPluginRows(args: {
     });
   }
   const cursor = storableCursor(plugin, table.name, answer.cursor);
-  // A cursor that does not move would ask for the same page for ever.
-  if (
-    cursor !== null &&
-    JSON.stringify(cursor) === JSON.stringify(page.cursor)
-  ) {
+  // A cursor that does not move would ask for the same page for ever, and
+  // the same keys in another order do not move it.
+  if (cursor !== null && canonicalJson(cursor) === asked) {
     throw refuse(plugin, table.name, "archive-cursor-did-not-move");
   }
   const rows: unknown[] = answer.rows;
@@ -181,10 +199,18 @@ export interface PluginImportIds {
   readonly rows: ReadonlyMap<string, ReadonlyMap<string, RowId>>;
 }
 
-/** The lookups `import` is handed, over the import's maps. */
-function archiveIds(ids: PluginImportIds): PluginArchiveIds {
+/**
+ * The lookups `import` is handed, over the import's maps. A collection the
+ * plugin contributes may be named by the slug it declares; it is looked up
+ * by the slug this site gives it.
+ */
+function archiveIds(
+  ids: PluginImportIds,
+  collections: Readonly<Record<string, string>>
+): PluginArchiveIds {
   return {
-    id: (collection, id) => mappedId(ids.references, collection, id) ?? id,
+    id: (collection, id) =>
+      mappedId(ids.references, siteSlugOf(collections, collection), id) ?? id,
     address: url => {
       // A path naming one of this site's media items by its route moves
       // with the item's id, as the walker reads such an address.
@@ -202,17 +228,30 @@ function archiveIds(ids: PluginImportIds): PluginArchiveIds {
   };
 }
 
-/** A row under the keys its table declares; a column it no longer has keeps its name. */
+/**
+ * A row under the keys its table declares; a column it no longer has keeps
+ * its name. A row where a column it no longer has is named as one of its
+ * keys is refused, since one value would hide the other.
+ */
 function byColumnKey(
+  plugin: string,
   table: CollectedArchiveTable,
   row: Readonly<Record<string, unknown>>
 ): Record<string, unknown> {
   const keys = new Map(
     [...table.columns].map(([key, name]) => [name, key] as const)
   );
-  return Object.fromEntries(
-    Object.entries(row).map(([name, value]) => [keys.get(name) ?? name, value])
-  );
+  const out = new Map<string, unknown>();
+  for (const [name, value] of Object.entries(row)) {
+    const key = keys.get(name) ?? name;
+    if (out.has(key)) {
+      throw refuse(plugin, table.name, "archive-row-key-collision", {
+        column: name,
+      });
+    }
+    out.set(key, value);
+  }
+  return Object.fromEntries(out);
 }
 
 /** The pairs `import` answered, checked. */
@@ -221,20 +260,35 @@ function reportedIds(
   table: string,
   answer: unknown
 ): Array<[RowId, RowId]> {
-  if (answer === undefined || answer === null) return [];
-  const ids = isRecord(answer) ? answer.ids : undefined;
-  if (ids === undefined) return [];
-  if (!Array.isArray(ids)) {
+  // Nothing, or a report: any other answer (an id on its own, say) would
+  // read as "no ids changed" and leave later batches unmapped.
+  if (answer === undefined) return [];
+  if (!isRecord(answer)) {
+    throw refuse(plugin, table, "archive-import-answer-invalid");
+  }
+  if (answer.ids === undefined) return [];
+  if (!Array.isArray(answer.ids)) {
     throw refuse(plugin, table, "archive-import-ids-invalid");
   }
-  const pairs: unknown[] = ids;
-  return pairs.map((pair): [RowId, RowId] => {
-    const [from, to]: unknown[] = Array.isArray(pair) ? pair : [];
-    if (!Array.isArray(pair) || pair.length !== 2 || !isId(from) || !isId(to)) {
-      throw refuse(plugin, table, "archive-import-ids-invalid");
-    }
-    return [from, to];
-  });
+  const pairs: Array<[RowId, RowId]> = [];
+  // A loop over the values rather than `map`, which skips the holes of a
+  // sparse list and would pass them on unchecked.
+  const reported: unknown[] = answer.ids;
+  for (const pair of reported) pairs.push(checkedPair(plugin, table, pair));
+  return pairs;
+}
+
+/** One reported `[id in archive, id here]` pair, or a refusal. */
+function checkedPair(
+  plugin: string,
+  table: string,
+  pair: unknown
+): [RowId, RowId] {
+  const [from, to]: unknown[] = Array.isArray(pair) ? pair : [];
+  if (!Array.isArray(pair) || pair.length !== 2 || !isId(from) || !isId(to)) {
+    throw refuse(plugin, table, "archive-import-ids-invalid");
+  }
+  return [from, to];
 }
 
 function isId(value: unknown): value is RowId {
@@ -271,13 +325,27 @@ export async function importPluginRows(args: {
   if (table.sameSiteOnly && !args.sameSite) return { written: false, ids: [] };
   const context = contextFor(args.contextOf, archive.plugin, table.name);
   const answer: unknown = await table.declaration.import(context, {
-    rows: args.rows.map(row => byColumnKey(table, row)),
-    ids: archiveIds(args.ids),
+    rows: args.rows.map(row => byColumnKey(archive.plugin, table, row)),
+    ids: archiveIds(args.ids, archive.collections),
   });
   return {
     written: true,
     ids: reportedIds(archive.plugin, table.name, answer),
   };
+}
+
+/**
+ * What a failed rebuild threw, in words. A thrown value that cannot be
+ * turned into text (an object with no prototype) is named by a fixed reason,
+ * so it cannot keep the other plugins from rebuilding.
+ */
+function failureReason(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  try {
+    return String(error);
+  } catch {
+    return "the rebuild failed with a value that is not an error";
+  }
 }
 
 /** How the plugins' rebuilds went. */
@@ -313,10 +381,7 @@ export async function rebuildPluginData(args: {
       await declaration.rebuild(context, args.imported);
       rebuilt.push(archive.plugin);
     } catch (error) {
-      failed.push({
-        plugin: archive.plugin,
-        reason: error instanceof Error ? error.message : String(error),
-      });
+      failed.push({ plugin: archive.plugin, reason: failureReason(error) });
     }
   }
   return { rebuilt, failed };

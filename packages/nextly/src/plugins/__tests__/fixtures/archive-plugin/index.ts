@@ -89,11 +89,6 @@ const counterRow = z.object({
   value: z.number(),
 });
 
-/** The plugin's own items collection, as this site names it. */
-function itemsSlug(ctx: PluginContext): string {
-  return ctx.self.collections["archive-items"] ?? "archive-items";
-}
-
 /** The rows after `cursor`, by id, and where the next page starts. */
 async function pageOfNotes(ctx: PluginContext, cursor: unknown, limit: number) {
   const columns = ctx.db.table(notes);
@@ -126,7 +121,9 @@ const notesTable: PluginArchiveTable = {
         row.counterId == null ? null : ids.row("counters", row.counterId);
       const values = {
         title: row.title,
-        itemId: row.itemId == null ? null : ids.id(itemsSlug(ctx), row.itemId),
+        // By the slug the plugin declares: core looks it up as the site
+        // names it, so an app's rename changes nothing here.
+        itemId: row.itemId == null ? null : ids.id("archive-items", row.itemId),
         imageUrl: row.imageUrl == null ? null : ids.address(row.imageUrl),
         apiToken: row.apiToken ?? null,
         counterId:
