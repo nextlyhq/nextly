@@ -234,7 +234,7 @@ describe("media tags", () => {
 });
 
 describe("the parts kept for the file", () => {
-  it("are let go of quietly when they cannot be removed", async () => {
+  it("are named to the site's operator when they cannot be removed, without stopping the file's reader", async () => {
     const real = await createTempDirSpool();
     const failing: ArchiveSpool = {
       append: (path, bytes) => real.append(path, bytes),
@@ -244,7 +244,7 @@ describe("the parts kept for the file", () => {
         throw new Error("the temporary folder is gone");
       },
     };
-    const { source } = stubSite();
+    const { source, warnings } = stubSite();
     const written = await writeSiteArchive(source, {
       history: false,
       mediaFiles: false,
@@ -256,8 +256,13 @@ describe("the parts kept for the file", () => {
       spool: failing,
     });
     await bytesOf(written.stream);
-    // An unhandled rejection from the disposal would fail this test.
+    // An unhandled rejection from the disposal would fail this run.
     await new Promise(resolve => setTimeout(resolve, 20));
+    expect(warnings).toEqual([
+      expect.objectContaining({
+        meta: { error: "the temporary folder is gone" },
+      }),
+    ]);
   });
 });
 

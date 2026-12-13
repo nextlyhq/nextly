@@ -190,7 +190,11 @@ export function stubSite(
 ): {
   source: SiteArchiveSource;
   db: ReturnType<typeof stubDb>;
+  /** What the site's operator was told. */
+  warnings: Array<{ message: string; meta?: Record<string, unknown> }>;
 } {
+  const warnings: Array<{ message: string; meta?: Record<string, unknown> }> =
+    [];
   const posts = [
     post("p1", "Hello", "Hello", "Hallo"),
     post("p2", "Second", "Second", null),
@@ -362,6 +366,7 @@ export function stubSite(
       contextOf: () => undefined,
     },
     nextlyVersion: "0.0.0-golden",
+    logger: { warn: (message, meta) => warnings.push({ message, meta }) },
   };
-  return { source, db };
+  return { source, db, warnings };
 }

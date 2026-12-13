@@ -75,6 +75,10 @@ const SEEDS = {
 /** A field value no reader but a trusted one may read. */
 const INTERNAL_NOTE = `internal-note-${randomUUID()}`;
 
+/** German values of a collection no person may read in German. */
+const GERMAN_NOTE = `german-note-${randomUUID()}`;
+const GERMAN_DRAFT = `german-draft-${randomUUID()}`;
+
 /** A value that must leave, so the scan is shown to see inside the file. */
 const CONTENT_MARK = `content-mark-${randomUUID()}`;
 
@@ -134,6 +138,19 @@ async function boot(dialect: TestDialect): Promise<Site> {
         status: true,
         access: { read: () => ({ title: { not_equals: "Hidden" } }) },
         fields: [text({ name: "title" })],
+      }),
+      // Readable in any language but German, by anyone but a trusted reader.
+      defineCollection({
+        slug: "diary",
+        localized: true,
+        status: true,
+        access: {
+          read: ({ locale }: { locale?: string }) => locale !== "de",
+        },
+        fields: [
+          text({ name: "title", localized: false }),
+          text({ name: "note" }),
+        ],
       }),
       // Kept out of the admin's lists, as a plugin's saved sections are:
       // still the site's content.
@@ -241,6 +258,26 @@ async function boot(dialect: TestDialect): Promise<Site> {
       overrideAccess: true,
     });
   }
+  const diary = await t.nextly.create({
+    collection: "diary",
+    data: { title: "Day one", note: "Morning", status: "published" },
+    locale: "en",
+    overrideAccess: true,
+  });
+  const diaryId = (diary.item as { id: string }).id;
+  await t.nextly.update({
+    collection: "diary",
+    id: diaryId,
+    data: { note: GERMAN_NOTE, _overwrite: true } as never,
+    locale: "de",
+    overrideAccess: true,
+  });
+  await new VersionsRepository(t.adapter).upsertWorkingDraft({
+    ref: { scopeKind: "collection", scopeSlug: "diary", entryId: diaryId },
+    locale: "de",
+    snapshot: { title: "Day one", note: GERMAN_DRAFT },
+    createdBy: author,
+  });
   await t.nextly.create({
     collection: "saved-sections",
     data: { label: "Hero" },
@@ -362,6 +399,7 @@ function sourceOf(site: Site): SiteArchiveSource {
     singles: t.getService("singleEntryService"),
     mediaStorage: getMediaStorage().getAdapterForCollection("media"),
     languages: LANGUAGES,
+    logger: t.getService("logger"),
     plugins: {
       installed: plugins.map(({ name, version }) => ({ name, version })),
       archives: collectPluginArchives({ plugins, schema }),
@@ -507,6 +545,7 @@ describeEachDialect("a site written as one .nextly file", dialect => {
       posts: 2,
       members: 1,
       journal: 2,
+      diary: 1,
       "saved-sections": 1,
       "retired-ids": 1,
     });
@@ -520,6 +559,7 @@ describeEachDialect("a site written as one .nextly file", dialect => {
         .sort()
     ).toEqual([
       "archive-items",
+      "diary",
       "journal",
       "members",
       "posts",
@@ -678,6 +718,7 @@ describeEachDialect("a site written as one .nextly file", dialect => {
       "posts",
       "members",
       "journal",
+      "diary",
     ]);
     const control = await archiveOf(site, { history: true, mediaFiles: false });
     // The control: a trusted archive holds the value in the entry, its
@@ -725,6 +766,26 @@ describeEachDialect("a site written as one .nextly file", dialect => {
     expect(titles(read)).toEqual(["Shown"]);
     const shown = linesOf(read, "content/journal/")[0].id;
     expect([...journalHistory(read)]).toEqual([shown]);
+    // A document the person may read in English but not in German: its German
+    // versions and its German pending change go only in a trusted archive.
+    const germanOf = (read: ReadBack) => ({
+      versions: linesOf(read, "versions/collections/diary/").filter(
+        line => line.locale === "de"
+      ).length,
+      drafts: linesOf(read, "content/diary/")
+        .flatMap(
+          line => (line.workingDrafts as Array<{ locale: string | null }>) ?? []
+        )
+        .filter(draft => draft.locale === "de").length,
+    });
+    expect(germanOf(control)).toEqual({ versions: 1, drafts: 1 });
+    expect(germanOf(read)).toEqual({ versions: 0, drafts: 0 });
+    expect(
+      linesOf(read, "versions/collections/diary/").some(
+        line => line.locale === "en"
+      )
+    ).toBe(true);
+    expect(read.bytes.includes(Buffer.from(GERMAN_DRAFT))).toBe(false);
     // What the person may not read at all is left out and named.
     expect(read.warnings.unreadable).toEqual(
       expect.arrayContaining([

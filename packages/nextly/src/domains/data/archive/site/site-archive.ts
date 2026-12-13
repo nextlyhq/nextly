@@ -28,6 +28,7 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import type { PluginContextOf } from "../../../../plugins/archive/calls";
 import type { PluginArchives } from "../../../../plugins/archive/collect";
 import { getCoreVersion } from "../../../../plugins/core-version";
+import type { Logger } from "../../../../shared/types";
 import type { SiteEnvironment } from "../../../environments/environments";
 import type { StoredFileReading } from "../../../media/hash-backfill/content-hash";
 import {
@@ -105,6 +106,8 @@ export interface SiteArchiveSource {
   readonly fieldGroupRegistryTable?: string;
   /** The release writing the file; this one unless a test pins it. */
   readonly nextlyVersion?: string;
+  /** Where the site's operator is told of a failure that stops nothing. */
+  readonly logger: Pick<Logger, "warn">;
 }
 
 /** How a site is written. */
@@ -500,10 +503,16 @@ export async function writeSiteArchive(
     const stream = writeArchive({ manifest, spool, mediaFiles: files });
     // The parts are kept until the file has been read from them, however
     // its reading ends.
-    // A spool that cannot be removed (a temporary folder already gone, say)
-    // costs nothing the reader of the file needs to hear about.
+    // A spool that cannot be removed leaves the site's data where it was
+    // kept: the site's operator is told, while the reader of the file, who
+    // has it whole, is not stopped.
     stream.once("close", () => {
-      spool.dispose().catch(() => undefined);
+      spool.dispose().catch((error: unknown) => {
+        source.logger.warn(
+          "The parts kept while an archive was written could not be removed.",
+          { error: error instanceof Error ? error.message : String(error) }
+        );
+      });
     });
     return {
       manifest,

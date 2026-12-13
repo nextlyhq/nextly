@@ -93,8 +93,14 @@ export async function writeVersionParts(args: {
       continue;
     }
     const line = versionLine(kept);
-    await args.redact?.(line, args.scopeKind, args.slug);
-    await lines.add(line);
+    const goes = args.redact
+      ? await args.redact(
+          { ...line, entryId: String(kept.entry_id) },
+          args.scopeKind,
+          args.slug
+        )
+      : true;
+    if (goes) await lines.add(line);
   }
   await lines.end();
 }

@@ -17,6 +17,7 @@
  */
 import {
   currentRedactionSchema,
+  readableHistoryLocales,
   redactSnapshotForUser,
   type RedactionSchema,
 } from "../../../../api/versions-access";
@@ -356,43 +357,75 @@ export async function singleDocument(args: {
 const VERSIONS_TABLE = "nextly_versions";
 
 /**
- * Takes out of a stored snapshot what the reader may not read, in place.
- * A snapshot is stored whole, whoever may read which of its fields, so a
- * reader who is not trusted gets each one through the same field rules its
- * live read applies (`snapshotRedaction`).
+ * Judges one stored snapshot (a pending change, a version) for the reader:
+ * `false` when the reader may not read the document in the snapshot's
+ * language, so the snapshot does not go; otherwise `true`, with what the
+ * reader may not read taken out of it in place. A snapshot is stored whole,
+ * whoever may read which of its languages and fields, so a reader who is not
+ * trusted gets each one through the same rules the versions API applies
+ * (`snapshotRedaction`).
  */
 export type SnapshotRedaction = (
-  version: { snapshot: unknown; locale: string | null },
+  version: { snapshot: unknown; locale: string | null; entryId: string },
   scopeKind: "collection" | "single",
   slug: string
-) => Promise<void>;
+) => Promise<boolean>;
 
 /**
- * The redaction of stored snapshots for who the archive reads as: none for a
- * trusted reader, who may read them as stored; the field read rules, each
- * judged in the snapshot's language, for a person.
+ * The judging of stored snapshots for who the archive reads as: none for a
+ * trusted reader, who may read them as stored; for a person, the languages
+ * they may read each document in (`readableHistoryLocales`), then the field
+ * read rules, each judged in the snapshot's language.
  */
 export function snapshotRedaction(
   readAs: ReadAs
 ): SnapshotRedaction | undefined {
   if (readAs.overrideAccess) return undefined;
+  const user = readAs.user;
   const schemas = new Map<string, Promise<RedactionSchema>>();
-  return async (version, scopeKind, slug) => {
-    const key = `${scopeKind}:${slug}`;
-    let schema = schemas.get(key);
-    if (schema === undefined) {
-      // Read once per collection or Single, not once per snapshot.
-      schema = currentRedactionSchema(scopeKind, slug);
-      schemas.set(key, schema);
+  const languages = new Map<string, Promise<ReadonlySet<string>>>();
+  // Each answer read once: per collection or Single for the schema, per
+  // document for its languages, which takes a read of it in each language.
+  const once = <T>(
+    cache: Map<string, Promise<T>>,
+    key: string,
+    read: () => Promise<T>
+  ) => {
+    let found = cache.get(key);
+    if (found === undefined) {
+      found = read();
+      cache.set(key, found);
     }
+    return found;
+  };
+  return async (version, scopeKind, slug) => {
+    if (version.locale !== null && version.locale !== "") {
+      const readable = await once(
+        languages,
+        `${scopeKind}:${slug}:${version.entryId}`,
+        () =>
+          readableHistoryLocales(
+            scopeKind,
+            slug,
+            version.entryId,
+            user,
+            undefined
+          )
+      );
+      if (!readable.has(version.locale)) return false;
+    }
+    const schema = await once(schemas, `${scopeKind}:${slug}`, () =>
+      currentRedactionSchema(scopeKind, slug)
+    );
     await redactSnapshotForUser(
       version,
       scopeKind,
       slug,
-      readAs.user,
+      user,
       undefined,
-      await schema
+      schema
     );
+    return true;
   };
 }
 
@@ -432,8 +465,10 @@ export async function workingDraftsOf(args: {
     const entryId = String(kept.entry_id);
     const drafts = out.get(entryId) ?? [];
     const line = workingDraftLine(kept);
-    await args.redact?.(line, args.scopeKind, args.scopeSlug);
-    drafts.push(line);
+    const goes = args.redact
+      ? await args.redact({ ...line, entryId }, args.scopeKind, args.scopeSlug)
+      : true;
+    if (goes) drafts.push(line);
     out.set(entryId, drafts);
   }
   return out;
