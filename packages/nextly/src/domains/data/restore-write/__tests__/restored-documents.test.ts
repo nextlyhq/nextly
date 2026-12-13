@@ -651,6 +651,70 @@ describe("where a restored value belongs", () => {
     });
   });
 
+  it("lays a language's rows on the shared rows of the same numeric id, whatever their order", () => {
+    const shaped = restoredDocuments(
+      {
+        ...entry(
+          {
+            stats: [
+              { id: 1, count: 10 },
+              { id: 2, count: 20 },
+            ],
+          },
+          {
+            title: "Hallo",
+            stats: [
+              { id: 2, caption: "Zwei" },
+              { id: 1, caption: "Eins" },
+            ],
+          }
+        ),
+        languages: {
+          en: language({
+            title: "Hello",
+            stats: [
+              { id: 2, caption: "Two" },
+              { id: 1, caption: "One" },
+            ],
+          }),
+          de: language({
+            title: "Hallo",
+            stats: [
+              { id: 2, caption: "Zwei" },
+              { id: 1, caption: "Eins" },
+            ],
+          }),
+        },
+      },
+      LANGUAGES,
+      true,
+      BUCKETS
+    );
+
+    expect(shaped).toEqual({
+      documents: [
+        expect.objectContaining({
+          locale: "en",
+          values: expect.objectContaining({
+            stats: [
+              { id: 1, count: 10, caption: "One" },
+              { id: 2, count: 20, caption: "Two" },
+            ],
+          }),
+        }),
+        expect.objectContaining({
+          locale: "de",
+          values: expect.objectContaining({
+            stats: [
+              { id: 1, count: 10, caption: "Eins" },
+              { id: 2, count: 20, caption: "Zwei" },
+            ],
+          }),
+        }),
+      ],
+    });
+  });
+
   it("keeps requiring a field group's instances to carry a text id", () => {
     const shaped = restoredDocuments(
       {

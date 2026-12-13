@@ -566,7 +566,10 @@ function mergedRows(
 ): Record<string, unknown>[] | undefined {
   if (shared.length !== own.length) return undefined;
   if (!shared.every(isRecord) || !own.every(isRecord)) return undefined;
-  const pairing = rowPairing(shared, own);
+  // By the key each row's translations are stored under (`rowKeyOf`), as
+  // the check of a list's rows reads them: a number a list's own id field
+  // holds pairs a reordered row too.
+  const pairing = rowPairing(shared, own, rowKeyOf);
   const paired = shared.flatMap((_, index) => {
     const at = pairing(index);
     return at === undefined ? [] : [at];
