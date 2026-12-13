@@ -2314,9 +2314,6 @@ export class EmailService extends BaseService {
    *
    * @internal
    */
-  // Reached through the owners' email about AI access, which is handed the
-  // service (`domains/command-door/ai-access-owner-email`).
-  // fallow-ignore-next-line unused-class-member
   async queueInCoreTransaction(
     tx: TransactionContext,
     options: Omit<Parameters<EmailService["send"]>[0], "templateSlug">

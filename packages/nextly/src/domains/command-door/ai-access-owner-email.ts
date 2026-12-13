@@ -6,8 +6,8 @@
  * transaction, so it exists exactly when the change committed, and sent
  * once that transaction has (retried through the job queue as every queued
  * email is). It says who changed it, by name and address, from what to
- * what, when (in UTC and in the site's time zone), on which site, with links
- * to the AI access page and the Activity log.
+ * what, when (in UTC and in the site's time zone), on which site, where in
+ * the admin to set it back, named in words, and a link to the Activity log.
  *
  * Its words are core's own and fixed, never a template an admin can edit:
  * a security notice that anyone holding the email templates could reword or
@@ -27,12 +27,6 @@ import { escapeHtml } from "../email/services/template-engine";
 import { activeStaffAddresses } from "../email/staff-addresses";
 
 import { AI_ACCESS_LEVEL_LABELS, type AIAccessLevel } from "./ai-access-level";
-
-/**
- * The AI access page in the admin, as a path. One place, so the email and
- * any later link agree.
- */
-export const AI_ACCESS_ADMIN_PATH = "/admin/settings/ai-connections";
 
 /** The Activity log in the admin, as a path. */
 const ACTIVITY_LOG_ADMIN_PATH = "/admin/settings/activity-log";
@@ -120,8 +114,9 @@ function siteName(site: OwnerEmailSite): string {
 
 /**
  * The email's words for one change: who, from what to what, when and where,
- * with links to the AI access page and the Activity log where the site has
- * a public origin. Every value is escaped in the HTML, and the subject is
+ * with the setting's place in the admin named in words, and a link to the
+ * Activity log where the site has a public origin. The setting's page has no
+ * link: a security notice never links to a page a site may not have. Every value is escaped in the HTML, and the subject is
  * one line whatever the site's name holds.
  *
  * @experimental
@@ -141,16 +136,12 @@ export function aiAccessChangedMessage(
     `To: ${to}`,
     whenLine(change.at, site.timezone),
     `Site: ${named}`,
-    "If you didn’t expect this change, open AI access to set it back, and check the Activity log for what happened.",
+    "If you didn’t expect this change, set it back in Settings › AI › Access in your admin, and check the Activity log for what happened.",
   ];
   const links =
     site.origin === null
       ? []
       : [
-          {
-            label: "Open AI access",
-            url: `${site.origin}${AI_ACCESS_ADMIN_PATH}`,
-          },
           {
             label: "Open the Activity log",
             url: `${site.origin}${ACTIVITY_LOG_ADMIN_PATH}`,
@@ -230,7 +221,7 @@ export async function ownerEmailAudience(
  * @experimental
  */
 export async function queueOwnerEmails(
-  email: Pick<EmailService, "queueInCoreTransaction">,
+  email: EmailService,
   tx: TransactionContext,
   input: {
     change: OwnerEmailChange & { changeId: string };

@@ -1,7 +1,8 @@
 /**
  * The owners' email about a change of AI access: who changed it by name and
  * address, from what to what, when in UTC and in the site's time zone, which
- * site, and links to the AI access page and the Activity log; no network
+ * site, where in the admin to set it back (in words: no link to a page the
+ * site may not have yet) and a link to the Activity log; no network
  * address; every value escaped in the HTML; a one-line subject. Queued once
  * per owner on the change's transaction, under a key made from the change
  * and the owner.
@@ -9,8 +10,8 @@
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import { describe, expect, it, vi } from "vitest";
 
+import type { EmailService } from "../../email/services/email-service";
 import {
-  AI_ACCESS_ADMIN_PATH,
   aiAccessChangedMessage,
   queueOwnerEmails,
 } from "../ai-access-owner-email";
@@ -24,7 +25,7 @@ const SITE = {
 };
 
 describe("the owners' email about a change of AI access", () => {
-  it("says who, from what, to what, when and where, with both links", () => {
+  it("says who, from what, to what, when and where, naming the setting's place and linking the Activity log", () => {
     const message = aiAccessChangedMessage(
       { from: "off", to: "drafts", at: AT },
       CHANGER,
@@ -39,15 +40,13 @@ describe("the owners' email about a change of AI access", () => {
         "To: Drafts",
         "When: 13 Dec 2026, 18:31 UTC (13 Dec 2026, 23:31, Asia/Karachi)",
         "Site: Acme",
-        "If you didn’t expect this change, open AI access to set it back, and check the Activity log for what happened.",
-        `Open AI access: https://acme.example${AI_ACCESS_ADMIN_PATH}`,
+        "If you didn’t expect this change, set it back in Settings › AI › Access in your admin, and check the Activity log for what happened.",
         "Open the Activity log: https://acme.example/admin/settings/activity-log",
         "You get this because you’re an owner of Acme. Every owner gets an email for every change of AI access.",
       ].join("\n\n")
     );
-    expect(message.html).toContain(
-      `<a href="https://acme.example${AI_ACCESS_ADMIN_PATH}">Open AI access</a>`
-    );
+    // The only link: the Activity log's.
+    expect(message.html.match(/<a /g)).toHaveLength(1);
     expect(message.html).toContain(
       '<a href="https://acme.example/admin/settings/activity-log">Open the Activity log</a>'
     );
@@ -89,7 +88,7 @@ describe("the owners' email about a change of AI access", () => {
       { name: null, origin: null, timezone: null }
     );
     expect(noOrigin.plainText).toContain("Site: your Nextly site");
-    expect(noOrigin.plainText).not.toContain("Open AI access");
+    expect(noOrigin.plainText).not.toContain("Open the Activity log");
     expect(noOrigin.html).not.toContain("<a ");
   });
 
@@ -128,7 +127,9 @@ describe("the owners' email about a change of AI access", () => {
       })
     );
     const tx = {} as TransactionContext;
-    await queueOwnerEmails({ queueInCoreTransaction }, tx, {
+    // Only the one method the queueing calls: anything else would throw.
+    const email = { queueInCoreTransaction } as unknown as EmailService;
+    await queueOwnerEmails(email, tx, {
       change: { from: "off", to: "drafts", at: AT, changeId: "c1" },
       audience: {
         owners: [

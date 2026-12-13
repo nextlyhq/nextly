@@ -23,7 +23,6 @@
 import { z } from "zod";
 
 import { crossSiteSessionWrite } from "../auth/csrf/cross-site-session-write";
-import type { AuthContext } from "../auth/middleware";
 import { actorFromAuthContext } from "../auth/request-actor";
 import { getService } from "../di/service-access";
 import { recordAIAccessChange } from "../domains/command-door/ai-access-activity";
@@ -75,26 +74,6 @@ const LOST_RACE_RETRIES = 3;
  */
 const PERSON_ONLY = { doing: "manage AI access", route: "ai-access" };
 
-/** What each check before a change's write is handed. */
-interface ChangeAttempt {
-  req: Request;
-  auth: AuthContext;
-  change: AIAccessChange;
-}
-
-/**
- * The checks a change passes once the person, the site and the body are
- * known, and before anything is written, in order; each throws its refusal.
- * A step that must come between the request and the write (such as asking
- * the person to confirm who they are before the level is raised) joins this
- * list, and the route keeps its shape. None today: the person's permission,
- * the cross-site check and the body come before it, and the lock and the
- * compare-and-set are the write's own.
- */
-const CHANGE_CHECKS: ReadonlyArray<
-  (attempt: ChangeAttempt) => Promise<void> | void
-> = [];
-
 /**
  * GET /api/ai-access
  *
@@ -127,7 +106,6 @@ export const updateAIAccess = withErrorHandler(async (req: Request) => {
   const parsed = ChangeAIAccess.safeParse(body);
   if (!parsed.success) throw nextlyValidationFromZod(parsed.error);
   const change: AIAccessChange = parsed.data;
-  for (const check of CHANGE_CHECKS) await check({ req, auth, change });
 
   await getCachedNextly();
   const adapter = getService("adapter");
