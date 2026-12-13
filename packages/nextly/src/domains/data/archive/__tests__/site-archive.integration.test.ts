@@ -118,6 +118,26 @@ async function boot(dialect: TestDialect): Promise<Site> {
         slug: "members",
         fields: [text({ name: "name" }), password({ name: "pin" })],
       }),
+      // Kept out of the admin's lists, as a plugin's saved sections are:
+      // still the site's content.
+      defineCollection({
+        slug: "saved-sections",
+        admin: { hidden: true },
+        fields: [text({ name: "label" })],
+      }),
+      // A plugin's own records, closed to every reader but itself.
+      defineCollection({
+        slug: "retired-ids",
+        internal: true,
+        timestamps: false,
+        access: {
+          create: () => false,
+          update: () => false,
+          delete: () => false,
+          read: () => false,
+        },
+        fields: [text({ name: "identity", localized: false })],
+      }),
     ],
     singles: [
       defineSingle({
@@ -128,6 +148,12 @@ async function boot(dialect: TestDialect): Promise<Site> {
       // Never saved: it has no document, and writing the archive must not
       // make one.
       defineSingle({ slug: "about", fields: [text({ name: "story" })] }),
+      // Kept out of the admin's navigation, as a plugin's site code is.
+      defineSingle({
+        slug: "site-code",
+        admin: { hidden: true },
+        fields: [text({ name: "head" })],
+      }),
     ],
   });
   const uploads = await mkdtemp(path.join(tmpdir(), "nextly-archive-media-"));
@@ -182,6 +208,21 @@ async function boot(dialect: TestDialect): Promise<Site> {
     data: { name: "Member", pin: SEEDS.memberPassword },
     overrideAccess: true,
   });
+  await t.nextly.create({
+    collection: "saved-sections",
+    data: { label: "Hero" },
+    overrideAccess: true,
+  });
+  await t.nextly.create({
+    collection: "retired-ids",
+    data: { identity: "card.subtitle" },
+    overrideAccess: true,
+  });
+  await t.nextly.updateSingle({
+    slug: "site-code",
+    data: { head: "<meta name=x>", _overwrite: true },
+    overrideAccess: true,
+  } as never);
   await t.nextly.updateSingle({
     slug: "home",
     data: { headline: "Welcome", _overwrite: true },
@@ -379,6 +420,21 @@ describeEachDialect("a site written as one .nextly file", dialect => {
       languages: { en: { values: { headline: "Welcome" } } },
     });
     expect(read.json.has("singles/about.json")).toBe(false);
+    // Hidden from the admin, and still the site's: a hidden collection, a
+    // collection only its plugin may read, and a hidden Single all go.
+    expect(linesOf(read, "content/saved-sections/")).toEqual([
+      expect.objectContaining({
+        values: expect.objectContaining({ label: "Hero" }),
+      }),
+    ]);
+    expect(linesOf(read, "content/retired-ids/")).toEqual([
+      expect.objectContaining({
+        values: expect.objectContaining({ identity: "card.subtitle" }),
+      }),
+    ]);
+    expect(read.json.get("singles/site-code.json")).toMatchObject({
+      values: { head: "<meta name=x>" },
+    });
     const about = (
       await site.t.getService("singleRegistryService").getAllSingles()
     ).find(record => record.slug === "about");
@@ -390,7 +446,12 @@ describeEachDialect("a site written as one .nextly file", dialect => {
       false
     );
     expect(read.manifest.counts.versions).toBe(0);
-    expect(read.manifest.counts.entries).toEqual({ posts: 2, members: 1 });
+    expect(read.manifest.counts.entries).toEqual({
+      posts: 2,
+      members: 1,
+      "saved-sections": 1,
+      "retired-ids": 1,
+    });
     expect(
       (
         read.json.get("schema/schema.json") as {
@@ -399,7 +460,13 @@ describeEachDialect("a site written as one .nextly file", dialect => {
       ).collections
         .map(each => each.slug)
         .sort()
-    ).toEqual(["archive-items", "members", "posts"]);
+    ).toEqual([
+      "archive-items",
+      "members",
+      "posts",
+      "retired-ids",
+      "saved-sections",
+    ]);
     expect(read.manifest.source.database).toBe(dialect);
     expect(read.manifest.languages).toEqual(LANGUAGES);
   });
