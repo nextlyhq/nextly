@@ -22,12 +22,17 @@
  * `@vercel/functions` as a peer, so a new adapter that attaches its pool is
  * covered without an edit here.
  *
+ * The peer is optional, so the other half matters as much: an app that has
+ * not installed it must still build, and the adapter must still load in its
+ * deployment, leaving the import to fail at connect into a warning. With
+ * `--without-peer` the app is written and checked that way.
+ *
  * Usage, from the repository root:
  *   node scripts/adapter-vercel-trace-app.mjs --packages
  *       print the package directories to build and pack, one per line
- *   node scripts/adapter-vercel-trace-app.mjs <app-dir> <pack-dir>
+ *   node scripts/adapter-vercel-trace-app.mjs <app-dir> <pack-dir> [--without-peer]
  *       write the app, installing the tarballs `pnpm pack` left in <pack-dir>
- *   node scripts/adapter-vercel-trace-app.mjs --verify <app-dir>
+ *   node scripts/adapter-vercel-trace-app.mjs --verify <app-dir> [--without-peer]
  *       check the output of `next build` in <app-dir>
  */
 import {
@@ -42,7 +47,7 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { isCliEntry } from "./cli-entry.mjs";
 
@@ -152,7 +157,7 @@ function peerVersion(adapters) {
   return [...versions][0];
 }
 
-function writeApp(root, appDir, packDir) {
+function writeApp(root, appDir, packDir, withPeer) {
   const manifests = workspaceManifests(root);
   const packed = packagesToPack(manifests);
   const adapters = adaptersWithPeer(manifests);
@@ -170,7 +175,7 @@ function writeApp(root, appDir, packDir) {
     next: "^16",
     react: "^19",
     "react-dom": "^19",
-    [PEER]: peerVersion(adapters),
+    ...(withPeer ? { [PEER]: peerVersion(adapters) } : {}),
     ...Object.fromEntries(adapters.map(a => [a.name, tarball(a)])),
   };
   writeFileSync(
@@ -263,7 +268,72 @@ function adapterDirIn(deployment, appDir, adapter) {
   return dirname(join(deployment, inApp));
 }
 
-function verify(root, appDir) {
+/**
+ * Loads an adapter's ESM entry from the deployment copy: what a function's
+ * first request does. The peer is imported only at connect, so this must
+ * succeed whether or not the app installed it.
+ */
+async function loadAdapterIn(dir) {
+  const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+  const entry = join(dir, manifest.exports["."].import);
+  const loaded = await import(pathToFileURL(entry).href);
+  return Object.keys(loaded).length;
+}
+
+/** Where the peer resolves from a directory, or undefined where it does not. */
+function resolvePeerFrom(require) {
+  try {
+    return require.resolve(PEER_SUBPATH);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The deployed adapter in an app that installed the peer: it resolves the
+ * peer inside the deployment, and the peer exports `attachDatabasePool`.
+ * Returns what is wrong, or undefined.
+ */
+function peerFailure(require, deployment) {
+  const found = resolvePeerFrom(require);
+  if (found === undefined)
+    return `${PEER_SUBPATH} does not resolve from the deployed adapter.`;
+  // The isolation control: a file resolved from outside the copy proves only
+  // that the machine has it, not that the deployment does.
+  if (!isInside(found, deployment))
+    return `${PEER_SUBPATH} resolved to ${found}, outside the deployment copy.`;
+  if (typeof require(found).attachDatabasePool !== "function")
+    return `${PEER_SUBPATH} loaded, but has no attachDatabasePool.`;
+  return undefined;
+}
+
+/**
+ * The deployed adapter in an app that did not install the peer. The fixture's
+ * control: an app meant to lack the peer that resolves it anyway would be
+ * checking the installed case twice.
+ */
+function strayPeerFailure(require) {
+  const stray = resolvePeerFrom(require);
+  return stray === undefined
+    ? undefined
+    : `${PEER_SUBPATH} resolved to ${stray} in an app that was not to install it.`;
+}
+
+/** What is wrong with one deployed adapter, or undefined. */
+async function adapterFailure(deployment, appDir, adapter, withPeer) {
+  const dir = adapterDirIn(deployment, appDir, adapter);
+  try {
+    await loadAdapterIn(dir);
+  } catch (error) {
+    return `the deployed adapter does not load (${error.code ?? error.message}).`;
+  }
+  const require = createRequire(join(dir, "package.json"));
+  return withPeer
+    ? peerFailure(require, deployment)
+    : strayPeerFailure(require);
+}
+
+async function verify(root, appDir, withPeer) {
   const standalone = join(appDir, ".next", "standalone");
   if (!existsSync(standalone))
     throw new Error(
@@ -277,38 +347,18 @@ function verify(root, appDir) {
   rmSync(deployment, { recursive: true, force: true });
   cpSync(standalone, deployment, { recursive: true, verbatimSymlinks: true });
 
-  const adapters = adaptersWithPeer(workspaceManifests(root));
   const failures = [];
-  for (const adapter of adapters) {
-    const dir = adapterDirIn(deployment, appDir, adapter);
-    const require = createRequire(join(dir, "package.json"));
-    let found;
-    try {
-      found = require.resolve(PEER_SUBPATH);
-    } catch (error) {
-      failures.push(
-        `${adapter.name}: ${PEER_SUBPATH} does not resolve from the deployed adapter (${error.code ?? error.message}).`
+  for (const adapter of adaptersWithPeer(workspaceManifests(root))) {
+    const failure = await adapterFailure(deployment, appDir, adapter, withPeer);
+    if (failure === undefined) {
+      console.log(
+        withPeer
+          ? `${adapter.name}: loads, and ${PEER_SUBPATH} resolves inside the deployment and exports attachDatabasePool.`
+          : `${adapter.name}: loads in the deployment of an app without ${PEER}, which it does not resolve.`
       );
-      continue;
+    } else {
+      failures.push(`${adapter.name}: ${failure}`);
     }
-    // The isolation control: a file resolved from outside the copy proves
-    // only that the machine has it, not that the deployment does.
-    if (!isInside(found, deployment)) {
-      failures.push(
-        `${adapter.name}: ${PEER_SUBPATH} resolved to ${found}, outside the deployment copy.`
-      );
-      continue;
-    }
-    const attach = require(found).attachDatabasePool;
-    if (typeof attach !== "function") {
-      failures.push(
-        `${adapter.name}: ${PEER_SUBPATH} loaded, but has no attachDatabasePool.`
-      );
-      continue;
-    }
-    console.log(
-      `${adapter.name}: ${PEER_SUBPATH} resolves inside the deployment and exports attachDatabasePool.`
-    );
   }
   rmSync(deployment, { recursive: true, force: true });
   if (failures.length > 0) {
@@ -319,17 +369,19 @@ function verify(root, appDir) {
 
 if (isCliEntry(import.meta.url)) {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-  const [first, second] = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const withPeer = !args.includes("--without-peer");
+  const [first, second] = args.filter(arg => arg !== "--without-peer");
   if (first === "--packages") {
     for (const m of packagesToPack(workspaceManifests(root)))
       console.log(join("packages", m.dir));
   } else if (first === "--verify" && second) {
-    verify(root, resolve(second));
+    await verify(root, resolve(second), withPeer);
   } else if (first && second && !first.startsWith("--")) {
-    writeApp(root, resolve(first), resolve(second));
+    writeApp(root, resolve(first), resolve(second), withPeer);
   } else {
     console.error(
-      "Usage: node scripts/adapter-vercel-trace-app.mjs --packages | <app-dir> <pack-dir> | --verify <app-dir>"
+      "Usage: node scripts/adapter-vercel-trace-app.mjs --packages | <app-dir> <pack-dir> [--without-peer] | --verify <app-dir> [--without-peer]"
     );
     process.exit(1);
   }
