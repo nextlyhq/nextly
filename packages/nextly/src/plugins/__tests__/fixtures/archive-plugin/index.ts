@@ -1,7 +1,9 @@
 /**
  * Fixture plugins for the archive hook: one that declares how every part of
  * its data goes into and comes out of an archive, and one that keeps a table
- * and declares nothing.
+ * and declares nothing; beside them, one of labelled collections only
+ * (`entriesPlugin`), one that keeps no table (`tablelessPlugin`), and one
+ * whose table is named as `archivePlugin`'s is (`twinPlugin`).
  *
  * `archivePlugin` exercises each part of `contributes.archive` once:
  *
@@ -21,10 +23,8 @@
  * - `undo_fragments`: runtime, carried in backups only; its export is told
  *   the profile and reads nothing for an export.
  * - `archive-items` labelled content with a personal field, a field that
- *   describes this site and an item's id in a text field;
- *   `archive-submissions` personal; `archive-sends` runtime carried in
- *   backups; `archive-plain` labelled nothing; the `archive-site` Single
- *   with a site address.
+ *   describes this site and an item's id in a text field; the
+ *   `archive-site` Single with a site address.
  * - settings keys labelled runtime and personal, a declared secret, and
  *   one key left unlabelled.
  *
@@ -44,6 +44,7 @@ import {
   defineSingle,
   fieldGroup,
   json,
+  password,
   relationship,
   text,
 } from "../../../../config";
@@ -110,24 +111,6 @@ export const items = defineCollection({
     text({ name: "verification" }),
     text({ name: "parentId" }),
   ],
-});
-
-/** What visitors sent: personal, every value. */
-export const submissions = defineCollection({
-  slug: "archive-submissions",
-  fields: [text({ name: "email" })],
-});
-
-/** What a provider answered: runtime, carried in backups only. */
-export const sends = defineCollection({
-  slug: "archive-sends",
-  fields: [text({ name: "reply" })],
-});
-
-/** A collection the plugin labels nothing in: content, as an app's is. */
-export const plain = defineCollection({
-  slug: "archive-plain",
-  fields: [text({ name: "body" })],
 });
 
 /** The plugin's site settings: one address that names this site. */
@@ -404,7 +387,7 @@ export const archivePlugin = definePlugin({
         ({ schema }) => schema.extendTable("users", { columns: loyalty }),
       ],
     },
-    collections: [items, cache, submissions, sends, plain],
+    collections: [items, cache],
     singles: [siteSettings],
     settings: settingsShape,
     fieldTypes: [
@@ -429,8 +412,6 @@ export const archivePlugin = definePlugin({
           siteSpecific: ["verification"],
           references: { parentId: { collection: "archive-items" } },
         },
-        "archive-submissions": { label: "personal" },
-        "archive-sends": { label: "runtime", keptInBackups: true },
       },
       singles: {
         "archive-site": {
@@ -459,6 +440,52 @@ export const archivePlugin = definePlugin({
           noteUsage,
           all.map(note => ({ noteId: note.id, titleLength: note.title.length }))
         );
+      },
+    },
+  },
+});
+
+export const ENTRIES_PLUGIN = "@test/archive-entries";
+
+/** What visitors sent: personal, every value. */
+export const submissions = defineCollection({
+  slug: "archive-submissions",
+  fields: [text({ name: "email" })],
+});
+
+/** What a provider answered: runtime, carried in backups only. */
+export const sends = defineCollection({
+  slug: "archive-sends",
+  fields: [text({ name: "reply" })],
+});
+
+/**
+ * A collection the plugin labels nothing in: content, as an app's is. It has
+ * the Draft/Published lifecycle and a history, so an entry may have a pending
+ * change, and a password, which no archive carries.
+ */
+export const plain = defineCollection({
+  slug: "archive-plain",
+  status: true,
+  versions: true,
+  fields: [text({ name: "body" }), password({ name: "passcode" })],
+});
+
+/**
+ * A plugin of collections only, labelled each a different way: a whole
+ * collection personal, a runtime one carried in backups, and one labelled
+ * nothing.
+ */
+export const entriesPlugin = definePlugin({
+  name: ENTRIES_PLUGIN,
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+  contributes: {
+    collections: [submissions, sends, plain],
+    archive: {
+      collections: {
+        "archive-submissions": { label: "personal" },
+        "archive-sends": { label: "runtime", keptInBackups: true },
       },
     },
   },

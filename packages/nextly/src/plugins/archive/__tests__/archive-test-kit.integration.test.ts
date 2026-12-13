@@ -23,19 +23,31 @@
  * another site with an ID map, again as a run that stopped part-way would,
  * and the rebuild; and an entry's id in a text field rewritten by the field
  * reference the plugin declares.
+ *
+ * And the kit's entries against the site's archive writer's: a collection
+ * labelled nothing, with a draft, a published entry with a pending change and
+ * history, and a password field, must come out of both field for field.
  */
 import { randomUUID } from "node:crypto";
+import { Readable } from "node:stream";
 
 import { asc } from "drizzle-orm";
 import { afterEach, expect, it } from "vitest";
 
 import { getInitializedPluginContext } from "../../../di/register";
+import { bytesOf } from "../../../domains/data/archive/__tests__/helpers/fixture-archive";
+import { openArchive } from "../../../domains/data/archive/read-archive";
+import { writeSiteArchive } from "../../../domains/data/archive/site/site-archive";
+import { VersionsRepository } from "../../../domains/versions/versions-repository";
+import { getMediaStorage } from "../../../storage/storage";
 import { activeExtensionSchema } from "../../../domains/schema/extension/active-schema";
 import type { ReferenceMap } from "../../../domains/data/references/reference-map";
 import {
   archivePlugin,
   ARCHIVE_PLUGIN,
   counters,
+  entriesPlugin,
+  ENTRIES_PLUGIN,
   noHookPlugin,
   notes,
   noteUsage,
@@ -55,6 +67,7 @@ import {
   createTestNextly,
   findSeededSecrets,
   type ArchivePart,
+  type ArchiveTestKit,
   type TestDialect,
   type TestNextly,
 } from "../../../testing";
@@ -71,7 +84,7 @@ async function boot(
 ): Promise<{ t: TestNextly; ctx: PluginContext }> {
   const t = await createTestNextly({
     dialect,
-    plugins: [archivePlugin, noHookPlugin],
+    plugins: [archivePlugin, noHookPlugin, entriesPlugin],
   });
   current = t;
   const ctx = getInitializedPluginContext(ARCHIVE_PLUGIN);
@@ -112,6 +125,68 @@ function part(
   return parts
     .filter(each => each.kind === kind && each.name === name)
     .flatMap(each => each.rows);
+}
+
+/**
+ * The lines of one collection's content parts in the `.nextly` file the
+ * site's archive writer makes of `t`, read back through the archive reader.
+ */
+async function writtenEntries(
+  t: TestNextly,
+  dialect: TestDialect,
+  slug: string,
+  plugins: { name: string; version: string }[],
+  archives: ArchiveTestKit["archives"]
+): Promise<Record<string, unknown>[]> {
+  const written = await writeSiteArchive(
+    {
+      dialect,
+      db: t.adapter,
+      registries: {
+        collections: t.getService("collectionRegistryService"),
+        singles: t.getService("singleRegistryService"),
+        fieldGroups: t.getService("fieldGroupRegistryService"),
+      },
+      entries: t.getService("collectionsHandler"),
+      singles: t.getService("singleEntryService"),
+      mediaStorage: getMediaStorage().getAdapterForCollection("media"),
+      languages: null,
+      logger: t.getService("logger"),
+      plugins: {
+        installed: plugins,
+        archives,
+        contextOf: getInitializedPluginContext,
+      },
+    },
+    {
+      history: true,
+      mediaFiles: false,
+      readAs: { overrideAccess: true },
+      madeBy: null,
+      madeFor: null,
+      site: { siteId: null, environment: "local" },
+    }
+  );
+  const opened = await openArchive(
+    Readable.from([await bytesOf(written.stream)])
+  );
+  const lines: Record<string, unknown>[] = [];
+  for await (const entry of opened.entries()) {
+    if (entry.type !== "lines") continue;
+    for await (const line of entry.lines) {
+      if (entry.part.path.startsWith(`content/${slug}/`)) {
+        lines.push(line as Record<string, unknown>);
+      }
+    }
+  }
+  return lines;
+}
+
+/** Documents in id order, as plain JSON, for comparing two sources of them. */
+function inIdOrder(documents: readonly unknown[]): unknown[] {
+  return (JSON.parse(JSON.stringify(documents)) as { id: string }[]).sort(
+    (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  );
 }
 
 describeEachDialect(
@@ -453,6 +528,93 @@ describeEachDialect(
           { ids: new Map([["media", new Map([["old-media", "new-media"]])]]) }
         )
       ).toEqual({ seal: { image: "new-media", note: "old-media" } });
+    });
+
+    it("holds each entry as the site's archive writer writes it: every status, a pending change and history, never a password", async () => {
+      const t = await createTestNextly({ dialect, plugins: [entriesPlugin] });
+      current = t;
+      const passcodes = {
+        live: seed("live-passcode"),
+        old: seed("old-passcode"),
+      };
+      const published = await t.nextly.create({
+        collection: "archive-plain",
+        data: {
+          body: "Published body",
+          passcode: passcodes.live,
+          status: "published",
+        },
+      });
+      const publishedId = String((published.item as { id: unknown }).id);
+      const draft = await t.nextly.create({
+        collection: "archive-plain",
+        data: { body: "Draft only", status: "draft" },
+      });
+      const draftId = String((draft.item as { id: unknown }).id);
+      // Publishing it began its history. A later version and a change not
+      // published yet, each holding the passcode as a snapshot taken before
+      // the field became a password does.
+      const ref = {
+        scopeKind: "collection" as const,
+        scopeSlug: "archive-plain",
+        entryId: publishedId,
+      };
+      const versions = new VersionsRepository(t.adapter);
+      await versions.insertVersion({
+        ref,
+        versionNo: 50,
+        status: "published",
+        isAutosave: false,
+        snapshot: { body: "Earlier body", passcode: passcodes.old },
+        locale: null,
+      });
+      await versions.upsertWorkingDraft({
+        ref,
+        locale: null,
+        snapshot: { body: "Pending body", passcode: passcodes.old },
+      });
+      const kit = archiveTestKit(t);
+
+      const fromKit = part(
+        (await kit.export({ kind: "export", includePersonal: false })).parts,
+        "collection",
+        "archive-plain"
+      );
+      const fromWriter = await writtenEntries(
+        t,
+        dialect,
+        "archive-plain",
+        [{ name: ENTRIES_PLUGIN, version: entriesPlugin.version }],
+        kit.archives
+      );
+
+      // Both entries, the draft as well as the published one.
+      expect(fromKit.map(each => each.id).sort()).toEqual(
+        [publishedId, draftId].sort()
+      );
+      // The collection is labelled nothing, so the labels take nothing out:
+      // each document is the one the writer writes, field for field.
+      expect(inIdOrder(fromKit)).toEqual(inIdOrder(fromWriter));
+      expect(
+        fromKit.find(each => each.id === publishedId)?.workingDrafts
+      ).toEqual([
+        expect.objectContaining({ snapshot: { body: "Pending body" } }),
+      ]);
+      // No password, live or in a snapshot.
+      expect(
+        found(
+          [
+            {
+              where: "c",
+              plugin: "",
+              kind: "collection",
+              name: "",
+              rows: fromKit,
+            },
+          ],
+          passcodes
+        )
+      ).toEqual([]);
     });
 
     it("hands each plugin's import only its own rows' ids, though two plugins name a table alike", async () => {
