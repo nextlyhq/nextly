@@ -64,10 +64,17 @@ import { lockActivityActor } from "../../audit/activity-actor-lock";
 import { safeValueChanges } from "../../audit/safe-values";
 import { storedInstant } from "../../auth/api-key-expiry-notice";
 import { webhookDisabledAlerts } from "../../notices/webhook-disabled-notice";
+import {
+  openWebhookUrl,
+  sealWebhookUrl,
+  storedUrlPrefix,
+  webhookUrlPrefix,
+} from "../address";
 import type { DeliverTransport } from "../deliver";
 import {
   deliveryFailureAlerts,
   openFailuresOfDelivery,
+  webhookHost,
 } from "../delivery-failed-notice";
 import { toEndpoint, type WebhookEndpointRegistry } from "../endpoint-registry";
 import {
@@ -122,7 +129,13 @@ export interface WebhookSecretInfo {
 export interface WebhookEndpointSummary {
   id: string;
   name: string;
-  url: string;
+  /**
+   * The address's scheme, host and the start of its path, as `secretPrefix`
+   * is the signing secret's. The address itself is stored sealed and never
+   * read back, since it often carries the receiver's key: it is changed by
+   * sending a new one.
+   */
+  urlPrefix: string;
   enabled: boolean;
   eventTypes: WebhookEventSubscription[];
   headers: Record<string, string> | null;
@@ -196,7 +209,7 @@ export interface WebhookSwitchedOff {
 export interface WebhookEndpointState
   extends Pick<
     WebhookEndpointSummary,
-    "id" | "name" | "url" | "enabled" | "failing"
+    "id" | "name" | "urlPrefix" | "enabled" | "failing"
   > {
   switchedOff: Omit<WebhookSwitchedOff, "missedEvents"> | null;
 }
@@ -217,6 +230,7 @@ export interface CreateWebhookEndpointInput {
 
 export interface UpdateWebhookEndpointInput {
   name?: string;
+  /** A new address, which replaces the stored one whole; absent keeps it. */
   url?: string;
   eventTypes?: WebhookEventSubscription[];
   enabled?: boolean;
@@ -245,7 +259,9 @@ type DeliveriesTable =
 interface WebhookRow {
   id: string;
   name: string;
+  /** Sealed (`address.ts`); only delivery and the test send open it. */
   url: string;
+  urlPrefix: string | null;
   enabled: boolean;
   eventTypes: unknown;
   headers: unknown;
@@ -318,6 +334,7 @@ interface StateRow {
   id: unknown;
   name: unknown;
   url: unknown;
+  urlPrefix: unknown;
   enabled: unknown;
   failureCount: unknown;
   failingSince: unknown;
@@ -330,7 +347,10 @@ interface StateRow {
 const STATE_COLUMNS: Array<keyof StateRow> = [
   "id",
   "name",
+  // Read beside the prefix only for a row written before addresses were
+  // sealed, whose prefix is worked out from it (`storedUrlPrefix`).
   "url",
+  "urlPrefix",
   "enabled",
   "failureCount",
   "failingSince",
@@ -383,7 +403,9 @@ function movedFields(
   const json = (value: unknown) => decodedJsonColumn(value, dialect);
   const sentAndStored: Array<[string, unknown, unknown, StoredAs]> = [
     ["name", patch.name, row.name, "text"],
-    ["url", patch.url, row.url, "text"],
+    // The address as it opens, since it is stored sealed; one that cannot be
+    // opened counts as moved by any address sent.
+    ["url", patch.url, openedUrlOf(row), "text"],
     ["eventTypes", patch.eventTypes, json(row.eventTypes), "json"],
     ["enabled", patch.enabled, row.enabled, "flag"],
     ["headers", patch.headers, json(row.headers), "json"],
@@ -394,6 +416,35 @@ function movedFields(
         sent !== undefined && !sameStoredValue(stored, sent, storedAs)
     )
     .map(([name]) => name);
+}
+
+/** A row's address opened, or null when it was sealed with another key. */
+function openedUrlOf(row: Pick<WebhookRow, "url">): string | null {
+  try {
+    return openWebhookUrl(row.url);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A row's address opened to send to. One sealed with another main secret (a
+ * database restored onto a different server) is a state the person can fix
+ * by replacing the address, so it is said as one.
+ */
+function urlToSend(row: Pick<WebhookRow, "url">, id: string): string {
+  const url = openedUrlOf(row);
+  if (url !== null) return url;
+  throw NextlyError.conflict({
+    reason: "state",
+    message:
+      "This endpoint's address could not be read on this server. Replace the address to send to it again.",
+    logContext: {
+      entity: "webhook-endpoint",
+      id,
+      reason: "webhook-url-unreadable",
+    },
+  });
 }
 
 /**
@@ -409,7 +460,11 @@ function updateColumns(
 ): Record<string, unknown> {
   const changes: Record<string, unknown> = { updated_at: now };
   if (patch.name !== undefined) changes.name = patch.name;
-  if (patch.url !== undefined) changes.url = patch.url;
+  // A new address replaces the stored one whole, sealed, with its prefix.
+  if (patch.url !== undefined) {
+    changes.url = sealWebhookUrl(patch.url);
+    changes.url_prefix = webhookUrlPrefix(patch.url);
+  }
   if (patch.eventTypes !== undefined) changes.event_types = patch.eventTypes;
   if (patch.enabled !== undefined) changes.enabled = patch.enabled;
   if (patch.headers !== undefined) changes.headers = patch.headers;
@@ -605,7 +660,11 @@ export class WebhookEndpointService extends BaseService {
                 "and must not point at a private, loopback or cloud-metadata address.",
             },
           ],
-          logContext: { reason: "webhook-url-rejected", url },
+          // The host only: the address can carry the receiver's key.
+          logContext: {
+            reason: "webhook-url-rejected",
+            host: webhookHost(url),
+          },
         });
       }
       throw err;
@@ -716,7 +775,7 @@ export class WebhookEndpointService extends BaseService {
     return {
       id: row.id,
       name: row.name,
-      url: row.url,
+      urlPrefix: storedUrlPrefix(row),
       enabled: row.enabled,
       eventTypes: (Array.isArray(row.eventTypes)
         ? row.eventTypes
@@ -774,7 +833,10 @@ export class WebhookEndpointService extends BaseService {
     const row = {
       id: crypto.randomUUID(),
       name: input.name,
-      url: input.url,
+      // Sealed before it is written: the address often carries the receiver's
+      // key, and only delivery and the test send open it again.
+      url: sealWebhookUrl(input.url),
+      urlPrefix: webhookUrlPrefix(input.url),
       enabled: input.enabled ?? true,
       eventTypes: input.eventTypes,
       filter: null,
@@ -909,7 +971,7 @@ export class WebhookEndpointService extends BaseService {
     return rows.map(row => ({
       id: String(row.id),
       name: String(row.name),
-      url: String(row.url),
+      urlPrefix: storedUrlPrefix(row),
       enabled: row.enabled === true || row.enabled === 1,
       failing: storedFailingMark(row, now),
       switchedOff: switchOffRecord(row),
@@ -1394,6 +1456,10 @@ export class WebhookEndpointService extends BaseService {
     const row = rows[0];
     if (!row) throw this.notFound(id);
 
+    // The address first: a database moved under another main secret has
+    // both it and the signing secrets sealed with the old one, and the address
+    // is what the person can say how to fix.
+    const url = urlToSend(row, id);
     const secrets = this.liveSecretEntries(row).map(entry =>
       decryptWebhookSecret(entry.ciphertext)
     );
@@ -1414,7 +1480,7 @@ export class WebhookEndpointService extends BaseService {
 
     return runEndpointProbe({
       webhookId: id,
-      url: row.url,
+      url,
       headers,
       secrets,
       pingId: options?.pingId ?? crypto.randomUUID(),

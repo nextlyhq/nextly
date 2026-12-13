@@ -90,6 +90,7 @@ function deps(over: Record<string, unknown> = {}) {
       markUnrecordedVerifications: () => Promise.resolve(0),
       bindIssuedTokens: () => Promise.resolve({ bound: 0, removed: 0 }),
       fillExistingNotices: () => Promise.resolve(0),
+      sealStoredWebhookUrls: () => Promise.resolve(0),
       ...rest,
       applyCore: async (...args: unknown[]) => {
         const result = await applyCore(...args);

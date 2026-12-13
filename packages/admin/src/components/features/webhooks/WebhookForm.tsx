@@ -69,6 +69,7 @@ function unavailableToChange(
 const EMPTY_VALUES: WebhookFormValues = {
   name: "",
   url: "",
+  hasSavedUrl: false,
   allEvents: false,
   eventTypes: [],
   headers: [],
@@ -89,6 +90,12 @@ export interface WebhookFormProps {
   /** Names of headers already configured (values are hidden), shown read-only. */
   existingHeaderNames?: string[];
   /**
+   * On edit: the saved address's start (scheme, host, start of path). The
+   * address itself is never sent back, so the field starts empty and a typed
+   * address replaces it.
+   */
+  savedUrlPrefix?: string;
+  /**
    * Save the values. It may answer with a promise of the values the endpoint
    * holds once saved, or `null` when nothing was saved: the form then resets
    * to them, so a save that keeps the page open leaves nothing unsaved.
@@ -106,6 +113,7 @@ export const WebhookForm: React.FC<WebhookFormProps> = ({
   eventTypes,
   eventTypesFailed = false,
   existingHeaderNames,
+  savedUrlPrefix,
   onSubmit,
   isPending,
   submitLabel,
@@ -205,11 +213,22 @@ export const WebhookForm: React.FC<WebhookFormProps> = ({
             render={({ field, fieldState }) => (
               <FieldShell
                 label="Payload URL"
-                description="The HTTPS endpoint that receives signed events."
+                description={
+                  // On edit the saved address is named by its start only: it
+                  // is stored encrypted and never sent back, as a credential
+                  // field here never shows its value.
+                  savedUrlPrefix === undefined
+                    ? "The HTTPS endpoint that receives signed events."
+                    : `Saved address: ${savedUrlPrefix}… It is stored encrypted, so only its start is shown. Enter a new address to replace it.`
+                }
                 error={fieldState.error?.message}
               >
                 <Input
-                  placeholder="https://example.com/webhooks"
+                  placeholder={
+                    savedUrlPrefix === undefined
+                      ? "https://example.com/webhooks"
+                      : "Leave empty to keep the saved address"
+                  }
                   inputMode="url"
                   disabled={isPending}
                   {...field}
