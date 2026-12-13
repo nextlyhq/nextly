@@ -27,20 +27,20 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@modelcontextprotocol/server": "2.4.0"
+    "@modelcontextprotocol/server": "2.5.0"
   },
   "peerDependencies": {
     "nextly": "0.0.2-alpha.87"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/client": "2.5.0",
     "@modelcontextprotocol/ext-tasks": "0.2.3",
     "@nextlyhq/tsconfig": "workspace:*",
     "@types/node": "^22.20.5",
     "nextly": "workspace:*",
-    "tsdown": "^0.23.1",
+    "tsdown": "^0.23.10",
     "typescript": "7.0.2",
-    "vitest": "^5.0.5",
+    "vitest": "^5.1.2",
     "zod": "^4.6.7"
   },
   "engines": {
