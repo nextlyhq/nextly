@@ -192,11 +192,12 @@ async function writeEntries(args: {
       pageSize: ENTRY_PAGE,
     })) {
       const ids = docs.map(doc => String(doc.id));
-      const owners = await ownersOf({
-        db: source.db,
-        table: collection.tableName,
-        ids,
-      });
+      // Who made an entry is never disclosed to a reader who is not trusted
+      // (a read leaves it out for anyone but its maker), so it is read only
+      // for a trusted reader; a person's own read carries no author.
+      const owners = args.options.readAs.overrideAccess
+        ? await ownersOf({ db: source.db, table: collection.tableName, ids })
+        : new Map<string, string | null>();
       const drafts = await workingDraftsOf({
         db: source.db,
         dialect: source.dialect,

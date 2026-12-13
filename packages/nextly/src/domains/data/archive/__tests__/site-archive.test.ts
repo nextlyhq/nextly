@@ -148,6 +148,32 @@ describe("a small site's archive", () => {
   });
 });
 
+describe("who the archive reads as", () => {
+  it("carries each entry's author only for a trusted reader, since a read never tells anyone else", async () => {
+    const { source } = stubSite();
+    const written = await writeSiteArchive(source, {
+      history: false,
+      mediaFiles: false,
+      readAs: { overrideAccess: false, user: { id: "u2" } },
+      madeBy: { kind: "person", id: "u2", name: "Editor" },
+      madeFor: null,
+      site: { siteId: null, environment: "local" },
+      now: () => new Date(MADE_AT),
+    });
+    const files = await tarFiles(await bytesOf(written.stream));
+    const lines = files
+      .find(file => file.name === "content/posts/1.ndjson")!
+      .body.toString("utf8")
+      .trim()
+      .split("\n")
+      .map(line => JSON.parse(line) as { id: string; createdBy: unknown });
+    expect(lines.map(line => [line.id, line.createdBy])).toEqual([
+      ["p1", null],
+      ["p2", null],
+    ]);
+  });
+});
+
 describe("an entry line", () => {
   it("holds every language with its own status, the shared values, the dates and the author", () => {
     const doc = {

@@ -46,6 +46,7 @@ import { LocalStorageAdapter } from "../../../../storage/adapters/local-adapter"
 import { getMediaStorage } from "../../../../storage/storage";
 import { getActiveExtensionSchema } from "../../../schema/extension/active-schema";
 import { contentHashOf } from "../../../media/hash-backfill/content-hash";
+import { VersionsRepository } from "../../../versions/versions-repository";
 import { findSeededSecrets } from "../../secrets/scan";
 import { mediaFilePath } from "../format";
 import { openArchive } from "../read-archive";
@@ -124,6 +125,9 @@ async function boot(dialect: TestDialect): Promise<Site> {
         localized: true,
         fields: [text({ name: "headline" })],
       }),
+      // Never saved: it has no document, and writing the archive must not
+      // make one.
+      defineSingle({ slug: "about", fields: [text({ name: "story" })] }),
     ],
   });
   const uploads = await mkdtemp(path.join(tmpdir(), "nextly-archive-media-"));
@@ -166,6 +170,13 @@ async function boot(dialect: TestDialect): Promise<Site> {
     overrideAccess: true,
   });
   const draftOnly = (draft.item as { id: string }).id;
+  // A change to the published post not published yet: its working draft.
+  await new VersionsRepository(t.adapter).upsertWorkingDraft({
+    ref: { scopeKind: "collection", scopeSlug: "posts", entryId: post },
+    locale: "en",
+    snapshot: { title: CONTENT_MARK, heading: "Hello again" },
+    createdBy: author,
+  });
   await t.nextly.create({
     collection: "members",
     data: { name: "Member", pin: SEEDS.memberPassword },
@@ -351,6 +362,13 @@ describeEachDialect("a site written as one .nextly file", dialect => {
         de: { values: { heading: "Hallo" }, status: "draft" },
       },
     });
+    expect(post?.workingDrafts).toEqual([
+      expect.objectContaining({
+        locale: "en",
+        snapshot: { title: CONTENT_MARK, heading: "Hello again" },
+        createdBy: site.author,
+      }),
+    ]);
     expect(typeof post?.createdAt).toBe("string");
     expect(typeof post?.updatedAt).toBe("string");
     expect(posts.find(line => line.id === site.draftOnly)).toMatchObject({
@@ -360,12 +378,28 @@ describeEachDialect("a site written as one .nextly file", dialect => {
     expect(read.json.get("singles/home.json")).toMatchObject({
       languages: { en: { values: { headline: "Welcome" } } },
     });
+    expect(read.json.has("singles/about.json")).toBe(false);
+    const about = (
+      await site.t.getService("singleRegistryService").getAllSingles()
+    ).find(record => record.slug === "about");
+    expect(await site.t.adapter.select(String(about?.tableName), {})).toEqual(
+      []
+    );
     expect(read.manifest.options.history).toBe(false);
     expect(read.manifest.parts.some(part => part.kind === "versions")).toBe(
       false
     );
     expect(read.manifest.counts.versions).toBe(0);
-    expect(read.manifest.counts.entries).toMatchObject({ posts: 2 });
+    expect(read.manifest.counts.entries).toEqual({ posts: 2, members: 1 });
+    expect(
+      (
+        read.json.get("schema/schema.json") as {
+          collections: Array<{ slug: string }>;
+        }
+      ).collections
+        .map(each => each.slug)
+        .sort()
+    ).toEqual(["archive-items", "members", "posts"]);
     expect(read.manifest.source.database).toBe(dialect);
     expect(read.manifest.languages).toEqual(LANGUAGES);
   });
@@ -374,6 +408,8 @@ describeEachDialect("a site written as one .nextly file", dialect => {
     const read = await archiveOf(site, { history: true, mediaFiles: false });
     const versions = linesOf(read, "versions/posts/");
     expect(versions.length).toBeGreaterThan(0);
+    // The working draft goes with its entry, never into the history.
+    expect(JSON.stringify(versions)).not.toContain("Hello again");
     expect(
       versions.every(
         line => line.entryId === site.post || line.entryId === site.draftOnly

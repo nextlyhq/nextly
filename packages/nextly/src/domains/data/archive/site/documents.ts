@@ -67,6 +67,7 @@ export interface SingleReading {
       depth: number;
       translations: "all";
       translationStatus: boolean;
+      createIfMissing: false;
       overrideAccess?: boolean;
       user?: UserContext;
     }
@@ -252,7 +253,7 @@ export async function* entryPages(args: {
   }
 }
 
-/** A Single's document, or `undefined` when the site has not made it yet. */
+/** A Single's document, or `undefined` when nobody has saved it yet. */
 export async function singleDocument(args: {
   readonly singles: SingleReading;
   readonly slug: string;
@@ -263,9 +264,12 @@ export async function singleDocument(args: {
     depth: 0,
     translations: "all",
     translationStatus: true,
+    // A read must not write: a Single nobody has saved has no document to
+    // carry, and the site it goes to makes its own default.
+    createIfMissing: false,
     ...accessOf(args.readAs),
   });
-  if (answer.statusCode === 404) return undefined;
+  if (answer.success && answer.data === undefined) return undefined;
   if (!answer.success || !isRecord(answer.data)) {
     throw readRefused(args.slug, answer);
   }

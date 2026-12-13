@@ -291,7 +291,7 @@ export function stubSite(): {
                   },
                 },
               }
-            : { success: false, statusCode: 404 }
+            : { success: true, statusCode: 200 }
         ),
     },
     mediaStorage: {
