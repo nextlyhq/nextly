@@ -324,6 +324,21 @@ describe("readChunk", () => {
       readChunk("static/chunks/m.js", more, mapFor(more, [], []))
     ).toThrow(/something other than a module factory/);
   });
+
+  // Each differs from the wrapper in one respect, so each is read as an
+  // element in its own right, which is not a module factory.
+  it.each([
+    ["is passed an argument", `(a=>{"use strict";return[21,e=>{}]})(1)`],
+    ["is not a function written in place", `wrap()`],
+    ["has no block body", `(()=>[21,e=>{}])()`],
+    ["throws the list", `(()=>{"use strict";throw[21,e=>{}]})()`],
+    ["returns something other than a list", `(()=>{"use strict";return list})()`],
+  ])("refuses a call that %s", (_, call) => {
+    const chunk = `${PUSH}${call}]);`;
+    expect(() =>
+      readChunk("static/chunks/n.js", chunk, mapFor(chunk, [], []))
+    ).toThrow(/something other than a module factory/);
+  });
 });
 
 // ---------------------------------------------------------------------------

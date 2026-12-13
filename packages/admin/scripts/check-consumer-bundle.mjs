@@ -280,18 +280,23 @@ function flatten(elements, into = []) {
  */
 function strictModuleList(node) {
   if (node?.type !== "CallExpression" || node.arguments.length > 0) return null;
-  let callee = node.callee;
-  while (callee.type === "ParenthesizedExpression") callee = callee.expression;
-  if (!FUNCTIONS.has(callee.type) || callee.body?.type !== "BlockStatement") {
-    return null;
-  }
-  const statements = callee.body.body.filter(statement => !statement.directive);
+  const statements = blockOf(node.callee).filter(
+    statement => !statement.directive
+  );
   const [only] = statements;
-  return statements.length === 1 &&
-    only.type === "ReturnStatement" &&
-    only.argument?.type === "ArrayExpression"
-    ? only.argument
-    : null;
+  const returned =
+    statements.length === 1 && only.type === "ReturnStatement"
+      ? only.argument
+      : null;
+  return returned?.type === "ArrayExpression" ? returned : null;
+}
+
+/** The statements of a function written with a block body, or none for anything else. */
+function blockOf(node) {
+  let callee = node;
+  while (callee.type === "ParenthesizedExpression") callee = callee.expression;
+  const block = FUNCTIONS.has(callee.type) ? callee.body : null;
+  return block?.type === "BlockStatement" ? block.body : [];
 }
 
 /**
