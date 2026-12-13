@@ -3,7 +3,7 @@
  * them, so the gate can refuse a person who may not before the command reads or writes anything.
  *
  * A system permission is the grant the admin's own route asks for the same work, taken from the
- * one policy both read (`SYSTEM_WRITE_POLICY`, `WEBHOOK_DRAIN_GRANT`), so the two never disagree;
+ * one policy both read (`SYSTEM_WRITE_POLICY`), so the two never disagree;
  * a collection's or a Single's is asked through the access gate, its code-defined rule included
  * (`permitted.ts`). The two workflow
  * commands are judged per collection and Single by the commands themselves, since what they may
@@ -18,7 +18,6 @@
  */
 import {
   SYSTEM_WRITE_POLICY,
-  WEBHOOK_DRAIN_GRANT,
   type SystemPermission,
 } from "../../domains/auth/system-write-policy";
 import type { AccessOperation } from "../../services/access/types";
@@ -84,23 +83,10 @@ function restoreNeeds(options: CommandOptions, run: RunFacts): CommandNeed[] {
   ];
 }
 
-/**
- * What the admin's job routes ask of whoever reports or runs background work: there is no read
- * permission of its own (`api/jobs-list-route.ts`).
- */
-const BACKGROUND_WORK = system({
-  action: "manage",
-  resource: "background-jobs",
-});
-
 /** Each command that acts as a person, by its words, and what it needs. */
 export const COMMAND_NEEDS: Readonly<
   Record<string, (options: CommandOptions, run: RunFacts) => CommandNeed[]>
 > = {
-  // Plugins' durable event deliveries are background work: reported and abandoned by whoever
-  // manages it in the admin.
-  "events abandon": () => [BACKGROUND_WORK],
-  "events report": () => [BACKGROUND_WORK],
   "i18n:restore": restoreNeeds,
   // Removing thumbnails and sizes deletes media files; reindexing rewrites the media records.
   "media orphans": () => [system(SYSTEM_WRITE_POLICY.media.delete)],
@@ -108,8 +94,6 @@ export const COMMAND_NEEDS: Readonly<
   "media reindex-usage": () => [system(SYSTEM_WRITE_POLICY.media.update)],
   // Stores admin thumbnails and records them on media items: an update.
   "media make-thumbnails": () => [system(SYSTEM_WRITE_POLICY.media.update)],
-  // The retention pass the admin's drain route runs, held to that route's grant.
-  "webhooks:prune": () => [system(WEBHOOK_DRAIN_GRANT)],
   // Judged per collection and Single by the commands themselves.
   "workflow:move-stranded": () => [],
   "workflow:stranded": () => [],

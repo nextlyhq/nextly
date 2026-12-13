@@ -260,14 +260,16 @@ async function nextly(args: string[]): Promise<{ code: number; out: string }> {
   vi.spyOn(console, "log").mockImplementation(keep);
   vi.spyOn(console, "error").mockImplementation(keep);
   vi.spyOn(console, "warn").mockImplementation(keep);
-  vi.spyOn(process.stdout, "write").mockImplementation(chunk => {
+  // Each write's callback is called, as a stream calls it once written: a command built from the
+  // operation list waits for its output to be handed on before it ends.
+  const written = (chunk: unknown, ...rest: unknown[]) => {
     keep(chunk);
+    const done = rest.find(each => typeof each === "function");
+    if (typeof done === "function") (done as () => void)();
     return true;
-  });
-  vi.spyOn(process.stderr, "write").mockImplementation(chunk => {
-    keep(chunk);
-    return true;
-  });
+  };
+  vi.spyOn(process.stdout, "write").mockImplementation(written);
+  vi.spyOn(process.stderr, "write").mockImplementation(written);
   // The first exit ends a real process, whatever a command's own catch would do with the throw
   // that stands in for it here.
   const exits: (number | undefined)[] = [];
@@ -391,7 +393,7 @@ describe.each(getConfiguredTestDialects())(
       expect(await db.select().from(nextlyI18nArchive)).toHaveLength(1);
     });
 
-    it("webhooks:prune --accept-data-loss is refused for an editor who may update webhooks, deleting nothing", async () => {
+    it("webhooks prune --accept-data-loss is refused for an editor who may update webhooks, deleting nothing", async () => {
       loaded.config = defineConfig({ collections: [] });
       const n = await boot(dialect, { collections: [] });
       await people(n, [["update", "webhooks"]]);
@@ -424,7 +426,7 @@ describe.each(getConfiguredTestDialects())(
         (await n.adapter.select("nextly_events", {})).length;
       expect(await events()).toBe(1);
 
-      const refused = await nextly(["webhooks:prune", "--accept-data-loss"]);
+      const refused = await nextly(["webhooks", "prune", "--accept-data-loss"]);
 
       expect(refused.code, refused.out).toBe(2);
       expect(refused.out).toContain("LOCAL_OWNER_NOT_SUPER_ADMIN");

@@ -27,7 +27,6 @@ import { registerCodemodsCommand } from "./commands/codemods.command";
 import { registerCreateAdminCommand } from "./commands/create-admin.command";
 // What: import the renamed one-shot sync command.
 import { registerDbSyncCommand } from "./commands/db-sync.command";
-import { registerEventsCommand } from "./commands/events.command";
 import { registerGenerateManifestCommand } from "./commands/generate-manifest.command";
 import { registerGenerateTypesCommand } from "./commands/generate-types.command";
 import { registerGenerateWidgetCommand } from "./commands/generate-widget.command";
@@ -52,10 +51,8 @@ import { registerPluginsCommand } from "./commands/plugins.command";
 import { registerPruneCommand } from "./commands/prune.command";
 import { registerRepairColumnsCommand } from "./commands/repair-columns.command";
 import { registerSetupTokenCommand } from "./commands/setup-token.command";
-import { registerTelemetryCommand } from "./commands/telemetry.command";
 import { registerUpgradeCommand } from "./commands/upgrade.command";
 import { createUsersCommand } from "./commands/users-create.command";
-import { registerWebhooksPruneCommand } from "./commands/webhooks-prune.command";
 import { registerWhoamiCommand } from "./commands/whoami.command";
 import { registerWorkflowStrandedCommands } from "./commands/workflow-stranded.command";
 import { createContext, type CommandContext } from "./context";
@@ -295,8 +292,6 @@ function registerCommands(program: Command): void {
   registerMigrateResolveCommand(program); // Plan C3 — recovery command
   registerPruneCommand(program); // P2b — drop orphaned plugin/code schema (D14)
   registerRepairColumnsCommand(program, createContext); // report columns whose type or nullability differs from their field
-  registerWebhooksPruneCommand(program); // manual webhook-queue retention pass
-  registerEventsCommand(program); // report and abandon plugins' durable event deliveries
   // Lists and moves documents in a workflow stage that no longer exists.
   registerWorkflowStrandedCommands(program);
   registerSetupTokenCommand(program, createContext); // replace or generate the production setup token
@@ -323,9 +318,6 @@ function registerCommands(program: Command): void {
 
   // Plugin introspection (D48) — `nextly plugins list` / `info`.
   registerPluginsCommand(program);
-
-  // Telemetry sub-command (status/enable/disable/reset)
-  registerTelemetryCommand(program);
 
   // Who the command line acts as on this project's database, and choosing them (experimental).
   registerWhoamiCommand(program);

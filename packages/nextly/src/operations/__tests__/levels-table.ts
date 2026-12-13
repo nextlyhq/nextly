@@ -30,8 +30,79 @@ export interface LevelsRow {
   readonly chatExposed: boolean;
 }
 
-/** Core's rows, by operation ID. Empty while core's list is. */
-export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {};
+/** Removes nothing, changes nothing more when run twice, reaches nothing outside, spends no AI. */
+const PLAIN = {
+  destroys: false,
+  idempotent: true,
+  outside: false,
+  spendsAi: false,
+} as const;
+
+/** Core's rows, by operation ID. */
+export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
+  // Lists the durable deliveries that need an operator: reads only.
+  "events.list": {
+    level: "read",
+    alwaysAllow: true,
+    raises: [],
+    effects: PLAIN,
+    doors: ["local"],
+    chatExposed: false,
+  },
+  // Gives a delivery up for good: nothing puts it back in line, though its record is kept.
+  "events.abandon": {
+    level: "critical",
+    alwaysAllow: true,
+    raises: [],
+    effects: PLAIN,
+    doors: ["local"],
+    chatExposed: false,
+  },
+  // Says whether this machine sends usage data: reads only the environment and its setting.
+  "telemetry.status": {
+    level: "read",
+    alwaysAllow: true,
+    raises: [],
+    effects: PLAIN,
+    doors: ["local"],
+    chatExposed: false,
+  },
+  // Turn this machine's usage data on or off: the other one puts it back.
+  "telemetry.enable": {
+    level: "change",
+    alwaysAllow: true,
+    raises: [],
+    effects: PLAIN,
+    doors: ["local"],
+    chatExposed: false,
+  },
+  "telemetry.disable": {
+    level: "change",
+    alwaysAllow: true,
+    raises: [],
+    effects: PLAIN,
+    doors: ["local"],
+    chatExposed: false,
+  },
+  // Replaces the anonymous ID for good, so it destroys, and each run makes a new one.
+  "telemetry.reset": {
+    level: "change",
+    alwaysAllow: true,
+    raises: [],
+    effects: { ...PLAIN, destroys: true, idempotent: false },
+    doors: ["local"],
+    chatExposed: false,
+  },
+  // Deletes aged webhook events and finished deliveries for good.
+  "webhooks.prune": {
+    level: "critical",
+    alwaysAllow: true,
+    raises: [],
+    effects: { ...PLAIN, destroys: true },
+    doors: ["local"],
+    chatExposed: false,
+  },
+};
 
 /**
  * The operations that may run in a deploy pipeline, stated a second time and
@@ -69,13 +140,18 @@ export const MAINTENANCE_ROWS: readonly string[] = [
 ];
 
 /**
- * Project work, touching files in the project and no site data: types,
- * migration files, schema pull, widgets and adding plugins.
+ * Project work, touching files in the project, or this machine's own
+ * settings, and no site data: types, migration files, schema pull, widgets,
+ * adding plugins and the usage-data setting.
  */
 export const PROJECT_ROWS: readonly string[] = [
   "migrations.create",
   "plugins.add",
   "schema.pull",
+  "telemetry.disable",
+  "telemetry.enable",
+  "telemetry.reset",
+  "telemetry.status",
   "types.check",
   "types.generate",
   "widgets.new",

@@ -15,6 +15,12 @@ import type { Command } from "commander";
 
 import { NextlyError } from "../../errors/nextly-error";
 import type { Door, OperationDefinition } from "../../operations/definition";
+import {
+  DATABASE_LINE,
+  declareFirstLine,
+  ownLine,
+  type FirstLine,
+} from "../first-line";
 import { lazyAction } from "../lazy-action";
 import {
   declareBuiltCommandKind,
@@ -49,6 +55,20 @@ const CLI_DOORS: ReadonlySet<Door> = new Set<Door>(["local", "deploy", "site"]);
 /** Whether the CLI reaches `operation` through any of its doors. */
 function onCliDoor(operation: Pick<BuiltOperation, "doors">): boolean {
   return operation.doors.some(door => CLI_DOORS.has(door));
+}
+
+/**
+ * Project work opens no database, so its first line is its own text, printed once it has run;
+ * only a warning Node prints while the runner loads is not taken for it. Any other operation
+ * reaches the site's database, which its first line names (`● local · …`) before anything loads.
+ */
+const PROJECT_FIRST_LINE = ownLine(/^(?!\(node:\d+\) )/);
+
+/** The first line a built command starts with, from its operation's permission. */
+function firstLineOf(operation: Pick<BuiltOperation, "permission">): FirstLine {
+  return operation.permission?.kind === "project"
+    ? PROJECT_FIRST_LINE
+    : DATABASE_LINE;
 }
 
 /** The operation each built command runs, by its command, old names and lasting forms included. */
@@ -144,6 +164,8 @@ function declareLeaf<Op extends BuiltOperation>(
   builtOperations.set(command, operation);
   // What the command line's local owner rule holds the run to, from the declaration.
   declareBuiltCommandKind(command, operationCommandKind(operation));
+  // The line the run starts with, before its code loads (`first-line.ts`).
+  declareFirstLine(command, firstLineOf(operation));
   // Before the operation's own flags, so no field of its input takes `--site`.
   declareSiteFlag(command);
   addOperationFlags(command, operation);

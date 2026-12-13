@@ -30,6 +30,11 @@ export const READ_ENTITIES: ReadonlyArray<readonly string[]> = [
     "why",
   ],
   ["media", "reindex-usage"],
+  // Built from the operation list, whose runner reads the app's entities before it opens the
+  // database, and refuses with no configuration.
+  ["events", "list"],
+  ["events", "abandon", "--subscriber", "@acme/x:y"],
+  ["webhooks", "prune"],
   ["repair-columns"],
   ["generate:types", "--check"],
   ["db:sync", "--demote", "notes"],
@@ -49,7 +54,6 @@ export const LOAD_CONFIGURATION: ReadonlyArray<readonly string[]> = [
   ["users:create-admin", "--email", "a@example.com", "--name", "Ada"],
   ["users", "create", "--role", "admin", "--email", "a@example.com"],
   ["users", "create-admin", "--email", "a@example.com"],
-  ["webhooks:prune"],
   ["setup-token"],
   ["permissions:cleanup"],
   ["media", "orphans"],
@@ -66,8 +70,8 @@ export const NOT_CHECKED: ReadonlyMap<string, string> = new Map([
   ["init", "writes a project's first configuration"],
   ["generate:widget", "writes a widget's files, reading no configuration"],
   ["generate:schema", "a placeholder that does nothing"],
-  ["events report", "reads the event tables alone"],
-  ["events abandon", "writes the event tables alone"],
+  ["events report", "an old name of `events list`, which is checked"],
+  ["webhooks:prune", "an old name of `webhooks prune`, which is checked"],
   ["i18n:convert-zoned-dates", "reads what the database records alone"],
   ["upgrade", "runs other commands, each checked as itself"],
   [

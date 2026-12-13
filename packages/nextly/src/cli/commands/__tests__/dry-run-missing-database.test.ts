@@ -24,12 +24,7 @@ afterEach(() => {
 });
 
 describe("a dry run against a SQLite file that is not there", () => {
-  it.each([
-    ["migrate"],
-    ["migrate:down"],
-    ["migrate:baseline"],
-    ["webhooks:prune"],
-  ])(
+  it.each([["migrate"], ["migrate:down"], ["migrate:baseline"]])(
     "%s --dry-run names it and makes nothing",
     async command => {
       const project = mkdtempSync(join(tmpdir(), "nextly-dry-missing-db-"));
@@ -46,6 +41,29 @@ describe("a dry run against a SQLite file that is not there", () => {
       expect(run.stdout).toContain(
         "A real run would refuse: The database does not exist"
       );
+      expect(existsSync(join(project, "data"))).toBe(false);
+      expect(folderSnapshot(project)).toEqual(before);
+    },
+    NEXTLY_RUN_TIMEOUT
+  );
+
+  it(
+    "webhooks prune --dry-run, built from its operation, refuses naming it and makes nothing",
+    async () => {
+      const project = mkdtempSync(join(tmpdir(), "nextly-dry-missing-db-"));
+      projects.push(project);
+      writeFileSync(join(project, "nextly.config.ts"), "export default {};\n");
+      const before = folderSnapshot(project);
+
+      const run = await runNextly(["webhooks", "prune", "--dry-run"], project, {
+        DB_DIALECT: "sqlite",
+        DATABASE_URL: `file:${join(project, "data/app.db")}`,
+      });
+
+      // The run path opens a dry run's database read-only and ends one that is not there as a
+      // run that could not run.
+      expect(run.status, run.stdout + run.stderr).toBe(1);
+      expect(run.stderr).toContain("The database does not exist");
       expect(existsSync(join(project, "data"))).toBe(false);
       expect(folderSnapshot(project)).toEqual(before);
     },

@@ -17,7 +17,10 @@ import { COMPONENT_MAP_CHECK_EXIT } from "../commands/component-map-check-comman
 import { COMMAND_EXIT_CODES } from "../exit-codes";
 import { createProgram } from "../program";
 
-import { commandAt, commandPaths } from "./helpers/answer-only-invocations";
+import {
+  commandAt,
+  handRegisteredPaths,
+} from "./helpers/answer-only-invocations";
 
 const SHARED =
   "0 done or nothing to do · 1 failed or refused · 4 stopped by the start-up probe (NEXTLY_STARTUP_PROBE is set) · 130 interrupted";
@@ -37,14 +40,11 @@ const OWN: Record<string, string[]> = {
   ],
   ...Object.fromEntries(
     [
-      "events abandon",
-      "events report",
       "i18n:restore",
       "media make-thumbnails",
       "media orphans",
       "media reindex-usage",
       "media remove-sizes",
-      "webhooks:prune",
       "workflow:move-stranded",
       "workflow:stranded",
     ].map(name => [
@@ -123,8 +123,6 @@ const MAY_CONNECT = new Set([
   "add",
   "build",
   "db:sync",
-  "events abandon",
-  "events report",
   "i18n:convert-zoned-dates",
   "i18n:restore",
   "media make-thumbnails",
@@ -150,7 +148,6 @@ const MAY_CONNECT = new Set([
   "users create-admin",
   "users:clear-plaintext-passwords",
   "users:create-admin",
-  "webhooks:prune",
   "whoami",
   "workflow:move-stranded",
   "workflow:stranded",
@@ -184,7 +181,9 @@ function printedHelp(command: Command): string {
 }
 
 const program = createProgram();
-const paths = commandPaths(program).map(path => path.join(" "));
+// A command built from the operation list ends its help with its operation's codes, which
+// `render/__tests__/exit-codes.test.ts` holds.
+const paths = handRegisteredPaths(program).map(path => path.join(" "));
 
 describe("every command's help ends with its exit codes", () => {
   it("reads a command list that is there", () => {

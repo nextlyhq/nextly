@@ -7,11 +7,17 @@
  * `../__tests__/levels-table.ts` holds a row for every operation listed here,
  * so adding one without stating its level, effects and doors fails the tests.
  *
- * No core operation is declared yet, so the list is empty.
- *
  * @module operations/core
  * @experimental
  */
 import type { OperationDefinition } from "../definition";
 
-export const CORE_OPERATIONS: readonly OperationDefinition[] = [];
+import { EVENTS_OPERATIONS } from "./events";
+import { TELEMETRY_OPERATIONS } from "./telemetry";
+import { WEBHOOKS_OPERATIONS } from "./webhooks";
+
+export const CORE_OPERATIONS: readonly OperationDefinition[] = [
+  ...EVENTS_OPERATIONS,
+  ...TELEMETRY_OPERATIONS,
+  ...WEBHOOKS_OPERATIONS,
+];

@@ -108,6 +108,11 @@ export const OPERATIONS_WITHOUT_PERMISSION: Readonly<
   "migrations.create": "project",
   "plugins.add": "project",
   "schema.pull": "project",
+  // This machine's own usage-data setting: read or changed with no site data reached.
+  "telemetry.disable": "project",
+  "telemetry.enable": "project",
+  "telemetry.reset": "project",
+  "telemetry.status": "project",
   "types.check": "project",
   "types.generate": "project",
   "widgets.new": "project",

@@ -16,7 +16,11 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { addOperationCommands, type BuiltOperation } from "../build";
-import { commandInput, INPUT_FLAG_HELP } from "../input-flags";
+import {
+  ARGUMENT_KEYWORD,
+  commandInput,
+  INPUT_FLAG_HELP,
+} from "../input-flags";
 
 /** An operation with `words` and `input`, declaring nothing else that adds a flag unless `more` does. */
 function op(
@@ -207,5 +211,71 @@ describe("the input a run was given", () => {
       { from: "user" }
     );
     expect(given).toEqual([{ anything: 1 }]);
+  });
+});
+
+describe("an argument and a flag that may take a value", () => {
+  /** An abandon that takes its delivery as a word, a subscriber as a flag, and a consent. */
+  const ABANDON = op(
+    ["deliveries", "abandon"],
+    z.object({
+      deliveryId: z
+        .string()
+        .optional()
+        .meta({ [ARGUMENT_KEYWORD]: true }),
+      subscriber: z.string().optional(),
+      acceptDataLoss: z.union([z.boolean(), z.string()]).optional(),
+    })
+  );
+  /** A restore whose entity is a required word. */
+  const RESTORE = op(
+    ["archives", "restore"],
+    z.object({ slug: z.string().meta({ [ARGUMENT_KEYWORD]: true }) })
+  );
+
+  it("declares a marked field as a word after the command, not a flag", () => {
+    const { program } = built([ABANDON, RESTORE]);
+    const abandon = at(program, ["deliveries", "abandon"]);
+    expect(
+      abandon.registeredArguments.map(a => [a.name(), a.required])
+    ).toEqual([["delivery-id", false]]);
+    expect(flagsOf(abandon)).not.toContain("--delivery-id");
+    expect(
+      at(program, ["archives", "restore"]).registeredArguments.map(a => [
+        a.name(),
+        a.required,
+      ])
+    ).toEqual([["slug", true]]);
+  });
+
+  it("puts the word typed into the input under its field", async () => {
+    const { program, given } = built([ABANDON]);
+    await program.parseAsync(["deliveries", "abandon", "d-1"], {
+      from: "user",
+    });
+    expect(given).toEqual([{ deliveryId: "d-1" }]);
+  });
+
+  it("takes a yes/no-or-text field's flag alone for yes, or with a value", async () => {
+    const { program, given } = built([ABANDON]);
+    await program.parseAsync(
+      ["deliveries", "abandon", "--subscriber", "s", "--accept-data-loss"],
+      { from: "user" }
+    );
+    await program.parseAsync(
+      [
+        "deliveries",
+        "abandon",
+        "--subscriber",
+        "s",
+        "--accept-data-loss",
+        "nextly_events",
+      ],
+      { from: "user" }
+    );
+    expect(given).toEqual([
+      { subscriber: "s", acceptDataLoss: true },
+      { subscriber: "s", acceptDataLoss: "nextly_events" },
+    ]);
   });
 });

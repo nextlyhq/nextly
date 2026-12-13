@@ -51,8 +51,10 @@ export type CommandKind =
   | "self";
 
 /**
- * Every command, by the words that name it after `nextly`. A group that only leads to other
- * commands is setup: run alone, it prints its help.
+ * Every command registered by hand, by the words that name it after `nextly`. A group that only
+ * leads to other commands is setup: run alone, it prints its help. A command built from the
+ * operation list, and a group the list made for it, is not named here: its kind comes from its
+ * operation's declaration (`operationCommandKind`).
  */
 export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   add: "setup",
@@ -60,9 +62,6 @@ export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   codemods: "setup",
   "codemods run": "setup",
   "db:sync": "setup",
-  events: "setup",
-  "events abandon": "person",
-  "events report": "person",
   "generate:manifest": "setup",
   "generate:schema": "setup",
   "generate:types": "setup",
@@ -96,11 +95,6 @@ export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   prune: "super-admin",
   "repair-columns": "setup",
   "setup-token": "setup",
-  telemetry: "setup",
-  "telemetry disable": "setup",
-  "telemetry enable": "setup",
-  "telemetry reset": "setup",
-  "telemetry status": "setup",
   upgrade: "setup",
   // Makes the first administrator, so it runs before one exists; a group that only leads to it is
   // setup too.
@@ -109,7 +103,6 @@ export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   "users create-admin": "setup",
   "users:clear-plaintext-passwords": "super-admin",
   "users:create-admin": "setup",
-  "webhooks:prune": "person",
   // Says who the command line acts as, or why no one, and chooses: it must answer, and replace a
   // choice that can no longer act, so it resolves the person itself.
   whoami: "self",

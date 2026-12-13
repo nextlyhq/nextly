@@ -1,20 +1,19 @@
 /**
- * Unit coverage for the `nextly webhooks:prune` glue. The pruning engine itself
- * is covered by `domains/webhooks/prune.test.ts` and the retention integration
- * suite; here we pin the branches unique to the command: a disabled retention
- * policy short-circuits before opening a database connection, and a pass that
- * deletes takes the data-loss consent, with this release's grace for a run
- * that cannot be asked.
+ * Unit coverage for `nextly webhooks prune`, the operation (old name `webhooks:prune`). The
+ * pruning engine itself is covered by `domains/webhooks/prune.test.ts` and the retention
+ * integration suite; here we pin the branches unique to the command: a disabled retention policy
+ * removes nothing and says so, and a pass that deletes takes the data-loss consent, with this
+ * release's grace for a run that cannot be asked. Its plan, which a dry run returns, is a dry
+ * pass and asks nothing. Called as the run path calls them, on a site handed its database.
  *
- * @module cli/commands/webhooks-prune.test
+ * @module operations/core/webhooks/__tests__/webhooks-prune.test
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { setNonInteractive } from "../../domains/schema/migrate/can-prompt";
-import type { CommandContext } from "../program";
-
-import { runWebhooksPruneCommand } from "./webhooks-prune";
+import { setNonInteractive } from "../../../../domains/schema/migrate/can-prompt";
+import type { OperationRunContext } from "../../../definition";
+import { WEBHOOKS_OPERATIONS } from "../index";
 
 const retention = vi.hoisted(() => ({
   policy: null as null | Record<string, unknown>,
@@ -36,62 +35,51 @@ vi.mock("@clack/prompts", () => ({
   isCancel: () => false,
 }));
 
-vi.mock("../utils/adapter", () => ({
-  validateDatabaseEnv: vi.fn(() => ({
-    valid: true,
-    dialect: "sqlite",
-    databaseUrl: "memory",
-  })),
-  createCliAdapter: vi.fn(async () => ({
-    getCapabilities: () => ({ dialect: "sqlite" }),
-    setTableResolver: () => {},
-    disconnect: async () => {},
-  })),
-  // The dry run's read-only open, which answers the same stand-in.
-  openCommandAdapter: vi.fn(async () => ({
-    getCapabilities: () => ({ dialect: "sqlite" }),
-    setTableResolver: () => {},
-    disconnect: async () => {},
-  })),
+// The site's database, and its configuration with the retention policy each test sets.
+const database = vi.hoisted(() => ({ name: "the site's database" }));
+vi.mock("../../site-database", () => ({
+  siteDatabase: () => database,
+  siteConfig: () => ({ webhookRetention: retention.policy }),
 }));
 
-vi.mock("../utils/config-loader", () => ({
-  loadConfig: vi.fn(async () => ({
-    config: { webhookRetention: retention.policy },
-  })),
-}));
-
-vi.mock("../../domains/webhooks/prune", () => ({
+vi.mock("../../../../domains/webhooks/prune", () => ({
   pruneWebhookData: prunePass,
 }));
 
-import { createCliAdapter, openCommandAdapter } from "../utils/adapter";
+const op = WEBHOOKS_OPERATIONS[0];
 
-class Exited extends Error {
-  constructor(readonly code: number | undefined) {
-    super(`exit ${String(code)}`);
-  }
-}
+/** A run on the person's machine, handed the site. */
+const CONTEXT = {
+  door: "local",
+  access: { kind: "person", person: { id: "u-1", name: "Sara" } },
+  site: { nextly: {} },
+  plan: null,
+} as unknown as OperationRunContext;
 
-function fakeContext() {
-  const lines: string[] = [];
-  const push = (m: string) => lines.push(m);
-  const logger = {
-    header: vi.fn(),
-    info: vi.fn(push),
-    warn: vi.fn(push),
-    error: vi.fn(push),
-    success: vi.fn(push),
-    getOptions: () => ({ noColor: true }),
-  };
-  return { lines, context: { logger } as unknown as CommandContext };
-}
-
-/** Runs the command; its error, when it ends with one, is returned rather than thrown. */
+/**
+ * Runs the operation as the run path runs it (its plan, for a dry run, else its run), with what
+ * it says on the way and the lines a person then reads; its error, when it ends with one, is
+ * returned rather than thrown.
+ */
 async function run(options: Record<string, unknown>) {
-  const { lines, context } = fakeContext();
-  const failure = await runWebhooksPruneCommand(options, context).then(
-    () => undefined,
+  const lines: string[] = [];
+  const record = (...parts: unknown[]) => {
+    lines.push(parts.map(String).join(" "));
+  };
+  vi.spyOn(console, "log").mockImplementation(record);
+  vi.spyOn(console, "warn").mockImplementation(record);
+  vi.spyOn(console, "error").mockImplementation(record);
+  const { dryRun, ...input } = options;
+  const failure = await (async () => {
+    if (dryRun === true) {
+      const plan = await op?.plan?.(CONTEXT, input);
+      lines.push(...(plan?.steps ?? []));
+      return undefined;
+    }
+    const result = await op?.run(CONTEXT, input);
+    lines.push(...(op?.text?.(result, { color: false, again: [] }) ?? []));
+    return undefined;
+  })().catch(
     (error: unknown) => error as { code?: string; what?: string; next?: string }
   );
   return { failure, output: lines.join("\n") };
@@ -135,7 +123,7 @@ const deleted = () =>
 const NEXT_RELEASE =
   /next release needs --accept-data-loss \(or NEXTLY_ACCEPT_DATA_LOSS\)/;
 
-describe("runWebhooksPruneCommand", () => {
+describe("nextly webhooks prune", () => {
   let saved: { consent?: string; ci?: string };
 
   beforeEach(() => {
@@ -148,9 +136,6 @@ describe("runWebhooksPruneCommand", () => {
     delete process.env.NEXTLY_ACCEPT_DATA_LOSS;
     delete process.env.CI;
     terminal(false);
-    vi.spyOn(process, "exit").mockImplementation(code => {
-      throw new Exited(code === undefined ? undefined : Number(code));
-    });
   });
 
   afterEach(() => {
@@ -166,10 +151,10 @@ describe("runWebhooksPruneCommand", () => {
     }
   });
 
-  it("short-circuits without connecting when retention is disabled", async () => {
+  it("removes nothing and says so when retention is disabled", async () => {
     const { output } = await run({});
 
-    expect(createCliAdapter).not.toHaveBeenCalled();
+    expect(prunePass).not.toHaveBeenCalled();
     expect(output).toContain("disabled");
   });
 
@@ -266,12 +251,13 @@ describe("runWebhooksPruneCommand", () => {
       expect(confirm).not.toHaveBeenCalled();
       expect(deleted()).toBe(false);
       expect(output).not.toMatch(NEXT_RELEASE);
-      // It opens the database read-only, never with the writable connection.
-      expect(openCommandAdapter).toHaveBeenCalledWith(
-        expect.objectContaining({ dryRun: true }),
-        expect.anything()
+      // A dry pass, named as what a pass would remove.
+      expect(prunePass).toHaveBeenCalledWith(
+        expect.objectContaining({ adapter: database }),
+        retention.policy,
+        { dryRun: true }
       );
-      expect(createCliAdapter).not.toHaveBeenCalled();
+      expect(output).toContain("Remove 0 webhook event(s)");
     });
   });
 });

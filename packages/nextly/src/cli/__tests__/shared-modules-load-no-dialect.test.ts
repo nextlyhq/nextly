@@ -49,7 +49,6 @@ describe("a command that needs no dialect before it connects", () => {
     "add",
     "clear-plaintext-passwords",
     "create-admin",
-    "events",
     "generate-manifest",
     "generate-types",
     "generate-widget",
@@ -62,11 +61,16 @@ describe("a command that needs no dialect before it connects", () => {
     "repair-columns",
     "setup-token",
     "upgrade",
-    "webhooks-prune",
     "workflow-stranded",
   ])("loads none: %s", async name => {
     expect(await coresOf(`cli/commands/${name}.ts`)).toEqual({});
   });
+});
+
+// Core's operations, which the program reads to declare every built command: each group loads its
+// domain modules only when a run starts.
+it("core's operation list loads none", async () => {
+  expect(await coresOf("operations/core/index.ts")).toEqual({});
 });
 
 it("finds the core of a module that is one dialect's own", async () => {

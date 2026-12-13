@@ -1,5 +1,5 @@
 /**
- * Every command the program registers is classified for the local owner rule: setup or project
+ * Every command the program registers by hand is classified for the local owner rule: setup or project
  * work, which runs before any administrator exists and acts as no one, or work that acts as a
  * person. The walk reads the program as a shell gets it, so a new command fails here until it is
  * placed, and cannot skip the rule unseen.
@@ -21,10 +21,19 @@ import {
 } from "../local-owner/setup-only";
 import { createProgram } from "../program";
 
-import { commandAt, commandPaths } from "./helpers/answer-only-invocations";
+import {
+  commandAt,
+  handRegisteredPaths,
+} from "./helpers/answer-only-invocations";
 
 const program = createProgram();
-const paths = commandPaths(program).map(path => path.join(" "));
+
+/**
+ * Every command the program registers by hand, by the words that name it. One built from the
+ * operation list takes its kind from its operation's declaration, which `cli-runner.test.ts` holds
+ * to the rule, so it is not named in the table.
+ */
+const paths = handRegisteredPaths(program).map(path => path.join(" "));
 
 describe("the local owner rule's classification", () => {
   it("names every command the program registers, and nothing else", () => {
@@ -46,14 +55,11 @@ describe("the local owner rule's classification", () => {
   it("acts as a person for the commands that work on the site's data", () => {
     expect(paths.filter(name => kindOf(name) === "person").sort()).toEqual(
       [
-        "events abandon",
-        "events report",
         "i18n:restore",
         "media make-thumbnails",
         "media orphans",
         "media reindex-usage",
         "media remove-sizes",
-        "webhooks:prune",
         "workflow:move-stranded",
         "workflow:stranded",
       ].sort()
