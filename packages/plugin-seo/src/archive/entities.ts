@@ -88,7 +88,10 @@ export const SEO_SINGLES: NonNullable<PluginArchiveDeclaration["singles"]> = {
  * Each settings key's label. Typed by the settings' own keys, so a key added
  * to them fails to compile until it is labelled here.
  */
-export const SEO_SETTINGS_LABELS = {
+export const SEO_SETTINGS_LABELS: Record<
+  keyof ConnectionSettings,
+  PluginArchiveRowLabel
+> = {
   // The credentials, which core seals; secret whatever is said here.
   indexNowKey: "secret",
   searchConsole: "secret",
@@ -101,4 +104,4 @@ export const SEO_SETTINGS_LABELS = {
   searchConsoleReport: "runtime",
   importedAt: "runtime",
   checklistHidden: "settings",
-} as const satisfies Record<keyof ConnectionSettings, PluginArchiveRowLabel>;
+};

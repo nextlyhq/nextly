@@ -445,7 +445,7 @@ describe.each(getConfiguredTestDialects())(
 
     it("moves a page built in code to its share image's new address", async () => {
       const { t } = await boot(dialect);
-      const rewritten = archiveTestKit(t).rewriteEntry(
+      const rewritten = await archiveTestKit(t).rewriteEntry(
         { kind: "collection", slug: codePagesCollection().slug },
         { path: "/about", ogImage: "https://cdn.example/old.png" },
         {
