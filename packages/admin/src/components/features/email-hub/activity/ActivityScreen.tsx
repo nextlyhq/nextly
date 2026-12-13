@@ -21,10 +21,16 @@ import {
   type AddressSearchRequest,
   type OpenActivity,
 } from "@admin/hooks/queries/useEmailActivity";
-import { useEmailProviders } from "@admin/hooks/queries/useEmailProviders";
+import {
+  useEmailProviders,
+  useSendingSettings,
+} from "@admin/hooks/queries/useEmailProviders";
 import { useEmailTemplates } from "@admin/hooks/queries/useEmailTemplates";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
-import type { EmailProviderRecord } from "@admin/services/emailProviderApi";
+import type {
+  EmailProviderRecord,
+  EmailRule,
+} from "@admin/services/emailProviderApi";
 import type { EmailTemplateRecord } from "@admin/services/emailTemplateApi";
 
 import { providerTypeChoices, templateChoices } from "./activity-choices";
@@ -147,6 +153,7 @@ export function ActivityScreen(): JSX.Element {
       <ActivityBody
         activity={activity}
         names={lists.names}
+        environment={lists.environment}
         now={now}
         filtered={filtered}
         searching={search !== null}
@@ -185,6 +192,8 @@ function useActivityLists(): {
   providers: EmailProviderRecord[] | undefined;
   names: ActivityNames;
   fixTemplateHref: (slug: string) => string | undefined;
+  /** The site's environment, read with the providers, where they may be. */
+  environment: EmailRule["environment"] | undefined;
 } {
   const { hasPermission } = useCurrentUserPermissions();
   const readsTemplates = holdsAny(
@@ -200,6 +209,9 @@ function useActivityLists(): {
     { page: 0, pageSize: PROVIDERS_READ, search: "" },
     { enabled: readsProviders }
   );
+  // Where every email goes by the site's environment, which a row the log
+  // took names; read under the same grant as the providers.
+  const settingsRead = useSendingSettings({ enabled: readsProviders });
   // Used only while the reader still holds the grant: a disabled query keeps
   // answering from its cache, so a grant that ended would otherwise leave the
   // names it read on screen.
@@ -226,6 +238,9 @@ function useActivityLists(): {
   return {
     templates,
     providers,
+    environment: readsProviders
+      ? (settingsRead.data?.rule?.environment ?? undefined)
+      : undefined,
     fixTemplateHref: slug => {
       const id = editsTemplates ? templateIds.get(slug) : undefined;
       return id ? buildRoute(ROUTES.EMAIL_MESSAGES_EDIT, { id }) : undefined;
@@ -286,6 +301,7 @@ function ActivityCount({
 function ActivityBody({
   activity,
   names,
+  environment,
   now,
   filtered,
   searching,
@@ -293,6 +309,7 @@ function ActivityBody({
 }: {
   activity: EmailActivityResult;
   names: ActivityNames;
+  environment: EmailRule["environment"] | undefined;
   now: Date;
   filtered: boolean;
   searching: boolean;
@@ -343,6 +360,7 @@ function ActivityBody({
       <ActivityList
         rows={activity.rows}
         names={names}
+        environment={environment}
         now={now}
         isLoading={activity.isLoading}
         filtered={filtered}

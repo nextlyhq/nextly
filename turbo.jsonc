@@ -155,6 +155,11 @@
     // it does DATABASE_URL and DB_DIALECT. Passed through, not hashed: a
     // secret changes no output, and a cache key should never carry one.
     "NEXTLY_SECRET",
+    // The site's environment. nextly/testing: createTestNextly keeps one
+    // already set, else boots its sites as production and puts the
+    // environment back after it, as it does NEXTLY_SECRET. Passed through,
+    // not hashed: it is read when a site runs, never baked into a build.
+    "NEXTLY_ENV",
     // The machine's worker limit, set by scripts/bounded.mjs for a local run
     // and read by the playground's Next.js build for its page-data workers.
     // A memory bound has to reach the task to bound it; strict env mode drops
