@@ -30,7 +30,10 @@ import {
   repeater,
   text,
 } from "../../../../config";
-import { seedBuilderCollection } from "../../../../plugins/__tests__/seed-builder-entity";
+import {
+  seedBuilderCollection,
+  seedBuilderSingle,
+} from "../../../../plugins/__tests__/seed-builder-entity";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -45,11 +48,7 @@ import { CONTENT_EVENTS_TABLE } from "../../../../schemas/content-events/types";
 import { registerFieldFunctions } from "../../../../shared/lib/field-level-registry";
 import { VERSIONS_TABLE } from "../../../../schemas/versions/types";
 import { collectionTableName } from "../../../collections/services/collection-utils";
-import {
-  prepareRestore,
-  RESTORE_TRANSACTION_OPTIONS,
-  restoreEntry,
-} from "../restore-entry";
+import { prepareRestore, restoreEntry } from "../restore-entry";
 import type { RestoredEntry, RestoreRun, RestoreWriteAnswer } from "../types";
 
 perLanguageStorageSuite();
@@ -92,6 +91,8 @@ const NOTICE = "rw_notice";
 // table of their own.
 const TOPICS = "rw_topics";
 const STORIES = "rw_stories";
+// A Single made in the Schema Builder, linked to them the same way.
+const BOARD = "rw_board";
 const LANGUAGES = { locales: ["en", "de"], defaultLocale: "en" };
 
 /** The run, for the site's first person: its super-admin. */
@@ -333,10 +334,7 @@ async function restore(
   asRun: RestoreRun = runOf()
 ): Promise<RestoreWriteAnswer> {
   await prepareRestore([entry]);
-  return t.adapter.transaction(
-    tx => restoreEntry(tx, entry, asRun),
-    RESTORE_TRANSACTION_OPTIONS
-  );
+  return t.adapter.transaction(tx => restoreEntry(tx, entry, asRun));
 }
 
 /** The table a collection's entries are stored in. */
@@ -2153,7 +2151,7 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
           restored: true,
         });
         during = [...spy.tags];
-      }, RESTORE_TRANSACTION_OPTIONS);
+      });
       return during;
     };
 
@@ -2807,6 +2805,206 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
           await t.nextly.update({
             collection: STORIES,
             id,
+            data: { topics: [alpha], _overwrite: true },
+          } as never);
+        })
+      ).toMatchObject({
+        restored: false,
+        issues: [{ path: "topics", code: "FIELD_NOT_WRITABLE", locale: null }],
+      });
+    }
+  );
+
+  concurrent(
+    "judges an entry against a translation no update may change saved after its transaction began",
+    async () => {
+      const t = await boot(dialect);
+      const id = "3c4d5e6f-7a8b-4c9d-8e0f-2a3b4c5d6ed5";
+      const base = postInTwoLanguages(id);
+      const entry: RestoredEntry = {
+        ...base,
+        languages: {
+          ...base.languages,
+          en: {
+            ...base.languages.en,
+            values: { ...base.languages.en.values, tag: "news" },
+          },
+        },
+      };
+      expect(await restore(t, entry)).toEqual({ restored: true, id });
+
+      expect(
+        await restoreAround(t, entry, async () => {
+          // A trusted write changes it meanwhile.
+          await t.nextly.update({
+            collection: POSTS,
+            id,
+            locale: "en",
+            data: { tag: "breaking", status: "published", _overwrite: true },
+          });
+        })
+      ).toMatchObject({
+        restored: false,
+        issues: [{ path: "tag", code: "FIELD_NOT_WRITABLE", locale: "en" }],
+      });
+    }
+  );
+
+  concurrent(
+    "judges an entry against a field-group value no update may change saved after its transaction began",
+    async () => {
+      const t = await boot(dialect);
+      const id = "4d5e6f7a-8b9c-4d0e-9f1a-3b4c5d6e7fe6";
+      const instance = "5e6f7a8b-9c0d-4e1f-8a2b-4c5d6e7f8af7";
+      const base = postInTwoLanguages(id);
+      const entry: RestoredEntry = {
+        ...base,
+        values: { ...base.values, seo: { id: instance, weight: 1, fixed: 5 } },
+      };
+      expect(await restore(t, entry)).toEqual({ restored: true, id });
+
+      expect(
+        await restoreAround(t, entry, async () => {
+          await t.nextly.update({
+            collection: POSTS,
+            id,
+            locale: "en",
+            data: {
+              seo: {
+                id: instance,
+                weight: 1,
+                fixed: 6,
+                metaTitle: "Hello SEO",
+              },
+              status: "published",
+              _overwrite: true,
+            },
+          });
+        })
+      ).toMatchObject({
+        restored: false,
+        issues: expect.arrayContaining([
+          expect.objectContaining({
+            path: "seo.fixed",
+            code: "FIELD_NOT_WRITABLE",
+          }),
+        ]),
+      });
+    }
+  );
+
+  concurrent(
+    "judges a Single against a field-group value no update may change saved after its transaction began",
+    async () => {
+      const t = await boot(dialect);
+      const id = "6f7a8b9c-0d1e-4f2a-9b3c-5d6e7f8a9b08";
+      const base = postInTwoLanguages(id);
+      const { createdBy: _author, versions: _none, ...rest } = base;
+      const banner: RestoredEntry = {
+        ...rest,
+        kind: "single",
+        slug: BANNER,
+        status: null,
+        firstPublishedAt: null,
+        values: { title: "Banner", slug: BANNER, rank: 1, seo: { weight: 2 } },
+        languages: {
+          en: {
+            ...base.languages.en,
+            status: null,
+            values: { seo: { metaTitle: "Hello" } },
+          },
+          de: {
+            ...base.languages.de,
+            status: null,
+            values: { seo: { metaTitle: "Hallo" } },
+          },
+        },
+      };
+      expect(await restore(t, banner)).toEqual({ restored: true, id });
+      const held = (await t.nextly.findSingle({
+        slug: BANNER,
+        locale: "en",
+      })) as { seo: { id: string } };
+      const setFixed = (fixed: number) =>
+        t.nextly.updateSingle({
+          slug: BANNER,
+          locale: "en",
+          data: {
+            seo: { id: held.seo.id, weight: 2, metaTitle: "Hello", fixed },
+            _overwrite: true,
+          },
+        });
+      // A value no person's save may change, set by a trusted write.
+      await setFixed(1);
+      const backup: RestoredEntry = {
+        ...banner,
+        values: {
+          ...banner.values,
+          seo: { id: held.seo.id, weight: 2, fixed: 1 },
+        },
+      };
+
+      expect(
+        await restoreAround(t, backup, async () => {
+          await setFixed(2);
+        })
+      ).toMatchObject({
+        restored: false,
+        issues: expect.arrayContaining([
+          expect.objectContaining({
+            path: "seo.fixed",
+            code: "FIELD_NOT_WRITABLE",
+          }),
+        ]),
+      });
+    }
+  );
+
+  concurrent(
+    "refuses to remove a Single's link no update may change made after its transaction began",
+    async () => {
+      const t = await boot(dialect);
+      await seedBuilderCollection(t.adapter, {
+        slug: TOPICS,
+        fields: [{ name: "name", type: "text" }],
+      });
+      const topics = {
+        name: "topics",
+        type: "relationship",
+        options: { relationType: "manyToMany", target: TOPICS },
+      };
+      await seedBuilderSingle(t.adapter, { slug: BOARD, fields: [topics] });
+      registerFieldFunctions("single", BOARD, [
+        { ...topics, access: { update: () => false } },
+      ]);
+      const created = (await t.nextly.create({
+        collection: TOPICS,
+        data: { title: "Alpha", slug: "alpha", name: "Alpha" },
+      } as never)) as unknown as { item: { id: unknown } };
+      const alpha = String(created.item.id);
+      const id = "7a8b9c0d-1e2f-4a3b-8c4d-6e7f8a9b0c19";
+      const {
+        createdBy: _author,
+        versions: _none,
+        ...base
+      } = postInTwoLanguages(id);
+      const board: RestoredEntry = {
+        ...base,
+        kind: "single",
+        slug: BOARD,
+        status: null,
+        firstPublishedAt: null,
+        // No link: a Single's save is judged as an update, which may set none.
+        values: { title: "Board", slug: BOARD },
+        languages: {},
+      };
+      expect(await restore(t, board)).toEqual({ restored: true, id });
+
+      expect(
+        await restoreAround(t, board, async () => {
+          // A trusted write links it meanwhile.
+          await t.nextly.updateSingle({
+            slug: BOARD,
             data: { topics: [alpha], _overwrite: true },
           } as never);
         })

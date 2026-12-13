@@ -65,6 +65,7 @@ import { isFieldGroupField } from "../../../collections/fields/guards";
 import type { FieldConfig } from "../../../collections/fields/types";
 // PR 4 migration: switched from mapDbErrorToServiceError to NextlyError.
 import { toDbError } from "../../../database/errors";
+import { lockingReads } from "../../../database/locking-reads";
 import {
   asNotMigrated,
   collectionNotMigrated,
@@ -25145,7 +25146,7 @@ export class CollectionMutationService extends BaseService {
     // is written over it: what an update's field rules judge a change
     // against, and what the write's events name as the document it replaced.
     const previous = target.held
-      ? await this.restoreTargetDocuments(tx, {
+      ? await this.restoreTargetDocuments(lockingReads(tx, this.dialect), {
           slug,
           id,
           tableName,
@@ -25854,6 +25855,10 @@ export class CollectionMutationService extends BaseService {
       }
       return issues;
     }
+    // The held entry read as it stands now, under locks (`lockingReads`):
+    // what its rows, translations, field groups and links hold is what the
+    // write removes and replaces.
+    const read = lockingReads(tx, this.dialect);
     const over = {
       ...args,
       held,
@@ -25866,7 +25871,7 @@ export class CollectionMutationService extends BaseService {
     for (const document of args.documents) {
       issues.push(
         ...(await inLanguage(document.locale, () =>
-          this.restoreOverHeldIssues(tx, {
+          this.restoreOverHeldIssues(read, {
             ...over,
             locale: document.locale,
             values: document.values,
@@ -25886,7 +25891,7 @@ export class CollectionMutationService extends BaseService {
     for (const locale of dropped) {
       issues.push(
         ...(await inLanguage(locale, () =>
-          this.restoreOverHeldIssues(tx, {
+          this.restoreOverHeldIssues(read, {
             ...over,
             locale,
             values: "dropped",

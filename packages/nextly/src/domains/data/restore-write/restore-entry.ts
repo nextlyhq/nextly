@@ -13,30 +13,12 @@
  *
  * @module domains/data/restore-write/restore-entry
  */
-import type {
-  TransactionContext,
-  TransactionOptions,
-} from "@nextlyhq/adapter-drizzle/types";
+import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import { getService } from "../../../di/service-access";
 
 import { restoreWriteKey } from "./restore-write-key";
 import type { RestoredEntry, RestoreRun, RestoreWriteAnswer } from "./types";
-
-/**
- * The options the transaction restores run in opens with: it reads what
- * committed before each statement, so a restore judges and writes over a
- * document as it is stored once it holds the document's lock. On MySQL, at
- * its default REPEATABLE READ, a plain read answers from the snapshot the
- * transaction's first read took, so a save committed since (after an earlier
- * entry of the run was written) is missed by the reads a restore judges by:
- * those of a document's translations held by a Single, its counters and its
- * history are made under a lock whatever the level, the rest are not.
- * PostgreSQL reads committed by default, and SQLite runs one writer at a time.
- */
-export const RESTORE_TRANSACTION_OPTIONS: TransactionOptions = {
-  isolationLevel: "read committed",
-};
 
 /**
  * Make ready, before the transaction the restores run in opens, what a write
@@ -66,7 +48,9 @@ export async function prepareRestore(
 
 /**
  * Write `entry` back as it was, for `run`: written, or refused with every
- * field it was refused for and nothing of it written.
+ * field it was refused for and nothing of it written. What it writes over is
+ * read under locks (`lockingReads`), as it stands when the write takes it,
+ * whatever isolation `tx` was opened with.
  */
 export async function restoreEntry(
   tx: TransactionContext,

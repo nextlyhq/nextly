@@ -33,6 +33,7 @@ import {
 import type { AuthenticatedScope } from "../../../auth/authenticated-scope";
 import { actorForWrite, type RequestActor } from "../../../auth/request-actor";
 import { isFieldGroupField } from "../../../collections/fields/guards";
+import { lockingReads } from "../../../database/locking-reads";
 import {
   asNotMigrated,
   singleNotMigrated,
@@ -7608,8 +7609,9 @@ export class SingleMutationService extends BaseService {
     return {
       id,
       row,
+      // Read as it stands now, under locks (`lockingReads`).
       previous: await this.heldSingleDocuments(
-        tx,
+        lockingReads(tx, this.adapter.dialect),
         singleMeta,
         companion,
         row,
@@ -7812,7 +7814,9 @@ export class SingleMutationService extends BaseService {
     );
     const hashPasswords = (data: Record<string, unknown>) =>
       hashPasswordFieldValues(data, singleMeta.fields, reach);
-    // The document the Single holds in one language, as a save reads it.
+    // The document the Single holds in one language, as a save reads it, as
+    // it stands now: under locks (`lockingReads`).
+    const read = lockingReads(tx, this.adapter.dialect);
     const readHeld = async (
       locale: string | null
     ): Promise<Record<string, unknown>> => {
@@ -7820,7 +7824,7 @@ export class SingleMutationService extends BaseService {
       return (
         held.previous.get(locale) ??
         (await this.restoredSingleDocument(
-          tx,
+          read,
           singleMeta,
           args.companion,
           held.id,
@@ -7829,7 +7833,7 @@ export class SingleMutationService extends BaseService {
         ))
       );
     };
-    const judge = this.restoredSingleAccessPass(tx, {
+    const judge = this.restoredSingleAccessPass(read, {
       ...args,
       read: locale => readHeld(locale ?? null),
       schemas: await resolveComponentSchemas(singleMeta.fields, executor),

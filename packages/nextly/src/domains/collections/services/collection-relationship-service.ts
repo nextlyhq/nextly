@@ -30,6 +30,7 @@ import { currentPrincipal } from "../../../auth/principal-scope";
 import { canReadSystemResource } from "../../../auth/resource-readable";
 import type { FieldConfig } from "../../../collections/fields/types";
 import { getDialectTables } from "../../../database";
+import { readsUnderLock } from "../../../database/locking-reads";
 import { container } from "../../../di/container";
 import { NextlyError } from "../../../errors/nextly-error";
 import { rethrowIfRuleCouldNotRun } from "../../../errors/rule-could-not-run";
@@ -5172,10 +5173,15 @@ export class CollectionRelationshipService extends BaseService {
     } = junctionFrom(sourceTable, targetCollectionName, field);
     const sourceIdCol = sql.identifier(sourceColumn);
     const targetIdCol = sql.identifier(targetColumn);
-    // A locking read where asked, on the dialects that take one: the links
-    // as they stand now, not as the transaction's first plain read saw them.
+    // A locking read where asked, on the dialects that take one, or where
+    // the executor is a locking view's (`readsUnderLock`): the links as they
+    // stand now, not as the transaction's first plain read saw them.
     const lock =
-      options.forUpdate && this.dialect !== "sqlite" ? sql` FOR UPDATE` : sql``;
+      options.forUpdate && this.dialect !== "sqlite"
+        ? sql` FOR UPDATE`
+        : readsUnderLock(executor) && this.dialect === "mysql"
+          ? sql` FOR SHARE`
+          : sql``;
     const junctionQuery = sql`
       SELECT ${sourceIdCol} as source_id, ${targetIdCol} as target_id
       FROM ${sql.identifier(junctionTableName)}
