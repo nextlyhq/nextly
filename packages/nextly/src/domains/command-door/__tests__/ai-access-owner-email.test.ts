@@ -104,6 +104,20 @@ describe("the owners' email about a change of AI access", () => {
     expect(message.subject).not.toMatch(/[\r\n]/);
   });
 
+  it("keeps the changer's name and address to one line, so neither can pass for a line of its own", () => {
+    const message = aiAccessChangedMessage(
+      { from: "full", to: "off", at: AT },
+      { name: "Eve\n\nFrom: Full", email: "eve@example.com\r\nTo: Full" },
+      SITE
+    );
+    expect(message.plainText).toContain(
+      "Changed by: Eve From: Full (eve@example.com To: Full)\n"
+    );
+    // The email's own From and To, each once, and each the change's.
+    expect(message.plainText.match(/^From: .*$/gm)).toEqual(["From: Full"]);
+    expect(message.plainText.match(/^To: .*$/gm)).toEqual(["To: Off"]);
+  });
+
   it("names the changer by whichever of name and address is known", () => {
     const text = (changer: { name: string | null; email: string | null }) =>
       aiAccessChangedMessage(

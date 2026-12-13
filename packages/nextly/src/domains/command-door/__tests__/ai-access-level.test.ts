@@ -140,6 +140,35 @@ describe("the AI access setting under the AI lock", () => {
   });
 });
 
+describe("the level in force before a boot has decided the AI lock", () => {
+  it('is Off, read from nothing, with Full stored and the config\'s ai: "off" not recorded yet', async () => {
+    forgetAILock();
+    vi.stubEnv("NEXTLY_AI", undefined);
+    // The config holds the lock, but no boot has read it yet.
+    const configured = aiLockSnapshot({ ai: "off" });
+    expect(configured.configuration).toBe(true);
+    const meta = fakeMeta({ [AI_ACCESS_META_KEY]: stored("full") });
+    expect(await effectiveAIAccessLevel(meta)).toEqual({
+      level: "off",
+      lockedBy: null,
+    });
+    expect(meta.getEntry).not.toHaveBeenCalled();
+
+    // The controls: the boot that records it names the config's switch, and
+    // one that records no lock reads the stored Full.
+    recordAILock(configured);
+    expect(await effectiveAIAccessLevel(meta)).toEqual({
+      level: "off",
+      lockedBy: 'ai: "off"',
+    });
+    recordAILock(aiLockSnapshot({}));
+    expect(await effectiveAIAccessLevel(meta)).toEqual({
+      level: "full",
+      lockedBy: null,
+    });
+  });
+});
+
 describe("a configuration file and the AI access setting", () => {
   it('can hold it at Off and do nothing else: the config\'s one AI key takes only "off"', () => {
     expectTypeOf<NextlyConfig["ai"]>().toEqualTypeOf<"off" | undefined>();

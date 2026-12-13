@@ -649,7 +649,7 @@ for (const dialect of getConfiguredTestDialects()) {
         const read = await rest("GET", headers);
         expect(read.status).toBe(403);
         expect(errorOf(read).message).toBe(
-          "Only a signed-in person can manage AI access."
+          "Only a signed-in person can see AI access."
         );
         const change = await rest("PATCH", headers, {
           from: "off",

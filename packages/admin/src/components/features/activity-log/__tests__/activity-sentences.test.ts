@@ -8,6 +8,10 @@ import { fileURLToPath } from "node:url";
 
 import { beforeAll, describe, expect, it } from "vitest";
 
+// Core's own names for the AI access levels, read from its source rather than
+// through the `nextly` package, as the system-resource parity test reads
+// core's list: the admin may not import core's server modules at run time.
+import { AI_ACCESS_LEVEL_LABELS } from "../../../../../../nextly/src/domains/command-door/ai-access-level";
 import type { ActivityLogTarget } from "../activity-log-types";
 import { sentenceOf, sentenceText, type Sentence } from "../activity-sentences";
 
@@ -251,6 +255,26 @@ describe("a phrase for every kind core declares", () => {
     expect(said(runIn("content-releases", "Releases", "scheduled-run"))).toBe(
       "ran a scheduled release"
     );
+  });
+
+  it("names every AI access level as core names it", () => {
+    const levels = Object.entries(AI_ACCESS_LEVEL_LABELS);
+    expect(levels.length).toBeGreaterThan(3);
+    for (const [id, label] of levels) {
+      const sentence = sentenceOf(
+        item({
+          type: { id: "agents", label: "Agents and AI access" },
+          kind: { id: "ai-access", label: "AI access" },
+          what: { action: "update" },
+          target: { kind: "settings", slug: "ai-access" },
+          facts: { from: id, to: id },
+        }),
+        names
+      );
+      expect(said(sentence), id).toBe(
+        `changed AI access from ${label} to ${label}`
+      );
+    }
   });
 
   it("says a change of AI access with the two levels, by their names", () => {

@@ -69,10 +69,12 @@ const ChangeAIAccess = z
 const LOST_RACE_RETRIES = 3;
 
 /**
- * How a caller that is not a signed-in person is refused: who may open the
- * AI doors is a person's decision, never a key's or an agent's.
+ * How a caller that is not a signed-in person is refused, reading and
+ * changing: who may open the AI doors is a person's decision, never a key's
+ * or an agent's, and only a person sees where it stands.
  */
-const PERSON_ONLY = { doing: "manage AI access", route: "ai-access" };
+const PERSON_ONLY_TO_READ = { doing: "see AI access", route: "ai-access" };
+const PERSON_ONLY_TO_CHANGE = { doing: "manage AI access", route: "ai-access" };
 
 /**
  * GET /api/ai-access
@@ -80,7 +82,7 @@ const PERSON_ONLY = { doing: "manage AI access", route: "ai-access" };
  * @experimental
  */
 export const getAIAccess = withErrorHandler(async (req: Request) => {
-  await signedInPersonWith(req, READ_AI_ACCESS, PERSON_ONLY);
+  await signedInPersonWith(req, READ_AI_ACCESS, PERSON_ONLY_TO_READ);
   await getCachedNextly();
   return respondData({ ...(await readAIAccess(getService("metaService"))) });
 });
@@ -91,7 +93,11 @@ export const getAIAccess = withErrorHandler(async (req: Request) => {
  * @experimental
  */
 export const updateAIAccess = withErrorHandler(async (req: Request) => {
-  const auth = await signedInPersonWith(req, [MANAGE_AI_ACCESS], PERSON_ONLY);
+  const auth = await signedInPersonWith(
+    req,
+    [MANAGE_AI_ACCESS],
+    PERSON_ONLY_TO_CHANGE
+  );
   // A precondition, before the body is read or anything moves: a change the
   // session cookie authenticated must come from the site's own pages.
   const crossSite = crossSiteSessionWrite(

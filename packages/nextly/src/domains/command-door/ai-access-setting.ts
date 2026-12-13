@@ -46,6 +46,16 @@ function currentLock(): AIAccessLock | null {
 }
 
 /**
+ * Whether a boot has decided the AI lock, as `recordAILock` in
+ * `domains/ai/ai-switch` keeps it on `globalThis`. Before one has, the
+ * config's `ai: "off"` is not known yet: only the environment can be read.
+ */
+function aiLockDecided(): boolean {
+  const record = globalThis as { __nextly_aiLockedOff?: boolean };
+  return record.__nextly_aiLockedOff !== undefined;
+}
+
+/**
  * How the setting reads now.
  *
  * @experimental
@@ -63,6 +73,10 @@ export async function readAIAccess(
  * it is Off with no database read; otherwise it is the stored level, read
  * on every call, so a change applies to the next thing that asks.
  *
+ * Off, too, with no database read, while no boot has decided the lock: a
+ * config's `ai: "off"` is known only once a boot has read the config, and
+ * asked before then the answer must never be a level the config may forbid.
+ *
  * @experimental
  */
 export async function effectiveAIAccessLevel(
@@ -70,7 +84,7 @@ export async function effectiveAIAccessLevel(
 ): Promise<Pick<AIAccessState, "level" | "lockedBy">> {
   const lockedBy = currentLock();
   const { level } =
-    lockedBy === null
+    lockedBy === null && aiLockDecided()
       ? await readAIAccess(meta)
       : aiAccessStateOf(null, lockedBy);
   return { level, lockedBy };

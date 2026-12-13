@@ -90,10 +90,19 @@ function whenLine(at: Date, timezone: string | null): string {
   return local === null ? `When: ${utc}` : `When: ${utc} (${local}, ${zone})`;
 }
 
+/**
+ * A value a person typed, as one line: every run of whitespace, line breaks
+ * included, becomes one space, so a name can never start a line of its own
+ * and pass for one of the email's own (a "From:" or "To:").
+ */
+function oneLine(value: string | null): string | undefined {
+  return value?.replace(/\s+/g, " ").trim();
+}
+
 /** Who made the change: their name and address, or whichever is known. */
 function whoLine(changer: OwnerEmailChanger): string {
-  const name = changer.name?.trim();
-  const email = changer.email?.trim();
+  const name = oneLine(changer.name);
+  const email = oneLine(changer.email);
   if (name && email) return `Changed by: ${name} (${email})`;
   return `Changed by: ${name || email || "an account that no longer exists"}`;
 }
