@@ -478,11 +478,19 @@ jobs:
   # `next start` and every unit test still pass. This builds a real app with the
   # packed adapters and Next's default bundler, copies the deployable output
   # away from the app, and requires the import to resolve inside that copy.
+  # The peer is optional, so the second leg builds an app WITHOUT it: the build
+  # must pass and each adapter must still load in the deployment.
   adapter-vercel-trace:
-    name: The adapters' Vercel import survives a Next.js build trace
+    name: The adapters' Vercel import survives a Next.js build trace (${{ matrix.peer }})
     runs-on: ubuntu-latest
     # Install plus a build of two dynamic pages takes about two minutes.
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        peer: [installed, absent]
+    env:
+      PEER_FLAG: ${{ matrix.peer == 'absent' && '--without-peer' || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -524,7 +532,7 @@ jobs:
           done
 
       - name: Write the app
-        run: node scripts/adapter-vercel-trace-app.mjs /tmp/adapter-trace-app /tmp/adapter-pack
+        run: node scripts/adapter-vercel-trace-app.mjs /tmp/adapter-trace-app /tmp/adapter-pack $PEER_FLAG
 
       # pnpm, as the deployments that showed the defect use: each adapter in its
       # own store folder, with the peer linked beside it.
@@ -538,8 +546,8 @@ jobs:
           cd /tmp/adapter-trace-app
           npx next build
 
-      - name: Verify the deployed adapters resolve @vercel/functions
-        run: node scripts/adapter-vercel-trace-app.mjs --verify /tmp/adapter-trace-app
+      - name: Verify the deployed adapters load, and resolve @vercel/functions when it is installed
+        run: node scripts/adapter-vercel-trace-app.mjs --verify /tmp/adapter-trace-app $PEER_FLAG
 
   # A red nightly must surface without anyone watching the Actions tab. A red
   # pull request does not need an issue filed: it is already red on the PR, in
