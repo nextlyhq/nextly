@@ -68,6 +68,7 @@ import {
   aiLockSnapshot,
   aiPluginsForStart,
   aiQuietNotice,
+  aiQuietPlugins,
 } from "../domains/ai/ai-switch";
 import { resealPrincipalDigestKeyAtBoot } from "../domains/audit/erase-principal";
 import type { ResolvedAuditRetentionConfig } from "../domains/audit/retention-config";
@@ -3944,11 +3945,14 @@ export async function resolveBootPlugins(config: NextlyServiceConfig): Promise<{
   // (including disabled ones) so the schema stays deterministic.
   //
   // AI turned off (`NEXTLY_AI=off`, or the config's `ai: "off"`) turns each
-  // AI-providing plugin off here, before anything else, so its `init` never
-  // runs and it registers nothing, while what it declares keeps the schema.
-  // One providing AI with a `setup` is refused whatever the lock says.
+  // plugin providing or needing AI off here, before anything else, so its
+  // `init` never runs and it registers nothing, while what it declares keeps
+  // the schema. One providing AI with a `setup` is refused whatever the lock
+  // says; one needing AI keeps its `setup`, as a turned-off plugin does.
   const aiLock = aiLockSnapshot(config);
   const declaredPlugins = aiPluginsForStart(config.plugins ?? [], aiLock);
+  // Who was kept quiet before any `setup` ran, so none can turn one back on.
+  const quietBeforeSetup = aiQuietPlugins(config.plugins ?? [], aiLock);
 
   // The consent is read once, here, from the config as the app passed it,
   // and held as a frozen copy: the re-resolution below runs against the SAME
@@ -4004,12 +4008,17 @@ export async function resolveBootPlugins(config: NextlyServiceConfig): Promise<{
   //
   // A `setup` transformer can add a plugin, so the list it returns is judged
   // against the lock as it stood before any `setup` ran, and BEFORE it is
-  // resolved: one it added that provides AI is turned off as a declared one
-  // is, so the hook points and grants resolution publishes never count it.
+  // resolved: one it added that provides or needs AI is turned off as a
+  // declared one is, and one kept quiet before stays so by name, so the hook
+  // points and grants resolution publishes never count it.
   const transformed = resolveTransformedPlugins(
     {
       ...setupConfig,
-      plugins: aiPluginsForStart(setupConfig.plugins ?? [], aiLock),
+      plugins: aiPluginsForStart(
+        setupConfig.plugins ?? [],
+        aiLock,
+        quietBeforeSetup
+      ),
     },
     {
       coreVersion: getCoreVersion(),
@@ -4019,7 +4028,11 @@ export async function resolveBootPlugins(config: NextlyServiceConfig): Promise<{
   );
   // Said once per start, from the final list: AI is turned off, and which
   // plugins stay quiet for it.
-  const aiNotice = aiQuietNotice(transformed.config.plugins, aiLock);
+  const aiNotice = aiQuietNotice(
+    transformed.config.plugins,
+    aiLock,
+    quietBeforeSetup
+  );
   if (aiNotice !== undefined) {
     maskingServiceLogger(config.logger ?? consoleLogger).info(aiNotice);
   }

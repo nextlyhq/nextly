@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 
+import { toCliError } from "../../../cli/errors/from-thrown";
 import { NextlyError } from "../../../errors/nextly-error";
 import {
   aiPluginsForStart,
   aiQuietNotice,
+  aiQuietPlugins,
   type LockedPlugin,
 } from "../ai-switch";
 
@@ -14,6 +16,12 @@ const aiPackage: LockedPlugin = {
 const seo: LockedPlugin = {
   name: "@nextlyhq/plugin-seo",
   provides: ["page-metadata"],
+};
+/** A plugin that needs AI, with a `setup` of its own. */
+const writer: LockedPlugin = {
+  name: "@acme/writer",
+  requires: { ai: ">=1.0.0" },
+  setup: (config: unknown) => config,
 };
 
 /** What a refusal says, or undefined when the start may go on. */
@@ -72,6 +80,82 @@ describe("an AI plugin while AI is turned off", () => {
   });
 });
 
+describe("a plugin that needs AI while AI is turned off", () => {
+  it.each([
+    ["NEXTLY_AI=off", LOCKED_BY_ENVIRONMENT],
+    ['ai: "off"', LOCKED_BY_CONFIG],
+  ] as const)(
+    "is turned off under %s with its setup kept, as a plugin the config turned off is",
+    (_label, sources) => {
+      const [provider, needer, other] = aiPluginsForStart(
+        [aiPackage, writer, seo],
+        sources
+      );
+      expect(provider?.enabled).toBe(false);
+      // Turned off, so it does not start and nothing checks what it needs,
+      // while its own `setup` still runs, so its schema stays.
+      expect(needer).toEqual({ ...writer, enabled: false });
+      expect(needer?.setup).toBe(writer.setup);
+      expect(writer).not.toHaveProperty("enabled");
+      expect(other).toBe(seo);
+    }
+  );
+
+  it("is left as written when AI is on", () => {
+    const [, needer] = aiPluginsForStart([aiPackage, writer], {
+      environment: {},
+    });
+    expect(needer).toBe(writer);
+  });
+
+  it("is told apart from a plugin providing AI", () => {
+    expect(
+      aiQuietPlugins([aiPackage, writer, seo], LOCKED_BY_ENVIRONMENT)
+    ).toEqual({ providing: ["@nextlyhq/ai"], needing: ["@acme/writer"] });
+    expect(aiQuietPlugins([aiPackage, writer], { environment: {} })).toEqual({
+      providing: [],
+      needing: [],
+    });
+  });
+});
+
+describe("a plugin quiet before any setup ran", () => {
+  const before = aiQuietPlugins([aiPackage, writer], LOCKED_BY_ENVIRONMENT);
+
+  it("stays turned off when a setup strips what made it quiet and turns it on", () => {
+    const [provider, needer] = aiPluginsForStart(
+      [
+        { ...aiPackage, provides: [], enabled: true },
+        { ...writer, requires: {}, enabled: true },
+      ],
+      LOCKED_BY_ENVIRONMENT,
+      before
+    );
+    expect(provider?.enabled).toBe(false);
+    expect(needer?.enabled).toBe(false);
+  });
+
+  it("is still named in the line", () => {
+    expect(
+      aiQuietNotice(
+        [
+          { ...aiPackage, provides: [] },
+          { ...writer, requires: {} },
+        ],
+        LOCKED_BY_ENVIRONMENT,
+        before
+      )
+    ).toContain('so "@nextlyhq/ai" stays quiet, and "@acme/writer", which');
+  });
+
+  it("is not turned off by name when AI is on", () => {
+    const plugin = { ...aiPackage, provides: [] };
+    expect(aiPluginsForStart([plugin], { environment: {} }, before)[0]).toBe(
+      plugin
+    );
+  });
+});
+
 describe("a plugin providing AI with a setup function", () => {
   const withSetup = { ...aiPackage, setup: (config: unknown) => config };
 
@@ -105,6 +189,31 @@ describe("a plugin providing AI with a setup function", () => {
     ).toMatchObject({ reason: "ai-plugin-with-setup" });
   });
 
+  it("is refused in one sentence that reads right for several plugins", () => {
+    const other = { ...withSetup, name: "@acme/ai" };
+    let thrown: unknown;
+    try {
+      aiPluginsForStart([withSetup, other], { environment: {} });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(toCliError(thrown).next).toBe(
+      'Move what the `setup` functions of "@nextlyhq/ai" and "@acme/ai" add into their `contributes`, then remove each `setup`, or install releases of them that do.'
+    );
+  });
+
+  it("is refused in one sentence that reads right for one plugin", () => {
+    let thrown: unknown;
+    try {
+      aiPluginsForStart([withSetup], { environment: {} });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(toCliError(thrown).next).toBe(
+      'Move what the `setup` of "@nextlyhq/ai" adds into its `contributes`, then remove `setup`, or install a release of it that does.'
+    );
+  });
+
   it("leaves a plugin providing nothing AI to keep its setup", () => {
     const seoWithSetup = { ...seo, setup: (config: unknown) => config };
     expect(aiPluginsForStart([seoWithSetup], LOCKED_BY_ENVIRONMENT)[0]).toBe(
@@ -114,24 +223,39 @@ describe("a plugin providing AI with a setup function", () => {
 });
 
 describe("the line a start logs while AI is turned off", () => {
+  const KEPT =
+    "pages, tasks, routes and requests are off, %s permissions are kept but not enforced, and %s settings and data are kept.";
+  const kept = (own: string) => `${own} ${KEPT.replaceAll("%s", own)}`;
+
   it("names the plugin and NEXTLY_AI=off", () => {
     expect(aiQuietNotice([seo, aiPackage], LOCKED_BY_ENVIRONMENT)).toBe(
-      'AI is turned off for this site by NEXTLY_AI=off, so "@nextlyhq/ai" stays quiet: ' +
-        "its pages, permissions, tasks, routes and requests are off; its settings and data are kept."
+      `AI is turned off for this site by NEXTLY_AI=off, so "@nextlyhq/ai" stays quiet: ${kept("its")}`
     );
   });
 
   it('names the config\'s ai: "off", and every plugin providing AI', () => {
     const other = { name: "@acme/ai", provides: ["ai"] };
     expect(aiQuietNotice([aiPackage, other], LOCKED_BY_CONFIG)).toBe(
-      'AI is turned off for this site by ai: "off" in the Nextly config, so "@nextlyhq/ai" and "@acme/ai" stay quiet: ' +
-        "their pages, permissions, tasks, routes and requests are off; their settings and data are kept."
+      `AI is turned off for this site by ai: "off" in the Nextly config, so "@nextlyhq/ai" and "@acme/ai" stay quiet: ${kept("their")}`
+    );
+  });
+
+  it("names a plugin that needs AI too, in the same line", () => {
+    expect(aiQuietNotice([aiPackage, writer, seo], LOCKED_BY_ENVIRONMENT)).toBe(
+      `AI is turned off for this site by NEXTLY_AI=off, so "@nextlyhq/ai" stays quiet, and "@acme/writer", which needs AI, stays quiet too: ${kept("their")}`
+    );
+  });
+
+  it("names several plugins that need AI, with no provider listed", () => {
+    const other = { name: "@acme/reader", requires: { ai: "*" } };
+    expect(aiQuietNotice([writer, other], LOCKED_BY_ENVIRONMENT)).toBe(
+      `AI is turned off for this site by NEXTLY_AI=off, so "@acme/writer" and "@acme/reader", which need AI, stay quiet: ${kept("their")}`
     );
   });
 
   it.each([
-    ["AI is on", [aiPackage], { environment: {} }],
-    ["no plugin provides AI", [seo], LOCKED_BY_ENVIRONMENT],
+    ["AI is on", [aiPackage, writer], { environment: {} }],
+    ["no plugin provides or needs AI", [seo], LOCKED_BY_ENVIRONMENT],
   ] as const)("is not logged when %s", (_label, plugins, sources) => {
     expect(aiQuietNotice([...plugins], sources)).toBeUndefined();
   });

@@ -64,7 +64,7 @@ exports[`each cause a documented code covers, as a command ends with it > PLUGIN
 
 exports[`each cause a documented code covers, as a command ends with it > PLUGIN_AI_PLUGIN_WITH_SETUP 1`] = `
 "✗ Plugin "assistant" provides AI and has a \`setup\` function, which a plugin providing AI may not have: it declares what it adds to the site in \`contributes\`.
-  Why:  A plugin that provides AI stays quiet while AI is turned off, and none of its code runs then, \`setup\` included, so everything it adds to the site must be declared where core reads it without running it.
+  Why:  A plugin that provides AI stays quiet while AI is turned off, and none of its start-up or request code runs then, \`setup\` included, so everything it adds to the site must be declared in \`contributes\`, which core reads and keeps.
   Next: Move what the \`setup\` of "assistant" adds into its \`contributes\`, then remove \`setup\`, or install a release of it that does.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-resolution-error  (PLUGIN_RESOLUTION_ERROR)"
 `;

@@ -31,7 +31,11 @@ import {
 } from "../../collections/config/define-config";
 import { assertOpensIn } from "../../collections/config/opens-in";
 import type { NextlyServiceConfig } from "../../di/register";
-import { aiLockSnapshot, aiPluginsForStart } from "../../domains/ai/ai-switch";
+import {
+  aiLockSnapshot,
+  aiPluginsForStart,
+  aiQuietPlugins,
+} from "../../domains/ai/ai-switch";
 import { emailRetentionAfterTransform } from "../../domains/email/retention-config";
 import { judgeFieldGroupCyclesAtStart } from "../../domains/field-groups/field-group-cycles";
 import {
@@ -954,12 +958,13 @@ async function loadConfigInternal(
     let fieldsAddedByPlugins: FieldsAddedByPlugins | undefined;
 
     // AI turned off (`NEXTLY_AI=off`, or the config's `ai: "off"`) turns each
-    // plugin providing AI off before any plugin's `setup` runs, as the boot
-    // does, so a command or a reload runs none of its code while its schema
-    // stays. The boot, not this loader, logs the line that says so, so a
-    // development start does not say it twice.
+    // plugin providing or needing AI off before any plugin's `setup` runs, as
+    // the boot does, so a command or a reload starts none of it while its
+    // schema stays. The boot, not this loader, logs the line that says so, so
+    // a development start does not say it twice.
     const aiLock = aiLockSnapshot(config);
     const declaredPlugins = aiPluginsForStart(config.plugins ?? [], aiLock);
+    const quietBeforeSetup = aiQuietPlugins(config.plugins ?? [], aiLock);
 
     // Resolve (validate + topo order) before running setups, mirroring the
     // runtime boot (register.ts) so both paths agree (D5/D6/D7).
@@ -1027,14 +1032,19 @@ async function loadConfigInternal(
       // exactly as they reach the boot.
       // The list the transformers returned is judged against the lock as it
       // stood before any `setup` ran, and before it is resolved, so a plugin
-      // providing AI that one of them added is turned off as a declared one is.
+      // providing or needing AI that one of them added is turned off as a
+      // declared one is, and one kept quiet before stays so by name.
       const withheld = withWithheldConfig(config, transformedConfig);
       transformedConfig = resolveTransformedPlugins(
         // The app's own live handles back in: the transformers were handed
         // none of them (`setupTransformerInput`).
         {
           ...withheld,
-          plugins: aiPluginsForStart(withheld.plugins ?? [], aiLock),
+          plugins: aiPluginsForStart(
+            withheld.plugins ?? [],
+            aiLock,
+            quietBeforeSetup
+          ),
         },
         {
           coreVersion: getCoreVersion(),

@@ -28,6 +28,7 @@ import {
   type NextlyServiceConfig,
 } from "../../../di/register";
 import { getNextly, startSettled } from "../../../init";
+import { capabilityProvider } from "../../../plugins/capabilities";
 import { definePlugin } from "../../../plugins/plugin-context";
 import { createTestNextly } from "../../../plugins/test-nextly";
 import { resetDispatcherForTests } from "../../../route-handler/auth-handler";
@@ -126,7 +127,12 @@ describe("the config's ai setting on a started site (sqlite)", () => {
     await startSettled();
     try {
       const status = await nextly.ai.status({ overrideAccess: true });
-      return { locked: aiTurnedOff(), status };
+      // The plugin providing AI on this start, if one started.
+      return {
+        locked: aiTurnedOff(),
+        status,
+        provider: capabilityProvider("ai"),
+      };
     } finally {
       await nextly.shutdown();
     }
@@ -145,12 +151,14 @@ describe("the config's ai setting on a started site (sqlite)", () => {
   it('starts with an AI plugin under ai: "off", the plugin quiet and AI turned off', async () => {
     const run = await started({ ai: "off", plugins: [aiPlugin] });
     expect(run.locked).toBe(true);
-    // Turned off rather than unconfigured: the plugin did not start, so it
-    // is not asked, and the reason is the setting.
+    // Turned off rather than unconfigured: the reason is the setting, and the
+    // plugin did not start, so nothing provides AI, where the control below
+    // has it.
     expect(run.status).toMatchObject({
       configured: false,
       reason: "turned-off",
     });
+    expect(run.provider).toBeUndefined();
   }, 180_000);
 
   it("leaves AI on when the config says nothing about it", async () => {
@@ -159,6 +167,7 @@ describe("the config's ai setting on a started site (sqlite)", () => {
     const run = await started({ plugins: [aiPlugin] });
     expect(run.locked).toBe(false);
     expect(run.status).toMatchObject({ configured: true });
+    expect(run.provider).toBe("@test/ai");
   }, 180_000);
 
   it("hides the setting from a plugin's setup, and keeps the lock whatever setup returns", async () => {

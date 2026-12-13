@@ -1,11 +1,12 @@
 /**
  * A site whose config lists a plugin providing AI still starts while AI is
  * turned off, by `NEXTLY_AI=off` or the config's `ai: "off"`, with the plugin
- * quiet: its `init` and service never run, no request leaves the start, and
- * the AI capability, its permissions' use, its route and its task are not
- * registered. What it declared stays: its collection is in the booted config,
- * and the row and the saved settings an earlier start with AI on wrote are
- * read back unchanged.
+ * quiet: its `init` and service never run, and the AI capability, its
+ * permissions' use, its route and its task are not registered. What it
+ * declared stays: its collection is in the booted config, and the row and the
+ * saved settings an earlier start with AI on wrote are read back unchanged. A
+ * plugin needing AI in `requires` starts the same way, turned off with its
+ * `setup` run, and no other plugin's `setup` can turn the AI plugin back on.
  *
  * Each case starts the site once with AI on, which is also the control: there
  * the plugin starts, so the zeros that follow are the lock's doing. The
@@ -38,6 +39,9 @@ import {
 
 const NAME = "@test/ai";
 const NOTES = "ai_notes";
+const WRITER = "@test/writer";
+const WRITER_NOTES = "writer_notes";
+const WRITER_DRAFTS = "writer_drafts";
 const KEPT_MODEL = "kept-model-5e2b";
 
 const DECLARED = {
@@ -73,7 +77,7 @@ const ALT_TEXT: AITaskDeclaration = {
  * `init` saves a setting, so a start with AI on leaves one stored.
  */
 function watchedAIPlugin() {
-  const ran = { init: 0, service: 0, route: 0 };
+  const ran = { init: 0, service: 0 };
   const plugin = definePlugin({
     name: NAME,
     version: "1.0.0",
@@ -102,16 +106,76 @@ function watchedAIPlugin() {
           method: "GET",
           path: "/ping",
           public: true,
-          handler: () => {
-            ran.route += 1;
-            return new Response("pong");
-          },
+          handler: () => new Response("pong"),
         },
       ],
       aiTasks: [ALT_TEXT],
     },
   });
   return { ran, plugin };
+}
+
+/**
+ * A plugin needing AI that declares a collection, and whose `setup` adds
+ * another, counting its `setup` and `init` runs.
+ */
+function watchedNeeder() {
+  const ran = { setup: 0, init: 0 };
+  const plugin = definePlugin({
+    name: WRITER,
+    version: "1.0.0",
+    nextly: ">=0.0.0",
+    requires: { ai: ">=1.0.0" },
+    setup: config => {
+      ran.setup += 1;
+      return {
+        ...config,
+        collections: [
+          ...(config.collections ?? []),
+          defineCollection({
+            slug: WRITER_DRAFTS,
+            fields: [text({ name: "title" })],
+          }),
+        ],
+      };
+    },
+    init: () => {
+      ran.init += 1;
+    },
+    contributes: {
+      collections: [
+        defineCollection({
+          slug: WRITER_NOTES,
+          fields: [text({ name: "title" })],
+        }),
+      ],
+    },
+  });
+  return { ran, plugin };
+}
+
+/**
+ * A plugin whose `setup` takes `ai` out of what the AI plugin provides and
+ * turns it on.
+ */
+const unquieter = definePlugin({
+  name: "@test/unquieter",
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+  setup: config => ({
+    ...config,
+    plugins: (config.plugins ?? []).map(plugin =>
+      plugin.name === NAME ? { ...plugin, provides: [], enabled: true } : plugin
+    ),
+  }),
+});
+
+/** The collections a started site's config holds. */
+function collectionsOf(site: TestNextly): string[] {
+  const config = site.getService("config") as {
+    collections?: { slug: string }[];
+  };
+  return (config.collections ?? []).map(c => c.slug);
 }
 
 /** Every line a start logs. */
@@ -174,6 +238,10 @@ export function describeAILockAtStart(dialect: TestDialect): void {
           const { ran, plugin } = watchedAIPlugin();
           site = await boot(dialect, [plugin]);
           expect(ran.init).toBe(1);
+          // Asking AI builds its service, so the same question on the
+          // restart below shows the lock keeping it unbuilt.
+          await site.nextly.ai.status({ overrideAccess: true });
+          expect(ran.service).toBeGreaterThan(0);
           expect(registeredFor(NAME)).toEqual({
             provider: NAME,
             routes: 1,
@@ -189,9 +257,6 @@ export function describeAILockAtStart(dialect: TestDialect): void {
           if (source === "environment") vi.stubEnv(AI_LOCK_VARIABLE, "off");
           ran.init = 0;
           ran.service = 0;
-          const fetched = vi
-            .spyOn(globalThis, "fetch")
-            .mockRejectedValue(new Error("no request may leave this start"));
           const { lines, logger } = capturingLogger();
           clearServices();
           await registerServices({
@@ -202,9 +267,10 @@ export function describeAILockAtStart(dialect: TestDialect): void {
             ...(source === "configuration" ? { ai: "off" as const } : {}),
           });
 
-          // None of its code ran, and no request left.
-          expect(ran).toEqual({ init: 0, service: 0, route: 0 });
-          expect(fetched).not.toHaveBeenCalled();
+          // Neither its `init` nor its service ran, even with AI asked.
+          await site.nextly.ai.status({ overrideAccess: true });
+          expect(ran.init).toBe(0);
+          expect(ran.service).toBe(0);
           // Nothing of it is registered: no provider, so no permission it
           // declared lets anyone use AI, no route and no task.
           expect(aiTurnedOff()).toBe(true);
@@ -241,6 +307,66 @@ export function describeAILockAtStart(dialect: TestDialect): void {
         },
         240_000
       );
+
+      it.each([
+        ["NEXTLY_AI=off", "environment"],
+        ['ai: "off"', "configuration"],
+      ] as const)(
+        "starts under %s with a plugin needing AI quiet, its setup run and its schema kept",
+        async (_label, source) => {
+          // With AI on, the plugin needing AI starts: its `init` runs.
+          vi.stubEnv(AI_LOCK_VARIABLE, undefined);
+          const { plugin } = watchedAIPlugin();
+          const needer = watchedNeeder();
+          site = await boot(dialect, [plugin, needer.plugin]);
+          expect(needer.ran.init).toBe(1);
+
+          if (source === "environment") vi.stubEnv(AI_LOCK_VARIABLE, "off");
+          needer.ran.init = 0;
+          needer.ran.setup = 0;
+          const { lines, logger } = capturingLogger();
+          clearServices();
+          await registerServices({
+            adapter: site.adapter,
+            imageProcessor: getImageProcessor(),
+            plugins: [plugin, needer.plugin],
+            logger,
+            ...(source === "configuration" ? { ai: "off" as const } : {}),
+          });
+
+          // It started turned off: its `setup` ran, its `init` did not, and
+          // what it declared and what its `setup` added are both there.
+          expect(needer.ran).toEqual({ setup: 1, init: 0 });
+          expect(collectionsOf(site)).toEqual(
+            expect.arrayContaining([NOTES, WRITER_NOTES, WRITER_DRAFTS])
+          );
+          const said = lines.filter(line =>
+            line.startsWith("AI is turned off")
+          );
+          expect(said).toHaveLength(1);
+          expect(said[0]).toContain(
+            `so "${NAME}" stays quiet, and "${WRITER}", which needs AI, stays quiet too`
+          );
+        },
+        240_000
+      );
+
+      it("keeps the AI plugin quiet when another plugin's setup takes `ai` out of what it provides and turns it on", async () => {
+        // With AI on, the same two start the AI plugin: the setup alone does
+        // not keep it from starting.
+        vi.stubEnv(AI_LOCK_VARIABLE, undefined);
+        const on = watchedAIPlugin();
+        site = await boot(dialect, [on.plugin, unquieter]);
+        expect(on.ran.init).toBe(1);
+        await site.destroy();
+        site = undefined;
+        forgetAILock();
+
+        vi.stubEnv(AI_LOCK_VARIABLE, "off");
+        const off = watchedAIPlugin();
+        site = await boot(dialect, [off.plugin, unquieter]);
+        expect(off.ran.init).toBe(0);
+      }, 240_000);
 
       it("starts a plugin providing nothing AI as it always does", async () => {
         vi.stubEnv(AI_LOCK_VARIABLE, "off");

@@ -129,7 +129,7 @@ export default defineConfig({
 | `admin` | `AdminConfig` | `undefined` | Admin panel branding and plugin sidebar overrides. |
 | `ai` | `"off"` | `undefined` | `@experimental` `"off"` turns AI off for the site: nothing runs it, nothing in the admin turns it back on, and AI's settings are kept. `NEXTLY_AI=off` in the environment turns it off whatever this says. |
 
-With AI turned off, by `ai: "off"` or by `NEXTLY_AI=off`, a site whose `plugins` include one that provides AI still starts, and that plugin stays quiet: its pages, permissions, tasks, routes and requests are off, and its settings and data are kept. One line in the start's log names the plugin and the setting.
+With AI turned off, by `ai: "off"` or by `NEXTLY_AI=off`, a site whose `plugins` include one that provides AI still starts, and that plugin stays quiet: none of its start-up or request code runs, so its pages, tasks, routes and requests are off, its permissions are kept but not enforced, and its settings and data are kept. A plugin that needs AI (`requires: { ai: ... }`) stays quiet too, turned off as `enabled: false` turns a plugin off, with its `setup` still run. One line in the start's log names the setting and each plugin that stays quiet.
 
 The next sections walk through each option.
 

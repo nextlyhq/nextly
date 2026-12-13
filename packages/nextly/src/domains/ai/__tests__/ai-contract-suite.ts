@@ -14,6 +14,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import type { CollectionConfig } from "../../../collections/config/define-collection";
 import { NextlyError } from "../../../errors/nextly-error";
+import { capabilityProvider } from "../../../plugins/capabilities";
 import { definePlugin } from "../../../plugins/plugin-context";
 import {
   createTestNextly,
@@ -266,6 +267,9 @@ export function describeAIContract(dialect: TestDialect): void {
               await quiet.nextly.ai.status({ user: { id: ownerOf(quiet) } })
             ).toMatchObject({ configured: false, reason: "turned-off" });
             expect(ai.asked).toEqual([]);
+            // The provider did not start: nothing provides AI on this site,
+            // where the start with AI on below has it.
+            expect(capabilityProvider("ai")).toBeUndefined();
           } finally {
             await quiet.destroy();
           }
@@ -302,6 +306,7 @@ export function describeAIContract(dialect: TestDialect): void {
             expect(
               await open.nextly.ai.status({ user: { id: ownerOf(open) } })
             ).toMatchObject({ configured: true });
+            expect(capabilityProvider("ai")).toBe("@test/ai");
           } finally {
             await open.destroy();
           }

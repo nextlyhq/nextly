@@ -9,8 +9,8 @@
  * answer; the AI package and anything else that must stay off with AI read
  * it here rather than reading the environment again. It removes nothing: the
  * provider and its settings stay as they were, and core simply stops asking.
- * A site whose config lists a plugin providing AI still starts, with that
- * plugin quiet (`aiPluginsForStart`).
+ * A site whose config lists a plugin providing AI, or one needing it, still
+ * starts, with that plugin quiet (`aiPluginsForStart`).
  *
  * @module domains/ai/ai-switch
  */
@@ -65,10 +65,14 @@ export function aiLockedOff(sources: AILockSources): boolean {
   return aiLockSource(sources) !== null;
 }
 
-/** A plugin as the lock reads it: its name, what it provides, its switch and its `setup`. */
+/**
+ * A plugin as the lock reads it: its name, what it provides and requires, its
+ * switch and its `setup`.
+ */
 export interface LockedPlugin {
   name: string;
   provides?: readonly string[];
+  requires?: Readonly<Record<string, string>>;
   enabled?: boolean;
   setup?: unknown;
 }
@@ -77,6 +81,27 @@ export interface LockedPlugin {
 function providesAI(plugin: LockedPlugin): boolean {
   return (plugin.provides ?? []).includes(AI_CAPABILITY);
 }
+
+/**
+ * Whether `plugin` lists the AI capability in `requires`. Every entry there is
+ * needed: `requires` has no optional form.
+ */
+function needsAI(plugin: LockedPlugin): boolean {
+  return Object.prototype.hasOwnProperty.call(
+    plugin.requires ?? {},
+    AI_CAPABILITY
+  );
+}
+
+/** The plugins AI being turned off keeps quiet, by name. */
+export interface AIQuiet {
+  /** Those providing AI. */
+  providing: readonly string[];
+  /** Those needing AI, in `requires`, and providing none. */
+  needing: readonly string[];
+}
+
+const NONE_QUIET: AIQuiet = { providing: [], needing: [] };
 
 /** The setting that turned AI off, as a site owner writes it. */
 function lockSetting(source: "environment" | "configuration"): string {
@@ -92,9 +117,9 @@ function quoted(names: readonly string[]): string {
 
 /**
  * Refuses a plugin that provides AI and has a `setup` function, whether AI is
- * on or off. While AI is off such a plugin stays quiet and none of its code
- * runs, `setup` included, so anything it adds to the schema has to be
- * declared in `contributes`, where core reads it without running it: a
+ * on or off. While AI is off such a plugin stays quiet and none of its
+ * start-up or request code runs, `setup` included, so anything it adds to the
+ * schema has to be declared in `contributes`, which core reads and keeps: a
  * schema that came from `setup` would vanish the moment AI is turned off.
  */
 function refuseAIPluginsWithSetup(plugins: readonly LockedPlugin[]): void {
@@ -114,47 +139,95 @@ function refuseAIPluginsWithSetup(plugins: readonly LockedPlugin[]): void {
 }
 
 /**
+ * The plugins in `plugins` that AI being turned off keeps quiet: each one
+ * providing AI, and each one needing it. `before` is what this start kept
+ * quiet before any plugin's `setup` ran: a plugin named there stays quiet
+ * whatever a `setup` changed in it, so no `setup` can bring one back, by
+ * taking `ai` out of what it provides or needs or by turning it on. None while
+ * AI is on.
+ */
+export function aiQuietPlugins(
+  plugins: readonly LockedPlugin[],
+  sources: AILockSources,
+  before: AIQuiet = NONE_QUIET
+): AIQuiet {
+  if (aiLockSource(sources) === null) return NONE_QUIET;
+  const providing: string[] = [];
+  const needing: string[] = [];
+  for (const plugin of plugins) {
+    if (providesAI(plugin) || before.providing.includes(plugin.name)) {
+      providing.push(plugin.name);
+    } else if (needsAI(plugin) || before.needing.includes(plugin.name)) {
+      needing.push(plugin.name);
+    }
+  }
+  return { providing, needing };
+}
+
+/**
  * The plugin list a start goes on with. A plugin providing AI with a `setup`
  * function is refused whatever the lock says (`refuseAIPluginsWithSetup`).
- * While AI is turned off, every other plugin providing AI comes back as a
- * copy turned off (`enabled: false`): core runs none of its code, so it
- * registers no page, route, task, hook or service and makes no request, while
- * what it declares in `contributes` stays, so the schema, its tables and its
- * saved settings are the same either way. Every other plugin is returned as
- * the same object.
+ * While AI is turned off, each plugin {@link aiQuietPlugins} names comes back
+ * as a copy turned off (`enabled: false`), as a plugin the config turned off
+ * is: core starts none of it, so it registers no page, route, task, hook or
+ * service, makes no request, and nothing checks what it requires. What it
+ * declares in `contributes` stays, so the schema, its tables and its saved
+ * settings are the same either way, and its permissions are kept but not
+ * enforced. A plugin providing AI never has a `setup` to run; one needing AI
+ * keeps its own, which runs as a turned-off plugin's does, so the schema it
+ * adds stays too. Every other plugin is returned as the same object.
  *
  * Called where a plugin list is resolved, before any plugin's `setup` or
- * `init` runs, and again over the list the `setup` transformers return, so a
- * plugin one of them adds is turned off as a declared one is.
+ * `init` runs, and again over the list the `setup` transformers return, with
+ * `before` the plugins the first call kept quiet, so a plugin one of them
+ * adds is turned off as a declared one is and none they changed is turned
+ * back on.
  */
 export function aiPluginsForStart<P extends LockedPlugin>(
   plugins: readonly P[],
-  sources: AILockSources
+  sources: AILockSources,
+  before: AIQuiet = NONE_QUIET
 ): P[] {
   refuseAIPluginsWithSetup(plugins);
-  if (aiLockSource(sources) === null) return [...plugins];
+  const { providing, needing } = aiQuietPlugins(plugins, sources, before);
+  const quiet = new Set([...providing, ...needing]);
   return plugins.map(plugin =>
-    providesAI(plugin) ? { ...plugin, enabled: false } : plugin
+    quiet.has(plugin.name) ? { ...plugin, enabled: false } : plugin
   );
+}
+
+/** `names` quoted, and the verb that goes with how many there are. */
+function stayQuiet(names: readonly string[], needing: boolean): string {
+  const one = names.length === 1;
+  const which = needing ? `, which ${one ? "needs" : "need"} AI,` : "";
+  return `${quoted(names)}${which} ${one ? "stays" : "stay"} quiet`;
 }
 
 /**
  * The one line a start logs while AI is turned off and its plugins include
- * one providing AI: which setting turned AI off, and which plugins stay quiet.
- * Undefined when there is nothing to say.
+ * one providing or needing AI: which setting turned AI off, and which plugins
+ * stay quiet for it, `before` as {@link aiQuietPlugins} reads it. Undefined
+ * when there is nothing to say.
  */
 export function aiQuietNotice(
   plugins: readonly LockedPlugin[],
-  sources: AILockSources
+  sources: AILockSources,
+  before: AIQuiet = NONE_QUIET
 ): string | undefined {
   const source = aiLockSource(sources);
-  const named = plugins.filter(providesAI).map(plugin => plugin.name);
-  if (source === null || named.length === 0) return undefined;
-  const one = named.length === 1;
-  const own = one ? "its" : "their";
-  return `AI is turned off for this site by ${lockSetting(source)}, so ${quoted(
-    named
-  )} ${one ? "stays" : "stay"} quiet: ${own} pages, permissions, tasks, routes and requests are off; ${own} settings and data are kept.`;
+  if (source === null) return undefined;
+  const { providing, needing } = aiQuietPlugins(plugins, sources, before);
+  const clauses: string[] = [];
+  if (providing.length > 0) clauses.push(stayQuiet(providing, false));
+  if (needing.length > 0) {
+    const too = providing.length > 0 ? " too" : "";
+    clauses.push(`${stayQuiet(needing, true)}${too}`);
+  }
+  if (clauses.length === 0) return undefined;
+  const own = providing.length + needing.length === 1 ? "its" : "their";
+  return `AI is turned off for this site by ${lockSetting(source)}, so ${clauses.join(
+    ", and "
+  )}: ${own} pages, tasks, routes and requests are off, ${own} permissions are kept but not enforced, and ${own} settings and data are kept.`;
 }
 
 const globalForAILock = globalThis as unknown as {
