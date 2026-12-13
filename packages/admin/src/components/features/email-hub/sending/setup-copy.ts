@@ -71,16 +71,21 @@ export function explainSetupFailure(
 /**
  * Where every email goes by the site's environment, in one sentence ("This
  * is a staging site: email goes to qa@harborcafe.com."), or null where email
- * is sent as addressed or the rule isn't known. The one wording every email
+ * is sent as addressed or the rule isn't known. `sends: false` says the test
+ * inbox waits for a provider that sends, as the default sender stands. The one wording every email
  * screen shows, so the Sending page and a test never say it two ways.
  */
 export function emailRuleSentence(
-  rule: EmailRule | null | undefined
+  rule: EmailRule | null | undefined,
+  { sends = true }: { sends?: boolean } = {}
 ): string | null {
   if (!rule || rule.route === "normal") return null;
   const site = `This is a ${rule.environment} site`;
   if (rule.route === "catch-all") {
-    return `${site}: email goes to ${rule.address}.`;
+    // The test inbox is reached only through a provider that sends.
+    return sends
+      ? `${site}: email goes to ${rule.address}.`
+      : `${site}: email goes to ${rule.address} once a provider that sends is the default.`;
   }
   // Staging writes to the log only while no test inbox is set.
   return rule.environment === "staging"

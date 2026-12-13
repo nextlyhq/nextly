@@ -123,7 +123,9 @@ export function SendingOverview(): JSX.Element {
   // Where every email goes by the site's environment, said first: it decides
   // what the sender below is used for.
   const rule = settings?.rule ?? null;
-  const ruleSentence = emailRuleSentence(rule);
+  const ruleSentence = emailRuleSentence(rule, {
+    sends: sender !== null && sender.type !== LOG_PROVIDER_TYPE,
+  });
   // A Log default is a problem only where email would otherwise be sent: a
   // site whose rule writes every email to the log loses nothing by it.
   const logOutsideDevelopment =

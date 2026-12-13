@@ -225,6 +225,12 @@ async function deliveries(t: TestNextly) {
   });
 }
 
+/** Whether every delivery the site recorded is one the log took, and there are some. */
+async function logged(t: TestNextly): Promise<boolean> {
+  const rows = await deliveries(t);
+  return rows.length > 0 && rows.every(row => row.providerType === "log");
+}
+
 describe.each(getConfiguredTestDialects())(
   "email by the site's environment — %s",
   (dialect: TestDialect) => {
@@ -343,8 +349,10 @@ describe.each(getConfiguredTestDialects())(
 
     it('a staging site with no catch-all address raises no "Email isn\'t sending" for what it writes to the log, in production mode', async () => {
       const { t, received } = await site(dialect, "staging");
-      await t.nextly.email.queue(ORDER);
+      // Taken by the log, as the rule says: what the check reads below.
+      expect((await t.nextly.email.queue(ORDER)).state).toBe("sent");
       expect(received).toEqual([]);
+      expect(await logged(t)).toBe(true);
 
       vi.stubEnv("NODE_ENV", "production");
       expect(await readEmailSending({ adapter: t.adapter })).toMatchObject({
@@ -354,7 +362,9 @@ describe.each(getConfiguredTestDialects())(
 
     it("a staging site that sets its catch-all address later still raises nothing for what it wrote to the log before", async () => {
       const { t } = await site(dialect, "staging");
-      await t.nextly.email.queue(ORDER);
+      // Taken by the log before the address is set: what the check reads.
+      expect((await t.nextly.email.queue(ORDER)).state).toBe("sent");
+      expect(await logged(t)).toBe(true);
       await setCatchAllAddress(
         t.getService("metaService") as unknown as MetaService,
         CATCH_ALL
@@ -368,7 +378,9 @@ describe.each(getConfiguredTestDialects())(
 
     it("a production site with no provider still reads what goes only to the log as not sending", async () => {
       const { t } = await site(dialect, "production", { provider: false });
-      await t.nextly.email.queue(ORDER);
+      // Taken by the log for want of a provider: the same rows as above.
+      expect((await t.nextly.email.queue(ORDER)).state).toBe("sent");
+      expect(await logged(t)).toBe(true);
 
       vi.stubEnv("NODE_ENV", "production");
       expect(await readEmailSending({ adapter: t.adapter })).toMatchObject({

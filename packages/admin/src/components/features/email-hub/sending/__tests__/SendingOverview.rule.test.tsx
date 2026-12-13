@@ -66,6 +66,21 @@ describe("the Sending tab's rule", () => {
       "This is a staging site: email is written to the log until a test inbox is set.",
     ],
   ] as const)("says it on %s, as a status", (_name, rule, sentence) => {
+    // A provider that sends is the default, so the test inbox is reached.
+    providers.current = [
+      {
+        id: "p1",
+        name: "Harbor mail",
+        type: "smtp",
+        fromEmail: "hello@harborcafe.com",
+        fromName: null,
+        configuration: {},
+        isDefault: true,
+        isActive: true,
+        createdAt: "2026-12-13T00:00:00.000Z",
+        updatedAt: "2026-12-13T00:00:00.000Z",
+      },
+    ];
     settings.current = withRule(rule);
     render(<SendingOverview />);
     expect(screen.getByRole("status").textContent).toBe(sentence);
@@ -122,4 +137,48 @@ describe("the Log provider as the default, outside development", () => {
     render(<SendingOverview />);
     expect(screen.getByText("Email is being logged, not sent")).toBeTruthy();
   });
+});
+
+describe("a staging site's test inbox, by whether a provider sends", () => {
+  const STAGING = {
+    environment: "staging",
+    route: "catch-all",
+    address: "qa@harborcafe.com",
+  } as const;
+  const provider = (type: string) => ({
+    id: "p1",
+    name: "Harbor mail",
+    type,
+    fromEmail: "hello@harborcafe.com",
+    fromName: null,
+    configuration: {},
+    isDefault: true,
+    isActive: true,
+    createdAt: "2026-12-13T00:00:00.000Z",
+    updatedAt: "2026-12-13T00:00:00.000Z",
+  });
+
+  it("promises the test inbox where a provider that sends is the default", () => {
+    providers.current = [provider("smtp")];
+    settings.current = withRule(STAGING);
+    render(<SendingOverview />);
+    expect(screen.getByRole("status").textContent).toBe(
+      "This is a staging site: email goes to qa@harborcafe.com."
+    );
+  });
+
+  it.each([
+    ["no provider", []],
+    ["the Log provider", [provider("log")]],
+  ] as const)(
+    "says it goes there once one sends, with %s as the default",
+    (_name, list) => {
+      providers.current = [...list];
+      settings.current = withRule(STAGING);
+      render(<SendingOverview />);
+      expect(screen.getByRole("status").textContent).toBe(
+        "This is a staging site: email goes to qa@harborcafe.com once a provider that sends is the default."
+      );
+    }
+  );
 });
