@@ -20,12 +20,7 @@
 
 import { randomBytes, randomUUID } from "node:crypto";
 
-import {
-  getTableColumns,
-  getTableName,
-  isTable,
-  type Table,
-} from "drizzle-orm";
+import { getColumns, getTableName, isTable, type Table } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import {
@@ -79,7 +74,7 @@ function byProperty(
   row: Record<string, unknown>
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  const columns = Object.entries(getTableColumns(table));
+  const columns = Object.entries(getColumns(table));
   for (const [name, value] of Object.entries(row)) {
     const match = columns.find(([, column]) => column.name === name);
     if (!match) throw new Error(`${getTableName(table)} has no column ${name}`);
@@ -94,7 +89,7 @@ function byColumnName(
   row: Record<string, unknown>
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const [property, column] of Object.entries(getTableColumns(table))) {
+  for (const [property, column] of Object.entries(getColumns(table))) {
     out[column.name] = row[property];
   }
   return out;
