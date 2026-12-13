@@ -33,6 +33,7 @@
 import { SETUP_CLAIM_META_KEY } from "../../../auth/setup-token/setup-gate";
 import { SETUP_TOKEN_META_KEY } from "../../../auth/setup-token/setup-token";
 import { digestKeyMetaKey } from "../../../plugins/security/keyed-digest";
+import { STORAGE_FORMAT } from "../../../schemas/storage-format";
 import { PRINCIPAL_DIGEST_KEY_META_KEY } from "../../audit/principal-digest";
 
 import type { DataLabel, HomeLabel } from "./labels";
@@ -382,7 +383,9 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
       "workflow",
     ]),
   },
-  dynamic_components: {
+  // Named through the storage catalog, which owns the registry's on-disk
+  // spelling, so a later rename of that table moves this label with it.
+  [STORAGE_FORMAT.registryTable]: {
     why: "the field groups' schema, which an import checks against",
     columns: each("settings", [...REGISTRY_SHARED, "label"]),
   },
@@ -714,6 +717,9 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
   nextly_version_pins: RUNTIME("versions held by something in progress"),
   nextly_jobs: RUNTIME(
     "background jobs, with what each was given and its handler's own error text"
+  ),
+  nextly_data_runs: RUNTIME(
+    "long data runs, with what each was given, where it stands and a step's own error text"
   ),
   nextly_events: RUNTIME(
     "the event outbox, with plugins' own payloads, which core cannot read"
