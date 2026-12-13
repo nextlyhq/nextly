@@ -16,6 +16,7 @@
  * @module domains/data/archive/site/documents
  */
 import { NextlyError } from "../../../../errors/nextly-error";
+import type { WhereFilter } from "../../../collections/query/query-operators";
 import type { UserContext } from "../../../collections/services/collection-types";
 import type { OutgoingFilter } from "../../secrets/outgoing-filter";
 
@@ -48,7 +49,7 @@ export interface EntryListing {
     collectionName: string;
     limit: number;
     sort: string;
-    where?: Record<string, unknown>;
+    where?: WhereFilter;
     status: "all";
     depth: number;
     translations: "all";
