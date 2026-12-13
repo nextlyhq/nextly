@@ -52,6 +52,11 @@ import {
   principalDigestTablesOf,
   readPrincipalDigests,
 } from "../../audit/principal-digest";
+import {
+  ruleNamedBy,
+  type EmailRule,
+  type EmailRuleSource,
+} from "../../environments/catch-all/email-rule";
 import type { HeldGate } from "../../environments/held/gate";
 import { pluginSettingsSecrets } from "../../plugins/settings-service";
 import { warnQuietly } from "../../retention/safe-log";
@@ -144,7 +149,11 @@ import type { EmailDeliveryService } from "./email-delivery-service";
 import { getEmailProviderRegistry } from "./email-provider-registry";
 import type { EmailProviderService } from "./email-provider-service";
 import type { EmailTemplateService } from "./email-template-service";
-import { LOG_PROVIDER_TYPE } from "./providers/log-provider";
+import {
+  createLogProvider,
+  LOG_PROVIDER_TYPE,
+  logProviderConfigFor,
+} from "./providers/log-provider";
 import {
   type CallOutcome,
   pendingEnvelope,
@@ -160,6 +169,7 @@ import {
   recipientsOf,
   messagesFor,
   toAddressList,
+  toCatchAll,
   type SendEnvelope,
   type SendMessage,
 } from "./recipients";
@@ -297,6 +307,55 @@ export interface TestDelivery {
   type: string;
   /** False for the log provider, which writes the email to the server log and delivers nothing. */
   delivers: boolean;
+  /**
+   * @experimental The email rule of the site's environment the send follows,
+   * where it sends otherwise than as addressed: the log on a local site, the
+   * catch-all address on a staging site. Absent where it sends as addressed,
+   * as a production site does.
+   */
+  rule?: EmailRule;
+}
+
+/**
+ * The envelope that goes out under `rule`: to its catch-all address alone,
+ * naming who it was meant for, under a rule that has one; else as addressed.
+ */
+function envelopeUnder(
+  rule: EmailRule | undefined,
+  envelope: SendEnvelope
+): SendEnvelope {
+  return rule?.route === "catch-all"
+    ? toCatchAll(envelope, {
+        address: rule.address,
+        environment: rule.environment,
+      })
+    : envelope;
+}
+
+/**
+ * The mailboxes a message sent in place of `addressed` names in its body
+ * (`envelopeUnder`), or none for one that went as addressed.
+ */
+function namedRecipientsOf(
+  sent: SendEnvelope,
+  addressed: SendEnvelope
+): string[] {
+  return sent === addressed
+    ? []
+    : recipientsOf(addressed).map(({ address }) => mailboxOf(address));
+}
+
+/** Who delivers a send through `provider`, under `rule`. */
+function testDeliveryOf(
+  provider: { providerName: string; providerType: string },
+  rule: EmailRule | undefined
+): TestDelivery {
+  return {
+    provider: provider.providerName,
+    type: provider.providerType,
+    delivers: provider.providerType !== LOG_PROVIDER_TYPE,
+    ...ruleNamedBy(rule),
+  };
 }
 
 /** A provider kind as the admin names it, or the kind itself when unknown. */
@@ -346,6 +405,12 @@ interface DispatchContext {
   templateVersion?: DeliveryTemplateVersion;
   /** The send's secrets, blanked out of a provider's failure wherever it is written. */
   secrets: readonly string[];
+  /**
+   * The recipients a message sent to a catch-all address names in its body,
+   * where they are no longer among its own: a provider's id is checked
+   * against them as against its recipients.
+   */
+  namedRecipients: readonly string[];
   /** The queued email this send is an attempt of. */
   queuedId?: string;
   person: PrincipalRef | null;
@@ -659,7 +724,14 @@ export class EmailService extends BaseService {
      * that does not care builds a service that is not held; the site's own
      * service always has it.
      */
-    private readonly heldGate?: HeldGate
+    private readonly heldGate?: HeldGate,
+    /**
+     * Where the site's email goes by its environment, asked in front of every
+     * send: the log, the one catch-all address, or as addressed. Optional so
+     * a test that does not care builds a service that sends as addressed; the
+     * site's own service always has it.
+     */
+    private readonly emailRule?: EmailRuleSource
   ) {
     // Masked here whatever logger an app supplied: what this service logs,
     // a provider error quoting a recipient included, never carries a full
@@ -921,19 +993,39 @@ export class EmailService extends BaseService {
    * Who would deliver a send through this provider, or the default one: the
    * provider by name, and whether it delivers at all. The log provider, which
    * a site with no provider falls back to, writes the email to the server log
-   * and reaches nobody.
+   * and reaches nobody; so it is on a site whose environment's rule writes
+   * every email there, and the answer names that rule.
    *
-   * @throws NextlyError when `providerId` names a provider that can't be used
+   * @throws NextlyError when `providerId` names a provider that can't be
+   *   used, on a site whose rule sends through one
    */
   async testDelivery(providerId?: string | null): Promise<TestDelivery> {
-    const { providerType, providerName } = await this.resolveProviderForSend(
-      providerId ?? undefined
+    // By the site's email rule, as the send will be: a local site's test is
+    // written to the log whatever provider it names.
+    const rule = await this.ruleNow();
+    return testDeliveryOf(
+      await this.providerForRule(rule, providerId ?? undefined),
+      rule
     );
-    return {
-      provider: providerName,
-      type: providerType,
-      delivers: providerType !== LOG_PROVIDER_TYPE,
-    };
+  }
+
+  /**
+   * @experimental The email rule of the site's environment, as every send
+   * follows it now, for the email screens to say; null for a service built
+   * without one, which sends as addressed.
+   */
+  async emailRuleInEffect(): Promise<EmailRule | null> {
+    return (await this.ruleNow()) ?? null;
+  }
+
+  /**
+   * The email rule a send follows now, asked of the site's source; undefined
+   * for a service built without one, which sends as addressed.
+   */
+  private ruleNow(): Promise<EmailRule | undefined> {
+    return this.emailRule === undefined
+      ? Promise.resolve(undefined)
+      : this.emailRule.now();
   }
 
   private async sendTemplate(
@@ -1273,18 +1365,18 @@ export class EmailService extends BaseService {
       options.attachments
     );
 
+    // Where the site's email goes by its environment, asked once for this
+    // send before any provider is resolved: on a site whose rule writes to
+    // the log, no provider is sent through, whichever is set up or named.
+    const rule = await this.ruleNow();
+    const resolved = await this.providerForRule(rule, options.providerId);
     const {
       adapter,
       from: resolvedFrom,
       providerType,
-      providerName,
       resolvedProviderId,
-    } = await this.resolveProviderForSend(options.providerId);
-    observe?.provider?.({
-      provider: providerName,
-      type: providerType,
-      delivers: providerType !== LOG_PROVIDER_TYPE,
-    });
+    } = resolved;
+    observe?.provider?.(testDeliveryOf(resolved, rule));
 
     // A per-template From override wins over the provider's default From.
     const from = options.from?.trim() ? options.from : resolvedFrom;
@@ -1380,15 +1472,25 @@ export class EmailService extends BaseService {
 
     // The recipients the caller excluded, left out of what the filters
     // returned (`send-recipient-report`). Nobody left: nothing is sent.
-    const { envelope, excluded, perMessage } = await this.withoutExclusions(
+    const {
+      envelope: addressed,
+      excluded,
+      perMessage,
+    } = await this.withoutExclusions(
       filteredEnvelope,
       exclusions,
       maxToPerMessage
     );
-    if (envelope.to.length === 0) {
-      this.reportRecipients(envelope, [], excluded);
+    if (addressed.to.length === 0) {
+      this.reportRecipients(addressed, [], excluded);
       return { success: true };
     }
+
+    // Under a rule that sends every email to one catch-all address, the
+    // message that goes out is to that address alone and names who it was
+    // meant for, filters' recipients included. Everything after this claims,
+    // sends, records and reports that message, as it went out.
+    const envelope = envelopeUnder(rule, addressed);
 
     // Claimed on the envelope that goes out, so a filter's change is part of
     // the message the key names. A repeat is answered here, sending nothing.
@@ -1458,6 +1560,7 @@ export class EmailService extends BaseService {
         (options.templateSlug === undefined ? "none" : undefined),
       queuedId: this.queuedAttempt,
       secrets: this.sendingSecrets,
+      namedRecipients: namedRecipientsOf(envelope, addressed),
       person,
       resolvedAttachments,
       keyed: claimed?.keyed,
@@ -1866,7 +1969,10 @@ export class EmailService extends BaseService {
     const safeMessageId = isRecognisedMessageId(result.messageId)
       ? messageIdWithoutRecipients(
           result.messageId,
-          recipients.map(recipient => recipient.to),
+          [
+            ...recipients.map(recipient => recipient.to),
+            ...context.namedRecipients,
+          ],
           (context.resolvedAttachments ?? []).map(
             attachment => attachment.filename
           )
@@ -2939,6 +3045,36 @@ export class EmailService extends BaseService {
         providerName: definition.label,
       };
     }
+  }
+
+  /**
+   * The provider a send goes through under `rule`: the log on a site whose
+   * rule writes every email there, whatever provider is set up or named,
+   * with the From that provider would send from where one resolves, so the
+   * log shows the message as it would go out; else the provider the send
+   * resolves, as `resolveProviderForSend` does.
+   */
+  private async providerForRule(
+    rule: EmailRule | undefined,
+    providerId?: string
+  ): ReturnType<EmailService["resolveProviderForSend"]> {
+    if (rule?.route !== "log") return this.resolveProviderForSend(providerId);
+    let from = this.emailConfig?.from ?? "nextly@localhost";
+    try {
+      ({ from } = await this.resolveProvider(providerId));
+    } catch {
+      // None is set up, or the one named can't be used here: nothing is sent
+      // through it, so the site's own From stands in.
+    }
+    return {
+      adapter: createLogProvider({
+        ...logProviderConfigFor(process.env.NODE_ENV),
+        site: rule.environment,
+      }),
+      from,
+      providerType: LOG_PROVIDER_TYPE,
+      providerName: providerLabel(LOG_PROVIDER_TYPE),
+    };
   }
 
   private async resolveProvider(providerId?: string): Promise<{
