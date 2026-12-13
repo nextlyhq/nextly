@@ -10,6 +10,7 @@
  *
  * @module domains/data/restore-write/restored-documents
  */
+import { rowPairing } from "../../../shared/lib/denied-change";
 import {
   directComponentFields,
   type DirectField,
@@ -390,9 +391,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * language's own laid over them, merged at every depth. A field group keeps
  * its shared fields with the shared values and its translated ones with each
  * language, so a language's part of it is laid into the shared part rather
- * than in its place, and a list of its rows is laid in row by row. Where the
- * two lists do not line up (a different length, or a row that is not a
- * record), the language's list is taken as given.
+ * than in its place, and a list of its rows is laid in row by row: each on the
+ * shared row of the same id, and by position where the rows carry no ids
+ * (`rowPairing`), in the shared list's order, so every language's document
+ * lists the rows alike. Where the two lists do not line up (a different
+ * length, a row that is not a record, or a row no row of the other list
+ * pairs with), the language's list is taken as given.
  */
 function mergedValues(
   shared: Record<string, unknown>,
@@ -415,7 +419,15 @@ function mergedValue(shared: unknown, own: unknown): unknown {
     shared.every(isRecord) &&
     own.every(isRecord)
   ) {
-    return own.map((row, index) => mergedValues(shared[index], row));
+    const pairing = rowPairing(shared, own);
+    const paired = shared.flatMap((_, index) => {
+      const at = pairing(index);
+      return at === undefined ? [] : [at];
+    });
+    // Every shared row paired, each with a row of its own.
+    if (paired.length === own.length && new Set(paired).size === own.length) {
+      return shared.map((row, index) => mergedValues(row, own[paired[index]]));
+    }
   }
   return own;
 }

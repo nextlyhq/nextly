@@ -170,6 +170,33 @@ describe("where a restored value belongs", () => {
     });
   });
 
+  it("lays each row of a language's list on the shared row of the same id, whatever their order", () => {
+    const shaped = restoredDocuments(
+      entry(
+        {
+          stats: [
+            { id: "a", rank: 1 },
+            { id: "b", rank: 2 },
+          ],
+        },
+        {
+          title: "Hallo",
+          stats: [
+            { id: "b", caption: "B" },
+            { id: "a", caption: "A" },
+          ],
+        }
+      ),
+      LANGUAGES,
+      true,
+      BUCKETS
+    );
+    expect("documents" in shaped && shaped.documents[1]?.values.stats).toEqual([
+      { id: "a", rank: 1, caption: "A" },
+      { id: "b", rank: 2, caption: "B" },
+    ]);
+  });
+
   it("takes a version with no language in a translated entry's history, and refuses one in a language the site lacks", () => {
     const version = (locale: string | null) => ({
       versionNo: locale === null ? 1 : 2,
