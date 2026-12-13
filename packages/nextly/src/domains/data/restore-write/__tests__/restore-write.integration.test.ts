@@ -1648,6 +1648,80 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     ).toEqual([germanVersion]);
   });
 
+  it("records each language's status move of a Single it writes over, in its history and as its publish events", async () => {
+    const t = await boot(dialect);
+    const id = "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8c";
+    const base = postInTwoLanguages(id);
+    const { createdBy: _author, versions: _none, ...rest } = base;
+    // English published and German a draft.
+    const single: RestoredEntry = {
+      ...rest,
+      kind: "single",
+      slug: SITE,
+      values: { title: "Site", slug: SITE, year: 2024 },
+      languages: {
+        en: { ...base.languages.en, values: { headline: "Welcome" } },
+        de: { ...base.languages.de, values: { headline: "Willkommen" } },
+      },
+    };
+    expect(await restore(t, single)).toEqual({ restored: true, id });
+
+    // English is put back a draft, and German published.
+    expect(
+      await restore(t, {
+        ...single,
+        languages: {
+          en: { ...single.languages.en, status: "draft" },
+          de: { ...single.languages.de, status: "published" },
+        },
+      })
+    ).toEqual({ restored: true, id });
+
+    const events = await t.adapter.select<{
+      type: string;
+      resourceId: unknown;
+      payload: unknown;
+    }>("nextly_events");
+    const moved = (type: string, locale: string) =>
+      events.filter(
+        event =>
+          event.resourceId === id &&
+          event.type === type &&
+          JSON.stringify(event.payload).includes(`"locale":"${locale}"`)
+      );
+    expect(moved("single.published", "de")).toHaveLength(1);
+    expect(
+      JSON.stringify(moved("single.published", "de")[0]?.payload)
+    ).toContain("Willkommen");
+    expect(moved("single.unpublished", "en")).toHaveLength(1);
+    expect(moved("single.published", "en")).toEqual([]);
+    // Each move in the history names the version the restore recorded in
+    // that language.
+    const latest = async (locale: string) =>
+      Math.max(
+        ...(await versionRowsOf(t, id))
+          .filter(row => row.locale === locale && row.versionNo != null)
+          .map(row => Number(row.versionNo))
+      );
+    const moves = await t.adapter.select<{
+      kind: string;
+      subjectId: unknown;
+      fromState: unknown;
+      versionNo: unknown;
+    }>(CONTENT_EVENTS_TABLE);
+    const inHistory = (kind: string, from: string) =>
+      moves
+        .filter(
+          event =>
+            event.subjectId === id &&
+            event.kind === kind &&
+            event.fromState === from
+        )
+        .map(event => Number(event.versionNo));
+    expect(inHistory("published", "draft")).toEqual([await latest("de")]);
+    expect(inHistory("unpublished", "published")).toEqual([await latest("en")]);
+  });
+
   it("moves an entry's edit token past any a form could hold when it writes over it", async () => {
     const t = await boot(dialect);
     const id = "7b8c9d0e-1f2a-4b3c-8d4e-5f6a7b8c9d0f";

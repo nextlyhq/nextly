@@ -181,6 +181,11 @@ import {
   storeRestoredWorkingDrafts,
 } from "../../data/restore-write/restored-rows";
 import { restoredStatusIssues } from "../../data/restore-write/restored-status";
+import {
+  recordRestoredStatusMoves,
+  type RestoredLanguageMove,
+  restoredLanguageMove,
+} from "../../data/restore-write/restored-status-moves";
 import { silentChangeIssues } from "../../data/restore-write/silent-changes";
 import type {
   RestoredEntry,
@@ -427,7 +432,8 @@ import {
 } from "../../webhooks/record-mutation-event";
 import { isOutboxRecordingActive } from "../../webhooks/recording-activation";
 import { componentRowPaths } from "../../webhooks/sensitive-fields";
-import type { WebhookResource } from "../../webhooks/types";
+import { statusEventsFor } from "../../webhooks/status-events";
+import type { WebhookEventType, WebhookResource } from "../../webhooks/types";
 import { workflowAttachedTo } from "../../workflows/registry";
 import { closeReviewOnDiscard } from "../../workflows/review-state-cleanup";
 import type {
@@ -685,6 +691,18 @@ const OVERWRITE_JUDGEMENT_ATTEMPTS = 3;
 /** What an overwrite refused that way is told. */
 const OVERWRITE_KEPT_CHANGING =
   "Another save kept changing this page while yours was being checked, so nothing was saved. Try again.";
+
+/**
+ * A Single's names for the status events `statusEventsFor` decides for an
+ * entry's move: it publishes and unpublishes, and records no
+ * `status_changed`.
+ */
+const SINGLE_STATUS_EVENTS: Partial<
+  Record<WebhookEventType, WebhookEventType>
+> = {
+  "entry.published": "single.published",
+  "entry.unpublished": "single.unpublished",
+};
 
 interface SaveJudgement {
   slug: string;
@@ -7727,6 +7745,19 @@ export class SingleMutationService extends BaseService {
       runVersions,
       person: run.person,
     });
+    // Over the same document, each language's status move, as an entry's
+    // restore records them; a document new to the Single is a create.
+    if (held && sameDocument && hasLifecycle(singleMeta)) {
+      await this.recordRestoredSingleStatusMoves(tx, {
+        singleMeta,
+        companion,
+        id,
+        documents,
+        previous: held.previous,
+        runVersions,
+        person: run.person,
+      });
+    }
     // As a save of the Single expires its cached reads once it is durable.
     const stale = buildSingleRevalidationIntent(
       slug,
@@ -8703,17 +8734,112 @@ export class SingleMutationService extends BaseService {
         args.locale ?? undefined
       ),
       previous: args.previous,
-      fields: await expandComponentFields(
-        singleMeta.fields,
-        async componentSlug =>
-          this.fieldGroupDataService
-            ? await this.fieldGroupDataService.getComponentFields(
-                componentSlug,
-                tx.getDrizzle()
-              )
-            : null
-      ),
+      fields: await this.restoredSingleEventFields(tx, singleMeta),
       actor,
+    });
+  }
+
+  /** The fields a restored Single's events name, its field groups' expanded. */
+  private restoredSingleEventFields(
+    tx: TransactionContext,
+    singleMeta: DynamicSingleRecord
+  ): ReturnType<typeof expandComponentFields> {
+    return expandComponentFields(singleMeta.fields, async componentSlug =>
+      this.fieldGroupDataService
+        ? await this.fieldGroupDataService.getComponentFields(
+            componentSlug,
+            tx.getDrizzle()
+          )
+        : null
+    );
+  }
+
+  /**
+   * Each restored language's status move over the document the Single held
+   * under the restored id, recorded on the path an entry's restore records
+   * its moves by (`recordRestoredStatusMoves`): its publish events, as a save
+   * of the Single names them, and its move in the Single's history, naming
+   * the version the run recorded in that language.
+   */
+  private async recordRestoredSingleStatusMoves(
+    tx: TransactionContext,
+    args: {
+      singleMeta: DynamicSingleRecord;
+      companion: CompanionSchema | null;
+      id: string;
+      documents: readonly RestoredDocument[];
+      /** The document the Single held, by language, as a save reads it. */
+      previous: ReadonlyMap<string | null, Record<string, unknown>>;
+      runVersions: readonly RunVersion[];
+      person: UserContext;
+    }
+  ): Promise<void> {
+    const { singleMeta, id, person } = args;
+    const slug = singleMeta.slug;
+    const actor = actorForWrite(null, person);
+    const moves: RestoredLanguageMove[] = [];
+    for (const document of args.documents) {
+      moves.push(
+        restoredLanguageMove(
+          document.locale,
+          await this.restoredSingleDocument(
+            tx,
+            singleMeta,
+            args.companion,
+            id,
+            document.locale ?? undefined
+          ),
+          args.previous.get(document.locale) ?? null
+        )
+      );
+    }
+    const fields = await this.restoredSingleEventFields(tx, singleMeta);
+    await recordRestoredStatusMoves(moves, args.runVersions, {
+      events: async move => {
+        if (typeof move.to !== "string") return;
+        // The moves an entry's status events are decided by, under the
+        // Single's names for them: a Single records no `status_changed`.
+        const types = statusEventsFor({
+          from: move.from,
+          to: move.to,
+          isCreate: false,
+        }).flatMap(type => SINGLE_STATUS_EVENTS[type] ?? []);
+        for (const type of types) {
+          await recordMutationEvent(tx, {
+            type,
+            resource: {
+              kind: "single",
+              slug,
+              id,
+              ...(move.locale === null ? {} : { locale: move.locale }),
+            },
+            data: move.document,
+            previous: move.previous,
+            fields,
+            actor,
+          });
+        }
+      },
+      // The same moves in the Single's history, whatever its webhook
+      // settings, as a save records them.
+      history: (move, versionNo) =>
+        recordTransitionEvents(
+          tx,
+          { adapter: this.adapter },
+          {
+            subject: { kind: "single", slug, id },
+            actor,
+            personName: person.name ?? null,
+            versionNo,
+          },
+          [
+            {
+              ...(move.locale === null ? {} : { locale: move.locale }),
+              from: move.from,
+              to: move.to,
+            },
+          ]
+        ),
     });
   }
 

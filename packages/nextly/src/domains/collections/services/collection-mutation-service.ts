@@ -260,6 +260,11 @@ import {
 } from "../../data/restore-write/restored-rows";
 import { restoredStatusIssues } from "../../data/restore-write/restored-status";
 import {
+  recordRestoredStatusMoves,
+  type RestoredLanguageMove,
+  restoredLanguageMove,
+} from "../../data/restore-write/restored-status-moves";
+import {
   type SilentPasses,
   silentChangeIssues,
 } from "../../data/restore-write/silent-changes";
@@ -25564,14 +25569,30 @@ export class CollectionMutationService extends BaseService {
       actor,
     });
     if ((args.collection as { status?: boolean }).status === true) {
-      await this.recordRestoredStatusMoves(tx, {
-        slug,
-        id,
-        moves,
-        runVersions: args.runVersions,
-        eventFields,
-        actor,
-        personName: person.name ?? null,
+      // The path a Single's restore records its moves by too, each kind
+      // recording them as a save of it does.
+      await recordRestoredStatusMoves(moves, args.runVersions, {
+        events: move =>
+          this.recordStatusEvents(tx, {
+            collection: slug,
+            id,
+            ...(move.locale === null ? {} : { locale: move.locale }),
+            from: move.from,
+            to: move.to,
+            isCreate: false,
+            data: move.document,
+            previous: move.previous,
+            fields: eventFields,
+            actor,
+          }),
+        history: (move, versionNo) =>
+          this.recordTransitionHistory(
+            tx,
+            slug,
+            id,
+            { actor, personName: person.name ?? null, versionNo },
+            [{ locale: move.locale ?? undefined, from: move.from, to: move.to }]
+          ),
       });
     }
     return eventChangedFields({
@@ -25579,57 +25600,6 @@ export class CollectionMutationService extends BaseService {
       previous: first?.previous ?? null,
       fields: eventFields,
     });
-  }
-
-  /**
-   * Each restored language's status move over an entry the restore wrote
-   * over: its status events, and its move in the history naming the version
-   * the run recorded in that language.
-   */
-  private async recordRestoredStatusMoves(
-    tx: TransactionContext,
-    args: {
-      slug: string;
-      id: string;
-      moves: Awaited<
-        ReturnType<CollectionMutationService["restoredLanguageMoves"]>
-      >;
-      runVersions: readonly RunVersion[];
-      eventFields: Awaited<
-        ReturnType<CollectionMutationService["webhookFieldTree"]>
-      >;
-      actor: RequestActor;
-      personName: string | null;
-    }
-  ): Promise<void> {
-    const { slug, id, actor } = args;
-    for (const move of args.moves) {
-      await this.recordStatusEvents(tx, {
-        collection: slug,
-        id,
-        ...(move.locale === null ? {} : { locale: move.locale }),
-        from: move.from,
-        to: move.to,
-        isCreate: false,
-        data: move.document,
-        previous: move.previous,
-        fields: args.eventFields,
-        actor,
-      });
-      await this.recordTransitionHistory(
-        tx,
-        slug,
-        id,
-        {
-          actor,
-          personName: args.personName,
-          versionNo:
-            args.runVersions.find(version => version.locale === move.locale)
-              ?.versionNo ?? null,
-        },
-        [{ locale: move.locale ?? undefined, from: move.from, to: move.to }]
-      );
-    }
   }
 
   /**
@@ -25649,17 +25619,9 @@ export class CollectionMutationService extends BaseService {
       written: RestoredRows;
       previous: ReadonlyMap<string | null, Record<string, unknown>>;
     }
-  ): Promise<
-    {
-      locale: string | null;
-      document: Record<string, unknown>;
-      previous: Record<string, unknown> | null;
-      from: string | null;
-      to: string | null;
-    }[]
-  > {
+  ): Promise<RestoredLanguageMove[]> {
     const reach = await this.passwordReach(args.fields, tx.getDrizzle());
-    const moves = [];
+    const moves: RestoredLanguageMove[] = [];
     for (const restored of args.documents) {
       const row = restoredEventRow(args.written, restored);
       // Its field groups read in that language, as its version reads them.
@@ -25689,14 +25651,15 @@ export class CollectionMutationService extends BaseService {
         components: relations.components,
         manyToMany: relations.manyToMany,
       });
-      const previous = args.previous.get(restored.locale) ?? null;
-      moves.push({
-        locale: restored.locale,
-        document,
-        previous,
-        from: previous ? (readStringField(previous, "status") ?? null) : null,
-        to: typeof row.status === "string" ? row.status : null,
-      });
+      moves.push(
+        restoredLanguageMove(
+          restored.locale,
+          document,
+          args.previous.get(restored.locale) ?? null,
+          // The status as written, off the row the document is read from.
+          row
+        )
+      );
     }
     return moves;
   }
