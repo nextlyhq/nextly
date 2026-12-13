@@ -918,6 +918,18 @@ describeEachDialect("a site written as one .nextly file", dialect => {
     });
     expect(withMedia.warnings.unreadable).not.toContainEqual({ kind: "media" });
     expect(read.manifest.counts.entries).not.toHaveProperty("retired-ids");
+    // Settings have read rules of their own, which their labels do not say:
+    // a person's archive carries none and names them, though the trusted
+    // archive carries the site's.
+    const settingsOf = (archive: ReadBack) =>
+      (
+        archive.json.get("settings/content.json") as {
+          tables: Record<string, unknown>;
+        }
+      ).tables;
+    expect(Object.keys(settingsOf(control))).toContain("site_settings");
+    expect(settingsOf(read)).toEqual({});
+    expect(read.warnings.unreadable).toContainEqual({ kind: "settings" });
   });
 
   it("writes each plugin's tables through its hook, and names the plugin with a table and no hook as not included", async () => {

@@ -28,6 +28,7 @@ import type { Table } from "drizzle-orm";
 import { NextlyError } from "../../../../errors/nextly-error";
 import {
   isContentHash,
+  wholeReadOptions,
   type StoredFileReading,
 } from "../../../media/hash-backfill/content-hash";
 import {
@@ -83,17 +84,26 @@ function readableOf(stream: ReadableStream<Uint8Array>): Readable {
   );
 }
 
-/** The file at `path` as storage holds it, streamed where storage can; `null` when it holds none. */
+/**
+ * The file at `path` as storage holds it, streamed where storage can; `null`
+ * when it holds none. Read whole, it is capped at the size its record names
+ * (`wholeReadOptions`), as a fingerprint's read is: the default cap is meant
+ * for a fetched response, and would refuse a file the site accepted.
+ */
 async function openStored(
   storage: StoredFileReading,
-  path: string
+  path: string,
+  size: number | null
 ): Promise<Readable | null> {
   if (storage.readStream) {
     const stream = await storage.readStream(path);
     return stream ? readableOf(stream) : null;
   }
   if (storage.read) {
-    const bytes = await storage.read(path);
+    const options = wholeReadOptions(size ?? undefined, undefined);
+    const bytes = await (options === undefined
+      ? storage.read(path)
+      : storage.read(path, options));
     return bytes ? Readable.from([bytes]) : null;
   }
   throw NextlyError.configuration({
@@ -111,9 +121,10 @@ async function openStored(
  */
 async function measure(
   storage: StoredFileReading,
-  path: string
+  path: string,
+  recordedSize: number | null
 ): Promise<Measured | null> {
-  const source = await openStored(storage, path);
+  const source = await openStored(storage, path, recordedSize);
   if (source === null) return null;
   const hash = createHash("sha256");
   let size = 0;
@@ -244,7 +255,11 @@ async function fileOf(
   subject: MediaHashSubject,
   files: Map<string, ArchiveMediaFile>
 ): Promise<string | null> {
-  const measured = await measure(args.storage, subject.filename);
+  const measured = await measure(
+    args.storage,
+    subject.filename,
+    subject.size ?? null
+  );
   if (measured === null) return null;
   // A record with no fingerprint yet keeps the one just read, as the
   // background fill would have given it; one with a fingerprint keeps its
@@ -258,7 +273,9 @@ async function fileOf(
     files.set(measured.sha256, {
       sha256: measured.sha256,
       size: measured.size,
-      open: () => openStored(storage, path),
+      // Read again at the length just measured, which the record's size may
+      // understate.
+      open: () => openStored(storage, path, measured.size),
     });
   }
   return measured.sha256;

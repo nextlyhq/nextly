@@ -133,9 +133,9 @@ export interface WrittenSiteArchive {
   /** What stayed home that the person should be told about. */
   readonly warnings: {
     /**
-     * Collections, Singles and the media library left out because the reader
-     * may not read them: only ever for a reader who is not trusted. By kind
-     * as well as slug, so each says what it is.
+     * Collections, Singles, the media library and the settings left out
+     * because the reader may not read them: only ever for a reader who is
+     * not trusted. By kind as well as slug, so each says what it is.
      */
     readonly unreadable: readonly Unreadable[];
     /** Tables and columns kept home for want of a label. */
@@ -223,8 +223,14 @@ export interface EntityRef {
   readonly slug: string;
 }
 
-/** What a reader may not read: a collection, a Single, or the media library. */
-export type Unreadable = EntityRef | { readonly kind: "media" };
+/**
+ * What a reader may not read: a collection, a Single, the media library, or
+ * the site's settings.
+ */
+export type Unreadable =
+  | EntityRef
+  | { readonly kind: "media" }
+  | { readonly kind: "settings" };
 
 /** How many entries one content read asks for. */
 const ENTRY_PAGE = 100;
@@ -378,22 +384,28 @@ async function writeParts(
     SCHEMA_PATH,
     schemaPart({ collections, singles, fieldGroups })
   );
+  const unreadable: Unreadable[] = [];
   // An export carries only the settings that move with content; the site's
-  // own settings travel in a backup of it alone.
+  // own settings travel in a backup of it alone. A person gets none: each
+  // settings table has a read rule of its own (email templates theirs, the
+  // site's settings theirs), and the labels say only what may leave the
+  // site, not who may read it.
+  if (!options.readAs.overrideAccess) unreadable.push({ kind: "settings" });
   await writer.json(
     { kind: "settings", mark: "content" },
     SETTINGS_PATHS.content,
-    await settingsPart({
-      db: source.db,
-      dialect: source.dialect,
-      filter,
-      mark: "content",
-    })
+    options.readAs.overrideAccess
+      ? await settingsPart({
+          db: source.db,
+          dialect: source.dialect,
+          filter,
+          mark: "content",
+        })
+      : { tables: {} }
   );
   // Stored snapshots (pending changes, history) are judged field by field
   // for a reader who is not trusted, as their live reads are.
   const redact = snapshotRedaction(options.readAs);
-  const unreadable: Unreadable[] = [];
   const admitted = admittedFor(options.readAs);
   const shared = {
     source,

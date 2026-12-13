@@ -12,6 +12,7 @@ import { Readable } from "node:stream";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { loadDialectTables } from "../../../../database/dialect-tables";
+import { DEFAULT_READ_MAX_BYTES } from "../../../../storage/fetch-stored-bytes";
 import { MANIFEST_PATH, mediaFileHashOf, SETTINGS_PATHS } from "../format";
 import { openArchive } from "../read-archive";
 import { entryLineSchema } from "../schemas/parts";
@@ -189,6 +190,29 @@ describe("who the archive reads as", () => {
       ["p2", null],
     ]);
   });
+  it("carries no settings for a person, and names them as unreadable", async () => {
+    // Each settings table has its own read rule (email templates their own
+    // permission, the site's settings theirs), which the labels do not say:
+    // the labels say what may leave the site, not who may read it.
+    const { source } = stubSite({ versions: false });
+    const written = await writeSiteArchive(source, {
+      history: false,
+      mediaFiles: false,
+      readAs: { overrideAccess: false, user: { id: "u2" } },
+      madeBy: { kind: "person", id: "u2", name: "Editor" },
+      madeFor: null,
+      site: { siteId: null, environment: "local" },
+      now: () => new Date(MADE_AT),
+    });
+    const files = await tarFiles(await bytesOf(written.stream));
+    const settings = JSON.parse(
+      files
+        .find(file => file.name === SETTINGS_PATHS.content)!
+        .body.toString("utf8")
+    ) as { tables: Record<string, unknown> };
+    expect(settings.tables).toEqual({});
+    expect(written.warnings.unreadable).toContainEqual({ kind: "settings" });
+  });
 });
 
 /** Every line of the parts whose path starts with `prefix`, as JSON. */
@@ -330,6 +354,27 @@ describe("what the schema part leaves out", () => {
     ]) {
       expect(bytes.includes(Buffer.from(secret)), secret).toBe(false);
     }
+  });
+});
+
+describe("a media file larger than a fetched response may be", () => {
+  it("is read whole up to the size its record names, where storage cannot stream", async () => {
+    const large = Buffer.alloc(DEFAULT_READ_MAX_BYTES + 1024, 7);
+    const { source } = stubSite({ mediaFile: large });
+    const written = await writeSiteArchive(source, {
+      history: false,
+      mediaFiles: true,
+      readAs: { overrideAccess: true },
+      madeBy: null,
+      madeFor: null,
+      site: { siteId: null, environment: "local" },
+      now: () => new Date(MADE_AT),
+    });
+    const files = (await tarFiles(await bytesOf(written.stream))).filter(file =>
+      file.name.startsWith("media/files/")
+    );
+    expect(files.map(file => file.body.length)).toEqual([large.length]);
+    expect(files[0].name).toBe(`media/files/${sha256Of(large)}`);
   });
 });
 

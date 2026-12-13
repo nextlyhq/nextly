@@ -13,6 +13,7 @@ import type {
 } from "@nextlyhq/adapter-drizzle/types";
 
 import { collectPluginArchives } from "../../../../../plugins/archive/collect";
+import { DEFAULT_READ_MAX_BYTES } from "../../../../../storage/fetch-stored-bytes";
 import type { ArchiveDb, Row } from "../../site/core-rows";
 import type { SiteArchiveSource } from "../../site/site-archive";
 
@@ -184,13 +185,18 @@ export function stubRedactionSchema(
 }
 
 /** A media record, by property name, its tags as SQLite stores them (JSON text). */
-function mediaRow(id: string, filename: string, sha256: string | null) {
+function mediaRow(
+  id: string,
+  filename: string,
+  sha256: string | null,
+  size: number
+) {
   return {
     id,
     filename,
     originalFilename: "logo.png",
     mimeType: "image/png",
-    size: LOGO.length,
+    size,
     width: 10,
     height: 10,
     duration: null,
@@ -225,6 +231,8 @@ export function stubSite(
     readonly versions?: boolean;
     /** A Single with history, carrying the same slug as the posts collection. */
     readonly singleNamedPosts?: boolean;
+    /** The bytes both media records' file holds; the logo unless given. */
+    readonly mediaFile?: Buffer;
   } = {}
 ): {
   source: SiteArchiveSource;
@@ -234,6 +242,7 @@ export function stubSite(
 } {
   const warnings: Array<{ message: string; meta?: Record<string, unknown> }> =
     [];
+  const file = options.mediaFile ?? LOGO;
   const posts = [
     post("p1", "Hello", "Hello", "Hallo"),
     post("p2", "Second", "Second", null),
@@ -272,8 +281,8 @@ export function stubSite(
       },
     ],
     media: [
-      mediaRow("m1", "logo-1.png", STALE_SHA256),
-      mediaRow("m2", "logo-2.png", null),
+      mediaRow("m1", "logo-1.png", STALE_SHA256, file.length),
+      mediaRow("m2", "logo-2.png", null, file.length),
     ],
     site_settings: [
       {
@@ -376,12 +385,19 @@ export function stubSite(
         ),
     },
     mediaStorage: {
-      read: path =>
-        Promise.resolve(
-          path === "logo-1.png" || path === "logo-2.png"
-            ? Buffer.from(LOGO)
-            : null
-        ),
+      // Read whole, as the local and UploadThing adapters read: refused past
+      // the cap asked for, or the default cap for a fetched response.
+      read: (path, readOptions) => {
+        if (path !== "logo-1.png" && path !== "logo-2.png") {
+          return Promise.resolve(null);
+        }
+        if (file.length > (readOptions?.maxBytes ?? DEFAULT_READ_MAX_BYTES)) {
+          return Promise.reject(
+            new Error("the stored file is larger than the read may take")
+          );
+        }
+        return Promise.resolve(file);
+      },
     },
     languages: { default: "en", all: ["en", "de"] },
     plugins: {
