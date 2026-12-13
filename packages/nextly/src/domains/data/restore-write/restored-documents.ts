@@ -434,9 +434,13 @@ function unmatchedRows(
   if (!buckets || documents.length < 2) return [];
   return documents.flatMap(document =>
     [...buckets.rowLists].flatMap(([name, shape]) =>
-      unmatchedRowsIn(document.values[name], shape, name).map(
-        ([path, code, message]) =>
-          entryIssue(path, code, message, document.locale)
+      unmatchedRowsIn(
+        document.values[name],
+        shape,
+        name,
+        buckets.instanceShapes?.get(name)
+      ).map(([path, code, message]) =>
+        entryIssue(path, code, message, document.locale)
       )
     )
   );
@@ -445,20 +449,29 @@ function unmatchedRows(
 /**
  * {@link unmatchedRows} for one value: the rows of a list (a repeater, or a
  * field group's instances, whose `shape` is null), and the lists a shared
- * structure keeps inside it, at every depth (`SharedStructureShape.inner`).
+ * structure keeps inside it, at every depth (`SharedStructureShape.inner`):
+ * inside a field group's instance, those its own type's shape keeps
+ * (`instance`, read through `shapeOfRow`).
  */
 function unmatchedRowsIn(
   value: unknown,
   shape: SharedStructureShape | null,
-  path: string
+  path: string,
+  instance?: SharedStructureShape
 ): [string, string, string][] {
-  const nested = (record: Record<string, unknown>, at: string) =>
-    Object.entries(shape?.inner ?? {}).flatMap(([name, inner]) =>
+  const nested = (record: Record<string, unknown>, at: string) => {
+    const own =
+      shape ??
+      (instance === undefined ? undefined : shapeOfRow(record, instance));
+    return Object.entries(own?.inner ?? {}).flatMap(([name, inner]) =>
       unmatchedRowsIn(record[name], inner, `${at}.${name}`)
     );
+  };
   if (shape?.kind === "group") {
     return isRecord(value) ? nested(value, path) : [];
   }
+  // A single field group's instance: the lists it keeps.
+  if (shape === null && isRecord(value)) return nested(value, path);
   if (!Array.isArray(value)) return [];
   const seen = new Set<string>();
   return value.flatMap((row: unknown, index): [string, string, string][] => {

@@ -347,6 +347,39 @@ describe("where a restored value belongs", () => {
     });
   });
 
+  it("refuses a row with no id in a list a field group's instance keeps in every language", () => {
+    const withCards: SharedStructureShape = {
+      kind: "group",
+      texts: ["metaTitle"],
+      inner: { cards: { kind: "repeater", texts: ["caption"], inner: {} } },
+    };
+    const shaped = (cards: unknown[]) =>
+      restoredDocuments(
+        {
+          ...entry({}, { title: "Hallo", seo: { id: "s", cards } }),
+          languages: {
+            en: language({ title: "Hello", seo: { id: "s", cards } }),
+            de: language({ title: "Hallo", seo: { id: "s", cards } }),
+          },
+        },
+        LANGUAGES,
+        true,
+        { ...BUCKETS, instanceShapes: new Map([["seo", withCards]]) }
+      );
+
+    expect(shaped([{ caption: "Eins" }])).toEqual({
+      issues: ["en", "de"].map(locale =>
+        expect.objectContaining({
+          path: "seo.cards.0",
+          code: "ROW_ID_REQUIRED",
+          locale,
+        })
+      ),
+    });
+    // The control: the nested row with its id.
+    expect("documents" in shaped([{ id: "c", caption: "Eins" }])).toBe(true);
+  });
+
   it("lets a language give a field group the default language gives none of", () => {
     expect(
       "documents" in
