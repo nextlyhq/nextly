@@ -577,7 +577,7 @@ describe("runSteps", () => {
     // The job's first attempt went quiet holding the run; the jobs runner
     // started a second.
     const memory = memoryStore(
-      row({ runnerId: "job-1#1", input: { total: 2 } })
+      row({ runnerId: "job-1#0.1", input: { total: 2 } })
     );
     const holders: Array<string | null> = [];
     const kinds = countingKinds(time, 10, () =>
@@ -586,12 +586,16 @@ describe("runSteps", () => {
 
     const result = await runSteps(
       { store: memory.store, kinds, heldEffects: heldEffects(), now: time.now },
-      { runId: "run-1", runner: passRunner("job-1", 2), deadline: null }
+      {
+        runId: "run-1",
+        runner: passRunner("job-1", { generation: 0, attempt: 2 }),
+        deadline: null,
+      }
     );
 
     expect(result).toEqual({ outcome: "done", steps: 2 });
     // Held by the second attempt from before its first step.
-    expect(holders).toEqual(["job-1#2", "job-1#2"]);
+    expect(holders).toEqual(["job-1#0.2", "job-1#0.2"]);
   });
 
   it("takes a run handed to its job up, and leaves one handed to another job", async () => {
@@ -608,7 +612,7 @@ describe("runSteps", () => {
     expect(
       await runSteps(deps(handed.store), {
         runId: "run-1",
-        runner: passRunner("job-2", 1),
+        runner: passRunner("job-2", { generation: 0, attempt: 1 }),
         deadline: null,
       })
     ).toEqual({ outcome: "done", steps: 1 });
@@ -618,19 +622,19 @@ describe("runSteps", () => {
     expect(
       await runSteps(deps(again.store), {
         runId: "run-1",
-        runner: passRunner("job-1", 2),
+        runner: passRunner("job-1", { generation: 0, attempt: 2 }),
         deadline: null,
       })
     ).toEqual({ outcome: "lost", steps: 0 });
     expect(again.read()).toMatchObject({ runnerId: "job-2", step: 0 });
   });
 
-  it("takes a run over from any attempt at its own pass, even one from before a Retry restarted the count", async () => {
+  it("takes a run over from an execution of its own pass from before a Retry restarted the count", async () => {
     const time = clock();
     // The job ran out of attempts holding the run as its fifth; a person's
-    // Retry started its count again, and this is attempt 1.
+    // Retry started a new generation, and this is its attempt 1.
     const memory = memoryStore(
-      row({ runnerId: "job-1#5", input: { total: 1 } })
+      row({ runnerId: "job-1#0.5", input: { total: 1 } })
     );
 
     const result = await runSteps(
@@ -640,11 +644,56 @@ describe("runSteps", () => {
         heldEffects: heldEffects(),
         now: time.now,
       },
-      { runId: "run-1", runner: passRunner("job-1", 1), deadline: null }
+      {
+        runId: "run-1",
+        runner: passRunner("job-1", { generation: 1000, attempt: 1 }),
+        deadline: null,
+      }
     );
 
     expect(result).toEqual({ outcome: "done", steps: 1 });
-    expect(memory.read().runnerId).toBe("job-1#1");
+    expect(memory.read().runnerId).toBe("job-1#1000.1");
+  });
+
+  it("leaves a run to a newer execution of its own pass, in its generation or after a Retry", async () => {
+    const time = clock();
+    const during = vi.fn();
+    const leaves = async (
+      holder: string,
+      execution: { generation: number; attempt: number }
+    ) => {
+      const memory = memoryStore(row({ runnerId: holder }));
+      const result = await runSteps(
+        {
+          store: memory.store,
+          kinds: countingKinds(time, 10, during),
+          heldEffects: heldEffects(),
+          now: time.now,
+        },
+        {
+          runId: "run-1",
+          runner: passRunner("job-1", execution),
+          deadline: null,
+        }
+      );
+      return { result, holder: memory.read().runnerId };
+    };
+
+    // An attempt that went quiet before it read the run, while the attempt
+    // that replaced it holds it.
+    expect(await leaves("job-1#0.3", { generation: 0, attempt: 2 })).toEqual({
+      result: { outcome: "lost", steps: 0 },
+      holder: "job-1#0.3",
+    });
+    // Attempts from before a Retry: the same number as the Retry's own, and
+    // a higher one.
+    for (const attempt of [1, 2]) {
+      expect(await leaves("job-1#1000.1", { generation: 0, attempt })).toEqual({
+        result: { outcome: "lost", steps: 0 },
+        holder: "job-1#1000.1",
+      });
+    }
+    expect(during).not.toHaveBeenCalled();
   });
 
   it("takes a queued run handed to its job up, and leaves one handed to another job", async () => {
@@ -671,7 +720,7 @@ describe("runSteps", () => {
     expect(
       await runSteps(deps(other.store), {
         runId: "run-1",
-        runner: passRunner("job-1", 2),
+        runner: passRunner("job-1", { generation: 0, attempt: 2 }),
         deadline: null,
       })
     ).toEqual({ outcome: "lost", steps: 0 });
@@ -683,7 +732,7 @@ describe("runSteps", () => {
     expect(
       await runSteps(deps(handed.store), {
         runId: "run-1",
-        runner: passRunner("job-2", 1),
+        runner: passRunner("job-2", { generation: 0, attempt: 1 }),
         deadline: null,
       })
     ).toEqual({ outcome: "done", steps: 1 });
@@ -691,7 +740,7 @@ describe("runSteps", () => {
 
   it("sees a cancel recorded while it took the run over, before any step", async () => {
     const time = clock();
-    const memory = memoryStore(row({ runnerId: "job-1#1" }));
+    const memory = memoryStore(row({ runnerId: "job-1#0.1" }));
     const during = vi.fn();
     const store: RunsStore = {
       ...memory.store,
@@ -710,7 +759,11 @@ describe("runSteps", () => {
         heldEffects: heldEffects(),
         now: time.now,
       },
-      { runId: "run-1", runner: passRunner("job-1", 2), deadline: null }
+      {
+        runId: "run-1",
+        runner: passRunner("job-1", { generation: 0, attempt: 2 }),
+        deadline: null,
+      }
     );
 
     expect(result).toEqual({ outcome: "cancelled", steps: 0 });
@@ -795,7 +848,7 @@ describe("runSteps", () => {
     expect(
       await runSteps(deps(queued.store), {
         runId: "run-1",
-        runner: passRunner("job-1", 1),
+        runner: passRunner("job-1", { generation: 0, attempt: 1 }),
         deadline: null,
       })
     ).toEqual({ outcome: "cancelled", steps: 0 });
@@ -812,7 +865,7 @@ describe("runSteps", () => {
     expect(
       await runSteps(deps(running.store), {
         runId: "run-1",
-        runner: passRunner("job-2", 1),
+        runner: passRunner("job-2", { generation: 0, attempt: 1 }),
         deadline: null,
       })
     ).toEqual({ outcome: "cancelled", steps: 0 });

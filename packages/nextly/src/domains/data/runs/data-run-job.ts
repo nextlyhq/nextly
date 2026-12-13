@@ -14,20 +14,24 @@
  *
  * ## One pass at a time
  *
- * The run records the pass that holds it: the job and the attempt at it
- * (`passRunner`), since the jobs runner keeps a job's id across attempts and
- * may start a second attempt while the first, gone quiet, is still running.
+ * The run records the pass that holds it, as one execution of its job
+ * (`passRunner`): the job, the generation a person's Retry starts (when the
+ * latest Retry was made), and the attempt within it. The jobs runner keeps a
+ * job's id across attempts and may start a second attempt while the first,
+ * gone quiet, is still running; a Retry starts the attempt count again, so
+ * the attempt alone does not tell two executions apart.
  *
- * - An attempt first asks the job's own row whether it is still the job's
- *   current attempt (`attemptIsCurrent`). One the jobs runner has moved past
- *   does nothing: the newer attempt holds the job, and takes the run.
- * - The current attempt takes the run over from any holder of its own job:
- *   the hand-over to it, an earlier attempt, or an attempt from before a
- *   person's Retry started the job's count again. Never from another job's.
+ * - An attempt first reads the job's own row. One that is no longer the job's
+ *   current attempt does nothing: the newer attempt holds the job, and takes
+ *   the run.
+ * - A pass takes the run over only from an older execution of its own job,
+ *   or from the hand-over to its job; never from a newer one, and never from
+ *   another job's. So an execution that went quiet cannot take the run back
+ *   from the one that replaced it, before or after a Retry.
  * - A pass queues the next one and hands the run to it (by the job's id, for
- *   whichever attempt at it comes) in ONE transaction, so either both happen
- *   or neither does. A pass run again after that finds the run handed on and
- *   leaves it.
+ *   whichever execution of it comes) in ONE transaction, so either both
+ *   happen or neither does. A pass run again after that finds the run handed
+ *   on and leaves it.
  *
  * A pass whose job runs out of attempts leaves the run with no pass to come.
  * A person's Retry of that job takes the run up again, and once the run's
@@ -39,6 +43,7 @@
 import { z } from "zod";
 
 import { NextlyError } from "../../../errors";
+import { readPersonActions } from "../../jobs/job-person-action-record";
 import { defineJob, type JobDefinition } from "../../jobs/job-registry";
 import { enqueueInTransaction } from "../../jobs/jobs-repository";
 import { JOBS_TABLE } from "../../jobs/jobs-table";
@@ -61,37 +66,72 @@ export const UNKNOWN_KIND_RETRY_MS = 60_000;
 /** A pass's input, as stored on its job. */
 const passInput = z.object({ runId: z.string().min(1) });
 
+/** One execution of a pass's job: the generation a Retry starts, and the attempt. */
+interface PassExecution {
+  /** When the job's latest Retry was made, in ms; 0 before any Retry. */
+  generation: number;
+  attempt: number;
+}
+
+/** Whether `a` came before `b`: an earlier generation, or an earlier attempt in it. */
+function earlier(a: PassExecution, b: PassExecution): boolean {
+  return a.generation !== b.generation
+    ? a.generation < b.generation
+    : a.attempt < b.attempt;
+}
+
 /**
- * A pass as a run's holder: `<job id>#<attempt>`, unique to one attempt. It
- * is the job's current attempt (the handler checks that first), so it takes
- * a run over from any holder of its own job, and from no other job's.
+ * A pass as a run's holder: `<job id>#<generation>.<attempt>`, unique to one
+ * execution of the job. It takes a run over from the hand-over to its job
+ * (the bare job id) and from an older execution of its job, and from nothing
+ * else.
  */
-export function passRunner(jobId: string, attempt: number): RunRunner {
+export function passRunner(jobId: string, execution: PassExecution): RunRunner {
   const prefix = `${jobId}#`;
   return {
-    id: `${prefix}${attempt}`,
-    mayTakeOver: holder => holder === jobId || holder.startsWith(prefix),
+    id: `${prefix}${execution.generation}.${execution.attempt}`,
+    mayTakeOver: holder => {
+      if (holder === jobId) return true;
+      if (!holder.startsWith(prefix)) return false;
+      const [generation, attempt] = holder.slice(prefix.length).split(".");
+      const held = { generation: Number(generation), attempt: Number(attempt) };
+      return (
+        Number.isInteger(held.generation) &&
+        Number.isInteger(held.attempt) &&
+        earlier(held, execution)
+      );
+    },
   };
 }
 
 /**
- * Whether `attempt` is still the job's current attempt: the count the jobs
- * runner wrote on the job's row before starting this attempt's handler. It is
- * moved on only by a newer attempt, which the jobs runner starts once this
- * one stopped renewing its lease; a person's Retry starts the count again and
- * then runs attempt 1.
+ * The job's current execution, as its row says: the attempt the jobs runner
+ * wrote before starting the handler (a newer attempt moves it on; a person's
+ * Retry starts it again at 1), and the generation that Retry started. `null`
+ * when the job has no row.
  */
-async function attemptIsCurrent(
+async function currentExecution(
   db: Pick<RunsDatabase, "select">,
-  jobId: string,
-  attempt: number
-): Promise<boolean> {
-  const rows = await db.select<{ attemptCount: number | string }>(JOBS_TABLE, {
-    columns: ["attemptCount"],
+  jobId: string
+): Promise<PassExecution | null> {
+  const rows = await db.select<{
+    attemptCount: number | string;
+    personActions: string | null;
+  }>(JOBS_TABLE, {
+    columns: ["attemptCount", "personActions"],
     where: { and: [{ column: "id", op: "=", value: jobId }] },
     limit: 1,
   });
-  return rows.length > 0 && Number(rows[0].attemptCount) === attempt;
+  if (rows.length === 0) return null;
+  // The latest Retry, by when it was made: the list keeps the newest few,
+  // so its length is not a count, but the latest time only grows.
+  const retried = readPersonActions(rows[0].personActions)
+    .filter(entry => entry.action === "retry")
+    .at(-1);
+  return {
+    generation: retried === undefined ? 0 : Date.parse(retried.at) || 0,
+    attempt: Number(rows[0].attemptCount),
+  };
 }
 
 export interface DataRunJobDeps {
@@ -122,8 +162,9 @@ export function createDataRunJob(
       const db = deps.db();
       // An attempt the jobs runner has moved past (it went quiet, and a newer
       // one started) does nothing: the newer one holds the job, and the run.
-      if (!(await attemptIsCurrent(db, context.jobId, context.attempt))) return;
-      const runner = passRunner(context.jobId, context.attempt);
+      const execution = await currentExecution(db, context.jobId);
+      if (execution === null || execution.attempt !== context.attempt) return;
+      const runner = passRunner(context.jobId, execution);
       const result = await runSteps(
         {
           store: new RunsRepository(db),

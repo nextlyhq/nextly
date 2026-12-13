@@ -82,7 +82,7 @@ export interface RunStepContext<
 > {
   runId: string;
   /**
-   * Who takes this step: unique to this attempt at it. Work outside the
+   * Who takes this step: unique to this execution of it. Work outside the
    * database whose bytes can differ between attempts is keyed on it (see the
    * module note).
    */

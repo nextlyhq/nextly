@@ -38,6 +38,7 @@ import {
 } from "../../../health/scheduled-work-state";
 import { recordSiteFirstStarted } from "../../../health/scheduled-work-times";
 import type { JobContentApi } from "../../../jobs/job-content-api";
+import { withPersonAction } from "../../../jobs/job-person-action-record";
 import { JobRegistry, type JobContext } from "../../../jobs/job-registry";
 import { JobsRepository } from "../../../jobs/jobs-repository";
 import { runJobsPass } from "../../../jobs/jobs-runner";
@@ -302,11 +303,18 @@ function testClock(start: string) {
 async function recordAttempt(
   app: TestNextly,
   jobId: string,
-  attempt: number
+  attempt: number,
+  /** When a person's Retry restarted the job's count, as the job keeps it. */
+  retriedAt?: Date
 ): Promise<void> {
   await app.adapter.updateCount(
     JOBS_TABLE,
-    { attempt_count: attempt },
+    {
+      attempt_count: attempt,
+      ...(retriedAt === undefined
+        ? {}
+        : { person_actions: withPersonAction(null, "retry", null, retriedAt) }),
+    },
     { and: [{ column: "id", op: "=", value: jobId }] }
   );
 }
@@ -507,14 +515,14 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
     expect(started.runnerId).toBe(pass!.id);
     await runSteps(stepDeps(app, kinds, { now: clock.now }), {
       runId: started.id,
-      runner: passRunner(pass!.id, 1),
+      runner: passRunner(pass!.id, { generation: 0, attempt: 1 }),
       deadline: null,
     });
 
     expect(seen).toHaveLength(1);
     expect(seen[0]).toMatchObject({
       state: "running",
-      runnerId: passRunner(pass!.id, 1).id,
+      runnerId: passRunner(pass!.id, { generation: 0, attempt: 1 }).id,
       runnerStopped: false,
       stage: "copying",
       step: 2,
@@ -835,7 +843,7 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
     // takes no step, and queues nothing.
     const again = await runSteps(stepDeps(app, kinds, { now: clock.now }), {
       runId: run.id,
-      runner: passRunner(first!.id, 2),
+      runner: passRunner(first!.id, { generation: 0, attempt: 2 }),
       deadline: new Date(clock.now().getTime() + 25_000),
     });
     expect(again).toEqual({ outcome: "lost", steps: 0 });
@@ -846,7 +854,7 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
     const stale = await new RunsRepository(app.adapter).commitStep(
       run.id,
       7,
-      passRunner(first!.id, 1).id,
+      passRunner(first!.id, { generation: 0, attempt: 1 }).id,
       { position: { entry: 80, file: 8 }, stage: "copying", counts: {} },
       undefined,
       clock.now()
@@ -1011,8 +1019,8 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
     const runs = runsOn(app, kindsWith());
     const run = await runs.start({ kind: FIXTURE_KIND, input: input(dir) });
     const [pass] = await pendingPasses(app, run.id);
-    const first = passRunner(pass!.id, 1);
-    const second = passRunner(pass!.id, 2);
+    const first = passRunner(pass!.id, { generation: 0, attempt: 1 });
+    const second = passRunner(pass!.id, { generation: 0, attempt: 2 });
 
     // The first attempt goes quiet in the middle of the second step; the
     // jobs runner starts a second attempt at the same job, which gets as far
@@ -1167,7 +1175,10 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
       repo.passOn(
         tx,
         run.id,
-        { holder: passRunner(first!.id, 2).id, job: first!.id },
+        {
+          holder: passRunner(first!.id, { generation: 0, attempt: 2 }).id,
+          job: first!.id,
+        },
         "a-second-successor",
         clock.now()
       )
@@ -1308,15 +1319,40 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
     expect(
       await runSteps(stepDeps(app, kinds, { now: clock.now }), {
         runId: run.id,
-        runner: passRunner(pass!.id, 5),
+        runner: passRunner(pass!.id, { generation: 0, attempt: 5 }),
         deadline: new Date(clock.now().getTime() + 1_500),
         marginMs: 0,
       })
     ).toEqual({ outcome: "more", steps: 1 });
 
-    // A person's Retry starts the job's count again, well inside the run's
-    // hold, and its first attempt carries the run on to the end.
-    await recordAttempt(app, pass!.id, 1);
+    // A person's Retry starts a new generation, well inside the run's hold.
+    const retriedAt = clock.now();
+    await recordAttempt(app, pass!.id, 1, retriedAt);
+    const retried = passRunner(pass!.id, {
+      generation: retriedAt.getTime(),
+      attempt: 1,
+    });
+    // Its first attempt takes the run over and takes a step...
+    expect(
+      await runSteps(stepDeps(app, kinds, { now: clock.now }), {
+        runId: run.id,
+        runner: retried,
+        deadline: new Date(clock.now().getTime() + 1_500),
+        marginMs: 0,
+      })
+    ).toEqual({ outcome: "more", steps: 1 });
+    // ...and an attempt 1 from before the Retry, still alive, cannot take
+    // it back, though it carries the same attempt number.
+    expect(
+      await runSteps(stepDeps(app, kinds, { now: clock.now }), {
+        runId: run.id,
+        runner: passRunner(pass!.id, { generation: 0, attempt: 1 }),
+        deadline: null,
+      })
+    ).toEqual({ outcome: "lost", steps: 0 });
+
+    // The Retry's attempt, through the job's own handler, carries the run on
+    // to the end.
     await runPassAttempt(
       app,
       kinds,
@@ -1326,7 +1362,7 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
     expect(await runs.get(run.id)).toMatchObject({
       state: "done",
       step: 3,
-      runnerId: passRunner(pass!.id, 1).id,
+      runnerId: retried.id,
     });
     expect(await entriesIn(app, "dc_copied")).toEqual(
       expectedEntries(30).sort()
@@ -1386,7 +1422,7 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
       expect(
         await runSteps(stepDeps(app, kinds, { now: clock.now }), {
           runId: run.id,
-          runner: passRunner(pass!.id, 5),
+          runner: passRunner(pass!.id, { generation: 0, attempt: 5 }),
           deadline: new Date(clock.now().getTime() + 1_500),
           marginMs: 0,
         })

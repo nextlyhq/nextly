@@ -47,7 +47,8 @@ export const nextlyDataRunsMysql = mysqlTable(
     siteRole: varchar("site_role", { length: 191 }),
     backupId: varchar("backup_id", { length: 191 }),
     runsIn: varchar("runs_in", { length: 16 }).$type<DataRunRunner>().notNull(),
-    // A job id with its attempt, or a CLI process's id: longer than a UUID.
+    // A job id with its generation and attempt, or a CLI process's id:
+    // longer than a UUID.
     runnerId: varchar("runner_id", { length: 191 }),
     heldUntil: datetime("held_until", { fsp: 3 }),
     cancelRequestedAt: datetime("cancel_requested_at", { fsp: 3 }),

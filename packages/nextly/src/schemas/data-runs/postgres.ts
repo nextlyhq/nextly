@@ -19,9 +19,10 @@
  *   outlives an account deleted later, as an activity record does.
  * - `runs_in` is `jobs` (the site's jobs runner) or `local` (the CLI's own
  *   process). `runner_id` names the one runner allowed to take its steps
- *   while it runs, unique to one attempt at them: a jobs pass's job id and
- *   attempt (`<job id>#<attempt>`), the next pass's job id once a pass hands
- *   the run on, or the CLI process. Taking the run up sets it, every step's
+ *   while it runs, unique to one execution: a jobs pass's job id, the
+ *   generation a person's Retry starts and the attempt in it
+ *   (`<job id>#<generation>.<attempt>`), the next pass's job id once a run is
+ *   handed to it, or the CLI process. Taking the run up sets it, every step's
  *   save is fenced on it, and a pass that runs out of time hands it to the
  *   next pass in the transaction that queues that pass, so two passes never
  *   work one run at once. `held_until` is until when that runner holds it,
