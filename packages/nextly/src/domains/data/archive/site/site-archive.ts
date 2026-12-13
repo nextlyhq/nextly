@@ -25,6 +25,7 @@ import type { Readable } from "node:stream";
 
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
+import { canReadSystemResource } from "../../../../auth/resource-readable";
 import type { PluginContextOf } from "../../../../plugins/archive/calls";
 import type { PluginArchives } from "../../../../plugins/archive/collect";
 import { getCoreVersion } from "../../../../plugins/core-version";
@@ -141,11 +142,11 @@ export interface WrittenSiteArchive {
   /** What stayed home that the person should be told about. */
   readonly warnings: {
     /**
-     * Collections and Singles left out because the reader may not read them:
-     * only ever for a reader who is not trusted. By kind as well as slug,
-     * since a collection and a Single may share one.
+     * Collections, Singles and the media library left out because the reader
+     * may not read them: only ever for a reader who is not trusted. By kind
+     * as well as slug, so each says what it is.
      */
-    readonly unreadable: readonly EntityRef[];
+    readonly unreadable: readonly Unreadable[];
     /** Tables and columns kept home for want of a label. */
     readonly unlabelled: readonly UnlabelledWarning[];
     /** Media records whose file storage did not hold, by id. */
@@ -187,6 +188,9 @@ export interface EntityRef {
   readonly kind: "collection" | "single";
   readonly slug: string;
 }
+
+/** What a reader may not read: a collection, a Single, or the media library. */
+export type Unreadable = EntityRef | { readonly kind: "media" };
 
 /** How many entries one content read asks for. */
 const ENTRY_PAGE = 100;
@@ -242,7 +246,7 @@ async function writeEntries(args: {
   readonly filter: ReturnType<typeof createOutgoingFilter>;
   readonly collections: RegistryRecord[];
   readonly redact: SnapshotRedaction | undefined;
-  readonly unreadable: EntityRef[];
+  readonly unreadable: Unreadable[];
   readonly admitted: Admitted;
 }): Promise<void> {
   const { source, writer } = args;
@@ -305,7 +309,7 @@ async function writeSingles(args: {
   readonly filter: ReturnType<typeof createOutgoingFilter>;
   readonly singles: RegistryRecord[];
   readonly redact: SnapshotRedaction | undefined;
-  readonly unreadable: EntityRef[];
+  readonly unreadable: Unreadable[];
   readonly admitted: Admitted;
 }): Promise<void> {
   const { source } = args;
@@ -345,7 +349,7 @@ async function writeParts(
 ): Promise<{
   media: Awaited<ReturnType<typeof writeMediaParts>>;
   unlabelled: UnlabelledWarning[];
-  unreadable: EntityRef[];
+  unreadable: Unreadable[];
 }> {
   const { archives } = source.plugins;
   const filter = createOutgoingFilter({
@@ -387,7 +391,7 @@ async function writeParts(
   // Stored snapshots (pending changes, history) are judged field by field
   // for a reader who is not trusted, as their live reads are.
   const redact = snapshotRedaction(options.readAs);
-  const unreadable: EntityRef[] = [];
+  const unreadable: Unreadable[] = [];
   const admitted = admittedFor(options.readAs);
   const shared = {
     source,
@@ -408,7 +412,10 @@ async function writeParts(
       // A collection or Single the reader may not read has no history to
       // carry either.
       const refused = (slug: string) =>
-        unreadable.some(each => each.kind === scopeKind && each.slug === slug);
+        unreadable.some(
+          each =>
+            each.kind === scopeKind && "slug" in each && each.slug === slug
+        );
       for (const record of list.filter(each => !refused(each.slug))) {
         await writeVersionParts({
           db: source.db,
@@ -423,14 +430,22 @@ async function writeParts(
       }
     }
   }
-  const media = await writeMediaParts({
-    db: source.db,
-    dialect: source.dialect,
-    filter,
-    storage: source.mediaStorage,
-    writer,
-    includeFiles: options.mediaFiles,
-  });
+  // The media library is a system resource: a person reads it by the
+  // `read-media` permission, judged as every read of it is.
+  const mediaReadable =
+    options.readAs.overrideAccess ||
+    (await canReadSystemResource("media", options.readAs.user.id));
+  if (!mediaReadable) unreadable.push({ kind: "media" });
+  const media = mediaReadable
+    ? await writeMediaParts({
+        db: source.db,
+        dialect: source.dialect,
+        filter,
+        storage: source.mediaStorage,
+        writer,
+        includeFiles: options.mediaFiles,
+      })
+    : { files: [], missing: [] };
   await writePluginParts({
     archives,
     contextOf: source.plugins.contextOf,

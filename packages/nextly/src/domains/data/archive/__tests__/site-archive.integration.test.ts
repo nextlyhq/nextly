@@ -791,8 +791,31 @@ describeEachDialect("a site written as one .nextly file", dialect => {
       expect.arrayContaining([
         { kind: "collection", slug: "retired-ids" },
         { kind: "collection", slug: "saved-sections" },
+        { kind: "media" },
       ])
     );
+    // Media is read by its own permission, which this person lacks: no
+    // record, folder or file, though a trusted archive holds them.
+    expect(control.manifest.counts.media.records).toBe(2);
+    expect(read.manifest.counts.media).toEqual({
+      records: 0,
+      folders: 0,
+      files: 0,
+      fileBytes: 0,
+    });
+    const mediaReader = await userWhoMay(site.t, randomUUID(), "read", [
+      "media",
+    ]);
+    const withMedia = await archiveOf(site, {
+      history: false,
+      mediaFiles: true,
+      readAs: { overrideAccess: false, user: { id: mediaReader } },
+    });
+    expect(withMedia.manifest.counts.media).toMatchObject({
+      records: 2,
+      files: 1,
+    });
+    expect(withMedia.warnings.unreadable).not.toContainEqual({ kind: "media" });
     expect(read.manifest.counts.entries).not.toHaveProperty("retired-ids");
   });
 
