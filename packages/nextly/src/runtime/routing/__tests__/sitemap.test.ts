@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { nextlySitemap } from "../sitemap";
+import { nextlySitemap, type NextlySitemapOptions } from "../sitemap";
 
 const require = createRequire(import.meta.url);
 const { isHTTPAccessFallbackError, getAccessFallbackHTTPStatus } =
@@ -86,10 +86,10 @@ describe("nextlySitemap on production", () => {
 });
 
 /** The sitemap made each way: uncached, and cached with tags. */
-const MADE = [
+const MADE: { name: string; options: Pick<NextlySitemapOptions, "tags"> }[] = [
   { name: "uncached", options: {} },
   { name: "cached with tags", options: { tags: ["posts"] } },
-] as const;
+];
 
 describe.each([
   { name: "staging", variables: { NEXTLY_ENV: "staging" } },
