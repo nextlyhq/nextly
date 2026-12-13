@@ -18,6 +18,7 @@ import {
   index,
   int,
   json,
+  longtext,
   mysqlTable,
   text,
   varchar,
@@ -50,7 +51,10 @@ export const nextlyDataRunsMysql = mysqlTable(
     runnerId: varchar("runner_id", { length: 191 }),
     heldUntil: datetime("held_until", { fsp: 3 }),
     cancelRequestedAt: datetime("cancel_requested_at", { fsp: 3 }),
-    error: text("error"),
+    // Unbounded, as on the other dialects: a step's error text is a kind's
+    // own, and MySQL's TEXT would refuse one past 64 KB and leave the run
+    // running instead of failed.
+    error: longtext("error"),
     result: json("result"),
     queuedAt: datetime("queued_at", { fsp: 3 }).notNull(),
     startedAt: datetime("started_at", { fsp: 3 }),

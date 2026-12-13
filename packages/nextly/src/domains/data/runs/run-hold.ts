@@ -13,7 +13,8 @@
  * time limit a serverless host gives a function, 300 seconds on Vercel's
  * free plan. A step is given at most a fifth of it, and a hold lasts twice
  * it, so a runner part-way through a step is never taken for one that
- * stopped.
+ * stopped. A queued run handed to a pass carries a hold too: a pass that
+ * never comes (its job cancelled) lets it lapse.
  *
  * @module domains/data/runs/run-hold
  */
@@ -35,14 +36,19 @@ export function holdUntil(now: Date): Date {
 }
 
 /**
- * Whether a run's runner has stopped: the run is running, and its hold has
- * lapsed. A running run with no hold recorded counts as stopped, since no
- * runner said it holds the run.
+ * Whether a run's runner has stopped: the run is running, or queued and
+ * handed to a pass, and its hold has lapsed. A held run with no hold recorded
+ * counts as stopped, since no runner said it holds it. A queued run handed to
+ * nobody is waiting for any runner, which is the scheduled-work rule's
+ * question, not this one.
  */
 export function runnerStopped(
-  run: Pick<DataRunRow, "state" | "heldUntil">,
+  run: Pick<DataRunRow, "state" | "runnerId" | "heldUntil">,
   now: Date
 ): boolean {
-  if (run.state !== "running") return false;
+  const held =
+    run.state === "running" ||
+    (run.state === "queued" && run.runnerId !== null);
+  if (!held) return false;
   return run.heldUntil === null || run.heldUntil.getTime() <= now.getTime();
 }

@@ -81,9 +81,8 @@ function memoryStore(initial: DataRunRow) {
   const store: RunsStore = {
     get: async () => ({ ...current }),
     markRunning: async (run, runnerId, now) => {
-      if (!matches({ id: run.id, step: run.step, states: ["queued"] })) {
-        return false;
-      }
+      const at = { id: run.id, step: run.step, states: ["queued"] as const };
+      if (!matches({ ...at, holder: run.runnerId })) return false;
       if (current.cancelRequestedAt !== null) return false;
       current = {
         ...current,
@@ -626,31 +625,123 @@ describe("runSteps", () => {
     expect(again.read()).toMatchObject({ runnerId: "job-2", step: 0 });
   });
 
-  it("leaves a run to a later attempt at its own pass until that one's hold lapses", async () => {
+  it("takes a run over from any attempt at its own pass, even one from before a Retry restarted the count", async () => {
     const time = clock();
-    // An attempt that went quiet before it read the run, while the attempt
-    // that replaced it holds the run.
+    // The job ran out of attempts holding the run as its fifth; a person's
+    // Retry started its count again, and this is attempt 1.
     const memory = memoryStore(
-      row({ runnerId: "job-1#3", input: { total: 1 } })
+      row({ runnerId: "job-1#5", input: { total: 1 } })
     );
-    const deps = {
-      store: memory.store,
-      kinds: countingKinds(time, 10),
+
+    const result = await runSteps(
+      {
+        store: memory.store,
+        kinds: countingKinds(time, 10),
+        heldEffects: heldEffects(),
+        now: time.now,
+      },
+      { runId: "run-1", runner: passRunner("job-1", 1), deadline: null }
+    );
+
+    expect(result).toEqual({ outcome: "done", steps: 1 });
+    expect(memory.read().runnerId).toBe("job-1#1");
+  });
+
+  it("takes a queued run handed to its job up, and leaves one handed to another job", async () => {
+    const time = clock();
+    const during = vi.fn();
+    const deps = (store: RunsStore) => ({
+      store,
+      kinds: countingKinds(time, 10, during),
       heldEffects: heldEffects(),
       now: time.now,
-    };
-    const input = {
-      runId: "run-1",
-      runner: passRunner("job-1", 2),
-      deadline: null,
+    });
+    const queued = () =>
+      memoryStore(
+        row({
+          state: "queued",
+          startedAt: null,
+          runnerId: "job-2",
+          input: { total: 1 },
+        })
+      );
+
+    // A pass of another job, run again after it handed the run on.
+    const other = queued();
+    expect(
+      await runSteps(deps(other.store), {
+        runId: "run-1",
+        runner: passRunner("job-1", 2),
+        deadline: null,
+      })
+    ).toEqual({ outcome: "lost", steps: 0 });
+    expect(during).not.toHaveBeenCalled();
+    expect(other.read()).toMatchObject({ state: "queued", runnerId: "job-2" });
+
+    // The pass it was handed to.
+    const handed = queued();
+    expect(
+      await runSteps(deps(handed.store), {
+        runId: "run-1",
+        runner: passRunner("job-2", 1),
+        deadline: null,
+      })
+    ).toEqual({ outcome: "done", steps: 1 });
+  });
+
+  it("sees a cancel recorded while it took the run over, before any step", async () => {
+    const time = clock();
+    const memory = memoryStore(row({ runnerId: "job-1#1" }));
+    const during = vi.fn();
+    const store: RunsStore = {
+      ...memory.store,
+      takeOver: async (run, runnerId, now) => {
+        const taken = await memory.store.takeOver(run, runnerId, now);
+        // A person cancels just as the run changes hands.
+        memory.change({ cancelRequestedAt: time.now() });
+        return taken;
+      },
     };
 
-    expect(await runSteps(deps, input)).toEqual({ outcome: "lost", steps: 0 });
-    expect(memory.read()).toMatchObject({ runnerId: "job-1#3", step: 0 });
+    const result = await runSteps(
+      {
+        store,
+        kinds: countingKinds(time, 10, during),
+        heldEffects: heldEffects(),
+        now: time.now,
+      },
+      { runId: "run-1", runner: passRunner("job-1", 2), deadline: null }
+    );
 
-    // Once the later attempt has gone quiet for its whole hold, it stopped.
-    time.advance(RUN_HOLD_MS);
-    expect(await runSteps(deps, input)).toEqual({ outcome: "done", steps: 1 });
+    expect(result).toEqual({ outcome: "cancelled", steps: 0 });
+    expect(during).not.toHaveBeenCalled();
+  });
+
+  it("settles what the caller has in flight after a step, before reading the run for the next", async () => {
+    const time = clock();
+    const memory = memoryStore(row({ input: { total: 5 } }));
+    const during = vi.fn();
+
+    const result = await runSteps(
+      {
+        store: memory.store,
+        kinds: countingKinds(time, 10, during),
+        heldEffects: heldEffects(),
+        now: time.now,
+      },
+      {
+        runId: "run-1",
+        runner: runner("runner-1"),
+        deadline: null,
+        // A stop the caller asked for lands only as it is awaited.
+        beforeNextStep: async () => {
+          memory.change({ cancelRequestedAt: time.now() });
+        },
+      }
+    );
+
+    expect(result).toEqual({ outcome: "cancelled", steps: 1 });
+    expect(during).toHaveBeenCalledTimes(1);
   });
 
   it("stops at once when another attempt takes the run over between two steps", async () => {

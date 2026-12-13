@@ -224,7 +224,8 @@ export class RunsRepository {
 
   /**
    * Move a queued run to running, held by `runnerId`, as a runner takes it
-   * up.
+   * up. Fenced on the holder read too (nobody, or the pass it was handed to),
+   * so a hand-over to another pass meanwhile defeats it.
    *
    * Fenced on no cancel having been asked for too: a cancel recorded after
    * the runner read the run must stop it before its first step, not after.
@@ -245,7 +246,12 @@ export class RunsRepository {
       },
       {
         and: [
-          fenced({ id: run.id, step: run.step, states: ["queued"] }),
+          fenced({
+            id: run.id,
+            step: run.step,
+            states: ["queued"],
+            holder: run.runnerId,
+          }),
           { column: "cancelRequestedAt", op: "IS NULL" },
         ],
       }

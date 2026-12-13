@@ -37,9 +37,11 @@ import {
   SCHEDULED_WORK_LATE_AFTER_MS,
 } from "../../../health/scheduled-work-state";
 import { recordSiteFirstStarted } from "../../../health/scheduled-work-times";
-import { JobRegistry } from "../../../jobs/job-registry";
+import type { JobContentApi } from "../../../jobs/job-content-api";
+import { JobRegistry, type JobContext } from "../../../jobs/job-registry";
 import { JobsRepository } from "../../../jobs/jobs-repository";
 import { runJobsPass } from "../../../jobs/jobs-runner";
+import { JOBS_TABLE } from "../../../jobs/jobs-table";
 import { MetaService } from "../../../meta/services/meta-service";
 import {
   createDataRunJob,
@@ -293,6 +295,43 @@ function testClock(start: string) {
   };
 }
 
+/**
+ * Record `attempt` as the job's current attempt, as the jobs runner writes it
+ * on the job's row before it starts that attempt's handler.
+ */
+async function recordAttempt(
+  app: TestNextly,
+  jobId: string,
+  attempt: number
+): Promise<void> {
+  await app.adapter.updateCount(
+    JOBS_TABLE,
+    { attempt_count: attempt },
+    { and: [{ column: "id", op: "=", value: jobId }] }
+  );
+}
+
+/** One attempt at a pass's job, through the job's own handler. */
+async function runPassAttempt(
+  app: TestNextly,
+  kinds: RunKindRegistry,
+  pass: { jobId: string; attempt: number; runId: string },
+  now: () => Date = () => new Date()
+): Promise<void> {
+  const job = createDataRunJob({ db: () => app.adapter, kinds, now });
+  const at = now();
+  const context: JobContext = {
+    jobId: pass.jobId,
+    attempt: pass.attempt,
+    user: null,
+    now: at,
+    // A pass reads and writes no content through it.
+    content: {} as JobContentApi,
+    deadline: new Date(at.getTime() + 25_000),
+  };
+  await job.handler({ runId: pass.runId }, context);
+}
+
 /** A jobs registry holding only the data run job, on `kinds`. */
 function registryOf(
   app: TestNextly,
@@ -333,7 +372,10 @@ function killTestInput(dir: string, table: string): FixtureInput {
 interface RunnerProcess {
   proc: ChildProcess;
   exited: Promise<number | null>;
-  /** Whether it got to work: false when it exited or took a minute to load. */
+  /**
+   * Whether it got to work, having entered its first step: false when it
+   * exited first, or took a minute to.
+   */
   ready: Promise<boolean>;
 }
 
@@ -360,7 +402,7 @@ function startRunner(args: string[], log: string[]): RunnerProcess {
     const bound = setTimeout(() => resolve(false), 60_000);
     proc.stdout.on("data", chunk => {
       log[round] += String(chunk);
-      if (log[round]!.includes("ready\n")) {
+      if (log[round]!.includes("stepping\n")) {
         clearTimeout(bound);
         resolve(true);
       }
@@ -400,7 +442,8 @@ async function killAtRandomPoints(
       await exited;
       return killedAt;
     }
-    // Timed from when the process is at work, not from its start.
+    // Timed from the process's first step, not from its start or from a
+    // pass that found nothing due yet.
     const delay = 300 + Math.floor(random() * 1_500);
     const outcome = await Promise.race([
       exited.then(() => "exited" as const),
@@ -1128,6 +1171,163 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
     );
     expect(handedAgain).toBe(false);
     expect(await runs.get(run.id)).toMatchObject({ runnerId: second!.id });
+
+    // Nor does it take the run up, on an instance that knows the kind: the
+    // run was handed to the second pass.
+    const during = vi.fn();
+    await recordAttempt(app, first!.id, 2);
+    await runPassAttempt(
+      app,
+      kindsWith(during),
+      { jobId: first!.id, attempt: 2, runId: run.id },
+      clock.now
+    );
+    expect(during).not.toHaveBeenCalled();
+    expect(await runs.get(run.id)).toMatchObject({
+      state: "queued",
+      step: 0,
+      runnerId: second!.id,
+    });
+    expect(await pendingPasses(app, run.id)).toHaveLength(1);
+  });
+
+  it("resumes a waiting run whose next pass never came, once the hand-over's hold lapses", async () => {
+    const app = await boot(dialect);
+    const dir = await folder();
+    const clock = testClock("2026-12-03T10:00:00.000Z");
+    const kinds = kindsWith();
+    const runs = runsOn(app, kinds, { now: clock.now });
+    const run = await runs.start({ kind: FIXTURE_KIND, input: input(dir) });
+
+    // An instance without the kind hands the run to a next pass, and that
+    // pass's job is then withdrawn: no pass is left to take the run up.
+    await runJobsPass(
+      app.adapter,
+      registryOf(app, new RunKindRegistry(), { now: clock.now }),
+      { now: clock.now, retentionMs: null }
+    );
+    const [handed] = await pendingPasses(app, run.id);
+    expect(await runs.get(run.id)).toMatchObject({
+      state: "queued",
+      runnerId: handed!.id,
+      runnerStopped: false,
+    });
+    expect(
+      await new JobsRepository(app.adapter).withdrawUnclaimed(handed!.id)
+    ).toBe(true);
+
+    // While the hand-over's hold stands, the pass may still come.
+    await expect(runs.resume(run.id)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+
+    clock.advance(RUN_HOLD_MS);
+    expect((await runs.get(run.id))!.runnerStopped).toBe(true);
+    expect(await runs.resume(run.id)).toMatchObject({
+      state: "queued",
+      runnerId: null,
+    });
+    expect(await pendingPasses(app, run.id)).toHaveLength(1);
+    await runJobsPass(app.adapter, registryOf(app, kinds, { now: clock.now }), {
+      now: clock.now,
+      retentionMs: null,
+    });
+    expect(await runs.get(run.id)).toMatchObject({ state: "done", step: 3 });
+  });
+
+  it("keeps a step's error whole, however long, and marks the run failed", async () => {
+    const app = await boot(dialect);
+    const dir = await folder();
+    // Longer than MySQL's TEXT holds.
+    const message = `The source answered: ${"x".repeat(70_000)}`;
+    const kinds = kindsWith(context => {
+      if (context.step === 1) throw new Error(message);
+    });
+    const runs = runsOn(app, kinds);
+    const run = await runs.start({ kind: FIXTURE_KIND, input: input(dir) });
+
+    expect(
+      await runSteps(stepDeps(app, kinds), {
+        runId: run.id,
+        runner: plainRunner("runner-1"),
+        deadline: null,
+      })
+    ).toEqual({ outcome: "failed", steps: 1 });
+    const failed = (await runs.get(run.id))!;
+    expect(failed).toMatchObject({ state: "failed", step: 1 });
+    expect(failed.error).toBe(message);
+  });
+
+  it("takes a run up again when a person retries its pass job that ran out of attempts", async () => {
+    const app = await boot(dialect);
+    const dir = await folder();
+    const clock = testClock("2026-12-03T10:00:00.000Z");
+    const kinds = kindsWith(() => clock.advance(1_000));
+    const runs = runsOn(app, kinds, { now: clock.now });
+    const run = await runs.start({ kind: FIXTURE_KIND, input: input(dir) });
+    const [pass] = await pendingPasses(app, run.id);
+
+    // Its fifth attempt took a step, then the job ran out of attempts
+    // handing the run on: the run is held by that attempt.
+    expect(
+      await runSteps(stepDeps(app, kinds, { now: clock.now }), {
+        runId: run.id,
+        runner: passRunner(pass!.id, 5),
+        deadline: new Date(clock.now().getTime() + 1_500),
+        marginMs: 0,
+      })
+    ).toEqual({ outcome: "more", steps: 1 });
+
+    // A person's Retry starts the job's count again, well inside the run's
+    // hold, and its first attempt carries the run on to the end.
+    await recordAttempt(app, pass!.id, 1);
+    await runPassAttempt(
+      app,
+      kinds,
+      { jobId: pass!.id, attempt: 1, runId: run.id },
+      clock.now
+    );
+    expect(await runs.get(run.id)).toMatchObject({
+      state: "done",
+      step: 3,
+      runnerId: passRunner(pass!.id, 1).id,
+    });
+    expect(await entriesIn(app, "dc_copied")).toEqual(
+      expectedEntries(30).sort()
+    );
+  });
+
+  it("takes no step in an attempt the jobs runner has moved past", async () => {
+    const app = await boot(dialect);
+    const dir = await folder();
+    const during = vi.fn();
+    const kinds = kindsWith(during);
+    const runs = runsOn(app, kinds);
+    const run = await runs.start({ kind: FIXTURE_KIND, input: input(dir) });
+    const [pass] = await pendingPasses(app, run.id);
+
+    // The second attempt went quiet before it read the run, and the jobs
+    // runner started a third.
+    await recordAttempt(app, pass!.id, 3);
+    await runPassAttempt(app, kinds, {
+      jobId: pass!.id,
+      attempt: 2,
+      runId: run.id,
+    });
+    expect(during).not.toHaveBeenCalled();
+    expect(await runs.get(run.id)).toMatchObject({
+      state: "queued",
+      step: 0,
+      runnerId: null,
+    });
+
+    // The third takes it.
+    await runPassAttempt(app, kinds, {
+      jobId: pass!.id,
+      attempt: 3,
+      runId: run.id,
+    });
+    expect(await runs.get(run.id)).toMatchObject({ state: "done", step: 3 });
   });
 
   it("lets a run whose runner stopped part-way be resumed or cancelled once its hold lapses", async () => {
@@ -1351,6 +1551,63 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
     });
     await expect(continueDataRunLocally(deps, queued.id)).rejects.toMatchObject(
       { code: "CONFLICT" }
+    );
+  });
+  it("picks up a CLI run its process left queued, before taking it up", async () => {
+    const app = await boot(dialect);
+    const dir = await folder();
+    const kinds = kindsWith();
+    const runs = runsOn(app, kinds);
+    // Recorded, then the process ended before its first step.
+    const run = await runs.start({
+      kind: FIXTURE_KIND,
+      input: input(dir),
+      runsIn: "local",
+    });
+
+    const lines: string[] = [];
+    const ended = await continueDataRunLocally(
+      { db: app.adapter, kinds, write: line => lines.push(line) },
+      run.id
+    );
+
+    expect(ended).toMatchObject({ state: "done", step: 3, runsIn: "local" });
+    expect(lines[0]).toBe(
+      `Picking up ${FIXTURE_KIND} run ${run.id} at step 0.`
+    );
+    expect(await entriesIn(app, "dc_copied")).toEqual(
+      expectedEntries(30).sort()
+    );
+  });
+
+  it("starts no step after Ctrl+C, even when the stop is slow to be written", async () => {
+    const app = await boot(dialect);
+    const dir = await folder();
+    const lines: string[] = [];
+    const stop = new AbortController();
+    // The stop's write lands only after the step it arrived in has saved.
+    const slow = adapterWith(app, {
+      beforeUpdate: async data => {
+        if ("cancel_requested_at" in data) await sleep(300);
+      },
+    });
+
+    const run = await runDataRunLocally(
+      {
+        db: slow,
+        kinds: kindsWith(context => {
+          if (context.step === 1) stop.abort();
+        }),
+        write: line => lines.push(line),
+        signal: stop.signal,
+      },
+      { kind: FIXTURE_KIND, input: input(dir) }
+    );
+
+    // The step Ctrl+C arrived in finished; nothing after it ran.
+    expect(run).toMatchObject({ state: "cancelled", step: 2 });
+    expect(await entriesIn(app, "dc_copied")).toEqual(
+      expectedEntries(20).sort()
     );
   });
 });

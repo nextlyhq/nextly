@@ -21,12 +21,13 @@
  * steps (`RunRunner`), and the run records the one that holds it. A queued
  * run is taken up, and a running run taken over, by a write naming what was
  * read, BEFORE any step; every step's save and a failure are fenced on the
- * holder; and the holder is checked again after every step. A running run is
- * taken over only from an earlier attempt at the same work (`mayTakeOver`):
- * a pass run again after it handed the run on takes no step, and an attempt
- * started because the one before it went quiet takes the run from it, so the
- * earlier one's save, should it still come, lands nothing. What a step does
- * outside the database is the step contract's to keep safe (`run-kinds`).
+ * holder; and the holder is checked again after every step. A run is taken
+ * over, or a queued run handed to a pass taken up, only by a runner doing the
+ * same work (`mayTakeOver`): a pass run again after it handed the run on
+ * takes no step, and an attempt started because the one before it went quiet
+ * takes the run from it, so the earlier one's save, should it still come,
+ * lands nothing. What a step does outside the database is the step
+ * contract's to keep safe (`run-kinds`).
  *
  * A cancel is honoured before the run's kind is looked for, so a run whose
  * kind this instance does not know can still be stopped.
@@ -34,7 +35,7 @@
  * @module domains/data/runs/run-steps
  */
 
-import { LONGEST_STEP_MS, runnerStopped } from "./run-hold";
+import { LONGEST_STEP_MS } from "./run-hold";
 import type { RunHeldEffects } from "./run-held-effects";
 import type { AnyRunKind, RunKindRegistry } from "./run-kinds";
 import type { DataRunRow, RunsRepository } from "./runs-repository";
@@ -67,11 +68,11 @@ export interface RunRunner {
    */
   id: string;
   /**
-   * Whether this runner may take a running run over from `holder`: only when
-   * `holder` was this same work under an earlier attempt, which has stopped.
-   * `holderStopped` says the holder's hold has lapsed (`run-hold`).
+   * Whether this runner may take a run over from `holder`, which holds it or
+   * was handed it: only when `holder` is this same work under another
+   * attempt, one that has stopped or not yet started.
    */
-  mayTakeOver(holder: string, holderStopped: boolean): boolean;
+  mayTakeOver(holder: string): boolean;
 }
 
 export interface RunStepsDeps {
@@ -96,6 +97,12 @@ export interface RunStepsInput {
   marginMs?: number;
   /** Told after each saved step, with the run as it now stands. */
   onStep?: (run: DataRunRow) => void;
+  /**
+   * Awaited after each saved step, before the run is read again: a caller
+   * whose own stop request is still being written settles it here, so the
+   * read sees it and no further step starts.
+   */
+  beforeNextStep?: () => Promise<void>;
 }
 
 /**
@@ -157,6 +164,7 @@ export async function runSteps(
     steps += 1;
     longestMs = Math.max(longestMs, now().getTime() - startedAt.getTime());
 
+    await input.beforeNextStep?.();
     const fresh = await deps.store.get(run.id);
     if (fresh === null) return { outcome: "lost", steps };
     run = fresh;
@@ -224,8 +232,8 @@ async function takeUp(
 /**
  * The run as this runner holds it: a queued run as it was read (taken up
  * later, once its kind is known), or a running run this runner holds or has
- * just taken over. `lost` for a running run another runner holds, `idle` for
- * one with nothing to do (over, paused, waiting for approval).
+ * just taken over. `lost` for a run another runner holds or was handed,
+ * `idle` for one with nothing to do (over, paused, waiting for approval).
  */
 async function holdRun(
   deps: RunStepsDeps,
@@ -233,16 +241,39 @@ async function holdRun(
   runner: RunRunner,
   now: () => Date
 ): Promise<DataRunRow | RunStepsResult> {
-  if (run.state === "queued") return run;
+  // A queued run handed to a pass is that pass's to take up; the claim names
+  // the holder read here, so a hand-over meanwhile defeats it.
+  if (run.state === "queued") return mayTakeUp(run, runner) ? run : LOST;
   if (run.state !== "running") return IDLE;
   if (run.runnerId === runner.id) return run;
-  // Another runner's: it takes the steps, cancel included, unless it was
-  // this same work under an earlier attempt.
+  return takeOver(deps, run, runner, now);
+}
+
+/** Whether a queued run is this runner's: handed to nobody, or to its work. */
+function mayTakeUp(run: DataRunRow, runner: RunRunner): boolean {
   const holder = run.runnerId;
-  if (holder === null) return LOST;
-  if (!runner.mayTakeOver(holder, runnerStopped(run, now()))) return LOST;
+  return holder === null || holder === runner.id || runner.mayTakeOver(holder);
+}
+
+/**
+ * Take a running run over from another runner, where it is this same work
+ * under another attempt; otherwise that runner takes the steps, cancel
+ * included. The run is read again after, so a cancel recorded while it was
+ * taken over is seen before any step.
+ */
+async function takeOver(
+  deps: RunStepsDeps,
+  run: DataRunRow,
+  runner: RunRunner,
+  now: () => Date
+): Promise<DataRunRow | RunStepsResult> {
+  const holder = run.runnerId;
+  if (holder === null || !runner.mayTakeOver(holder)) return LOST;
   if (!(await deps.store.takeOver(run, runner.id, now()))) return LOST;
-  return { ...run, runnerId: runner.id };
+  const taken = await deps.store.get(run.id);
+  return taken?.state === "running" && taken.runnerId === runner.id
+    ? taken
+    : LOST;
 }
 
 /**

@@ -164,16 +164,18 @@ export class DataRuns {
 
   /**
    * Resume a paused or failed run from its stored position, let one that
-   * waited for approval go on, or take up again a running one whose runner
-   * stopped. A run for the jobs runner gets its next pass queued with it; a
-   * local run is taken up again by the CLI.
+   * waited for approval go on, or take up again one whose runner stopped: a
+   * running run, or a queued one handed to a pass that never came. A run for
+   * the jobs runner gets its next pass queued with it; a local run is taken
+   * up again by the CLI.
    */
   async resume(id: string): Promise<DataRunView> {
     const run = await this.row(id);
     const now = this.now();
+    const stopped = runnerStopped(run, now);
     // A precondition, before any write: a run its runner still holds is
     // being run, and a second runner would take the same steps.
-    if (run.state === "running" && !runnerStopped(run, now)) {
+    if (run.state === "running" && !stopped) {
       throw NextlyError.conflict({
         reason: "state",
         message:
@@ -181,7 +183,9 @@ export class DataRuns {
         logContext: { runId: id, heldUntil: run.heldUntil },
       });
     }
-    assertRunMove(run.state, "queued");
+    // A queued run handed to a pass that never came is queued again with a
+    // new pass; any other run moves only as the state table allows.
+    if (!stopped) assertRunMove(run.state, "queued");
     const moved = await this.deps.adapter.transaction(async tx => {
       if (!(await this.repo.requeue(tx, asRead(run), now))) return false;
       if (run.runsIn === "jobs") await queuePass(tx, id, now);
@@ -258,15 +262,15 @@ async function scheduledWorkLevel(
 
 /**
  * The fence a cancel or a resume writes on: the run as it was read, at its
- * step and in its state, and for a running run, held by the runner that held
- * it then.
+ * step, in its state, and held by the runner (or handed to the pass) that
+ * held it then.
  */
 function asRead(run: DataRunRow): RunFence {
   return {
     id: run.id,
     step: run.step,
     states: [run.state],
-    ...(run.state === "running" ? { holder: run.runnerId } : {}),
+    holder: run.runnerId,
   };
 }
 

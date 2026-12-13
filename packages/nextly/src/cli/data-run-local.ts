@@ -90,7 +90,12 @@ export async function continueDataRunLocally(
       logContext: { runId },
     });
   }
-  const run = await runs.resume(runId);
+  // One already queued (its process ended before taking it up) is taken up
+  // as it stands; the claim the steps make fences any other process.
+  const run =
+    found !== null && found.state === "queued"
+      ? found
+      : await runs.resume(runId);
   deps.write(`Picking up ${run.kind} run ${run.id} at step ${run.step}.`);
   return takeSteps(deps, runs, run);
 }
@@ -121,15 +126,21 @@ async function takeSteps(
 ): Promise<DataRunView> {
   deps.write(progressLine(run));
   const stopping = "Stopping after the current step. What is done is kept.";
+  // The stop asked during a step, while it is being written: the loop awaits
+  // it before reading the run for the next step, so no step starts after it.
+  let asked: Promise<void> | null = null;
   const stop = () => {
     deps.write(stopping);
     // Said rather than thrown: this runs from the abort event, where a
     // rejection would end the process mid-step instead of at a step's end.
-    runs.cancel(run.id).catch((error: unknown) => {
-      deps.write(
-        `Could not ask the run to stop: ${error instanceof Error ? error.message : String(error)}`
-      );
-    });
+    asked = runs.cancel(run.id).then(
+      () => {},
+      (error: unknown) => {
+        deps.write(
+          `Could not ask the run to stop: ${error instanceof Error ? error.message : String(error)}`
+        );
+      }
+    );
   };
   if (deps.signal?.aborted) {
     // Asked before any step: recorded, and the run stopped, before the steps
@@ -156,6 +167,9 @@ async function takeSteps(
           ? {}
           : { stepBudgetMs: deps.stepBudgetMs }),
         onStep: current => deps.write(progressLine(current)),
+        beforeNextStep: async () => {
+          await asked;
+        },
       }
     );
   } finally {

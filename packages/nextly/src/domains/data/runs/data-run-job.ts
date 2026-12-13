@@ -17,17 +17,21 @@
  * The run records the pass that holds it: the job and the attempt at it
  * (`passRunner`), since the jobs runner keeps a job's id across attempts and
  * may start a second attempt while the first, gone quiet, is still running.
- * A pass queues the next one and hands the run to it (by the job's id, for
- * whichever attempt at it comes) in ONE transaction, so either both happen or
- * neither does. A pass that queued its successor and then died before its
- * own job was marked done is run again by the jobs runner; it finds the run
- * held by the successor and leaves it. A pass that died before that
- * transaction committed queued nothing, and its job's next attempt takes the
- * run over from it.
  *
- * A pass whose job runs out of attempts leaves the run running with no pass
- * to come. Its hold then lapses (`run-hold`), and the run can be cancelled or
- * resumed from where it stopped.
+ * - An attempt first asks the job's own row whether it is still the job's
+ *   current attempt (`attemptIsCurrent`). One the jobs runner has moved past
+ *   does nothing: the newer attempt holds the job, and takes the run.
+ * - The current attempt takes the run over from any holder of its own job:
+ *   the hand-over to it, an earlier attempt, or an attempt from before a
+ *   person's Retry started the job's count again. Never from another job's.
+ * - A pass queues the next one and hands the run to it (by the job's id, for
+ *   whichever attempt at it comes) in ONE transaction, so either both happen
+ *   or neither does. A pass run again after that finds the run handed on and
+ *   leaves it.
+ *
+ * A pass whose job runs out of attempts leaves the run with no pass to come.
+ * A person's Retry of that job takes the run up again, and once the run's
+ * hold lapses (`run-hold`) it can also be cancelled or resumed.
  *
  * @module domains/data/runs/data-run-job
  */
@@ -37,6 +41,7 @@ import { z } from "zod";
 import { NextlyError } from "../../../errors";
 import { defineJob, type JobDefinition } from "../../jobs/job-registry";
 import { enqueueInTransaction } from "../../jobs/jobs-repository";
+import { JOBS_TABLE } from "../../jobs/jobs-table";
 
 import { NO_HELD_EFFECTS, type RunHeldEffects } from "./run-held-effects";
 import type { RunKindRegistry } from "./run-kinds";
@@ -57,26 +62,36 @@ export const UNKNOWN_KIND_RETRY_MS = 60_000;
 const passInput = z.object({ runId: z.string().min(1) });
 
 /**
- * A pass as a run's holder: `<job id>#<attempt>`, unique to one attempt.
- *
- * It takes a running run over from the hand-over to its own job (the bare
- * job id), and from an earlier attempt at its own job: the jobs runner
- * starts another attempt only once the one before stopped renewing its
- * lease. From a later attempt at its own job it takes the run over only once
- * that one's hold has lapsed, so an attempt that went quiet before reading
- * the run cannot take it back from the attempt that replaced it.
+ * A pass as a run's holder: `<job id>#<attempt>`, unique to one attempt. It
+ * is the job's current attempt (the handler checks that first), so it takes
+ * a run over from any holder of its own job, and from no other job's.
  */
 export function passRunner(jobId: string, attempt: number): RunRunner {
   const prefix = `${jobId}#`;
   return {
     id: `${prefix}${attempt}`,
-    mayTakeOver: (holder, holderStopped) => {
-      if (holder === jobId) return true;
-      if (!holder.startsWith(prefix)) return false;
-      const held = Number(holder.slice(prefix.length));
-      return Number.isInteger(held) && (held < attempt || holderStopped);
-    },
+    mayTakeOver: holder => holder === jobId || holder.startsWith(prefix),
   };
+}
+
+/**
+ * Whether `attempt` is still the job's current attempt: the count the jobs
+ * runner wrote on the job's row before starting this attempt's handler. It is
+ * moved on only by a newer attempt, which the jobs runner starts once this
+ * one stopped renewing its lease; a person's Retry starts the count again and
+ * then runs attempt 1.
+ */
+async function attemptIsCurrent(
+  db: Pick<RunsDatabase, "select">,
+  jobId: string,
+  attempt: number
+): Promise<boolean> {
+  const rows = await db.select<{ attemptCount: number | string }>(JOBS_TABLE, {
+    columns: ["attemptCount"],
+    where: { and: [{ column: "id", op: "=", value: jobId }] },
+    limit: 1,
+  });
+  return rows.length > 0 && Number(rows[0].attemptCount) === attempt;
 }
 
 export interface DataRunJobDeps {
@@ -105,6 +120,9 @@ export function createDataRunJob(
       // Parsed at the boundary: a job's input is whatever its row holds.
       const { runId } = passInput.parse(stored);
       const db = deps.db();
+      // An attempt the jobs runner has moved past (it went quiet, and a newer
+      // one started) does nothing: the newer one holds the job, and the run.
+      if (!(await attemptIsCurrent(db, context.jobId, context.attempt))) return;
       const runner = passRunner(context.jobId, context.attempt);
       const result = await runSteps(
         {

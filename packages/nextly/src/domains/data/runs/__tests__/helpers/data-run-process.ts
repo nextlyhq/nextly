@@ -53,7 +53,18 @@ registerEntityRuntimeTables(
   dialect
 );
 const kinds = new RunKindRegistry();
-kinds.register(fixtureRunKind(() => sleep(Number(stepMs))));
+// Said once, as the process enters its first step: the suite times its kill
+// from here, so it lands while the process is at work on the run.
+let stepping = false;
+kinds.register(
+  fixtureRunKind(async () => {
+    if (!stepping) {
+      stepping = true;
+      process.stdout.write("stepping\n");
+    }
+    await sleep(Number(stepMs));
+  })
+);
 const jobs = new JobRegistry();
 jobs.register(
   createDataRunJob({
@@ -69,8 +80,8 @@ jobs.register(
 );
 const runs = new RunsRepository(adapter);
 
-// Loading this file takes seconds; the suite times its kills from here, so
-// each one lands while the process is at work, not while it is loading.
+// Loading this file takes seconds; the suite waits for the first step
+// rather than this line, so a kill never lands while the process is loading.
 process.stdout.write("ready\n");
 
 for (;;) {
