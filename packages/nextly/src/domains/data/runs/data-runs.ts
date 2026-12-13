@@ -92,7 +92,9 @@ export class DataRuns {
   /**
    * Record a new run, queued, at the position its kind starts from. A run
    * for the jobs runner has its first pass queued in the same transaction,
-   * so there is never a queued run with no pass coming, or a pass with no run.
+   * and is handed to it, so there is never a queued run with no pass coming,
+   * or a pass with no run, and a first pass that never comes (its job
+   * cancelled) lets the hand-over's hold lapse, as any later pass's does.
    */
   async start(request: StartDataRun): Promise<DataRunView> {
     const kind = this.deps.kinds.get(request.kind);
@@ -107,6 +109,7 @@ export class DataRuns {
     const runsIn = request.runsIn ?? "jobs";
 
     await this.deps.adapter.transaction(async tx => {
+      const pass = runsIn === "jobs" ? await queuePass(tx, id, now) : null;
       await this.repo.create(tx, {
         id,
         kind: kind.kind,
@@ -120,9 +123,9 @@ export class DataRuns {
         onBehalfOf: request.onBehalfOf ?? null,
         siteRole: request.siteRole ?? null,
         backupId: request.backupId ?? null,
+        handedTo: pass?.id ?? null,
         now,
       });
-      if (runsIn === "jobs") await queuePass(tx, id, now);
     });
     return this.read(id);
   }
@@ -186,19 +189,18 @@ export class DataRuns {
     // A queued run handed to a pass that never came is queued again with a
     // new pass; any other run moves only as the state table allows.
     if (!stopped) assertRunMove(run.state, "queued");
-    const moved = await this.deps.adapter.transaction(async tx => {
-      if (!(await this.repo.requeue(tx, asRead(run), now))) return false;
-      if (run.runsIn === "jobs") await queuePass(tx, id, now);
-      return true;
+    await this.deps.adapter.transaction(async tx => {
+      const pass = run.runsIn === "jobs" ? await queuePass(tx, id, now) : null;
+      // Thrown inside, so the pass queued above rolls back with it.
+      if (!(await this.repo.requeue(tx, asRead(run), pass?.id ?? null, now))) {
+        throw NextlyError.conflict({
+          reason: "state",
+          message:
+            "The data run changed while it was being resumed. Read it again.",
+          logContext: { runId: id },
+        });
+      }
     });
-    if (!moved) {
-      throw NextlyError.conflict({
-        reason: "state",
-        message:
-          "The data run changed while it was being resumed. Read it again.",
-        logContext: { runId: id },
-      });
-    }
     return this.read(id);
   }
 
@@ -274,13 +276,16 @@ function asRead(run: DataRunRow): RunFence {
   };
 }
 
-/** Queue a pass of the jobs runner for a run, in the caller's transaction. */
+/**
+ * Queue a pass of the jobs runner for a run, in the caller's transaction,
+ * and give back its job's id: the pass the run is handed to.
+ */
 async function queuePass(
   tx: Parameters<typeof enqueueInTransaction>[0],
   runId: string,
   now: Date
-): Promise<void> {
-  await enqueueInTransaction(tx, {
+): Promise<{ id: string }> {
+  return enqueueInTransaction(tx, {
     slug: DATA_RUN_JOB_SLUG,
     input: { runId },
     runAt: null,

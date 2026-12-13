@@ -502,16 +502,19 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
       endedAt: null,
     });
 
+    // Taken as its first pass takes it: the run is handed to that pass.
+    const [pass] = await pendingPasses(app, started.id);
+    expect(started.runnerId).toBe(pass!.id);
     await runSteps(stepDeps(app, kinds, { now: clock.now }), {
       runId: started.id,
-      runner: plainRunner("test-runner"),
+      runner: passRunner(pass!.id, 1),
       deadline: null,
     });
 
     expect(seen).toHaveLength(1);
     expect(seen[0]).toMatchObject({
       state: "running",
-      runnerId: "test-runner",
+      runnerId: passRunner(pass!.id, 1).id,
       runnerStopped: false,
       stage: "copying",
       step: 2,
@@ -771,10 +774,10 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
       error: null,
       endedAt: null,
       cancelRequestedAt: null,
-      runnerId: null,
-      heldUntil: null,
     });
-    expect(await pendingPasses(app, run.id)).toHaveLength(1);
+    // Handed to the pass queued with the resume.
+    const [next] = await pendingPasses(app, run.id);
+    expect(resumed.runnerId).toBe(next!.id);
 
     await runJobsPass(app.adapter, registry, { retentionMs: null });
     const ended = await runs.get(run.id);
@@ -933,7 +936,7 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
     expect(await repo.markRunning(read, "late-runner", new Date())).toBe(false);
     expect(await runs.get(run.id)).toMatchObject({
       state: "queued",
-      runnerId: null,
+      runnerId: read.runnerId,
     });
 
     // The pass then cancels it, having taken no step.
@@ -1191,6 +1194,37 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
     expect(await pendingPasses(app, run.id)).toHaveLength(1);
   });
 
+  it("resumes a run whose first pass was withdrawn before it started, once the hand-over's hold lapses", async () => {
+    const app = await boot(dialect);
+    const dir = await folder();
+    const clock = testClock("2026-12-03T10:00:00.000Z");
+    const kinds = kindsWith();
+    const runs = runsOn(app, kinds, { now: clock.now });
+    const run = await runs.start({ kind: FIXTURE_KIND, input: input(dir) });
+    const [first] = await pendingPasses(app, run.id);
+    // A person cancels the run's first pass in the jobs list before it ran.
+    expect(
+      await new JobsRepository(app.adapter).withdrawUnclaimed(first!.id)
+    ).toBe(true);
+
+    // While the hand-over's hold stands, it reads as a pass still to come.
+    await expect(runs.resume(run.id)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    clock.advance(RUN_HOLD_MS);
+    expect((await runs.get(run.id))!.runnerStopped).toBe(true);
+
+    const resumed = await runs.resume(run.id);
+    const [next] = await pendingPasses(app, run.id);
+    expect(next!.id).not.toBe(first!.id);
+    expect(resumed).toMatchObject({ state: "queued", runnerId: next!.id });
+    await runJobsPass(app.adapter, registryOf(app, kinds, { now: clock.now }), {
+      now: clock.now,
+      retentionMs: null,
+    });
+    expect(await runs.get(run.id)).toMatchObject({ state: "done", step: 3 });
+  });
+
   it("resumes a waiting run whose next pass never came, once the hand-over's hold lapses", async () => {
     const app = await boot(dialect);
     const dir = await folder();
@@ -1223,11 +1257,9 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
 
     clock.advance(RUN_HOLD_MS);
     expect((await runs.get(run.id))!.runnerStopped).toBe(true);
-    expect(await runs.resume(run.id)).toMatchObject({
-      state: "queued",
-      runnerId: null,
-    });
-    expect(await pendingPasses(app, run.id)).toHaveLength(1);
+    const resumed = await runs.resume(run.id);
+    const [next] = await pendingPasses(app, run.id);
+    expect(resumed).toMatchObject({ state: "queued", runnerId: next!.id });
     await runJobsPass(app.adapter, registryOf(app, kinds, { now: clock.now }), {
       now: clock.now,
       retentionMs: null,
@@ -1244,7 +1276,11 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
       if (context.step === 1) throw new Error(message);
     });
     const runs = runsOn(app, kinds);
-    const run = await runs.start({ kind: FIXTURE_KIND, input: input(dir) });
+    const run = await runs.start({
+      kind: FIXTURE_KIND,
+      input: input(dir),
+      runsIn: "local",
+    });
 
     expect(
       await runSteps(stepDeps(app, kinds), {
@@ -1318,7 +1354,7 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
     expect(await runs.get(run.id)).toMatchObject({
       state: "queued",
       step: 0,
-      runnerId: null,
+      runnerId: pass!.id,
     });
 
     // The third takes it.
@@ -1375,13 +1411,13 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
     expect((await runs.get(resumedId))!.runnerStopped).toBe(true);
 
     const resumed = await runs.resume(resumedId);
+    const [next] = await pendingPasses(app, resumedId);
     expect(resumed).toMatchObject({
       state: "queued",
       step: 1,
-      runnerId: null,
+      runnerId: next!.id,
       runnerStopped: false,
     });
-    expect(await pendingPasses(app, resumedId)).toHaveLength(1);
     await runJobsPass(app.adapter, registryOf(app, kinds, { now: clock.now }), {
       now: clock.now,
       retentionMs: null,

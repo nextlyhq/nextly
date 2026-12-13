@@ -101,6 +101,8 @@ export interface NewDataRun {
   onBehalfOf: string | null;
   siteRole: string | null;
   backupId: string | null;
+  /** The pass queued with it, which it is handed to; `null` for the CLI. */
+  handedTo: string | null;
   now: Date;
 }
 
@@ -155,9 +157,10 @@ export class RunsRepository {
   constructor(private readonly db: RunsDatabase) {}
 
   /**
-   * Record a new run, queued. Takes the writer so a caller can record the
-   * run and enqueue its first pass in one transaction: neither exists without
-   * the other.
+   * Record a new run, queued, handed to the pass queued with it (with a
+   * hold, as every hand-over has, so a pass that never comes lets it lapse).
+   * Takes the writer so a caller can record the run and enqueue its first
+   * pass in one transaction: neither exists without the other.
    */
   async create(
     writer: Pick<TransactionContext, "insert">,
@@ -180,8 +183,8 @@ export class RunsRepository {
         site_role: run.siteRole,
         backup_id: run.backupId,
         runs_in: run.runsIn,
-        runner_id: null,
-        held_until: null,
+        runner_id: run.handedTo,
+        held_until: run.handedTo === null ? null : holdUntil(run.now),
         cancel_requested_at: null,
         error: null,
         result: null,
@@ -462,12 +465,14 @@ export class RunsRepository {
    *
    * Clears a cancel asked for before it stopped (a run can fail with one
    * pending): resuming is the later word, and a request left set would
-   * cancel the run on its next pass instead of going on. Clears its runner
-   * and hold too: the next one to take it up holds it.
+   * cancel the run on its next pass instead of going on. Hands it to
+   * `handedTo`, the pass queued with the resume (`null` for the CLI, which
+   * takes it up itself), with a fresh hold.
    */
   async requeue(
     writer: Pick<TransactionContext, "updateCount">,
     at: RunFence,
+    handedTo: string | null,
     now: Date
   ): Promise<boolean> {
     const moved = await writer.updateCount(
@@ -478,8 +483,8 @@ export class RunsRepository {
         error: null,
         ended_at: null,
         cancel_requested_at: null,
-        runner_id: null,
-        held_until: null,
+        runner_id: handedTo,
+        held_until: handedTo === null ? null : holdUntil(now),
         updated_at: now,
       },
       fenced(at)
