@@ -44,7 +44,8 @@ media/files/<sha256>                each media file once, named by the SHA-256 o
 - **Media is stored once.** Two records of one file name the same SHA-256, and the file is in the
   archive once. Nextly hashes the bytes it writes, so a stale fingerprint on a record never names
   a file. The files are exactly those the records name: a reader refuses a file no record names
-  and a record whose file is missing. Files can be left out and their records kept.
+  and a record whose file is missing. Files can be left out and their records kept. Columns a
+  plugin adds to media records are not in the file yet.
 - **Settings carry a mark.** `content` settings, such as the site's name and languages, move with
   content. `site` settings, such as the site's address, describe the site itself and never move to
   another one.

@@ -146,6 +146,43 @@ function versionRow(id: string, entryId: string, versionNo: number | null) {
 /** A password default nothing may carry out of the site. */
 export const PASSWORD_DEFAULT = "seeded-default-pin-0000";
 
+/** The stub site's fields, by kind and slug: its registries' and its current schema. */
+const STUB_FIELDS: Record<string, unknown[]> = {
+  "collection:posts": [
+    { name: "title", type: "text" },
+    { name: "heading", type: "text", localized: true },
+    { name: "cover", type: "upload", relationTo: "media" },
+    {
+      name: "access",
+      type: "group",
+      fields: [
+        { name: "pin", type: "password", defaultValue: PASSWORD_DEFAULT },
+      ],
+    },
+  ],
+  "single:home": [{ name: "headline", type: "text", localized: true }],
+  "single:posts": [{ name: "intro", type: "text" }],
+};
+
+/**
+ * The stub site's current schema of a collection or Single, as the versions
+ * API resolves it (`currentRedactionSchema`) on a running site, whose service
+ * container a unit test does not start. Refuses one the stub does not have,
+ * as the versions API does.
+ */
+export function stubRedactionSchema(
+  scopeKind: string,
+  slug: string
+): Promise<{ fields: unknown[]; componentFields: Map<string, unknown[]> }> {
+  const fields = STUB_FIELDS[`${scopeKind}:${slug}`];
+  if (fields === undefined) {
+    return Promise.reject(
+      new Error(`the stub site has no ${scopeKind} ${slug}`)
+    );
+  }
+  return Promise.resolve({ fields, componentFields: new Map() });
+}
+
 /** A media record, by property name, its tags as SQLite stores them (JSON text). */
 function mediaRow(id: string, filename: string, sha256: string | null) {
   return {
@@ -256,18 +293,6 @@ export function stubSite(
       },
     ],
   });
-  const fields = [
-    { name: "title", type: "text" },
-    { name: "heading", type: "text", localized: true },
-    { name: "cover", type: "upload", relationTo: "media" },
-    {
-      name: "access",
-      type: "group",
-      fields: [
-        { name: "pin", type: "password", defaultValue: PASSWORD_DEFAULT },
-      ],
-    },
-  ];
   const source: SiteArchiveSource = {
     dialect: "sqlite",
     db,
@@ -278,7 +303,7 @@ export function stubSite(
             {
               slug: "posts",
               tableName: "dc_posts",
-              fields,
+              fields: STUB_FIELDS["collection:posts"],
               localized: true,
               status: true,
               versions: { drafts: true },
@@ -292,7 +317,7 @@ export function stubSite(
             {
               slug: "home",
               tableName: "single_home",
-              fields: [{ name: "headline", type: "text", localized: true }],
+              fields: STUB_FIELDS["single:home"],
               localized: true,
               status: false,
               schemaHash: "home-hash",
@@ -302,7 +327,7 @@ export function stubSite(
                   {
                     slug: "posts",
                     tableName: "single_posts",
-                    fields: [{ name: "intro", type: "text" }],
+                    fields: STUB_FIELDS["single:posts"],
                     status: false,
                     schemaHash: "posts-single-hash",
                   },

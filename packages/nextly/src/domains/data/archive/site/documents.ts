@@ -24,6 +24,7 @@ import {
 import { NextlyError } from "../../../../errors/nextly-error";
 import type { WhereFilter } from "../../../collections/query/query-operators";
 import type { UserContext } from "../../../singles/types";
+import { stripPasswordsThroughComponents } from "../../../versions/tag-component-types";
 import type { OutgoingFilter } from "../../secrets/outgoing-filter";
 
 import {
@@ -371,33 +372,64 @@ export type SnapshotRedaction = (
   slug: string
 ) => Promise<boolean>;
 
+/** An answer read once per key, then handed out again. */
+function once<T>(
+  cache: Map<string, Promise<T>>,
+  key: string,
+  read: () => Promise<T>
+): Promise<T> {
+  let found = cache.get(key);
+  if (found === undefined) {
+    found = read();
+    cache.set(key, found);
+  }
+  return found;
+}
+
 /**
- * The judging of stored snapshots for who the archive reads as: none for a
- * trusted reader, who may read them as stored; for a person, the languages
- * they may read each document in (`readableHistoryLocales`), then the field
- * read rules, each judged in the snapshot's language.
+ * A snapshot without what the current schema marks a password, in place: the
+ * first step of the versions API's redaction (`redactSnapshotForUser`), by the
+ * same walk. Capture leaves passwords out, but a snapshot taken before a field
+ * became a password still holds that field's value as it was then.
  */
-export function snapshotRedaction(
-  readAs: ReadAs
-): SnapshotRedaction | undefined {
-  if (readAs.overrideAccess) return undefined;
-  const user = readAs.user;
+function withoutStoredPasswords(
+  snapshot: unknown,
+  schema: RedactionSchema
+): void {
+  if (typeof snapshot !== "object" || snapshot === null) return;
+  if (schema.fields.length > 0) {
+    stripPasswordsThroughComponents(
+      snapshot,
+      schema.fields,
+      schema.componentFields
+    );
+  }
+}
+
+/**
+ * The judging of stored snapshots for who the archive reads as. A trusted
+ * reader may read every language and field, so each snapshot goes, but never
+ * with a password in it. For a person, the languages they may read each
+ * document in (`readableHistoryLocales`), then the versions API's redaction,
+ * which strips passwords and the fields the person may not read, each judged
+ * in the snapshot's language. The current schema is read once per collection
+ * or Single.
+ */
+export function snapshotRedaction(readAs: ReadAs): SnapshotRedaction {
   const schemas = new Map<string, Promise<RedactionSchema>>();
+  const schemaOf = (scopeKind: "collection" | "single", slug: string) =>
+    once(schemas, `${scopeKind}:${slug}`, () =>
+      currentRedactionSchema(scopeKind, slug)
+    );
+  if (readAs.overrideAccess) {
+    return async (version, scopeKind, slug) => {
+      withoutStoredPasswords(version.snapshot, await schemaOf(scopeKind, slug));
+      return true;
+    };
+  }
+  const user = readAs.user;
+  // Per document: its languages take a read of it in each language.
   const languages = new Map<string, Promise<ReadonlySet<string>>>();
-  // Each answer read once: per collection or Single for the schema, per
-  // document for its languages, which takes a read of it in each language.
-  const once = <T>(
-    cache: Map<string, Promise<T>>,
-    key: string,
-    read: () => Promise<T>
-  ) => {
-    let found = cache.get(key);
-    if (found === undefined) {
-      found = read();
-      cache.set(key, found);
-    }
-    return found;
-  };
   return async (version, scopeKind, slug) => {
     if (version.locale !== null && version.locale !== "") {
       const readable = await once(
@@ -414,16 +446,13 @@ export function snapshotRedaction(
       );
       if (!readable.has(version.locale)) return false;
     }
-    const schema = await once(schemas, `${scopeKind}:${slug}`, () =>
-      currentRedactionSchema(scopeKind, slug)
-    );
     await redactSnapshotForUser(
       version,
       scopeKind,
       slug,
       user,
       undefined,
-      schema
+      await schemaOf(scopeKind, slug)
     );
     return true;
   };

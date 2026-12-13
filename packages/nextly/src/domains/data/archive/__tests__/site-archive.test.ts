@@ -9,7 +9,7 @@
  */
 import { Readable } from "node:stream";
 
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { loadDialectTables } from "../../../../database/dialect-tables";
 import { MANIFEST_PATH, mediaFileHashOf, SETTINGS_PATHS } from "../format";
@@ -33,6 +33,15 @@ import {
   T0,
   T1,
 } from "./helpers/stub-site";
+
+// The versions API resolves a collection's current schema through the
+// service container, which a unit test does not start: here it answers the
+// stub site's schema instead.
+vi.mock("../../../../api/versions-access", async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  currentRedactionSchema: (await import("./helpers/stub-site"))
+    .stubRedactionSchema,
+}));
 
 beforeAll(async () => {
   await loadDialectTables("sqlite");
@@ -321,6 +330,51 @@ describe("what the schema part leaves out", () => {
     ]) {
       expect(bytes.includes(Buffer.from(secret)), secret).toBe(false);
     }
+  });
+});
+
+describe("columns plugins add to media", () => {
+  it("names each one labelled to leave, which this file does not carry, and none labelled to stay", async () => {
+    const site = stubSite();
+    const { archives } = site.source.plugins;
+    const source = {
+      ...site.source,
+      plugins: {
+        ...site.source.plugins,
+        archives: {
+          ...archives,
+          labels: {
+            ...archives.labels,
+            contributedColumns: {
+              media: [
+                { name: "credit_line", label: "content" as const },
+                { name: "review_state", label: "runtime" as const },
+                { name: "scratch_note" },
+              ],
+            },
+          },
+        },
+      },
+    };
+    const written = await writeSiteArchive(source, {
+      history: false,
+      mediaFiles: false,
+      readAs: { overrideAccess: true },
+      madeBy: null,
+      madeFor: null,
+      site: { siteId: null, environment: "local" },
+      now: () => new Date(MADE_AT),
+    });
+    await bytesOf(written.stream);
+    expect(written.warnings.notCarried).toEqual([
+      { table: "media", column: "credit_line" },
+    ]);
+    // A column nobody labelled stays home and is named as unlabelled, as
+    // before: it is not one the file fails to carry.
+    expect(written.warnings.unlabelled).toContainEqual({
+      table: "media",
+      column: "scratch_note",
+    });
   });
 });
 

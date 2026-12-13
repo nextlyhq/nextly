@@ -70,6 +70,9 @@ const SEEDS = {
   siteAddress: `https://site-${randomUUID()}.example`,
   adminEmail: `admin-${randomUUID()}@example.com`,
   memberPassword: `Pa55!${randomUUID()}`,
+  // A value stored snapshots hold under a field that is a password now, as
+  // one captured before the field became a password holds it.
+  memberOldPin: `old-pin-${randomUUID()}`,
 };
 
 /** A field value no reader but a trusted one may read. */
@@ -188,6 +191,39 @@ async function seedPluginRowsAndSettings(t: TestNextly): Promise<void> {
     value: SEEDS.pluginSecretSetting,
     isSecret: true,
     updatedAt: new Date(),
+  });
+}
+
+/**
+ * A version and a pending change of the member, each holding `pin` as a
+ * snapshot captured before `pin` became a password field holds it: plain.
+ */
+async function seedOldPinSnapshots(
+  t: TestNextly,
+  memberId: string,
+  author: string
+): Promise<void> {
+  const ref = {
+    scopeKind: "collection" as const,
+    scopeSlug: "members",
+    entryId: memberId,
+  };
+  const snapshot = { name: "Member", pin: SEEDS.memberOldPin };
+  const versions = new VersionsRepository(t.adapter);
+  await versions.insertVersion({
+    ref,
+    versionNo: 1,
+    status: "published",
+    isAutosave: false,
+    snapshot,
+    locale: null,
+    createdBy: author,
+  });
+  await versions.upsertWorkingDraft({
+    ref,
+    locale: null,
+    snapshot,
+    createdBy: author,
   });
 }
 
@@ -339,11 +375,12 @@ async function boot(dialect: TestDialect): Promise<Site> {
     },
     createdBy: author,
   });
-  await t.nextly.create({
+  const member = await t.nextly.create({
     collection: "members",
     data: { name: "Member", pin: SEEDS.memberPassword },
     overrideAccess: true,
   });
+  await seedOldPinSnapshots(t, (member.item as { id: string }).id, author);
   for (const title of ["Shown", "Hidden"]) {
     await t.nextly.create({
       collection: "journal",
@@ -720,6 +757,7 @@ describeEachDialect("a site written as one .nextly file", dialect => {
           "site_settings",
           "nextly_plugin_settings",
           String(members?.tableName),
+          "nextly_versions",
         ].map(async table => ({
           where: table,
           content: JSON.stringify(await site.t.adapter.select(table, {})),

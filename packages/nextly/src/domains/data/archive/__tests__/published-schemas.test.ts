@@ -14,7 +14,7 @@ import { join } from "node:path";
 
 import Ajv2020 from "ajv/dist/2020";
 import addFormats from "ajv-formats";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { loadDialectTables } from "../../../../database/dialect-tables";
 import { ARCHIVE_FORMAT_VERSION } from "../format";
@@ -56,6 +56,15 @@ function validatorFor(name: string) {
 
 let files: Awaited<ReturnType<typeof tarFiles>>;
 let manifest: Record<string, unknown>;
+
+// The versions API resolves a collection's current schema through the
+// service container, which a unit test does not start: here it answers the
+// stub site's schema instead.
+vi.mock("../../../../api/versions-access", async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  currentRedactionSchema: (await import("./helpers/stub-site"))
+    .stubRedactionSchema,
+}));
 
 beforeAll(async () => {
   await loadDialectTables("sqlite");

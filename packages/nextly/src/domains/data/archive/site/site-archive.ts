@@ -32,6 +32,7 @@ import { getCoreVersion } from "../../../../plugins/core-version";
 import type { Logger } from "../../../../shared/types";
 import type { SiteEnvironment } from "../../../environments/environments";
 import type { StoredFileReading } from "../../../media/hash-backfill/content-hash";
+import { labelLeaves, type OutgoingProfile } from "../../secrets/labels";
 import {
   createOutgoingFilter,
   type UnlabelledWarning,
@@ -141,6 +142,49 @@ export interface WrittenSiteArchive {
     readonly unlabelled: readonly UnlabelledWarning[];
     /** Media records whose file storage did not hold, by id. */
     readonly missingMediaFiles: readonly string[];
+    /**
+     * Columns plugins added to the media library whose labels let them leave,
+     * which the file does not carry (`notCarried`).
+     */
+    readonly notCarried: readonly NotCarried[];
+  };
+}
+
+/** A column a plugin added to a core table, which the file does not carry. */
+export interface NotCarried {
+  readonly table: string;
+  readonly column: string;
+}
+
+/** Where an archive's rows go: another site, without people. */
+const EXPORT_PROFILE: OutgoingProfile = {
+  kind: "export",
+  includePersonal: false,
+};
+
+/**
+ * The columns plugins added to media, which the file does not carry yet:
+ * media is read through its core table, which holds only the columns Nextly
+ * declares, so no such column reaches the outgoing filter. Each is named
+ * rather than left out unsaid: one whose label lets it leave as not carried,
+ * one nobody labelled as unlabelled, as the filter names every other. Media
+ * is the one table a plugin may add columns to that an export holds rows of.
+ */
+function mediaColumnsLeftOut(
+  contributed: PluginArchives["labels"]["contributedColumns"]
+): { notCarried: NotCarried[]; unlabelled: UnlabelledWarning[] } {
+  const media = Object.hasOwn(contributed, "media") ? contributed.media : [];
+  return {
+    notCarried: media.flatMap(column =>
+      column.label !== undefined && labelLeaves(column.label, EXPORT_PROFILE)
+        ? [{ table: "media", column: column.name }]
+        : []
+    ),
+    unlabelled: media.flatMap(column =>
+      column.label === undefined
+        ? [{ table: "media", column: column.name }]
+        : []
+    ),
   };
 }
 
@@ -202,7 +246,7 @@ async function writeEntries(args: {
   readonly writer: PartWriter;
   readonly filter: ReturnType<typeof createOutgoingFilter>;
   readonly collections: RegistryRecord[];
-  readonly redact: SnapshotRedaction | undefined;
+  readonly redact: SnapshotRedaction;
   readonly unreadable: Unreadable[];
   readonly admitted: Admitted;
 }): Promise<void> {
@@ -265,7 +309,7 @@ async function writeSingles(args: {
   readonly writer: PartWriter;
   readonly filter: ReturnType<typeof createOutgoingFilter>;
   readonly singles: RegistryRecord[];
-  readonly redact: SnapshotRedaction | undefined;
+  readonly redact: SnapshotRedaction;
   readonly unreadable: Unreadable[];
   readonly admitted: Admitted;
 }): Promise<void> {
@@ -306,12 +350,13 @@ async function writeParts(
 ): Promise<{
   media: Awaited<ReturnType<typeof writeMediaParts>>;
   unlabelled: UnlabelledWarning[];
+  notCarried: NotCarried[];
   unreadable: Unreadable[];
 }> {
   const { archives } = source.plugins;
   const filter = createOutgoingFilter({
     dialect: source.dialect,
-    profile: { kind: "export", includePersonal: false },
+    profile: EXPORT_PROFILE,
     fieldGroupRegistryTable: source.fieldGroupRegistryTable,
     otherTables: archives.labels.otherTables,
     contributedColumns: archives.labels.contributedColumns,
@@ -409,7 +454,13 @@ async function writeParts(
     filter,
     writer,
   });
-  return { media, unlabelled: filter.warnings(), unreadable };
+  const leftOut = mediaColumnsLeftOut(archives.labels.contributedColumns);
+  return {
+    media,
+    unlabelled: [...filter.warnings(), ...leftOut.unlabelled],
+    notCarried: leftOut.notCarried,
+    unreadable,
+  };
 }
 
 /**
@@ -424,7 +475,7 @@ export async function writeSiteArchive(
   const spool = options.spool ?? (await createTempDirSpool());
   try {
     const writer = new PartWriter(spool);
-    const { media, unlabelled, unreadable } = await writeParts(
+    const { media, unlabelled, notCarried, unreadable } = await writeParts(
       source,
       options,
       writer
@@ -489,7 +540,12 @@ export async function writeSiteArchive(
     return {
       manifest,
       stream,
-      warnings: { unreadable, unlabelled, missingMediaFiles: media.missing },
+      warnings: {
+        unreadable,
+        unlabelled,
+        missingMediaFiles: media.missing,
+        notCarried,
+      },
     };
   } catch (error) {
     await spool.dispose();
