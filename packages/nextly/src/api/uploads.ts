@@ -284,18 +284,31 @@ async function serveStoredFile(
  * already decided the caller may read it (the admin's gated mount).
  *
  * @param urlPath - The address the file was given, percent-encoded as a URL path
+ * @param options.cacheControl - How a copy may be kept: a fixed value, or one
+ *   decided by the stored path the address opens, so a rule about the key is
+ *   judged on the file actually sent rather than on how the address is spelled
  * @experimental
  */
 export async function answerForStoredAddress(
   request: Request,
   urlPath: string,
-  options: { withBody: boolean; cacheControl?: string }
+  options: {
+    withBody: boolean;
+    cacheControl?: string | ((storedPath: string) => string);
+  }
 ): Promise<Response | null> {
   const found = findStoredPath(urlPath);
   if (found === null) return null;
   const file = await found.adapter.openForServing(found.storedPath);
   if (file === null) return null;
-  return answerWithStoredFile(request, found.storedPath, file, options);
+  const { cacheControl } = options;
+  return answerWithStoredFile(request, found.storedPath, file, {
+    withBody: options.withBody,
+    cacheControl:
+      typeof cacheControl === "function"
+        ? cacheControl(found.storedPath)
+        : cacheControl,
+  });
 }
 
 // ============================================================
