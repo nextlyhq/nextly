@@ -7,6 +7,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { SanitizedLocalizationConfig } from "../../../i18n/config/types";
+import type { SharedStructureShape } from "../../../i18n/shared-structure";
 import { restoreBuckets, restoredDocuments } from "../restored-documents";
 import type { RestoredEntry, RestoredLanguage } from "../types";
 
@@ -21,7 +22,19 @@ const LANGUAGES = {
 const BUCKETS = {
   localized: new Set(["title"]),
   perLanguage: new Set(["title", "seo", "stats"]),
-  rowLists: new Set(["seo", "stats"]),
+  // A field group's instances, and a list keeping one structure in every
+  // language, whose rows' own lists keep it too.
+  rowLists: new Map<string, SharedStructureShape | null>([
+    ["seo", null],
+    [
+      "stats",
+      {
+        kind: "repeater",
+        texts: ["caption"],
+        inner: { notes: { kind: "repeater", texts: ["text"], inner: {} } },
+      },
+    ],
+  ]),
 };
 const language = (values: Record<string, unknown>): RestoredLanguage => ({
   values,
@@ -186,7 +199,10 @@ describe("where a restored value belongs", () => {
       {
         localizedFields: [
           { name: "title" },
-          { name: "stats", sharedStructure: { kind: "repeater" } },
+          {
+            name: "stats",
+            sharedStructure: { kind: "repeater", texts: [], inner: {} },
+          },
         ],
       },
       [
@@ -203,7 +219,10 @@ describe("where a restored value belongs", () => {
       "stats",
       "title",
     ]);
-    expect(buckets && [...buckets.rowLists].sort()).toEqual(["seo", "stats"]);
+    expect(buckets && [...buckets.rowLists.keys()].sort()).toEqual([
+      "seo",
+      "stats",
+    ]);
   });
 
   it("finds a field group placed inside a layout container, as the write reaches it", () => {
@@ -223,7 +242,7 @@ describe("where a restored value belongs", () => {
       "seo",
       "title",
     ]);
-    expect(buckets && [...buckets.rowLists]).toEqual(["seo"]);
+    expect(buckets && [...buckets.rowLists.keys()]).toEqual(["seo"]);
   });
 
   it("refuses a row with no id in a list each language writes, where the entry has more than one language", () => {
@@ -261,6 +280,50 @@ describe("where a restored value belongs", () => {
       "documents" in
         rows([
           { id: "r1", caption: "eins" },
+          { id: "r2", caption: "zwei" },
+        ])
+    ).toBe(true);
+  });
+
+  it("refuses a row with no id in a list nested in a shared row, and a row id given twice", () => {
+    const shaped = (de: unknown[]) =>
+      restoredDocuments(
+        entry({}, { title: "Hallo", stats: de }),
+        LANGUAGES,
+        true,
+        BUCKETS
+      );
+
+    expect(
+      shaped([{ id: "r1", caption: "eins", notes: [{ text: "a" }] }])
+    ).toEqual({
+      issues: [
+        expect.objectContaining({
+          path: "stats.0.notes.0",
+          code: "ROW_ID_REQUIRED",
+          locale: "de",
+        }),
+      ],
+    });
+    expect(
+      shaped([
+        { id: "r1", caption: "eins" },
+        { id: "r1", caption: "zwei" },
+      ])
+    ).toEqual({
+      issues: [
+        expect.objectContaining({
+          path: "stats.1.id",
+          code: "DUPLICATE",
+          locale: "de",
+        }),
+      ],
+    });
+    // The control: nested rows with their ids, each id once.
+    expect(
+      "documents" in
+        shaped([
+          { id: "r1", caption: "eins", notes: [{ id: "n1", text: "a" }] },
           { id: "r2", caption: "zwei" },
         ])
     ).toBe(true);

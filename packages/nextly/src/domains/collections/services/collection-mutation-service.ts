@@ -25494,41 +25494,72 @@ export class CollectionMutationService extends BaseService {
       actor,
     });
     if ((args.collection as { status?: boolean }).status === true) {
-      for (const move of moves) {
-        await this.recordStatusEvents(tx, {
-          collection: slug,
-          id,
-          ...(move.locale === null ? {} : { locale: move.locale }),
-          from: move.from,
-          to: move.to,
-          isCreate: false,
-          data: move.document,
-          previous: move.previous,
-          fields: eventFields,
-          actor,
-        });
-      }
-      await this.recordTransitionHistory(
-        tx,
+      await this.recordRestoredStatusMoves(tx, {
         slug,
         id,
-        {
-          actor,
-          personName: person.name ?? null,
-          versionNo: args.runVersions[0]?.versionNo ?? null,
-        },
-        moves.map(move => ({
-          locale: move.locale ?? undefined,
-          from: move.from,
-          to: move.to,
-        }))
-      );
+        moves,
+        runVersions: args.runVersions,
+        eventFields,
+        actor,
+        personName: person.name ?? null,
+      });
     }
     return eventChangedFields({
       data: first?.document ?? {},
       previous: first?.previous ?? null,
       fields: eventFields,
     });
+  }
+
+  /**
+   * Each restored language's status move over an entry the restore wrote
+   * over: its status events, and its move in the history naming the version
+   * the run recorded in that language.
+   */
+  private async recordRestoredStatusMoves(
+    tx: TransactionContext,
+    args: {
+      slug: string;
+      id: string;
+      moves: Awaited<
+        ReturnType<CollectionMutationService["restoredLanguageMoves"]>
+      >;
+      runVersions: readonly RunVersion[];
+      eventFields: Awaited<
+        ReturnType<CollectionMutationService["webhookFieldTree"]>
+      >;
+      actor: RequestActor;
+      personName: string | null;
+    }
+  ): Promise<void> {
+    const { slug, id, actor } = args;
+    for (const move of args.moves) {
+      await this.recordStatusEvents(tx, {
+        collection: slug,
+        id,
+        ...(move.locale === null ? {} : { locale: move.locale }),
+        from: move.from,
+        to: move.to,
+        isCreate: false,
+        data: move.document,
+        previous: move.previous,
+        fields: args.eventFields,
+        actor,
+      });
+      await this.recordTransitionHistory(
+        tx,
+        slug,
+        id,
+        {
+          actor,
+          personName: args.personName,
+          versionNo:
+            args.runVersions.find(version => version.locale === move.locale)
+              ?.versionNo ?? null,
+        },
+        [{ locale: move.locale ?? undefined, from: move.from, to: move.to }]
+      );
+    }
   }
 
   /**

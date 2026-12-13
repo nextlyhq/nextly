@@ -343,6 +343,28 @@ function judgingOf(
 }
 
 /**
+ * Refuse, in a restore's write ({@link SaveComponentDataParams.exact}), an
+ * instance id that is given but is no UUID: the write keeps only a UUID
+ * (`keptInstanceId`) and would store the instance under another id, and each
+ * language would make up its own.
+ */
+function refuseUnkeptInstanceId(instance: ComponentInstanceData): void {
+  if (writeScope.getStore()?.exact !== true) return;
+  const given = instance.id;
+  if (given === undefined || given === null || isUuid(given)) return;
+  throw NextlyError.validation({
+    errors: [
+      {
+        path: "id",
+        code: "INVALID",
+        message:
+          "A field group instance's id must be a UUID: a restore keeps the id it is given.",
+      },
+    ],
+  });
+}
+
+/**
  * Run `pass` over `instance`; in a restore's write
  * ({@link SaveComponentDataParams.exact}), refuse by path every value it was
  * given that the pass changed, since a restore stores what it was given. A key
@@ -2606,6 +2628,7 @@ export class FieldGroupMutationService extends BaseService {
       mode,
       storedId
     );
+    refuseUnkeptInstanceId(instance);
     const restoredHashes = await refusingSilentChanges(
       instance,
       {

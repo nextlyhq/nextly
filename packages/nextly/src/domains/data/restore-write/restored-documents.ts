@@ -15,6 +15,7 @@ import {
   type DirectField,
 } from "../../field-groups/direct-component-fields";
 import type { SanitizedLocalizationConfig } from "../../i18n/config/types";
+import type { SharedStructureShape } from "../../i18n/shared-structure";
 
 import type { RestoredEntry, RestoredLanguage, RestoreIssue } from "./types";
 
@@ -87,10 +88,12 @@ export interface RestoreBuckets {
   /** Every field a language's values may carry. */
   perLanguage: ReadonlySet<string>;
   /**
-   * The lists each language writes to the same rows: one keeping one
-   * structure in every language, and a field group's instances.
+   * The lists each language writes to the same rows, by field: a field
+   * group's instances (null: the list alone), and a list or group keeping
+   * one structure in every language, with its shape, whose nested lists keep
+   * it too.
    */
-  rowLists: ReadonlySet<string>;
+  rowLists: ReadonlyMap<string, SharedStructureShape | null>;
 }
 
 /**
@@ -104,7 +107,10 @@ export interface RestoreBuckets {
  */
 export function restoreBuckets(
   companion: {
-    localizedFields: readonly { name: string; sharedStructure?: unknown }[];
+    localizedFields: readonly {
+      name: string;
+      sharedStructure?: SharedStructureShape;
+    }[];
   } | null,
   fields: readonly unknown[],
   /** Whether it keeps values per language: a translation table, or field groups that do. */
@@ -112,9 +118,6 @@ export function restoreBuckets(
 ): RestoreBuckets | undefined {
   if (!translated) return undefined;
   const refs = companion?.localizedFields ?? [];
-  const shared = refs
-    .filter(field => field.sharedStructure !== undefined)
-    .map(field => field.name);
   // Every field group the entry's write reaches, a layout container's too,
   // as the readiness of its translations is asked of them.
   const groups = directComponentFields(fields as DirectField[]).map(field =>
@@ -127,7 +130,14 @@ export function restoreBuckets(
         .map(field => field.name)
     ),
     perLanguage: new Set([...refs.map(field => field.name), ...groups]),
-    rowLists: new Set([...shared, ...groups]),
+    rowLists: new Map<string, SharedStructureShape | null>([
+      ...refs.flatMap(field =>
+        field.sharedStructure === undefined
+          ? []
+          : [[field.name, field.sharedStructure] as const]
+      ),
+      ...groups.map(name => [name, null] as const),
+    ]),
   };
 }
 
@@ -254,10 +264,12 @@ export function restoredDocuments(
 }
 
 /**
- * Each row with no id of a list every language writes to the same rows
- * (`RestoreBuckets.rowLists`), where the entry has more than one language:
- * each language's write would give it an id of its own, and its values in
- * one language would land on a row the others do not have.
+ * The rows of a list every language writes to the same rows
+ * (`RestoreBuckets.rowLists`) that no language could be matched to, where the
+ * entry has more than one language: a row with no id, which each language's
+ * write would give an id of its own, and an id given twice, whose second row
+ * would take a new id in each language. Its values in one language would
+ * land on a row the others do not have.
  */
 function unmatchedRows(
   documents: readonly RestoredDocument[],
@@ -265,23 +277,57 @@ function unmatchedRows(
 ): RestoreIssue[] {
   if (!buckets || documents.length < 2) return [];
   return documents.flatMap(document =>
-    [...buckets.rowLists].flatMap(name => {
-      const rows = document.values[name];
-      if (!Array.isArray(rows)) return [];
-      return rows.flatMap((row: unknown, index) =>
-        isRecord(row) && typeof row.id === "string" && row.id !== ""
-          ? []
-          : [
-              entryIssue(
-                `${name}.${index}`,
-                "ROW_ID_REQUIRED",
-                "A row of a list kept in every language needs its id, so each language's values are written to the same row.",
-                document.locale
-              ),
-            ]
-      );
-    })
+    [...buckets.rowLists].flatMap(([name, shape]) =>
+      unmatchedRowsIn(document.values[name], shape, name).map(
+        ([path, code, message]) =>
+          entryIssue(path, code, message, document.locale)
+      )
+    )
   );
+}
+
+/**
+ * {@link unmatchedRows} for one value: the rows of a list (a repeater, or a
+ * field group's instances, whose `shape` is null), and the lists a shared
+ * structure keeps inside it, at every depth (`SharedStructureShape.inner`).
+ */
+function unmatchedRowsIn(
+  value: unknown,
+  shape: SharedStructureShape | null,
+  path: string
+): [string, string, string][] {
+  const nested = (record: Record<string, unknown>, at: string) =>
+    Object.entries(shape?.inner ?? {}).flatMap(([name, inner]) =>
+      unmatchedRowsIn(record[name], inner, `${at}.${name}`)
+    );
+  if (shape?.kind === "group") {
+    return isRecord(value) ? nested(value, path) : [];
+  }
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  return value.flatMap((row: unknown, index): [string, string, string][] => {
+    const at = `${path}.${index}`;
+    if (!isRecord(row) || typeof row.id !== "string" || row.id === "") {
+      return [
+        [
+          at,
+          "ROW_ID_REQUIRED",
+          "A row of a list kept in every language needs its id, so each language's values are written to the same row.",
+        ],
+      ];
+    }
+    if (seen.has(row.id)) {
+      return [
+        [
+          `${at}.id`,
+          "DUPLICATE",
+          "This row's id is given to another row of the list too. Give each row its own.",
+        ],
+      ];
+    }
+    seen.add(row.id);
+    return nested(row, at);
+  });
 }
 
 /** Whether `value` is a plain record of named values, not a list or a date. */

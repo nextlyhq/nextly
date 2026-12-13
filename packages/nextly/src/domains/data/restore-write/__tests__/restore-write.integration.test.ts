@@ -1180,6 +1180,43 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     }
   });
 
+  it("refuses a field group instance whose id is not one a restore can keep", async () => {
+    const t = await boot(dialect);
+    const id = "5f6a7b8c-9d0e-4f1a-8b2c-3d4e5f6a7b8d";
+    const entry = postInTwoLanguages(id);
+    const withLinks = (instance: string): RestoredEntry => ({
+      ...entry,
+      languages: {
+        en: {
+          ...entry.languages.en,
+          values: {
+            ...entry.languages.en.values,
+            links: [{ id: instance, metaTitle: "A" }],
+          },
+        },
+        de: {
+          ...entry.languages.de,
+          values: {
+            ...entry.languages.de.values,
+            links: [{ id: instance, metaTitle: "A de" }],
+          },
+        },
+      },
+    });
+
+    expect(await restore(t, withLinks("r1"))).toMatchObject({
+      restored: false,
+      issues: expect.arrayContaining([
+        expect.objectContaining({ path: "id", code: "INVALID" }),
+      ]),
+    });
+    expect(await postRowOf(t, id)).toBeUndefined();
+    // The control: the same instance under a UUID is written.
+    expect(
+      await restore(t, withLinks("6a7b8c9d-0e1f-4a2b-9c3d-4e5f6a7b8c9e"))
+    ).toEqual({ restored: true, id });
+  });
+
   it("refuses a field group's value its person may not set, and stores no default it was not given", async () => {
     const t = await boot(dialect);
     const id = "9e0f1a2b-3c4d-4e5f-8a6b-7c8d9e0f1a2b";
@@ -1316,6 +1353,29 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(german).toHaveLength(1);
     expect(JSON.stringify(german[0]?.payload)).toContain("Hallo SEO");
     expect(JSON.stringify(german[0]?.payload)).not.toContain("Hello SEO");
+    // The German move in the history names the German version the restore
+    // recorded, not the English one.
+    const germanVersion = Math.max(
+      ...(await versionRowsOf(t, id))
+        .filter(row => row.locale === "de" && row.versionNo != null)
+        .map(row => Number(row.versionNo))
+    );
+    const moves = await t.adapter.select<{
+      kind: string;
+      subjectId: unknown;
+      fromState: unknown;
+      versionNo: unknown;
+    }>(CONTENT_EVENTS_TABLE);
+    expect(
+      moves
+        .filter(
+          event =>
+            event.subjectId === id &&
+            event.kind === "published" &&
+            event.fromState === "draft"
+        )
+        .map(event => Number(event.versionNo))
+    ).toEqual([germanVersion]);
   });
 
   it("keeps the change time of a language given no translated values", async () => {
