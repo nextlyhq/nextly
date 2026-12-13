@@ -253,6 +253,33 @@ describe("a phrase for every kind core declares", () => {
     );
   });
 
+  it("says a change of AI access with the two levels, by their names", () => {
+    const changed = (facts: Record<string, unknown>) =>
+      said(
+        sentenceOf(
+          item({
+            type: { id: "agents", label: "Agents and AI access" },
+            kind: { id: "ai-access", label: "AI access" },
+            what: { action: "update" },
+            target: { kind: "settings", slug: "ai-access" },
+            facts,
+          }),
+          names
+        )
+      );
+    expect(changed({ from: "off", to: "drafts" })).toBe(
+      "changed AI access from Off to Drafts"
+    );
+    expect(changed({ from: "full", to: "read-only" })).toBe(
+      "changed AI access from Full to Read only"
+    );
+    // A level this admin does not know is left out, never shown as its id.
+    expect(changed({ from: "everything", to: "off" })).toBe(
+      "changed AI access to Off"
+    );
+    expect(changed({})).toBe("changed AI access");
+  });
+
   it("reads any other kind by the label the read sent, never blank or a code", () => {
     const sentence = sentenceOf(
       signIn({

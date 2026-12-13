@@ -865,6 +865,40 @@ function operationRunSentence(item: ActivityLogItem): Sentence {
 }
 
 /**
+ * Each AI access level as a person reads it, as core names them
+ * (`AI_ACCESS_LEVEL_LABELS` in core's command-door domain).
+ */
+const AI_ACCESS_LEVEL_WORDS: Readonly<Record<string, string>> = {
+  off: "Off",
+  "read-only": "Read only",
+  drafts: "Drafts",
+  full: "Full",
+};
+
+/**
+ * A change of the AI access setting, with the two levels the row keeps:
+ * "changed AI access from Off to Drafts". A level this admin does not know
+ * is left out rather than shown as its id.
+ */
+function aiAccessSentence(item: ActivityLogItem): Sentence | undefined {
+  const level = (key: "from" | "to") => {
+    const id = textFact(item.facts, key);
+    return id !== undefined && Object.hasOwn(AI_ACCESS_LEVEL_WORDS, id)
+      ? AI_ACCESS_LEVEL_WORDS[id]
+      : undefined;
+  };
+  const from = level("from");
+  const to = level("to");
+  const tail =
+    to === undefined
+      ? undefined
+      : from === undefined
+        ? ` to ${to}`
+        : ` from ${from} to ${to}`;
+  return phrase("changed", live(item.kind.label, false, undefined), tail);
+}
+
+/**
  * The settings areas whose rows say more than "changed <area>", each with
  * its own sentence: the delivery log's work, a webhook endpoint's change,
  * a Schema Builder save, the site's own settings and an operation's run.
@@ -877,6 +911,7 @@ const AREA_SENTENCES: Readonly<
   schema: schemaSentence,
   "operation-runs": operationRunSentence,
   settings: siteSettingsSentence,
+  "ai-access": aiAccessSentence,
 };
 
 /** " after 3 attempts", from the count a job's row keeps; none without one. */

@@ -63,6 +63,14 @@ export interface RolePreset {
 /** Resources whose write actions hand out access, rather than use it. */
 const ESCALATION_RESOURCES = new Set(["roles", "permissions", "users"]);
 
+/**
+ * System resources only owners hold by default: no preset takes any of their
+ * permissions, so a role reaches one only when someone gives it. The AI
+ * access setting decides how far AI agents reach into the site, which is an
+ * owner's decision rather than an administrator's.
+ */
+const OWNER_ONLY_RESOURCES = new Set(["ai-access"]);
+
 /** Actions that only ever read. */
 const READ_ONLY_ACTIONS = new Set(["read"]);
 
@@ -128,8 +136,10 @@ export const ROLE_PRESETS: RolePreset[] = [
     // Everything but escalation. Someone who can edit roles can give
     // themselves anything, so an admin who is not a super admin stops there.
     // Reading them is fine — it is changing them that escalates.
+    // Nor what only owners hold.
     grants: ({ action, resource }, { isWorkflow }) =>
       !isWorkflow &&
+      !OWNER_ONLY_RESOURCES.has(resource) &&
       !(ESCALATION_RESOURCES.has(resource) && !READ_ONLY_ACTIONS.has(action)),
   },
   {
@@ -167,7 +177,9 @@ export const ROLE_PRESETS: RolePreset[] = [
     level: 10,
     // Every read but the staff accounts' and the API keys'.
     grants: ({ action, resource }) =>
-      READ_ONLY_ACTIONS.has(action) && !VIEWER_WITHHELD_READS.has(resource),
+      READ_ONLY_ACTIONS.has(action) &&
+      !VIEWER_WITHHELD_READS.has(resource) &&
+      !OWNER_ONLY_RESOURCES.has(resource),
   },
 ];
 

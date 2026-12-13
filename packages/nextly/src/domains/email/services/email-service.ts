@@ -29,7 +29,10 @@ import {
 import { env } from "../../../lib/env";
 import { getBaseUrl } from "../../../lib/get-base-url";
 import { maskingServiceLogger } from "../../../observability/mask-emails";
-import { linkedTransaction } from "../../../plugins/database/plugin-transaction-link";
+import {
+  linkedTransaction,
+  type LinkedTransaction,
+} from "../../../plugins/database/plugin-transaction-link";
 import {
   isStaffPersonId,
   principalRefOf,
@@ -45,7 +48,10 @@ import { BaseService } from "../../../shared/base-service";
 import { assertNoOpenTransaction } from "../../../shared/lib/open-transaction";
 import { runReadsInTransaction } from "../../../shared/lib/read-transaction-scope";
 import { requireFilterValue } from "../../../shared/lib/require-filter-value";
-import { runAdapterTransaction } from "../../../shared/lib/run-adapter-transaction";
+import {
+  afterCommit,
+  runAdapterTransaction,
+} from "../../../shared/lib/run-adapter-transaction";
 import { rowLockServer } from "../../audit/audit-log-writer";
 import {
   type PrincipalDigestDb,
@@ -665,6 +671,16 @@ interface QueueChecks {
   to: string | string[];
   person: unknown;
   idempotencyKey: string | undefined;
+}
+
+/**
+ * The open transaction a queued email is stored in: a plugin's, linked to
+ * its adapter transaction, or one of core's own. Runs the store on it, and
+ * holds the first attempt until it has committed.
+ */
+interface QueueTransaction {
+  run: LinkedTransaction["run"];
+  afterCommit(effect: () => unknown): unknown;
 }
 
 export class EmailService extends BaseService {
@@ -2288,6 +2304,45 @@ export class EmailService extends BaseService {
   }
 
   /**
+   * Queue an email inside one of core's own transactions, `tx`, as `queue`
+   * queues one inside a plugin's: stored there, so it exists only if `tx`
+   * commits, and attempted once the outermost transaction has committed,
+   * then retried through the job queue as every queued email is. For core's
+   * own notices that must go with the change they report, and never without
+   * it. Takes a message, never a template: such a notice's words are core's
+   * own, which no template edit changes.
+   *
+   * @internal
+   */
+  // Reached through the owners' email about AI access, which is handed the
+  // service (`domains/command-door/ai-access-owner-email`).
+  // fallow-ignore-next-line unused-class-member
+  async queueInCoreTransaction(
+    tx: TransactionContext,
+    options: Omit<Parameters<EmailService["send"]>[0], "templateSlug">
+  ): Promise<QueuedEmail> {
+    const checks = {
+      to: options.to,
+      person: options.person,
+      idempotencyKey: options.idempotencyKey,
+    };
+    const message: QueuedMessage = { kind: "message", send: options };
+    this.assertAttachable(message);
+    // Only an answer already decided is read inside the transaction, as for
+    // a plugin's: deciding reads the database on the pool.
+    const held = this.heldGate?.known()?.held === true;
+    return this.storeWithin(
+      {
+        run: work => work(tx),
+        afterCommit: effect => afterCommit(this.adapter, effect),
+      },
+      message,
+      checks,
+      (sealed, person) => this.queuedInput(sealed, person, held)
+    );
+  }
+
+  /**
    * @experimental Where the queued emails among `ids` stand, those this
    * caller queued only (a plugin's own, through its `ctx.services.email`);
    * any other id is left out. At most 500 ids.
@@ -2606,30 +2661,12 @@ export class EmailService extends BaseService {
     const input = (sealed: QueuedMessage, person: PrincipalRef | null) =>
       this.queuedInput(sealed, person, held);
     if (tx !== undefined) {
-      const link = linkedTransaction(tx, operation);
-      const stored = await link.run(async adapterTx => {
-        // The template is read on the transaction's own connection: read
-        // through the pool, it would wait for a connection that this
-        // transaction only gives back once it commits, and on a pool of one
-        // it would never get one. A copy is taken, so no lock is held.
-        const sealed = await runReadsInTransaction(
-          adapterTx,
-          () => this.sealed(message),
-          "none"
-        );
-        const person = await this.assertQueueable(checks, adapterTx);
-        return storeQueuedEmail(adapterTx, input(sealed, person));
-      });
-      if (stored.state === "waiting") {
-        // Undecided as it was stored: asked before its first attempt.
-        const undecided = this.heldGate?.known() === undefined;
-        link.afterCommit(() =>
-          undecided
-            ? this.afterQueued(stored.id, stored.jobId)
-            : this.firstAttempt(stored.jobId)
-        );
-      }
-      return { id: stored.id, state: stored.state };
+      return this.storeWithin(
+        linkedTransaction(tx, operation),
+        message,
+        checks,
+        input
+      );
     }
     const sealed = await this.sealed(message);
     const person = await this.assertQueueable(checks);
@@ -2648,6 +2685,45 @@ export class EmailService extends BaseService {
       id: stored.id,
       state: await this.stateAfterFirstAttempt(stored.id),
     };
+  }
+
+  /**
+   * Store a queued email inside an open transaction, `within`, and start its
+   * first attempt once that transaction has committed: never for one that
+   * rolls back, which leaves no email.
+   */
+  private async storeWithin(
+    within: QueueTransaction,
+    message: QueuedMessage,
+    checks: QueueChecks,
+    input: (
+      sealed: QueuedMessage,
+      person: PrincipalRef | null
+    ) => QueuedEmailInput
+  ): Promise<QueuedEmail> {
+    const stored = await within.run(async adapterTx => {
+      // The template is read on the transaction's own connection: read
+      // through the pool, it would wait for a connection that this
+      // transaction only gives back once it commits, and on a pool of one
+      // it would never get one. A copy is taken, so no lock is held.
+      const sealed = await runReadsInTransaction(
+        adapterTx,
+        () => this.sealed(message),
+        "none"
+      );
+      const person = await this.assertQueueable(checks, adapterTx);
+      return storeQueuedEmail(adapterTx, input(sealed, person));
+    });
+    if (stored.state === "waiting") {
+      // Undecided as it was stored: asked before its first attempt.
+      const undecided = this.heldGate?.known() === undefined;
+      await within.afterCommit(() =>
+        undecided
+          ? this.afterQueued(stored.id, stored.jobId)
+          : this.firstAttempt(stored.jobId)
+      );
+    }
+    return { id: stored.id, state: stored.state };
   }
 
   /**
