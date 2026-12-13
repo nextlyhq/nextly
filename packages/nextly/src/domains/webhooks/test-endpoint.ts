@@ -12,6 +12,7 @@
  */
 import { safeFetch } from "../../utils/validate-external-url";
 
+import { withoutWebhookUrl } from "./address";
 import { DRAIN_REQUEST_TIMEOUT_MS, type DeliverTransport } from "./deliver";
 import { classifyResponse } from "./delivery-policy";
 import { buildSignatureHeaders } from "./signing";
@@ -123,10 +124,12 @@ export async function runEndpointProbe(
     const outcome = classifyResponse(response.status);
     let responseSnippet: string | undefined;
     try {
-      responseSnippet = (await response.text()).slice(
-        0,
-        RESPONSE_SNIPPET_LIMIT
-      );
+      // A receiver can echo the request back; the address comes out before
+      // the reply is shown, as it does before a delivery records one.
+      responseSnippet = withoutWebhookUrl(
+        await response.text(),
+        input.url
+      ).slice(0, RESPONSE_SNIPPET_LIMIT);
     } catch {
       // The status decides the outcome; an unreadable body is simply omitted.
     }
@@ -143,7 +146,11 @@ export async function runEndpointProbe(
     return {
       delivered: false,
       latencyMs: now().getTime() - sentAt,
-      error: err instanceof Error ? err.message : String(err),
+      // A transport's message can quote the address it was given.
+      error: withoutWebhookUrl(
+        err instanceof Error ? err.message : String(err),
+        input.url
+      ),
     };
   }
 }

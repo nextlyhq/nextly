@@ -167,6 +167,10 @@ const FORM_VISITOR_WORDS_KEPT =
 const NOTICE_SETTINGS_KEPT =
   "Each person can choose how each kind of notice reaches them, in the app and by email, and a row is kept only where they changed a kind's default. The table is new, so nothing an installation held lives in it, and everyone follows each kind's default until they change it.";
 
+/** Why long data work gets a table of runs (#5598). */
+const DATA_RUNS_KEPT =
+  "Long data work (a backup, an import, a restore) is recorded as a run that shows its progress and can be cancelled and picked up again, one row per run. The table is new, so nothing an installation held lives in it, and it stays empty until the first run starts.";
+
 /**
  * Why the webhooks table gains its failure-run and switch-off columns: how
  * many deliveries in a row failed for good and since when, and when and why
@@ -202,7 +206,28 @@ const INVITE_SENDER_ADDED =
 const MEDIA_ADMIN_THUMBNAILS_ADDED =
   "A media record gains the URLs of its two admin-only thumbnails and the picture's main color, made at upload and on Replace. Each column is new and nullable, so every record an installation holds keeps every value it had and reads as having none, and the library keeps loading its 480 px thumbnail for it.";
 
+/** Why the webhooks table gains each address's prefix. */
+const WEBHOOK_URL_PREFIX_ADDED =
+  "The webhooks table gains a nullable column for the start of each endpoint's address (scheme, host and at most its path's first word), which screens, alerts and logs name it by now that the address itself is stored sealed. It is new, and the same `nextly migrate` fills it and seals each stored address with NEXTLY_SECRET, which opens back to the address it held, so no address is lost.";
+
 export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
+  {
+    operation:
+      "add column nextly_webhooks.url_prefix: character varying(300) null",
+    dialects: ["postgresql"],
+    reason: WEBHOOK_URL_PREFIX_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_webhooks.url_prefix: varchar(300) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: WEBHOOK_URL_PREFIX_ADDED,
+  },
+  {
+    operation: "add column nextly_webhooks.url_prefix: text null",
+    dialects: ["sqlite"],
+    reason: WEBHOOK_URL_PREFIX_ADDED,
+  },
   ...["dynamic_collections", "dynamic_singles"].flatMap(table => [
     {
       operation: `add column ${table}.workflow: text null`,
@@ -1504,5 +1529,9 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
   {
     operation: "create table nextly_notice_settings",
     reason: NOTICE_SETTINGS_KEPT,
+  },
+  {
+    operation: "create table nextly_data_runs",
+    reason: DATA_RUNS_KEPT,
   },
 ];

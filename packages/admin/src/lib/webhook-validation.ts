@@ -34,7 +34,14 @@ export interface HeaderRow {
 
 export interface WebhookFormValues {
   name: string;
+  /**
+   * A new address. On edit it starts empty and empty keeps the saved one: the
+   * server stores addresses sealed and never sends one back, since it often
+   * carries the receiver's key.
+   */
   url: string;
+  /** On edit: an address is saved, so an empty `url` keeps it. */
+  hasSavedUrl: boolean;
   /** Subscribe to every event (the `*` wildcard); disables specific types. */
   allEvents: boolean;
   eventTypes: WebhookEventType[];
@@ -75,6 +82,15 @@ const headerRowSchema = z.object({
     ),
 });
 
+/** The value as a URL, or null when it does not parse. */
+function asUrl(value: string): URL | null {
+  try {
+    return new URL(value);
+  } catch {
+    return null;
+  }
+}
+
 export const webhookFormSchema: z.ZodObject<{
   name: z.ZodString;
   url: z.ZodString;
@@ -91,6 +107,7 @@ export const webhookFormSchema: z.ZodObject<{
   >;
   clearExistingHeaders: z.ZodBoolean;
   enabled: z.ZodBoolean;
+  hasSavedUrl: z.ZodBoolean;
 }> = z
   .object({
     name: z
@@ -98,20 +115,22 @@ export const webhookFormSchema: z.ZodObject<{
       .trim()
       .min(1, "Name is required.")
       .max(255, "Name must be 255 characters or fewer."),
+    // Empty is judged with the whole form below: it keeps a saved address,
+    // and is missing one when there is none.
     url: z
       .string()
       .trim()
-      .url("Must be a valid URL.")
       .max(2048, "URL must be 2048 characters or fewer.")
+      .refine(
+        value => value === "" || asUrl(value) !== null,
+        "Must be a valid URL."
+      )
       // The delivery transport speaks HTTPS only, so reject other schemes here
       // rather than after a round trip.
-      .refine(value => {
-        try {
-          return new URL(value).protocol === "https:";
-        } catch {
-          return false;
-        }
-      }, "Use an HTTPS URL."),
+      .refine(
+        value => (asUrl(value)?.protocol ?? "https:") === "https:",
+        "Use an HTTPS URL."
+      ),
     allEvents: z.boolean(),
     // Which types exist is the server's to say, and it judges them again on
     // save; the form offers only the ones it lists.
@@ -119,6 +138,11 @@ export const webhookFormSchema: z.ZodObject<{
     headers: z.array(headerRowSchema),
     clearExistingHeaders: z.boolean(),
     enabled: z.boolean(),
+    hasSavedUrl: z.boolean(),
+  })
+  .refine(values => values.hasSavedUrl || values.url.trim() !== "", {
+    message: "URL is required.",
+    path: ["url"],
   })
   .refine(values => values.allEvents || values.eventTypes.length >= 1, {
     message: "Subscribe to at least one event type.",
@@ -183,8 +207,9 @@ export function toUpdateInput(
   const name = values.name.trim();
   if (name !== original.name) patch.name = name;
 
+  // A typed address replaces the saved one whole; an empty field keeps it.
   const url = values.url.trim();
-  if (url !== original.url) patch.url = url;
+  if (url !== "") patch.url = url;
 
   const eventTypes = resolvedEventTypes(values);
   if (!sameEvents(eventTypes, original.eventTypes))
@@ -217,7 +242,9 @@ export function toFormValues(
   const allEvents = endpoint.eventTypes.includes(WEBHOOK_EVENT_WILDCARD);
   return {
     name: endpoint.name,
-    url: endpoint.url,
+    // Never seeded: the saved address is not sent back (`urlPrefix` names it).
+    url: "",
+    hasSavedUrl: true,
     allEvents,
     eventTypes: allEvents
       ? []

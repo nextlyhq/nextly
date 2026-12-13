@@ -20,6 +20,14 @@ An endpoint is a URL plus a filter describing which events it wants. Registering
 to one URL works, but filtering per endpoint means a receiver is not woken for events it
 will ignore.
 
+An endpoint's address is treated as a secret, because many carry the receiver's key (Slack,
+Discord and Zapier links do). It is stored encrypted with `NEXTLY_SECRET` and is never sent
+back: screens, alerts, logs and delivery history name it by its start, such as
+`https://hooks.slack.com/services/…`, and the API returns that as `urlPrefix`. To change an
+address, enter a new one; the old one is replaced whole. Upgrading to the release that
+encrypts addresses, `nextly migrate` encrypts the ones already saved, so it needs
+`NEXTLY_SECRET` set where it runs.
+
 ## Event types
 
 An endpoint subscribes to event types by their exact ids, or to `*` for every current and future
@@ -318,8 +326,9 @@ reject it again.
 ## An endpoint that keeps failing
 
 A delivery **fails for good** when its retries run out, when the receiver refuses it with a
-`4xx`, or when the endpoint can never be sent to (no signing secret, or an address
-deliveries may not go to). Nextly keeps count of an endpoint's deliveries that failed for
+`4xx`, or when the endpoint can never be sent to (no signing secret, an address
+deliveries may not go to, or an address this server can't read because it was encrypted
+with a different `NEXTLY_SECRET`). Nextly keeps count of an endpoint's deliveries that failed for
 good in a row. The run starts with its first failure, and any delivery that arrives ends it.
 
 - **Failing.** Once a run has lasted 12 hours with no delivery arriving, the endpoint is
@@ -342,7 +351,7 @@ good in a row. The run starts with its first failure, and any delivery that arri
   deliveries failed for good and the last one's time and error, how long events are kept
   (your [retention](/docs/webhooks/retention)), that you'll be offered to resend them once
   it's turned back on, and a link to the
-  endpoint's page, where the whole address is shown. The endpoint's creator is among them
+  endpoint's page. The endpoint's creator is among them
   while they may still manage webhooks. No other email is sent for that switch-off. The email
   is queued with the switch-off and sent by the next background jobs run
   ([background jobs](/docs/jobs)); it needs an email provider
