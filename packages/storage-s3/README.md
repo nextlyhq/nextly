@@ -84,7 +84,7 @@ s3Storage({
 });
 ```
 
-Set `publicUrl` to the address files are served from: the bucket's path-style address (`{endpoint}/{bucket}`) or a CDN in front of it. Without it, file URLs point at Amazon S3. For the bucket's own address to load in a browser, the bucket must allow anonymous reads (a bucket policy granting `s3:GetObject`).
+Set `publicUrl` to the address files are served from: the bucket's path-style address (`{endpoint}/{bucket}`), the server's website endpoint, or a CDN in front of either. Without it, file URLs point at Amazon S3. For the bucket's own address to load in a browser, the bucket must allow anonymous reads (a bucket policy granting `s3:GetObject`); a server without bucket policies serves public files through its website endpoint instead.
 
 ## Per-collection configuration
 

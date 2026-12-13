@@ -106,7 +106,10 @@ services:
     volumes:
       - s3_data:/data
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:9000/health"]
+      # /health/ready, not /health: /health only says the process is alive,
+      # while the S3 API still answers 503 until storage is ready, and
+      # s3-init starts the moment this check passes.
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:9000/health/ready"]
       interval: 5s
       timeout: 5s
       retries: 12

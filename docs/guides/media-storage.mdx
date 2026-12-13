@@ -232,9 +232,9 @@ s3Storage({
 })
 ```
 
-Any server that speaks the S3 API works the same way, for example Garage, RustFS or SeaweedFS. Set `publicUrl` to the address files are served from: the bucket's path-style address (`{endpoint}/{bucket}`) or a CDN in front of it. Without it, file URLs point at Amazon S3 (`https://{bucket}.s3.{region}.amazonaws.com/...`). For the bucket's own address to load in a browser, the bucket must allow anonymous reads (a bucket policy granting `s3:GetObject`).
+Any server that speaks the S3 API works the same way, for example Garage, RustFS or SeaweedFS. Set `publicUrl` to the address files are served from: the bucket's path-style address (`{endpoint}/{bucket}`), the server's website endpoint, or a CDN in front of either. Without it, file URLs point at Amazon S3 (`https://{bucket}.s3.{region}.amazonaws.com/...`). For the bucket's own address to load in a browser, the bucket must allow anonymous reads (a bucket policy granting `s3:GetObject`). A server without bucket policies, such as Garage, serves public files only through its website endpoint, so use that address.
 
-> **Running MinIO?** Your setup keeps working unchanged: the adapter speaks the standard S3 API. But MinIO's open-source edition is no longer maintained, so it gets no more security fixes. Keep it off the public internet, change the default keys, and plan a move to a maintained S3-compatible server: copy your files across with `rclone sync` or `mc mirror`, then change `S3_ENDPOINT` (and the keys) to point at the new server.
+> **Running MinIO?** Your setup keeps working unchanged: the adapter speaks the standard S3 API. But MinIO's open-source edition is no longer maintained, so it gets no more security fixes. Keep it off the public internet, change the default keys, and plan a move to a maintained S3-compatible server: copy your files across with `rclone sync` or `mc mirror`, then point `S3_ENDPOINT`, `S3_PUBLIC_URL` and the keys at the new server. Files uploaded before the move keep the URLs stored with them, so keep the old public address serving the copied files, or rewrite those URLs (see [Migrating between adapters](#migrating-between-adapters)).
 
 ### DigitalOcean Spaces
 
