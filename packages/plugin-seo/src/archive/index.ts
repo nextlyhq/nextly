@@ -10,10 +10,11 @@
  * - `not_found`, `notes` and `code_addresses` are the site's own working
  *   state, labelled `runtime`, and stay with the site.
  *
- * Its collections and its settings Single go into archives as every
- * collection does, but for the problem list's, which is derived and checked
- * again in full by the rebuild. Its connections' credentials are settings
- * declared secret, which core seals and keeps out of every export.
+ * Its collections, its settings Single and its settings are labelled where
+ * they hold more than content (`archive/entities`). The problem list's
+ * collection is derived, and checked again in full by the rebuild. Its
+ * connections' credentials are settings declared secret, which core seals
+ * and keeps out of every export.
  *
  * @module archive
  */
@@ -29,6 +30,7 @@ import {
   notFoundLog,
 } from "../schema/tables";
 
+import { SEO_SETTINGS_LABELS, SEO_SINGLES, seoCollections } from "./entities";
 import { rebuildSeo } from "./rebuild";
 import { contentDatesTable, runtimeTable } from "./tables";
 
@@ -46,6 +48,9 @@ export function seoArchive(checks: ProblemChecks): PluginArchiveDeclaration {
       tables: [addressClaims.name],
       collections: [PROBLEMS_SLUG],
     },
+    collections: seoCollections(),
+    singles: SEO_SINGLES,
+    settings: SEO_SETTINGS_LABELS,
     rebuild: ctx => rebuildSeo(ctx, checks),
   };
 }

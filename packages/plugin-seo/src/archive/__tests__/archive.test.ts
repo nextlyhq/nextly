@@ -77,4 +77,46 @@ describe("the SEO plugin's archive hook", () => {
     });
     expect(typeof declared.rebuild).toBe("function");
   });
+
+  it("labels every collection it contributes that holds more than content, and its settings", () => {
+    const declared = archive();
+    const contributed = (
+      seoPlugin({ collections: ["posts"] }).contributes?.collections ?? []
+    ).map(collection => collection.slug);
+    // Each of its collections is derived, labelled, or content as a whole:
+    // the redirects and pages built in code are content but for the
+    // fields named.
+    expect(
+      Object.fromEntries(
+        contributed.map(slug => [
+          slug,
+          declared.derived?.collections?.includes(slug)
+            ? "derived"
+            : (declared.collections?.[slug]?.label ?? "unlabelled"),
+        ])
+      )
+    ).toEqual({
+      nx_seo_addresses: "runtime",
+      nx_seo_redirects: "content",
+      nx_seo_not_found: "runtime",
+      nx_seo_problems: "derived",
+      nx_seo_code_pages: "content",
+      nx_seo_route_values: "runtime",
+    });
+    expect(declared.collections?.nx_seo_redirects?.fields).toEqual({
+      hits: "runtime",
+      lastHit: "runtime",
+      addedBy: "personal",
+    });
+    expect(declared.singles?.["seo-settings"]?.siteSpecific).toEqual([
+      "productionAddresses",
+      "verificationCodes",
+    ]);
+    // Only the checklist's choice travels in an export.
+    expect(
+      Object.entries(declared.settings ?? {})
+        .filter(([, label]) => label === "settings")
+        .map(([key]) => key)
+    ).toEqual(["checklistHidden"]);
+  });
 });

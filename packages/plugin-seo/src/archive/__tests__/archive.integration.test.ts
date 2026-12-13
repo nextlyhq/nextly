@@ -1,18 +1,25 @@
 /**
- * The SEO plugin's own data out of one site through its archive hook and
- * into another, on every dialect, and what it rebuilds once the run ends.
+ * The SEO plugin's data out of one site through its archive hook and into
+ * another, on every dialect, through the calls core makes
+ * (`archiveTestKit`), and what it rebuilds once the run ends.
  *
- * The source site has three published posts, a redirect, a not-found log
- * entry and a page its build recorded. Its tables are read a page of two
- * rows at a time, as an archive reads them, and written to text and back,
- * as a file holds them. The content dates, which nothing can work out
+ * The source site has three published posts, a redirect a named person
+ * added, a not-found log entry, a page its build recorded, connections with
+ * credentials, and settings naming its production address and a
+ * verification code. Its data is written as an export and as a backup, the
+ * tables two rows a page. The content dates, which nothing can work out
  * again, are dated in the past first, so a date made afresh on the target
  * cannot pass for one that travelled.
+ *
+ * The export must hold no credential, no personal value and nothing that
+ * describes the source site; the backup holds the personal and site values,
+ * which shows the scan can see them, and the credentials sealed.
  *
  * The target site holds the same posts and redirect under ids of its own,
  * as an import that made copies leaves them, and none of what the plugin's
  * hooks keep up to date as pages are saved: an import writes entries
- * without running them. Importing the pages there and rebuilding must:
+ * without running them. Importing the export's tables there and rebuilding
+ * must:
  *
  * - give each page back its date, under the id it has on the target;
  * - leave the same rows when a batch is written twice;
@@ -26,15 +33,16 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
-import type {
-  PluginArchiveDeclaration,
-  PluginArchiveIds,
-  PluginContext,
-} from "@nextlyhq/plugin-sdk";
+import { randomUUID } from "node:crypto";
+
+import type { PluginContext } from "@nextlyhq/plugin-sdk";
 import { asc, eq, isNotNull } from "@nextlyhq/plugin-sdk/db";
 import {
+  archiveTestKit,
   createTestNextly,
+  findSeededSecrets,
   getConfiguredTestDialects,
+  type ArchivePart,
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
@@ -48,6 +56,8 @@ import {
   seoContext,
 } from "../../address-record/__tests__/record-tables";
 import { lastCatchUp } from "../../address-record/catch-up";
+import { codePagesCollection } from "../../code-pages/collection";
+import { writeConnections } from "../../connections/store";
 import { contentDatesSettled } from "../../content-dates/hooks";
 import { pageDateKey } from "../../content-dates/store";
 import { seoPlugin } from "../../plugin";
@@ -61,6 +71,9 @@ import {
   contentDates,
   notFoundLog,
 } from "../../schema/tables";
+import { SEO_SETTINGS_SLUG } from "../../settings/contract";
+
+const SEO = "@nextlyhq/plugin-seo";
 
 let current: TestNextly | undefined;
 
@@ -90,12 +103,10 @@ const DATES: Record<string, string> = {
 async function boot(dialect: TestDialect): Promise<{
   t: TestNextly;
   ctx: PluginContext;
-  archive: PluginArchiveDeclaration;
 }> {
-  const seo = seoPlugin({ collections: ["posts"] });
   current = await createTestNextly({
     dialect,
-    plugins: [seo],
+    plugins: [seoPlugin({ collections: ["posts"] })],
     collections: [
       defineCollection({
         slug: "posts",
@@ -106,9 +117,7 @@ async function boot(dialect: TestDialect): Promise<{
     ],
   });
   await lastCatchUp();
-  const archive = seo.contributes?.archive;
-  if (archive === undefined) throw new Error("the SEO plugin has no hook");
-  return { t: current, ctx: seoContext(), archive };
+  return { t: current, ctx: seoContext() };
 }
 
 /**
@@ -117,7 +126,8 @@ async function boot(dialect: TestDialect): Promise<{
  */
 async function addContent(
   t: TestNextly,
-  ctx: PluginContext
+  ctx: PluginContext,
+  addedBy: string
 ): Promise<{ names: Map<string, string>; ids: Map<string, string> }> {
   const names = new Map<string, string>();
   for (const post of POSTS) {
@@ -133,6 +143,7 @@ async function addContent(
       origin: "person",
       source: "/old-alpha",
       target: "/blog/alpha",
+      addedBy,
     })
   );
   if (!("saved" in saved)) throw new Error("the redirect was refused");
@@ -194,55 +205,45 @@ async function datesByName(
   );
 }
 
-/** One page of a table's rows, as an archive reads it. */
-interface Page {
-  table: string;
-  rows: Record<string, unknown>[];
+/** The parts written to text and read back, as a file holds them. */
+function asFile(parts: readonly ArchivePart[]): ArchivePart[] {
+  return JSON.parse(JSON.stringify(parts)) as ArchivePart[];
 }
 
-/** Every page of every table the hook carries, `limit` rows at a time. */
-async function exportAll(
-  ctx: PluginContext,
-  archive: PluginArchiveDeclaration,
-  limit: number
-): Promise<Page[]> {
-  const pages: Page[] = [];
-  for (const [table, declared] of Object.entries(archive.tables ?? {})) {
-    let cursor: unknown = null;
-    do {
-      const page = await declared.export(ctx, {
-        cursor: cursor as null,
-        limit,
-      });
-      // Written to text and read back, as a file holds it.
-      pages.push({ table, rows: JSON.parse(JSON.stringify(page.rows)) });
-      cursor = page.cursor;
-    } while (cursor !== null && pages.length < 50);
-  }
-  return pages;
+/** The parts as a scan reads them. */
+function scanned(parts: readonly ArchivePart[]) {
+  return parts.map(part => ({
+    where: part.where,
+    content: JSON.stringify(part.rows),
+  }));
 }
 
-/** Hand each page to its table's import, with the ids the import gave. */
-async function importAll(
-  ctx: PluginContext,
-  archive: PluginArchiveDeclaration,
-  pages: readonly Page[],
-  ids: PluginArchiveIds
-): Promise<void> {
-  for (const page of pages) {
-    const declared = archive.tables?.[page.table];
-    if (declared === undefined) throw new Error(`no table ${page.table}`);
-    await declared.import(ctx, { rows: page.rows, ids });
-  }
+/** The settings keys a part holds. */
+function settingsKeys(parts: readonly ArchivePart[]): string[] {
+  const part = parts.find(
+    each => each.kind === "settings" && each.plugin === SEO
+  );
+  return (part?.rows ?? []).map(row => String(row.key)).sort();
 }
 
 describe.each(getConfiguredTestDialects())(
   "the SEO plugin's archive hook (%s)",
   dialect => {
-    it("carries its content dates to another site by its ids, leaves its working state home, and rebuilds the rest", async () => {
+    it("carries its content dates to another site by its ids, keeps credentials, people and this site's values out of an export, and rebuilds the rest", async () => {
       // --- The source site.
       const source = await boot(dialect);
-      const sourceContent = await addContent(source.t, source.ctx);
+      const seeds = {
+        indexNowKey: `indexnow-${randomUUID()}`,
+        refreshToken: `refresh-${randomUUID()}`,
+        addedBy: `Ada Lovelace ${randomUUID()}`,
+        address: `https://acme-${randomUUID()}.example`,
+        verification: `google${randomUUID().replaceAll("-", "")}`,
+      };
+      const sourceContent = await addContent(
+        source.t,
+        source.ctx,
+        seeds.addedBy
+      );
       for (const [name, at] of Object.entries(DATES)) {
         await source.ctx.db
           .update(contentDates, { changedAt: new Date(at) })
@@ -270,6 +271,25 @@ describe.each(getConfiguredTestDialects())(
         recordedAt: new Date(),
       });
       expect((await noteRows(source.ctx)).length).toBeGreaterThan(0);
+      // Connections with credentials, how one last went, and a setting.
+      await writeConnections(source.ctx, {
+        indexNowKey: seeds.indexNowKey,
+        searchConsole: {
+          refreshToken: seeds.refreshToken,
+          email: "owner@example.com",
+        },
+        indexNowLast: { at: new Date().toISOString(), result: "sent" },
+        checklistHidden: true,
+      });
+      await source.t.nextly.updateSingle({
+        slug: SEO_SETTINGS_SLUG,
+        data: {
+          _overwrite: true,
+          siteName: "Acme",
+          productionAddresses: [seeds.address],
+          verificationCodes: { google: seeds.verification },
+        },
+      });
 
       const sourceRecord = await recordByName(source.ctx, sourceContent.names);
       const sourceProblems = await problemsByName(
@@ -288,14 +308,50 @@ describe.each(getConfiguredTestDialects())(
       expect(sourceProblems["beta|en"].length).toBeGreaterThan(0);
       expect(sourceDates["alpha|en"].changedAt).toBe(DATES.alpha);
 
-      const pages = await exportAll(source.ctx, source.archive, 2);
+      const kit = archiveTestKit(source.t);
+      const exported = await kit.export(
+        { kind: "export", includePersonal: false },
+        { limit: 2 }
+      );
+      const parts = asFile(exported.parts);
+      // Every value the plugin keeps is labelled: nothing stayed home for
+      // want of one.
+      expect(exported.warnings).toEqual([]);
       // Paged: three dates take two pages; the working state, none.
-      expect(pages.map(page => [page.table, page.rows.length])).toEqual([
+      expect(
+        parts
+          .filter(part => part.plugin === SEO && part.kind === "table")
+          .map(part => [part.name, part.rows.length])
+      ).toEqual([
         ["content_dates", 2],
         ["content_dates", 1],
         ["not_found", 0],
         ["notes", 0],
         ["code_addresses", 0],
+      ]);
+      // No credential, person or value describing this site, in any form.
+      const allSeeds = Object.entries(seeds).map(([label, value]) => ({
+        label,
+        value,
+      }));
+      expect(findSeededSecrets(scanned(parts), allSeeds)).toEqual([]);
+      // The setting travels; the credentials and this site's connections do
+      // not.
+      expect(settingsKeys(parts)).toEqual(["checklistHidden"]);
+      // The control: a backup holds the person and the site's own values, so
+      // the scan above could see them, and the credentials, sealed.
+      const backup = await kit.export({ kind: "backup" }, { limit: 2 });
+      expect(
+        new Set(
+          findSeededSecrets(scanned(backup.parts), allSeeds).map(
+            seen => seen.label
+          )
+        )
+      ).toEqual(new Set(["addedBy", "address", "verification"]));
+      expect(settingsKeys(backup.parts)).toEqual([
+        "checklistHidden",
+        "indexNowKey",
+        "searchConsole",
       ]);
       await source.t.destroy();
       current = undefined;
@@ -303,7 +359,7 @@ describe.each(getConfiguredTestDialects())(
       // --- The target site: the same content under ids of its own, and
       // none of what the hooks would have kept for it.
       const target = await boot(dialect);
-      const targetContent = await addContent(target.t, target.ctx);
+      const targetContent = await addContent(target.t, target.ctx, "Someone");
       await target.ctx.db
         .delete(addressClaims)
         .where(eq(target.ctx.db.table(addressClaims).kind, "address"));
@@ -323,17 +379,22 @@ describe.each(getConfiguredTestDialects())(
       expect(await recordedRows(target.ctx)).toEqual({});
       expect(await readPages(target.ctx)).toEqual([]);
 
-      const ids: PluginArchiveIds = {
-        id: (collection, id) => {
-          const name = sourceContent.names.get(id);
-          const mapped =
-            name === undefined ? undefined : targetContent.ids.get(name);
-          return collection === "posts" && mapped !== undefined ? mapped : id;
-        },
-        address: url => url,
-        row: () => undefined,
+      const targetKit = archiveTestKit(target.t);
+      const references = {
+        ids: new Map([
+          [
+            "posts",
+            new Map(
+              [...sourceContent.names].flatMap(([id, name]) => {
+                const here = targetContent.ids.get(name);
+                return here === undefined ? [] : [[id, here] as const];
+              })
+            ),
+          ],
+        ]),
       };
-      await importAll(target.ctx, target.archive, pages, ids);
+      const tables = parts.filter(part => part.kind === "table");
+      await targetKit.importTables(tables, { sameSite: false, references });
       const imported = await datesByName(target.ctx, targetContent.names);
       // Each date under the page's id here, keyed as a save would key it.
       expect(imported).toEqual(
@@ -353,7 +414,7 @@ describe.each(getConfiguredTestDialects())(
       );
       // Written again, as a run that stopped part-way writes its batch
       // again: the same rows.
-      await importAll(target.ctx, target.archive, pages, ids);
+      await targetKit.importTables(tables, { sameSite: false, references });
       expect(await datesByName(target.ctx, targetContent.names)).toEqual(
         imported
       );
@@ -362,10 +423,9 @@ describe.each(getConfiguredTestDialects())(
       expect(await target.ctx.db.select(codeAddresses).all()).toEqual([]);
 
       // --- The rebuild, as the run's end asks for it.
-      await target.archive.rebuild?.(target.ctx, {
-        runId: "run-under-test",
-        kind: "import",
-      });
+      expect(
+        await targetKit.rebuild({ runId: "run-under-test", kind: "import" })
+      ).toEqual({ rebuilt: [SEO], failed: [] });
       expect(await recordByName(target.ctx, targetContent.names)).toEqual(
         sourceRecord
       );
@@ -381,6 +441,23 @@ describe.each(getConfiguredTestDialects())(
       expect(
         (await claimRows(target.ctx)).filter(row => row.kind !== "lock")
       ).toHaveLength(Object.keys(sourceRecord).length);
+    });
+
+    it("moves a page built in code to its share image's new address", async () => {
+      const { t } = await boot(dialect);
+      const rewritten = archiveTestKit(t).rewriteEntry(
+        { kind: "collection", slug: codePagesCollection().slug },
+        { path: "/about", ogImage: "https://cdn.example/old.png" },
+        {
+          addresses: new Map([
+            ["https://cdn.example/old.png", "https://cdn.example/new.png"],
+          ]),
+        }
+      );
+      expect(rewritten).toEqual({
+        path: "/about",
+        ogImage: "https://cdn.example/new.png",
+      });
     });
   }
 );
