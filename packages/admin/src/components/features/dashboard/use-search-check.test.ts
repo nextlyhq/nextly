@@ -1,8 +1,10 @@
 /**
  * How System health reads what the site's home page tells search engines:
  * an `X-Robots-Tag` that asks every crawler not to index (`noindex`, `none`,
- * among other rules), and nothing else; and a page that could not be asked is
- * read as unread, never as indexable or hidden.
+ * among other rules, a rule with a value such as `max-snippet: 50` included),
+ * and not one whose `noindex` follows a crawler's name, which scopes it to
+ * that crawler; and a page that could not be asked is read as unread, never
+ * as indexable or hidden.
  *
  * @module components/features/dashboard/use-search-check.test
  */
@@ -20,6 +22,11 @@ describe("asksNoindex", () => {
     ["all", false],
     ["nofollow", false],
     ["googlebot: noindex", false],
+    ["googlebot: nofollow, noindex", false],
+    ["otherbot: noindex, nofollow", false],
+    ["noindex, googlebot: nofollow", true],
+    ["max-image-preview: large, none", true],
+    ["max-snippet: 50, googlebot: noindex", false],
     ["", false],
   ])("reads %j as %s", (value, asks) => {
     expect(asksNoindex(value)).toBe(asks);

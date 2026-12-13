@@ -24,16 +24,44 @@ import type { SearchCheck } from "./system-health-model";
 const SEARCH_CHECK_PATH = "/";
 
 /**
+ * The rules that carry a value after a colon (`max-snippet: 50`), as
+ * Google's `X-Robots-Tag` documentation lists them: any other name before a
+ * colon names a crawler.
+ */
+const RULES_WITH_VALUES: ReadonlySet<string> = new Set([
+  "max-snippet",
+  "max-image-preview",
+  "max-video-preview",
+  "unavailable_after",
+]);
+
+/**
  * Whether an `X-Robots-Tag` value asks every crawler not to index the page:
- * one of its rules is `noindex`, or `none` (noindex and nofollow together).
- * A rule named for one crawler (`googlebot: noindex`) asks only that one.
+ * a rule for all of them is `noindex`, or `none` (noindex and nofollow
+ * together). A crawler's name before a colon (`googlebot: nofollow, noindex`)
+ * makes it and every rule after it that crawler's alone. Two headers read as
+ * one value join with a comma, so a crawler named in the first scopes the
+ * second too: that reads as not asked, and the card warns rather than
+ * reassures.
  */
 export function asksNoindex(value: string | null): boolean {
   if (value === null) return false;
-  return value
-    .split(",")
-    .map(rule => rule.trim().toLowerCase())
-    .some(rule => rule === "noindex" || rule === "none");
+  let crawler: string | undefined;
+  for (const part of value.split(",")) {
+    let rule = part.trim().toLowerCase();
+    const colon = rule.indexOf(":");
+    if (colon > 0) {
+      const name = rule.slice(0, colon).trim();
+      if (!RULES_WITH_VALUES.has(name)) {
+        crawler = name;
+        rule = rule.slice(colon + 1).trim();
+      }
+    }
+    if (crawler === undefined && (rule === "noindex" || rule === "none")) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
