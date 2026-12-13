@@ -51,7 +51,7 @@ Developers define the content model in TypeScript, or build it in the admin with
 - **Connect it to the rest of your stack.** Webhooks with signing secrets and retries, background jobs, and dashboard widgets in the admin.
 - **Extend it.** A plugin SDK covering schema, services, routes, admin UI and permissions. The Visual Page Builder is itself a plugin.
 - **Typed from your config.** `nextly generate:types` writes types for the collections, singles and field groups in your config. Those made in the Visual Schema Builder get none.
-- **Your database, your storage.** PostgreSQL, MySQL, or SQLite. Local disk by default; S3 (and R2, MinIO), Vercel Blob, or UploadThing for production.
+- **Your database, your storage.** PostgreSQL, MySQL, or SQLite. Local disk by default; S3 (and R2, MinIO) or Vercel Blob for production.
 - **Self-hosted, MIT-licensed.** Your stack, your data, no vendor lock-in.
 
 ## Quickstart
@@ -136,7 +136,6 @@ Set `DATABASE_URL` (and `DB_DIALECT`) in your `.env`; Nextly picks the dialect a
 | --------------------------------- | -------------------------- |
 | **@nextlyhq/storage-s3**          | Amazon S3 (also R2, MinIO) |
 | **@nextlyhq/storage-vercel-blob** | Vercel Blob storage        |
-| **@nextlyhq/storage-uploadthing** | UploadThing storage        |
 
 ### Plugins
 

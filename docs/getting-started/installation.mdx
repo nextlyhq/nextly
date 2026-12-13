@@ -56,7 +56,7 @@ Every answer has a flag, so a script, a CI job or a coding agent can make the sa
 | `--database-url` | a connection string, or `-` to read it from standard input | `DATABASE_URL` |
 | `--features` | a comma-separated list of `page-builder`, `seo`, `forms`, `languages`, or `none` | Website: `page-builder,seo,forms`; Blank: none |
 | `--languages` | language codes such as `fr,pt-BR`; English is always first | `en` |
-| `--images` | `local`, `vercel-blob`, `s3`, `uploadthing`, `later` | `vercel-blob` with `--host vercel`; else `local` |
+| `--images` | `local`, `vercel-blob`, `s3`, `later` | `vercel-blob` with `--host vercel`; else `local` |
 | `--agents` | a comma-separated list of `claude-code`, `cursor`, `codex`, or `none` | all three |
 | `--agent-rules` | `yes`, `no` | `yes` |
 | `--package-manager` | `npm`, `pnpm`, `yarn`, `bun` | the one you ran the CLI with |
@@ -125,7 +125,7 @@ Enter your name, an email and a password. The first account gets the Super Admin
 
 ### Default storage is local disk
 
-Out of the box, Nextly uses your project's `./.nextly/uploads/` directory as the media store -- no env vars, no cloud account, no credentials. Files you upload through the admin's media library land there and are served at `/uploads/...` by a route in `src/app/uploads/`. Persist and back up `.nextly/`. When you're ready to move to S3, Vercel Blob, or Uploadthing, see [Media & Storage](/docs/guides/media-storage).
+Out of the box, Nextly uses your project's `./.nextly/uploads/` directory as the media store -- no env vars, no cloud account, no credentials. Files you upload through the admin's media library land there and are served at `/uploads/...` by a route in `src/app/uploads/`. Persist and back up `.nextly/`. When you're ready to move to S3 or Vercel Blob, see [Media & Storage](/docs/guides/media-storage).
 
 ## Option B: Add to an Existing Next.js Project
 
@@ -251,7 +251,7 @@ pnpm 11 reads `allowBuilds`, pnpm 10.6+ reads `onlyBuiltDependencies`. On pnpm 1
 
 Cloud storage is optional -- Nextly's default is local disk under `./.nextly/uploads/`. Install a storage adapter only if you need one:
 
-<Tabs items={["S3 / R2 / DigitalOcean Spaces", "Vercel Blob", "Uploadthing"]}>
+<Tabs items={["S3 / R2 / DigitalOcean Spaces", "Vercel Blob"]}>
 <Tab value="S3 / R2 / DigitalOcean Spaces">
 ```bash
 pnpm add @nextlyhq/storage-s3
@@ -260,11 +260,6 @@ pnpm add @nextlyhq/storage-s3
 <Tab value="Vercel Blob">
 ```bash
 pnpm add @nextlyhq/storage-vercel-blob
-```
-</Tab>
-<Tab value="Uploadthing">
-```bash
-pnpm add @nextlyhq/storage-uploadthing
 ```
 </Tab>
 </Tabs>

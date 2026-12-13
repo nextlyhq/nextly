@@ -16,7 +16,7 @@ The core Nextly package: collection runtime, database services, REST and Direct 
 - **Code-first or visual schema.** Define collections in TypeScript, or build them in the Schema Builder. Same data model either way.
 - **Type-safe everywhere.** REST API, Direct API, and the admin UI are typed end-to-end.
 - **Pluggable databases.** PostgreSQL, MySQL, SQLite via official adapters.
-- **Pluggable storage.** Local disk by default; S3 (and R2, MinIO), Vercel Blob, or UploadThing for production.
+- **Pluggable storage.** Local disk by default; S3 (and R2, MinIO) or Vercel Blob for production.
 - **Granular access control.** Roles, permissions, and field-level access out of the box.
 - **Self-hosted, MIT-licensed.** Your stack, your data, no vendor lock-in.
 
@@ -101,7 +101,7 @@ The `@nextly-config` path alias is configured automatically by `create-nextly-ap
 - [`@nextlyhq/admin`](https://github.com/nextlyhq/nextly/tree/main/packages/admin): the admin dashboard and Schema Builder
 - [`@nextlyhq/ui`](https://github.com/nextlyhq/nextly/tree/main/packages/ui): the headless component library
 - [`@nextlyhq/adapter-postgres`](https://github.com/nextlyhq/nextly/tree/main/packages/adapter-postgres) (recommended), [`@nextlyhq/adapter-mysql`](https://github.com/nextlyhq/nextly/tree/main/packages/adapter-mysql), [`@nextlyhq/adapter-sqlite`](https://github.com/nextlyhq/nextly/tree/main/packages/adapter-sqlite): database adapters
-- [`@nextlyhq/storage-s3`](https://github.com/nextlyhq/nextly/tree/main/packages/storage-s3), [`@nextlyhq/storage-vercel-blob`](https://github.com/nextlyhq/nextly/tree/main/packages/storage-vercel-blob), [`@nextlyhq/storage-uploadthing`](https://github.com/nextlyhq/nextly/tree/main/packages/storage-uploadthing): media storage adapters
+- [`@nextlyhq/storage-s3`](https://github.com/nextlyhq/nextly/tree/main/packages/storage-s3), [`@nextlyhq/storage-vercel-blob`](https://github.com/nextlyhq/nextly/tree/main/packages/storage-vercel-blob): media storage adapters
 - [`create-nextly-app`](https://github.com/nextlyhq/nextly/tree/main/packages/create-nextly-app): the project scaffolder
 
 See the [monorepo](https://github.com/nextlyhq/nextly) for the full ecosystem.

@@ -124,7 +124,6 @@ With `clientUploads`, the browser asks for a pre-signed URL with the file's name
 ## Related packages
 
 - [`@nextlyhq/storage-vercel-blob`](../storage-vercel-blob)
-- [`@nextlyhq/storage-uploadthing`](../storage-uploadthing)
 
 ## License
 

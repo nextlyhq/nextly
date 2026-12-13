@@ -436,10 +436,6 @@
       "samples": 4,
       "compiled": 1
     },
-    "packages/storage-uploadthing/README.md": {
-      "samples": 1,
-      "compiled": 1
-    },
     "packages/storage-vercel-blob/README.md": {
       "samples": 1,
       "compiled": 1

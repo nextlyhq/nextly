@@ -72,7 +72,6 @@ Vercel Blob does not sign direct uploads: Nextly can't bind a Blob client upload
 ## Related packages
 
 - [`@nextlyhq/storage-s3`](../storage-s3)
-- [`@nextlyhq/storage-uploadthing`](../storage-uploadthing)
 
 ## License
 

@@ -100,9 +100,8 @@ export interface ProcessedImage {
  * - "s3": AWS S3 or S3-compatible services (R2, MinIO, DigitalOcean Spaces)
  * - "vercel-blob": Vercel Blob Storage
  * - "local": Local disk storage (default for development)
- * - "uploadthing": Uploadthing cloud storage
  */
-export type StorageType = "s3" | "vercel-blob" | "local" | "uploadthing";
+export type StorageType = "s3" | "vercel-blob" | "local";
 
 /**
  * Information about a storage adapter's capabilities.
@@ -400,8 +399,8 @@ export interface StoredFileEntry {
   lastModified?: Date;
   /**
    * The name it was uploaded under, where the storage keeps that apart from
-   * its path: UploadThing's keys carry no name. Elsewhere the name is the
-   * path's last segment.
+   * its path, as one that chooses every key itself and puts no name in it
+   * does. Elsewhere the name is the path's last segment.
    */
   name?: string;
 }

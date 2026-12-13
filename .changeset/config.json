@@ -21,7 +21,6 @@
       "@nextlyhq/adapter-mysql",
       "@nextlyhq/adapter-sqlite",
       "@nextlyhq/storage-s3",
-      "@nextlyhq/storage-uploadthing",
       "@nextlyhq/storage-vercel-blob",
       "@nextlyhq/plugin-accounts",
       "@nextlyhq/plugin-commerce",

@@ -127,7 +127,6 @@ jobs:
             adapter-drizzle
             storage-s3
             storage-vercel-blob
-            storage-uploadthing
             blocks-engine
             blocks-react
             builder
