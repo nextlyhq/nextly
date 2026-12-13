@@ -141,7 +141,10 @@ function versionRow(id: string, entryId: string, versionNo: number | null) {
   };
 }
 
-/** A media record, by property name. */
+/** A password default nothing may carry out of the site. */
+export const PASSWORD_DEFAULT = "seeded-default-pin-0000";
+
+/** A media record, by property name, its tags as SQLite stores them (JSON text). */
 function mediaRow(id: string, filename: string, sha256: string | null) {
   return {
     id,
@@ -160,7 +163,7 @@ function mediaRow(id: string, filename: string, sha256: string | null) {
     focalY: null,
     altText: "The logo",
     caption: null,
-    tags: ["brand"],
+    tags: '["brand"]',
     folderId: "f1",
     uploadedBy: "u1",
     uploadedAt: new Date(T0),
@@ -251,6 +254,13 @@ export function stubSite(
     { name: "title", type: "text" },
     { name: "heading", type: "text", localized: true },
     { name: "cover", type: "upload", relationTo: "media" },
+    {
+      name: "access",
+      type: "group",
+      fields: [
+        { name: "pin", type: "password", defaultValue: PASSWORD_DEFAULT },
+      ],
+    },
   ];
   const source: SiteArchiveSource = {
     dialect: "sqlite",

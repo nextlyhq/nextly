@@ -68,10 +68,15 @@ async function streamEntry(
   tar: ReturnType<typeof tarPack>,
   header: Headers,
   source: Readable,
+  signal: AbortSignal,
   through?: Transform
 ): Promise<void> {
   const entry: Writable = tar.entry(header);
-  await (through ? pipeline(source, through, entry) : pipeline(source, entry));
+  // The signal ends the copy, and closes `source`, when the file's reader
+  // stops reading it.
+  await (through
+    ? pipeline(source, through, entry, { signal })
+    : pipeline(source, entry, { signal }));
 }
 
 /** A pass-through that refuses, at its end, bytes whose SHA-256 is not `sha256`. */
@@ -113,7 +118,8 @@ function mediaFileGone(sha256: string): NextlyError {
 /** Write every entry in order, ending the tar when the last is in. */
 async function writeEntries(
   tar: ReturnType<typeof tarPack>,
-  contents: ArchiveContents
+  contents: ArchiveContents,
+  signal: AbortSignal
 ): Promise<void> {
   const { manifest, spool } = contents;
   const mtime = new Date(manifest.madeAt);
@@ -121,22 +127,26 @@ async function writeEntries(
   await streamEntry(
     tar,
     fileHeader(MANIFEST_PATH, manifestBytes.length, mtime),
-    Readable.from([manifestBytes])
+    Readable.from([manifestBytes]),
+    signal
   );
   for (const part of manifest.parts) {
     await streamEntry(
       tar,
       fileHeader(part.path, part.bytes, mtime),
-      spool.read(part.path)
+      spool.read(part.path),
+      signal
     );
   }
   for (const file of contents.mediaFiles) {
+    signal.throwIfAborted();
     const source = await file.open();
     if (source === null) throw mediaFileGone(file.sha256);
     await streamEntry(
       tar,
       fileHeader(mediaFilePath(file.sha256), file.size, mtime),
       source,
+      signal,
       hashedAs(file.sha256)
     );
   }
@@ -164,8 +174,19 @@ export function writeArchive(contents: ArchiveContents): Readable {
   // reader of the stream, which tar-stream's own stream would not carry.
   const out = new PassThrough();
   tar.pipe(out);
-  writeEntries(tar, { ...contents, manifest: checked.data }).catch(
-    (error: unknown) => {
+  // A reader that stops before the end (a closed download, a cancelled run)
+  // stops the writing too, and with it the file being read from storage,
+  // rather than leaving both waiting for a reader that is gone.
+  const stop = new AbortController();
+  let written = false;
+  out.once("close", () => {
+    if (!written) stop.abort();
+  });
+  writeEntries(tar, { ...contents, manifest: checked.data }, stop.signal)
+    .then(() => {
+      written = true;
+    })
+    .catch((error: unknown) => {
       const failure = error instanceof Error ? error : NextlyError.internal({});
       // The reader of the file is told; the tar is only stopped. tar-stream
       // emits an error handed to `destroy` at once, and with nothing
@@ -173,7 +194,6 @@ export function writeArchive(contents: ArchiveContents): Readable {
       out.destroy(failure);
       tar.unpipe(out);
       tar.destroy();
-    }
-  );
+    });
   return out;
 }

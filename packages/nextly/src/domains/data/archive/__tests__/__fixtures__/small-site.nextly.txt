@@ -1,4 +1,4 @@
-SHA-256 of the file: fbb45609e30c81463a45fc3436030399cd93968b712af39300cd4d85d14ea341
+SHA-256 of the file: ac3d3a07d07a41c830abbcad740f118ed5c27bb3aa6e1e03375ea1c30817fae3
 
 == manifest.json (1827 bytes)
 {
@@ -23,7 +23,7 @@ SHA-256 of the file: fbb45609e30c81463a45fc3436030399cd93968b712af39300cd4d85d14
     "siteId": "site-1",
     "environment": "production"
   },
-  "schemaHash": "c2681d2007ffcf11f9d80879a39dfe91d10185ac82dec6c2164e3c11b0741a6e",
+  "schemaHash": "4c9d89598e27f679c8dcd0f225eb5253761354c12a0ba5a353804930664983ba",
   "languages": {
     "default": "en",
     "all": [
@@ -60,8 +60,8 @@ SHA-256 of the file: fbb45609e30c81463a45fc3436030399cd93968b712af39300cd4d85d14
     {
       "kind": "schema",
       "path": "schema/schema.json",
-      "sha256": "c2681d2007ffcf11f9d80879a39dfe91d10185ac82dec6c2164e3c11b0741a6e",
-      "bytes": 434
+      "sha256": "4c9d89598e27f679c8dcd0f225eb5253761354c12a0ba5a353804930664983ba",
+      "bytes": 511
     },
     {
       "kind": "settings",
@@ -111,7 +111,7 @@ SHA-256 of the file: fbb45609e30c81463a45fc3436030399cd93968b712af39300cd4d85d14
   ]
 }
 
-== schema/schema.json (434 bytes)
+== schema/schema.json (511 bytes)
 {
   "collections": [
     {
@@ -134,6 +134,16 @@ SHA-256 of the file: fbb45609e30c81463a45fc3436030399cd93968b712af39300cd4d85d14
           "name": "cover",
           "type": "upload",
           "relationTo": "media"
+        },
+        {
+          "name": "access",
+          "type": "group",
+          "fields": [
+            {
+              "name": "pin",
+              "type": "password"
+            }
+          ]
         }
       ]
     }

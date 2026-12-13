@@ -63,14 +63,21 @@ function readableOf(stream: ReadableStream<Uint8Array>): Readable {
   const reader = stream.getReader();
   return Readable.from(
     (async function* () {
+      let done = false;
       try {
         for (;;) {
           const next = await reader.read();
-          if (next.done) return;
+          if (next.done) {
+            done = true;
+            return;
+          }
           yield Buffer.from(next.value);
         }
       } finally {
-        reader.releaseLock();
+        // Stopped before its end, the file is cancelled, so storage stops
+        // sending it; read to its end, it is only let go.
+        if (done) reader.releaseLock();
+        else await reader.cancel().catch(() => undefined);
       }
     })()
   );
@@ -127,6 +134,23 @@ function lineOf(table: Table, row: Row, instants: readonly string[]): Row {
     out[property] = instants.includes(property) ? instantOf(value) : value;
   }
   return out;
+}
+
+/**
+ * A record's tags as a list. PostgreSQL and MySQL answer a list; SQLite keeps
+ * the list as JSON text, answered as it is stored.
+ */
+function tagsOf(value: unknown): string[] | null {
+  if (value === null || value === undefined) return null;
+  if (Array.isArray(value)) return value.map(String);
+  if (typeof value !== "string") return null;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (Array.isArray(parsed)) return parsed.map(String);
+  } catch {
+    // Not JSON: a single tag stored as plain text.
+  }
+  return [value];
 }
 
 /** What the media parts hold beyond their lines. */
@@ -203,10 +227,8 @@ export async function writeMediaParts(args: MediaArgs): Promise<MediaWritten> {
     };
     const sha256 = await sha256Of(args, subject, files);
     if (sha256 === null) missing.push(subject.id);
-    await records.add({
-      ...lineOf(media, kept, ["uploadedAt", "updatedAt"]),
-      sha256,
-    });
+    const line = lineOf(media, kept, ["uploadedAt", "updatedAt"]);
+    await records.add({ ...line, tags: tagsOf(line.tags), sha256 });
   }
   await records.end();
   return { files: [...files.values()], missing };

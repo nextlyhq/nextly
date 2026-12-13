@@ -128,6 +128,13 @@ async function boot(dialect: TestDialect): Promise<Site> {
         slug: "members",
         fields: [text({ name: "name" }), password({ name: "pin" })],
       }),
+      // A read rule that keeps one entry from anyone but a trusted reader.
+      defineCollection({
+        slug: "journal",
+        status: true,
+        access: { read: () => ({ title: { not_equals: "Hidden" } }) },
+        fields: [text({ name: "title" })],
+      }),
       // Kept out of the admin's lists, as a plugin's saved sections are:
       // still the site's content.
       defineCollection({
@@ -227,6 +234,13 @@ async function boot(dialect: TestDialect): Promise<Site> {
     data: { name: "Member", pin: SEEDS.memberPassword },
     overrideAccess: true,
   });
+  for (const title of ["Shown", "Hidden"]) {
+    await t.nextly.create({
+      collection: "journal",
+      data: { title, status: "published" },
+      overrideAccess: true,
+    });
+  }
   await t.nextly.create({
     collection: "saved-sections",
     data: { label: "Hero" },
@@ -259,6 +273,17 @@ async function boot(dialect: TestDialect): Promise<Site> {
     ids.push(item.id);
   }
   const [stale, none] = ids;
+  // Tags in each database's own form: SQLite keeps the list as JSON text.
+  await t.adapter.update(
+    "media",
+    {
+      tags:
+        dialect === "sqlite"
+          ? JSON.stringify(["hero", "brand"])
+          : ["hero", "brand"],
+    },
+    { and: [{ column: "id", op: "=", value: stale }] }
+  );
   // An earlier release that replaced the file left the old fingerprint; and
   // a record stored before fingerprints existed has none.
   await t.adapter.update(
@@ -474,6 +499,7 @@ describeEachDialect("a site written as one .nextly file", dialect => {
     expect(read.manifest.counts.entries).toEqual({
       posts: 2,
       members: 1,
+      journal: 2,
       "saved-sections": 1,
       "retired-ids": 1,
     });
@@ -487,6 +513,7 @@ describeEachDialect("a site written as one .nextly file", dialect => {
         .sort()
     ).toEqual([
       "archive-items",
+      "journal",
       "members",
       "posts",
       "retired-ids",
@@ -514,7 +541,9 @@ describeEachDialect("a site written as one .nextly file", dialect => {
         status: "published",
       })
     );
-    expect(read.manifest.counts.versions).toBe(versions.length);
+    expect(read.manifest.counts.versions).toBe(
+      linesOf(read, "versions/").length
+    );
   });
 
   it("stores a file two records share once, under the SHA-256 of its bytes, whatever a record says", async () => {
@@ -528,6 +557,10 @@ describeEachDialect("a site written as one .nextly file", dialect => {
       ].sort()
     );
     expect([...read.files.keys()]).toEqual([real]);
+    // Tags are a list whichever database kept them.
+    expect(
+      records.find(record => record.id === site.media.stale)?.tags
+    ).toEqual(["hero", "brand"]);
     expect(read.files.get(real)).toEqual(site.image);
     expect(read.manifest.counts.media).toMatchObject({ records: 2, files: 1 });
     expect(
@@ -630,6 +663,7 @@ describeEachDialect("a site written as one .nextly file", dialect => {
     const editor = await userWhoMay(site.t, randomUUID(), "read", [
       "posts",
       "members",
+      "journal",
     ]);
     const control = await archiveOf(site, { history: true, mediaFiles: false });
     // The control: a trusted archive holds the value in the entry, its
@@ -662,6 +696,21 @@ describeEachDialect("a site written as one .nextly file", dialect => {
     expect(linesOf(read, "versions/collections/posts/").length).toBeGreaterThan(
       0
     );
+    // An entry a read rule keeps from the person is in neither the content
+    // nor the history, though a trusted archive holds both.
+    const titles = (read: ReadBack) =>
+      linesOf(read, "content/journal/").map(
+        line => (line.values as { title: string }).title
+      );
+    const journalHistory = (read: ReadBack) =>
+      new Set(
+        linesOf(read, "versions/collections/journal/").map(line => line.entryId)
+      );
+    expect(titles(control).sort()).toEqual(["Hidden", "Shown"]);
+    expect(journalHistory(control).size).toBe(2);
+    expect(titles(read)).toEqual(["Shown"]);
+    const shown = linesOf(read, "content/journal/")[0].id;
+    expect([...journalHistory(read)]).toEqual([shown]);
     // What the person may not read at all is left out and named.
     expect(read.warnings.unreadable).toEqual(
       expect.arrayContaining(["retired-ids", "saved-sections"])

@@ -21,7 +21,7 @@ import type { z } from "zod";
 
 import { NextlyError } from "../../../errors/nextly-error";
 
-import { PART_MAX_BYTES, PART_MAX_LINES } from "./format";
+import { LINE_MAX_BYTES, PART_MAX_BYTES, PART_MAX_LINES } from "./format";
 import { PART_KINDS } from "./part-kinds";
 import { archivePartSchema, type ArchivePart } from "./schemas/manifest";
 import type { ArchiveSpool } from "./spool";
@@ -107,11 +107,28 @@ export interface LineSink {
   end(): Promise<void>;
 }
 
+/**
+ * The refusal of a JSON part or a line longer than a reader takes: written,
+ * it would make a file this release cannot open.
+ */
+function tooLongToRead(path: string, bytes: number): NextlyError {
+  return NextlyError.internal({
+    logContext: { reason: "archive-value-too-long-to-read", path, bytes },
+  });
+}
+
 /** Writes parts into a spool and keeps the list the manifest is made from. */
 export class PartWriter {
   private readonly written: ArchivePart[] = [];
+  private readonly maxLineBytes: number;
 
-  constructor(private readonly spool: ArchiveSpool) {}
+  constructor(
+    private readonly spool: ArchiveSpool,
+    /** The longest JSON part or line: the reader's bound unless a test lowers it. */
+    options: { readonly maxLineBytes?: number } = {}
+  ) {
+    this.maxLineBytes = options.maxLineBytes ?? LINE_MAX_BYTES;
+  }
 
   /** Every part written so far, in the order it was written. */
   parts(): readonly ArchivePart[] {
@@ -126,6 +143,8 @@ export class PartWriter {
   ): Promise<unknown> {
     const out = checked(schemaOf(description, "json"), value, path);
     const bytes = Buffer.from(JSON.stringify(out), "utf8");
+    if (bytes.length > this.maxLineBytes)
+      throw tooLongToRead(path, bytes.length);
     await this.spool.append(path, bytes);
     this.written.push(
       described(description, path, {
@@ -148,6 +167,7 @@ export class PartWriter {
     whole?: boolean;
   }): LineSink {
     const schema = schemaOf(args.description, "lines");
+    const maxLineBytes = this.maxLineBytes;
     let open: OpenPart | undefined;
     let n = 0;
     const flush = async (part: OpenPart) => {
@@ -176,6 +196,13 @@ export class PartWriter {
       add: async value => {
         const out = checked(schema, value, open?.path ?? args.pathOf(n + 1));
         const line = Buffer.from(`${JSON.stringify(out)}\n`, "utf8");
+        // The newline is not part of the line a reader holds to its bound.
+        if (line.length - 1 > maxLineBytes) {
+          throw tooLongToRead(
+            open?.path ?? args.pathOf(n + 1),
+            line.length - 1
+          );
+        }
         if (open !== undefined && full(open, line.length)) await close();
         if (open === undefined) {
           n += 1;

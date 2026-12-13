@@ -89,7 +89,6 @@ export interface SiteLanguages {
 /** The keys a read answers that are the document's own, not its fields. */
 const DOCUMENT_KEYS = new Set([
   "id",
-  "status",
   "createdAt",
   "updatedAt",
   "firstPublishedAt",
@@ -142,11 +141,17 @@ interface DocumentLanguage {
 /** The values every language shares: what the read answered, but its own keys and the translated fields. */
 function sharedValues(
   doc: Record<string, unknown>,
-  translated: ReadonlySet<string>
+  translated: ReadonlySet<string>,
+  lifecycle: boolean
 ): Record<string, unknown> {
   const values: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(doc)) {
-    const own = key.startsWith("_") || DOCUMENT_KEYS.has(key);
+    // `status` is the document's own only where the lifecycle keeps it;
+    // without one, a field of that name is a value like any other.
+    const own =
+      key.startsWith("_") ||
+      DOCUMENT_KEYS.has(key) ||
+      (lifecycle && key === "status");
     if (!own && !translated.has(key)) values[key] = jsonOf(value);
   }
   return values;
@@ -200,7 +205,9 @@ function languagesOf(
  */
 export function documentOf(
   doc: Record<string, unknown>,
-  languages: SiteLanguages | null
+  languages: SiteLanguages | null,
+  /** Whether the collection or Single has the Draft/Published lifecycle. */
+  lifecycle: boolean
 ): {
   id: string;
   status: string | null;
@@ -214,13 +221,14 @@ export function documentOf(
   const reads = isRecord(doc._translations) ? doc._translations : {};
   return {
     id: String(doc.id),
-    status: typeof doc.status === "string" ? doc.status : null,
+    status: lifecycle && typeof doc.status === "string" ? doc.status : null,
     createdAt: instantOf(doc.createdAt),
     updatedAt: instantOf(doc.updatedAt),
     firstPublishedAt: instantOf(doc.firstPublishedAt),
     values: sharedValues(
       doc,
-      new Set(allLocales ? Object.keys(allLocales) : [])
+      new Set(allLocales ? Object.keys(allLocales) : []),
+      lifecycle
     ),
     languages:
       allLocales && languages ? languagesOf(allLocales, reads, languages) : {},

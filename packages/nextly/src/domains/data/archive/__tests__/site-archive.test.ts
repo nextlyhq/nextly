@@ -17,6 +17,7 @@ import { openArchive } from "../read-archive";
 import { entryLineSchema } from "../schemas/parts";
 import { documentOf } from "../site/documents";
 import { writeSiteArchive } from "../site/site-archive";
+import { createTempDirSpool, type ArchiveSpool } from "../spool";
 
 import {
   bytesOf,
@@ -24,7 +25,14 @@ import {
   sha256Of,
   tarFiles,
 } from "./helpers/fixture-archive";
-import { LOGO, STALE_SHA256, stubSite, T0, T1 } from "./helpers/stub-site";
+import {
+  LOGO,
+  PASSWORD_DEFAULT,
+  STALE_SHA256,
+  stubSite,
+  T0,
+  T1,
+} from "./helpers/stub-site";
 
 beforeAll(async () => {
   await loadDialectTables("sqlite");
@@ -204,6 +212,55 @@ async function writeStub(site: ReturnType<typeof stubSite>, history = false) {
   return { manifest: written.manifest, bytes: await bytesOf(written.stream) };
 }
 
+describe("what the schema part leaves out", () => {
+  it("never carries a password field's default, however deep it sits", async () => {
+    const { bytes } = await writeSmallSite();
+    const schema = (await tarFiles(bytes)).find(
+      file => file.name === "schema/schema.json"
+    );
+    expect(schema?.body.toString("utf8")).toContain('"pin"');
+    expect(bytes.includes(Buffer.from(PASSWORD_DEFAULT))).toBe(false);
+  });
+});
+
+describe("media tags", () => {
+  it("are a list in the archive, though SQLite keeps them as JSON text", async () => {
+    const { bytes } = await writeSmallSite();
+    const tags = (await linesUnder(bytes, "media/index.ndjson")).map(
+      line => line.tags
+    );
+    expect(tags).toEqual([["brand"], ["brand"]]);
+  });
+});
+
+describe("the parts kept for the file", () => {
+  it("are let go of quietly when they cannot be removed", async () => {
+    const real = await createTempDirSpool();
+    const failing: ArchiveSpool = {
+      append: (path, bytes) => real.append(path, bytes),
+      read: path => real.read(path),
+      dispose: async () => {
+        await real.dispose();
+        throw new Error("the temporary folder is gone");
+      },
+    };
+    const { source } = stubSite();
+    const written = await writeSiteArchive(source, {
+      history: false,
+      mediaFiles: false,
+      readAs: { overrideAccess: true },
+      madeBy: null,
+      madeFor: null,
+      site: { siteId: null, environment: "local" },
+      now: () => new Date(MADE_AT),
+      spool: failing,
+    });
+    await bytesOf(written.stream);
+    // An unhandled rejection from the disposal would fail this test.
+    await new Promise(resolve => setTimeout(resolve, 20));
+  });
+});
+
 describe("paging through a collection", () => {
   it("writes every entry once when the read hooks reorder each page", async () => {
     const site = stubSite({
@@ -274,7 +331,7 @@ describe("an entry line", () => {
       _rev: "1.en:1",
     };
     const line = {
-      ...documentOf(doc, { default: "en", all: ["en", "de", "fr"] }),
+      ...documentOf(doc, { default: "en", all: ["en", "de", "fr"] }, true),
       createdBy: "u1",
       workingDrafts: [],
     };
@@ -303,7 +360,9 @@ describe("an entry line", () => {
       updatedAt: T0,
       _rev: "1",
     };
-    expect(documentOf(doc, { default: "en", all: ["en", "de"] })).toEqual({
+    expect(
+      documentOf(doc, { default: "en", all: ["en", "de"] }, false)
+    ).toEqual({
       id: "n1",
       status: null,
       createdAt: T0,
@@ -312,5 +371,24 @@ describe("an entry line", () => {
       values: { name: "Note" },
       languages: {},
     });
+  });
+
+  it("keeps a field named `status` as a value where there is no lifecycle, whatever it holds", () => {
+    const doc = { id: "n1", status: 3, label: "Three", _rev: "1" };
+    const line = documentOf(doc, null, false);
+    expect(line.status).toBeNull();
+    expect(line.values).toEqual({ status: 3, label: "Three" });
+  });
+
+  it("takes any status the lifecycle stores, however long", () => {
+    const status =
+      "awaiting-review-by-the-editorial-board-and-the-legal-team-before-it-goes-out";
+    const line = {
+      ...documentOf({ id: "n1", status, _rev: "1" }, null, true),
+      createdBy: null,
+      workingDrafts: [],
+    };
+    expect(line.status).toBe(status);
+    expect(entryLineSchema.parse(line)).toEqual(line);
   });
 });

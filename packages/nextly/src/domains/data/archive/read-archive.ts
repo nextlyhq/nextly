@@ -86,6 +86,7 @@ const writtenManifestSchema = z.looseObject({
       path: partPathSchema,
       sha256: sha256Schema,
       bytes: z.int().min(0),
+      lines: z.int().min(0).optional(),
     })
   ),
 });
@@ -168,8 +169,27 @@ async function* tarEntries(source: Readable): AsyncGenerator<TarEntry> {
       }),
     })
   );
+  let sourceEnded = false;
+  let sourceFailed = false;
+  source.once("end", () => {
+    sourceEnded = true;
+  });
   source.on("error", (error: Error) => {
+    sourceFailed = true;
     fail({ failed: "source", error });
+    extract.destroy();
+  });
+  // A source closed before its end, with no error to say why (a stream its
+  // owner destroyed), would otherwise leave the read waiting for bytes.
+  source.once("close", () => {
+    if (sourceEnded || sourceFailed) return;
+    fail({
+      failed: "source",
+      error: damaged(
+        "This archive's source closed before the archive ended.",
+        "archive-source-closed"
+      ),
+    });
     extract.destroy();
   });
   source.pipe(extract);
@@ -229,6 +249,7 @@ function parsedJson(text: string, path: string): unknown {
 class PartCheck {
   private readonly hash: Hash = createHash("sha256");
   private bytes = 0;
+  private lines = 0;
   private verdict: boolean | undefined;
 
   constructor(private readonly written: WrittenPart) {}
@@ -236,12 +257,26 @@ class PartCheck {
   update(chunk: Buffer): void {
     this.hash.update(chunk);
     this.bytes += chunk.length;
+    // Every line ends with a newline, so newlines are lines, counted here
+    // whether the reader reads the lines or passes over them.
+    for (
+      let at = chunk.indexOf(0x0a);
+      at !== -1;
+      at = chunk.indexOf(0x0a, at + 1)
+    ) {
+      this.lines += 1;
+    }
   }
 
-  /** Throws when the part's bytes are not those its manifest lists. */
+  /**
+   * Throws when the part's bytes are not those its manifest lists, or it
+   * holds another number of lines than the manifest says: the counts are
+   * worked out from those numbers, so they must be the part's own.
+   */
   done(): void {
     this.verdict ??=
       this.bytes === this.written.bytes &&
+      (this.written.lines === undefined || this.lines === this.written.lines) &&
       this.hash.digest("hex") === this.written.sha256;
     if (!this.verdict) {
       throw damaged(DAMAGED, "archive-part-checksum-mismatch", {
@@ -261,12 +296,14 @@ export interface JsonPartEntry {
 /**
  * An NDJSON part: its lines as this version reads them. The part's checksum
  * is compared once the last line is read, and a mismatch ends the lines with
- * an error, so lines are provisional until the part ends.
+ * an error, so lines are provisional until the part ends. Lines the reader
+ * does not read (it passes over the part, or stops part-way) are read and
+ * checked all the same when it asks for the next entry.
  */
 export interface LinesPartEntry {
   readonly type: "lines";
   readonly part: ArchivePart;
-  readonly lines: AsyncGenerator<unknown>;
+  readonly lines: AsyncIterable<unknown>;
 }
 
 /**
@@ -447,8 +484,26 @@ interface Seen {
  */
 interface Opened {
   readonly entry: ArchiveEntry;
+  /** A media file's bytes, drained through their check. */
   readonly rest?: { readonly stream: Readable; readonly ended: Promise<void> };
-  readonly check?: PartCheck;
+  /** An NDJSON part's lines, read to their end through every check. */
+  readonly lines?: AsyncGenerator<unknown>;
+}
+
+/**
+ * The lines as a reader iterates them. Breaking out of the iteration does not
+ * end them: the rest are read through every check when the reader moves on,
+ * so a part whose lines were passed over is held to its schema too.
+ */
+function linesForReader(
+  lines: AsyncGenerator<unknown>
+): AsyncIterable<unknown> {
+  return {
+    [Symbol.asyncIterator]: () => ({
+      next: () => lines.next(),
+      return: () => Promise.resolve({ done: true as const, value: undefined }),
+    }),
+  };
 }
 
 /** A stream the reader drains once it moves on, with its end listened for from now. */
@@ -521,23 +576,19 @@ async function partEntry(
       },
     };
   }
-  // Counted on its way to the lines, so a reader that stops part-way leaves
-  // the rest to be counted as it is drained, and the part is checked whole.
+  // Counted on its way to the lines, which are read to their end whether the
+  // reader reads them or not, so the part is checked whole either way.
   const counted = piped(stream, checking(check));
-  return {
-    entry: {
-      type: "lines",
-      part,
-      lines: linesOf(
-        counted,
-        check,
-        raw => valueOf(context.upgrade, written, part, raw),
-        part.path,
-        context.maxLineBytes
-      ),
-    },
-    rest: drained(counted),
+  const lines = linesOf(
+    counted,
     check,
+    raw => valueOf(context.upgrade, written, part, raw),
+    part.path,
+    context.maxLineBytes
+  );
+  return {
+    entry: { type: "lines", part, lines: linesForReader(lines) },
+    lines,
   };
 }
 
@@ -653,11 +704,15 @@ export async function openArchive(
         yield opened.entry;
         // The lines or bytes may have been left part-way: drain the rest
         // through the count, then check the whole before the next entry.
+        if (opened.lines) {
+          while (!(await opened.lines.next()).done) {
+            // Each line is read, upgraded and checked; nothing is kept.
+          }
+        }
         if (opened.rest) {
           opened.rest.stream.resume();
           await opened.rest.ended;
         }
-        opened.check?.done();
       }
       finalChecks(manifest, writtenParts, seen);
     },

@@ -26,7 +26,7 @@ import {
 } from "./common";
 
 /** A status as the site stores it: `draft`, `published`, or a workflow's own. */
-const statusSchema = z.string().min(1).max(64);
+const statusSchema = z.string().min(1);
 
 /** One collection, Single or field group as the schema part describes it. */
 const describedEntitySchema = z.strictObject({

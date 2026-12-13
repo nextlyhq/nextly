@@ -11,12 +11,16 @@ import { describe, expect, it } from "vitest";
 
 import {
   ARCHIVE_FORMAT_VERSION,
+  SCHEMA_PATH,
   contentPartPath,
   MANIFEST_PATH,
   mediaFilePath,
   PART_MAX_LINES,
 } from "../format";
 import { openArchive, type ArchiveEntry } from "../read-archive";
+import { countsOf } from "../part-kinds";
+import { PartWriter } from "../part-writer";
+import { createTempDirSpool } from "../spool";
 import { writeArchive, type ArchiveMediaFile } from "../write-archive";
 
 import {
@@ -128,6 +132,54 @@ describe("writing an archive", () => {
   });
 });
 
+describe("a file whose reader stops early", () => {
+  it("stops reading the media file it was copying", async () => {
+    const { manifest, spool } = await fixtureParts({
+      files: [PNG],
+      mediaRecords: [mediaRecord("m1", sha256Of(PNG))],
+    });
+    // A file long enough that the reader stops while it is still being copied.
+    const big = Buffer.alloc(4 * 1024 * 1024, 7);
+    let source: Readable | undefined;
+    const out = writeArchive({
+      manifest: {
+        ...manifest,
+        counts: {
+          ...manifest.counts,
+          media: { ...manifest.counts.media, fileBytes: big.length },
+        },
+      },
+      spool,
+      mediaFiles: [
+        {
+          sha256: sha256Of(big),
+          size: big.length,
+          open: () => {
+            source = Readable.from(
+              (function* () {
+                for (let at = 0; at < big.length; at += 16 * 1024) {
+                  yield big.subarray(at, at + 16 * 1024);
+                }
+              })()
+            );
+            return Promise.resolve(source);
+          },
+        },
+      ],
+    });
+    try {
+      for await (const chunk of out) {
+        void chunk;
+        if (source !== undefined) break;
+      }
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect(source?.destroyed).toBe(true);
+    } finally {
+      await spool.dispose();
+    }
+  });
+});
+
 describe("a media file read again as the file is put together", () => {
   /** The fixture archive's manifest and spool, put together with `file` in place of its one media file. */
   async function assembled(file: ArchiveMediaFile): Promise<Buffer> {
@@ -183,6 +235,83 @@ describe("a media file read again as the file is put together", () => {
       each => each.name === mediaFilePath(sha256Of(PNG))
     );
     expect(file?.body).toEqual(PNG);
+  });
+});
+
+describe("the writer's bound", () => {
+  it("refuses a JSON part or a line longer than a reader takes, rather than writing a file it cannot open", async () => {
+    const spool = await createTempDirSpool();
+    try {
+      const writer = new PartWriter(spool, { maxLineBytes: 50 });
+      await expect(
+        writer.json({ kind: "schema" }, SCHEMA_PATH, {
+          collections: [],
+          singles: [],
+          fieldGroups: [
+            {
+              slug: "x".repeat(60),
+              schemaHash: null,
+              localized: false,
+              status: false,
+              versions: false,
+              fields: [],
+            },
+          ],
+        })
+      ).rejects.toMatchObject({
+        logContext: expect.objectContaining({
+          reason: "archive-value-too-long-to-read",
+        }),
+      });
+      const lines = writer.lines({
+        description: { kind: "content", collection: "posts" },
+        pathOf: n => contentPartPath("posts", n),
+      });
+      await expect(
+        lines.add(entry("p1", "x".repeat(60)))
+      ).rejects.toMatchObject({
+        logContext: expect.objectContaining({
+          reason: "archive-value-too-long-to-read",
+        }),
+      });
+    } finally {
+      await spool.dispose();
+    }
+  });
+});
+
+describe("counting what an archive holds", () => {
+  it("counts a name such as __proto__ like any other, and changes no shared object", () => {
+    const counts = countsOf(
+      [
+        {
+          kind: "plugin",
+          plugin: "__proto__",
+          table: "polluted",
+          path: "plugins/a/b/1.ndjson",
+          sha256: "a".repeat(64),
+          bytes: 1,
+          lines: 2,
+        },
+        {
+          kind: "content",
+          collection: "constructor",
+          path: "content/constructor/1.ndjson",
+          sha256: "b".repeat(64),
+          bytes: 1,
+          lines: 3,
+        },
+      ],
+      { files: 0, fileBytes: 0 }
+    );
+    expect(Object.getOwnPropertyNames(counts.pluginRows)).toEqual([
+      "__proto__",
+    ]);
+    expect(
+      Object.getOwnPropertyDescriptor(counts.pluginRows, "__proto__")?.value
+    ).toEqual({ polluted: 2 });
+    expect(counts.entries.constructor).toBe(3);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   });
 });
 
@@ -343,6 +472,67 @@ describe("reading an archive", () => {
       logContext: expect.objectContaining({
         reason: "archive-media-file-twice",
       }),
+    });
+  });
+
+  it("refuses an archive whose source closes before its end, with no error to say why", async () => {
+    const { bytes } = await fixtureArchive();
+    const source = new Readable({
+      read() {
+        this.push(bytes.subarray(0, 600));
+        this.destroy();
+      },
+    });
+    await expect(openArchive(source)).rejects.toMatchObject({
+      logContext: expect.objectContaining({ reason: "archive-source-closed" }),
+    });
+  });
+
+  it("refuses a part holding another number of lines than its manifest says", async () => {
+    const { bytes } = await fixtureArchive();
+    const path = contentPartPath("posts", 1);
+    const claimed = await withManifest(bytes, manifest => ({
+      ...manifest,
+      parts: (manifest.parts as Array<Record<string, unknown>>).map(part =>
+        part.path === path ? { ...part, lines: 2 } : part
+      ),
+      counts: {
+        ...(manifest.counts as Record<string, unknown>),
+        entries: { posts: 2 },
+      },
+    }));
+    await expect(readAll(claimed)).rejects.toMatchObject({
+      logContext: expect.objectContaining({
+        reason: "archive-part-checksum-mismatch",
+      }),
+    });
+  });
+
+  it("checks the lines of a part the reader passes over against their schema", async () => {
+    const { bytes } = await fixtureArchive();
+    const path = contentPartPath("posts", 1);
+    const body = Buffer.from(
+      `${JSON.stringify({ ...entry("p1", "Hello"), createdAt: "yesterday" })}\n`
+    );
+    const rewritten = await withManifest(
+      await altered(bytes, file =>
+        file.name === path ? { ...file, body } : file
+      ),
+      manifest => ({
+        ...manifest,
+        parts: (manifest.parts as Array<Record<string, unknown>>).map(part =>
+          part.path === path
+            ? { ...part, sha256: sha256Of(body), bytes: body.length }
+            : part
+        ),
+      })
+    );
+    const opened = await openArchive(Readable.from([rewritten]));
+    const passOver = async () => {
+      for await (const each of opened.entries()) void each;
+    };
+    await expect(passOver()).rejects.toMatchObject({
+      logContext: expect.objectContaining({ reason: "archive-value-invalid" }),
     });
   });
 

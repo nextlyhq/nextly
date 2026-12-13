@@ -66,6 +66,8 @@ export async function writeVersionParts(args: {
   readonly slug: string;
   /** What a reader who is not trusted may not read, taken out of each snapshot. */
   readonly redact?: SnapshotRedaction;
+  /** The documents whose history goes; every one when absent. */
+  readonly entries?: ReadonlySet<string>;
 }): Promise<void> {
   const lines = args.writer.lines({
     description: { kind: "versions", scope: args.scopeKind, of: args.slug },
@@ -84,6 +86,12 @@ export async function writeVersionParts(args: {
     },
     pageSize: PAGE,
   })) {
+    if (
+      args.entries !== undefined &&
+      !args.entries.has(String(kept.entry_id))
+    ) {
+      continue;
+    }
     const line = versionLine(kept);
     await args.redact?.(line, args.scopeKind, args.slug);
     await lines.add(line);

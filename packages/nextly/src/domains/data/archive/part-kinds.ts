@@ -56,8 +56,10 @@ export function countsOf(
   parts: readonly ArchivePart[],
   media: MediaFilesHeld
 ): ArchiveManifest["counts"] {
-  const entries: Record<string, number> = {};
-  const pluginRows: Record<string, Record<string, number>> = {};
+  // Maps, not objects: the names come from an archive a reader is checking,
+  // and a name such as `__proto__` must count like any other.
+  const entries = new Map<string, number>();
+  const pluginRows = new Map<string, Map<string, number>>();
   let singles = 0;
   let versions = 0;
   let records = 0;
@@ -65,7 +67,10 @@ export function countsOf(
   for (const part of parts) {
     switch (part.kind) {
       case "content":
-        entries[part.collection] = (entries[part.collection] ?? 0) + part.lines;
+        entries.set(
+          part.collection,
+          (entries.get(part.collection) ?? 0) + part.lines
+        );
         break;
       case "single":
         singles += 1;
@@ -80,8 +85,9 @@ export function countsOf(
         folders += part.lines;
         break;
       case "plugin": {
-        const tables = (pluginRows[part.plugin] ??= {});
-        tables[part.table] = (tables[part.table] ?? 0) + part.lines;
+        const tables = pluginRows.get(part.plugin) ?? new Map<string, number>();
+        tables.set(part.table, (tables.get(part.table) ?? 0) + part.lines);
+        pluginRows.set(part.plugin, tables);
         break;
       }
       case "schema":
@@ -90,10 +96,15 @@ export function countsOf(
     }
   }
   return {
-    entries,
+    entries: Object.fromEntries(entries),
     singles,
     versions,
     media: { records, folders, ...media },
-    pluginRows,
+    pluginRows: Object.fromEntries(
+      [...pluginRows].map(([plugin, tables]) => [
+        plugin,
+        Object.fromEntries(tables),
+      ])
+    ),
   };
 }

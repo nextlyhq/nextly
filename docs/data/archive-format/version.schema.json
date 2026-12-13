@@ -11,7 +11,7 @@
       "minimum": 1,
       "maximum": 9007199254740991
     },
-    "status": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "status": { "type": "string", "minLength": 1 },
     "locale": {
       "anyOf": [
         { "type": "string", "minLength": 1, "maxLength": 35 },

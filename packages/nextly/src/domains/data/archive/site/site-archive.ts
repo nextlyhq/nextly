@@ -149,6 +149,33 @@ export interface WrittenSiteArchive {
   };
 }
 
+/**
+ * The documents a reader was given, by collection or Single, so the history
+ * carries versions of those alone: a reader whose read rules leave an entry
+ * out must not find it in the history instead. A trusted reader is given
+ * every document, so nothing is kept for one.
+ */
+interface Admitted {
+  add(slug: string, id: string): void;
+  /** The documents of `slug` the reader was given; `undefined` for all of them. */
+  of(slug: string): ReadonlySet<string> | undefined;
+}
+
+function admittedFor(readAs: ReadAs): Admitted {
+  if (readAs.overrideAccess) {
+    return { add: () => undefined, of: () => undefined };
+  }
+  const bySlug = new Map<string, Set<string>>();
+  return {
+    add: (slug, id) => {
+      const ids = bySlug.get(slug) ?? new Set<string>();
+      ids.add(id);
+      bySlug.set(slug, ids);
+    },
+    of: slug => bySlug.get(slug) ?? new Set(),
+  };
+}
+
 /** How many entries one content read asks for. */
 const ENTRY_PAGE = 100;
 
@@ -163,8 +190,26 @@ function describe(record: RegistryRecord): Record<string, unknown> {
     localized: record.localized === true,
     status: record.status === true,
     versions: Boolean(record.versions),
-    fields: Array.isArray(record.fields) ? record.fields.map(jsonOf) : [],
+    fields: Array.isArray(record.fields)
+      ? record.fields.map(field => withoutPasswordDefaults(jsonOf(field)))
+      : [],
   };
+}
+
+/**
+ * Field definitions without the default value of any password field, at any
+ * depth: a password's default is a password, and a schema description is no
+ * place to carry one out of the site.
+ */
+function withoutPasswordDefaults(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutPasswordDefaults);
+  if (typeof value !== "object" || value === null) return value;
+  const password = "type" in value && value.type === "password";
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => !(password && key === "defaultValue"))
+      .map(([key, inner]) => [key, withoutPasswordDefaults(inner)])
+  );
 }
 
 /** Registry rows in slug order, without the ones a plugin rebuilds. */
@@ -186,6 +231,7 @@ async function writeEntries(args: {
   readonly collections: RegistryRecord[];
   readonly redact: SnapshotRedaction | undefined;
   readonly unreadable: string[];
+  readonly admitted: Admitted;
 }): Promise<void> {
   const { source, writer } = args;
   for (const collection of args.collections) {
@@ -221,7 +267,12 @@ async function writeEntries(args: {
         redact: args.redact,
       });
       for (const doc of docs) {
-        const document = documentOf(doc, source.languages);
+        args.admitted.add(collection.slug, String(doc.id));
+        const document = documentOf(
+          doc,
+          source.languages,
+          collection.status === true
+        );
         await lines.add({
           ...document,
           createdBy: owners.get(document.id) ?? null,
@@ -242,6 +293,7 @@ async function writeSingles(args: {
   readonly singles: RegistryRecord[];
   readonly redact: SnapshotRedaction | undefined;
   readonly unreadable: string[];
+  readonly admitted: Admitted;
 }): Promise<void> {
   const { source } = args;
   for (const single of args.singles) {
@@ -252,7 +304,8 @@ async function writeSingles(args: {
       refused: () => args.unreadable.push(single.slug),
     });
     if (doc === undefined) continue;
-    const document = documentOf(doc, source.languages);
+    args.admitted.add(single.slug, String(doc.id));
+    const document = documentOf(doc, source.languages, single.status === true);
     const drafts = await workingDraftsOf({
       db: source.db,
       dialect: source.dialect,
@@ -321,7 +374,16 @@ async function writeParts(
   // for a reader who is not trusted, as their live reads are.
   const redact = snapshotRedaction(options.readAs);
   const unreadable: string[] = [];
-  const shared = { source, options, writer, filter, redact, unreadable };
+  const admitted = admittedFor(options.readAs);
+  const shared = {
+    source,
+    options,
+    writer,
+    filter,
+    redact,
+    unreadable,
+    admitted,
+  };
   await writeEntries({ ...shared, collections });
   await writeSingles({ ...shared, singles });
   if (options.history) {
@@ -342,6 +404,7 @@ async function writeParts(
           scopeKind,
           slug: record.slug,
           redact,
+          entries: admitted.of(record.slug),
         });
       }
     }
@@ -426,7 +489,11 @@ export async function writeSiteArchive(
     const stream = writeArchive({ manifest, spool, mediaFiles: files });
     // The parts are kept until the file has been read from them, however
     // its reading ends.
-    stream.once("close", () => void spool.dispose());
+    // A spool that cannot be removed (a temporary folder already gone, say)
+    // costs nothing the reader of the file needs to hear about.
+    stream.once("close", () => {
+      spool.dispose().catch(() => undefined);
+    });
     return {
       manifest,
       stream,
