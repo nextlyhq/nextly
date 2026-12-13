@@ -43,7 +43,10 @@
  */
 import { createHash } from "node:crypto";
 
-import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
+import type {
+  SupportedDialect,
+  TransactionContext,
+} from "@nextlyhq/adapter-drizzle/types";
 
 import { NextlyError } from "../../errors";
 import { NOTICES_TABLE } from "../../schemas/notices/table-name";
@@ -78,6 +81,7 @@ import {
   type NoticeSetting,
   type NoticeSettingChange,
 } from "./notice-settings";
+import { queueNoticeSummary, summaryTiming } from "./notice-summary-queue";
 
 export { NOTICE_TABS, type NoticeTab } from "./notice-query";
 
@@ -95,9 +99,10 @@ export const NOTICE_PAGE_ORDER = [
 /**
  * What a write needs: the adapter, or its transaction. A write reads the row
  * that stands and changes it in the same place, so a replace stands or falls
- * with the change it reports.
+ * with the change it reports. A notice whose email is summed up queues its
+ * window's summary job on it too, so the job stands or falls with the notice.
  */
-export interface NoticesWriter {
+export interface NoticesWriter extends Pick<TransactionContext, "insert"> {
   upsert<T = unknown>(
     table: string,
     data: Record<string, unknown>,
@@ -471,6 +476,11 @@ export class NoticesService {
     const present =
       tx === undefined ? await this.tablePresent() : this.tableKnownPresent;
     if (!present) return { created: false, id: null };
+    // A notice whose email is summed up queues its summary with it, so the
+    // two are written in one transaction: the caller's, or one of its own.
+    if (tx === undefined && summaryTiming(input.kind) !== null) {
+      return this.deps.db.transaction(own => this.record(input, own));
+    }
 
     const writer = tx ?? this.deps.db;
     const now = new Date();
@@ -509,14 +519,34 @@ export class NoticesService {
     if (stored === null || stored === undefined || stored.id === undefined) {
       return { created: false, id: null };
     }
-    if (stored.id === row.id) return { created: true, id: row.id };
+    if (stored.id === row.id) {
+      await queueNoticeSummary(writer, {
+        kind: input.kind,
+        userId: row.userId,
+        id: row.id,
+        recordedAt: now,
+      });
+      return { created: true, id: row.id };
+    }
     if (input.onRepeat === "keep") return { created: false, id: stored.id };
-    const replaced = await this.replaceIfChanged(
+    const reportedAt = await this.replaceIfChanged(
       writer,
       stored.id,
       { data, groupKey, updatedAt: now, critical: row.critical },
       { kind: input.kind, reopen: input.onRepeat === "reopen" }
     );
+    const replaced = reportedAt !== null;
+    // A repeat that reported it anew, unread and open again, is new to the
+    // summary of the window it now stands in, by the time written on it; a
+    // quiet one is not.
+    if (reportedAt !== null) {
+      await queueNoticeSummary(writer, {
+        kind: input.kind,
+        userId: input.userId,
+        id: stored.id,
+        recordedAt: reportedAt,
+      });
+    }
     return { created: false, id: stored.id, ...(replaced ? { replaced } : {}) };
   }
 
@@ -859,8 +889,12 @@ export class NoticesService {
    *
    * @experimental
    */
-  async settingsOf(userId: string): Promise<NoticeSetting[]> {
-    return this.settings.list(userId, await visibleKinds(userId));
+  async settingsOf(
+    userId: string,
+    /** Whether the site sends email, where the caller has asked already. */
+    sendsEmail?: boolean
+  ): Promise<NoticeSetting[]> {
+    return this.settings.list(userId, await visibleKinds(userId), sendsEmail);
   }
 
   /**
@@ -1101,6 +1135,9 @@ export class NoticesService {
    * says, keeping its read state, time and place. With `reopen`, an
    * identical repeat of an alert already fixed opens it again.
    *
+   * @returns the time written on a notice reported anew, or `null` when the
+   *   repeat changed nothing or only rewrote what it says
+   *
    * The write asks that the row is still as it was read, by its last write
    * time and whether it was fixed: when another repeat replaced it in
    * between, or a close fixed it (which moves no write time), the row is
@@ -1119,7 +1156,7 @@ export class NoticesService {
       critical: boolean;
     },
     repeat: { kind: NoticeKind<TData>; reopen: boolean }
-  ): Promise<boolean> {
+  ): Promise<Date | null> {
     for (let attempt = 0; attempt < REPLACE_ATTEMPTS; attempt += 1) {
       const [current] = await writer.select<{
         data: unknown;
@@ -1130,46 +1167,21 @@ export class NoticesService {
         where: { and: [{ column: "id", op: "=", value: id }] },
         limit: 1,
       });
-      if (current === undefined) return false;
+      if (current === undefined) return null;
       const how = repeatOf(current, next.data, repeat);
-      if (how === "unchanged") return false;
+      if (how === "unchanged") return null;
       const quiet = how === "quiet";
+      // The time a report anew writes, past the one standing on the row.
+      const reportedAt = writtenAfter(next.updatedAt, current.updatedAt);
       const changed = await writer.updateCount(
         NOTICES_TABLE,
-        {
-          data: next.data,
-          groupKey: next.groupKey,
-          critical: next.critical,
-          // Reported anew: back on top, unread, not Done, open again. A
-          // quiet repeat keeps all four.
-          ...(quiet
-            ? {}
-            : {
-                updatedAt: writtenAfter(next.updatedAt, current.updatedAt),
-                readAt: null,
-                doneAt: null,
-                resolvedAt: null,
-              }),
-        },
-        {
-          and: [
-            { column: "id", op: "=", value: id },
-            current.updatedAt === null
-              ? { column: "updatedAt", op: "IS NULL" }
-              : { column: "updatedAt", op: "=", value: current.updatedAt },
-            // Fixed or not, as read: a close landing first makes this write
-            // miss. Every write here moves the row (its data at least), so on
-            // MySQL, which counts changed rows, 0 still means a miss.
-            current.resolvedAt === null || current.resolvedAt === undefined
-              ? { column: "resolvedAt", op: "IS NULL" }
-              : { column: "resolvedAt", op: "=", value: current.resolvedAt },
-          ],
-        }
+        repeatWrite(next, quiet ? null : reportedAt),
+        { and: [{ column: "id", op: "=", value: id }, ...stillAsRead(current)] }
       );
       // A quiet rewrite is not a replacement: nothing was reported anew.
-      if (changed > 0) return !quiet;
+      if (changed > 0) return quiet ? null : reportedAt;
     }
-    return false;
+    return null;
   }
 
   /**
@@ -1181,6 +1193,17 @@ export class NoticesService {
   ): Promise<void> {
     if (query.tab === "for-you") return;
     await this.settleOpenAlerts(query.userId);
+  }
+
+  /**
+   * Settle this person's open alerts as a read of their Inbox does
+   * ({@link settleOpenAlerts}): for an email about to tell them of an alert,
+   * so it tells only of what their Inbox would still show open.
+   *
+   * @experimental
+   */
+  async settleAlertsOf(userId: string): Promise<void> {
+    await this.settleOpenAlerts(userId);
   }
 
   /**
@@ -1719,6 +1742,51 @@ function repeatsQuietly<TData>(
     reported.success &&
     kind.quietRepeat(standing.data, reported.data)
   );
+}
+
+/**
+ * What a repeat writes on its row: what the item says, and for a report anew
+ * at `reportedAt`, its place back on top; `null` for a quiet rewrite.
+ */
+function repeatWrite(
+  next: { data: unknown; groupKey: string | null; critical: boolean },
+  reportedAt: Date | null
+): Record<string, unknown> {
+  return {
+    data: next.data,
+    groupKey: next.groupKey,
+    critical: next.critical,
+    // Reported anew: back on top, unread, not Done, open again. A quiet
+    // repeat keeps all four.
+    ...(reportedAt === null
+      ? {}
+      : {
+          updatedAt: reportedAt,
+          readAt: null,
+          doneAt: null,
+          resolvedAt: null,
+        }),
+  };
+}
+
+/**
+ * A notice row still as it was read: its last write time, and fixed or not,
+ * so a close landing first makes the write miss. Every repeat's write moves
+ * the row (its data at least), so on MySQL, which counts changed rows, 0
+ * still means a miss.
+ */
+function stillAsRead(current: {
+  updatedAt: Date | null;
+  resolvedAt: Date | null | undefined;
+}): VersionsWhereCondition[] {
+  return [
+    current.updatedAt === null
+      ? { column: "updatedAt", op: "IS NULL" }
+      : { column: "updatedAt", op: "=", value: current.updatedAt },
+    current.resolvedAt === null || current.resolvedAt === undefined
+      ? { column: "resolvedAt", op: "IS NULL" }
+      : { column: "resolvedAt", op: "=", value: current.resolvedAt },
+  ];
 }
 
 /**

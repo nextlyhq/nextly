@@ -89,13 +89,39 @@ export type NoticeIntent = "activity" | "operational";
 const NOTICE_INTENTS: readonly NoticeIntent[] = ["activity", "operational"];
 
 /**
- * When a kind's email goes: at once (`immediate`, critical kinds only), an
- * hour after the item if it is still unread (`ifUnread`), or in an `hourly` or
- * `daily` summary.
+ * When a kind's email goes: at once (`immediate`, only where nobody can turn
+ * it off: a critical alert's, or one whose email always goes), an hour after
+ * the item if it is still unread (`ifUnread`), or in an `hourly` or `daily`
+ * summary.
  *
  * @experimental
  */
 export type NoticeEmailTiming = "immediate" | "ifUnread" | "hourly" | "daily";
+
+/** Every timing, as the declaration check reads them. */
+const NOTICE_EMAIL_TIMINGS: readonly NoticeEmailTiming[] = [
+  "immediate",
+  "ifUnread",
+  "hourly",
+  "daily",
+];
+
+/** The timings of an email a person can turn off and that is not critical: every one that waits. */
+type WaitingEmailTiming = Exclude<NoticeEmailTiming, "immediate">;
+
+/**
+ * When a kind's email goes: its declared timing, "if unread after 1 hour"
+ * where it declares none, or `null` for a kind that is never emailed. The one
+ * answer a person's settings show and the email follows.
+ *
+ * @experimental
+ */
+export function noticeEmailTiming(kind: {
+  channels?: { email?: unknown; emailTiming?: NoticeEmailTiming };
+}): NoticeEmailTiming | null {
+  if (kind.channels?.email === "never") return null;
+  return kind.channels?.emailTiming ?? "ifUnread";
+}
 
 /**
  * How a kind reaches people by default: in the app, by email, and when the
@@ -120,6 +146,21 @@ interface NoticeChannels {
   emailAlwaysReason?: string;
   emailTiming?: NoticeEmailTiming;
 }
+
+/**
+ * The channels of a kind that is not critical: its email goes at once only
+ * when it always goes, since one a person can turn off waits to be read or
+ * summed up rather than interrupting them.
+ */
+type WaitingNoticeChannels =
+  | (Omit<NoticeChannels, "email" | "emailTiming"> & {
+      email: "always";
+      emailTiming?: NoticeEmailTiming;
+    })
+  | (Omit<NoticeChannels, "email" | "emailTiming"> & {
+      email?: boolean | "never";
+      emailTiming?: WaitingEmailTiming;
+    });
 
 /**
  * Whether a site-wide switch the kind's area keeps lets its email go: on,
@@ -256,6 +297,8 @@ export interface ActivityNoticeKind<TData = unknown>
   intent: "activity";
   /** Only alerts can be critical. */
   critical?: false;
+  /** Never critical, so its email goes at once only when it always goes. */
+  channels?: WaitingNoticeChannels;
   /** Only alerts are fixed. */
   resolve?: never;
   /** Only alerts are critical, repeat quietly, or are checked on read. */
@@ -265,18 +308,10 @@ export interface ActivityNoticeKind<TData = unknown>
 }
 
 /**
- * A kind that reports a site problem: an alert, open until fixed.
- *
- * @experimental
+ * What every alert declares, critical or not: an alert is open until fixed.
  */
-export interface OperationalNoticeKind<TData = unknown>
-  extends NoticeKindFields<TData> {
+interface OperationalNoticeKindFields<TData> extends NoticeKindFields<TData> {
   intent: "operational";
-  /**
-   * Core kinds only: the Inbox button is marked while one of these is open,
-   * its email goes at once, and a person cannot turn off both its channels.
-   */
-  critical?: boolean;
   /**
    * For a critical kind whose items are critical only some of the time:
    * whether this item is, from its snapshot, such as scheduled work that is
@@ -314,6 +349,41 @@ export interface OperationalNoticeKind<TData = unknown>
    */
   resolve?: (subjectIds: readonly string[]) => Promise<ReadonlySet<string>>;
 }
+
+/**
+ * A critical alert, core's kinds only: the Inbox button is marked while one
+ * is open, a person cannot turn off both its channels, and its email may go
+ * at once.
+ *
+ * @experimental
+ */
+export interface CriticalOperationalNoticeKind<TData = unknown>
+  extends OperationalNoticeKindFields<TData> {
+  critical: true;
+  channels?: NoticeChannels;
+}
+
+/**
+ * An alert that is not critical: its email goes at once only when it always
+ * goes, since a person can turn it off.
+ *
+ * @experimental
+ */
+export interface WarningOperationalNoticeKind<TData = unknown>
+  extends OperationalNoticeKindFields<TData> {
+  critical?: false;
+  channels?: WaitingNoticeChannels;
+}
+
+/**
+ * A kind that reports a site problem: an alert, open until fixed, critical
+ * or not.
+ *
+ * @experimental
+ */
+export type OperationalNoticeKind<TData = unknown> =
+  | CriticalOperationalNoticeKind<TData>
+  | WarningOperationalNoticeKind<TData>;
 
 /**
  * A kind of notice.
@@ -492,6 +562,10 @@ export const NOTICE_REFERENCE_MAX = 191;
 export function defineNoticeKind<TData>(
   kind: ActivityNoticeKind<TData>
 ): ActivityNoticeKind<TData>;
+// A critical alert keeps its own type, so a copy of it may still send at once.
+export function defineNoticeKind<TData>(
+  kind: CriticalOperationalNoticeKind<TData>
+): CriticalOperationalNoticeKind<TData>;
 export function defineNoticeKind<TData>(
   kind: OperationalNoticeKind<TData>
 ): OperationalNoticeKind<TData>;
@@ -526,7 +600,11 @@ interface DeclaredShape {
   critical?: unknown;
   siteEmail?: unknown;
   resolve?: unknown;
-  channels?: { email?: unknown; emailAlwaysReason?: unknown };
+  channels?: {
+    email?: unknown;
+    emailAlwaysReason?: unknown;
+    emailTiming?: unknown;
+  };
   criticalWhen?: unknown;
   quietRepeat?: unknown;
   check?: unknown;
@@ -576,13 +654,30 @@ export function noticeKindProblem(
  */
 function declarationProblem(kind: DeclaredShape): string | null {
   const intent: unknown = kind.intent;
+  const critical: unknown = kind.critical;
+  return (
+    basicsProblem(kind, intent, critical) ??
+    emailRuleProblem(kind) ??
+    emailTimingProblem(kind, critical) ??
+    alertOnlyProblem(kind, intent, critical)
+  );
+}
+
+/**
+ * What is wrong with a kind's intent, label, `critical` or site email switch,
+ * or `null`.
+ */
+function basicsProblem(
+  kind: DeclaredShape,
+  intent: unknown,
+  critical: unknown
+): string | null {
   if (!NOTICE_INTENTS.some(each => each === intent)) {
     return `its intent must be one of ${NOTICE_INTENTS.join(", ")}.`;
   }
   if (typeof kind.label !== "string" || kind.label.trim() === "") {
     return "it must have a label, the name people choose it by.";
   }
-  const critical: unknown = kind.critical;
   if (critical !== undefined && typeof critical !== "boolean") {
     return "critical must be true or false.";
   }
@@ -591,7 +686,31 @@ function declarationProblem(kind: DeclaredShape): string | null {
   if (critical === true && kind.siteEmail !== undefined) {
     return "a critical alert always reaches people, so it has no site email switch.";
   }
-  return emailRuleProblem(kind) ?? alertOnlyProblem(kind, intent, critical);
+  return null;
+}
+
+/**
+ * What is wrong with a kind's email timing, or `null`: one of the four, and
+ * at once only where nobody can turn the email off, a critical alert's or
+ * one that always goes. Any other email waits to be read or summed up.
+ */
+function emailTimingProblem(
+  kind: DeclaredShape,
+  critical: unknown
+): string | null {
+  const timing: unknown = kind.channels?.emailTiming;
+  if (timing === undefined) return null;
+  if (!NOTICE_EMAIL_TIMINGS.some(each => each === timing)) {
+    return `its email timing must be one of ${NOTICE_EMAIL_TIMINGS.join(", ")}.`;
+  }
+  if (
+    timing === "immediate" &&
+    critical !== true &&
+    kind.channels?.email !== "always"
+  ) {
+    return "only a critical alert, or a kind whose email always goes, sends its email at once.";
+  }
+  return null;
 }
 
 /** What is wrong with a kind's email that always goes, or `null`. */
