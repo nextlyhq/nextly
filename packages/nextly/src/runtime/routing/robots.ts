@@ -3,11 +3,19 @@
  * disallows the framework paths (`/admin`, `/api`) and points crawlers at the
  * sitemap. The `next` import is type-only.
  *
+ * Off production (a `local` or `staging` site) it disallows everything for
+ * every crawler instead, and names no sitemap. Which one is decided when the
+ * file is asked for, never when the site is built: one build is served as
+ * staging and as production.
+ *
  * @module runtime/routing/robots
  */
 import type { MetadataRoute } from "next";
 
+import { deploySearchDefault } from "../../domains/environments/deploy";
 import { FRAMEWORK_CRAWL_EXCLUSIONS } from "../../shared/crawl-exclusions";
+
+import { deferToRequest } from "./defer-to-request";
 
 /** Options for {@link nextlyRobots}. */
 export interface NextlyRobotsOptions {
@@ -24,7 +32,10 @@ export interface NextlyRobotsOptions {
 }
 
 /**
- * Create the `app/robots.ts` default export.
+ * Create the `app/robots.ts` default export. It answers when robots.txt is
+ * asked for (so Next.js does not build it ahead), by the site's environment:
+ * the rules below on production, and everything disallowed for every crawler
+ * anywhere else, whatever the options say.
  *
  * @example
  * ```ts
@@ -35,21 +46,30 @@ export interface NextlyRobotsOptions {
  */
 export function nextlyRobots(
   options: NextlyRobotsOptions = {}
-): () => MetadataRoute.Robots {
+): () => Promise<MetadataRoute.Robots> {
   // Keep the admin panel and API out of the index, by the one list every
   // robots.txt of a Nextly site reads; a caller can disallow more.
   const disallow = [
     ...new Set([...FRAMEWORK_CRAWL_EXCLUSIONS, ...(options.disallow ?? [])]),
   ];
-  return () => ({
-    rules: {
-      userAgent: options.userAgent ?? "*",
-      ...(options.allow && options.allow.length > 0
-        ? { allow: options.allow }
-        : {}),
-      disallow,
-    },
-    ...(options.sitemap ? { sitemap: options.sitemap } : {}),
-    ...(options.host ? { host: options.host } : {}),
-  });
+  return async () => {
+    // At the request, not at the build: the environment is the server's.
+    await deferToRequest();
+    if (deploySearchDefault() !== "normal") {
+      // Not production: every crawler is kept out of everything, and no
+      // sitemap is named.
+      return { rules: { userAgent: "*", disallow: "/" } };
+    }
+    return {
+      rules: {
+        userAgent: options.userAgent ?? "*",
+        ...(options.allow && options.allow.length > 0
+          ? { allow: options.allow }
+          : {}),
+        disallow,
+      },
+      ...(options.sitemap ? { sitemap: options.sitemap } : {}),
+      ...(options.host ? { host: options.host } : {}),
+    };
+  };
 }

@@ -1,7 +1,8 @@
 /**
  * System health in a browser, as a super-admin: the status line, the facts
  * the test app's SQLite database answers (no Connection line, since a file has
- * nothing to encrypt), and Details with the runtime and plugins.
+ * nothing to encrypt; Search, since the dev server is a local site), and
+ * Details with the runtime and plugins.
  *
  * Placed by the test through the layout, as the Note spec places its card, so
  * the spec is about what the card draws.
@@ -69,9 +70,16 @@ test("System health says how the install stands, fact by fact, and opens Details
     "Migrations",
     "Storage",
     "Email",
+    "Search",
     "Background jobs",
     "Scheduled work",
   ]);
+  // The dev server is a local site, so Search is drawn, and the playground's
+  // Proxy tells search engines to stay away: the card asked its home page,
+  // which the dev server may compile first.
+  await expect(
+    card.getByTestId("system-health-search").getByTestId("system-health-value")
+  ).toHaveText("Hidden from search engines", { timeout: 60_000 });
   await expect(card.getByTestId("system-health-database")).toContainText(
     /^SQLite \d+\.\d+\.\d+ · \d+ ms$/
   );
