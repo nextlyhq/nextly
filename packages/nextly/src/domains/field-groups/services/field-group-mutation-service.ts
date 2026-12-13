@@ -15,6 +15,7 @@ import type { FieldConfig } from "../../../collections/fields/types";
 import type { FieldGroupFieldConfig } from "../../../collections/fields/types/component";
 import { isVirtualField } from "../../../collections/fields/virtual";
 import { toDbError } from "../../../database/errors";
+import { lockingReads } from "../../../database/locking-reads";
 import { missingSchemaObject } from "../../../database/missing-column";
 // Database failures cross this boundary through `NextlyError.fromDatabaseError`,
 // and rethrow guards use `NextlyError.is(...)` so an error travelling through
@@ -287,6 +288,43 @@ export interface DeleteComponentDataParams {
    * one left behind would stand beside them. Absent for every other delete.
    */
   strict?: boolean;
+}
+
+/**
+ * Parameters for {@link FieldGroupMutationService.clearRestoreTargetInTransaction}.
+ */
+export interface RestoreTargetParams {
+  parentId: string;
+  parentTable: string;
+  fields: FieldConfig[];
+  /**
+   * Each language's restored document, whose field-group values the restore
+   * writes next: the instances it keeps are the ones these hold.
+   */
+  documents: readonly Record<string, unknown>[];
+}
+
+/**
+ * One instance a document holds, by where it sits: the table of its field
+ * group, its id, and the field of the parent row it fills.
+ */
+interface HeldInstance {
+  tableName: string;
+  id: string;
+  parentTable: string;
+  parentId: string;
+  parentField: string;
+}
+
+/** The key one instance's place is matched by, held and restored alike. */
+function instancePlace(instance: HeldInstance): string {
+  return [
+    instance.tableName,
+    instance.id,
+    instance.parentTable,
+    instance.parentId,
+    instance.parentField,
+  ].join("\u0000");
 }
 
 /**
@@ -1363,6 +1401,291 @@ export class FieldGroupMutationService extends BaseService {
     });
   }
 
+  /**
+   * Make a document's field groups ready for a restore to write its own over
+   * them in place ({@link SaveComponentDataParams.exact}), before it writes:
+   * every instance the document holds that no restored document holds at the
+   * same place (the same field of the same parent, as the same field group,
+   * under the same id) is removed, with the field groups placed in it, at
+   * every depth, and its translations; and each kept instance's rows in the
+   * languages the site configures are removed, which the write puts back from
+   * the documents. A kept instance keeps its row, which the write updates, and
+   * its rows in a language the site no longer configures, which a restore
+   * neither writes nor removes.
+   *
+   * What it removes is read through a locking view (`lockingReads`): on MySQL
+   * a plain read answers from the transaction's snapshot, and would miss an
+   * instance a save committed since, which would then stand beside the
+   * restored ones.
+   */
+  async clearRestoreTargetInTransaction(
+    tx: TransactionContext,
+    params: RestoreTargetParams
+  ): Promise<void> {
+    await refusingMovedStorage({
+      adapter: this.adapter,
+      rows: this.registryService,
+      executor: tx.getDrizzle(),
+      work: async () => {
+        const read = lockingReads(tx, this.adapter.dialect);
+        try {
+          const restored = await this.restoredInstancePlaces(tx, params);
+          const held: HeldInstance[] = [];
+          for (const field of this.storedFieldGroupFields(params.fields)) {
+            for (const slug of this.getComponentSlugs(field)) {
+              const meta = await this.registryService.getComponent(
+                slug,
+                tx.getDrizzle()
+              );
+              const rows = await read.select<{ id: string }>(meta.tableName, {
+                where: this.whereAnd(
+                  instanceKey(params.parentId, params.parentTable, field.name)
+                ),
+                columns: ["id"],
+              });
+              for (const row of rows) {
+                held.push({
+                  tableName: meta.tableName,
+                  id: row.id,
+                  parentTable: params.parentTable,
+                  parentId: params.parentId,
+                  parentField: field.name,
+                });
+              }
+            }
+          }
+          await this.keepRestoredInstances(
+            { tx, read },
+            held,
+            restored,
+            new Set()
+          );
+        } catch (error) {
+          // As in a strict delete: rows under a moved table are not gone, and
+          // one left behind would stand beside the restored ones.
+          await raiseIfMoved({
+            adapter: this.adapter,
+            error,
+            executor: tx.getDrizzle(),
+          });
+          throw this.mappedFailure(error);
+        }
+      },
+    });
+  }
+
+  /**
+   * The place of every instance the restored documents hold under an id, at
+   * every depth, with its field group's record: what a restore keeps of the
+   * instances a document holds.
+   */
+  private async restoredInstancePlaces(
+    tx: TransactionContext,
+    params: RestoreTargetParams
+  ): Promise<Map<string, DynamicFieldGroupRecord>> {
+    const places = new Map<string, DynamicFieldGroupRecord>();
+    const records = new Map<string, DynamicFieldGroupRecord>();
+    const recordOf = async (slug: string) => {
+      const found =
+        records.get(slug) ??
+        (await this.registryService.getComponent(slug, tx.getDrizzle()));
+      records.set(slug, found);
+      return found;
+    };
+    const walk = async (
+      fields: FieldConfig[],
+      data: Record<string, unknown>,
+      parent: { table: string; id: string }
+    ): Promise<void> => {
+      for (const field of this.storedFieldGroupFields(fields)) {
+        const value = data[field.name];
+        if (value === undefined || value === null) continue;
+        for (const { slug, instance } of instancesWrittenBy(field, value)) {
+          if (instance === undefined || !isUuid(instance.id)) continue;
+          const meta = await recordOf(slug);
+          places.set(
+            instancePlace({
+              tableName: meta.tableName,
+              id: instance.id,
+              parentTable: parent.table,
+              parentId: parent.id,
+              parentField: field.name,
+            }),
+            meta
+          );
+          await walk(meta.fields, instance, {
+            table: meta.tableName,
+            id: instance.id,
+          });
+        }
+      }
+    };
+    for (const document of params.documents) {
+      await walk(params.fields, document, {
+        table: params.parentTable,
+        id: params.parentId,
+      });
+    }
+    return places;
+  }
+
+  /**
+   * One level of {@link clearRestoreTargetInTransaction}: of the instances
+   * `held`, each the restored documents do not hold at its place removed, as
+   * a write removes an instance, and each they do hold kept, with its rows in
+   * the site's languages removed; then the rows beneath the kept ones, read in
+   * every field group's table as the cascading delete reads them. Every read
+   * of the rows goes through `on.read`, the transaction's locking view; the
+   * field groups' registry is read on the transaction itself. `reached` keeps
+   * a row named as its own ancestor, which only a damaged table holds, from
+   * being followed for ever.
+   */
+  private async keepRestoredInstances(
+    on: { tx: TransactionContext; read: TransactionContext },
+    held: readonly HeldInstance[],
+    restored: ReadonlyMap<string, DynamicFieldGroupRecord>,
+    reached: Set<string>,
+    listed?: readonly string[]
+  ): Promise<void> {
+    const fresh = held.filter(
+      instance => !reached.has(`${instance.tableName}:${instance.id}`)
+    );
+    if (fresh.length === 0) return;
+    const removed = new Map<string, string[]>();
+    const kept = new Map<
+      string,
+      { meta: DynamicFieldGroupRecord; ids: string[] }
+    >();
+    for (const instance of fresh) {
+      reached.add(`${instance.tableName}:${instance.id}`);
+      const meta = restored.get(instancePlace(instance));
+      if (meta === undefined) {
+        removed.set(instance.tableName, [
+          ...(removed.get(instance.tableName) ?? []),
+          instance.id,
+        ]);
+      } else {
+        const entry = kept.get(instance.tableName) ?? { meta, ids: [] };
+        entry.ids.push(instance.id);
+        kept.set(instance.tableName, entry);
+      }
+    }
+    const executor = on.tx.getDrizzle();
+    for (const [tableName, ids] of removed) {
+      await this.deleteRemovedFrom(on.read, executor, {
+        tableName,
+        removed: ids,
+      });
+    }
+    if (kept.size === 0) return;
+    const tables =
+      listed ?? (await this.registryService.getAllTableNames(executor));
+    const beneath: HeldInstance[] = [];
+    for (const [tableName, { meta, ids }] of kept) {
+      await this.clearConfiguredTranslations(on.tx, meta, ids);
+      for (const childTable of tables) {
+        for (let at = 0; at < ids.length; at += NESTED_ID_CHUNK) {
+          const rows = await this.placedRowsBeneath(on.read, childTable, {
+            tableName,
+            ids: ids.slice(at, at + NESTED_ID_CHUNK),
+          });
+          for (const row of rows) {
+            beneath.push({
+              tableName: childTable,
+              id: row.id,
+              parentTable: tableName,
+              parentId: row[STORAGE_FORMAT.columns.parentId],
+              parentField: row[STORAGE_FORMAT.columns.parentField],
+            });
+          }
+        }
+      }
+    }
+    await this.keepRestoredInstances(on, beneath, restored, reached, tables);
+  }
+
+  /**
+   * The rows of `table` placed beneath the instances `parent.ids` of
+   * `parent.tableName`, with the field of the parent each fills; none for a
+   * table this running instance has not registered, as in `rowsBeneath`.
+   */
+  private async placedRowsBeneath(
+    read: TransactionContext,
+    table: string,
+    parent: { tableName: string; ids: readonly string[] }
+  ): Promise<Pick<ComponentRow, "id" | "_parent_id" | "_parent_field">[]> {
+    try {
+      return await read.select(table, {
+        where: {
+          and: [
+            {
+              column: STORAGE_FORMAT.columns.parentTable,
+              op: "=",
+              value: parent.tableName,
+            },
+            {
+              column: STORAGE_FORMAT.columns.parentId,
+              op: "IN",
+              value: [...parent.ids],
+            },
+          ],
+        },
+        columns: [
+          "id",
+          STORAGE_FORMAT.columns.parentId,
+          STORAGE_FORMAT.columns.parentField,
+        ],
+      });
+    } catch (error) {
+      if (isUnregisteredTable(error)) return [];
+      throw error;
+    }
+  }
+
+  /**
+   * Remove the rows the instances `ids` of `meta` hold in the languages the
+   * site configures, which a restore writes afresh; a row in a language it no
+   * longer configures stays. Only where the write itself would write them:
+   * a field group kept in every language alike, or one whose translations'
+   * table is not ready, holds none.
+   */
+  private async clearConfiguredTranslations(
+    tx: TransactionContext,
+    meta: DynamicFieldGroupRecord,
+    ids: readonly string[]
+  ): Promise<void> {
+    const configured = (this.localization?.locales ?? []).map(
+      locale => locale.code
+    );
+    if (configured.length === 0 || !storesPerLanguage(meta)) return;
+    const schema = buildCompanionSchema({
+      slug: meta.slug,
+      tableName: meta.tableName,
+      fields: meta.fields as { name: string; type: string }[],
+      dialect: this.adapter.dialect,
+      status: false,
+    });
+    if (!schema) return;
+    if (
+      cachedCompanionReadiness(this.adapter, schema.companionTableName) !==
+      "ready"
+    ) {
+      return;
+    }
+    for (let at = 0; at < ids.length; at += NESTED_ID_CHUNK) {
+      await tx.delete(schema.companionTableName, {
+        and: [
+          {
+            column: COMPANION_PARENT_COLUMN,
+            op: "IN",
+            value: ids.slice(at, at + NESTED_ID_CHUNK),
+          },
+          { column: COMPANION_LOCALE_COLUMN, op: "IN", value: configured },
+        ],
+      });
+    }
+  }
+
   private async saveSingleComponent(params: {
     parentId: string;
     parentTable: string;
@@ -1571,7 +1894,11 @@ export class FieldGroupMutationService extends BaseService {
       let instanceId: string;
       if (existing.length > 0) {
         instanceId = existing[0].id;
-        const updateData = this.updatedRow(main, componentFields, tableName);
+        const updateData = this.restoredWhole(
+          this.updatedRow(main, componentFields, tableName),
+          componentFields,
+          tableName
+        );
 
         await tx.update(tableName, updateData, this.whereEq("id", instanceId), {
           returning: ["id"],
@@ -2478,8 +2805,12 @@ export class FieldGroupMutationService extends BaseService {
           })) ?? undefined)
         : undefined;
     if (existing) {
-      const updateData = this.serializeComponentRow(
-        split.main,
+      const updateData = this.restoredWhole(
+        this.serializeComponentRow(
+          split.main,
+          componentFields,
+          existing.tableName
+        ),
         componentFields,
         existing.tableName
       );
@@ -3123,6 +3454,34 @@ export class FieldGroupMutationService extends BaseService {
     );
     scope?.nested.set(componentFields, resolving);
     return resolving;
+  }
+
+  /**
+   * An existing instance's row values for an update, as a restore's write
+   * ({@link SaveComponentDataParams.exact}) makes it: with every column a field
+   * keeps on the row that the restored instance gives no value for emptied, so
+   * the row holds what that instance held and nothing a later save wrote, as a
+   * row the write inserted would. Every other write updates only the columns
+   * it is given, and gets `row` back as it is. Only a column the table is
+   * registered with is emptied: one it lacks is no value the instance holds.
+   */
+  private restoredWhole(
+    row: Record<string, unknown>,
+    fields: FieldConfig[],
+    tableName: string
+  ): Record<string, unknown> {
+    if (writeScope.getStore()?.exact !== true) return row;
+    const registered = registeredComponentColumns(this.adapter, tableName);
+    if (registered === undefined) return row;
+    const emptied: Record<string, null> = {};
+    for (const field of fieldsStoredOnRow(fields)) {
+      const name = "name" in field ? field.name : undefined;
+      if (typeof name !== "string" || !componentFieldHasColumn(field)) continue;
+      const column = toSnakeCase(name);
+      if (column in row || !registered.has(column.toLowerCase())) continue;
+      emptied[column] = null;
+    }
+    return { ...emptied, ...row };
   }
 
   /** An existing instance's row values for an update: its fields' columns, and when it changed. */

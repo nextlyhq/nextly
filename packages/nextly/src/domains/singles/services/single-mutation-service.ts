@@ -288,7 +288,10 @@ import {
 } from "../../i18n/shared-structure";
 import { stopReleasesHolding } from "../../releases/early-stop";
 import { liveColumnNames } from "../../schema/pipeline/diff/introspect-live";
-import { usesJunctionTable } from "../../schema/services/field-column-descriptor";
+import {
+  columnsDeclaredBy,
+  usesJunctionTable,
+} from "../../schema/services/field-column-descriptor";
 import { assembleDocument } from "../../versions/assemble-document";
 import { captureInTx } from "../../versions/capture-in-tx";
 import {
@@ -7527,7 +7530,18 @@ export class SingleMutationService extends BaseService {
       person: run.person,
     });
     if (issues.length > 0) return refused(issues);
-    if (held) {
+    // The document the Single holds under the restored id is written over in
+    // place, as a collection's entry is; one under another id is another
+    // document, which the restored one takes the place of.
+    const overwrite = held?.id === id;
+    if (held && overwrite) {
+      await this.clearSingleRestoreTarget(tx, {
+        singleMeta,
+        companion,
+        id,
+        documents,
+      });
+    } else if (held) {
       await this.removeSingleDocument(tx, singleMeta, companion, held.id);
     }
     await this.writeRestoredSingle(tx, {
@@ -7538,6 +7552,7 @@ export class SingleMutationService extends BaseService {
       documents,
       person: run.person,
       heldRevisions: held?.revisions,
+      overwrite,
     });
     await this.recordRestoredSingle(tx, {
       entry,
@@ -8136,21 +8151,7 @@ export class SingleMutationService extends BaseService {
         strict: true,
       });
     }
-    const unlinked: Record<string, string[]> = {};
-    for (const field of singleMeta.fields) {
-      if ("name" in field && field.name && usesJunctionTable(field)) {
-        unlinked[field.name] = [];
-      }
-    }
-    if (Object.keys(unlinked).length > 0) {
-      await this.queryService.replaceManyToManyLinks({
-        executor: tx.getDrizzle<RelationshipDbExecutor>(),
-        sourceTable: singleMeta.tableName,
-        entryId: documentId,
-        fields: singleMeta.fields,
-        links: unlinked,
-      });
-    }
+    await this.unlinkSingleDocument(tx, singleMeta, documentId);
     if (companion) {
       await tx.delete(companion.companionTableName, {
         and: [{ column: "_parent", op: "=", value: documentId }],
@@ -8158,6 +8159,71 @@ export class SingleMutationService extends BaseService {
     }
     await tx.delete(singleMeta.tableName, {
       and: [{ column: "id", op: "=", value: documentId }],
+    });
+  }
+
+  /**
+   * Take out of the document a Single holds under the restored id what a
+   * restore writing over it in place puts back whole, as a collection's
+   * entry's write-over does: its rows in each language the site keeps, its
+   * links, and the instances of its field groups the restored document does
+   * not hold, with the kept ones' rows in those languages. Its row stays, and
+   * is written over (`putRestoredSingleRow`), as each kept instance's is; its
+   * versions stay too, and so does a row in a language the site no longer
+   * configures, its own or a kept instance's, which a restore neither writes
+   * nor removes.
+   */
+  private async clearSingleRestoreTarget(
+    tx: TransactionContext,
+    args: {
+      singleMeta: DynamicSingleRecord;
+      companion: CompanionSchema | null;
+      id: string;
+      documents: readonly RestoredDocument[];
+    }
+  ): Promise<void> {
+    const { singleMeta, companion, id } = args;
+    if (this.fieldGroupDataService) {
+      await this.fieldGroupDataService.clearRestoreTargetInTransaction(tx, {
+        parentId: id,
+        parentTable: singleMeta.tableName,
+        fields: singleMeta.fields,
+        documents: args.documents.map(document => document.values),
+      });
+    }
+    await this.unlinkSingleDocument(tx, singleMeta, id);
+    const configured = (this.localization?.locales ?? []).map(
+      locale => locale.code
+    );
+    if (companion && configured.length > 0) {
+      await tx.delete(companion.companionTableName, {
+        and: [
+          { column: COMPANION_PARENT_COLUMN, op: "=", value: id },
+          { column: COMPANION_LOCALE_COLUMN, op: "IN", value: configured },
+        ],
+      });
+    }
+  }
+
+  /** Every link a Single's document holds through a junction table, removed. */
+  private async unlinkSingleDocument(
+    tx: TransactionContext,
+    singleMeta: DynamicSingleRecord,
+    documentId: string
+  ): Promise<void> {
+    const unlinked: Record<string, string[]> = {};
+    for (const field of singleMeta.fields) {
+      if ("name" in field && field.name && usesJunctionTable(field)) {
+        unlinked[field.name] = [];
+      }
+    }
+    if (Object.keys(unlinked).length === 0) return;
+    await this.queryService.replaceManyToManyLinks({
+      executor: tx.getDrizzle<RelationshipDbExecutor>(),
+      sourceTable: singleMeta.tableName,
+      entryId: documentId,
+      fields: singleMeta.fields,
+      links: unlinked,
     });
   }
 
@@ -8226,6 +8292,8 @@ export class SingleMutationService extends BaseService {
       person: UserContext;
       /** The counters of the document the Single held, where it held one. */
       heldRevisions: HeldRevisions | undefined;
+      /** Whether its row is the held one's, written over in place. */
+      overwrite: boolean;
     }
   ): Promise<void> {
     const { id, singleMeta, companion } = args;
@@ -8245,7 +8313,7 @@ export class SingleMutationService extends BaseService {
         ? splitLocalizedWrite(shaped.row, shapedRefs)
         : { main: shaped.row, companion: {} };
       if (index === 0) {
-        await this.insertRestoredSingleRow(tx, args, split.main, shaped.links);
+        await this.putRestoredSingleRow(tx, args, split.main, shaped.links);
       }
       if (companion && document.locale !== null && document.language) {
         await insertRestoredLanguageRow(
@@ -8273,15 +8341,20 @@ export class SingleMutationService extends BaseService {
 
   /**
    * A restored Single's own row, with every system column as given, and its
-   * links.
+   * links: inserted, or written over in place where the Single holds the
+   * document already (`overwrite`), with every column a field keeps on the
+   * row that the restored document gives no value for emptied, so the row
+   * holds what the document held and nothing a later save wrote, as a row
+   * the restore inserted would.
    */
-  private async insertRestoredSingleRow(
+  private async putRestoredSingleRow(
     tx: TransactionContext,
     args: {
       entry: RestoredEntry;
       id: string;
       singleMeta: DynamicSingleRecord;
       heldRevisions: HeldRevisions | undefined;
+      overwrite: boolean;
     },
     main: Record<string, unknown>,
     links: Record<string, string[]>
@@ -8303,7 +8376,29 @@ export class SingleMutationService extends BaseService {
       row.status = entry.status ?? null;
       row.first_published_at = entry.firstPublishedAt;
     }
-    await tx.insert(singleMeta.tableName, row, { returning: [] });
+    if (args.overwrite) {
+      const table = singleMeta.tableName;
+      // The columns the table has, read on the transaction: an update names
+      // only those.
+      const held =
+        (
+          await liveColumnNames(tx.getDrizzle(), this.adapter.dialect, [table])
+        ).get(table.toLowerCase()) ?? new Set<string>();
+      const emptied: Record<string, null> = {};
+      for (const column of columnsDeclaredBy(singleMeta.fields)) {
+        if (!(column in row) && held.has(column.toLowerCase())) {
+          emptied[column] = null;
+        }
+      }
+      const { id: _id, ...set } = row;
+      await tx.update(
+        table,
+        { ...emptied, ...set },
+        { and: [{ column: "id", op: "=", value: id }] }
+      );
+    } else {
+      await tx.insert(singleMeta.tableName, row, { returning: [] });
+    }
     if (Object.keys(links).length === 0) return;
     await this.queryService.replaceManyToManyLinks({
       executor: tx.getDrizzle<RelationshipDbExecutor>(),

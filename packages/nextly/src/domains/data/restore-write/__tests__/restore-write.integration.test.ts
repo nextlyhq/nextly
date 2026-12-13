@@ -565,6 +565,64 @@ async function draftBaseOf(
   return version ? snapshotOf(version) : null;
 }
 
+/** The rows a translation table keeps for one parent in one language. */
+function translationRows(
+  t: TestNextly,
+  table: string,
+  parent: string,
+  locale: string
+): Promise<Record<string, unknown>[]> {
+  return t.adapter.select<Record<string, unknown>>(table, {
+    where: {
+      and: [
+        { column: "_parent", op: "=", value: parent },
+        { column: "_locale", op: "=", value: locale },
+      ],
+    },
+  });
+}
+
+/**
+ * A translation row in `locale`, a language the site configured once and no
+ * longer does: the English row's copy, with `values` laid over it.
+ */
+async function copyTranslation(
+  t: TestNextly,
+  table: string,
+  parent: string,
+  locale: string,
+  values: Record<string, unknown>
+): Promise<void> {
+  const [english] = await translationRows(t, table, parent, "en");
+  if (!english) throw new Error(`no English row in ${table} for ${parent}`);
+  const { id: rowId, ...copy } = english;
+  await t.adapter.insert(
+    table,
+    {
+      ...copy,
+      ...(rowId === undefined ? {} : { id: crypto.randomUUID() }),
+      _locale: locale,
+      ...values,
+    },
+    { returning: [] }
+  );
+}
+
+/** The translation table of a field group's instances. */
+async function fieldGroupTranslations(
+  t: TestNextly,
+  slug: string
+): Promise<string> {
+  const registry = t.getService(
+    "fieldGroupRegistryService" as never
+  ) as unknown as {
+    getComponentBySlug(slug: string): Promise<{ tableName: string } | null>;
+  };
+  const meta = await registry.getComponentBySlug(slug);
+  if (!meta) throw new Error(`no field group ${slug}`);
+  return `${meta.tableName}_locales`;
+}
+
 /** The languages (null for the shared one) a document holds a working draft in. */
 async function draftLocalesOf(
   t: TestNextly,
@@ -3068,6 +3126,65 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
   );
 
   concurrent(
+    "removes a field-group instance saved after its transaction began that the backup does not hold",
+    async () => {
+      const t = await boot(dialect);
+      const id = "0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e";
+      const kept = "1c2d3e4f-5a6b-4c7d-9e8f-0a1b2c3d4e5f";
+      const base = postInTwoLanguages(id);
+      const backup: RestoredEntry = {
+        ...base,
+        values: { ...base.values, links: [{ id: kept, weight: 0 }] },
+        languages: {
+          en: {
+            ...base.languages.en,
+            values: {
+              ...base.languages.en.values,
+              links: [{ id: kept, metaTitle: "Link" }],
+            },
+          },
+          de: {
+            ...base.languages.de,
+            values: {
+              ...base.languages.de.values,
+              links: [{ id: kept, metaTitle: "Verweis" }],
+            },
+          },
+        },
+      };
+      expect(await restore(t, backup)).toEqual({ restored: true, id });
+
+      expect(
+        await restoreAround(t, backup, async () => {
+          await t.nextly.update({
+            collection: POSTS,
+            id,
+            locale: "en",
+            data: {
+              links: [
+                { id: kept, weight: 0, metaTitle: "Link" },
+                { weight: 1, metaTitle: "Added" },
+              ],
+              status: "published",
+              _overwrite: true,
+            },
+          });
+        })
+      ).toEqual({ restored: true, id });
+
+      expect(
+        (
+          (await t.nextly.findByID({
+            collection: POSTS,
+            id,
+            locale: "en",
+          })) as { links: { id: string }[] }
+        ).links.map(link => link.id)
+      ).toEqual([kept]);
+    }
+  );
+
+  concurrent(
     "keeps a Single's version saved after its transaction began, rather than the backup's of that number",
     async () => {
       const t = await boot(dialect);
@@ -3189,6 +3306,191 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(await rowsIn("fr")).toEqual([
       expect.objectContaining({ title: "Bonjour" }),
     ]);
+  });
+
+  it("leaves a Single's row in a language the site no longer configures as it was", async () => {
+    const t = await boot(dialect);
+    const id = "8b9c0d1e-2f3a-4b4c-9d5e-7f8a9b0c1d2a";
+    const base = postInTwoLanguages(id);
+    const { createdBy: _author, versions: _none, ...rest } = base;
+    const single: RestoredEntry = {
+      ...rest,
+      kind: "single",
+      slug: SITE,
+      values: { title: "Site", slug: SITE, year: 2024 },
+      languages: {
+        en: { ...base.languages.en, values: { headline: "Welcome" } },
+        de: { ...base.languages.de, values: { headline: "Willkommen" } },
+      },
+    };
+    expect(await restore(t, single)).toEqual({ restored: true, id });
+    const registry = t.getService(
+      "singleRegistryService" as never
+    ) as unknown as {
+      getSingleBySlug(slug: string): Promise<{ tableName: string }>;
+    };
+    const translations = `${(await registry.getSingleBySlug(SITE)).tableName}_locales`;
+    await copyTranslation(t, translations, id, "fr", { headline: "Bonjour" });
+
+    expect(await restore(t, single)).toEqual({ restored: true, id });
+
+    expect(await translationRows(t, translations, id, "fr")).toEqual([
+      expect.objectContaining({ headline: "Bonjour" }),
+    ]);
+  });
+
+  it("keeps a field-group instance's translation in a language the site no longer configures where the restore keeps the instance", async () => {
+    const t = await boot(dialect);
+    const id = "9c0d1e2f-3a4b-4c5d-8e6f-8a9b0c1d2e3b";
+    const instance = "0d1e2f3a-4b5c-4d6e-9f7a-9b0c1d2e3f4c";
+    const base = postInTwoLanguages(id);
+    const entry: RestoredEntry = {
+      ...base,
+      values: { ...base.values, seo: { id: instance, weight: 1 } },
+    };
+    expect(await restore(t, entry)).toEqual({ restored: true, id });
+    const translations = await fieldGroupTranslations(t, SEO);
+    await copyTranslation(t, translations, instance, "fr", {
+      meta_title: "Bonjour SEO",
+    });
+
+    expect(await restore(t, entry)).toEqual({ restored: true, id });
+
+    expect(await translationRows(t, translations, instance, "fr")).toEqual([
+      expect.objectContaining({ meta_title: "Bonjour SEO" }),
+    ]);
+    expect(
+      await t.nextly.findByID({ collection: POSTS, id, locale: "de" })
+    ).toMatchObject({ seo: { id: instance, metaTitle: "Hallo SEO" } });
+  });
+
+  it("removes a field-group instance the backup does not hold, with its translations", async () => {
+    const t = await boot(dialect);
+    const id = "1e2f3a4b-5c6d-4e7f-8a9b-0c1d2e3f4a5d";
+    const kept = "2f3a4b5c-6d7e-4f8a-9b0c-1d2e3f4a5b6e";
+    const dropped = "3a4b5c6d-7e8f-4a9b-8c0d-2e3f4a5b6c7f";
+    const base = postInTwoLanguages(id);
+    const withLinks = (ids: string[]): RestoredEntry => ({
+      ...base,
+      values: {
+        ...base.values,
+        links: ids.map((link, index) => ({ id: link, weight: index })),
+      },
+      languages: {
+        en: {
+          ...base.languages.en,
+          values: {
+            ...base.languages.en.values,
+            links: ids.map(link => ({ id: link, metaTitle: "Link" })),
+          },
+        },
+        de: {
+          ...base.languages.de,
+          values: {
+            ...base.languages.de.values,
+            links: ids.map(link => ({ id: link, metaTitle: "Verweis" })),
+          },
+        },
+      },
+    });
+    expect(await restore(t, withLinks([kept, dropped]))).toEqual({
+      restored: true,
+      id,
+    });
+    const translations = await fieldGroupTranslations(t, SEO);
+    for (const link of [kept, dropped]) {
+      await copyTranslation(t, translations, link, "fr", {
+        meta_title: "Bonjour",
+      });
+    }
+
+    expect(await restore(t, withLinks([kept]))).toEqual({ restored: true, id });
+
+    expect(await translationRows(t, translations, kept, "fr")).toEqual([
+      expect.objectContaining({ meta_title: "Bonjour" }),
+    ]);
+    expect(await translationRows(t, translations, dropped, "fr")).toEqual([]);
+    expect(
+      (
+        (await t.nextly.findByID({ collection: POSTS, id, locale: "en" })) as {
+          links: { id: string }[];
+        }
+      ).links.map(link => link.id)
+    ).toEqual([kept]);
+  });
+
+  it("empties a column of a Single's row the restored document gives no value for, writing over it in place", async () => {
+    const t = await boot(dialect);
+    const id = "4b5c6d7e-8f9a-4b0c-9d1e-3f4a5b6c7d8a";
+    const base = postInTwoLanguages(id);
+    const { createdBy: _author, versions: _none, ...rest } = base;
+    const banner = (values: Record<string, unknown>): RestoredEntry => ({
+      ...rest,
+      kind: "single",
+      slug: BANNER,
+      status: null,
+      firstPublishedAt: null,
+      values: { title: "Banner", slug: BANNER, ...values },
+      languages: {
+        en: { ...base.languages.en, status: null, values: {} },
+        de: { ...base.languages.de, status: null, values: {} },
+      },
+    });
+    expect(await restore(t, banner({ rank: 1 }))).toEqual({
+      restored: true,
+      id,
+    });
+
+    expect(await restore(t, banner({}))).toEqual({ restored: true, id });
+
+    expect(await t.nextly.findSingle({ slug: BANNER })).toMatchObject({
+      id,
+      rank: null,
+    });
+  });
+
+  it("empties a field of a kept field-group instance the restored instance gives no value for", async () => {
+    const t = await boot(dialect);
+    const id = "5c6d7e8f-9a0b-4c1d-8e2f-4a5b6c7d8e9b";
+    const instance = "6d7e8f9a-0b1c-4d2e-9f3a-5b6c7d8e9f0c";
+    const base = postInTwoLanguages(id);
+    const withSeo = (seo: Record<string, unknown>): RestoredEntry => ({
+      ...base,
+      values: { ...base.values, seo: { id: instance, ...seo } },
+    });
+    expect(await restore(t, withSeo({ weight: 1 }))).toEqual({
+      restored: true,
+      id,
+    });
+
+    expect(await restore(t, withSeo({}))).toEqual({ restored: true, id });
+
+    expect(
+      await t.nextly.findByID({ collection: POSTS, id, locale: "en" })
+    ).toMatchObject({
+      seo: { id: instance, weight: null, metaTitle: "Hello SEO" },
+    });
+  });
+
+  it("writes a field group over with the instance the backup holds under its own id, removing the one held under another", async () => {
+    const t = await boot(dialect);
+    const id = "7e8f9a0b-1c2d-4e3f-8a4b-6c7d8e9f0a1d";
+    const held = "8f9a0b1c-2d3e-4f4a-9b5c-7d8e9f0a1b2e";
+    const given = "9a0b1c2d-3e4f-4a5b-8c6d-8e9f0a1b2c3f";
+    const base = postInTwoLanguages(id);
+    const withSeo = (instance: string): RestoredEntry => ({
+      ...base,
+      values: { ...base.values, seo: { id: instance, weight: 1 } },
+    });
+    expect(await restore(t, withSeo(held))).toEqual({ restored: true, id });
+
+    expect(await restore(t, withSeo(given))).toEqual({ restored: true, id });
+
+    expect(
+      await t.nextly.findByID({ collection: POSTS, id, locale: "de" })
+    ).toMatchObject({ seo: { id: given, metaTitle: "Hallo SEO" } });
+    const translations = await fieldGroupTranslations(t, SEO);
+    expect(await translationRows(t, translations, held, "en")).toEqual([]);
   });
 
   it("keeps the change time of a language given no translated values", async () => {

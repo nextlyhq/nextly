@@ -26322,10 +26322,12 @@ export class CollectionMutationService extends BaseService {
 
   /**
    * Take out of an entry the restore writes over what the write puts back
-   * whole: its rows in each language the site keeps, its field groups and its
-   * many-to-many links. Its own row stays, and is written over
-   * (`overwriteRestoredRow`); its versions stay too, and so does a row in a
-   * language the site no longer configures, which a restore neither writes
+   * whole: its rows in each language the site keeps, its many-to-many links,
+   * and the instances of its field groups the restored entry does not hold,
+   * with the kept ones' rows in those languages. Its own row stays, and is
+   * written over (`overwriteRestoredRow`), as each kept instance's is; its
+   * versions stay too, and so does a row in a language the site no longer
+   * configures, its own or a kept instance's, which a restore neither writes
    * nor removes.
    */
   private async clearRestoreTarget(
@@ -26335,6 +26337,7 @@ export class CollectionMutationService extends BaseService {
       id: string;
       tableName: string;
       fields: FieldDefinition[];
+      documents: readonly RestoredDocument[];
       companionTableName: string | null;
       manyToManyFields: FieldDefinition[];
     }
@@ -26351,12 +26354,13 @@ export class CollectionMutationService extends BaseService {
       });
     }
     if (this.fieldGroupDataService) {
-      await this.fieldGroupDataService.deleteComponentDataInTransaction(tx, {
+      // Written over by instance id, as the row is in place, so a kept
+      // instance keeps its rows in a language the site no longer configures.
+      await this.fieldGroupDataService.clearRestoreTargetInTransaction(tx, {
         parentId: args.id,
         parentTable: args.tableName,
         fields: args.fields as unknown as FieldConfig[],
-        // A field group left behind would stand beside the restored one.
-        strict: true,
+        documents: args.documents.map(document => document.values),
       });
     }
     const executor = tx.getDrizzle<RelationshipDbExecutor>();
