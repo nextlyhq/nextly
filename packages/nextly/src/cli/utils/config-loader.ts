@@ -31,10 +31,7 @@ import {
 } from "../../collections/config/define-config";
 import { assertOpensIn } from "../../collections/config/opens-in";
 import type { NextlyServiceConfig } from "../../di/register";
-import {
-  aiLockSnapshot,
-  refuseAIPluginsUnderLock,
-} from "../../domains/ai/ai-switch";
+import { aiLockSnapshot, aiPluginsForStart } from "../../domains/ai/ai-switch";
 import { emailRetentionAfterTransform } from "../../domains/email/retention-config";
 import { judgeFieldGroupCyclesAtStart } from "../../domains/field-groups/field-group-cycles";
 import {
@@ -956,11 +953,13 @@ async function loadConfigInternal(
     let deferredExtends: DeferredExtend[] | undefined;
     let fieldsAddedByPlugins: FieldsAddedByPlugins | undefined;
 
-    // AI locked off (`NEXTLY_AI=off`, or the config's `ai: "off"`) refuses a
-    // config listing a plugin that provides AI before any plugin's `setup`
-    // runs, as the boot does, so a command or a reload runs none of its code.
+    // AI turned off (`NEXTLY_AI=off`, or the config's `ai: "off"`) turns each
+    // plugin providing AI off before any plugin's `setup` runs, as the boot
+    // does, so a command or a reload runs none of its code while its schema
+    // stays. The boot, not this loader, logs the line that says so, so a
+    // development start does not say it twice.
     const aiLock = aiLockSnapshot(config);
-    refuseAIPluginsUnderLock(config.plugins ?? [], aiLock);
+    const declaredPlugins = aiPluginsForStart(config.plugins ?? [], aiLock);
 
     // Resolve (validate + topo order) before running setups, mirroring the
     // runtime boot (register.ts) so both paths agree (D5/D6/D7).
@@ -970,7 +969,7 @@ async function loadConfigInternal(
     // is plugin code and must not be able to list a plugin itself.
     const pluginConsent = pluginConsentFromConfig(config);
     const { plugins, preSetup } = orderConfigPlugins(
-      config.plugins ?? [],
+      declaredPlugins,
       pluginConsent
     );
 
@@ -1026,10 +1025,17 @@ async function loadConfigInternal(
       // order, is also what the fold and the field types below read, so a
       // transformer-added plugin's collections and field types reach the CLI
       // exactly as they reach the boot.
+      // The list the transformers returned is judged against the lock as it
+      // stood before any `setup` ran, and before it is resolved, so a plugin
+      // providing AI that one of them added is turned off as a declared one is.
+      const withheld = withWithheldConfig(config, transformedConfig);
       transformedConfig = resolveTransformedPlugins(
         // The app's own live handles back in: the transformers were handed
         // none of them (`setupTransformerInput`).
-        withWithheldConfig(config, transformedConfig),
+        {
+          ...withheld,
+          plugins: aiPluginsForStart(withheld.plugins ?? [], aiLock),
+        },
         {
           coreVersion: getCoreVersion(),
           consent: pluginConsent,
@@ -1037,10 +1043,6 @@ async function loadConfigInternal(
         }
       ).config;
       const transformedPlugins: PluginDefinition[] = transformedConfig.plugins;
-      // A `setup` transformer can add a plugin; the final list is checked
-      // against the lock as it stood before any `setup` ran, so one it added
-      // that provides AI is refused too.
-      refuseAIPluginsUnderLock(transformedPlugins, aiLock);
 
       // Fold plugin contributions. Extend targets that aren't code/plugin
       // entities are DEFERRED (candidate Builder/UI-schema targets) rather than

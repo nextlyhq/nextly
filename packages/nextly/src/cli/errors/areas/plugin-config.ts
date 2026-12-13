@@ -719,14 +719,14 @@ export const PLUGIN_CONFIG_CODES = defineCodes({
         why: `The provider's version is outside the range in the \`requires\` of "${field(error, "plugin")}".`,
         next: `Install a version of "${field(error, "provider")}" in ${field(error, "range")}, or a release of "${field(error, "plugin")}" that accepts ${field(error, "providerVersion")}.`,
       })),
-      ...resolved("ai-plugin-while-ai-off", error => ({
+      ...resolved("ai-plugin-with-setup", error => ({
         what: detail(error),
-        why: `AI is turned off for this site by ${field(error, "switch")}, and a plugin that provides AI does not start while it is.`,
-        next: `Remove ${names(error, "plugins")
+        why: "A plugin that provides AI stays quiet while AI is turned off, and none of its code runs then, `setup` included, so everything it adds to the site must be declared where core reads it without running it.",
+        next: `Move what the \`setup\` of ${names(error, "plugins")
           .map(name => `"${name}"`)
           .join(
             " and "
-          )} from the config's plugins, or turn AI back on where ${field(error, "switch")} is set.`,
+          )} adds into its \`contributes\`, then remove \`setup\`, or install a release of it that does.`,
       })),
     ],
   },

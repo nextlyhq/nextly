@@ -66,7 +66,8 @@ import type { SchemaRegistry } from "../database/schema-registry";
 import { requireNextly } from "../direct-api/nextly";
 import {
   aiLockSnapshot,
-  refuseAIPluginsUnderLock,
+  aiPluginsForStart,
+  aiQuietNotice,
 } from "../domains/ai/ai-switch";
 import { resealPrincipalDigestKeyAtBoot } from "../domains/audit/erase-principal";
 import type { ResolvedAuditRetentionConfig } from "../domains/audit/retention-config";
@@ -3942,11 +3943,12 @@ export async function resolveBootPlugins(config: NextlyServiceConfig): Promise<{
   // BOTH setup here and init later in the boot. Runs over all plugins
   // (including disabled ones) so the schema stays deterministic.
   //
-  // AI locked off (`NEXTLY_AI=off`, or the config's `ai: "off"`) stops a start
-  // that configures an AI-providing plugin, here and before anything else, so
-  // the plugin's `setup` and `init` never run and it registers nothing.
+  // AI turned off (`NEXTLY_AI=off`, or the config's `ai: "off"`) turns each
+  // AI-providing plugin off here, before anything else, so its `init` never
+  // runs and it registers nothing, while what it declares keeps the schema.
+  // One providing AI with a `setup` is refused whatever the lock says.
   const aiLock = aiLockSnapshot(config);
-  refuseAIPluginsUnderLock(config.plugins ?? [], aiLock);
+  const declaredPlugins = aiPluginsForStart(config.plugins ?? [], aiLock);
 
   // The consent is read once, here, from the config as the app passed it,
   // and held as a frozen copy: the re-resolution below runs against the SAME
@@ -3960,7 +3962,7 @@ export async function resolveBootPlugins(config: NextlyServiceConfig): Promise<{
   // reaches the record the transformed list is judged against, or the app's
   // own definitions.
   const { plugins: resolvedPlugins, preSetup } = resolveDeclaredPlugins(
-    config.plugins ?? [],
+    declaredPlugins,
     { coreVersion: getCoreVersion(), consent: pluginConsent }
   );
   const resolvedConfig = setupTransformerInput(config, resolvedPlugins);
@@ -3999,15 +4001,28 @@ export async function resolveBootPlugins(config: NextlyServiceConfig): Promise<{
   // The published hook-point map is rewritten by the same call, and the
   // boot's schema folding receives this list, so a transformer-added plugin's
   // collections and singles fold exactly like a declared plugin's.
-  const transformed = resolveTransformedPlugins(setupConfig, {
-    coreVersion: getCoreVersion(),
-    consent: pluginConsent,
-    declared: preSetup,
-  });
-  // A `setup` transformer can add a plugin; the final list is checked against
-  // the lock as it stood before any `setup` ran, before any plugin's `init`,
-  // so one it added that provides AI is refused as a declared one is.
-  refuseAIPluginsUnderLock(transformed.config.plugins ?? [], aiLock);
+  //
+  // A `setup` transformer can add a plugin, so the list it returns is judged
+  // against the lock as it stood before any `setup` ran, and BEFORE it is
+  // resolved: one it added that provides AI is turned off as a declared one
+  // is, so the hook points and grants resolution publishes never count it.
+  const transformed = resolveTransformedPlugins(
+    {
+      ...setupConfig,
+      plugins: aiPluginsForStart(setupConfig.plugins ?? [], aiLock),
+    },
+    {
+      coreVersion: getCoreVersion(),
+      consent: pluginConsent,
+      declared: preSetup,
+    }
+  );
+  // Said once per start, from the final list: AI is turned off, and which
+  // plugins stay quiet for it.
+  const aiNotice = aiQuietNotice(transformed.config.plugins, aiLock);
+  if (aiNotice !== undefined) {
+    maskingServiceLogger(config.logger ?? consoleLogger).info(aiNotice);
+  }
   // The unmatched-consent warnings are judged against the FINAL list — the
   // configuration that actually runs and receives the grants. Judged on the
   // pre-transform list, a `setup` transformer removing a listed plugin

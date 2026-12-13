@@ -254,25 +254,21 @@ export function describeAIContract(dialect: TestDialect): void {
           recordAITasks([]);
         });
 
-        it("stops a start with the AI provider, reports turned off for the whole boot of one without, and keeps every setting for the next start", async () => {
+        it("starts with the AI provider quiet, reports turned off for the whole boot, and keeps every setting for the next start", async () => {
           const ai = stubAI();
           const before = structuredClone(ai.settings);
           process.env[AI_LOCK_VARIABLE] = "off";
-          // With the provider in the config, the start itself is refused, and
-          // the provider is never asked anything.
-          const stopped = await boot(dialect, [ai.plugin]).then(
-            async site => {
-              await site.destroy();
-              return undefined;
-            },
-            (error: unknown) => error
-          );
-          expect(
-            NextlyError.is(stopped) ? stopped.logContext : stopped
-          ).toMatchObject({
-            reason: "ai-plugin-while-ai-off",
-            switch: `${AI_LOCK_VARIABLE}=off`,
-          });
+          // With the provider in the config, the site starts and the provider
+          // stays quiet: it is never asked anything.
+          const quiet = await boot(dialect, [ai.plugin]);
+          try {
+            expect(
+              await quiet.nextly.ai.status({ user: { id: ownerOf(quiet) } })
+            ).toMatchObject({ configured: false, reason: "turned-off" });
+            expect(ai.asked).toEqual([]);
+          } finally {
+            await quiet.destroy();
+          }
 
           // Without it, the site starts with AI turned off for the whole boot.
           const locked = await boot(dialect, []);

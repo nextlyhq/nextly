@@ -70,6 +70,8 @@ Each start reads the tasks of the plugins that start. A start is refused, naming
 - a task has no `output` shape;
 - a task's `role` is missing or isn't one of the five.
 
+A plugin that provides AI (`provides: ["ai"]`) can't have a `setup` function, and every start refuses one that does, with AI on or off: while AI is turned off that plugin stays quiet and none of its code runs, so it declares its collections, permissions, services and schema in `contributes`.
+
 A plugin turned off (`enabled: false`) or removed from the configuration takes its tasks with it: at the next start, and in development as soon as the configuration reloads, when its tasks stop being listed or run (turning it on again in the same session brings them back). A run naming one of them is refused as an unknown task.
 
 ## When a task runs

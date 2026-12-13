@@ -9,6 +9,8 @@
  * answer; the AI package and anything else that must stay off with AI read
  * it here rather than reading the environment again. It removes nothing: the
  * provider and its settings stay as they were, and core simply stops asking.
+ * A site whose config lists a plugin providing AI still starts, with that
+ * plugin quiet (`aiPluginsForStart`).
  *
  * @module domains/ai/ai-switch
  */
@@ -45,7 +47,7 @@ function aiLockSource({
 /**
  * The lock's sources as they stand now, copied: the variable's value and the
  * configuration's setting. A start takes it once, before any plugin's `setup`
- * runs, and every refusal after reads this copy, so a `setup` that changes
+ * runs, and every check after reads this copy, so a `setup` that changes
  * the environment cannot lift the lock for a plugin it adds.
  */
 export function aiLockSnapshot(
@@ -63,48 +65,96 @@ export function aiLockedOff(sources: AILockSources): boolean {
   return aiLockSource(sources) !== null;
 }
 
-/** A plugin as the lock reads it: its name and what it provides. */
+/** A plugin as the lock reads it: its name, what it provides, its switch and its `setup`. */
 export interface LockedPlugin {
   name: string;
   provides?: readonly string[];
+  enabled?: boolean;
+  setup?: unknown;
+}
+
+/** Whether `plugin` lists the AI capability in `provides`. */
+function providesAI(plugin: LockedPlugin): boolean {
+  return (plugin.provides ?? []).includes(AI_CAPABILITY);
+}
+
+/** The setting that turned AI off, as a site owner writes it. */
+function lockSetting(source: "environment" | "configuration"): string {
+  return source === "environment"
+    ? `${AI_LOCK_VARIABLE}=${AI_LOCK_OFF}`
+    : `ai: "${AI_LOCK_OFF}" in the Nextly config`;
+}
+
+/** Each name quoted, joined with "and". */
+function quoted(names: readonly string[]): string {
+  return names.map(name => `"${name}"`).join(" and ");
 }
 
 /**
- * Stops a start that configures an AI-providing plugin while AI is locked
- * off, naming the plugin and the switch that set the lock.
+ * Refuses a plugin that provides AI and has a `setup` function, whether AI is
+ * on or off. While AI is off such a plugin stays quiet and none of its code
+ * runs, `setup` included, so anything it adds to the schema has to be
+ * declared in `contributes`, where core reads it without running it: a
+ * schema that came from `setup` would vanish the moment AI is turned off.
+ */
+function refuseAIPluginsWithSetup(plugins: readonly LockedPlugin[]): void {
+  const named = plugins
+    .filter(plugin => providesAI(plugin) && plugin.setup !== undefined)
+    .map(plugin => plugin.name);
+  if (named.length === 0) return;
+  const [who, provide, have] =
+    named.length === 1
+      ? ["Plugin", "provides", "has"]
+      : ["Plugins", "provide", "have"];
+  throw resolutionError(
+    "ai-plugin-with-setup",
+    `${who} ${quoted(named)} ${provide} AI and ${have} a \`setup\` function, which a plugin providing AI may not have: it declares what it adds to the site in \`contributes\`.`,
+    { plugins: named }
+  );
+}
+
+/**
+ * The plugin list a start goes on with. A plugin providing AI with a `setup`
+ * function is refused whatever the lock says (`refuseAIPluginsWithSetup`).
+ * While AI is turned off, every other plugin providing AI comes back as a
+ * copy turned off (`enabled: false`): core runs none of its code, so it
+ * registers no page, route, task, hook or service and makes no request, while
+ * what it declares in `contributes` stays, so the schema, its tables and its
+ * saved settings are the same either way. Every other plugin is returned as
+ * the same object.
  *
  * Called where a plugin list is resolved, before any plugin's `setup` or
  * `init` runs, and again over the list the `setup` transformers return, so a
- * refused plugin registers no task, permission or route and makes no request.
- * A plugin turned off (`enabled: false`) is refused too: its `setup` still
- * runs at a start, which keeps the schema the same either way, so leaving it
- * alone would run an AI plugin's code while AI is off. A plugin providing
- * nothing AI is unaffected.
+ * plugin one of them adds is turned off as a declared one is.
  */
-export function refuseAIPluginsUnderLock(
+export function aiPluginsForStart<P extends LockedPlugin>(
+  plugins: readonly P[],
+  sources: AILockSources
+): P[] {
+  refuseAIPluginsWithSetup(plugins);
+  if (aiLockSource(sources) === null) return [...plugins];
+  return plugins.map(plugin =>
+    providesAI(plugin) ? { ...plugin, enabled: false } : plugin
+  );
+}
+
+/**
+ * The one line a start logs while AI is turned off and its plugins include
+ * one providing AI: which setting turned AI off, and which plugins stay quiet.
+ * Undefined when there is nothing to say.
+ */
+export function aiQuietNotice(
   plugins: readonly LockedPlugin[],
   sources: AILockSources
-): void {
+): string | undefined {
   const source = aiLockSource(sources);
-  if (source === null) return;
-  const providing = plugins
-    .filter(plugin => (plugin.provides ?? []).includes(AI_CAPABILITY))
-    .map(plugin => plugin.name);
-  if (providing.length === 0) return;
-  const by =
-    source === "environment"
-      ? `${AI_LOCK_VARIABLE}=${AI_LOCK_OFF}`
-      : `ai: "${AI_LOCK_OFF}" in the Nextly config`;
-  const named = providing.map(name => `"${name}"`).join(" and ");
-  throw resolutionError(
-    "ai-plugin-while-ai-off",
-    `AI is turned off for this site by ${by}, and ${named} ${
-      providing.length === 1 ? "provides" : "provide"
-    } AI, so the site does not start. Remove ${
-      providing.length === 1 ? "it" : "them"
-    } from the config's plugins, or turn AI back on where ${by} is set.`,
-    { plugins: providing, switch: by }
-  );
+  const named = plugins.filter(providesAI).map(plugin => plugin.name);
+  if (source === null || named.length === 0) return undefined;
+  const one = named.length === 1;
+  const own = one ? "its" : "their";
+  return `AI is turned off for this site by ${lockSetting(source)}, so ${quoted(
+    named
+  )} ${one ? "stays" : "stay"} quiet: ${own} pages, permissions, tasks, routes and requests are off; ${own} settings and data are kept.`;
 }
 
 const globalForAILock = globalThis as unknown as {
