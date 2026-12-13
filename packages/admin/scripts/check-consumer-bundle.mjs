@@ -259,10 +259,39 @@ function pushedArray(program, code) {
 
 function flatten(elements, into = []) {
   for (const element of elements) {
-    if (element?.type === "ArrayExpression") flatten(element.elements, into);
+    const list =
+      element?.type === "ArrayExpression" ? element : strictModuleList(element);
+    if (list) flatten(list.elements, into);
     else into.push(element);
   }
   return into;
+}
+
+/**
+ * The list of ids and factories a strict-mode wrapper returns, or null for any
+ * other node.
+ *
+ * Since Next.js 16.5 Turbopack writes the modules of strict code as a call of
+ * a function holding only the `"use strict"` directive and the return of their
+ * list, `(() => { "use strict"; return [id, factory, …]; })()`, where it wrote
+ * the list's elements before, so the directive covers those factories alone.
+ * Anything more in the function is not this form and stays an element, which
+ * `readChunk` refuses.
+ */
+function strictModuleList(node) {
+  if (node?.type !== "CallExpression" || node.arguments.length > 0) return null;
+  let callee = node.callee;
+  while (callee.type === "ParenthesizedExpression") callee = callee.expression;
+  if (!FUNCTIONS.has(callee.type) || callee.body?.type !== "BlockStatement") {
+    return null;
+  }
+  const statements = callee.body.body.filter(statement => !statement.directive);
+  const [only] = statements;
+  return statements.length === 1 &&
+    only.type === "ReturnStatement" &&
+    only.argument?.type === "ArrayExpression"
+    ? only.argument
+    : null;
 }
 
 /**

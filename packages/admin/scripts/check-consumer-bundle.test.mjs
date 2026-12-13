@@ -294,6 +294,36 @@ describe("readChunk", () => {
       /no source map/
     );
   });
+
+  // Turbopack 16.5 writes strict modules as a call returning their list,
+  // ahead of the chunk's other modules. The factories inside it are read as
+  // the ones beside it are, with their sources.
+  it("reads the factories a strict-mode wrapper returns, and those after it", () => {
+    const strict =
+      `${PUSH}(()=>{"use strict";return[21,e=>{let alpha=1;let beta=2;e.s(["a",0,alpha])}]})(),` +
+      `22,e=>{let gamma=3;let delta=4;e.s(["g",0,gamma])}]);`;
+    const read = readChunk(
+      "static/chunks/s.js",
+      strict,
+      mapFor(strict, sources, [
+        ...offsetsOf(strict, "alpha").map(at => [at, 0]),
+        ...offsetsOf(strict, "beta").map(at => [at, 0]),
+        ...offsetsOf(strict, "gamma").map(at => [at, 1]),
+        ...offsetsOf(strict, "delta").map(at => [at, 1]),
+      ])
+    );
+    expect(read.factories.map(factory => factory.ids)).toEqual([[21], [22]]);
+    expect([...read.factories[0].sources]).toEqual([
+      "app/node_modules/@nextlyhq/admin/dist/a-AAAAAAAA.mjs",
+    ]);
+  });
+
+  it("refuses a wrapper that does more than return the list", () => {
+    const more = `${PUSH}(()=>{"use strict";self.x=1;return[21,e=>{}]})()]);`;
+    expect(() =>
+      readChunk("static/chunks/m.js", more, mapFor(more, [], []))
+    ).toThrow(/something other than a module factory/);
+  });
 });
 
 // ---------------------------------------------------------------------------
