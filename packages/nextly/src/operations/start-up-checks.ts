@@ -21,7 +21,6 @@ import { SLUG_PATTERN } from "../shared/slug-pattern";
 
 import {
   DOORS,
-  mayWrite,
   RISK_LEVELS,
   SHARED_EXIT_CODES,
   type OperationDefinition,
@@ -200,6 +199,20 @@ export function isStoredPermission(name: string): boolean {
 
 function isObject(value: unknown): value is object {
   return typeof value === "object" && value !== null;
+}
+
+/**
+ * Whether a run of `op` may change anything: a level above `read`, or a rule that raises its level.
+ * A plain read changes nothing, so it has no plan and no dry run of its own, and the command line
+ * opens its database read-only. The one answer the list's checks and the command line's runner
+ * both read.
+ */
+export function mayWrite(
+  op: Pick<OperationDefinition, "level" | "raise">
+): boolean {
+  return (
+    op.level !== "read" || (Array.isArray(op.raise) && op.raise.some(isObject))
+  );
 }
 
 /** Core, or a plugin with a name: nothing else may register an operation. */

@@ -75,13 +75,9 @@ import { createCliAdapter, openDryRunAdapter } from "../../cli/utils/adapter";
 import { databaseEnvOrThrow } from "../../cli/utils/command-prerequisites";
 import { loadConfig } from "../../cli/utils/config-loader";
 import { getEventBus } from "../../events/event-bus";
-import {
-  mayWrite,
-  type Door,
-  type OperationDefinition,
-  type OperationPlan,
-} from "../definition";
+import type { Door, OperationDefinition, OperationPlan } from "../definition";
 import { assembleOperationList, type OperationList } from "../list";
+import { mayWrite } from "../start-up-checks";
 
 import { SITE_ACTIVITY_LOG } from "./activity";
 import { LOCAL_AND_DEPLOY_APPROVALS } from "./approval";
@@ -288,63 +284,8 @@ async function commandOutcome(
   const found = doorOf(operation, globals.site);
   if ("outcome" in found) return found.outcome;
   const { door } = found;
-  const target = (): DocumentTarget =>
-    documentTargetOf(door, runDatabaseTarget());
   try {
-    // Read before anything else is: input that can't be taken ends the run here.
-    const input = commandInput(command);
-    const operations = await list();
-    const loaded = await loadConfig({
-      configPath: globals.config,
-      cwd: globals.cwd,
-      // A run reads the app's entities: with no configuration file it refuses rather than act
-      // on none.
-      missing: "refuse",
-    });
-    const database = databaseEnvOrThrow();
-    // The gate's refusal comes back here, to be written in the run's own outcome.
-    throwGateRefusals();
-    const dryRun = command.opts<{ dryRun?: boolean }>().dryRun === true;
-    // A run that changes nothing, a dry run or a plain read, opens the database read-only and
-    // starts the site as stored: a full start may write (in development it syncs the schema).
-    const readOnly = dryRun || !mayWrite(operation);
-    // The gate settles who the run acts as at this first connection, or ends the run.
-    const adapter = await openFor(database, readOnly);
-    try {
-      const gate = runGateAnswer();
-      const caller = localCaller(adapter, gate, loaded.config);
-      const actor: DocumentActor = {
-        person: gate.kind === "person" ? gate.person.name : null,
-      };
-      const request = {
-        operation: operation.id,
-        input,
-        door,
-        caller,
-        dryRun,
-      };
-      // The input, the door and the person's permission, before the site's services start:
-      // a full start may write (in development it syncs the schema), and a run refused here
-      // must change nothing.
-      const refused = await operations.check(request);
-      const ask = () =>
-        operations.run(request, {
-          approval: LOCAL_AND_DEPLOY_APPROVALS,
-          site: LOCAL_SITE,
-          activity: SITE_ACTIVITY_LOG,
-        });
-      // A run that changes nothing, and a run those checks refuse, start plan-only: neither
-      // changes anything, and the refused run still reaches the run path, which refuses it the
-      // same way and records it in the Activity log.
-      const planOnly = readOnly || refused !== undefined;
-      const outcome = withConsentRefusal(
-        await bootedFor(operation, loaded, adapter, globals, planOnly, ask)
-      );
-      if (outcome.plan !== undefined) keepPlan(outcome.plan);
-      return renderedOutcome(outcome, target(), actor);
-    } finally {
-      await adapter.disconnect().catch(() => {});
-    }
+    return await siteOutcome(list, operation, command, door, keepPlan);
   } catch (error) {
     return {
       // The gate refuses until something named is fixed: exit 2, as it ends any other run.
@@ -353,8 +294,84 @@ async function commandOutcome(
         : RUN_EXIT_CODES.failed,
       result: null,
       errors: [error],
-      target: target(),
+      target: runTarget(door),
     };
+  }
+}
+
+/** The run's target as the document names it: `door`, and the database this run reads. */
+function runTarget(door: Door): DocumentTarget {
+  return documentTargetOf(door, runDatabaseTarget());
+}
+
+/**
+ * Runs `operation`, which works on the site's data, for the parsed `command` through `door`: its
+ * input, the app's configuration, the database opened as a run of its kind opens it (where the
+ * gate settles who the run acts as), and the run path as that person, with the site started on
+ * the same connection. Throws what ends the run before the run path answers, for
+ * `commandOutcome` to write as the run's outcome.
+ */
+async function siteOutcome(
+  list: () => Promise<OperationList>,
+  operation: OperationDefinition,
+  command: Command,
+  door: Door,
+  keepPlan: (plan: OperationPlan) => void
+): Promise<RunOutcome<unknown>> {
+  const globals = command.optsWithGlobals<GlobalOptions & { site?: string }>();
+  // Read before anything else is: input that can't be taken ends the run here.
+  const input = commandInput(command);
+  const operations = await list();
+  const loaded = await loadConfig({
+    configPath: globals.config,
+    cwd: globals.cwd,
+    // A run reads the app's entities: with no configuration file it refuses rather than act
+    // on none.
+    missing: "refuse",
+  });
+  const database = databaseEnvOrThrow();
+  // The gate's refusal comes back here, to be written in the run's own outcome.
+  throwGateRefusals();
+  const dryRun = command.opts<{ dryRun?: boolean }>().dryRun === true;
+  // A run that changes nothing, a dry run or a plain read, opens the database read-only and
+  // starts the site as stored: a full start may write (in development it syncs the schema).
+  const readOnly = dryRun || !mayWrite(operation);
+  // The gate settles who the run acts as at this first connection, or ends the run.
+  const adapter = await openFor(database, readOnly);
+  try {
+    const gate = runGateAnswer();
+    const caller = localCaller(adapter, gate, loaded.config);
+    const actor: DocumentActor = {
+      person: gate.kind === "person" ? gate.person.name : null,
+    };
+    const request = {
+      operation: operation.id,
+      input,
+      door,
+      caller,
+      dryRun,
+    };
+    // The input, the door and the person's permission, before the site's services start:
+    // a full start may write (in development it syncs the schema), and a run refused here
+    // must change nothing.
+    const refused = await operations.check(request);
+    const ask = () =>
+      operations.run(request, {
+        approval: LOCAL_AND_DEPLOY_APPROVALS,
+        site: LOCAL_SITE,
+        activity: SITE_ACTIVITY_LOG,
+      });
+    // A run that changes nothing, and a run those checks refuse, start plan-only: neither
+    // changes anything, and the refused run still reaches the run path, which refuses it the
+    // same way and records it in the Activity log.
+    const planOnly = readOnly || refused !== undefined;
+    const outcome = withConsentRefusal(
+      await bootedFor(operation, loaded, adapter, globals, planOnly, ask)
+    );
+    if (outcome.plan !== undefined) keepPlan(outcome.plan);
+    return renderedOutcome(outcome, runTarget(door), actor);
+  } finally {
+    await adapter.disconnect().catch(() => {});
   }
 }
 

@@ -466,22 +466,6 @@ export interface OperationDefinition<
 }
 
 /**
- * Whether a run of `op` may change anything: a level above `read`, or a rule
- * that raises its level. A plain read changes nothing, so it has no plan and
- * no dry run of its own, and the command line opens its database read-only.
- * The one answer the list's checks and the command line's runner both read.
- */
-export function mayWrite(
-  op: Pick<OperationDefinition, "level" | "raise">
-): boolean {
-  return (
-    op.level !== "read" ||
-    (Array.isArray(op.raise) &&
-      op.raise.some(rule => typeof rule === "object" && rule !== null))
-  );
-}
-
-/**
  * Declares an operation. It returns the declaration unchanged: its job is to
  * infer the input and output types from the schemas, so the examples and the
  * raise rules are checked against them.
