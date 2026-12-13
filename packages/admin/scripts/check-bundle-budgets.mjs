@@ -359,6 +359,12 @@ export const KEPT_OUT_OF_SHELL = [
   "src/components/features/media-library/MediaPickerDialog",
   "src/components/field-ui/",
   "src/components/ui/table/data-table/",
+  // How a past version is paired for comparison, and the versions API it
+  // asks: the history panel and the comparison page load them. The shell
+  // reads only the history panel's address keys (`history-address.ts`),
+  // which import neither.
+  "src/components/features/versions/version-pairing",
+  "src/services/versionApi",
 ];
 
 /**
