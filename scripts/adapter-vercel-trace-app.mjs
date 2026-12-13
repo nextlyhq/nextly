@@ -60,7 +60,7 @@ const PEER_SUBPATH = `${PEER}/db-connections`;
  */
 
 /** @returns {Manifest[]} every package manifest in the workspace. */
-function workspaceManifests(root) {
+export function workspaceManifests(root) {
   const packages = join(root, "packages");
   return readdirSync(packages).flatMap(dir => {
     const path = join(packages, dir, "package.json");
@@ -93,7 +93,10 @@ function workspaceDependencies(adapter, manifests) {
     .filter(([, spec]) => spec.startsWith("workspace:"))
     .map(([name]) => {
       const found = manifests.find(m => m.name === name);
-      if (!found) throw new Error(`${adapter.name} depends on ${name}, which is not in the workspace`);
+      if (!found)
+        throw new Error(
+          `${adapter.name} depends on ${name}, which is not in the workspace`
+        );
       return found;
     });
 }
@@ -109,12 +112,15 @@ export function packagesToPack(manifests) {
   if (adapters.length === 0) {
     // An empty set writes an app that imports nothing and passes, having
     // checked no adapter at all.
-    throw new Error(`No published package declares ${PEER} as a peer, so there is nothing to check.`);
+    throw new Error(
+      `No published package declares ${PEER} as a peer, so there is nothing to check.`
+    );
   }
   const all = new Map();
   for (const adapter of adapters) {
     all.set(adapter.name, adapter);
-    for (const dep of workspaceDependencies(adapter, manifests)) all.set(dep.name, dep);
+    for (const dep of workspaceDependencies(adapter, manifests))
+      all.set(dep.name, dep);
   }
   return [...all.values()];
 }
@@ -152,7 +158,8 @@ function writeApp(root, appDir, packDir) {
   const adapters = adaptersWithPeer(manifests);
   const tarball = manifest => {
     const path = resolve(packDir, tarballName(manifest));
-    if (!existsSync(path)) throw new Error(`${path} is missing: pack ${manifest.dir} first.`);
+    if (!existsSync(path))
+      throw new Error(`${path} is missing: pack ${manifest.dir} first.`);
     return `file:${path}`;
   };
 
@@ -184,7 +191,10 @@ function writeApp(root, appDir, packDir) {
   writeFileSync(
     join(appDir, "next.config.mjs"),
     `export default ${JSON.stringify(
-      { output: "standalone", serverExternalPackages: adapters.map(a => a.name) },
+      {
+        output: "standalone",
+        serverExternalPackages: adapters.map(a => a.name),
+      },
       null,
       2
     )};\n`
@@ -220,28 +230,45 @@ function isInside(path, dir) {
  * route's own import reaches it: from the route's traced files.
  */
 function adapterDirIn(deployment, appDir, adapter) {
-  const trace = join(appDir, ".next", "server", "app", routeOf(adapter), "page.js.nft.json");
+  const trace = join(
+    appDir,
+    ".next",
+    "server",
+    "app",
+    routeOf(adapter),
+    "page.js.nft.json"
+  );
   if (!existsSync(trace)) {
-    throw new Error(`${trace} is missing: the build did not trace the ${routeOf(adapter)} route.`);
+    throw new Error(
+      `${trace} is missing: the build did not trace the ${routeOf(adapter)} route.`
+    );
   }
   const { files } = JSON.parse(readFileSync(trace, "utf8"));
   const suffix = `/node_modules/${adapter.name}/package.json`;
   const manifest = files.find(file => file.endsWith(suffix));
   // The fixture has to reach the mechanism: a route whose trace never took
   // in the adapter would check nothing below.
-  if (!manifest) throw new Error(`The ${routeOf(adapter)} route's trace does not include ${adapter.name}.`);
+  if (!manifest)
+    throw new Error(
+      `The ${routeOf(adapter)} route's trace does not include ${adapter.name}.`
+    );
   // Trace entries are relative to the route's compiled file; the standalone
   // copy keeps the same layout under its root.
   const inApp = relative(resolve(appDir), resolve(dirname(trace), manifest));
   if (inApp.startsWith("..") || isAbsolute(inApp)) {
-    throw new Error(`${adapter.name} was traced from outside the app, at ${manifest}.`);
+    throw new Error(
+      `${adapter.name} was traced from outside the app, at ${manifest}.`
+    );
   }
   return dirname(join(deployment, inApp));
 }
 
 function verify(root, appDir) {
   const standalone = join(appDir, ".next", "standalone");
-  if (!existsSync(standalone)) throw new Error(`${standalone} is missing: run \`next build\` in ${appDir} first.`);
+  if (!existsSync(standalone))
+    throw new Error(
+      `${standalone} is missing: run \`next build\` in ${appDir} first.`
+    );
 
   // A sibling of the app, not inside it: from inside, Node's resolution walks
   // up into the app's full node_modules and finds every package, traced or
@@ -259,21 +286,29 @@ function verify(root, appDir) {
     try {
       found = require.resolve(PEER_SUBPATH);
     } catch (error) {
-      failures.push(`${adapter.name}: ${PEER_SUBPATH} does not resolve from the deployed adapter (${error.code ?? error.message}).`);
+      failures.push(
+        `${adapter.name}: ${PEER_SUBPATH} does not resolve from the deployed adapter (${error.code ?? error.message}).`
+      );
       continue;
     }
     // The isolation control: a file resolved from outside the copy proves
     // only that the machine has it, not that the deployment does.
     if (!isInside(found, deployment)) {
-      failures.push(`${adapter.name}: ${PEER_SUBPATH} resolved to ${found}, outside the deployment copy.`);
+      failures.push(
+        `${adapter.name}: ${PEER_SUBPATH} resolved to ${found}, outside the deployment copy.`
+      );
       continue;
     }
     const attach = require(found).attachDatabasePool;
     if (typeof attach !== "function") {
-      failures.push(`${adapter.name}: ${PEER_SUBPATH} loaded, but has no attachDatabasePool.`);
+      failures.push(
+        `${adapter.name}: ${PEER_SUBPATH} loaded, but has no attachDatabasePool.`
+      );
       continue;
     }
-    console.log(`${adapter.name}: ${PEER_SUBPATH} resolves inside the deployment and exports attachDatabasePool.`);
+    console.log(
+      `${adapter.name}: ${PEER_SUBPATH} resolves inside the deployment and exports attachDatabasePool.`
+    );
   }
   rmSync(deployment, { recursive: true, force: true });
   if (failures.length > 0) {
@@ -286,7 +321,8 @@ if (isCliEntry(import.meta.url)) {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const [first, second] = process.argv.slice(2);
   if (first === "--packages") {
-    for (const m of packagesToPack(workspaceManifests(root))) console.log(join("packages", m.dir));
+    for (const m of packagesToPack(workspaceManifests(root)))
+      console.log(join("packages", m.dir));
   } else if (first === "--verify" && second) {
     verify(root, resolve(second));
   } else if (first && second && !first.startsWith("--")) {
