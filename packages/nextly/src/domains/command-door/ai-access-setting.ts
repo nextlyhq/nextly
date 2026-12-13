@@ -25,7 +25,7 @@ import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import type { RequestActor } from "../../auth/request-actor";
 import { NextlyError } from "../../errors/nextly-error";
-import { aiLockedBy } from "../ai/ai-switch";
+import { aiLockRecorded, aiLockedBy } from "../ai/ai-switch";
 import type { MetaService } from "../meta/services/meta-service";
 
 import {
@@ -43,16 +43,6 @@ import {
 /** The switch holding the level at Off on this site now, or null. */
 function currentLock(): AIAccessLock | null {
   return aiAccessLockOf(aiLockedBy());
-}
-
-/**
- * Whether a boot has decided the AI lock, as `recordAILock` in
- * `domains/ai/ai-switch` keeps it on `globalThis`. Before one has, the
- * config's `ai: "off"` is not known yet: only the environment can be read.
- */
-function aiLockDecided(): boolean {
-  const record = globalThis as { __nextly_aiLockedOff?: boolean };
-  return record.__nextly_aiLockedOff !== undefined;
 }
 
 /**
@@ -84,7 +74,7 @@ export async function effectiveAIAccessLevel(
 ): Promise<Pick<AIAccessState, "level" | "lockedBy">> {
   const lockedBy = currentLock();
   const { level } =
-    lockedBy === null && aiLockDecided()
+    lockedBy === null && aiLockRecorded()
       ? await readAIAccess(meta)
       : aiAccessStateOf(null, lockedBy);
   return { level, lockedBy };
