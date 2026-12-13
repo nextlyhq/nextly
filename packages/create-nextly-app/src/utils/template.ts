@@ -12,10 +12,12 @@ import { EXACT_VERSION } from "../lib/exact-version";
 import { nextlySource, type NextlySource } from "../lib/nextly-release";
 import { packageVersion } from "../lib/package-version";
 import { getAvailableTemplateNames } from "../lib/templates";
+import type { Host } from "../plan/values";
 // The one source of the Next.js and React versions a project declares.
 import { SUPPORTED_RANGES, scaffoldRange } from "../supported-versions";
 import type {
   DatabaseConfig,
+  DatabaseType,
   PackageManager,
   ProjectApproach,
   ProjectType,
@@ -1183,7 +1185,34 @@ const PINNED_VERSIONS: Record<string, string> = {
   // that serves a request needs it: a production install omitting dev
   // dependencies never downloads it.
   esbuild: "^0.28.1",
+  // Dependencies
+  // Vercel's function helpers, for a project on Vercel with PostgreSQL or
+  // MySQL (see `hostingDependencies`). One major, inside the range the
+  // PostgreSQL and MySQL adapters accept as their optional peer; a test holds
+  // it there, so a widened or bumped range cannot leave the adapters' peer.
+  "@vercel/functions": "^4",
 };
+
+/**
+ * The packages a project needs for where it will run, as name and range: the
+ * one rule a fresh scaffold's package.json and the install into an existing
+ * app both read, so the two cannot disagree.
+ *
+ * On Vercel with PostgreSQL or MySQL that is `@vercel/functions`. The adapter
+ * hands its pool to `attachDatabasePool`, which keeps a function instance
+ * alive until its idle connections have closed rather than suspending it with
+ * them open; without the package the adapter only warns and relies on its
+ * short idle timeout. SQLite has no pool to attach, and another host, or one
+ * not chosen yet, needs nothing.
+ */
+export function hostingDependencies(
+  host: Host | undefined,
+  databaseType: DatabaseType
+): Record<string, string> {
+  if (host !== "vercel") return {};
+  if (databaseType !== "postgresql" && databaseType !== "mysql") return {};
+  return { "@vercel/functions": PINNED_VERSIONS["@vercel/functions"] };
+}
 
 /**
  * Dev dependencies a project needs so the dev server and the CLI can read
@@ -1310,7 +1339,13 @@ export async function generatePackageJson(
    * than what its templates ship — see {@link projectHasSearchIndexScript}. Omitting it means
    * "there is no project on disk to ask", and no search step is emitted.
    */
-  targetDir?: string
+  targetDir?: string,
+  /**
+   * Where the site will run, which adds what that host needs (see
+   * {@link hostingDependencies}). Left out, the host is not known and nothing
+   * is added.
+   */
+  host?: Host
 ): Promise<string> {
   // Plugins are a publishable library, not an app — different package.json.
   if (projectType === "plugin") {
@@ -1375,6 +1410,10 @@ export async function generatePackageJson(
   // version visible and correct from day one. Must match
   // scripts/drizzle-version.cjs.
   dependencies["drizzle-orm"] = "1.0.0-rc.4";
+
+  // What the host needs, from the rule the existing-app install reads too.
+  // Added under yalc as well: these come from the registry, not Nextly.
+  Object.assign(dependencies, hostingDependencies(host, database.type));
 
   // DB drivers are regular deps of their respective adapter packages and
   // will be installed as transitive deps. No need to list them here.
@@ -1917,6 +1956,11 @@ export interface CopyTemplateOptions {
    * default path's: this CLI's own release, or yalc with `useYalc`.
    */
   nextlySource?: NextlySource;
+  /**
+   * Where the site will run, from `--host` or the guided questions; it decides
+   * the hosting packages the project's package.json declares. Left out, none.
+   */
+  host?: Host;
 }
 
 /**
@@ -2141,7 +2185,9 @@ export async function copyTemplate(
     source,
     projectType,
     [baseDir, typeDir],
-    targetDir
+    targetDir,
+    // The hosting packages, read by the same rule as the existing-app install.
+    options.host
   );
   await fs.writeFile(
     path.join(targetDir, "package.json"),
