@@ -26317,9 +26317,11 @@ export class CollectionMutationService extends BaseService {
 
   /**
    * Take out of an entry the restore writes over what the write puts back
-   * whole: its rows in each language, its field groups and its many-to-many
-   * links. Its own row stays, and is written over (`overwriteRestoredRow`);
-   * its versions stay too.
+   * whole: its rows in each language the site keeps, its field groups and its
+   * many-to-many links. Its own row stays, and is written over
+   * (`overwriteRestoredRow`); its versions stay too, and so does a row in a
+   * language the site no longer configures, which a restore neither writes
+   * nor removes.
    */
   private async clearRestoreTarget(
     tx: TransactionContext,
@@ -26332,9 +26334,15 @@ export class CollectionMutationService extends BaseService {
       manyToManyFields: FieldDefinition[];
     }
   ): Promise<void> {
-    if (args.companionTableName !== null) {
+    const configured = (this.localization?.locales ?? []).map(
+      locale => locale.code
+    );
+    if (args.companionTableName !== null && configured.length > 0) {
       await tx.delete(args.companionTableName, {
-        and: [{ column: COMPANION_PARENT_COLUMN, op: "=", value: args.id }],
+        and: [
+          { column: COMPANION_PARENT_COLUMN, op: "=", value: args.id },
+          { column: COMPANION_LOCALE_COLUMN, op: "IN", value: configured },
+        ],
       });
     }
     if (this.fieldGroupDataService) {

@@ -2955,6 +2955,44 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     }
   );
 
+  it("leaves untouched the rows an entry keeps in a language the site no longer configures", async () => {
+    const t = await boot(dialect);
+    const id = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4cb3";
+    const entry = postInTwoLanguages(id);
+    expect(await restore(t, entry)).toEqual({ restored: true, id });
+    const translations = `${await tableOf(t, POSTS)}_locales`;
+    const rowsIn = (locale: string) =>
+      t.adapter.select<Record<string, unknown>>(translations, {
+        where: {
+          and: [
+            { column: "_parent", op: "=", value: id },
+            { column: "_locale", op: "=", value: locale },
+          ],
+        },
+      });
+    // A row in French, a language the site configured once and no longer does.
+    const [english] = await rowsIn("en");
+    const { id: _rowId, ...french } = english;
+    await t.adapter.insert(
+      translations,
+      {
+        ...french,
+        ...(_rowId === undefined
+          ? {}
+          : { id: "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5dc4" }),
+        _locale: "fr",
+        title: "Bonjour",
+      },
+      { returning: [] }
+    );
+
+    expect(await restore(t, entry)).toEqual({ restored: true, id });
+
+    expect(await rowsIn("fr")).toEqual([
+      expect.objectContaining({ title: "Bonjour" }),
+    ]);
+  });
+
   it("keeps the change time of a language given no translated values", async () => {
     const t = await boot(dialect);
     const id = "0f1a2b3c-4d5e-4f6a-9b7c-8d9e0f1a2b3c";
