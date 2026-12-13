@@ -138,10 +138,11 @@ export interface WrittenSiteArchive {
   /** What stayed home that the person should be told about. */
   readonly warnings: {
     /**
-     * Collections and Singles left out because the reader may not read them,
-     * by slug: only ever for a reader who is not trusted.
+     * Collections and Singles left out because the reader may not read them:
+     * only ever for a reader who is not trusted. By kind as well as slug,
+     * since a collection and a Single may share one.
      */
-    readonly unreadable: readonly string[];
+    readonly unreadable: readonly EntityRef[];
     /** Tables and columns kept home for want of a label. */
     readonly unlabelled: readonly UnlabelledWarning[];
     /** Media records whose file storage did not hold, by id. */
@@ -156,24 +157,32 @@ export interface WrittenSiteArchive {
  * every document, so nothing is kept for one.
  */
 interface Admitted {
-  add(slug: string, id: string): void;
-  /** The documents of `slug` the reader was given; `undefined` for all of them. */
-  of(slug: string): ReadonlySet<string> | undefined;
+  add(kind: EntityRef["kind"], slug: string, id: string): void;
+  /** The documents of one collection or Single the reader was given; `undefined` for all of them. */
+  of(kind: EntityRef["kind"], slug: string): ReadonlySet<string> | undefined;
 }
 
 function admittedFor(readAs: ReadAs): Admitted {
   if (readAs.overrideAccess) {
     return { add: () => undefined, of: () => undefined };
   }
-  const bySlug = new Map<string, Set<string>>();
+  // Keyed by kind and slug: a collection and a Single may share a slug.
+  const byEntity = new Map<string, Set<string>>();
+  const key = (kind: string, slug: string) => `${kind}:${slug}`;
   return {
-    add: (slug, id) => {
-      const ids = bySlug.get(slug) ?? new Set<string>();
+    add: (kind, slug, id) => {
+      const ids = byEntity.get(key(kind, slug)) ?? new Set<string>();
       ids.add(id);
-      bySlug.set(slug, ids);
+      byEntity.set(key(kind, slug), ids);
     },
-    of: slug => bySlug.get(slug) ?? new Set(),
+    of: (kind, slug) => byEntity.get(key(kind, slug)) ?? new Set(),
   };
+}
+
+/** A collection or a Single, by kind and slug. */
+export interface EntityRef {
+  readonly kind: "collection" | "single";
+  readonly slug: string;
 }
 
 /** How many entries one content read asks for. */
@@ -230,7 +239,7 @@ async function writeEntries(args: {
   readonly filter: ReturnType<typeof createOutgoingFilter>;
   readonly collections: RegistryRecord[];
   readonly redact: SnapshotRedaction | undefined;
-  readonly unreadable: string[];
+  readonly unreadable: EntityRef[];
   readonly admitted: Admitted;
 }): Promise<void> {
   const { source, writer } = args;
@@ -246,7 +255,8 @@ async function writeEntries(args: {
       table: collection.tableName,
       readAs: args.options.readAs,
       pageSize: ENTRY_PAGE,
-      refused: () => args.unreadable.push(collection.slug),
+      refused: () =>
+        args.unreadable.push({ kind: "collection", slug: collection.slug }),
     })) {
       const docs = page.docs;
       const ids = docs.map(doc => String(doc.id));
@@ -267,7 +277,7 @@ async function writeEntries(args: {
         redact: args.redact,
       });
       for (const doc of docs) {
-        args.admitted.add(collection.slug, String(doc.id));
+        args.admitted.add("collection", collection.slug, String(doc.id));
         const document = documentOf(
           doc,
           source.languages,
@@ -292,7 +302,7 @@ async function writeSingles(args: {
   readonly filter: ReturnType<typeof createOutgoingFilter>;
   readonly singles: RegistryRecord[];
   readonly redact: SnapshotRedaction | undefined;
-  readonly unreadable: string[];
+  readonly unreadable: EntityRef[];
   readonly admitted: Admitted;
 }): Promise<void> {
   const { source } = args;
@@ -301,10 +311,11 @@ async function writeSingles(args: {
       singles: source.singles,
       slug: single.slug,
       readAs: args.options.readAs,
-      refused: () => args.unreadable.push(single.slug),
+      refused: () =>
+        args.unreadable.push({ kind: "single", slug: single.slug }),
     });
     if (doc === undefined) continue;
-    args.admitted.add(single.slug, String(doc.id));
+    args.admitted.add("single", single.slug, String(doc.id));
     const document = documentOf(doc, source.languages, single.status === true);
     const drafts = await workingDraftsOf({
       db: source.db,
@@ -331,7 +342,7 @@ async function writeParts(
 ): Promise<{
   media: Awaited<ReturnType<typeof writeMediaParts>>;
   unlabelled: UnlabelledWarning[];
-  unreadable: string[];
+  unreadable: EntityRef[];
 }> {
   const { archives } = source.plugins;
   const filter = createOutgoingFilter({
@@ -373,7 +384,7 @@ async function writeParts(
   // Stored snapshots (pending changes, history) are judged field by field
   // for a reader who is not trusted, as their live reads are.
   const redact = snapshotRedaction(options.readAs);
-  const unreadable: string[] = [];
+  const unreadable: EntityRef[] = [];
   const admitted = admittedFor(options.readAs);
   const shared = {
     source,
@@ -393,9 +404,9 @@ async function writeParts(
     ] as const) {
       // A collection or Single the reader may not read has no history to
       // carry either.
-      for (const record of list.filter(
-        each => !unreadable.includes(each.slug)
-      )) {
+      const refused = (slug: string) =>
+        unreadable.some(each => each.kind === scopeKind && each.slug === slug);
+      for (const record of list.filter(each => !refused(each.slug))) {
         await writeVersionParts({
           db: source.db,
           dialect: source.dialect,
@@ -404,7 +415,7 @@ async function writeParts(
           scopeKind,
           slug: record.slug,
           redact,
-          entries: admitted.of(record.slug),
+          entries: admitted.of(scopeKind, record.slug),
         });
       }
     }

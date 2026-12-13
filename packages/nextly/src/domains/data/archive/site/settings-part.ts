@@ -17,6 +17,11 @@
  * part of the archive carries (below). A settings table added to core later
  * comes into the part by being labelled, with nothing here to change.
  *
+ * Plugins' own settings (`nextly_plugin_settings`) are among them: each row a
+ * plugin declared secret is labelled secret and stays home, and the rest are
+ * marked content, as every setting is that its table does not name as this
+ * site's.
+ *
  * @module domains/data/archive/site/settings-part
  */
 import { STORAGE_FORMAT } from "../../../../schemas/storage-format";
@@ -42,8 +47,6 @@ export const SETTINGS_CARRIED_ELSEWHERE: Readonly<Record<string, string>> = {
   permissions: "permissions travel with the roles that hold them",
   role_permissions: "permissions travel with the roles that hold them",
   role_inherits: "roles travel with the people they are given to",
-  nextly_plugin_settings:
-    "each plugin marks its own settings, and they travel with the plugin's data",
 };
 
 /** Whether a table holds any value labelled `settings`. */

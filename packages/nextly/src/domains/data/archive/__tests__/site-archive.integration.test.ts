@@ -320,6 +320,13 @@ async function boot(dialect: TestDialect): Promise<Site> {
   });
   await t.adapter.insert("nextly_plugin_settings", {
     owner: ARCHIVE_PLUGIN,
+    key: "greeting",
+    value: JSON.stringify("Welcome aboard"),
+    isSecret: false,
+    updatedAt: new Date(),
+  });
+  await t.adapter.insert("nextly_plugin_settings", {
+    owner: ARCHIVE_PLUGIN,
     key: "token",
     value: SEEDS.pluginSecretSetting,
     isSecret: true,
@@ -656,6 +663,13 @@ describeEachDialect("a site written as one .nextly file", dialect => {
       expect(read.warnings.unlabelled).toContainEqual(
         expect.objectContaining({ column: "scratch" })
       );
+      // A plugin's setting it did not declare secret moves with content.
+      const settings = read.json.get("settings/content.json") as {
+        tables: Record<string, Array<Record<string, unknown>>>;
+      };
+      expect(
+        settings.tables.nextly_plugin_settings?.map(row => row.key)
+      ).toEqual(["greeting"]);
     }
   });
 
@@ -713,7 +727,10 @@ describeEachDialect("a site written as one .nextly file", dialect => {
     expect([...journalHistory(read)]).toEqual([shown]);
     // What the person may not read at all is left out and named.
     expect(read.warnings.unreadable).toEqual(
-      expect.arrayContaining(["retired-ids", "saved-sections"])
+      expect.arrayContaining([
+        { kind: "collection", slug: "retired-ids" },
+        { kind: "collection", slug: "saved-sections" },
+      ])
     );
     expect(read.manifest.counts.entries).not.toHaveProperty("retired-ids");
   });
