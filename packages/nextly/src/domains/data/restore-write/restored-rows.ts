@@ -12,8 +12,9 @@ import {
   COMPANION_LOCALE_COLUMN,
   COMPANION_PARENT_COLUMN,
   COMPANION_STATUS_COLUMN,
+  COMPANION_UPDATED_AT_COLUMN,
 } from "../../i18n/companion-columns";
-import { companionContentStamp } from "../../i18n/runtime/companion-io";
+import { encodeStamp } from "../../i18n/runtime/companion-stamp-column";
 import {
   systemColumnDriverValue,
   type SupportedDialect,
@@ -50,9 +51,12 @@ export interface RestoredLanguageRow {
 
 /**
  * The entry's row in one language, with its status, change time, counter and
- * changer as that language's row held them. The counter and changer go
- * through an update, as a person's create writes the changer: the
- * translation table's own model does not declare those columns.
+ * changer as that language's row held them. The counter, changer and change
+ * time go through an update, as a person's create writes the changer: the
+ * translation table's own model does not declare those columns. The change
+ * time is written whether or not the language has translated values: the row
+ * is new, and a person's write keeps it back only so as not to move a
+ * translation's time on a change of status alone.
  */
 export async function insertRestoredLanguageRow(
   tx: TransactionContext,
@@ -72,18 +76,17 @@ export async function insertRestoredLanguageRow(
       [COMPANION_PARENT_COLUMN]: parentId,
       [COMPANION_LOCALE_COLUMN]: language.writeLocale,
       ...companionData,
-      ...companionContentStamp(
-        companionData,
-        language.companionTableName,
-        dialect,
-        restored.updatedAt
-      ),
     },
     {}
   );
   await tx.update(
     language.companionTableName,
     {
+      [COMPANION_UPDATED_AT_COLUMN]: encodeStamp(
+        restored.updatedAt,
+        language.companionTableName,
+        dialect
+      ),
       _revision: restored.revision,
       ...restoredChangerColumns(restored.changedBy),
       [CHANGED_AT_COLUMN]:

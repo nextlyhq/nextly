@@ -28,29 +28,73 @@ export interface SilentPasses {
   applyFieldAccess(data: Record<string, unknown>): Promise<void>;
 }
 
+/** Whether `value` is a plain record of named values, not a list or a date. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    !(value instanceof Date)
+  );
+}
+
+/** Whether a held value holds nothing a restore could remove. */
+function holdsNothing(value: unknown): boolean {
+  return (
+    value === null ||
+    value === undefined ||
+    (Array.isArray(value) && value.length === 0)
+  );
+}
+
 /**
- * What a restore over a document the target holds empties of it in one
- * language: each of `fieldNames` the held document has a value for that the
- * given values have none for, as null. The write puts the given document in
- * place of the held one, so those values are removed, and the field rules
- * judge the removal as a change to empty.
+ * A held value as a restore leaves it when it is given none: a record keeps
+ * its keys, each emptied, so the rule on each of them is judged; anything
+ * else is null.
  */
-export function emptiedByRestore(
+function emptiedLike(value: unknown): unknown {
+  if (!isRecord(value)) return null;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, inner]) => [key, emptiedLike(inner)])
+  );
+}
+
+/**
+ * `given` with each value of `held` it lacks set to empty, at every depth of
+ * a record (a group's fields, and a group's inside it).
+ */
+function withRemovals(given: unknown, held: unknown): unknown {
+  if (!isRecord(given) || !isRecord(held)) return given;
+  const judged: Record<string, unknown> = { ...given };
+  for (const [key, value] of Object.entries(held)) {
+    if (key in given) judged[key] = withRemovals(given[key], value);
+    else if (!holdsNothing(value)) judged[key] = emptiedLike(value);
+  }
+  return judged;
+}
+
+/**
+ * A restored document in one language as field access judges it over the
+ * document the target holds (`held`): the given values, with each value the
+ * held document has that the given one lacks set to empty, among `fieldNames`
+ * and at every depth of a group. The write puts the given document in place
+ * of the held one, so those values are removed, and the rules on each judge
+ * the removal as a change to empty.
+ */
+export function judgedOverHeld(
   fieldNames: Iterable<string>,
   values: Record<string, unknown>,
   held: Record<string, unknown>
-): Record<string, null> {
-  const emptied: Record<string, null> = {};
+): Record<string, unknown> {
+  const judged: Record<string, unknown> = { ...values };
   for (const name of fieldNames) {
-    if (name in values) continue;
-    const value = held[name];
-    const empty =
-      value === null ||
-      value === undefined ||
-      (Array.isArray(value) && value.length === 0);
-    if (!empty) emptied[name] = null;
+    if (name in values) {
+      judged[name] = withRemovals(values[name], held[name]);
+    } else if (!holdsNothing(held[name])) {
+      judged[name] = emptiedLike(held[name]);
+    }
   }
-  return emptied;
+  return judged;
 }
 
 /** The value at a dot-joined path of `value`, or undefined. */

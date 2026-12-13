@@ -247,7 +247,7 @@ import {
 } from "../../data/restore-write/restored-rows";
 import { restoredStatusIssues } from "../../data/restore-write/restored-status";
 import {
-  emptiedByRestore,
+  judgedOverHeld,
   type SilentPasses,
   silentChangeIssues,
 } from "../../data/restore-write/silent-changes";
@@ -25675,8 +25675,8 @@ export class CollectionMutationService extends BaseService {
    * person's write in it judges its rules: as a create for an entry new to the
    * collection; and for one it holds, as an update of what it holds
    * (`previous`), where a value given back unchanged changes nothing, and a
-   * field the restore empties because the given entry has no value for it is
-   * judged as a change to empty.
+   * value the restore empties because the given entry has none for it, at
+   * any depth of a group, is judged as a change to empty (`judgedOverHeld`).
    */
   private async restoreAccessIssues(
     tx: TransactionContext,
@@ -25726,14 +25726,11 @@ export class CollectionMutationService extends BaseService {
           () =>
             silentChangeIssues(
               held
-                ? {
-                    ...emptiedByRestore(
-                      fieldNamesOf(args.fields),
-                      document.values,
-                      held
-                    ),
-                    ...document.values,
-                  }
+                ? judgedOverHeld(
+                    fieldNamesOf(args.fields),
+                    document.values,
+                    held
+                  )
                 : document.values,
               document.locale,
               passes,

@@ -170,7 +170,7 @@ import {
 } from "../../data/restore-write/restored-rows";
 import { restoredStatusIssues } from "../../data/restore-write/restored-status";
 import {
-  emptiedByRestore,
+  judgedOverHeld,
   type SilentPasses,
   silentChangeIssues,
 } from "../../data/restore-write/silent-changes";
@@ -7678,7 +7678,8 @@ export class SingleMutationService extends BaseService {
    * document in one language (`silentChangeIssues`), judged as an update of
    * what the Single holds (`held`), where it holds a document: a value given
    * back unchanged changes nothing, and a value the restore empties because
-   * the given document has none for it is judged as a change to empty.
+   * the given document has none for it, at any depth of a group, is judged
+   * as a change to empty (`judgedOverHeld`).
    */
   private restoredSingleAccessIssues(
     document: RestoredDocument,
@@ -7696,10 +7697,7 @@ export class SingleMutationService extends BaseService {
       );
     }
     return silentChangeIssues(
-      {
-        ...emptiedByRestore(fieldNames, document.values, held),
-        ...document.values,
-      },
+      judgedOverHeld(fieldNames, document.values, held),
       document.locale,
       passes,
       "Single",

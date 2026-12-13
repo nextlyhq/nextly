@@ -24,6 +24,7 @@ import {
   defineFieldGroup,
   defineSingle,
   fieldGroup,
+  group,
   number,
   text,
 } from "../../../../config";
@@ -186,6 +187,14 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
           fieldGroup({ name: "links", component: SEO, repeatable: true }),
           // Set when an entry is made, and never changed by an update.
           number({ name: "batch", access: { update: () => false } }),
+          // A group holding a value no update may change beside one any may.
+          group({
+            name: "settings",
+            fields: [
+              number({ name: "open" }),
+              number({ name: "locked", access: { update: () => false } }),
+            ],
+          }),
           // A rule that answers by language: no one sets the German note.
           text({
             name: "note",
@@ -1197,6 +1206,63 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       locale: "en",
     })) as { seo?: { priority?: unknown } };
     expect(read.seo?.priority ?? null).toBeNull();
+  });
+
+  it("writes over a group only where its fields' rules let an update change what it holds", async () => {
+    const t = await boot(dialect);
+    const id = "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e";
+    const base = postInTwoLanguages(id);
+    const withSettings = (
+      settings?: Record<string, unknown>
+    ): RestoredEntry => ({
+      ...base,
+      values:
+        settings === undefined ? base.values : { ...base.values, settings },
+    });
+    expect(await restore(t, withSettings({ open: 1, locked: 2 }))).toEqual({
+      restored: true,
+      id,
+    });
+
+    // The value no update may change, given back unchanged, beside a new one.
+    expect(await restore(t, withSettings({ open: 3, locked: 2 }))).toEqual({
+      restored: true,
+      id,
+    });
+    // Left out of the group, or the group left out whole, it would be removed.
+    for (const settings of [{ open: 4 }, undefined]) {
+      expect(await restore(t, withSettings(settings))).toMatchObject({
+        restored: false,
+        issues: ["en", "de"].map(locale => ({
+          path: "settings.locked",
+          code: "FIELD_NOT_WRITABLE",
+          locale,
+        })),
+      });
+    }
+    expect(
+      await t.nextly.findByID({ collection: POSTS, id, locale: "en" })
+    ).toMatchObject({ settings: { open: 3, locked: 2 } });
+  });
+
+  it("keeps the change time of a language given no translated values", async () => {
+    const t = await boot(dialect);
+    const id = "0f1a2b3c-4d5e-4f6a-9b7c-8d9e0f1a2b3c";
+    const entry = postInTwoLanguages(id);
+
+    expect(
+      await restore(t, {
+        ...entry,
+        languages: {
+          en: entry.languages.en,
+          de: { ...entry.languages.de, values: {} },
+        },
+      })
+    ).toEqual({ restored: true, id });
+
+    const table = await tableOf(t, POSTS);
+    const kept = await languageColumns(t, dialect, `${table}_locales`, id);
+    expect(kept.de?.updatedAt).toBe(entry.languages.de.updatedAt.getTime());
   });
 
   it("puts back a field group whose shared fields come with the shared values, in every language", async () => {
