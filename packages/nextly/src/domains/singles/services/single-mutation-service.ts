@@ -201,6 +201,7 @@ import { readComponentSubtrees } from "../../field-groups/read-component-subtree
 import { fieldGroupWriteAccessOf } from "../../field-groups/services/field-group-mutation-service";
 import { extractFieldGroupReferences } from "../../field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../../field-groups/storage/field-group-type-key";
+import { flushContentChange } from "../../flush-content-change";
 import { resolveLocalizedFieldNames } from "../../i18n/classify-fields";
 import {
   COMPANION_LOCALE_COLUMN,
@@ -7632,6 +7633,14 @@ export class SingleMutationService extends BaseService {
       runVersions,
       person: run.person,
     });
+    // As a save of the Single expires its cached reads once it is durable.
+    const stale = buildSingleRevalidationIntent(
+      slug,
+      readRevalidateConfig(singleMeta)
+    );
+    await this.afterCommit(() =>
+      flushContentChange(stale, this.logger, "a restore")
+    );
     if (!held) return;
     // As a save of the Single hands it to the early stop once it is durable:
     // a scheduled release holding the document this replaced may now have a

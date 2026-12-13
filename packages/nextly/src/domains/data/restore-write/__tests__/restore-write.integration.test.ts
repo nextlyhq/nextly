@@ -17,6 +17,7 @@ process.env.NEXTLY_SECRET =
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { perLanguageStorageSuite } from "../../../../__tests__/storage-layout";
+import { container } from "../../../../di/container";
 import { seedPermissionsAndRolePresets } from "../../../../init/seed-permissions";
 import { seedLiveAuthor } from "../../../releases/__tests__/helpers/live-author";
 import {
@@ -35,6 +36,10 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../../plugins/test-nextly";
+import type {
+  CacheRevalidator,
+  RevalidationIntent,
+} from "../../../../revalidation/types";
 import { CONTENT_EVENTS_TABLE } from "../../../../schemas/content-events/types";
 import { VERSIONS_TABLE } from "../../../../schemas/versions/types";
 import { collectionTableName } from "../../../collections/services/collection-utils";
@@ -245,6 +250,17 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
   const person = await seedLiveAuthor(current);
   run = { runId: "run-1", person: { id: person, name: "Sara Malik" } };
   return current;
+}
+
+/** Records every cache intent flushed to it. */
+class RecordingRevalidator implements CacheRevalidator {
+  readonly flushed: RevalidationIntent[] = [];
+  flush(intents: RevalidationIntent[]): void {
+    this.flushed.push(...intents);
+  }
+  get tags(): string[] {
+    return this.flushed.flatMap(intent => intent.tags);
+  }
 }
 
 /** The run the booted site's restores belong to. */
@@ -1861,6 +1877,75 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(await t.nextly.findSingle({ slug: SITE })).toMatchObject({
       contact: { code: 7 },
     });
+  });
+
+  it("expires the cached reads of what it wrote once its transaction commits, and not before", async () => {
+    const spy = new RecordingRevalidator();
+    // Registered before boot, so the services flush to it.
+    container.registerSingleton<CacheRevalidator>(
+      "cacheRevalidator",
+      () => spy
+    );
+    const t = await boot(dialect);
+    const id = "7f8a9b0c-1d2e-4f3a-8b4c-6d7e8f9a0b19";
+    const entry = postInTwoLanguages(id);
+    // The tags flushed while the transaction was still open.
+    const restoredInTransaction = async (
+      restored: RestoredEntry
+    ): Promise<string[]> => {
+      await prepareRestore([restored]);
+      let during: string[] = [];
+      await t.adapter.transaction(async tx => {
+        expect(await restoreEntry(tx, restored, runOf())).toMatchObject({
+          restored: true,
+        });
+        during = [...spy.tags];
+      });
+      return during;
+    };
+
+    spy.flushed.length = 0;
+    expect(await restoredInTransaction(entry)).toEqual([]);
+    expect(spy.tags).toEqual(
+      expect.arrayContaining([
+        `nextly:${POSTS}`,
+        `nextly:${POSTS}:id:${id}`,
+        `nextly:${POSTS}:id:${id}:en`,
+        `nextly:${POSTS}:id:${id}:de`,
+        `nextly:${POSTS}:slug:hello`,
+      ])
+    );
+
+    // Written over under another slug: reads cached under the old one expire too.
+    spy.flushed.length = 0;
+    expect(
+      await restoredInTransaction({
+        ...entry,
+        values: { ...entry.values, slug: "hello-again" },
+      })
+    ).toEqual([]);
+    expect(spy.tags).toEqual(
+      expect.arrayContaining([
+        `nextly:${POSTS}:slug:hello`,
+        `nextly:${POSTS}:slug:hello-again`,
+      ])
+    );
+
+    // A Single's reads.
+    const { createdBy: _author, versions: _none, ...rest } = entry;
+    const single: RestoredEntry = {
+      ...rest,
+      kind: "single",
+      slug: SITE,
+      values: { title: "Site", slug: SITE, year: 2024 },
+      languages: {
+        en: { ...entry.languages.en, values: { headline: "Welcome" } },
+        de: { ...entry.languages.de, values: { headline: "Willkommen" } },
+      },
+    };
+    spy.flushed.length = 0;
+    expect(await restoredInTransaction(single)).toEqual([]);
+    expect(spy.tags).toContain(`nextly:single:${SITE}`);
   });
 
   it("keeps the change time of a language given no translated values", async () => {

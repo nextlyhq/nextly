@@ -229,6 +229,7 @@ import { dashboardPinsPresent } from "../../dashboard/dashboard-pins";
 import { transactionTableProbe } from "../../dashboard/table-presence";
 import { openRestoreSeam } from "../../data/restore-write/open-seam";
 import type { RestoreWriteKey } from "../../data/restore-write/restore-write-key";
+import { restoredEntryIntent } from "../../data/restore-write/restored-cache";
 import {
   restoredChangerColumns,
   restoreIssuesOf,
@@ -291,6 +292,7 @@ import {
   type FieldGroupWriteAccess,
 } from "../../field-groups/services/field-group-mutation-service";
 import { referencedFieldGroupFields } from "../../field-groups/storage/field-group-field-type";
+import { flushContentChange } from "../../flush-content-change";
 import {
   isFieldLocalized,
   resolveLocalizedFieldNames,
@@ -25219,6 +25221,19 @@ export class CollectionMutationService extends BaseService {
       runVersions,
       person: run.person,
     });
+    // As a save expires the cached reads it made stale once it is durable:
+    // the entry's in every language it has or had, and under every slug.
+    const stale = restoredEntryIntent({
+      collection: slug,
+      revalidate: readRevalidateConfig(collection),
+      id,
+      documents,
+      previous,
+      heldLanguages: [...(heldRevisions?.languages.keys() ?? [])],
+    });
+    await this.afterCommit(() =>
+      flushContentChange(stale, this.logger, "a restore")
+    );
     // As a save of an entry hands it to the early stop once it is durable: a
     // scheduled release holding what this wrote over may now have a hard
     // problem, and is stopped then rather than at its instant.
