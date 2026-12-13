@@ -2588,21 +2588,33 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
   ): Promise<RestoreWriteAnswer> {
     await prepareRestore([restored]);
     let began!: () => void;
-    const begun = new Promise<void>(resolve => (began = resolve));
-    let done!: () => void;
-    const committed = new Promise<void>(resolve => (done = resolve));
+    let failedFirst!: (error: unknown) => void;
+    const begun = new Promise<void>((resolve, reject) => {
+      began = resolve;
+      failedFirst = reject;
+    });
+    let release!: (go: boolean) => void;
+    const released = new Promise<boolean>(resolve => (release = resolve));
     const restoring = t.adapter.transaction(async tx => {
       await tx.select(VERSIONS_TABLE, { columns: ["id"], limit: 1 });
       began();
-      await committed;
+      if (!(await released)) {
+        throw new Error("the write made meanwhile failed");
+      }
       return restoreEntry(tx, restored, runOf());
     });
+    // A transaction that fails before its first read settles the wait too.
+    restoring.catch(failedFirst);
     await begun;
     try {
       await meanwhile();
-    } finally {
-      done();
+    } catch (error) {
+      // Rolled back, and settled before the test ends.
+      release(false);
+      await restoring.catch(() => undefined);
+      throw error;
     }
+    release(true);
     return restoring;
   }
 
@@ -2653,6 +2665,90 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
           data: { title: "Stale", _rev: token },
         })
       ).rejects.toMatchObject({ code: "STALE_VERSION" });
+    }
+  );
+
+  concurrent(
+    "keeps a working draft saved after its transaction began in history before it clears it",
+    async () => {
+      const t = await boot(dialect);
+      const id = "8c9d0e1f-2a3b-4c4d-9e5f-7a8b9c0d1e6e";
+      const entry = postInTwoLanguages(id);
+      expect(await restore(t, entry)).toEqual({ restored: true, id });
+
+      expect(
+        await restoreAround(t, entry, async () => {
+          // A pending English change over the published entry.
+          await t.nextly.update({
+            collection: POSTS,
+            id,
+            locale: "en",
+            data: { title: "Pending late", _overwrite: true },
+          });
+        })
+      ).toEqual({ restored: true, id });
+
+      expect(await draftLocalesOf(t, id)).toEqual([]);
+      expect(
+        (await versionRowsOf(t, id)).some(
+          row =>
+            row.label === "Before restore" &&
+            JSON.stringify(snapshotOf(row)).includes("Pending late")
+        )
+      ).toBe(true);
+    }
+  );
+
+  concurrent(
+    "refuses to remove a many-to-many link no update may change made after its transaction began",
+    async () => {
+      const t = await boot(dialect);
+      await seedBuilderCollection(t.adapter, {
+        slug: TOPICS,
+        fields: [{ name: "name", type: "text" }],
+      });
+      const topics = {
+        name: "topics",
+        type: "relationship",
+        options: { relationType: "manyToMany", target: TOPICS },
+      };
+      await seedBuilderCollection(t.adapter, {
+        slug: STORIES,
+        fields: [topics],
+      });
+      registerFieldFunctions("collection", STORIES, [
+        { ...topics, access: { update: () => false } },
+      ]);
+      const created = (await t.nextly.create({
+        collection: TOPICS,
+        data: { title: "Alpha", slug: "alpha", name: "Alpha" },
+      } as never)) as unknown as { item: { id: unknown } };
+      const alpha = String(created.item.id);
+      const id = "9d0e1f2a-3b4c-4d5e-8f6a-8b9c0d1e2f7f";
+      const { versions: _none, ...base } = postInTwoLanguages(id);
+      const story: RestoredEntry = {
+        ...base,
+        slug: STORIES,
+        status: null,
+        firstPublishedAt: null,
+        values: { title: "Story", slug: "story", topics: [] },
+        languages: {},
+      };
+      expect(await restore(t, story)).toEqual({ restored: true, id });
+
+      expect(
+        await restoreAround(t, story, async () => {
+          // A trusted write links it meanwhile.
+          await t.nextly.update({
+            collection: STORIES,
+            id,
+            data: { topics: [alpha], _overwrite: true },
+          } as never);
+        })
+      ).toMatchObject({
+        restored: false,
+        issues: [{ path: "topics", code: "FIELD_NOT_WRITABLE", locale: null }],
+      });
     }
   );
 
@@ -2753,6 +2849,10 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
         updatedAt: at("2024-02-01T08:00:00.000Z"),
       };
 
+      const versionNext = async () =>
+        (await versionRowsOf(t, id)).find(
+          row => Number(row.versionNo) === next
+        );
       expect(
         await restoreAround(
           t,
@@ -2772,9 +2872,20 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
                 )
               ).success
             ).toBe(true);
+            const saved = await versionNext();
+            expect(JSON.stringify(snapshotOf(saved ?? {}))).toContain("Saved");
           }
         )
       ).toEqual({ restored: true, id });
+      // The save's version stands (where retention keeps it), and the
+      // backup's of that number was never written.
+      const kept = await versionNext();
+      if (kept) expect(JSON.stringify(snapshotOf(kept))).toContain("Saved");
+      expect(
+        (await versionRowsOf(t, id)).some(row =>
+          JSON.stringify(snapshotOf(row)).includes("From the backup")
+        )
+      ).toBe(false);
     }
   );
 

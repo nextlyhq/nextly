@@ -284,7 +284,10 @@ export async function setAsideWorkingDrafts(
   runId: string
 ): Promise<void> {
   const repository = new VersionsRepository(tx);
-  const drafts = await repository.findAllWorkingDrafts(ref);
+  // As they stand now: the delete below removes the rows as they stand.
+  const drafts = await repository.findAllWorkingDrafts(ref, {
+    forUpdate: true,
+  });
   if (drafts.length === 0) return;
   for (const draft of drafts) {
     await capture.capture(tx, {

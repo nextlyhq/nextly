@@ -981,8 +981,18 @@ export class VersionsRepository {
     return rows.map(row => row.locale);
   }
 
-  async findAllWorkingDrafts(ref: VersionRef): Promise<VersionRow[]> {
+  async findAllWorkingDrafts(
+    ref: VersionRef,
+    /**
+     * A locking read (`forUpdate`): the drafts as they stand now, for a
+     * caller that keeps them before it deletes them. On MySQL a plain read
+     * answers from the transaction's first snapshot, while a delete removes
+     * the rows as they stand.
+     */
+    options: { forUpdate?: boolean } = {}
+  ): Promise<VersionRow[]> {
     return this.db.select<VersionRow>(TABLE, {
+      ...(options.forUpdate ? { forUpdate: true } : {}),
       where: {
         and: [
           ...this.docWhere(ref),

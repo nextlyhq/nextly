@@ -27,7 +27,11 @@ import {
 import { withComponentShapes } from "../../i18n/runtime/component-shapes";
 import type { SharedStructureShape } from "../../i18n/shared-structure";
 
-import type { FieldGroupDefinitionOf } from "./dropped-language";
+/** A field group's definition, as the field-group service reads it. */
+export type FieldGroupDefinitionOf = (slug: string) => Promise<{
+  localized: boolean;
+  fields: readonly { name?: string; type: string; localized?: boolean }[];
+} | null>;
 
 /** The shape of one field group's instance: none where it keeps nothing per language. */
 async function shapeOf(

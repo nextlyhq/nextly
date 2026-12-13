@@ -274,10 +274,7 @@ import {
   shareEntityInProcess,
 } from "../../dynamic-collections/services/entity-hold";
 import { refuseWriteIfRemovedFromCode } from "../../dynamic-collections/services/removed-from-code-writes";
-import {
-  directComponentFields,
-  type DirectField,
-} from "../../field-groups/direct-component-fields";
+import { directComponentFields } from "../../field-groups/direct-component-fields";
 import {
   applyFieldGroupWriteAccessToDocument,
   applyInlineFieldGroupWriteAccess,
@@ -25868,7 +25865,23 @@ export class CollectionMutationService extends BaseService {
       }
       return issues;
     }
-    const over = { ...args, held, hashPasswords };
+    const over = {
+      ...args,
+      held,
+      hashPasswords,
+      // Its field groups' instance shapes: what a dropped language loses of
+      // each instance (`droppedLanguageValues`).
+      instanceShapes: await fieldGroupShapes(
+        args.fields,
+        async slug =>
+          (await this.fieldGroupDataService?.getComponentDefinition(
+            slug,
+            executor
+          )) ?? null,
+        this.dialect,
+        executor
+      ),
+    };
     const issues: RestoreIssue[] = [];
     for (const document of args.documents) {
       issues.push(
@@ -25929,6 +25942,8 @@ export class CollectionMutationService extends BaseService {
       /** The fields whose held values the restore removes where it is not given them. */
       removable: readonly string[];
       hashPasswords: (data: Record<string, unknown>) => Promise<void>;
+      /** Its field groups' instance shapes, by field (`fieldGroupShapes`). */
+      instanceShapes: ReadonlyMap<string, SharedStructureShape>;
     }
   ): Promise<RestoreIssue[]> {
     const executor = tx.getDrizzle();
@@ -25974,15 +25989,7 @@ export class CollectionMutationService extends BaseService {
     );
     const values =
       args.values === "dropped"
-        ? await droppedLanguageValues(
-            withGroups,
-            args.fields,
-            async slug =>
-              (await this.fieldGroupDataService?.getComponentDefinition(
-                slug,
-                executor
-              )) ?? null
-          )
+        ? droppedLanguageValues(withGroups, args.instanceShapes)
         : args.values;
     return silentChangeIssues(
       values,
@@ -26092,11 +26099,14 @@ export class CollectionMutationService extends BaseService {
     const executor = tx.getDrizzle<RelationshipDbExecutor>();
     const held: Record<string, unknown> = {};
     for (const field of manyToManyFieldsOf(fields)) {
+      // As they stand now, under a lock: what a restore removes is judged
+      // against the links it would delete.
       const ids = await this.relationshipService.fetchManyToManyTargetIds(
         slug,
         id,
         field,
-        executor
+        executor,
+        { forUpdate: true }
       );
       const named = given[field.name];
       held[field.name] = isDeepStrictEqual(asIdSet(named), asIdSet(ids))

@@ -154,9 +154,11 @@ import {
 import {
   droppedLanguages,
   droppedLanguageValues,
-  type FieldGroupDefinitionOf,
 } from "../../data/restore-write/dropped-language";
-import { fieldGroupShapes } from "../../data/restore-write/field-group-shapes";
+import {
+  type FieldGroupDefinitionOf,
+  fieldGroupShapes,
+} from "../../data/restore-write/field-group-shapes";
 import { keepDeniedInstanceValuesAtHeld } from "../../data/restore-write/held-instances";
 import { openRestoreSeam } from "../../data/restore-write/open-seam";
 import type { RestoreWriteKey } from "../../data/restore-write/restore-write-key";
@@ -283,6 +285,7 @@ import {
   assembleStoredValue,
   sameSharedStructure,
   sameStructure,
+  type SharedStructureShape,
   splitSharedStructure,
 } from "../../i18n/shared-structure";
 import { stopReleasesHolding } from "../../releases/early-stop";
@@ -7889,14 +7892,23 @@ export class SingleMutationService extends BaseService {
       args.documents,
       args.companion
     );
+    // Its field groups' instance shapes: what a dropped language loses of
+    // each instance (`droppedLanguageValues`).
+    const instanceShapes =
+      dropped.length === 0
+        ? new Map<string, SharedStructureShape>()
+        : await fieldGroupShapes(
+            singleMeta.fields,
+            slug => this.restoredFieldGroupDefinition(slug, executor),
+            this.adapter.dialect,
+            executor
+          );
     for (const locale of dropped) {
       issues.push(
         ...(await inLanguage(locale, async () => {
           const stored = await readHeld(locale);
           return silentChangeIssues(
-            await droppedLanguageValues(stored, singleMeta.fields, slug =>
-              this.restoredFieldGroupDefinition(slug, executor)
-            ),
+            droppedLanguageValues(stored, instanceShapes),
             locale,
             { hashPasswords, applyFieldAccess: judge(stored) },
             "Single",
