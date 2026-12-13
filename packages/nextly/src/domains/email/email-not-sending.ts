@@ -20,7 +20,9 @@
  * - **in production, no provider is delivering**: an email was written to the
  *   server log by the log provider, which a send falls back to when no
  *   provider is set up, after the newest email that reached someone. In
- *   development the log provider is the intended setup and counts as sent.
+ *   development the log provider is the intended setup and counts as sent,
+ *   and so it does where the site's environment writes every email to the
+ *   log (a staging site with no catch-all address runs in production mode).
  *
  * Emails that are only stuck while scheduled work is reported late or not
  * running (`readScheduledWorkState`, the one rule System health and its
@@ -324,8 +326,9 @@ async function readOutage(
 
   // In production an email the log provider took was written to the server
   // log and reached nobody: with no provider set up, every send goes there.
-  // In development that is the intended setup, and it counts as sent.
-  const logReachesNobody = isProductionRuntime();
+  // In development that is the intended setup, and it counts as sent; so it
+  // is where the site's environment writes every email to the log.
+  const logReachesNobody = isProductionRuntime() && !(await logIsTheRule());
   // Never earlier than the newest alert fixed whose delivery has left the
   // log: a delivery that ended an outage may be pruned from the delivery log
   // before the queue forgets the failures it ended, and they would then read
@@ -726,6 +729,23 @@ function floorAfterFixed(
     floor = latest(floor, Math.max(outage.began, fixedBy));
   }
   return floor;
+}
+
+/**
+ * Whether the site's environment writes every email to the log
+ * (`environments/catch-all/email-rule`), so the log is where it is meant to
+ * go. Where the rule can't be read, it is taken not to, and the log reaches
+ * nobody, as it does on any production site.
+ */
+async function logIsTheRule(): Promise<boolean> {
+  try {
+    const { siteEmailRule } = await import(
+      "../environments/catch-all/email-rule"
+    );
+    return (await siteEmailRule.now()).route === "log";
+  } catch {
+    return false;
+  }
 }
 
 /**

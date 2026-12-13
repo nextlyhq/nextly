@@ -54,6 +54,8 @@ vi.mock("@admin/hooks/queries/useEmailProviders", () => ({
   useUpdateEmailProvider: () => ({ mutate: update, isPending: false }),
   useTestProvider: () => ({ mutate: test, isPending: false }),
   useEmailProviders: () => ({ data: { data: [] } }),
+  // The test panel says the site's email rule; none is known here.
+  useSendingSettings: () => ({ data: undefined }),
 }));
 
 vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({

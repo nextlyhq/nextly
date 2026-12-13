@@ -13,13 +13,21 @@ import {
 } from "@nextlyhq/ui";
 import type { JSX } from "react";
 
-import { AlertTriangle, Loader2, Send } from "@admin/components/icons";
+import { emailRuleSentence } from "@admin/components/features/email-hub/sending/setup-copy";
+import {
+  AlertTriangle,
+  Loader2,
+  Mail,
+  Send,
+  Terminal,
+} from "@admin/components/icons";
 import { toast } from "@admin/components/ui";
 import {
   useSendTestEmailTemplate,
   useSendTestTarget,
 } from "@admin/hooks/queries/useEmailTemplates";
 import { useDashboardUser } from "@admin/hooks/useDashboardUser";
+import type { EmailRule } from "@admin/services/emailProviderApi";
 import type {
   TemplateTestDraft,
   TestDelivery,
@@ -32,7 +40,8 @@ import type {
 /**
  * Who will deliver the test, and a warning when that is nobody: the log
  * provider, which a site with no provider falls back to, writes the email to
- * the server log instead of sending it.
+ * the server log instead of sending it. Where the site's environment sends
+ * every email otherwise than as addressed, that rule is what is said.
  */
 function DeliveryLine({
   delivery,
@@ -40,6 +49,19 @@ function DeliveryLine({
   delivery: TestDelivery | undefined;
 }): JSX.Element | null {
   if (!delivery) return null;
+  const ruleSentence = emailRuleSentence(delivery.rule);
+  if (ruleSentence !== null) {
+    return (
+      <Alert variant="info" role="status" data-testid="send-test-rule">
+        {delivery.rule?.route === "catch-all" ? (
+          <Mail className="h-4 w-4" />
+        ) : (
+          <Terminal className="h-4 w-4" />
+        )}
+        <AlertDescription>{ruleSentence}</AlertDescription>
+      </Alert>
+    );
+  }
   if (!delivery.delivers) {
     return (
       <Alert variant="warning" role="status" data-testid="send-test-log">
@@ -57,6 +79,77 @@ function DeliveryLine({
       Delivered by <strong>{delivery.provider}</strong>.
     </p>
   );
+}
+
+/** What the dialog says once a test is answered, and whether it closes. */
+interface TestToast {
+  level: "error" | "warning" | "success";
+  title: string;
+  description: string;
+  close: boolean;
+}
+
+/**
+ * What a test under the site's email rule says: written to the log because
+ * of the rule, not for want of a provider, or sent to the test inbox.
+ */
+function ruleToast(rule: EmailRule): TestToast {
+  return rule.route === "catch-all"
+    ? {
+        level: "success",
+        title: "Test email sent",
+        description: `Check ${rule.address}, the test inbox, for the test email.`,
+        close: true,
+      }
+    : {
+        level: "warning",
+        title: "Test written to the server log",
+        description: emailRuleSentence(rule) ?? "",
+        close: true,
+      };
+}
+
+/** What the dialog says of a test's answer, sent to `address`. */
+function afterTest(
+  res: { success: boolean; held?: boolean; delivery?: TestDelivery },
+  address: string | undefined
+): TestToast {
+  if (!res.success) {
+    return {
+      level: "error",
+      title: "Test failed",
+      description:
+        "The provider returned unsuccessful. Check your provider configuration.",
+      close: false,
+    };
+  }
+  if (res.held) {
+    // Taken, and kept: a held site sends nothing, a test included.
+    return {
+      level: "warning",
+      title: "Test kept, unsent",
+      description:
+        "This site is held, so nothing is sent. The test waits in Email › Activity.",
+      close: true,
+    };
+  }
+  if (res.delivery?.rule) return ruleToast(res.delivery.rule);
+  if (res.delivery && !res.delivery.delivers) {
+    return {
+      level: "warning",
+      title: "Test written to the server log",
+      description: `${res.delivery.provider} delivers nothing. Add an email provider in Settings to receive it.`,
+      close: true,
+    };
+  }
+  return {
+    level: "success",
+    title: "Test email sent",
+    description: address
+      ? `Check ${address} for the test email.`
+      : "Check your inbox for the test email.",
+    close: true,
+  };
 }
 
 export function SendTestDialog({
@@ -95,31 +188,9 @@ export function SendTestDialog({
       { templateId, variables: sampleData, draft: draftOf() },
       {
         onSuccess: res => {
-          if (!res.success) {
-            toast.error("Test failed", {
-              description:
-                "The provider returned unsuccessful. Check your provider configuration.",
-            });
-          } else if (res.held) {
-            // Taken, and kept: a held site sends nothing, a test included.
-            toast.warning("Test kept, unsent", {
-              description:
-                "This site is held, so nothing is sent. The test waits in Email › Activity.",
-            });
-            onOpenChange(false);
-          } else if (res.delivery && !res.delivery.delivers) {
-            toast.warning("Test written to the server log", {
-              description: `${res.delivery.provider} delivers nothing. Add an email provider in Settings to receive it.`,
-            });
-            onOpenChange(false);
-          } else {
-            toast.success("Test email sent", {
-              description: address
-                ? `Check ${address} for the test email.`
-                : "Check your inbox for the test email.",
-            });
-            onOpenChange(false);
-          }
+          const said = afterTest(res, address);
+          toast[said.level](said.title, { description: said.description });
+          if (said.close) onOpenChange(false);
         },
         onError: err => {
           toast.error("Test failed", {
