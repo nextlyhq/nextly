@@ -221,6 +221,107 @@ describe("what the schema part leaves out", () => {
     expect(schema?.body.toString("utf8")).toContain('"pin"');
     expect(bytes.includes(Buffer.from(PASSWORD_DEFAULT))).toBe(false);
   });
+
+  it("never carries a password inside a container's default, and keeps the rest of it", async () => {
+    // Each container's default holds a password beside a value that is not
+    // one: the password must go, and the value beside it stay, so a writer
+    // that drops every default whole is told apart from one that strips it.
+    const site = stubSite();
+    const containers = [
+      {
+        name: "login",
+        type: "group",
+        fields: [
+          { name: "pin", type: "password" },
+          { name: "hint", type: "text" },
+        ],
+        defaultValue: { pin: "group-secret-1111", hint: "kept-group-hint" },
+      },
+      {
+        name: "keys",
+        type: "repeater",
+        fields: [
+          { name: "secret", type: "password" },
+          { name: "label", type: "text" },
+        ],
+        defaultValue: [
+          { secret: "repeater-secret-2222", label: "kept-repeater-label" },
+        ],
+      },
+      {
+        name: "outer",
+        type: "group",
+        fields: [
+          {
+            name: "inner",
+            type: "group",
+            fields: [
+              { name: "pin", type: "password" },
+              { name: "note", type: "text" },
+            ],
+          },
+        ],
+        defaultValue: {
+          inner: { pin: "nested-secret-3333", note: "kept-nested-note" },
+        },
+      },
+      {
+        name: "card",
+        type: "component",
+        component: "login-card",
+        defaultValue: { code: "component-secret-4444", title: "kept-card" },
+      },
+    ];
+    const registries = site.source.registries;
+    const source = {
+      ...site.source,
+      registries: {
+        ...registries,
+        collections: {
+          getAllCollections: async () =>
+            (await registries.collections.getAllCollections()).map(
+              collection => ({
+                ...collection,
+                fields: [...(collection.fields as unknown[]), ...containers],
+              })
+            ),
+        },
+        fieldGroups: {
+          getAllComponents: () =>
+            Promise.resolve([
+              {
+                slug: "login-card",
+                tableName: "comp_login_card",
+                fields: [
+                  { name: "code", type: "password" },
+                  { name: "title", type: "text" },
+                ],
+              },
+            ]),
+        },
+      },
+    };
+    const { bytes } = await writeStub({ ...site, source });
+    const schema = (await tarFiles(bytes))
+      .find(file => file.name === "schema/schema.json")
+      ?.body.toString("utf8");
+    for (const kept of [
+      "kept-group-hint",
+      "kept-repeater-label",
+      "kept-nested-note",
+      "kept-card",
+    ]) {
+      expect(schema).toContain(kept);
+    }
+    for (const secret of [
+      "group-secret-1111",
+      "repeater-secret-2222",
+      "nested-secret-3333",
+      "component-secret-4444",
+    ]) {
+      expect(bytes.includes(Buffer.from(secret)), secret).toBe(false);
+    }
+  });
 });
 
 describe("media tags", () => {

@@ -50,7 +50,7 @@ import type { ArchiveActor, ArchiveManifest } from "../schemas/manifest";
 import { createTempDirSpool, type ArchiveSpool } from "../spool";
 import { writeArchive } from "../write-archive";
 
-import { jsonOf, type ArchiveDb } from "./core-rows";
+import type { ArchiveDb } from "./core-rows";
 import {
   documentOf,
   entryPages,
@@ -65,18 +65,8 @@ import {
 } from "./documents";
 import { writePluginParts, writeVersionParts } from "./history-and-plugins";
 import { writeMediaParts } from "./media-part";
+import { schemaPart, type RegistryRecord } from "./schema-part";
 import { settingsPart } from "./settings-part";
-
-/** One registry row, as each of the three registries answers it. */
-interface RegistryRecord {
-  slug: string;
-  tableName: string;
-  fields: unknown;
-  localized?: boolean | null;
-  status?: boolean | null;
-  versions?: unknown;
-  schemaHash?: string | null;
-}
 
 /** What the site is read through. */
 export interface SiteArchiveSource {
@@ -194,39 +184,6 @@ export type Unreadable = EntityRef | { readonly kind: "media" };
 
 /** How many entries one content read asks for. */
 const ENTRY_PAGE = 100;
-
-/**
- * A registry row as the schema part describes it; checked against the part's
- * schema when it is written.
- */
-function describe(record: RegistryRecord): Record<string, unknown> {
-  return {
-    slug: record.slug,
-    schemaHash: record.schemaHash ?? null,
-    localized: record.localized === true,
-    status: record.status === true,
-    versions: Boolean(record.versions),
-    fields: Array.isArray(record.fields)
-      ? record.fields.map(field => withoutPasswordDefaults(jsonOf(field)))
-      : [],
-  };
-}
-
-/**
- * Field definitions without the default value of any password field, at any
- * depth: a password's default is a password, and a schema description is no
- * place to carry one out of the site.
- */
-function withoutPasswordDefaults(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(withoutPasswordDefaults);
-  if (typeof value !== "object" || value === null) return value;
-  const password = "type" in value && value.type === "password";
-  return Object.fromEntries(
-    Object.entries(value)
-      .filter(([key]) => !(password && key === "defaultValue"))
-      .map(([key, inner]) => [key, withoutPasswordDefaults(inner)])
-  );
-}
 
 /** Registry rows in slug order, without the ones a plugin rebuilds. */
 function kept(
@@ -371,11 +328,11 @@ async function writeParts(
     await source.registries.fieldGroups.getAllComponents(),
     new Set()
   );
-  await writer.json({ kind: "schema" }, SCHEMA_PATH, {
-    collections: collections.map(describe),
-    singles: singles.map(describe),
-    fieldGroups: fieldGroups.map(describe),
-  });
+  await writer.json(
+    { kind: "schema" },
+    SCHEMA_PATH,
+    schemaPart({ collections, singles, fieldGroups })
+  );
   // An export carries only the settings that move with content; the site's
   // own settings travel in a backup of it alone.
   await writer.json(

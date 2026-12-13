@@ -17,8 +17,9 @@
  * - each value is checked against its part kind's schema after the upgrade
  *   steps, so what is answered is always this version's format;
  * - each media file's bytes must hash to its name;
- * - at the end, every part the manifest lists must have been there, and the
- *   manifest's counts must be what its parts and files add up to.
+ * - at the end, every part the manifest lists must have been there, the
+ *   manifest's counts must be what its parts and files add up to, and the
+ *   media files must be exactly those the media records name.
  *
  * Every refusal is a `NextlyError` whose message says what is wrong with the
  * file in words; paths and digests from the file go to the log, never into
@@ -46,6 +47,7 @@ import { countsOf, PART_KINDS } from "./part-kinds";
 import { partPathSchema, sha256Schema } from "./schemas/common";
 import {
   archiveManifestSchema,
+  pathListedTwice,
   type ArchiveManifest,
   type ArchivePart,
 } from "./schemas/manifest";
@@ -366,6 +368,12 @@ async function readManifest(
       issues: written.error.issues.slice(0, 5),
     });
   }
+  // A part listed twice is read once but counted twice, so the file would
+  // pass as holding more than it does; the parts are looked up by path below.
+  const twice = pathListedTwice(written.data.parts);
+  if (twice !== undefined) {
+    throw damaged(DAMAGED, "archive-part-listed-twice", { path: twice });
+  }
   const upgrade = upgradeFrom(written.data.formatVersion, steps);
   const manifest = archiveManifestSchema.safeParse(
     upgrade.manifest(written.data)
@@ -476,6 +484,23 @@ interface Seen {
   /** The media files met, by SHA-256: each may be there once. */
   readonly files: Set<string>;
   fileBytes: number;
+  /** The SHA-256 of every file the media records name. */
+  readonly named: Set<string>;
+}
+
+/**
+ * Note the file a media record names. A record names its file by SHA-256, or
+ * names none (`null`) where the site's storage held no file for it.
+ */
+function noteNamedFile(value: unknown, seen: Seen): void {
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    "sha256" in value &&
+    typeof value.sha256 === "string"
+  ) {
+    seen.named.add(value.sha256);
+  }
 }
 
 /**
@@ -560,7 +585,11 @@ async function partEntry(
   stream: Readable,
   written: WrittenPart,
   part: ArchivePart,
-  context: { readonly upgrade: ArchiveUpgrade; readonly maxLineBytes: number }
+  context: {
+    readonly upgrade: ArchiveUpgrade;
+    readonly maxLineBytes: number;
+    readonly seen: Seen;
+  }
 ): Promise<Opened> {
   const check = new PartCheck(written);
   if (PART_KINDS[part.kind].layout === "json") {
@@ -579,10 +608,15 @@ async function partEntry(
   // Counted on its way to the lines, which are read to their end whether the
   // reader reads them or not, so the part is checked whole either way.
   const counted = piped(stream, checking(check));
+  const decode = (raw: unknown) => {
+    const value = valueOf(context.upgrade, written, part, raw);
+    if (part.kind === "media-index") noteNamedFile(value, context.seen);
+    return value;
+  };
   const lines = linesOf(
     counted,
     check,
-    raw => valueOf(context.upgrade, written, part, raw),
+    decode,
     part.path,
     context.maxLineBytes
   );
@@ -622,7 +656,36 @@ function mediaEntry(stream: Readable, sha256: string, seen: Seen): Opened {
   };
 }
 
-/** The checks at the end: every listed part was there, and the counts add up. */
+/**
+ * With media files in the archive, the files are exactly those the records
+ * name: a file standing in for a named one could hash to its own name and
+ * match the count and bytes it replaced.
+ */
+function mediaFilesNamed(seen: Seen): void {
+  for (const sha256 of seen.named) {
+    if (!seen.files.has(sha256)) {
+      throw damaged(
+        "This archive is incomplete: a media file its records name is missing.",
+        "archive-media-file-missing",
+        { sha256 }
+      );
+    }
+  }
+  for (const sha256 of seen.files) {
+    if (!seen.named.has(sha256)) {
+      throw damaged(
+        "This archive holds a media file none of its records name.",
+        "archive-media-file-unindexed",
+        { sha256 }
+      );
+    }
+  }
+}
+
+/**
+ * The checks at the end: every listed part was there, the counts add up, and
+ * the media files are those the records name.
+ */
 function finalChecks(
   manifest: ArchiveManifest,
   written: ReadonlyMap<string, WrittenPart>,
@@ -648,6 +711,7 @@ function finalChecks(
       { counted: counts, listed: manifest.counts }
     );
   }
+  if (manifest.options.mediaFiles) mediaFilesNamed(seen);
 }
 
 /**
@@ -690,7 +754,12 @@ export async function openArchive(
         });
       }
       started = true;
-      const seen: Seen = { parts: new Set(), files: new Set(), fileBytes: 0 };
+      const seen: Seen = {
+        parts: new Set(),
+        files: new Set(),
+        fileBytes: 0,
+        named: new Set(),
+      };
       const context = {
         written: writtenParts,
         current: currentParts,

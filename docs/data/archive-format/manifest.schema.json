@@ -560,7 +560,8 @@
                 "additionalProperties": false
               }
             ]
-          }
+          },
+          "description": "Every part the file holds, each listed once, in its order."
         }
       },
       "required": [
@@ -1151,7 +1152,8 @@
                 "additionalProperties": false
               }
             ]
-          }
+          },
+          "description": "Every part the file holds, each listed once, in its order."
         }
       },
       "required": [

@@ -39,6 +39,22 @@ const partBytes = {
   bytes: countSchema.describe("The part's length in bytes."),
 };
 
+/**
+ * The first path `parts` lists a second time, or `undefined` when each is
+ * listed once. The one test of it: the manifest's schema holds the writer and
+ * an upgraded manifest to it, and the reader a manifest as it was written.
+ */
+export function pathListedTwice(
+  parts: ReadonlyArray<{ readonly path: string }>
+): string | undefined {
+  const listed = new Set<string>();
+  for (const { path } of parts) {
+    if (listed.has(path)) return path;
+    listed.add(path);
+  }
+  return undefined;
+}
+
 /** What an NDJSON part adds: how many lines it holds. */
 const lines = countSchema.describe("How many lines the part holds.");
 
@@ -166,7 +182,14 @@ const manifestBody = {
     }),
     pluginRows: z.record(nameSchema, z.record(nameSchema, countSchema)),
   }),
-  parts: z.array(archivePartSchema),
+  // Each part once: a part listed twice would be read once and counted
+  // twice, so the file would say it holds more than it does.
+  parts: z
+    .array(archivePartSchema)
+    .refine(parts => pathListedTwice(parts) === undefined, {
+      message: "A part is listed twice.",
+    })
+    .describe("Every part the file holds, each listed once, in its order."),
 };
 
 /** The manifest, by profile. */

@@ -107,6 +107,90 @@ function png(): Promise<Buffer> {
     .toBuffer();
 }
 
+/**
+ * Two uploads of one image, two records of one file's bytes: one left with
+ * the fingerprint of a file it no longer holds, one with none, and tags in
+ * each database's own form.
+ */
+async function seedMedia(
+  t: TestNextly,
+  dialect: TestDialect
+): Promise<{ image: Buffer; stale: string; none: string }> {
+  // Two uploads of one image: two records, one file's bytes.
+  const image = await png();
+  const ids: string[] = [];
+  for (const name of ["one.png", "two.png"]) {
+    const item = await t.nextly.media.upload({
+      file: { data: image, name, mimetype: "image/png", size: image.length },
+    });
+    ids.push(item.id);
+  }
+  const [stale, none] = ids;
+  // Tags in each database's own form: SQLite keeps the list as JSON text.
+  await t.adapter.update(
+    "media",
+    {
+      tags:
+        dialect === "sqlite"
+          ? JSON.stringify(["hero", "brand"])
+          : ["hero", "brand"],
+    },
+    { and: [{ column: "id", op: "=", value: stale }] }
+  );
+  // An earlier release that replaced the file left the old fingerprint; and
+  // a record stored before fingerprints existed has none.
+  await t.adapter.update(
+    "media",
+    { sha256: "0".repeat(64) },
+    {
+      and: [{ column: "id", op: "=", value: stale }],
+    }
+  );
+  await t.adapter.update(
+    "media",
+    { sha256: null },
+    {
+      and: [{ column: "id", op: "=", value: none }],
+    }
+  );
+  return { image, stale, none };
+}
+
+/** The fixture plugin's own rows, the site's settings and a plugin's settings. */
+async function seedPluginRowsAndSettings(t: TestNextly): Promise<void> {
+  const ctx = getInitializedPluginContext(ARCHIVE_PLUGIN);
+  if (!ctx) throw new Error("the fixture plugin did not start");
+  await ctx.db.insert(counters, { slug: "visits", value: 3 });
+  await ctx.db.insert(notes, {
+    id: randomUUID(),
+    title: "A note",
+    apiToken: SEEDS.pluginSecret,
+    scratch: SEEDS.pluginUnlabelled,
+  });
+
+  await t.adapter.insert("site_settings", {
+    id: randomUUID(),
+    applicationName: "Harbor Cafe",
+    siteUrl: SEEDS.siteAddress,
+    adminEmail: SEEDS.adminEmail,
+    updatedAt: new Date(),
+  });
+  await t.adapter.insert("nextly_plugin_settings", {
+    owner: ARCHIVE_PLUGIN,
+    key: "greeting",
+    value: JSON.stringify("Welcome aboard"),
+    isSecret: false,
+    updatedAt: new Date(),
+  });
+  await t.adapter.insert("nextly_plugin_settings", {
+    owner: ARCHIVE_PLUGIN,
+    key: "token",
+    value: SEEDS.pluginSecretSetting,
+    isSecret: true,
+    updatedAt: new Date(),
+  });
+}
+
 async function boot(dialect: TestDialect): Promise<Site> {
   const t = await createTestNextly({
     ...(dialect === "sqlite" ? {} : { dialect }),
@@ -333,75 +417,8 @@ async function boot(dialect: TestDialect): Promise<Site> {
     overrideAccess: true,
   } as never);
 
-  // Two uploads of one image: two records, one file's bytes.
-  const image = await png();
-  const ids: string[] = [];
-  for (const name of ["one.png", "two.png"]) {
-    const item = await t.nextly.media.upload({
-      file: { data: image, name, mimetype: "image/png", size: image.length },
-    });
-    ids.push(item.id);
-  }
-  const [stale, none] = ids;
-  // Tags in each database's own form: SQLite keeps the list as JSON text.
-  await t.adapter.update(
-    "media",
-    {
-      tags:
-        dialect === "sqlite"
-          ? JSON.stringify(["hero", "brand"])
-          : ["hero", "brand"],
-    },
-    { and: [{ column: "id", op: "=", value: stale }] }
-  );
-  // An earlier release that replaced the file left the old fingerprint; and
-  // a record stored before fingerprints existed has none.
-  await t.adapter.update(
-    "media",
-    { sha256: "0".repeat(64) },
-    {
-      and: [{ column: "id", op: "=", value: stale }],
-    }
-  );
-  await t.adapter.update(
-    "media",
-    { sha256: null },
-    {
-      and: [{ column: "id", op: "=", value: none }],
-    }
-  );
-
-  const ctx = getInitializedPluginContext(ARCHIVE_PLUGIN);
-  if (!ctx) throw new Error("the fixture plugin did not start");
-  await ctx.db.insert(counters, { slug: "visits", value: 3 });
-  await ctx.db.insert(notes, {
-    id: randomUUID(),
-    title: "A note",
-    apiToken: SEEDS.pluginSecret,
-    scratch: SEEDS.pluginUnlabelled,
-  });
-
-  await t.adapter.insert("site_settings", {
-    id: randomUUID(),
-    applicationName: "Harbor Cafe",
-    siteUrl: SEEDS.siteAddress,
-    adminEmail: SEEDS.adminEmail,
-    updatedAt: new Date(),
-  });
-  await t.adapter.insert("nextly_plugin_settings", {
-    owner: ARCHIVE_PLUGIN,
-    key: "greeting",
-    value: JSON.stringify("Welcome aboard"),
-    isSecret: false,
-    updatedAt: new Date(),
-  });
-  await t.adapter.insert("nextly_plugin_settings", {
-    owner: ARCHIVE_PLUGIN,
-    key: "token",
-    value: SEEDS.pluginSecretSetting,
-    isSecret: true,
-    updatedAt: new Date(),
-  });
+  const { image, stale, none } = await seedMedia(t, dialect);
+  await seedPluginRowsAndSettings(t);
   return {
     t,
     dialect,

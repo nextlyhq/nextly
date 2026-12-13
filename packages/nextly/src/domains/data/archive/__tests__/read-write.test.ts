@@ -637,6 +637,63 @@ describe("reading an archive", () => {
     });
   });
 
+  it("refuses an archive whose media file is not the one its record names, though every count adds up", async () => {
+    // Two files of one length: the stand-in hashes to its own name, and the
+    // file count and bytes are those the manifest lists.
+    const named = Buffer.from("one");
+    const standIn = Buffer.from("two");
+    const { bytes } = await fixtureArchive({
+      files: [named],
+      mediaRecords: [mediaRecord("m1", sha256Of(named))],
+    });
+    const swapped = await altered(bytes, file =>
+      file.name === mediaFilePath(sha256Of(named))
+        ? { ...file, name: mediaFilePath(sha256Of(standIn)), body: standIn }
+        : file
+    );
+    await expect(readAll(swapped)).rejects.toMatchObject({
+      logContext: expect.objectContaining({
+        reason: "archive-media-file-missing",
+        sha256: sha256Of(named),
+      }),
+    });
+  });
+
+  it("refuses an archive holding a media file no record names", async () => {
+    const named = Buffer.from("one");
+    const stray = Buffer.from("stray");
+    const { bytes } = await fixtureArchive({
+      files: [named, stray],
+      mediaRecords: [mediaRecord("m1", sha256Of(named))],
+    });
+    await expect(readAll(bytes)).rejects.toMatchObject({
+      logContext: expect.objectContaining({
+        reason: "archive-media-file-unindexed",
+        sha256: sha256Of(stray),
+      }),
+    });
+  });
+
+  it("refuses a manifest listing one part twice, whose counts count it twice", async () => {
+    const { bytes } = await fixtureArchive();
+    const path = contentPartPath("posts", 1);
+    const doubled = await withManifest(bytes, manifest => {
+      const parts = manifest.parts as Array<Record<string, unknown>>;
+      const counts = manifest.counts as { entries: Record<string, number> };
+      return {
+        ...manifest,
+        counts: { ...counts, entries: { posts: counts.entries.posts * 2 } },
+        parts: [...parts, ...parts.filter(part => part.path === path)],
+      };
+    });
+    await expect(readAll(doubled)).rejects.toMatchObject({
+      logContext: expect.objectContaining({
+        reason: "archive-part-listed-twice",
+        path,
+      }),
+    });
+  });
+
   it("refuses a value its part kind's schema does not take, even with a matching checksum", async () => {
     const { bytes } = await fixtureArchive();
     const path = contentPartPath("posts", 1);
@@ -673,5 +730,26 @@ describe("the writer's own checks", () => {
         reason: "archive-part-does-not-match-its-schema",
       }),
     });
+  });
+
+  it("refuses to write a manifest listing one part twice", async () => {
+    const { manifest, spool, files } = await fixtureParts();
+    try {
+      const doubled = {
+        ...manifest,
+        parts: [...manifest.parts, manifest.parts[1]],
+      };
+      expect(() =>
+        writeArchive({ manifest: doubled, spool, mediaFiles: files })
+      ).toThrow(
+        expect.objectContaining({
+          logContext: expect.objectContaining({
+            reason: "archive-manifest-does-not-match-its-schema",
+          }),
+        })
+      );
+    } finally {
+      await spool.dispose();
+    }
   });
 });

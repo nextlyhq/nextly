@@ -117,6 +117,46 @@ function tooLongToRead(path: string, bytes: number): NextlyError {
   });
 }
 
+/**
+ * A value checked against its schema and spelled as one NDJSON line, refused
+ * when the line is longer than a reader takes.
+ */
+function lineFor(
+  schema: z.ZodType,
+  value: unknown,
+  path: string,
+  maxLineBytes: number
+): { out: unknown; line: Buffer } {
+  const out = checked(schema, value, path);
+  const line = Buffer.from(`${JSON.stringify(out)}\n`, "utf8");
+  // The newline is not part of the line a reader holds to its bound.
+  if (line.length - 1 > maxLineBytes) {
+    throw tooLongToRead(path, line.length - 1);
+  }
+  return { out, line };
+}
+
+/** A part started at `path`, holding nothing yet. */
+function startedAt(path: string): OpenPart {
+  return {
+    path,
+    hash: createHash("sha256"),
+    bytes: 0,
+    lines: 0,
+    pending: [],
+    pendingBytes: 0,
+  };
+}
+
+/** A line taken into an open part: hashed, counted, and held to be appended. */
+function take(part: OpenPart, line: Buffer): void {
+  part.hash.update(line);
+  part.bytes += line.length;
+  part.lines += 1;
+  part.pending.push(line);
+  part.pendingBytes += line.length;
+}
+
 /** Writes parts into a spool and keeps the list the manifest is made from. */
 export class PartWriter {
   private readonly written: ArchivePart[] = [];
@@ -194,32 +234,18 @@ export class PartWriter {
       (part.lines >= PART_MAX_LINES || part.bytes + adding > PART_MAX_BYTES);
     return {
       add: async value => {
-        const out = checked(schema, value, open?.path ?? args.pathOf(n + 1));
-        const line = Buffer.from(`${JSON.stringify(out)}\n`, "utf8");
-        // The newline is not part of the line a reader holds to its bound.
-        if (line.length - 1 > maxLineBytes) {
-          throw tooLongToRead(
-            open?.path ?? args.pathOf(n + 1),
-            line.length - 1
-          );
-        }
+        const { out, line } = lineFor(
+          schema,
+          value,
+          open?.path ?? args.pathOf(n + 1),
+          maxLineBytes
+        );
         if (open !== undefined && full(open, line.length)) await close();
         if (open === undefined) {
           n += 1;
-          open = {
-            path: args.pathOf(n),
-            hash: createHash("sha256"),
-            bytes: 0,
-            lines: 0,
-            pending: [],
-            pendingBytes: 0,
-          };
+          open = startedAt(args.pathOf(n));
         }
-        open.hash.update(line);
-        open.bytes += line.length;
-        open.lines += 1;
-        open.pending.push(line);
-        open.pendingBytes += line.length;
+        take(open, line);
         if (open.pendingBytes >= APPEND_BYTES) await flush(open);
         return out;
       },

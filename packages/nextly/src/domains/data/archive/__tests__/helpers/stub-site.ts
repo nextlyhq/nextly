@@ -31,26 +31,28 @@ function isCondition(
   return "column" in value;
 }
 
+/** The operators the archive's reads use, each as a test of a row's value. */
+const OPERATORS = new Map<
+  string,
+  (value: unknown, operand: unknown) => boolean
+>([
+  ["=", (value, operand) => value === operand],
+  [">", (value, operand) => String(value) > String(operand)],
+  ["IN", (value, operand) => Array.isArray(operand) && operand.includes(value)],
+  ["IS NULL", value => value === null || value === undefined],
+  ["IS NOT NULL", value => value !== null && value !== undefined],
+]);
+
 /** Whether a row meets a where clause, over the operators the archive uses. */
 function meets(row: Row, where: WhereClause | undefined): boolean {
   if (where === undefined) return true;
   return (where.and ?? []).every(each => {
     if (!isCondition(each)) return meets(row, each);
-    const value = row[each.column];
-    switch (each.op) {
-      case "=":
-        return value === each.value;
-      case ">":
-        return String(value) > String(each.value);
-      case "IN":
-        return Array.isArray(each.value) && each.value.includes(value as never);
-      case "IS NULL":
-        return value === null || value === undefined;
-      case "IS NOT NULL":
-        return value !== null && value !== undefined;
-      default:
-        throw new Error(`the stub site does not read ${each.op}`);
+    const operator = OPERATORS.get(each.op);
+    if (operator === undefined) {
+      throw new Error(`the stub site does not read ${each.op}`);
     }
+    return operator(row[each.column], each.value);
   });
 }
 
