@@ -93,15 +93,19 @@ beforeEach(() => {
 
 afterEach(async () => {
   // The instance first: it puts back the environment it was booted in, a
-  // case's `NEXTLY_ENV` among it, which unstubbing then clears.
-  await current?.destroy();
-  current = undefined;
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-  vi.restoreAllMocks();
-  forgetLatestVersion();
-  _resetBootMigrationsGateForTest();
-  recordStorageWriteSuccess();
+  // case's `NEXTLY_ENV` among it, which unstubbing then clears. The rest runs
+  // whether or not it could be destroyed, so no stub outlives its case.
+  try {
+    await current?.destroy();
+  } finally {
+    current = undefined;
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    forgetLatestVersion();
+    _resetBootMigrationsGateForTest();
+    recordStorageWriteSuccess();
+  }
 });
 
 /** Read services bound to `caller`, as a batch binds a card's. */
