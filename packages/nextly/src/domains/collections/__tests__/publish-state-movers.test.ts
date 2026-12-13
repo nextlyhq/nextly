@@ -90,6 +90,8 @@ const STATUS_WRITES_ALLOWED: Record<string, string> = {
     "a schema change event's state",
   "domains/plugin-events/dispatch.ts#dispatchDurableEvents -> status":
     "a durable plugin event's delivery state",
+  "domains/versions/versions-repository.ts#insertRestoredVersion -> status":
+    "the status a restored version recorded of its document where it came from, a copy in history, not the document's own",
   "domains/versions/versions-repository.ts#insertVersion -> status":
     "the status a version records of its document, a copy in history, not the document's own",
   "domains/versions/versions-repository.ts#upsertAutosave -> status":
