@@ -7745,19 +7745,15 @@ export class SingleMutationService extends BaseService {
       runVersions,
       person: run.person,
     });
-    // Over the same document, each language's status move, as an entry's
-    // restore records them; a document new to the Single is a create.
-    if (held && sameDocument && hasLifecycle(singleMeta)) {
-      await this.recordRestoredSingleStatusMoves(tx, {
-        singleMeta,
-        companion,
-        id,
-        documents,
-        previous: held.previous,
-        runVersions,
-        person: run.person,
-      });
-    }
+    await this.recordRestoredSingleStatusMoves(tx, {
+      singleMeta,
+      companion,
+      id,
+      documents,
+      held: sameDocument ? held : null,
+      runVersions,
+      person: run.person,
+    });
     // As a save of the Single expires its cached reads once it is durable.
     const stale = buildSingleRevalidationIntent(
       slug,
@@ -8755,11 +8751,15 @@ export class SingleMutationService extends BaseService {
   }
 
   /**
-   * Each restored language's status move over the document the Single held
-   * under the restored id, recorded on the path an entry's restore records
-   * its moves by (`recordRestoredStatusMoves`): its publish events, as a save
-   * of the Single names them, and its move in the Single's history, naming
-   * the version the run recorded in that language.
+   * Each restored language's status move, recorded on the path an entry's
+   * restore records its moves by (`recordRestoredStatusMoves`): its publish
+   * events, as a save of the Single names them, and its move in the Single's
+   * history, naming the version the run recorded in that language, as an
+   * entry's restore records them. Over the document the Single held under the
+   * restored id (`held`), every restored language's move from what it held;
+   * for a document new to it, a create's: the default language's from
+   * nothing, as an entry restored as new records its publication. None where
+   * the Single has no Draft and Published lifecycle.
    */
   private async recordRestoredSingleStatusMoves(
     tx: TransactionContext,
@@ -8768,17 +8768,22 @@ export class SingleMutationService extends BaseService {
       companion: CompanionSchema | null;
       id: string;
       documents: readonly RestoredDocument[];
-      /** The document the Single held, by language, as a save reads it. */
-      previous: ReadonlyMap<string | null, Record<string, unknown>>;
+      /** The document the Single held under the restored id; none for a new one. */
+      held: Awaited<ReturnType<SingleMutationService["lockHeldSingle"]>>;
       runVersions: readonly RunVersion[];
       person: UserContext;
     }
   ): Promise<void> {
     const { singleMeta, id, person } = args;
+    if (!hasLifecycle(singleMeta)) return;
     const slug = singleMeta.slug;
     const actor = actorForWrite(null, person);
+    const previous = args.held?.previous ?? null;
+    const isCreate = previous === null;
     const moves: RestoredLanguageMove[] = [];
-    for (const document of args.documents) {
+    for (const document of isCreate
+      ? args.documents.slice(0, 1)
+      : args.documents) {
       moves.push(
         restoredLanguageMove(
           document.locale,
@@ -8789,7 +8794,7 @@ export class SingleMutationService extends BaseService {
             id,
             document.locale ?? undefined
           ),
-          args.previous.get(document.locale) ?? null
+          previous?.get(document.locale) ?? null
         )
       );
     }
@@ -8802,7 +8807,7 @@ export class SingleMutationService extends BaseService {
         const types = statusEventsFor({
           from: move.from,
           to: move.to,
-          isCreate: false,
+          isCreate,
         }).flatMap(type => SINGLE_STATUS_EVENTS[type] ?? []);
         for (const type of types) {
           await recordMutationEvent(tx, {
@@ -8830,6 +8835,7 @@ export class SingleMutationService extends BaseService {
             subject: { kind: "single", slug, id },
             actor,
             personName: person.name ?? null,
+            isCreate,
             versionNo,
           },
           [

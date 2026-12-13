@@ -1665,6 +1665,12 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       },
     };
     expect(await restore(t, single)).toEqual({ restored: true, id });
+    // What the first restore recorded, a create's, is not this one's.
+    const eventsBefore = new Set(
+      (await t.adapter.select<{ id: unknown }>("nextly_events")).map(
+        event => event.id
+      )
+    );
 
     // English is put back a draft, and German published.
     expect(
@@ -1677,11 +1683,14 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       })
     ).toEqual({ restored: true, id });
 
-    const events = await t.adapter.select<{
-      type: string;
-      resourceId: unknown;
-      payload: unknown;
-    }>("nextly_events");
+    const events = (
+      await t.adapter.select<{
+        id: unknown;
+        type: string;
+        resourceId: unknown;
+        payload: unknown;
+      }>("nextly_events")
+    ).filter(event => !eventsBefore.has(event.id));
     const moved = (type: string, locale: string) =>
       events.filter(
         event =>
@@ -1720,6 +1729,67 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
         .map(event => Number(event.versionNo));
     expect(inHistory("published", "draft")).toEqual([await latest("de")]);
     expect(inHistory("unpublished", "published")).toEqual([await latest("en")]);
+  });
+
+  it("records the publication of a Single restored as a new document, into an empty Single or in place of another, in its default language", async () => {
+    const t = await boot(dialect);
+    const published = (id: string): RestoredEntry => {
+      const base = postInTwoLanguages(id);
+      const { createdBy: _author, versions: _none, ...rest } = base;
+      // English published and German a draft.
+      return {
+        ...rest,
+        kind: "single",
+        slug: SITE,
+        values: { title: "Site", slug: SITE, year: 2024 },
+        languages: {
+          en: { ...base.languages.en, values: { headline: "Welcome" } },
+          de: { ...base.languages.de, values: { headline: "Willkommen" } },
+        },
+      };
+    };
+    const first = "6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9e";
+    const second = "7b8c9d0e-1f2a-4b3c-9d4e-5f6a7b8c9d0f";
+    const recorded = async (id: string) => {
+      const events = (
+        await t.adapter.select<{
+          type: string;
+          resourceId: unknown;
+          payload: unknown;
+        }>("nextly_events")
+      ).filter(
+        event => event.resourceId === id && event.type === "single.published"
+      );
+      const moves = (
+        await t.adapter.select<{
+          kind: string;
+          subjectId: unknown;
+          fromState: unknown;
+        }>(CONTENT_EVENTS_TABLE)
+      ).filter(event => event.subjectId === id && event.kind === "published");
+      return {
+        events: events.map(event =>
+          JSON.stringify(event.payload).includes('"locale":"en"')
+            ? "en"
+            : "other"
+        ),
+        moves: moves.map(move => move.fromState ?? null),
+      };
+    };
+
+    // Into an empty Single.
+    expect(await restore(t, published(first))).toEqual({
+      restored: true,
+      id: first,
+    });
+    expect(await recorded(first)).toEqual({ events: ["en"], moves: [null] });
+
+    // In place of the document the Single holds under another id.
+    expect(await restore(t, published(second))).toEqual({
+      restored: true,
+      id: second,
+    });
+    expect(await recorded(second)).toEqual({ events: ["en"], moves: [null] });
   });
 
   it("moves an entry's edit token past any a form could hold when it writes over it", async () => {
