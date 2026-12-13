@@ -20,7 +20,9 @@ import { NextlyError } from "nextly/errors";
 
 import type { AgentOperation, ToolNameAlias } from "./operation";
 
+// Part of the engine's entry (`index.ts`), which no door imports yet.
 /** The longest name a tool may have. */
+// fallow-ignore-next-line unused-export
 export const MAX_TOOL_NAME_LENGTH = 64;
 
 /** Lower-case words of letters and digits, joined by single underscores. */
@@ -121,7 +123,7 @@ function frozenRows(rows: readonly ToolTableRow[]): readonly ToolTableRow[] {
  * The tools release one serves, and the one name reserved for a tool that
  * comes later (`get_approval_status`). No operation exists for any of them
  * yet; each row gains its operation's ID with that operation. Frozen, list and
- * rows: the package exports it, and `readonly` is a promise to the type
+ * rows: the engine exports it, and `readonly` is a promise to the type
  * checker only, so a door could otherwise add a row or fill one in and serve
  * a tool this table doesn't name.
  */

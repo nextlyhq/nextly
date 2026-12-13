@@ -302,11 +302,15 @@ function logServerFailure(
   } catch {
     logJson = { code: error.code };
   }
-  logSafely(options.logger, "@nextlyhq/mcp: a tool failed on the server", {
-    tool: options.tool,
-    ...logJson,
-    requestId: options.requestId,
-  });
+  logSafely(
+    options.logger,
+    "@nextlyhq/plugin-mcp: a tool failed on the server",
+    {
+      tool: options.tool,
+      ...logJson,
+      requestId: options.requestId,
+    }
+  );
 }
 
 /**
@@ -319,7 +323,7 @@ function refusalFor(error: unknown, options: ErrorAnswerOptions): NextlyError {
     if (error.statusCode >= 500) logServerFailure(error, options);
     return error;
   }
-  logSafely(options.logger, "@nextlyhq/mcp: a tool failed", {
+  logSafely(options.logger, "@nextlyhq/plugin-mcp: a tool failed", {
     requestId: options.requestId,
     tool: options.tool,
     error: failureOf(error),
