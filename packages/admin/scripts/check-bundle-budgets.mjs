@@ -365,6 +365,11 @@ export const KEPT_OUT_OF_SHELL = [
   // which import neither.
   "src/components/features/versions/version-pairing",
   "src/services/versionApi",
+  // What the held banner says, and its reading of the server's answer: the
+  // banner fetches them once the site is held. The shell keeps only the
+  // question (`useHeldSite.ts`) and the fetch (`HeldBanner.tsx`).
+  "src/components/features/environments/held-words",
+  "src/components/features/environments/held-banner-model",
 ];
 
 /**
