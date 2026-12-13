@@ -46,15 +46,23 @@ const SEALED_SHAPE = /^[0-9a-f]+(\.[0-9a-f]+){2,3}$/;
 export function webhookUrlPrefix(url: string): string {
   try {
     const parsed = new URL(url);
-    const [first = "", ...rest] = parsed.pathname.split("/").slice(1);
-    const word =
-      SHOWN_SEGMENT.test(first) && rest.some(segment => segment !== "")
-        ? `${first}/`
-        : "";
-    return `${parsed.protocol}//${parsed.host}/${word}`;
+    const word = shownSegment(parsed);
+    return `${parsed.protocol}//${parsed.host}/${word === null ? "" : `${word}/`}`;
   } catch {
     return "";
   }
+}
+
+/**
+ * The one path segment a prefix shows, or null: the first, when it is a plain
+ * word with more path after it. Asked by the prefix and by the redaction
+ * alike, so the redaction leaves exactly what the prefix shows and no more.
+ */
+function shownSegment(parsed: URL): string | null {
+  const [first = "", ...rest] = parsed.pathname.split("/").slice(1);
+  return SHOWN_SEGMENT.test(first) && rest.some(segment => segment !== "")
+    ? first
+    : null;
 }
 
 /**
@@ -145,8 +153,8 @@ export function withoutWebhookUrl(text: string, url: string): string {
 /**
  * The spellings of an address's key-bearing parts: the path with and without
  * its query, the query with and without its `?`, and each path segment and
- * query value long enough to be a key. A path segment the prefix may show (a
- * plain word) is no secret and stays.
+ * query value long enough to be a key. The one segment the prefix shows is no
+ * secret and stays.
  */
 function urlParts(url: string): string[] {
   let parsed: URL;
@@ -157,15 +165,17 @@ function urlParts(url: string): string[] {
   }
   const { href, pathname, search } = parsed;
   const keyLike = (part: string) => part.length >= KEY_PART_MIN_LENGTH;
+  const shown = shownSegment(parsed);
   return [
     href,
     `${pathname}${search}`,
     pathname,
     search,
     search.slice(1),
+    // Every hidden segment, plain word or not: a key can be made of letters.
     ...pathname
       .split("/")
-      .filter(segment => keyLike(segment) && !SHOWN_SEGMENT.test(segment)),
+      .filter(segment => keyLike(segment) && segment !== shown),
     ...[...parsed.searchParams.values()].filter(keyLike),
   ];
 }

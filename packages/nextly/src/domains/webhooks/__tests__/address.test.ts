@@ -171,6 +171,14 @@ describe("withoutWebhookUrl", () => {
     expect(out).not.toContain("Zx9qLm2Rt8");
   });
 
+  it("takes out a hidden segment made only of letters: a key can be one", () => {
+    const out = withoutWebhookUrl(
+      "Invalid token receiver-secret",
+      "https://hooks.example.com/hooks/receiver-secret"
+    );
+    expect(out).not.toContain("receiver-secret");
+  });
+
   it("leaves the path's plain words and short parts, which carry no key", () => {
     // `services` is shown in the prefix anyway, and `T0001` is too short to
     // be taken out on its own without garbling unrelated text.
