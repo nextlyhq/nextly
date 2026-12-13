@@ -15,12 +15,9 @@ pinned exactly.
 From a file in the plugin's `src/`:
 
 ```ts
-import {
-  buildToolSet,
-  type AgentOperation,
-  type OperationSource,
-  type ToolLogger,
-} from "./engine";
+import type { ToolLogger } from "./engine/errors";
+import type { AgentOperation, OperationSource } from "./engine/operation";
+import { buildToolSet } from "./engine/tool-set";
 import { Server } from "@modelcontextprotocol/server";
 
 // What the door brings: its operation list, who is calling, whether they may

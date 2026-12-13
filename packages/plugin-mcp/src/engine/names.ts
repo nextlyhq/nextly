@@ -20,10 +20,8 @@ import { NextlyError } from "nextly/errors";
 
 import type { AgentOperation, ToolNameAlias } from "./operation";
 
-// Part of the engine's entry (`index.ts`), which no door imports yet.
 /** The longest name a tool may have. */
-// fallow-ignore-next-line unused-export
-export const MAX_TOOL_NAME_LENGTH = 64;
+const MAX_TOOL_NAME_LENGTH = 64;
 
 /** Lower-case words of letters and digits, joined by single underscores. */
 const NAME_SHAPE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;

@@ -94,10 +94,8 @@ import {
   type AnswerFormat,
 } from "./schemas";
 
-// Part of the engine's entry (`index.ts`), which no door imports yet.
 /** The most elements (array entries and object keys) one call's arguments may hold. */
-// fallow-ignore-next-line unused-export
-export const DEFAULT_MAX_INPUT_ELEMENTS = 10_000;
+const DEFAULT_MAX_INPUT_ELEMENTS = 10_000;
 
 /** One tool as the door serves it, built once. */
 export interface ServedTool {
