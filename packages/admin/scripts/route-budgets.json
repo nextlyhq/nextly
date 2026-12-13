@@ -64,6 +64,7 @@
     "page.dashboard.roles": 25057,
     "page.dashboard.roles.create": 49830,
     "page.dashboard.roles.edit": 49890,
+    "page.dashboard.schema-changes.index": 9765,
     "page.dashboard.settings.activity-log.index": 31272,
     "page.dashboard.settings.api-keys.create": 32563,
     "page.dashboard.settings.api-keys.edit._id_": 31276,
