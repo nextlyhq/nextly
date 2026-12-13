@@ -1,4 +1,4 @@
-<!-- Generated from AGENTS.md by `pnpm instructions:sync` (df7516dfe2cbda06). Edit that file, never this one. -->
+<!-- Generated from AGENTS.md by `pnpm instructions:sync` (b7cc906f8110b044). Edit that file, never this one. -->
 
 # Nextly Monorepo: Agent Guide
 
@@ -99,9 +99,8 @@ Before editing a package, read its README.md and check for a nested AGENTS.md.
 - Requirements: Node `^22.22.2 || ^24.15.0 || >=26.0.0`, pnpm 12.5.1
   (`packageManager` is pinned in `package.json`; Corepack enforces the exact
   version). The ranges are disjoint deliberately, mirroring what the test
-  environment supports: the whole 23.x and 25.x lines are excluded, not merely
-  untested, and Node 20 is not supported. The 22 and 24 floors are the ones
-  several dependencies require.
+  environment supports: the 23.x and 25.x lines are excluded, not merely
+  untested, and Node 20 is not supported.
 - Two different facts, deliberately not one: `engines.node` above is the
   CONTRACT the published packages make, and `.nvmrc` (24.22.1) is the version
   contributors, CI and the release job actually run. Every workflow reads
