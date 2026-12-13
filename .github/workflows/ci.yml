@@ -839,9 +839,16 @@ jobs:
           SOURCE_SIZE_BASE: HEAD^1
         run: pnpm lint
 
+      # One package's type check at a time. nextly's program, its tests included, peaks at about
+      # 12.5 GiB with the four checkers `scripts/tsc.mjs` gives a 16 GB runner (9.3 GiB with one),
+      # and this runner reports about 15.5 GiB. At turbo's default of ten tasks at once it ran
+      # beside five other uncached checks, the kernel killed it (exit 137) and the runner shut
+      # down, which the step reports as cancelled; whether that happened depended on which tasks
+      # overlapped its peak. Alone it fits. Most tasks replay from the remote cache on a push, so
+      # running them in turn costs little beyond nextly's own check, which takes the runner anyway.
       - name: Typecheck
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.build.outcome == 'success' }}
-        run: pnpm turbo check-types --continue
+        run: pnpm turbo check-types --continue --concurrency=1
         env:
           TURBO_CACHE_DIR: .turbo
 
