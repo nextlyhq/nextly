@@ -232,6 +232,8 @@
       "PluginSingleRecord",
       "PluginSinglesResult",
       "PluginSinglesService",
+      "PluginSiteReading",
+      "PluginSiteView",
       "PluginStoredDocument",
       "PluginStoredFields",
       "PluginStoredFieldsRequest",
@@ -309,6 +311,7 @@
       "SerializedFieldConfig",
       "SettingEditorProps",
       "SingleFieldRewriteRequest",
+      "SiteEnvironment",
       "SiteRootProvider",
       "StoreFileInput",
       "StoredFileContent",
@@ -906,6 +909,8 @@
     "services.singles",
     "services.workflows",
     "settings",
+    "site",
+    "startMode",
     "webhooks"
   ]
 }

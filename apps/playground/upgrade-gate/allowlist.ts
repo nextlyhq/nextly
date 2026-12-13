@@ -163,6 +163,10 @@ const FORM_VISITOR_WORDS_KEPT =
 const NOTICE_SETTINGS_KEPT =
   "Each person can choose how each kind of notice reaches them, in the app and by email, and a row is kept only where they changed a kind's default. The table is new, so nothing an installation held lives in it, and everyone follows each kind's default until they change it.";
 
+/** Why long data work gets a table of runs (#5598). */
+const DATA_RUNS_KEPT =
+  "Long data work (a backup, an import, a restore) is recorded as a run that shows its progress and can be cancelled and picked up again, one row per run. The table is new, so nothing an installation held lives in it, and it stays empty until the first run starts.";
+
 /**
  * Why the webhooks table gains its failure-run and switch-off columns: how
  * many deliveries in a row failed for good and since when, and when and why
@@ -1484,5 +1488,9 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
   {
     operation: "create table nextly_notice_settings",
     reason: NOTICE_SETTINGS_KEPT,
+  },
+  {
+    operation: "create table nextly_data_runs",
+    reason: DATA_RUNS_KEPT,
   },
 ];
