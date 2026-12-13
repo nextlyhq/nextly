@@ -108,7 +108,7 @@ describe.each(availableDialects())(
         expect(row.url).not.toContain("s3cret");
         expect(openWebhookUrl(row.url, MAIN_SECRET)).toBe(ADDRESS);
         expect(row.urlPrefix).toBe(webhookUrlPrefix(ADDRESS));
-        expect(row.urlPrefix).toBe("https://hooks.example.com/service");
+        expect(row.urlPrefix).toBe("https://hooks.example.com/services/");
 
         // Sealed once: the second run finds nothing to do.
         expect(await migrateFresh(fresh, NO_MIGRATIONS)).toBe(false);

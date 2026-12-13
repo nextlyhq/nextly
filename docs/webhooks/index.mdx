@@ -23,7 +23,7 @@ will ignore.
 An endpoint's address is treated as a secret, because many carry the receiver's key (Slack,
 Discord and Zapier links do). It is stored encrypted with `NEXTLY_SECRET` and is never sent
 back: screens, alerts, logs and delivery history name it by its start, such as
-`https://hooks.slack.com/service…`, and the API returns that as `urlPrefix`. To change an
+`https://hooks.slack.com/services/…`, and the API returns that as `urlPrefix`. To change an
 address, enter a new one; the old one is replaced whole. Upgrading to the release that
 encrypts addresses, `nextly migrate` encrypts the ones already saved, so it needs
 `NEXTLY_SECRET` set where it runs.

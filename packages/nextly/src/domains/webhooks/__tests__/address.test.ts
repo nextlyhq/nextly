@@ -20,17 +20,40 @@ const ADDRESS =
   "https://hooks.example.com/services/T0001/B0001/k3yInThePath?token=s3cret#frag";
 
 describe("webhookUrlPrefix", () => {
-  it("keeps the scheme, the host and the path's first eight characters", () => {
-    expect(webhookUrlPrefix(ADDRESS)).toBe("https://hooks.example.com/service");
-  });
-
-  it("keeps a port with its host", () => {
-    expect(webhookUrlPrefix("https://example.com:8443/in")).toBe(
-      "https://example.com:8443/in"
+  it("keeps the scheme, the host and the path's first word when more path follows", () => {
+    expect(webhookUrlPrefix(ADDRESS)).toBe(
+      "https://hooks.example.com/services/"
+    );
+    expect(webhookUrlPrefix("https://discord.com/api/webhooks/1/t0k")).toBe(
+      "https://discord.com/api/"
     );
   });
 
-  it("never reaches the query or the fragment, however short the path", () => {
+  it("shows none of a path that is one segment, however short: it can be the key", () => {
+    expect(webhookUrlPrefix("https://example.com/secret")).toBe(
+      "https://example.com/"
+    );
+    expect(webhookUrlPrefix("https://example.com/s/")).toBe(
+      "https://example.com/"
+    );
+  });
+
+  it("shows no first segment that holds anything but letters", () => {
+    expect(webhookUrlPrefix("https://example.com/k3y/in")).toBe(
+      "https://example.com/"
+    );
+    expect(webhookUrlPrefix("https://example.com/a.b/in")).toBe(
+      "https://example.com/"
+    );
+  });
+
+  it("keeps a port with its host", () => {
+    expect(webhookUrlPrefix("https://example.com:8443/hooks/in")).toBe(
+      "https://example.com:8443/hooks/"
+    );
+  });
+
+  it("never reaches the query or the fragment", () => {
     const prefix = webhookUrlPrefix("https://example.com/?token=s3cret#k");
     expect(prefix).toBe("https://example.com/");
   });
@@ -73,19 +96,28 @@ describe("sealing", () => {
 });
 
 describe("storedUrlPrefix", () => {
-  it("answers with the stored prefix", () => {
+  it("answers a sealed address with the stored prefix", () => {
     expect(
       storedUrlPrefix({
         url: sealWebhookUrl(ADDRESS, KEY),
-        urlPrefix: "https://hooks.example.com/service",
+        urlPrefix: "https://hooks.example.com/services/",
       })
-    ).toBe("https://hooks.example.com/service");
+    ).toBe("https://hooks.example.com/services/");
   });
 
   it("works it out from an address written before sealing", () => {
     expect(storedUrlPrefix({ url: ADDRESS, urlPrefix: null })).toBe(
-      "https://hooks.example.com/service"
+      "https://hooks.example.com/services/"
     );
+  });
+
+  it("works it out from a readable address even beside a stored prefix, which an older server may have left stale", () => {
+    expect(
+      storedUrlPrefix({
+        url: "https://new.example.com/hooks/in",
+        urlPrefix: "https://old.example.com/services/",
+      })
+    ).toBe("https://new.example.com/hooks/");
   });
 
   it("is empty for a sealed address with no prefix, never the sealed text", () => {
@@ -111,6 +143,16 @@ describe("withoutWebhookUrl", () => {
     );
     expect(out).not.toContain("k3yInThePath");
     expect(out).not.toContain("s3cret");
+  });
+
+  it("takes out the path quoted without its query, and the query quoted alone", () => {
+    const path = withoutWebhookUrl(
+      "GET /services/T0001/B0001/k3yInThePath answered 404",
+      ADDRESS
+    );
+    expect(path).not.toContain("k3yInThePath");
+    const query = withoutWebhookUrl("rejected ?token=s3cret", ADDRESS);
+    expect(query).not.toContain("s3cret");
   });
 
   it("leaves text that does not quote the address as it is", () => {

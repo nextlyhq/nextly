@@ -62,7 +62,7 @@ const FAILING_SINCE = "2026-11-25T21:10:00.000Z";
 const BASE: WebhookEndpointSummary = {
   id: "wh_1",
   name: "Stock sync",
-  urlPrefix: "https://pos.example.com/hooks",
+  urlPrefix: "https://pos.example.com/",
   enabled: false,
   eventTypes: ["entry.created"],
   headers: null,

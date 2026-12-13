@@ -1456,6 +1456,10 @@ export class WebhookEndpointService extends BaseService {
     const row = rows[0];
     if (!row) throw this.notFound(id);
 
+    // The address first: a database moved under another main secret has
+    // both it and the signing secrets sealed with the old one, and the address
+    // is what the person can say how to fix.
+    const url = urlToSend(row, id);
     const secrets = this.liveSecretEntries(row).map(entry =>
       decryptWebhookSecret(entry.ciphertext)
     );
@@ -1476,7 +1480,7 @@ export class WebhookEndpointService extends BaseService {
 
     return runEndpointProbe({
       webhookId: id,
-      url: urlToSend(row, id),
+      url,
       headers,
       secrets,
       pingId: options?.pingId ?? crypto.randomUUID(),

@@ -64,10 +64,10 @@ vi.mock("@admin/lib/navigation", async importOriginal => ({
 }));
 
 /** The saved address's start, as the server names it; never the address. */
-const OLD_PREFIX = "https://pos.example.com/hooks";
+const OLD_PREFIX = "https://pos.example.com/";
 const FIXED_URL = "https://pos.example.com/hooks/v2";
 /** The server's name for FIXED_URL once saved: scheme, host, start of path. */
-const FIXED_PREFIX = "https://pos.example.com/hooks/v";
+const FIXED_PREFIX = "https://pos.example.com/hooks/";
 
 /** Disabled by the site a day into a run of failures, 14 events missed. */
 const DISABLED: WebhookEndpointSummary = {
@@ -184,6 +184,12 @@ describe("a save that keeps the page open", () => {
     await screen.findByRole("status", {
       name: "Enabled. Resend the 14 missed events?",
     });
+    // What Save sent: the typed address itself, which the server seals; the
+    // prefix the page then shows is the server's answer, not the request.
+    expect(api.updateWebhook).toHaveBeenCalledWith(
+      "wh_1",
+      expect.objectContaining({ url: FIXED_URL, enabled: true })
+    );
     expect(navigateTo).not.toHaveBeenCalled();
     await waitFor(() =>
       expect(screen.queryByText("You have unsaved changes")).toBeNull()

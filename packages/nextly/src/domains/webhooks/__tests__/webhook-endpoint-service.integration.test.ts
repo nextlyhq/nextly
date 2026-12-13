@@ -32,7 +32,12 @@ import {
   sealWebhookUrl,
   webhookUrlPrefix,
 } from "../address";
-import { WEBHOOK_SECRET_PREFIX } from "../secret";
+import type { DeliverTransport } from "../deliver";
+import {
+  encryptWebhookSecret,
+  generateWebhookSecret,
+  WEBHOOK_SECRET_PREFIX,
+} from "../secret";
 import { REDACTED_HEADER_VALUE } from "../types";
 import { WebhookEndpointService } from "../services/webhook-endpoint-service";
 import type { WebhookEventType } from "../types";
@@ -332,7 +337,7 @@ describe("webhook endpoint management (real SQLite)", () => {
       expect(stored).not.toContain("93.184.216.34");
       expect(openWebhookUrl(stored)).toBe(KEYED_URL);
 
-      expect(endpoint.urlPrefix).toBe("https://93.184.216.34/service");
+      expect(endpoint.urlPrefix).toBe("https://93.184.216.34/services/");
       const reads = [
         endpoint,
         await service.getEndpoint(endpoint.id),
@@ -372,6 +377,33 @@ describe("webhook endpoint management (real SQLite)", () => {
       await expect(service.testEndpoint(endpoint.id)).rejects.toThrow(
         /Replace the address/
       );
+    });
+
+    it("says so first on a test send when the whole database came from a server with another main secret", async () => {
+      const { endpoint } = await create({ url: KEYED_URL });
+      // Its address and its signing secret both sealed with that server's key,
+      // as a database moved from it holds them.
+      const other = "another-servers-main-secret";
+      const secrets = JSON.stringify([
+        {
+          ciphertext: encryptWebhookSecret(generateWebhookSecret(), other),
+          prefix: WEBHOOK_SECRET_PREFIX,
+          createdAt: new Date().toISOString(),
+          expiresAt: null,
+        },
+      ]);
+      await adapter.executeQuery(
+        `UPDATE nextly_webhooks SET url = '${sealWebhookUrl(KEYED_URL, other)}', secret_hash = '${secrets}' WHERE id = '${endpoint.id}'`
+      );
+      const neverSends: DeliverTransport = () => {
+        throw new Error(
+          "a test send that cannot open its address sends nothing"
+        );
+      };
+
+      await expect(
+        service.testEndpoint(endpoint.id, { transport: neverSends })
+      ).rejects.toThrow(/Replace the address/);
     });
   });
 

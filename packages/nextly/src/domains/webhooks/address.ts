@@ -9,8 +9,8 @@
  * to edit part of an address while keeping a hidden rest of it.
  *
  * What screens, alerts and logs see instead is its prefix: the scheme, the
- * host and the start of the path. That names the service without the parts
- * that carry keys: the rest of the path, the query and the fragment.
+ * host and, at most, the path's first word. That names the service without the
+ * parts that carry keys: the rest of the path, the query and the fragment.
  *
  * @module domains/webhooks/address
  */
@@ -21,11 +21,11 @@ import { webhookHost } from "./delivery-failed-notice";
 import { webhookEncryptionKey } from "./secret";
 
 /**
- * Characters of the path a prefix keeps, its leading slash included. Enough to
- * tell `/services` from `/api/webhooks` from `/hooks/catch`; a key a service
- * puts in its path comes after them.
+ * A path segment a prefix may show: a plain word, such as `services`, `api` or
+ * `hooks`. A segment holding digits or other characters can be a key, or part
+ * of one, so it is never shown.
  */
-const PATH_CHARACTERS_SHOWN = 8;
+const SHOWN_SEGMENT = /^[A-Za-z][A-Za-z_-]{0,23}$/;
 
 /**
  * A sealed value as `utils/encryption` writes it: hex parts joined by dots,
@@ -35,35 +35,42 @@ const PATH_CHARACTERS_SHOWN = 8;
 const SEALED_SHAPE = /^[0-9a-f]+(\.[0-9a-f]+){2,3}$/;
 
 /**
- * The address as screens, alerts and logs show it: scheme, host and the start
- * of the path. Empty for an address too malformed to read, which only a row
- * written outside Nextly can hold, since every address is validated before it
- * is stored.
+ * The address as screens, alerts and logs show it, ending in `/` where more
+ * of it is hidden: the scheme and host (`https://example.com/`), and the
+ * path's first segment too when it is a plain word with more path after it
+ * (`https://hooks.slack.com/services/`). A path of one segment can be the key
+ * itself, however short, so none of it is shown. Empty for an address too
+ * malformed to read, which only a row written outside Nextly can hold, since
+ * every address is validated before it is stored.
  */
 export function webhookUrlPrefix(url: string): string {
   try {
     const parsed = new URL(url);
-    return `${parsed.protocol}//${parsed.host}${parsed.pathname.slice(0, PATH_CHARACTERS_SHOWN)}`;
+    const [first = "", ...rest] = parsed.pathname.split("/").slice(1);
+    const word =
+      SHOWN_SEGMENT.test(first) && rest.some(segment => segment !== "")
+        ? `${first}/`
+        : "";
+    return `${parsed.protocol}//${parsed.host}/${word}`;
   } catch {
     return "";
   }
 }
 
 /**
- * A stored row's prefix. A row written before addresses were sealed has none
- * stored yet and its address is still readable, so the prefix is worked out
- * from the address until `nextly migrate` fills the column. Every reader asks
- * here, so a screen, an alert and a log never disagree about it.
+ * A stored row's prefix. An address still readable (written before sealing,
+ * or by an older server during a rolling deploy, which may have replaced the
+ * address and left the column as it was) has its prefix worked out from the
+ * address itself; a sealed one has its stored prefix. Every reader asks here,
+ * so a screen, an alert and a log never disagree about it.
  */
 export function storedUrlPrefix(row: {
   url: unknown;
   urlPrefix?: unknown;
 }): string {
-  if (typeof row.urlPrefix === "string" && row.urlPrefix !== "") {
-    return row.urlPrefix;
-  }
   const url = typeof row.url === "string" ? row.url : "";
-  return isSealedWebhookUrl(url) ? "" : webhookUrlPrefix(url);
+  if (!isSealedWebhookUrl(url)) return webhookUrlPrefix(url);
+  return typeof row.urlPrefix === "string" ? row.urlPrefix : "";
 }
 
 /** Whether a stored address is sealed, rather than written before sealing. */
@@ -128,6 +135,10 @@ export function withoutWebhookUrl(text: string, url: string): string {
     url,
     parsed?.href,
     parsed ? `${parsed.pathname}${parsed.search}` : undefined,
+    // Each part on its own too: a receiver or a proxy can quote the path
+    // without its query, or the query alone, and either can carry the key.
+    parsed?.pathname,
+    parsed?.search,
   ]
     .filter((spelling): spelling is string => !!spelling && spelling.length > 1)
     .sort((a, b) => b.length - a.length);

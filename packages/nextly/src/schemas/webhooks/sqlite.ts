@@ -66,7 +66,7 @@ export const nextlyWebhooks = sqliteTable(
     // The target address, sealed with the site's main secret: it often carries
     // the receiver's own key (Slack, Discord and Zapier links do).
     url: text("url").notNull(),
-    // Its scheme, host and the start of its path, for screens, alerts and logs;
+    // Its scheme, host and at most its path's first word, for screens, alerts and logs;
     // never the rest of the path, the query or the fragment. Empty only on a
     // row written before addresses were sealed, until `nextly migrate` fills it.
     urlPrefix: text("url_prefix"),

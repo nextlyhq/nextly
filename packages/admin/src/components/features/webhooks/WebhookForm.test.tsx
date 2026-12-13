@@ -68,7 +68,7 @@ describe("WebhookForm", () => {
   it("submits the seeded values", async () => {
     const { onSubmit, user } = setup({
       defaultValues: seeded,
-      savedUrlPrefix: "https://hooks.example.com/service",
+      savedUrlPrefix: "https://hooks.example.com/services/",
       submitLabel: "Save changes",
       pendingLabel: "Saving…",
     });
@@ -82,12 +82,14 @@ describe("WebhookForm", () => {
   it("names the saved address by its start, keeps it when the field is left empty, and sends a typed one", async () => {
     const { onSubmit, user } = setup({
       defaultValues: seeded,
-      savedUrlPrefix: "https://hooks.example.com/service",
+      savedUrlPrefix: "https://hooks.example.com/services/",
       submitLabel: "Save changes",
       pendingLabel: "Saving…",
     });
     expect(
-      screen.getByText(/Saved address: https:\/\/hooks\.example\.com\/service…/)
+      screen.getByText(
+        /Saved address: https:\/\/hooks\.example\.com\/services\/…/
+      )
     ).toBeInTheDocument();
     const field = screen.getByPlaceholderText(
       "Leave empty to keep the saved address"

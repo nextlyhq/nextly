@@ -16,6 +16,7 @@ import { and, eq, isNull, like, or } from "drizzle-orm";
 
 import { NextlyError } from "../../errors";
 import { webhookTables } from "../../schemas/webhooks";
+import { affectedRowCount } from "../../shared/lib/affected-row-count";
 
 import {
   isSealedWebhookUrl,
@@ -43,7 +44,8 @@ interface FillCapable {
  *
  * @param key the site's main secret; without one, a readable address is a
  *   refusal rather than something left readable
- * @returns how many rows were written
+ * @returns how many rows were written, counted from the writes themselves, so
+ *   a row the running site changed meanwhile is not counted
  */
 export async function sealStoredWebhookUrls(
   db: unknown,
@@ -61,18 +63,56 @@ export async function sealStoredWebhookUrls(
   if (rows.length === 0) return 0;
   if (!key) throw mainSecretNeeded(rows.length);
 
+  let written = 0;
   for (const row of rows) {
-    const sealed = isSealedWebhookUrl(row.url);
-    const url = sealed ? openWebhookUrl(row.url, key) : row.url;
-    await handle
-      .update(t)
-      .set({
-        url: sealed ? row.url : sealWebhookUrl(url, key),
-        urlPrefix: webhookUrlPrefix(url),
-      })
-      .where(and(eq(t.id, row.id), eq(t.url, row.url)));
+    const url = readableUrl(row.url, key);
+    // A sealed address this server cannot open keeps its empty prefix: it is
+    // named as unreadable until someone replaces it, and the run goes on.
+    if (url === null) continue;
+    const change = {
+      url: isSealedWebhookUrl(row.url) ? row.url : sealWebhookUrl(url, key),
+      urlPrefix: webhookUrlPrefix(url),
+    };
+    try {
+      const result = await handle
+        .update(t)
+        .set(change)
+        .where(and(eq(t.id, row.id), eq(t.url, row.url)));
+      written += affectedRowCount(result, dialect);
+    } catch (err) {
+      throw sealWriteFailed(row.id, err);
+    }
   }
-  return rows.length;
+  return written;
+}
+
+/** A stored address opened, or null when it was sealed with another key. */
+function readableUrl(stored: string, key: string): string | null {
+  try {
+    return openWebhookUrl(stored, key);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A sealing write the database refused. Built without the driver's error as
+ * its cause, whose message quotes the statement's parameters, the readable
+ * address among them: the command prints its error's whole cause chain.
+ */
+function sealWriteFailed(webhookId: string, err: unknown): NextlyError {
+  const code = (err as { code?: unknown } | null)?.code;
+  return new NextlyError({
+    code: "INTERNAL_ERROR",
+    publicMessage:
+      `Sealing the address of webhook ${webhookId} failed: the database refused the write, and the ` +
+      "address was left as it was. Run `nextly migrate` again.",
+    logContext: {
+      reason: "webhook-url-seal-write-failed",
+      webhookId,
+      ...(typeof code === "string" ? { driverCode: code } : {}),
+    },
+  });
 }
 
 /**

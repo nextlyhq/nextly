@@ -200,7 +200,7 @@ const MEDIA_ADMIN_THUMBNAILS_ADDED =
 
 /** Why the webhooks table gains each address's prefix. */
 const WEBHOOK_URL_PREFIX_ADDED =
-  "The webhooks table gains a nullable column for the start of each endpoint's address (scheme, host and the first characters of its path), which screens, alerts and logs name it by now that the address itself is stored sealed. It is new, and the same `nextly migrate` fills it and seals each stored address with NEXTLY_SECRET, which opens back to the address it held, so no address is lost.";
+  "The webhooks table gains a nullable column for the start of each endpoint's address (scheme, host and at most its path's first word), which screens, alerts and logs name it by now that the address itself is stored sealed. It is new, and the same `nextly migrate` fills it and seals each stored address with NEXTLY_SECRET, which opens back to the address it held, so no address is lost.";
 
 export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
   {
