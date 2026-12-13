@@ -41,6 +41,9 @@ import {
   noteUsage,
   options,
   tablelessPlugin,
+  TWIN_PLUGIN,
+  twinPlugin,
+  twinSaw,
   undoFragments,
 } from "../../__tests__/fixtures/archive-plugin";
 import { describeEachDialect } from "../../__tests__/helpers/dialect-matrix";
@@ -116,6 +119,16 @@ describeEachDialect(
   dialect => {
     it("lets each labelled value leave only where its label allows", async () => {
       const { t, ctx } = await boot(dialect);
+      // A Single nothing was written to is archived as nothing, and reading
+      // it for the archive writes nothing either.
+      const untouched = await archiveTestKit(t).export({ kind: "backup" });
+      expect(part(untouched.parts, "single", "archive-site")).toEqual([]);
+      expect(
+        await t.nextly.findSingle({
+          slug: "archive-site",
+          createIfMissing: false,
+        })
+      ).toBeNull();
       const seeds = {
         siteCss: seed("site-css-rules"),
         starter: seed("starter-component"),
@@ -323,7 +336,10 @@ describeEachDialect(
         ["downloads", 5],
       ]);
       expect(
-        imported.ids.get("counters")?.get(String(bySlug.get("visits")))
+        imported.ids
+          .get(ARCHIVE_PLUGIN)
+          ?.get("counters")
+          ?.get(String(bySlug.get("visits")))
       ).toBe(idOf.get("visits"));
       expect(
         first.notes.map(row => ({
@@ -391,6 +407,65 @@ describeEachDialect(
         includePersonal: true,
       });
       expect(found(withPeople.parts, { sender })).toEqual(["sender"]);
+
+      // An entry's id inside a field group, rewritten by the group's fields
+      // as the site's registry has them.
+      const answered = await t.nextly.create({
+        collection: "archive-letters",
+        data: { sender: "someone" },
+      });
+      const answeredId = String((answered.item as { id: unknown }).id);
+      expect(
+        await kit.rewriteEntry(
+          { kind: "collection", slug: "archive-letters" },
+          { sender, stamp: { answers: answeredId } },
+          {
+            ids: new Map([
+              ["archive-letters", new Map([[answeredId, "moved"]])],
+            ]),
+          }
+        )
+      ).toEqual({ sender, stamp: { answers: "moved" } });
+    });
+
+    it("hands each plugin's import only its own rows' ids, though two plugins name a table alike", async () => {
+      const t = await createTestNextly({
+        dialect,
+        plugins: [archivePlugin, twinPlugin],
+      });
+      current = t;
+      twinSaw.length = 0;
+      const kit = archiveTestKit(t);
+
+      const imported = await kit.importTables(
+        [
+          {
+            where: "table:counters#1",
+            plugin: ARCHIVE_PLUGIN,
+            kind: "table",
+            name: "counters",
+            rows: [{ id: 1, slug: "visits", value: 3 }],
+          },
+          {
+            where: "table:counters#1",
+            plugin: TWIN_PLUGIN,
+            kind: "table",
+            name: "counters",
+            rows: [{ id: 2, slug: "other" }],
+          },
+        ],
+        { sameSite: false }
+      );
+
+      // The archive plugin's row 1 is no row of the twin's.
+      expect(twinSaw).toEqual([undefined]);
+      expect(imported.ids.get(TWIN_PLUGIN)).toEqual(
+        new Map([["counters", new Map([["2", 102]])]])
+      );
+      expect([
+        ...(imported.ids.get(ARCHIVE_PLUGIN)?.get("counters")?.keys() ?? []),
+      ]).toEqual(["1"]);
+      expect(imported.skipped).toEqual([]);
     });
   }
 );

@@ -38,7 +38,14 @@
 import { asc, eq, gt, isNotNull } from "drizzle-orm";
 import { z } from "zod";
 
-import { defineCollection, defineSingle, text } from "../../../../config";
+import {
+  defineCollection,
+  defineFieldGroup,
+  defineSingle,
+  fieldGroup,
+  relationship,
+  text,
+} from "../../../../config";
 import { col, defineTable } from "../../../../domains/schema/extension/dsl";
 import type { RowLabel } from "../../../../domains/data/secrets/core-labels";
 import type { PluginArchiveTable } from "../../../archive/types";
@@ -458,15 +465,24 @@ export const archivePlugin = definePlugin({
 
 export const TABLELESS_PLUGIN = "@test/archive-tableless";
 
-/** Letters people sent: personal. */
+/** A stamp on a letter, naming the letter it answers. */
+export const stamp = defineFieldGroup({
+  slug: "archive-stamp",
+  fields: [relationship({ name: "answers", relationTo: "archive-letters" })],
+});
+
+/** Letters people sent: personal. Each may carry a stamp. */
 export const letters = defineCollection({
   slug: "archive-letters",
-  fields: [text({ name: "sender" })],
+  fields: [
+    text({ name: "sender" }),
+    fieldGroup({ name: "stamp", component: "archive-stamp" }),
+  ],
 });
 
 /**
- * A plugin that keeps no table of its own, only a collection it labels: a
- * site booted with it alone has no extension schema at all.
+ * A plugin that keeps no table of its own, only a collection it labels and
+ * a field group: a site booted with it alone has no extension schema at all.
  */
 export const tablelessPlugin = definePlugin({
   name: TABLELESS_PLUGIN,
@@ -474,7 +490,53 @@ export const tablelessPlugin = definePlugin({
   nextly: ">=0.0.0",
   contributes: {
     collections: [letters],
+    fieldGroups: [stamp],
     archive: { collections: { "archive-letters": { label: "personal" } } },
+  },
+});
+
+export const TWIN_PLUGIN = "@test/archive-twin";
+
+/** A table named as the archive plugin's is, under a prefix of its own. */
+export const twinCounters = defineTable("counters", {
+  id: col.serial(),
+  slug: col.shortText(),
+});
+
+/**
+ * What the twin's import was told its own row 1 of `counters` became, once
+ * a batch: the ids it is handed are its own rows' only.
+ */
+export const twinSaw: unknown[] = [];
+
+/**
+ * A plugin with a `counters` table of its own beside the archive plugin's,
+ * whose import writes nothing and reports each row at its id plus 100.
+ */
+export const twinPlugin = definePlugin({
+  name: TWIN_PLUGIN,
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+  contributes: {
+    schema: { prefix: "twin", tables: [twinCounters] },
+    archive: {
+      tables: {
+        counters: {
+          labels: { id: "content", slug: "content" },
+          naturalKey: ["slug"],
+          export: () => Promise.resolve({ rows: [], cursor: null }),
+          import(_ctx, { rows, ids }) {
+            twinSaw.push(ids.row("counters", 1));
+            return Promise.resolve({
+              ids: rows.map(row => {
+                const id = Number(row.id);
+                return [id, id + 100] as [number, number];
+              }),
+            });
+          },
+        },
+      },
+    },
   },
 });
 

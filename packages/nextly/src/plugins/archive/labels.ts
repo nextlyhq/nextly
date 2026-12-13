@@ -404,7 +404,11 @@ export function collectSettingsLabels(
   archive: PluginArchiveDeclaration
 ): Record<string, RowLabel> | undefined {
   const declared = archive.settings;
-  if (declared === undefined) return undefined;
+  // Labelling no key is labelling none: the plugin's keys keep core's rule,
+  // where an empty list would have left every one of them home.
+  if (declared === undefined || Object.keys(declared).length === 0) {
+    return undefined;
+  }
   const keys = new Set(
     Object.keys(definition.contributes?.settings?.shape ?? {})
   );

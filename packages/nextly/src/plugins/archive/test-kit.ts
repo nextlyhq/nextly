@@ -30,6 +30,7 @@ import {
   type OutgoingFilter,
   type UnlabelledWarning,
 } from "../../domains/data/secrets/outgoing-filter";
+import type { FieldGroupSchemas } from "../../domains/media/usage/media-references";
 import { createPluginSettingsStore } from "../../domains/plugins/settings-store";
 import { activeExtensionSchema } from "../../domains/schema/extension/active-schema";
 import { NextlyError } from "../../errors/nextly-error";
@@ -47,7 +48,12 @@ import {
   type ImportedPluginRows,
   type PluginRebuildOutcome,
 } from "./calls";
-import { collectPluginArchives, type PluginArchives } from "./collect";
+import {
+  collectPluginArchives,
+  type CollectedArchiveTable,
+  type CollectedPluginArchive,
+  type PluginArchives,
+} from "./collect";
 import type { PluginDataImported } from "./types";
 
 /** @experimental One part of what an archive would hold of a plugin's data. */
@@ -70,12 +76,22 @@ export interface ArchiveTestExport {
   readonly warnings: readonly UnlabelledWarning[];
 }
 
+/** The ids one plugin's rows have here, by declared table, then old id as text. */
+type TableIds = ReadonlyMap<string, ReadonlyMap<string, string | number>>;
+
 /** @experimental What `importTables` answers. */
 export interface ArchiveTestImport {
-  /** The ids each table's rows have here, by declared table name. */
-  readonly ids: ReadonlyMap<string, ReadonlyMap<string, string | number>>;
+  /**
+   * The ids each table's rows have here, by plugin and then by declared
+   * table name: a table's name is its plugin's own, so two plugins may each
+   * have one of the same name.
+   */
+  readonly ids: ReadonlyMap<string, TableIds>;
   /** Tables left out, as restoring only onto their own site. */
-  readonly skipped: readonly string[];
+  readonly skipped: readonly {
+    readonly plugin: string;
+    readonly table: string;
+  }[];
 }
 
 /** @experimental The kit `archiveTestKit` hands a test. */
@@ -191,10 +207,13 @@ async function singleRows(
   filter: OutgoingFilter,
   slug: string
 ): Promise<Record<string, unknown>[]> {
-  const values = (await t.nextly.findSingle({ slug, depth: 0 })) as Record<
-    string,
-    unknown
-  > | null;
+  // Asked not to create one: a Single nothing was written to is archived as
+  // nothing, and reading it for an archive writes nothing either.
+  const values = await t.nextly.findSingle({
+    slug,
+    depth: 0,
+    createIfMissing: false,
+  });
   const kept =
     values === null ? null : filter.entry({ kind: "single", slug }, values);
   return kept === null ? [] : [kept];
@@ -285,6 +304,46 @@ function fieldsOf(t: TestNextly, entity: OutgoingEntity): FieldConfig[] {
   return found.fields;
 }
 
+/** The hooked table a table part names, with its plugin's archive. */
+function hookedTable(
+  archives: PluginArchives,
+  part: ArchivePart
+):
+  | { archive: CollectedPluginArchive; table: CollectedArchiveTable }
+  | undefined {
+  if (part.kind !== "table") return undefined;
+  const archive = archives.plugins.find(each => each.plugin === part.plugin);
+  const table = archive?.tables.find(each => each.name === part.name);
+  return archive === undefined || table === undefined
+    ? undefined
+    : { archive, table };
+}
+
+/** Add what an import reported to its table's map, by the old id as text. */
+function addIds(
+  rows: Map<string, Map<string, string | number>>,
+  table: string,
+  reported: ImportedPluginRows["ids"]
+): void {
+  const own = rows.get(table) ?? new Map<string, string | number>();
+  for (const [from, to] of reported) own.set(String(from), to);
+  rows.set(table, own);
+}
+
+/**
+ * The site's field groups by slug, from its registry, so a field group
+ * instance in an entry is walked by its group's fields, as the rewrite of a
+ * site's stored content walks it.
+ */
+async function fieldGroupSchemasOf(t: TestNextly): Promise<FieldGroupSchemas> {
+  const groups = await t
+    .getService("fieldGroupRegistryService")
+    .getAllComponents();
+  return new Map(
+    groups.map(group => [group.slug, { fields: [...group.fields] }])
+  );
+}
+
 /**
  * @experimental The archive kit over a site `createTestNextly` booted with
  * the plugins under test. Collects their declarations once.
@@ -315,15 +374,16 @@ export function archiveTestKit(t: TestNextly): ArchiveTestKit {
       return { parts, warnings: filter.warnings() };
     },
     async importTables(parts, options) {
-      const rows = new Map<string, Map<string, string | number>>();
-      const skipped = new Set<string>();
+      // Each plugin's own maps, handed only to its own imports, as a run
+      // hands a plugin the ids of its own rows.
+      const ids = new Map<string, Map<string, Map<string, string | number>>>();
+      const skipped = new Map<string, { plugin: string; table: string }>();
       for (const part of parts) {
-        if (part.kind !== "table") continue;
-        const archive = archives.plugins.find(
-          each => each.plugin === part.plugin
-        );
-        const table = archive?.tables.find(each => each.name === part.name);
-        if (archive === undefined || table === undefined) continue;
+        const found = hookedTable(archives, part);
+        if (found === undefined) continue;
+        const { archive, table } = found;
+        const rows = ids.get(archive.plugin) ?? new Map();
+        ids.set(archive.plugin, rows);
         const done: ImportedPluginRows = await importPluginRows({
           archive,
           table,
@@ -332,12 +392,13 @@ export function archiveTestKit(t: TestNextly): ArchiveTestKit {
           sameSite: options.sameSite,
           contextOf: getInitializedPluginContext,
         });
-        if (!done.written) skipped.add(table.name);
-        const own = rows.get(table.name) ?? new Map<string, string | number>();
-        for (const [from, to] of done.ids) own.set(String(from), to);
-        rows.set(table.name, own);
+        if (!done.written) {
+          const left = { plugin: archive.plugin, table: table.name };
+          skipped.set(JSON.stringify(left), left);
+        }
+        addIds(rows, table.name, done.ids);
       }
-      return { ids: rows, skipped: [...skipped] };
+      return { ids, skipped: [...skipped.values()] };
     },
     async rewriteEntry(entity, values, map) {
       // The kit is one run: its shapes are made ready once, for every entry.
@@ -351,6 +412,7 @@ export function archiveTestKit(t: TestNextly): ArchiveTestKit {
           ? shapes.fields.collections
           : shapes.fields.singles;
       return rewriteContentReferences(fieldsOf(t, entity), values, map, {
+        fieldGroupSchemas: await fieldGroupSchemasOf(t),
         pluginShapes: shapes.fieldTypes,
         fieldShapes: byKind.get(entity.slug),
       });

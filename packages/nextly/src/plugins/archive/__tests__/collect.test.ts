@@ -642,6 +642,13 @@ describe("collectPluginArchives, what a plugin labels", () => {
     });
   });
 
+  it("reads a plugin that labels no settings key as one that labels none", () => {
+    const archives = collected(labelling({ settings: {} }));
+
+    // Its keys keep core's rule rather than all staying home.
+    expect(archives.labels.pluginSettings).toEqual({});
+  });
+
   it("keeps a turned-off plugin's { collection } references and leaves out its own visits", () => {
     // A visit is the plugin's code, and its `prepare` would need a context
     // a turned-off plugin does not have; reading ids in a collection is core's.
