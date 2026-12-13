@@ -70,7 +70,7 @@ import {
   storedUrlPrefix,
   webhookUrlPrefix,
 } from "../address";
-import type { DeliverTransport } from "../deliver";
+import { notSentFor, type DeliverTransport } from "../deliver";
 import {
   deliveryFailureAlerts,
   openFailuresOfDelivery,
@@ -582,6 +582,15 @@ interface DrizzleWriteExecutor {
 /** The insert a new endpoint's row is written with, in its transaction. */
 interface DrizzleInsertExecutor {
   insert(table: unknown): { values(row: unknown): Promise<unknown> };
+}
+
+/** A row's stored headers as sent with a request, or null for none. */
+function storedHeaders(
+  row: Pick<WebhookRow, "headers">
+): Record<string, string> | null {
+  return row.headers && typeof row.headers === "object"
+    ? (row.headers as Record<string, string>)
+    : null;
 }
 
 /** Replace every stored header value with the redaction placeholder. */
@@ -1550,6 +1559,12 @@ export class WebhookEndpointService extends BaseService {
     const row = rows[0];
     if (!row) throw this.notFound(id);
 
+    // The site's environment decides whether a test goes out, by the check
+    // delivery makes, before anything is opened or signed: a local site
+    // sends none, a staging site only for an endpoint switched on for it.
+    const notSent = await notSentFor(this.adapter, await this.ruleNow(), id);
+    if (notSent !== null) return { delivered: false, latencyMs: 0, notSent };
+
     // The address first: a database moved under another main secret has
     // both it and the signing secrets sealed with the old one, and the address
     // is what the person can say how to fix.
@@ -1567,15 +1582,10 @@ export class WebhookEndpointService extends BaseService {
       });
     }
 
-    const headers =
-      row.headers && typeof row.headers === "object"
-        ? (row.headers as Record<string, string>)
-        : null;
-
     return runEndpointProbe({
       webhookId: id,
       url,
-      headers,
+      headers: storedHeaders(row),
       secrets,
       pingId: options?.pingId ?? crypto.randomUUID(),
       transport: options?.transport,

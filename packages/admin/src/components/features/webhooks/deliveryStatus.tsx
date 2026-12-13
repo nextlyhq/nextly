@@ -13,6 +13,8 @@ import type React from "react";
 import {
   WEBHOOK_DELIVERY_STATUSES,
   type WebhookDeliveryStatus,
+  type WebhookEndpointSummary,
+  type WebhookTestResult,
 } from "@admin/types/webhooks";
 
 type BadgeVariant = "success" | "warning" | "destructive" | "default";
@@ -64,6 +66,31 @@ export function notSentReason(delivery: {
   if (delivery.status !== "not-sent" || !delivery.lastError) return undefined;
   const reason = delivery.lastError.replace(/^Not sent:\s*/, "");
   return reason.charAt(0).toUpperCase() + reason.slice(1);
+}
+
+/**
+ * What a test the site's environment kept from being sent says: why, as a
+ * not-sent delivery's row says it, and, where the endpoint's own switch would
+ * send it ("Send from this staging site" is off), how to turn it on.
+ * `undefined` for a test that was sent.
+ */
+export function testNotSentWords(
+  result: Pick<WebhookTestResult, "notSent">,
+  webhook: Pick<WebhookEndpointSummary, "sendFromStaging">
+): { title: string; description: string } | undefined {
+  const reason =
+    result.notSent === undefined
+      ? undefined
+      : notSentReason({ status: "not-sent", lastError: result.notSent });
+  if (reason === undefined) return undefined;
+  const howToSend =
+    webhook.sendFromStaging === false
+      ? " To send one, turn on “Send from this staging site” on this webhook’s page and save."
+      : "";
+  return {
+    title: "Test event not sent",
+    description: `${reason}.${howToSend}`,
+  };
 }
 
 /** Status pill for a delivery row/detail. */

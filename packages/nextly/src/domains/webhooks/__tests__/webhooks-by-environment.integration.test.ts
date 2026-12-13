@@ -13,7 +13,9 @@
  * - on a database `nextly migrate` has not given the switch yet, a staging
  *   site reads every switch as off and a production site still sends;
  * - only a person who may change settings sets the switch, and each change
- *   is in this site's activity log.
+ *   is in this site's activity log;
+ * - "Send test" follows the same rule: a local site sends none, a staging
+ *   site only for a webhook switched on there, production as before.
  */
 
 process.env.NEXTLY_SECRET =
@@ -127,6 +129,8 @@ describe.each(getConfiguredTestDialects())(
   (dialect: TestDialect) => {
     /** A site in `environment`, on a database of its own. */
     async function site(environment: SiteEnvironment): Promise<TestNextly> {
+      // One site at a time: the one before goes first.
+      await current?.destroy();
       // Read once, at the site's first ask: before the boot, as a deploy
       // sets it.
       vi.stubEnv("NEXTLY_ENV", environment);
@@ -319,6 +323,47 @@ describe.each(getConfiguredTestDialects())(
           attemptCount: 1,
         },
       ]);
+    });
+
+    it("sends a test only where a delivery would go, and says why not", async () => {
+      const network = receiver();
+      const test = (t: TestNextly, id: string) =>
+        endpoints(t).testEndpoint(id, { transport: network.transport });
+
+      const local = await site("local");
+      const onLocal = await webhook(local, "Orders", ORDERS);
+      expect(await test(local, onLocal)).toEqual({
+        delivered: false,
+        latencyMs: 0,
+        notSent: LOCAL_REASON,
+      });
+      expect(network.calls).toEqual([]);
+
+      const staging = await site("staging");
+      const onStaging = await webhook(staging, "Orders", ORDERS);
+      expect(await test(staging, onStaging)).toEqual({
+        delivered: false,
+        latencyMs: 0,
+        notSent: STAGING_REASON,
+      });
+      expect(network.calls).toEqual([]);
+      await endpoints(staging).updateEndpoint(
+        onStaging,
+        { sendFromStaging: true },
+        PERSON
+      );
+      expect(await test(staging, onStaging)).toMatchObject({
+        delivered: true,
+        statusCode: 200,
+      });
+      expect(network.calls).toEqual([ORDERS]);
+
+      const production = await site("production");
+      const onProduction = await webhook(production, "Orders", ORDERS);
+      expect(await test(production, onProduction)).toMatchObject({
+        delivered: true,
+      });
+      expect(network.calls).toEqual([ORDERS, ORDERS]);
     });
 
     /** The events recorded so far, fanned out into waiting deliveries. */

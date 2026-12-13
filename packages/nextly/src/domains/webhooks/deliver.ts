@@ -846,12 +846,15 @@ async function keptByEnvironment(
 }
 
 /**
- * Why the site's environment keeps this endpoint's delivery from being sent,
- * or null when it is sent: no rule sends as addressed. The staging switch is
- * read fresh, and only where the rule has one.
+ * Why the site's environment keeps this endpoint's delivery, or its test
+ * send, from being sent, or null when it is sent: no rule sends as
+ * addressed. The staging switch is read fresh, and only where the rule has
+ * one. The one check every way a webhook leaves the site asks.
+ *
+ * @experimental
  */
-async function notSentFor(
-  db: DeliverDatabase,
+export async function notSentFor(
+  db: Pick<DeliverDatabase, "select">,
   rule: WebhookRule | undefined,
   webhookId: string
 ): Promise<string | null> {
@@ -869,7 +872,7 @@ async function notSentFor(
  * they were, rather than send it.
  */
 async function stagingSwitchOf(
-  db: DeliverDatabase,
+  db: Pick<DeliverDatabase, "select">,
   webhookId: string
 ): Promise<boolean> {
   try {

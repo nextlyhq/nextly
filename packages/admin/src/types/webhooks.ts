@@ -210,6 +210,12 @@ export interface WebhookTestResult {
   latencyMs: number;
   error?: string;
   responseSnippet?: string;
+  /**
+   * Why the site's environment kept the test from being sent, as a delivery
+   * records it ("Not sent: webhooks are off on local sites"); no request was
+   * made. Absent when it was sent.
+   */
+  notSent?: string;
 }
 
 /**

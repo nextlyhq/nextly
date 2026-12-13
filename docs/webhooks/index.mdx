@@ -348,11 +348,13 @@ after. The switch belongs to the site that set it:
 - Turning it on sends what happens from then on. A delivery already recorded as not sent stays
   so; **Redeliver** on its page sends it, once the switch is on.
 
-**Send test** on a webhook's page still sends its sample event on any site: a person starts it,
-and it carries none of the site's data.
+**Send test** follows the same rule: a local site sends no test, and a staging site sends one
+only for a webhook switched on there. The result says it was not sent and why, and on staging how
+to turn the switch on.
 
 Over the API, `PATCH /api/webhooks/{id}` takes `sendFromStaging: true | false`, and a read of an
-endpoint returns `sendFromStaging`: `true` or `false` on a staging site, `null` elsewhere.
+endpoint returns `sendFromStaging`: `true` or `false` on a staging site, `null` elsewhere. A test
+send kept back answers `delivered: false` with `notSent`, the reason.
 
 Upgrading to the release that adds the switch, `nextly migrate` adds it, off, to every webhook you
 already have; until it has run, a staging site reads every switch as off. A site run with
