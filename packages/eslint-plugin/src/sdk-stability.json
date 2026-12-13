@@ -160,10 +160,14 @@
       "PluginAdminPlaceDeclaration",
       "PluginArchiveBatch",
       "PluginArchiveDeclaration",
+      "PluginArchiveEntity",
+      "PluginArchiveFieldReference",
       "PluginArchiveIds",
       "PluginArchiveImported",
       "PluginArchiveLabel",
       "PluginArchivePage",
+      "PluginArchiveRowLabel",
+      "PluginArchiveRowLabels",
       "PluginArchiveRows",
       "PluginArchiveTable",
       "PluginAuditApi",
@@ -524,8 +528,18 @@
       "param"
     ],
     "@nextlyhq/plugin-sdk/testing": [
+      "ArchivePart",
+      "ArchiveTestExport",
+      "ArchiveTestImport",
+      "ArchiveTestKit",
+      "OutgoingProfile",
+      "OutputPart",
       "RunWidgetLoadOptions",
+      "SecretSighting",
+      "SeededSecret",
       "WidgetLoadResult",
+      "archiveTestKit",
+      "findSeededSecrets",
       "runWidgetLoad"
     ],
     "@nextlyhq/plugin-sdk/client": [

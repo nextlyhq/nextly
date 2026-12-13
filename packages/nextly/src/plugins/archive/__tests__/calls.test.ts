@@ -115,7 +115,7 @@ const ROW = { id: "n1", title: "First", apiToken: "tok-secret-value-0001" };
 
 async function exported(
   answer: (page: PluginArchivePage) => unknown,
-  page: PluginArchivePage = { cursor: null, limit: 10 },
+  page: Omit<PluginArchivePage, "profile"> = { cursor: null, limit: 10 },
   backup = false
 ) {
   const { archives } = hooked(answer);
@@ -152,7 +152,10 @@ describe("exportPluginRows", () => {
       filter: filterFor(archives, true),
     });
 
-    expect(seen).toEqual([{ ctx: CONTEXT, page }]);
+    // Told the profile the filter applies, beside where the page starts.
+    expect(seen).toEqual([
+      { ctx: CONTEXT, page: { ...page, profile: { kind: "backup" } } },
+    ]);
     expect(out).toEqual({
       table: "p__notes",
       rows: [{ id: "n1", title: "First", api_token: ROW.apiToken }],

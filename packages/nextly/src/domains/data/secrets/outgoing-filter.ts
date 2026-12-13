@@ -7,6 +7,9 @@
  * when nothing of the row may go. The labels come from `core-labels.ts` for
  * core tables, and from the writer for the rest: a plugin's own tables, and
  * the columns a plugin added to a core table, as the plugin labels them.
+ * An entry of a collection or Single goes through `entry(...)`, by field
+ * name, with the labels its plugin gave it; an entity nobody labelled, an
+ * app's own included, travels as content.
  *
  * It fails closed:
  *
@@ -28,8 +31,18 @@ import { getCoreSchema } from "../../../schemas/core-schema";
 import { STORAGE_FORMAT } from "../../../schemas/storage-format";
 import { EXTENDABLE_CORE_TABLES } from "../../schema/extension/extension-columns";
 
-import { CORE_LABELS, labelOfColumn, type TableLabels } from "./core-labels";
+import {
+  CORE_LABELS,
+  labelOfColumn,
+  type EntityLabels,
+  type RowLabel,
+  type TableLabels,
+} from "./core-labels";
 import { labelLeaves, type DataLabel, type OutgoingProfile } from "./labels";
+import {
+  pluginSettingsTableLabels,
+  type PluginSettingsLabels,
+} from "./plugin-settings-labels";
 
 /** A row keyed by column name, as it is about to be written out. */
 export type OutgoingRow = Readonly<Record<string, unknown>>;
@@ -48,11 +61,21 @@ export interface ContributedColumn {
 }
 
 /** Something the filter kept home because nobody labelled it. */
-export interface UnlabelledWarning {
-  readonly table: string;
-  /** The column, when only a column stayed home. */
-  readonly column?: string;
-}
+export type UnlabelledWarning =
+  | {
+      readonly table: string;
+      /** The column, when only a column stayed home. */
+      readonly column?: string;
+      /** The row, when a row rule labelled none of it, as the rule names it. */
+      readonly row?: string;
+    }
+  | { readonly collection: string; readonly field: string }
+  | { readonly single: string; readonly field: string };
+
+/** A collection or a Single, by its slug on this site. */
+export type OutgoingEntity =
+  | { readonly kind: "collection"; readonly slug: string }
+  | { readonly kind: "single"; readonly slug: string };
 
 export interface OutgoingFilterOptions {
   /** The dialect the rows were read from, which decides each core table's columns. */
@@ -73,14 +96,34 @@ export interface OutgoingFilterOptions {
   readonly contributedColumns?: Readonly<
     Record<string, readonly ContributedColumn[]>
   >;
+  /**
+   * The collections and Singles plugins label, by slug on this site. One
+   * not named here travels as content.
+   */
+  readonly entities?: {
+    readonly collections?: Readonly<Record<string, EntityLabels>>;
+    readonly singles?: Readonly<Record<string, EntityLabels>>;
+  };
+  /** The plugins' own settings keys' labels, by plugin name and then key. */
+  readonly pluginSettings?: PluginSettingsLabels;
 }
 
 export interface OutgoingFilter {
+  /** Where the rows are going, as the filter was built for. */
+  readonly profile: OutgoingProfile;
   /** The row with only what may leave, or `null` when nothing of it may. */
   row(table: string, row: OutgoingRow): Record<string, unknown> | null;
   /** Every row that may leave, each with only what may leave. */
   rows(table: string, rows: Iterable<OutgoingRow>): Record<string, unknown>[];
-  /** Each table and column kept home for want of a label, once each. */
+  /**
+   * An entry of a collection or Single, keyed by field name, with only what
+   * may leave, or `null` when nothing of it may.
+   */
+  entry(
+    entity: OutgoingEntity,
+    values: OutgoingRow
+  ): Record<string, unknown> | null;
+  /** Each table, column, row and field kept home for want of a label, once each. */
   warnings(): UnlabelledWarning[];
 }
 
@@ -196,7 +239,7 @@ function rowLabel(
   table: string,
   input: OutgoingRow,
   labels: TableLabels
-): DataLabel | undefined {
+): RowLabel | null | undefined {
   const rule = labels.rows;
   if (rule === undefined) return undefined;
   if (!Object.hasOwn(input, rule.decidedBy)) {
@@ -205,7 +248,43 @@ function rowLabel(
       column: rule.decidedBy,
     });
   }
-  return rule.labelFor(input[rule.decidedBy]);
+  return rule.labelFor(input[rule.decidedBy], input);
+}
+
+/** What a warning calls a row its table's rule left unlabelled. */
+function rowName(input: OutgoingRow, labels: TableLabels): string {
+  const rule = labels.rows;
+  if (rule?.nameOf !== undefined) return rule.nameOf(input);
+  return String(rule === undefined ? "" : input[rule.decidedBy]);
+}
+
+/**
+ * Whether a row label lets the row go under this profile: the label alone,
+ * with the table's `keptInBackups`, or a runtime row a backup carries.
+ */
+function rowLabelLeaves(
+  label: RowLabel,
+  profile: OutgoingProfile,
+  labels: TableLabels
+): boolean {
+  return typeof label === "string"
+    ? labelLeaves(label, profile, labels.keptInBackups === true)
+    : labelLeaves(label.label, profile, label.keptInBackups);
+}
+
+/**
+ * The label of one value of an entry: the field's own, else the entity's,
+ * else content for a value the entity's owner does not declare (core's own,
+ * or a field another owner adds). A declared field with neither has none.
+ */
+function entryValueLabel(
+  labels: EntityLabels,
+  key: string
+): DataLabel | undefined {
+  const fields = labels.fields;
+  if (fields !== undefined && Object.hasOwn(fields, key)) return fields[key];
+  if (labels.label !== undefined) return labels.label;
+  return labels.declared.includes(key) ? undefined : "content";
 }
 
 /** Build the filter for one dialect and one profile, once per write. */
@@ -220,11 +299,34 @@ export function createOutgoingFilter(
   const others = options.otherTables ?? {};
   addOtherTables(known, others);
   const { profile } = options;
+  // Built once: the settings table's labels with the plugins' keys in them.
+  const settingsLabels =
+    options.pluginSettings === undefined
+      ? undefined
+      : pluginSettingsTableLabels(options.pluginSettings);
   const warned = new Map<string, UnlabelledWarning>();
 
   function warn(table: string, column?: string): void {
     const key = column === undefined ? table : `${table}.${column}`;
     if (!warned.has(key)) warned.set(key, { table, column });
+  }
+
+  /** Warn once of a row its table's rule labelled none of. */
+  function warnRow(table: string, row: string): void {
+    const key = `${table}#${row}`;
+    if (!warned.has(key)) warned.set(key, { table, row });
+  }
+
+  /** Warn once of an entity's field nobody labelled. */
+  function warnField(entity: OutgoingEntity, field: string): void {
+    const key = `${entity.kind}:${entity.slug}.${field}`;
+    if (warned.has(key)) return;
+    warned.set(
+      key,
+      entity.kind === "collection"
+        ? { collection: entity.slug, field }
+        : { single: entity.slug, field }
+    );
   }
 
   function labelsFor(table: string): TableLabels | undefined {
@@ -233,6 +335,10 @@ export function createOutgoingFilter(
         registry !== undefined && table === registry
           ? STORAGE_FORMAT.registryTable
           : table;
+      // The plugins' settings table, as the plugins label their keys.
+      if (name === "nextly_plugin_settings" && settingsLabels !== undefined) {
+        return settingsLabels;
+      }
       return CORE_LABELS[name];
     }
     return Object.hasOwn(others, table) ? others[table].labels : undefined;
@@ -255,7 +361,10 @@ export function createOutgoingFilter(
   }
 
   /** Whether a column describes this site, and so never goes to another. */
-  function staysWithThisSite(column: string, labels: TableLabels): boolean {
+  function staysWithThisSite(
+    column: string,
+    labels: Pick<TableLabels, "siteSpecific">
+  ): boolean {
     return (
       profile.kind === "export" &&
       labels.siteSpecific?.includes(column) === true
@@ -289,12 +398,15 @@ export function createOutgoingFilter(
     }
     assertColumnNames(table, input, known.get(table) ?? new Set());
     const whole = rowLabel(table, input, labels);
+    if (whole === null) {
+      // A row its rule labels none of: it stays home, and the writer says so.
+      warnRow(table, rowName(input, labels));
+      return null;
+    }
     if (whole !== undefined) {
       // The row's label stands for its columns, but never sends what
       // describes this site to another one.
-      if (!labelLeaves(whole, profile, labels.keptInBackups === true)) {
-        return null;
-      }
+      if (!rowLabelLeaves(whole, profile, labels)) return null;
       return Object.fromEntries(
         Object.entries(input).filter(
           ([column]) => !staysWithThisSite(column, labels)
@@ -308,8 +420,45 @@ export function createOutgoingFilter(
     return Object.keys(out).length === 0 ? null : out;
   }
 
+  /** The labels of a collection or Single, when its plugin gave any. */
+  function entityLabels(entity: OutgoingEntity): EntityLabels | undefined {
+    const byKind =
+      entity.kind === "collection"
+        ? options.entities?.collections
+        : options.entities?.singles;
+    return byKind !== undefined && Object.hasOwn(byKind, entity.slug)
+      ? byKind[entity.slug]
+      : undefined;
+  }
+
+  function entry(
+    entity: OutgoingEntity,
+    values: OutgoingRow
+  ): Record<string, unknown> | null {
+    const labels = entityLabels(entity);
+    // An entity nobody labelled is content, as an app's own collections are.
+    if (labels === undefined) return { ...values };
+    const kept: Array<[string, unknown]> = [];
+    for (const [key, value] of Object.entries(values)) {
+      // What describes this site never goes to another, whatever its label.
+      if (staysWithThisSite(key, labels)) continue;
+      const label = entryValueLabel(labels, key);
+      if (label === undefined) {
+        warnField(entity, key);
+        continue;
+      }
+      if (labelLeaves(label, profile, labels.keptInBackups === true)) {
+        kept.push([key, value]);
+      }
+    }
+    // Built from pairs, so a value keyed `__proto__` stays a value.
+    return kept.length === 0 ? null : Object.fromEntries(kept);
+  }
+
   return {
+    profile,
     row,
+    entry,
     rows(table, input) {
       const out: Record<string, unknown>[] = [];
       for (const each of input) {

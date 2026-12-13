@@ -22,8 +22,11 @@ import type {
   PluginReferenceShape,
   PluginReferenceShapes,
 } from "../../domains/data/references/plugin-reference-shapes";
-import type { TableLabels } from "../../domains/data/secrets/core-labels";
-import { DATA_LABELS, type DataLabel } from "../../domains/data/secrets/labels";
+import type {
+  EntityLabels,
+  RowLabel,
+} from "../../domains/data/secrets/core-labels";
+import type { DataLabel } from "../../domains/data/secrets/labels";
 import type {
   ContributedColumn,
   OtherTable,
@@ -32,9 +35,17 @@ import type { ExtensionSchema } from "../../domains/schema/extension/build-exten
 import { EXTENDABLE_CORE_TABLES } from "../../domains/schema/extension/extension-columns";
 import type { ExtensionTable } from "../../domains/schema/extension/types";
 import type { PluginDefinition } from "../plugin-context";
-import { resolutionError } from "../resolution-error";
 import { resolvePluginSelf } from "../self";
 
+import {
+  checkLabels,
+  checkRowRule,
+  collectEntities,
+  collectSettingsLabels,
+  refuse,
+  tableLabels,
+  type CollectedEntities,
+} from "./labels";
 import type { PluginArchiveDeclaration, PluginArchiveTable } from "./types";
 
 /** What of the running extension schema the collection reads. */
@@ -110,13 +121,41 @@ export interface PluginArchives {
   readonly derivedSingles: ReadonlySet<string>;
   /** The reference walker's shapes for the field types plugins add. */
   readonly referenceShapes: PluginReferenceShapes;
-  /** The labels the outgoing filter reads for what plugins keep. */
+  /**
+   * The walker's shapes for fields of plugins' collections and Singles that
+   * hold ids though they are not relationships, by slug on this site and
+   * then by field name.
+   */
+  readonly fieldReferences: {
+    readonly collections: ReadonlyMap<
+      string,
+      ReadonlyMap<string, PluginReferenceShape>
+    >;
+    readonly singles: ReadonlyMap<
+      string,
+      ReadonlyMap<string, PluginReferenceShape>
+    >;
+  };
+  /**
+   * The labels the outgoing filter reads for what plugins keep, in the
+   * shape its options take: `createOutgoingFilter({ dialect, profile,
+   * ...archives.labels })`.
+   */
   readonly labels: {
     /** Each hooked plugin's tables, by their names in the database. */
     readonly otherTables: Readonly<Record<string, OtherTable>>;
     /** Every column a plugin added to core's tables, labelled or not. */
     readonly contributedColumns: Readonly<
       Record<string, readonly ContributedColumn[]>
+    >;
+    /** The collections and Singles plugins label, by slug on this site. */
+    readonly entities: {
+      readonly collections: Readonly<Record<string, EntityLabels>>;
+      readonly singles: Readonly<Record<string, EntityLabels>>;
+    };
+    /** Each plugin's settings keys' labels, for the plugins that give any. */
+    readonly pluginSettings: Readonly<
+      Record<string, Readonly<Record<string, RowLabel>>>
     >;
   };
 }
@@ -135,23 +174,6 @@ const EXPORTED_LABELS: ReadonlySet<DataLabel> = new Set([
   "settings",
 ]);
 
-function refuse(
-  plugin: string,
-  reason: string,
-  message: string,
-  context: Record<string, unknown> = {}
-): never {
-  throw resolutionError(
-    reason,
-    `Plugin "${plugin}" declares contributes.archive: ${message}`,
-    { plugin, ...context }
-  );
-}
-
-function isDataLabel(value: unknown): value is DataLabel {
-  return (DATA_LABELS as readonly unknown[]).includes(value);
-}
-
 /** The tables `plugin` owns in the running schema, by declared name. */
 function ownTables(
   schema: ArchiveSchema,
@@ -164,33 +186,6 @@ function ownTables(
       )
       .map(table => [table.authored, table])
   );
-}
-
-/** Refuse a label naming no column, or a value that is no label. */
-function checkLabels(
-  plugin: string,
-  where: string,
-  labels: Readonly<Record<string, unknown>>,
-  keys: ReadonlySet<string>
-): void {
-  for (const [key, label] of Object.entries(labels)) {
-    if (!keys.has(key)) {
-      refuse(
-        plugin,
-        "archive-label-unknown-column",
-        `${where} labels "${key}", which it has no column named.`,
-        { where, column: key }
-      );
-    }
-    if (!isDataLabel(label)) {
-      refuse(
-        plugin,
-        "archive-label-invalid",
-        `${where} labels "${key}" as ${JSON.stringify(label)}, which is not one of ${DATA_LABELS.join(", ")}.`,
-        { where, column: key }
-      );
-    }
-  }
 }
 
 /** Whether `table`'s id is a number, which each site counts on its own. */
@@ -322,6 +317,7 @@ function collectTable(
     declared.labels,
     new Set(columns.keys())
   );
+  checkRowRule(plugin, name, declared, new Set(columns.keys()));
   checkMatching(plugin, name, table, declared);
   return {
     name,
@@ -566,23 +562,6 @@ function contributedColumns(
   return out;
 }
 
-/** The outgoing filter's entry for one archived table. */
-function otherTable(
-  plugin: string,
-  collected: CollectedArchiveTable
-): OtherTable {
-  const columns: Record<string, DataLabel> = {};
-  for (const [key, label] of Object.entries(collected.declaration.labels)) {
-    const name = collected.columns.get(key);
-    if (name !== undefined) columns[name] = label;
-  }
-  const labels: TableLabels = {
-    why: `labelled by the plugin "${plugin}" in its archive hook`,
-    columns,
-  };
-  return { labels, columns: [...collected.columns.values()] };
-}
-
 /** One enabled plugin with a hook, checked, with what it adds to the whole. */
 function collectPlugin(
   definition: PluginDefinition,
@@ -622,6 +601,41 @@ interface Gathered {
   derivedSingles: Set<string>;
   referenceShapes: Map<string, PluginReferenceShape>;
   otherTables: Record<string, OtherTable>;
+  collections: CollectedEntities;
+  singles: CollectedEntities;
+  pluginSettings: Record<string, Readonly<Record<string, RowLabel>>>;
+}
+
+/** Nothing labelled yet, of one kind of entity. */
+function noEntities(): CollectedEntities {
+  return { labels: {}, references: new Map() };
+}
+
+/**
+ * What a plugin labels: its collections, Singles and settings keys. Read for
+ * a plugin turned off too, since its data stays on the site and is archived
+ * like any other, and its labels are what keep personal values in their
+ * place.
+ */
+function addLabels(
+  gathered: Gathered,
+  definition: PluginDefinition,
+  archive: PluginArchiveDeclaration
+): void {
+  const { collections } = resolvePluginSelf(definition);
+  const siteSlugs = (shape: PluginReferenceShape): PluginReferenceShape =>
+    withSiteSlugs(shape, collections);
+  for (const kind of ["collections", "singles"] as const) {
+    const each = collectEntities(definition, archive, kind, siteSlugs);
+    Object.assign(gathered[kind].labels, each.labels);
+    for (const [slug, fields] of each.references) {
+      gathered[kind].references.set(slug, fields);
+    }
+  }
+  const settings = collectSettingsLabels(definition, archive);
+  if (settings !== undefined) {
+    gathered.pluginSettings[definition.name] = settings;
+  }
 }
 
 /**
@@ -651,7 +665,11 @@ function addHooked(
 ): void {
   gathered.hooked.push(each.collected);
   for (const table of each.collected.tables) {
-    gathered.otherTables[table.table] = otherTable(plugin, table);
+    gathered.otherTables[table.table] = tableLabels(
+      plugin,
+      table.declaration,
+      table.columns
+    );
   }
   for (const name of each.derived.tables) gathered.derivedTables.add(name);
   for (const slug of each.derived.collections) {
@@ -692,10 +710,14 @@ export function collectPluginArchives(input: {
     derivedSingles: new Set(),
     referenceShapes: new Map(),
     otherTables: {},
+    collections: noEntities(),
+    singles: noEntities(),
+    pluginSettings: {},
   };
   for (const definition of plugins) {
     const own = ownTables(schema, definition.name);
     const archive = definition.contributes?.archive;
+    if (archive !== undefined) addLabels(gathered, definition, archive);
     // A turned-off plugin's code is never called, so its hook is not read.
     if (definition.enabled === false || archive === undefined) {
       addUnhooked(gathered, definition, own);
@@ -707,13 +729,20 @@ export function collectPluginArchives(input: {
       collectPlugin(definition, archive, schema, own)
     );
   }
-  const { hooked, otherTables, ...rest } = gathered;
+  const { hooked, otherTables, collections, singles, pluginSettings, ...rest } =
+    gathered;
   return {
     plugins: hooked,
     ...rest,
+    fieldReferences: {
+      collections: collections.references,
+      singles: singles.references,
+    },
     labels: {
       otherTables,
       contributedColumns: contributedColumns(schema, plugins),
+      entities: { collections: collections.labels, singles: singles.labels },
+      pluginSettings,
     },
   };
 }

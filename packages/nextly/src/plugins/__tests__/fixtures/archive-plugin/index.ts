@@ -16,6 +16,16 @@
  *   declared derived.
  * - the `item-links` field type declares the references its value holds.
  * - a column it adds to `users`, labelled personal.
+ * - `options`: rows labelled by their key, as a key-value store's are.
+ * - `undo_fragments`: runtime, carried in backups only; its export is told
+ *   the profile and reads nothing for an export.
+ * - `archive-items` labelled content with a personal field, a field that
+ *   describes this site and an item's id in a text field;
+ *   `archive-submissions` personal; `archive-sends` runtime carried in
+ *   backups; `archive-plain` labelled nothing; the `archive-site` Single
+ *   with a site address.
+ * - settings keys labelled runtime and personal, a declared secret, and
+ *   one key left unlabelled.
  *
  * Its export reads a page at a time after the last id it returned, and its
  * import matches each row by id or natural key, so writing a batch twice
@@ -27,8 +37,9 @@
 import { asc, eq, gt, isNotNull } from "drizzle-orm";
 import { z } from "zod";
 
-import { defineCollection, text } from "../../../../config";
+import { defineCollection, defineSingle, text } from "../../../../config";
 import { col, defineTable } from "../../../../domains/schema/extension/dsl";
+import type { RowLabel } from "../../../../domains/data/secrets/core-labels";
 import type { PluginArchiveTable } from "../../../archive/types";
 import { definePlugin, type PluginContext } from "../../../plugin-context";
 
@@ -60,9 +71,68 @@ export const noteUsage = defineTable("note_usage", {
   titleLength: col.integer(),
 });
 
+/**
+ * Options by key, as a key-value store keeps them: each row labelled by its
+ * key, and a row of a key nobody labelled stays home.
+ */
+export const options = defineTable(
+  "options",
+  { id: col.id(), key: col.shortText(), value: col.text() },
+  { indexes: [{ columns: ["key"], unique: true }] }
+);
+
+/** What a removal took out of pages, kept for its undo: in backups only. */
+export const undoFragments = defineTable("undo_fragments", {
+  id: col.id(),
+  documentKey: col.shortText(),
+  values: col.text(),
+});
+
+/**
+ * Items, mostly content: an owner's address that is personal, a code
+ * another service gave this site, and the id of another item in a text
+ * field.
+ */
 export const items = defineCollection({
   slug: "archive-items",
-  fields: [text({ name: "title" })],
+  fields: [
+    text({ name: "title" }),
+    text({ name: "ownerEmail" }),
+    text({ name: "verification" }),
+    text({ name: "parentId" }),
+  ],
+});
+
+/** What visitors sent: personal, every value. */
+export const submissions = defineCollection({
+  slug: "archive-submissions",
+  fields: [text({ name: "email" })],
+});
+
+/** What a provider answered: runtime, carried in backups only. */
+export const sends = defineCollection({
+  slug: "archive-sends",
+  fields: [text({ name: "reply" })],
+});
+
+/** A collection the plugin labels nothing in: content, as an app's is. */
+export const plain = defineCollection({
+  slug: "archive-plain",
+  fields: [text({ name: "body" })],
+});
+
+/** The plugin's site settings: one address that names this site. */
+export const siteSettings = defineSingle({
+  slug: "archive-site",
+  fields: [text({ name: "siteName" }), text({ name: "productionAddress" })],
+});
+
+/** The plugin's settings, one key of them a declared secret. */
+export const settingsShape = z.object({
+  reportCache: z.string().optional(),
+  recipients: z.string().optional(),
+  apiKey: z.string().optional(),
+  theme: z.string().optional(),
 });
 
 export const cache = defineCollection({
@@ -175,6 +245,82 @@ const countersTable: PluginArchiveTable = {
   },
 };
 
+/** The label of an option by its key, as a key-value store's are decided. */
+function optionLabel(key: unknown): RowLabel | undefined {
+  if (key === "site-css" || String(key).startsWith("site-css:")) {
+    return "settings";
+  }
+  if (key === "starter") return { label: "runtime", keptInBackups: true };
+  if (key === "lock") return "runtime";
+  // Any other key: left to the columns, which are unlabelled, so it stays home.
+  return undefined;
+}
+
+const optionRow = z.object({
+  id: z.string(),
+  key: z.string(),
+  value: z.string(),
+});
+
+const optionsTable: PluginArchiveTable = {
+  labels: {},
+  rows: { decidedBy: "key", labelFor: optionLabel },
+  async export(ctx, { cursor, limit }) {
+    const columns = ctx.db.table(options);
+    const query = ctx.db.select(options).orderBy(asc(columns.id)).limit(limit);
+    const rows = await (
+      typeof cursor === "string" ? query.where(gt(columns.id, cursor)) : query
+    ).all();
+    const last = rows.at(-1);
+    return { rows, cursor: rows.length === limit && last ? last.id : null };
+  },
+  async import(ctx, { rows }) {
+    const columns = ctx.db.table(options);
+    for (const raw of rows) {
+      const row = optionRow.parse(raw);
+      const changed = await ctx.db
+        .update(options, { value: row.value })
+        .where(eq(columns.key, row.key));
+      if (changed === 0) await ctx.db.insert(options, row);
+    }
+  },
+};
+
+const fragmentRow = z.object({
+  id: z.string(),
+  documentKey: z.string(),
+  values: z.string(),
+});
+
+const fragmentsTable: PluginArchiveTable = {
+  labels: { id: "runtime", documentKey: "runtime", values: "runtime" },
+  keptInBackups: true,
+  async export(ctx, { cursor, limit, profile }) {
+    // Never in an export, whatever is asked: read none for one.
+    if (profile.kind === "export") return { rows: [], cursor: null };
+    const columns = ctx.db.table(undoFragments);
+    const query = ctx.db
+      .select(undoFragments)
+      .orderBy(asc(columns.id))
+      .limit(limit);
+    const rows = await (
+      typeof cursor === "string" ? query.where(gt(columns.id, cursor)) : query
+    ).all();
+    const last = rows.at(-1);
+    return { rows, cursor: rows.length === limit && last ? last.id : null };
+  },
+  async import(ctx, { rows }) {
+    const columns = ctx.db.table(undoFragments);
+    for (const raw of rows) {
+      const row = fragmentRow.parse(raw);
+      const changed = await ctx.db
+        .update(undoFragments, row)
+        .where(eq(columns.id, row.id));
+      if (changed === 0) await ctx.db.insert(undoFragments, row);
+    }
+  },
+};
+
 /** Visit each `{ id }` in an `item-links` value, a list of the plugin's items. */
 function visitItemLinks(
   value: unknown,
@@ -200,15 +346,18 @@ export const archivePlugin = definePlugin({
   name: ARCHIVE_PLUGIN,
   version: "1.0.0",
   nextly: ">=0.0.0",
+  capabilities: { secrets: ["apiKey"] },
   contributes: {
     schema: {
       prefix: "arch",
-      tables: [notes, counters, noteUsage],
+      tables: [notes, counters, noteUsage, options, undoFragments],
       extend: [
         ({ schema }) => schema.extendTable("users", { columns: loyalty }),
       ],
     },
-    collections: [items, cache],
+    collections: [items, cache, submissions, sends, plain],
+    singles: [siteSettings],
+    settings: settingsShape,
     fieldTypes: [
       {
         type: "item-links",
@@ -218,7 +367,35 @@ export const archivePlugin = definePlugin({
     ],
     archive: {
       // Counters first: a note names a counter by the id it has here.
-      tables: { counters: countersTable, notes: notesTable },
+      tables: {
+        counters: countersTable,
+        notes: notesTable,
+        options: optionsTable,
+        undo_fragments: fragmentsTable,
+      },
+      collections: {
+        "archive-items": {
+          label: "content",
+          fields: { ownerEmail: "personal" },
+          siteSpecific: ["verification"],
+          references: { parentId: { collection: "archive-items" } },
+        },
+        "archive-submissions": { label: "personal" },
+        "archive-sends": { label: "runtime", keptInBackups: true },
+      },
+      singles: {
+        "archive-site": {
+          label: "settings",
+          siteSpecific: ["productionAddress"],
+        },
+      },
+      // `theme` is left out, so it stays home; `apiKey` holds a declared
+      // secret, so it stays secret whatever this says.
+      settings: {
+        reportCache: "runtime",
+        recipients: "personal",
+        apiKey: "settings",
+      },
       derived: { tables: ["note_usage"], collections: ["archive-cache"] },
       columns: { users: { loyaltyPoints: "personal" } },
       references: { "item-links": { visit: visitItemLinks } },

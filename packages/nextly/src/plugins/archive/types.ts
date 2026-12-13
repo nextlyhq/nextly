@@ -15,7 +15,11 @@
  */
 
 import type { PluginReferenceShape } from "../../domains/data/references/plugin-reference-shapes";
-import type { DataLabel } from "../../domains/data/secrets/labels";
+import type { RowLabel } from "../../domains/data/secrets/core-labels";
+import type {
+  DataLabel,
+  OutgoingProfile,
+} from "../../domains/data/secrets/labels";
 import type { JsonValue } from "../admin-contributions";
 import type { PluginContext } from "../plugin-context";
 
@@ -31,6 +35,30 @@ export interface PluginArchivePage {
   readonly cursor: JsonValue | null;
   /** The most rows this page may hold. */
   readonly limit: number;
+  /**
+   * Where the rows are going: `{ kind: "export" }`, to another site or a
+   * file a person keeps, with people's data only when `includePersonal`; or
+   * `{ kind: "backup" }`, this site's own encrypted backup. Core filters every
+   * row by its labels either way; a table whose rows one value cannot label
+   * leaves out here what one profile must not carry.
+   */
+  readonly profile: OutgoingProfile;
+}
+
+/**
+ * @experimental A table's rows labelled by one column's value, as core labels
+ * its own key-value tables: a row of settings by its key, say.
+ */
+export interface PluginArchiveRowLabels {
+  /** The column, by the key the table declares it with, whose value decides. */
+  readonly decidedBy: string;
+  /**
+   * The label of a row with this value, which stands for every column of
+   * the row: one of the six, or `{ label: "runtime", keptInBackups: true }`
+   * for a row a backup carries and an export never does. `undefined` leaves
+   * the row to its columns' labels.
+   */
+  labelFor(value: unknown): RowLabel | undefined;
 }
 
 /**
@@ -123,6 +151,14 @@ export interface PluginArchiveTable {
    * import onto another site leaves them out, and says so.
    */
   readonly sameSiteOnly?: true;
+  /** Rows labelled by one column's value, in place of the columns' labels. */
+  readonly rows?: PluginArchiveRowLabels;
+  /**
+   * A runtime table a backup carries, for a restore to add back, and an
+   * export never does: what a removal kept for its undo, say. Its columns
+   * are labelled runtime.
+   */
+  readonly keptInBackups?: true;
   /**
    * One page of rows, read through `ctx.db`. Called until it answers a
    * `null` cursor, each page in a step of its own, so it must not hold rows
@@ -154,6 +190,43 @@ export interface PluginDataImported {
   readonly runId: string;
   /** What kind of run it was (`import`, `restore`, `pull`, ...). */
   readonly kind: string;
+}
+
+/**
+ * @experimental A field of a plugin's collection or Single that holds ids
+ * though it is not a relationship: `{ collection }` for an id, or a list of
+ * them, in that collection (`media` for media items), or a visit over the
+ * value, as a field type's references are declared.
+ */
+export type PluginArchiveFieldReference =
+  | { readonly collection: string }
+  | PluginReferenceShape;
+
+/**
+ * @experimental How the entries of one of a plugin's own collections or
+ * Singles are labelled, by top-level field name. An entry holds values core
+ * adds (its id, dates, status) beside its fields: they take `label`, or
+ * travel as content when there is none.
+ */
+export interface PluginArchiveEntity {
+  /** The label of every value `fields` does not name. */
+  readonly label?: DataLabel;
+  /**
+   * Fields by name, in place of `label`. Without `label`, a field of the
+   * entity not named here stays out of every archive, and the archive says
+   * so.
+   */
+  readonly fields?: Readonly<Record<string, DataLabel>>;
+  /**
+   * Fields that describe this site rather than its content (its addresses,
+   * a code another service gave it): carried only in a backup, never in an
+   * export, whatever their label.
+   */
+  readonly siteSpecific?: readonly string[];
+  /** A runtime entity a backup carries and an export never does. */
+  readonly keptInBackups?: true;
+  /** Fields that hold ids though they are not relationships, by name. */
+  readonly references?: Readonly<Record<string, PluginArchiveFieldReference>>;
 }
 
 /**
@@ -195,6 +268,21 @@ export interface PluginArchiveDeclaration {
    * JSON, for media addresses under `src` or `url`.
    */
   readonly references?: Readonly<Record<string, PluginReferenceShape>>;
+  /**
+   * The labels of the plugin's own collections, by the slug it declares.
+   * One not named here travels as content, as an app's collections do.
+   */
+  readonly collections?: Readonly<Record<string, PluginArchiveEntity>>;
+  /** The labels of the plugin's own Singles, by the slug it declares. */
+  readonly singles?: Readonly<Record<string, PluginArchiveEntity>>;
+  /**
+   * The labels of the plugin's settings, by top-level key: one of the six,
+   * or `{ label: "runtime", keptInBackups: true }`. A key holding a secret
+   * the plugin declared stays secret whatever this says. Once any key is
+   * labelled, a key left out stays out of every archive, and the archive
+   * says so; with none, a setting is labelled settings.
+   */
+  readonly settings?: Readonly<Record<string, RowLabel>>;
   /**
    * Rebuild what is declared `derived`, and whatever the plugin's hooks keep
    * up to date as entries change (usage counts, address claims, problem

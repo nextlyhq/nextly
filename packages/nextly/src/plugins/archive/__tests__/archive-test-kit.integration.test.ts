@@ -1,0 +1,369 @@
+/**
+ * The fixture plugin's archive hook run through `archiveTestKit`, from the
+ * `nextly/testing` entry, the way a plugin package's own test runs it, on
+ * every dialect.
+ *
+ * What the labels must do, each against a value seeded to be found:
+ *
+ * - a table's rows labelled by their key: a settings row travels, a runtime
+ *   row a backup carries travels only in a backup, a runtime row and a row
+ *   of a key nobody labelled never do (the last with a warning);
+ * - a table carried in backups only, whose export is told the profile;
+ * - a collection's personal field, its field that describes this site, a
+ *   wholly personal collection, a runtime collection carried in backups, a
+ *   collection labelled nothing (content), and a Single's site address;
+ * - settings keys: runtime, personal, a declared secret that stays secret
+ *   whatever its label says, and a key left unlabelled (home, with a
+ *   warning).
+ *
+ * The control for each "not found" is the backup or the export with people,
+ * where the same scan finds the values those profiles carry.
+ *
+ * Then the round trip: the tables out a page of two rows at a time, into
+ * another site with an ID map, again as a run that stopped part-way would,
+ * and the rebuild; and an entry's id in a text field rewritten by the field
+ * reference the plugin declares.
+ */
+import { randomUUID } from "node:crypto";
+
+import { asc } from "drizzle-orm";
+import { afterEach, expect, it } from "vitest";
+
+import { getInitializedPluginContext } from "../../../di/register";
+import type { ReferenceMap } from "../../../domains/data/references/reference-map";
+import {
+  archivePlugin,
+  ARCHIVE_PLUGIN,
+  counters,
+  noHookPlugin,
+  notes,
+  noteUsage,
+  options,
+  undoFragments,
+} from "../../__tests__/fixtures/archive-plugin";
+import { describeEachDialect } from "../../__tests__/helpers/dialect-matrix";
+import type { PluginContext } from "../../plugin-context";
+// The `nextly/testing` entry itself, the module a plugin package reaches
+// through `@nextlyhq/plugin-sdk/testing`.
+import {
+  archiveTestKit,
+  createTestNextly,
+  findSeededSecrets,
+  type ArchivePart,
+  type TestDialect,
+  type TestNextly,
+} from "../../../testing";
+
+let current: TestNextly | undefined;
+
+afterEach(async () => {
+  await current?.destroy();
+  current = undefined;
+});
+
+async function boot(
+  dialect: TestDialect
+): Promise<{ t: TestNextly; ctx: PluginContext }> {
+  const t = await createTestNextly({
+    dialect,
+    plugins: [archivePlugin, noHookPlugin],
+  });
+  current = t;
+  const ctx = getInitializedPluginContext(ARCHIVE_PLUGIN);
+  if (!ctx) throw new Error("the fixture plugin did not start");
+  return { t, ctx };
+}
+
+/** A value long enough for the scan, unique to this run. */
+function seed(name: string): string {
+  return `${name}-${randomUUID()}`;
+}
+
+/** The parts as text, for the scan. */
+function scanned(parts: readonly ArchivePart[]) {
+  return parts.map(part => ({
+    where: part.where,
+    content: JSON.stringify(part.rows),
+  }));
+}
+
+/** Which seeds the scan finds in `parts`, by name. */
+function found(
+  parts: readonly ArchivePart[],
+  seeds: Record<string, string>
+): string[] {
+  const sightings = findSeededSecrets(
+    scanned(parts),
+    Object.entries(seeds).map(([label, value]) => ({ label, value }))
+  );
+  return [...new Set(sightings.map(each => each.label))].sort();
+}
+
+function part(
+  parts: readonly ArchivePart[],
+  kind: ArchivePart["kind"],
+  name: string
+): readonly Record<string, unknown>[] {
+  return parts
+    .filter(each => each.kind === kind && each.name === name)
+    .flatMap(each => each.rows);
+}
+
+describeEachDialect(
+  "a plugin's archive labels, through the test kit",
+  dialect => {
+    it("lets each labelled value leave only where its label allows", async () => {
+      const { t, ctx } = await boot(dialect);
+      const seeds = {
+        siteCss: seed("site-css-rules"),
+        starter: seed("starter-component"),
+        lock: seed("graph-lock-holder"),
+        mystery: seed("mystery-option"),
+        fragment: seed("undo-fragment"),
+        ownerEmail: seed("owner@example-test"),
+        verification: seed("verification-code"),
+        submitter: seed("submitter@example-test"),
+        reply: seed("provider-reply"),
+        plainBody: seed("plain-body-text"),
+        productionAddress: seed("https://production-site"),
+        reportCache: seed("search-report"),
+        recipients: seed("staff@example-test"),
+        theme: seed("theme-setting"),
+      };
+      await ctx.db.insert(options, [
+        { key: "site-css", value: seeds.siteCss },
+        { key: "starter", value: seeds.starter },
+        { key: "lock", value: seeds.lock },
+        { key: "mystery", value: seeds.mystery },
+      ]);
+      await ctx.db.insert(undoFragments, [
+        { documentKey: "page-1", values: seeds.fragment },
+      ]);
+      await t.nextly.create({
+        collection: "archive-items",
+        data: {
+          title: "An item",
+          ownerEmail: seeds.ownerEmail,
+          verification: seeds.verification,
+        },
+      });
+      await t.nextly.create({
+        collection: "archive-submissions",
+        data: { email: seeds.submitter },
+      });
+      await t.nextly.create({
+        collection: "archive-sends",
+        data: { reply: seeds.reply },
+      });
+      await t.nextly.create({
+        collection: "archive-plain",
+        data: { body: seeds.plainBody },
+      });
+      await t.nextly.updateSingle({
+        slug: "archive-site",
+        data: {
+          siteName: "The site",
+          productionAddress: seeds.productionAddress,
+          _overwrite: true,
+        },
+      });
+      await ctx.settings?.set({
+        reportCache: seeds.reportCache,
+        recipients: seeds.recipients,
+        apiKey: seed("api-key"),
+        theme: seeds.theme,
+      });
+      const kit = archiveTestKit(t);
+
+      const exported = await kit.export({
+        kind: "export",
+        includePersonal: false,
+      });
+      // Content and settings, and the collection labelled nothing.
+      expect(found(exported.parts, seeds)).toEqual(["plainBody", "siteCss"]);
+      // The settings key that holds a declared secret left no row.
+      expect(
+        part(exported.parts, "settings", "settings").map(row => row.key)
+      ).toEqual([]);
+      // What nobody labelled stayed home, and the filter says so.
+      expect(exported.warnings).toEqual(
+        expect.arrayContaining([
+          { table: "nextly_plugin_settings", row: `${ARCHIVE_PLUGIN}: theme` },
+          { table: "arch__options", column: "value" },
+        ])
+      );
+      // The table kept for backups was not even read for an export.
+      expect(part(exported.parts, "table", "undo_fragments")).toEqual([]);
+
+      // The controls: with people, the personal values go too.
+      const withPeople = await kit.export({
+        kind: "export",
+        includePersonal: true,
+      });
+      expect(found(withPeople.parts, seeds)).toEqual([
+        "ownerEmail",
+        "plainBody",
+        "recipients",
+        "siteCss",
+        "submitter",
+      ]);
+      // A backup carries everything but runtime values it does not keep and
+      // what nobody labelled.
+      const backup = await kit.export({ kind: "backup" });
+      expect(found(backup.parts, seeds)).toEqual([
+        "fragment",
+        "ownerEmail",
+        "plainBody",
+        "productionAddress",
+        "recipients",
+        "reply",
+        "siteCss",
+        "starter",
+        "submitter",
+        "verification",
+      ]);
+      // The secret key's row goes into a backup, still sealed.
+      expect(
+        part(backup.parts, "settings", "settings")
+          .map(row => row.key)
+          .sort()
+      ).toEqual(["apiKey", "recipients"]);
+    });
+
+    it("takes its tables out a page at a time and into another site by its ID map, and rebuilds", async () => {
+      // --- The source site.
+      const source = await boot(dialect);
+      const item = await source.t.nextly.create({
+        collection: "archive-items",
+        data: { title: "Linked item" },
+      });
+      const itemId = (item.item as { id: string }).id;
+      await source.ctx.db.insert(counters, [
+        { slug: "visits", value: 10 },
+        { slug: "downloads", value: 5 },
+      ]);
+      const bySlug = new Map(
+        (await source.ctx.db.select(counters).all()).map(row => [
+          row.slug,
+          row.id,
+        ])
+      );
+      const token = seed("note-token");
+      const noteId = randomUUID();
+      await source.ctx.db.insert(notes, [
+        {
+          id: noteId,
+          title: "Alpha",
+          itemId,
+          imageUrl: "https://cdn.example/old.png",
+          apiToken: token,
+          counterId: bySlug.get("visits") ?? null,
+        },
+      ]);
+      const exported = await archiveTestKit(source.t).export(
+        { kind: "export", includePersonal: false },
+        { limit: 2 }
+      );
+      expect(
+        exported.parts
+          .filter(each => each.kind === "table" && each.name !== "options")
+          .map(each => [each.name, each.rows.length])
+      ).toEqual([
+        ["counters", 2],
+        ["counters", 0],
+        ["notes", 1],
+        ["undo_fragments", 0],
+      ]);
+      expect(found(exported.parts, { token })).toEqual([]);
+      await source.t.destroy();
+      current = undefined;
+
+      // --- The target: a counter of the same slug under another id, and an
+      // import that gave the entry a new id and the file a new address.
+      const target = await boot(dialect);
+      await target.ctx.db.insert(counters, [
+        { slug: "unrelated", value: 1 },
+        { slug: "visits", value: 1 },
+      ]);
+      const newItem = await target.t.nextly.create({
+        collection: "archive-items",
+        data: { title: "Linked item" },
+      });
+      const newItemId = (newItem.item as { id: string }).id;
+      const references: ReferenceMap = {
+        ids: new Map([["archive-items", new Map([[itemId, newItemId]])]]),
+        addresses: new Map([
+          ["https://cdn.example/old.png", "https://cdn.example/new.png"],
+        ]),
+      };
+      const kit = archiveTestKit(target.t);
+      const state = async () => ({
+        counters: (
+          await target.ctx.db
+            .select(counters)
+            .orderBy(asc(target.ctx.db.table(counters).id))
+            .all()
+        ).map(row => [row.slug, row.value, row.id]),
+        notes: await target.ctx.db.select(notes).all(),
+      });
+
+      const imported = await kit.importTables(exported.parts, {
+        sameSite: false,
+        references,
+      });
+      const first = await state();
+      const idOf = new Map(
+        first.counters.map(([slug, , id]) => [slug as string, id])
+      );
+      expect(first.counters.map(([slug, value]) => [slug, value])).toEqual([
+        ["unrelated", 1],
+        ["visits", 10],
+        ["downloads", 5],
+      ]);
+      expect(
+        imported.ids.get("counters")?.get(String(bySlug.get("visits")))
+      ).toBe(idOf.get("visits"));
+      expect(
+        first.notes.map(row => ({
+          id: row.id,
+          itemId: row.itemId,
+          imageUrl: row.imageUrl,
+          apiToken: row.apiToken,
+          counterId: row.counterId,
+        }))
+      ).toEqual([
+        {
+          id: noteId,
+          itemId: newItemId,
+          imageUrl: "https://cdn.example/new.png",
+          apiToken: null,
+          counterId: idOf.get("visits"),
+        },
+      ]);
+      // Again, as a run that stopped part-way writes its batches again.
+      await kit.importTables(exported.parts, { sameSite: false, references });
+      expect(await state()).toEqual(first);
+
+      expect(await target.ctx.db.select(noteUsage).all()).toEqual([]);
+      expect(
+        await kit.rebuild({ runId: "run-under-test", kind: "import" })
+      ).toEqual({ rebuilt: [ARCHIVE_PLUGIN], failed: [] });
+      expect(
+        (await target.ctx.db.select(noteUsage).all()).map(row => [
+          row.noteId,
+          row.titleLength,
+        ])
+      ).toEqual([[noteId, "Alpha".length]]);
+
+      // An item's parent named by id in a text field, rewritten by the field
+      // reference the plugin declares; the rest of the entry as it was.
+      expect(
+        kit.rewriteEntry(
+          { kind: "collection", slug: "archive-items" },
+          { title: "Child", parentId: itemId, verification: itemId },
+          references
+        )
+      ).toEqual({ title: "Child", parentId: newItemId, verification: itemId });
+    });
+  }
+);

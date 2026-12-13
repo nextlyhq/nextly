@@ -146,11 +146,19 @@ function byColumnName(
 export async function exportPluginRows(args: {
   readonly archive: CollectedPluginArchive;
   readonly table: CollectedArchiveTable;
-  readonly page: PluginArchivePage;
+  /** Where the page starts and how long it may be. */
+  readonly page: Omit<PluginArchivePage, "profile">;
   readonly contextOf: PluginContextOf;
+  /** The filter the archive's rows go through, built for its profile. */
   readonly filter: OutgoingFilter;
 }): Promise<ExportedPluginRows> {
-  const { archive, table, page } = args;
+  const { archive, table } = args;
+  // The hook is told the profile the filter applies, so the two cannot
+  // disagree about where the rows are going.
+  const page: PluginArchivePage = {
+    ...args.page,
+    profile: args.filter.profile,
+  };
   const plugin = archive.plugin;
   if (!Number.isInteger(page.limit) || page.limit < 1) {
     throw refuse(plugin, table.name, "archive-page-limit-invalid", {

@@ -13,7 +13,10 @@ import {
   rewriteContentReferences,
 } from "../content-references";
 import { FIELD_REFERENCE_KINDS } from "../field-reference-kinds";
-import type { PluginReferenceShapes } from "../plugin-reference-shapes";
+import type {
+  PluginReferenceShape,
+  PluginReferenceShapes,
+} from "../plugin-reference-shapes";
 import type { ReferenceMap } from "../reference-map";
 
 const A = "0b6f4f3e-58a5-4c3e-9a51-0d6c1c1e0a01";
@@ -531,6 +534,40 @@ describe("plugin field types", () => {
       product: { sku: NEW_A },
       pin: { marker: { url: "/files/pin.svg" }, lat: 1 },
     });
+  });
+});
+
+describe("a document's own field declared to hold ids", () => {
+  const formId: PluginReferenceShape = {
+    visit: (value, at) =>
+      typeof value === "string"
+        ? (at({ collection: "forms", id: value }) ?? value)
+        : value,
+  };
+  // The same name inside a group is another field, and stays plain text.
+  const fields = [
+    f({ type: "text", name: "form" }),
+    f({
+      type: "group",
+      name: "meta",
+      fields: [f({ type: "text", name: "form" })],
+    }),
+  ];
+  const values = { form: A, meta: { form: A } };
+  const context = { fieldShapes: new Map([["form", formId]]) };
+
+  it("lists the id a top-level text field holds, and nothing in a nested one of the same name", () => {
+    expect(listContentReferences(fields, values, context)).toEqual([
+      { kind: "link", fieldPath: "form", collection: "forms", id: A },
+    ]);
+    // Without the declaration the text field holds nothing.
+    expect(listContentReferences(fields, values)).toEqual([]);
+  });
+
+  it("rewrites that id by the map", () => {
+    expect(
+      rewriteContentReferences(fields, values, mapOf(["forms"]), context)
+    ).toEqual({ form: NEW_A, meta: { form: A } });
   });
 });
 

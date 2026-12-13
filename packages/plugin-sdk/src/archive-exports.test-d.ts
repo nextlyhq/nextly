@@ -22,10 +22,14 @@ import {
   type JsonValue,
   type PluginArchiveBatch,
   type PluginArchiveDeclaration,
+  type PluginArchiveEntity,
+  type PluginArchiveFieldReference,
   type PluginArchiveIds,
   type PluginArchiveImported,
   type PluginArchiveLabel,
   type PluginArchivePage,
+  type PluginArchiveRowLabel,
+  type PluginArchiveRowLabels,
   type PluginArchiveRows,
   type PluginArchiveTable,
   type PluginContext,
@@ -152,3 +156,89 @@ expectTypeOf<CoreSees>().toEqualTypeOf<{
   reference: { collection: string; id: string } | { url: string };
   rebuildIsTold: { readonly runId: string; readonly kind: string };
 }>();
+
+// What a plugin labels beside its tables' columns, pinned the same way:
+// a page is told where its rows are going; a row rule and a settings key
+// answer one of the six labels or runtime a backup keeps; a table, a
+// collection or a Single may be carried in backups only; a collection's
+// fields are labelled by name, may be named as describing this site, and
+// may hold ids through `{ collection }` or a visit.
+interface LabelsSee {
+  profile: PluginArchivePage["profile"];
+  rowLabel: PluginArchiveRowLabel;
+  decidedBy: PluginArchiveRowLabels["decidedBy"];
+  tableKept: PluginArchiveTable["keptInBackups"];
+  entity: PluginArchiveEntity;
+  fieldReference: PluginArchiveFieldReference;
+  settings: PluginArchiveDeclaration["settings"];
+}
+expectTypeOf<LabelsSee>().toEqualTypeOf<{
+  profile:
+    | { readonly kind: "export"; readonly includePersonal: boolean }
+    | { readonly kind: "backup" };
+  rowLabel:
+    | PluginArchiveLabel
+    | { readonly label: "runtime"; readonly keptInBackups: true };
+  decidedBy: string;
+  tableKept: true | undefined;
+  entity: {
+    readonly label?: PluginArchiveLabel;
+    readonly fields?: Readonly<Record<string, PluginArchiveLabel>>;
+    readonly siteSpecific?: readonly string[];
+    readonly keptInBackups?: true;
+    readonly references?: Readonly<Record<string, PluginArchiveFieldReference>>;
+  };
+  fieldReference: { readonly collection: string } | PluginReferenceShape;
+  settings: Readonly<Record<string, PluginArchiveRowLabel>> | undefined;
+}>();
+
+// Every new part together compiles inside `definePlugin`.
+const labelled = definePlugin({
+  name: "@test/archive-labels",
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+  contributes: {
+    archive: {
+      tables: {
+        options: {
+          labels: {},
+          rows: {
+            decidedBy: "key",
+            labelFor: key =>
+              key === "starter"
+                ? { label: "runtime", keptInBackups: true }
+                : "settings",
+          },
+          export: async (_ctx, page) => {
+            expectTypeOf(page.profile.kind).toEqualTypeOf<
+              "export" | "backup"
+            >();
+            return { rows: [], cursor: null };
+          },
+          import: async () => {},
+        },
+        fragments: {
+          labels: { id: "runtime" },
+          keptInBackups: true,
+          export: async () => ({ rows: [], cursor: null }),
+          import: async () => {},
+        },
+      },
+      collections: {
+        submissions: { label: "personal" },
+        items: {
+          label: "content",
+          fields: { ownerEmail: "personal" },
+          siteSpecific: ["verification"],
+          references: { formId: { collection: "forms" }, links: shape },
+        },
+      },
+      singles: { site: { label: "settings", keptInBackups: true } },
+      settings: {
+        report: "runtime",
+        starter: { label: "runtime", keptInBackups: true },
+      },
+    },
+  },
+});
+void labelled;
