@@ -10,8 +10,8 @@
  * - a production site sends as before, and has no switch to set;
  * - a copy of a production database, adopted as staging, sends none of the
  *   webhooks production enabled, since production never sets the switch;
- * - a staging site whose database `nextly migrate` has not given the switch
- *   yet reads every switch as off;
+ * - on a database `nextly migrate` has not given the switch yet, a staging
+ *   site reads every switch as off and a production site still sends;
  * - only a person who may change settings sets the switch, and each change
  *   is in this site's activity log.
  */
@@ -261,25 +261,22 @@ describe.each(getConfiguredTestDialects())(
       expect((await endpoints(t).getEndpoint(id))?.sendFromStaging).toBeNull();
     });
 
+    /** The database as a release before the switch left it. */
+    async function withoutTheSwitch(t: TestNextly): Promise<void> {
+      await t.adapter.executeQuery(
+        "ALTER TABLE nextly_webhooks DROP COLUMN send_from_staging"
+      );
+    }
+
     it("a staging site reads a switch as off while migrate has not added its column", async () => {
       const t = await site("staging");
       const id = await webhook(t, "Orders", ORDERS);
       // Switched on, so only a reading that takes the missing column as off
       // keeps the delivery from going out.
       await endpoints(t).updateEndpoint(id, { sendFromStaging: true }, PERSON);
+      await withoutTheSwitch(t);
+      // Recorded after: the drain fans it out on the old database too.
       await newEntry(t, "Hello");
-      // Fanned out while the column is there: the registry reads it.
-      await fanOutDueEvents({
-        db: t.adapter as unknown as WebhookDrainDatabase,
-        loadEndpoints: () =>
-          new WebhookEndpointRegistry(
-            t.adapter as unknown as WebhookEndpointReader
-          ).getEnabledEndpointsFresh(),
-      });
-      // The database as a release before the switch left it.
-      await t.adapter.executeQuery(
-        "ALTER TABLE nextly_webhooks DROP COLUMN send_from_staging"
-      );
       const network = receiver();
 
       await drain(t, network.transport);
@@ -291,6 +288,26 @@ describe.each(getConfiguredTestDialects())(
           status: "not-sent",
           lastError: STAGING_REASON,
           attemptCount: 0,
+        },
+      ]);
+    });
+
+    it("a production site still sends while migrate has not added the switch's column", async () => {
+      const t = await site("production");
+      const id = await webhook(t, "Orders", ORDERS);
+      await withoutTheSwitch(t);
+      await newEntry(t, "Hello");
+      const network = receiver();
+
+      await drain(t, network.transport);
+
+      expect(network.calls).toEqual([ORDERS]);
+      expect(await deliveries(t)).toEqual([
+        {
+          webhookId: id,
+          status: "delivered",
+          lastError: null,
+          attemptCount: 1,
         },
       ]);
     });
