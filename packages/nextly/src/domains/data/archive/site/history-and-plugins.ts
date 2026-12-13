@@ -1,0 +1,122 @@
+/**
+ * The parts read a page at a time from tables of a known shape: each
+ * document's version history, and each plugin's own tables through its
+ * archive hook.
+ *
+ * @module domains/data/archive/site/history-and-plugins
+ */
+import type { JsonValue } from "../../../../direct-api/types/jobs";
+import {
+  exportPluginRows,
+  type PluginContextOf,
+} from "../../../../plugins/archive/calls";
+import type { PluginArchives } from "../../../../plugins/archive/collect";
+import type { OutgoingFilter } from "../../secrets/outgoing-filter";
+import { pluginPartPath, versionsPartPath } from "../format";
+import type { PartWriter } from "../part-writer";
+
+import {
+  instantOf,
+  jsonOf,
+  keptRows,
+  type ArchiveDb,
+  type Row,
+} from "./core-rows";
+
+/** How many rows one read asks for. */
+const PAGE = 200;
+
+/** The table versions are kept in. */
+const VERSIONS_TABLE = "nextly_versions";
+
+/** A version's row, by column name, as its line carries it. */
+function versionLine(row: Row): Row {
+  return {
+    entryId: row.entry_id,
+    versionNo: row.version_no,
+    status: row.status,
+    locale: row.locale ?? null,
+    snapshot: jsonOf(row.snapshot),
+    label: row.label ?? null,
+    sourceVersionNo: row.source_version_no ?? null,
+    createdBy: row.created_by ?? null,
+    createdAt: instantOf(row.created_at),
+    updatedAt: instantOf(row.updated_at),
+    fieldSources: row.field_sources ?? null,
+    changedLocales: row.changed_locales ?? null,
+    sharedChanged: row.shared_changed ?? null,
+  };
+}
+
+/**
+ * Write the version history of one collection or Single: every durable
+ * version, oldest id first. Autosaves are each person's own recovery points
+ * and working drafts go with their document, so neither is here.
+ */
+export async function writeVersionParts(args: {
+  readonly db: ArchiveDb;
+  readonly dialect: string;
+  readonly filter: OutgoingFilter;
+  readonly writer: PartWriter;
+  readonly scopeKind: "collection" | "single";
+  readonly slug: string;
+}): Promise<void> {
+  const lines = args.writer.lines({
+    description: { kind: "versions", of: args.slug },
+    pathOf: n => versionsPartPath(args.slug, n),
+  });
+  for await (const { kept } of keptRows({
+    ...args,
+    table: VERSIONS_TABLE,
+    where: {
+      and: [
+        { column: "scopeKind", op: "=", value: args.scopeKind },
+        { column: "scopeSlug", op: "=", value: args.slug },
+        { column: "versionNo", op: "IS NOT NULL" },
+        { column: "isAutosave", op: "=", value: false },
+      ],
+    },
+    pageSize: PAGE,
+  })) {
+    await lines.add(versionLine(kept));
+  }
+  await lines.end();
+}
+
+/**
+ * Write each plugin's own tables through its archive hook, a page at a time,
+ * through the outgoing filter the whole archive uses. A table's rows are the
+ * columns its plugin labelled to leave, by column name.
+ */
+export async function writePluginParts(args: {
+  readonly archives: PluginArchives;
+  readonly contextOf: PluginContextOf;
+  readonly filter: OutgoingFilter;
+  readonly writer: PartWriter;
+}): Promise<void> {
+  for (const archive of args.archives.plugins) {
+    for (const table of archive.tables) {
+      const lines = args.writer.lines({
+        description: {
+          kind: "plugin",
+          plugin: archive.plugin,
+          table: table.table,
+        },
+        pathOf: n => pluginPartPath(archive.plugin, table.table, n),
+      });
+      let cursor: JsonValue | null = null;
+      do {
+        const page = await exportPluginRows({
+          archive,
+          table,
+          page: { cursor, limit: PAGE },
+          contextOf: args.contextOf,
+          filter: args.filter,
+        });
+        for (const row of page.rows) await lines.add(jsonOf(row));
+        cursor = page.cursor;
+      } while (cursor !== null);
+      await lines.end();
+    }
+  }
+}

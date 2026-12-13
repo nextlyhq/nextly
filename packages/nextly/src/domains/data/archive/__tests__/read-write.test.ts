@@ -1,0 +1,340 @@
+/**
+ * The file as the writer puts it together, and what the reader refuses.
+ *
+ * Each refusal is shown against an archive the reader otherwise takes whole
+ * (the first test), altered in exactly one way, so the refusal can only come
+ * from the check that alteration meets.
+ */
+import { Readable } from "node:stream";
+
+import { describe, expect, it } from "vitest";
+
+import {
+  ARCHIVE_FORMAT_VERSION,
+  contentPartPath,
+  MANIFEST_PATH,
+  mediaFilePath,
+  PART_MAX_LINES,
+} from "../format";
+import { openArchive, type ArchiveEntry } from "../read-archive";
+
+import {
+  entry,
+  fixtureArchive,
+  mediaRecord,
+  sha256Of,
+  tarFiles,
+  tarOf,
+  type TarFile,
+} from "./helpers/fixture-archive";
+
+const PNG = Buffer.from("png");
+
+/** Every entry an archive answers, with each part's lines and each file's bytes read. */
+async function readAll(
+  bytes: Buffer
+): Promise<Array<{ entry: ArchiveEntry; lines?: unknown[]; body?: Buffer }>> {
+  const opened = await openArchive(Readable.from([bytes]));
+  const out: Array<{ entry: ArchiveEntry; lines?: unknown[]; body?: Buffer }> =
+    [];
+  for await (const each of opened.entries()) {
+    if (each.type === "lines") {
+      const lines: unknown[] = [];
+      for await (const line of each.lines) lines.push(line);
+      out.push({ entry: each, lines });
+    } else if (each.type === "media-file") {
+      const chunks: Buffer[] = [];
+      for await (const chunk of each.stream) chunks.push(Buffer.from(chunk));
+      out.push({ entry: each, body: Buffer.concat(chunks) });
+    } else {
+      out.push({ entry: each });
+    }
+  }
+  return out;
+}
+
+/** The archive with one of its entries changed, or removed when `change` answers null. */
+async function altered(
+  bytes: Buffer,
+  change: (file: TarFile) => TarFile | null
+): Promise<Buffer> {
+  const files = (await tarFiles(bytes))
+    .map(change)
+    .filter((file): file is TarFile => file !== null);
+  return tarOf(files);
+}
+
+/** The archive with its manifest rewritten. */
+function withManifest(
+  bytes: Buffer,
+  rewrite: (manifest: Record<string, unknown>) => Record<string, unknown>
+): Promise<Buffer> {
+  return altered(bytes, file =>
+    file.name === MANIFEST_PATH
+      ? {
+          ...file,
+          body: Buffer.from(
+            JSON.stringify(rewrite(JSON.parse(file.body.toString("utf8"))))
+          ),
+        }
+      : file
+  );
+}
+
+describe("writing an archive", () => {
+  it("puts the manifest first, then the parts in its order, then each media file once", async () => {
+    const { manifest, bytes } = await fixtureArchive({
+      files: [PNG],
+      mediaRecords: [
+        mediaRecord("m1", sha256Of(PNG)),
+        mediaRecord("m2", sha256Of(PNG)),
+      ],
+    });
+    const names = (await tarFiles(bytes)).map(file => file.name);
+    expect(names).toEqual([
+      MANIFEST_PATH,
+      ...manifest.parts.map(part => part.path),
+      mediaFilePath(sha256Of(PNG)),
+    ]);
+  });
+
+  it("lists every part with the SHA-256 and length of the bytes it stored", async () => {
+    const { manifest, bytes } = await fixtureArchive();
+    const files = await tarFiles(bytes);
+    for (const part of manifest.parts) {
+      const file = files.find(each => each.name === part.path);
+      expect(file, part.path).toBeDefined();
+      expect(part.sha256).toBe(sha256Of(file!.body));
+      expect(part.bytes).toBe(file!.body.length);
+    }
+  });
+
+  it("starts a new part once one holds PART_MAX_LINES lines", async () => {
+    const entries = Array.from({ length: PART_MAX_LINES + 1 }, (_, i) =>
+      entry(`p${i}`, `Post ${i}`)
+    );
+    const { manifest } = await fixtureArchive({ entries });
+    const content = manifest.parts.filter(part => part.kind === "content");
+    expect(
+      content.map(part => [part.path, "lines" in part && part.lines])
+    ).toEqual([
+      [contentPartPath("posts", 1), PART_MAX_LINES],
+      [contentPartPath("posts", 2), 1],
+    ]);
+    expect(manifest.counts.entries).toEqual({ posts: PART_MAX_LINES + 1 });
+  });
+});
+
+describe("reading an archive", () => {
+  it("answers the manifest, each part's values and each media file", async () => {
+    const { manifest, bytes } = await fixtureArchive({
+      files: [PNG],
+      mediaRecords: [mediaRecord("m1", sha256Of(PNG))],
+    });
+    const opened = await openArchive(Readable.from([bytes]));
+    expect(opened.manifest).toEqual(manifest);
+    expect(opened.writtenIn).toBe(ARCHIVE_FORMAT_VERSION);
+    const read = await readAll(bytes);
+    const content = read.find(
+      each => each.entry.type === "lines" && each.entry.part.kind === "content"
+    );
+    expect(content?.lines).toEqual([entry("p1", "Hello")]);
+    const file = read.find(each => each.entry.type === "media-file");
+    expect(file?.body).toEqual(PNG);
+  });
+
+  it("refuses a part whose bytes are not those its manifest lists", async () => {
+    const { bytes } = await fixtureArchive();
+    const damaged = await altered(bytes, file =>
+      file.name === contentPartPath("posts", 1)
+        ? {
+            ...file,
+            body: Buffer.from(
+              file.body.toString("utf8").replace("Hello", "Hellp")
+            ),
+          }
+        : file
+    );
+    await expect(readAll(damaged)).rejects.toMatchObject({
+      logContext: expect.objectContaining({
+        reason: "archive-part-checksum-mismatch",
+      }),
+    });
+  });
+
+  it("checks a part whose lines the reader passed over", async () => {
+    const { bytes } = await fixtureArchive();
+    const damaged = await altered(bytes, file =>
+      file.name === contentPartPath("posts", 1)
+        ? {
+            ...file,
+            body: Buffer.from(
+              file.body.toString("utf8").replace("Hello", "Hellp")
+            ),
+          }
+        : file
+    );
+    const opened = await openArchive(Readable.from([damaged]));
+    const passOver = async () => {
+      // Every entry asked for, none of its lines read.
+      for await (const each of opened.entries()) void each;
+    };
+    await expect(passOver()).rejects.toMatchObject({
+      logContext: expect.objectContaining({
+        reason: "archive-part-checksum-mismatch",
+      }),
+    });
+  });
+
+  it("refuses a file whose first entry is not the manifest", async () => {
+    const { bytes } = await fixtureArchive();
+    const files = await tarFiles(bytes);
+    const reordered = await tarOf([files[1], files[0], ...files.slice(2)]);
+    await expect(openArchive(Readable.from([reordered]))).rejects.toMatchObject(
+      {
+        logContext: expect.objectContaining({
+          reason: "archive-manifest-not-first",
+        }),
+      }
+    );
+  });
+
+  it("refuses a file that is not a tar", async () => {
+    await expect(
+      openArchive(Readable.from([Buffer.from("not a tar".repeat(200))]))
+    ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+  });
+
+  it("refuses an archive made by a newer format version", async () => {
+    const { bytes } = await fixtureArchive();
+    const newer = await withManifest(bytes, manifest => ({
+      ...manifest,
+      formatVersion: ARCHIVE_FORMAT_VERSION + 1,
+    }));
+    await expect(openArchive(Readable.from([newer]))).rejects.toMatchObject({
+      logContext: expect.objectContaining({ reason: "archive-version-newer" }),
+    });
+  });
+
+  it("refuses an encrypted backup it cannot open", async () => {
+    const { bytes } = await fixtureArchive();
+    const backup = await withManifest(bytes, manifest => ({
+      ...manifest,
+      profile: "backup",
+      encryption: { algorithm: "aes-256-gcm", keyFingerprint: sha256Of("key") },
+    }));
+    await expect(openArchive(Readable.from([backup]))).rejects.toMatchObject({
+      logContext: expect.objectContaining({
+        reason: "archive-backup-not-supported",
+      }),
+    });
+  });
+
+  it("refuses an entry its manifest does not list", async () => {
+    const { bytes } = await fixtureArchive();
+    const files = await tarFiles(bytes);
+    const smuggled = await tarOf([
+      ...files,
+      {
+        name: "content/posts/9.ndjson",
+        type: "file",
+        body: Buffer.from("{}\n"),
+      },
+    ]);
+    await expect(readAll(smuggled)).rejects.toMatchObject({
+      logContext: expect.objectContaining({ reason: "archive-entry-unlisted" }),
+    });
+  });
+
+  it("refuses an entry that is not a plain file", async () => {
+    const { bytes } = await fixtureArchive();
+    const files = await tarFiles(bytes);
+    const linked = await tarOf([
+      ...files,
+      { name: "content/link", type: "symlink", body: Buffer.alloc(0) },
+    ]);
+    await expect(readAll(linked)).rejects.toMatchObject({
+      logContext: expect.objectContaining({
+        reason: "archive-entry-not-a-file",
+      }),
+    });
+  });
+
+  it("refuses an archive missing a part its manifest lists", async () => {
+    const { bytes } = await fixtureArchive();
+    const cut = await altered(bytes, file =>
+      file.name === contentPartPath("posts", 1) ? null : file
+    );
+    await expect(readAll(cut)).rejects.toMatchObject({
+      logContext: expect.objectContaining({ reason: "archive-part-missing" }),
+    });
+  });
+
+  it("refuses a media file whose bytes do not hash to its name", async () => {
+    const { bytes } = await fixtureArchive({
+      files: [PNG],
+      mediaRecords: [mediaRecord("m1", sha256Of(PNG))],
+    });
+    const swapped = await altered(bytes, file =>
+      file.name === mediaFilePath(sha256Of(PNG))
+        ? { ...file, body: Buffer.from("gif") }
+        : file
+    );
+    await expect(readAll(swapped)).rejects.toMatchObject({
+      logContext: expect.objectContaining({
+        reason: "archive-media-file-mismatch",
+      }),
+    });
+  });
+
+  it("refuses an archive holding fewer media files than its manifest counts", async () => {
+    const { bytes } = await fixtureArchive({
+      files: [PNG],
+      mediaRecords: [mediaRecord("m1", sha256Of(PNG))],
+    });
+    const lost = await altered(bytes, file =>
+      file.name === mediaFilePath(sha256Of(PNG)) ? null : file
+    );
+    await expect(readAll(lost)).rejects.toMatchObject({
+      logContext: expect.objectContaining({ reason: "archive-counts-differ" }),
+    });
+  });
+
+  it("refuses a value its part kind's schema does not take, even with a matching checksum", async () => {
+    const { bytes } = await fixtureArchive();
+    const path = contentPartPath("posts", 1);
+    const body = Buffer.from(
+      `${JSON.stringify({ ...entry("p1", "Hello"), createdAt: "yesterday" })}\n`
+    );
+    const rewritten = await withManifest(
+      await altered(bytes, file =>
+        file.name === path ? { ...file, body } : file
+      ),
+      manifest => ({
+        ...manifest,
+        parts: (manifest.parts as Array<Record<string, unknown>>).map(part =>
+          part.path === path
+            ? { ...part, sha256: sha256Of(body), bytes: body.length }
+            : part
+        ),
+      })
+    );
+    await expect(readAll(rewritten)).rejects.toMatchObject({
+      logContext: expect.objectContaining({ reason: "archive-value-invalid" }),
+    });
+  });
+});
+
+describe("the writer's own checks", () => {
+  it("refuses to write a value its part kind's schema does not take", async () => {
+    await expect(
+      fixtureArchive({
+        entries: [{ ...entry("p1", "Hello"), createdAt: "yesterday" }],
+      })
+    ).rejects.toMatchObject({
+      logContext: expect.objectContaining({
+        reason: "archive-part-does-not-match-its-schema",
+      }),
+    });
+  });
+});

@@ -1,0 +1,209 @@
+/**
+ * A small site's archive, written from fixed values: the golden file of the
+ * whole archive, and the properties it must hold whatever the golden says.
+ *
+ * The golden file (`__fixtures__/small-site.nextly.txt`) lists every entry of
+ * the file in order with its content, and the SHA-256 of the whole file, so a
+ * change to any byte the writer puts out (a key's order, a tar header, a
+ * part's split) shows in review as a change to that file.
+ */
+import { Readable } from "node:stream";
+
+import { beforeAll, describe, expect, it } from "vitest";
+
+import { loadDialectTables } from "../../../../database/dialect-tables";
+import { MANIFEST_PATH, mediaFileHashOf, SETTINGS_PATHS } from "../format";
+import { openArchive } from "../read-archive";
+import { entryLineSchema } from "../schemas/parts";
+import { documentOf } from "../site/documents";
+import { writeSiteArchive } from "../site/site-archive";
+
+import {
+  bytesOf,
+  MADE_AT,
+  sha256Of,
+  tarFiles,
+} from "./helpers/fixture-archive";
+import { LOGO, STALE_SHA256, stubSite, T0, T1 } from "./helpers/stub-site";
+
+beforeAll(async () => {
+  await loadDialectTables("sqlite");
+});
+
+/** The small site written with history and media files, as bytes. */
+async function writeSmallSite() {
+  const { source, db } = stubSite();
+  const written = await writeSiteArchive(source, {
+    history: true,
+    mediaFiles: true,
+    readAs: { overrideAccess: true },
+    madeBy: { kind: "agent", id: "agent-1", name: "Claude Code" },
+    madeFor: { kind: "person", id: "u1", name: "Sara" },
+    site: { siteId: "site-1", environment: "production" },
+    now: () => new Date(MADE_AT),
+  });
+  return { ...written, bytes: await bytesOf(written.stream), db };
+}
+
+/** The archive as the golden file lists it. */
+async function rendered(bytes: Buffer): Promise<string> {
+  const out = [`SHA-256 of the file: ${sha256Of(bytes)}`];
+  for (const file of await tarFiles(bytes)) {
+    out.push("", `== ${file.name} (${file.body.length} bytes)`);
+    if (mediaFileHashOf(file.name) !== undefined) {
+      out.push(`bytes with SHA-256 ${sha256Of(file.body)}`);
+      continue;
+    }
+    for (const line of file.body.toString("utf8").split("\n")) {
+      if (line !== "") out.push(JSON.stringify(JSON.parse(line), null, 2));
+    }
+  }
+  return `${out.join("\n")}\n`;
+}
+
+describe("a small site's archive", () => {
+  it("is the golden file", async () => {
+    const { bytes } = await writeSmallSite();
+    await expect(await rendered(bytes)).toMatchFileSnapshot(
+      "./__fixtures__/small-site.nextly.txt"
+    );
+  });
+
+  it("is written the same, byte for byte, every time", async () => {
+    const first = await writeSmallSite();
+    const second = await writeSmallSite();
+    expect(sha256Of(second.bytes)).toBe(sha256Of(first.bytes));
+  });
+
+  it("opens as it was written", async () => {
+    const { manifest, bytes } = await writeSmallSite();
+    const opened = await openArchive(Readable.from([bytes]));
+    expect(opened.manifest).toEqual(manifest);
+    for await (const each of opened.entries()) {
+      if (each.type === "lines") for await (const line of each.lines) void line;
+      if (each.type === "media-file")
+        for await (const chunk of each.stream) void chunk;
+    }
+  });
+
+  it("stores the shared file once, under the SHA-256 of its bytes, never a record's stale one", async () => {
+    const { bytes, manifest } = await writeSmallSite();
+    const files = (await tarFiles(bytes)).filter(
+      file => mediaFileHashOf(file.name) !== undefined
+    );
+    expect(files.map(file => file.name)).toEqual([
+      `media/files/${sha256Of(LOGO)}`,
+    ]);
+    expect(manifest.counts.media).toEqual({
+      records: 2,
+      folders: 1,
+      files: 1,
+      fileBytes: LOGO.length,
+    });
+    const index = (await tarFiles(bytes)).find(
+      file => file.name === "media/index.ndjson"
+    );
+    const records = index!.body
+      .toString("utf8")
+      .trim()
+      .split("\n")
+      .map(line => JSON.parse(line) as { id: string; sha256: string });
+    expect(records.map(r => [r.id, r.sha256])).toEqual([
+      ["m1", sha256Of(LOGO)],
+      ["m2", sha256Of(LOGO)],
+    ]);
+    expect(JSON.stringify(records)).not.toContain(STALE_SHA256);
+  });
+
+  it("gives a record with no fingerprint the one it read, and leaves a record's own alone", async () => {
+    const { db } = await writeSmallSite();
+    expect(db.updates).toEqual([
+      { table: "media", data: { sha256: sha256Of(LOGO) } },
+    ]);
+  });
+
+  it("writes only the settings that move with content", async () => {
+    const { bytes } = await writeSmallSite();
+    const files = await tarFiles(bytes);
+    const settings = JSON.parse(
+      files
+        .find(file => file.name === SETTINGS_PATHS.content)!
+        .body.toString("utf8")
+    ) as { tables: Record<string, Array<Record<string, unknown>>> };
+    expect(settings.tables.site_settings).toEqual([
+      expect.objectContaining({ id: "s1", application_name: "Harbor Cafe" }),
+    ]);
+    const row = settings.tables.site_settings[0];
+    // The site's address describes this site; the admin's address is a
+    // person's; the preview counter is the site's own working state.
+    expect(row).not.toHaveProperty("site_url");
+    expect(row).not.toHaveProperty("admin_email");
+    expect(row).not.toHaveProperty("preview_token_generation");
+    expect(files.some(file => file.name === SETTINGS_PATHS.site)).toBe(false);
+  });
+
+  it("names the manifest first", async () => {
+    const { bytes } = await writeSmallSite();
+    expect((await tarFiles(bytes))[0].name).toBe(MANIFEST_PATH);
+  });
+});
+
+describe("an entry line", () => {
+  it("holds every language with its own status, the shared values, the dates and the author", () => {
+    const doc = {
+      id: "p1",
+      status: "published",
+      title: "Hello",
+      heading: "Hello",
+      createdAt: T0,
+      updatedAt: T1,
+      firstPublishedAt: T0,
+      _allLocales: { heading: { en: "Hello", de: "Hallo", fr: null } },
+      _translations: {
+        en: { translated: true, status: "published" },
+        de: { translated: true, status: "draft" },
+        fr: { translated: false },
+      },
+      _rev: "1.en:1",
+    };
+    const line = {
+      ...documentOf(doc, { default: "en", all: ["en", "de", "fr"] }),
+      createdBy: "u1",
+      workingDrafts: [],
+    };
+    expect(line).toEqual({
+      id: "p1",
+      status: "published",
+      createdAt: T0,
+      updatedAt: T1,
+      firstPublishedAt: T0,
+      createdBy: "u1",
+      values: { title: "Hello" },
+      languages: {
+        en: { status: "published", values: { heading: "Hello" } },
+        de: { status: "draft", values: { heading: "Hallo" } },
+      },
+      workingDrafts: [],
+    });
+    expect(entryLineSchema.parse(line)).toEqual(line);
+  });
+
+  it("holds every value in `values` for a collection without languages", () => {
+    const doc = {
+      id: "n1",
+      name: "Note",
+      createdAt: T0,
+      updatedAt: T0,
+      _rev: "1",
+    };
+    expect(documentOf(doc, { default: "en", all: ["en", "de"] })).toEqual({
+      id: "n1",
+      status: null,
+      createdAt: T0,
+      updatedAt: T0,
+      firstPublishedAt: null,
+      values: { name: "Note" },
+      languages: {},
+    });
+  });
+});

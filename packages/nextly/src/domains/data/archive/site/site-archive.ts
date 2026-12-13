@@ -1,0 +1,405 @@
+/**
+ * Writing a whole site as one `.nextly` file.
+ *
+ * The site's parts are read through its services and written into a spool,
+ * each checked against its schema and hashed: the schema, the settings that
+ * move with content, every collection's entries a page at a time with every
+ * language, every Single, the version history when asked for, the media
+ * folders and records, and each plugin's own tables through its archive hook.
+ * Then the manifest is made from what was written, and the file is put
+ * together from the spool, with each media file read from storage once more.
+ *
+ * Everything that leaves goes through one outgoing filter, built for the
+ * export profile with the plugins' labels, so a value leaves only when its
+ * label lets it, and what a plugin left unlabelled stays home and is named in
+ * the result. Collections, Singles and tables a plugin rebuilds rather than
+ * archives are left out; a plugin whose tables the file cannot carry is named
+ * in the manifest as not included.
+ *
+ * Which collections, which people and as whom are the caller's to decide: this
+ * writes the site as the reader it is handed (`readAs`) can read it.
+ *
+ * @module domains/data/archive/site/site-archive
+ */
+import type { Readable } from "node:stream";
+
+import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
+
+import type { PluginContextOf } from "../../../../plugins/archive/calls";
+import type { PluginArchives } from "../../../../plugins/archive/collect";
+import { getCoreVersion } from "../../../../plugins/core-version";
+import type { SiteEnvironment } from "../../../environments/environments";
+import type { StoredFileReading } from "../../../media/hash-backfill/content-hash";
+import {
+  createOutgoingFilter,
+  type UnlabelledWarning,
+} from "../../secrets/outgoing-filter";
+import {
+  ARCHIVE_FORMAT,
+  ARCHIVE_FORMAT_VERSION,
+  contentPartPath,
+  SCHEMA_PATH,
+  SETTINGS_PATHS,
+  singlePartPath,
+} from "../format";
+import { countsOf } from "../part-kinds";
+import { PartWriter } from "../part-writer";
+import type { ArchiveActor, ArchiveManifest } from "../schemas/manifest";
+import { createTempDirSpool, type ArchiveSpool } from "../spool";
+import { writeArchive } from "../write-archive";
+
+import { jsonOf, type ArchiveDb } from "./core-rows";
+import {
+  documentOf,
+  entryPages,
+  ownersOf,
+  singleDocument,
+  workingDraftsOf,
+  type EntryListing,
+  type ReadAs,
+  type SingleReading,
+  type SiteLanguages,
+} from "./documents";
+import { writePluginParts, writeVersionParts } from "./history-and-plugins";
+import { writeMediaParts } from "./media-part";
+import { settingsPart } from "./settings-part";
+
+/** One registry row, as each of the three registries answers it. */
+interface RegistryRecord {
+  slug: string;
+  tableName: string;
+  fields: unknown;
+  localized?: boolean | null;
+  status?: boolean | null;
+  versions?: unknown;
+  schemaHash?: string | null;
+}
+
+/** What the site is read through. */
+export interface SiteArchiveSource {
+  readonly dialect: SupportedDialect;
+  /** The site's database, for the rows the services do not answer. */
+  readonly db: ArchiveDb;
+  readonly registries: {
+    readonly collections: { getAllCollections(): Promise<RegistryRecord[]> };
+    readonly singles: { getAllSingles(): Promise<RegistryRecord[]> };
+    readonly fieldGroups: { getAllComponents(): Promise<RegistryRecord[]> };
+  };
+  /** The collection read (`collectionsHandler`). */
+  readonly entries: EntryListing;
+  /** The Single read (`singleEntryService`). */
+  readonly singles: SingleReading;
+  /** Where media files are stored. */
+  readonly mediaStorage: StoredFileReading;
+  /** The site's languages; `null` where it has none set up. */
+  readonly languages: SiteLanguages | null;
+  readonly plugins: {
+    /** Every plugin the site runs, for the manifest. */
+    readonly installed: ReadonlyArray<{ name: string; version: string }>;
+    /** Their archive hooks, collected against the running schema. */
+    readonly archives: PluginArchives;
+    readonly contextOf: PluginContextOf;
+  };
+  /** The field-group registry's name on this database, where not the default. */
+  readonly fieldGroupRegistryTable?: string;
+  /** The release writing the file; this one unless a test pins it. */
+  readonly nextlyVersion?: string;
+}
+
+/** How a site is written. */
+export interface SiteArchiveOptions {
+  /** Whether version history goes in. */
+  readonly history: boolean;
+  /** Whether media files go in, or only their records. */
+  readonly mediaFiles: boolean;
+  /** Who the content is read as. */
+  readonly readAs: ReadAs;
+  readonly madeBy: ArchiveActor | null;
+  readonly madeFor: ArchiveActor | null;
+  /** The site the file is made from. */
+  readonly site: {
+    readonly siteId: string | null;
+    readonly environment: SiteEnvironment | null;
+  };
+  /** Where parts are kept until the file is put together; a temporary folder unless given. */
+  readonly spool?: ArchiveSpool;
+  readonly now?: () => Date;
+}
+
+/** A site written as a `.nextly` file. */
+export interface WrittenSiteArchive {
+  readonly manifest: ArchiveManifest;
+  /**
+   * The file. Read it once, to its end; the parts kept for it are removed
+   * when it ends, or fails.
+   */
+  readonly stream: Readable;
+  /** What stayed home that the person should be told about. */
+  readonly warnings: {
+    /** Tables and columns kept home for want of a label. */
+    readonly unlabelled: readonly UnlabelledWarning[];
+    /** Media records whose file storage did not hold, by id. */
+    readonly missingMediaFiles: readonly string[];
+  };
+}
+
+/** How many entries one content read asks for. */
+const ENTRY_PAGE = 100;
+
+/**
+ * A registry row as the schema part describes it; checked against the part's
+ * schema when it is written.
+ */
+function describe(record: RegistryRecord): Record<string, unknown> {
+  return {
+    slug: record.slug,
+    schemaHash: record.schemaHash ?? null,
+    localized: record.localized === true,
+    status: record.status === true,
+    versions: Boolean(record.versions),
+    fields: Array.isArray(record.fields) ? record.fields.map(jsonOf) : [],
+  };
+}
+
+/** Registry rows in slug order, without the ones a plugin rebuilds. */
+function kept(
+  records: RegistryRecord[],
+  derived: ReadonlySet<string>
+): RegistryRecord[] {
+  return records
+    .filter(record => !derived.has(record.slug))
+    .sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
+}
+
+/** Write every collection's entries, a page at a time. */
+async function writeEntries(args: {
+  readonly source: SiteArchiveSource;
+  readonly options: SiteArchiveOptions;
+  readonly writer: PartWriter;
+  readonly filter: ReturnType<typeof createOutgoingFilter>;
+  readonly collections: RegistryRecord[];
+}): Promise<void> {
+  const { source, writer } = args;
+  for (const collection of args.collections) {
+    const lines = writer.lines({
+      description: { kind: "content", collection: collection.slug },
+      pathOf: n => contentPartPath(collection.slug, n),
+    });
+    for await (const docs of entryPages({
+      entries: source.entries,
+      collection: collection.slug,
+      readAs: args.options.readAs,
+      pageSize: ENTRY_PAGE,
+    })) {
+      const ids = docs.map(doc => String(doc.id));
+      const owners = await ownersOf({
+        db: source.db,
+        table: collection.tableName,
+        ids,
+      });
+      const drafts = await workingDraftsOf({
+        db: source.db,
+        dialect: source.dialect,
+        filter: args.filter,
+        scopeKind: "collection",
+        scopeSlug: collection.slug,
+        ids,
+      });
+      for (const doc of docs) {
+        const document = documentOf(doc, source.languages);
+        await lines.add({
+          ...document,
+          createdBy: owners.get(document.id) ?? null,
+          workingDrafts: drafts.get(document.id) ?? [],
+        });
+      }
+    }
+    await lines.end();
+  }
+}
+
+/** Write every Single the site has made. */
+async function writeSingles(args: {
+  readonly source: SiteArchiveSource;
+  readonly options: SiteArchiveOptions;
+  readonly writer: PartWriter;
+  readonly filter: ReturnType<typeof createOutgoingFilter>;
+  readonly singles: RegistryRecord[];
+}): Promise<void> {
+  const { source } = args;
+  for (const single of args.singles) {
+    const doc = await singleDocument({
+      singles: source.singles,
+      slug: single.slug,
+      readAs: args.options.readAs,
+    });
+    if (doc === undefined) continue;
+    const document = documentOf(doc, source.languages);
+    const drafts = await workingDraftsOf({
+      db: source.db,
+      dialect: source.dialect,
+      filter: args.filter,
+      scopeKind: "single",
+      scopeSlug: single.slug,
+      ids: [document.id],
+    });
+    await args.writer.json(
+      { kind: "single", single: single.slug },
+      singlePartPath(single.slug),
+      { ...document, workingDrafts: drafts.get(document.id) ?? [] }
+    );
+  }
+}
+
+/** Write every part into the writer, and answer what the manifest needs besides. */
+async function writeParts(
+  source: SiteArchiveSource,
+  options: SiteArchiveOptions,
+  writer: PartWriter
+): Promise<{
+  media: Awaited<ReturnType<typeof writeMediaParts>>;
+  unlabelled: UnlabelledWarning[];
+}> {
+  const { archives } = source.plugins;
+  const filter = createOutgoingFilter({
+    dialect: source.dialect,
+    profile: { kind: "export", includePersonal: false },
+    fieldGroupRegistryTable: source.fieldGroupRegistryTable,
+    otherTables: archives.labels.otherTables,
+    contributedColumns: archives.labels.contributedColumns,
+  });
+  const collections = kept(
+    await source.registries.collections.getAllCollections(),
+    archives.derivedCollections
+  );
+  const singles = kept(
+    await source.registries.singles.getAllSingles(),
+    archives.derivedSingles
+  );
+  const fieldGroups = kept(
+    await source.registries.fieldGroups.getAllComponents(),
+    new Set()
+  );
+  await writer.json({ kind: "schema" }, SCHEMA_PATH, {
+    collections: collections.map(describe),
+    singles: singles.map(describe),
+    fieldGroups: fieldGroups.map(describe),
+  });
+  // An export carries only the settings that move with content; the site's
+  // own settings travel in a backup of it alone.
+  await writer.json(
+    { kind: "settings", mark: "content" },
+    SETTINGS_PATHS.content,
+    await settingsPart({
+      db: source.db,
+      dialect: source.dialect,
+      filter,
+      mark: "content",
+    })
+  );
+  await writeEntries({ source, options, writer, filter, collections });
+  await writeSingles({ source, options, writer, filter, singles });
+  if (options.history) {
+    for (const [scopeKind, list] of [
+      ["collection", collections],
+      ["single", singles],
+    ] as const) {
+      for (const record of list) {
+        await writeVersionParts({
+          db: source.db,
+          dialect: source.dialect,
+          filter,
+          writer,
+          scopeKind,
+          slug: record.slug,
+        });
+      }
+    }
+  }
+  const media = await writeMediaParts({
+    db: source.db,
+    dialect: source.dialect,
+    filter,
+    storage: source.mediaStorage,
+    writer,
+    includeFiles: options.mediaFiles,
+  });
+  await writePluginParts({
+    archives,
+    contextOf: source.plugins.contextOf,
+    filter,
+    writer,
+  });
+  return { media, unlabelled: filter.warnings() };
+}
+
+/**
+ * Write the site as a `.nextly` file of the export profile: its content in
+ * every language, its media, the settings that move with content and each
+ * plugin's data, never a credential or a secret.
+ */
+export async function writeSiteArchive(
+  source: SiteArchiveSource,
+  options: SiteArchiveOptions
+): Promise<WrittenSiteArchive> {
+  const spool = options.spool ?? (await createTempDirSpool());
+  try {
+    const writer = new PartWriter(spool);
+    const { media, unlabelled } = await writeParts(source, options, writer);
+    const parts = writer.parts();
+    const schema = parts.find(part => part.kind === "schema");
+    const files = media.files;
+    const manifest: ArchiveManifest = {
+      format: ARCHIVE_FORMAT,
+      formatVersion: ARCHIVE_FORMAT_VERSION,
+      profile: "export",
+      encryption: null,
+      nextlyVersion: source.nextlyVersion ?? getCoreVersion(),
+      madeAt: (options.now ?? (() => new Date()))().toISOString(),
+      madeBy: options.madeBy,
+      madeFor: options.madeFor,
+      source: {
+        database: source.dialect,
+        siteId: options.site.siteId,
+        environment: options.site.environment,
+      },
+      // The schema part's own SHA-256: a site that describes its schema the
+      // same way gets the same hash, so one comparison says whether it fits.
+      schemaHash: schema?.sha256 ?? "",
+      languages:
+        source.languages === null
+          ? null
+          : {
+              default: source.languages.default,
+              all: [...source.languages.all],
+            },
+      plugins: source.plugins.installed.map(({ name, version }) => ({
+        name,
+        version,
+      })),
+      notIncluded: source.plugins.archives.notIncluded.map(each => ({
+        plugin: each.plugin,
+        tables: [...each.tables],
+        reason: each.reason,
+      })),
+      options: { history: options.history, mediaFiles: options.mediaFiles },
+      counts: countsOf(parts, {
+        files: files.length,
+        fileBytes: files.reduce((sum, file) => sum + file.size, 0),
+      }),
+      parts: [...parts],
+    };
+    const stream = writeArchive({ manifest, spool, mediaFiles: files });
+    // The parts are kept until the file has been read from them, however
+    // its reading ends.
+    stream.once("close", () => void spool.dispose());
+    return {
+      manifest,
+      stream,
+      warnings: { unlabelled, missingMediaFiles: media.missing },
+    };
+  } catch (error) {
+    await spool.dispose();
+    throw error;
+  }
+}

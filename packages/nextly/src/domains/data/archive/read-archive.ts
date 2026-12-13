@@ -1,0 +1,591 @@
+/**
+ * Reading a `.nextly` file: the manifest first, then every part and media
+ * file, each checked before anything it holds is answered.
+ *
+ * A file is outside input, so nothing in it is trusted:
+ *
+ * - its first entry must be the manifest, which names the format and its
+ *   version; an older version is brought up to this one step by step
+ *   (`upgrade-steps.ts`), a newer one is refused;
+ * - every other entry must be a part the manifest lists, once, or a media file
+ *   named by a SHA-256; anything else (a link, a folder, a stray file) is
+ *   refused, so nothing can be smuggled in beside the parts;
+ * - each part's bytes are hashed as they are read and compared with the
+ *   manifest's SHA-256 and size; a JSON part is compared before its value is
+ *   answered, an NDJSON part when its last line has been read, so a reader
+ *   acting on lines as they come keeps them provisional until the part ends;
+ * - each value is checked against its part kind's schema after the upgrade
+ *   steps, so what is answered is always this version's format;
+ * - each media file's bytes must hash to its name;
+ * - at the end, every part the manifest lists must have been there, and the
+ *   manifest's counts must be what its parts and files add up to.
+ *
+ * Every refusal is a `NextlyError` whose message says what is wrong with the
+ * file in words; paths and digests from the file go to the log, never into
+ * the message.
+ *
+ * @module domains/data/archive/read-archive
+ */
+import { createHash, type Hash } from "node:crypto";
+import { Transform, type Readable } from "node:stream";
+
+import { dequal } from "dequal";
+import { extract as tarExtract, type Headers } from "tar-stream";
+import { z } from "zod";
+
+import { NextlyError } from "../../../errors/nextly-error";
+
+import {
+  ARCHIVE_FORMAT,
+  LINE_MAX_BYTES,
+  MANIFEST_MAX_BYTES,
+  MANIFEST_PATH,
+  mediaFileHashOf,
+} from "./format";
+import { countsOf, PART_KINDS } from "./part-kinds";
+import { partPathSchema, sha256Schema } from "./schemas/common";
+import {
+  archiveManifestSchema,
+  type ArchiveManifest,
+  type ArchivePart,
+} from "./schemas/manifest";
+import {
+  ARCHIVE_UPGRADE_STEPS,
+  upgradeFrom,
+  type ArchiveUpgrade,
+  type ArchiveUpgradeStep,
+} from "./upgrade-steps";
+
+/** A refusal of the file, with a fixed message and the detail for the log. */
+function damaged(
+  message: string,
+  reason: string,
+  context: Record<string, unknown> = {}
+): NextlyError {
+  return NextlyError.invalidInput({
+    message,
+    logContext: { reason, ...context },
+  });
+}
+
+const NOT_AN_ARCHIVE = "This file is not a Nextly archive.";
+const DAMAGED =
+  "This archive is damaged: a part of it does not match what its manifest says.";
+
+/**
+ * What every format version's manifest keeps, so a part can be checked
+ * against it before any upgrade step reads it: each part's kind, path,
+ * SHA-256 and size.
+ */
+const writtenManifestSchema = z.looseObject({
+  format: z.literal(ARCHIVE_FORMAT),
+  formatVersion: z.int(),
+  parts: z.array(
+    z.looseObject({
+      kind: z.string(),
+      path: partPathSchema,
+      sha256: sha256Schema,
+      bytes: z.int().min(0),
+    })
+  ),
+});
+
+/** A part as its own version's manifest lists it. */
+type WrittenPart = z.infer<typeof writtenManifestSchema>["parts"][number];
+
+/** One entry of the tar, and how to move past it. */
+interface TarEntry {
+  readonly header: Headers;
+  readonly stream: Readable;
+  /** Settles once the entry's bytes have all been read. */
+  readonly ended: Promise<void>;
+  readonly next: () => void;
+}
+
+/**
+ * Settles when `stream` ends or closes, or fails with its error. Listened for
+ * from the moment the stream is made: tar-stream's entries are streams of the
+ * `readable-stream` package, whose ending Node's own `finished` does not see
+ * once it has happened.
+ */
+function endOf(stream: Readable): Promise<void> {
+  return new Promise((resolve, reject) => {
+    stream.once("end", resolve);
+    stream.once("close", resolve);
+    stream.once("error", reject);
+  });
+}
+
+/**
+ * The tar's entries one at a time, each handed on once the one before it has
+ * been read to its end (or drained, when its reader stopped early).
+ */
+async function* tarEntries(source: Readable): AsyncGenerator<TarEntry> {
+  const extract = tarExtract();
+  const queue: Array<TarEntry | Error | null> = [];
+  let wake: (() => void) | undefined;
+  const push = (item: TarEntry | Error | null) => {
+    queue.push(item);
+    wake?.();
+    wake = undefined;
+  };
+  extract.on("entry", (header: Headers, stream: Readable, next: () => void) => {
+    const ended = endOf(stream);
+    // Settled on its own as well, so a stream that fails is not an
+    // unhandled rejection before anything awaits it.
+    ended.catch(() => undefined);
+    push({ header, stream, ended, next });
+  });
+  extract.on("finish", () => push(null));
+  extract.on("error", (error: Error) => push(error));
+  source.on("error", (error: Error) => push(error));
+  source.pipe(extract);
+  try {
+    for (;;) {
+      if (queue.length === 0) {
+        await new Promise<void>(resolve => {
+          wake = resolve;
+        });
+      }
+      const item = queue.shift();
+      if (item === null || item === undefined) return;
+      if (item instanceof Error) {
+        throw damaged(NOT_AN_ARCHIVE, "archive-not-a-tar", {
+          cause: item.message,
+        });
+      }
+      yield item;
+      item.stream.resume();
+      await item.ended;
+      item.next();
+    }
+  } finally {
+    source.unpipe(extract);
+    extract.destroy();
+  }
+}
+
+/** Every byte of a stream, refusing past `max`. */
+async function bytesOf(stream: Readable, max: number): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let length = 0;
+  for await (const chunk of stream) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    length += buffer.length;
+    if (length > max) {
+      throw damaged(
+        "This archive holds a part larger than Nextly reads.",
+        "archive-part-too-large",
+        { max }
+      );
+    }
+    chunks.push(buffer);
+  }
+  return Buffer.concat(chunks);
+}
+
+/** JSON text parsed, or a refusal. */
+function parsedJson(text: string, path: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw damaged(DAMAGED, "archive-json-unreadable", { path });
+  }
+}
+
+/** One part's bytes being counted and hashed as they are read. */
+class PartCheck {
+  private readonly hash: Hash = createHash("sha256");
+  private bytes = 0;
+  private verdict: boolean | undefined;
+
+  constructor(private readonly written: WrittenPart) {}
+
+  update(chunk: Buffer): void {
+    this.hash.update(chunk);
+    this.bytes += chunk.length;
+  }
+
+  /** Throws when the part's bytes are not those its manifest lists. */
+  done(): void {
+    this.verdict ??=
+      this.bytes === this.written.bytes &&
+      this.hash.digest("hex") === this.written.sha256;
+    if (!this.verdict) {
+      throw damaged(DAMAGED, "archive-part-checksum-mismatch", {
+        path: this.written.path,
+      });
+    }
+  }
+}
+
+/** A JSON part, checked, then its value as this version reads it. */
+export interface JsonPartEntry {
+  readonly type: "json";
+  readonly part: ArchivePart;
+  readonly value: unknown;
+}
+
+/**
+ * An NDJSON part: its lines as this version reads them. The part's checksum
+ * is compared once the last line is read, and a mismatch ends the lines with
+ * an error, so lines are provisional until the part ends.
+ */
+export interface LinesPartEntry {
+  readonly type: "lines";
+  readonly part: ArchivePart;
+  readonly lines: AsyncGenerator<unknown>;
+}
+
+/**
+ * A media file: its bytes, which end with an error when they do not hash to
+ * the SHA-256 that names the file. Read them to their end, or not at all:
+ * bytes left unread once part-way are not counted.
+ */
+export interface MediaFileEntry {
+  readonly type: "media-file";
+  readonly sha256: string;
+  readonly stream: Readable;
+}
+
+export type ArchiveEntry = JsonPartEntry | LinesPartEntry | MediaFileEntry;
+
+/** An archive whose manifest has been read and checked. */
+export interface OpenedArchive {
+  /** The manifest as this format version writes it. */
+  readonly manifest: ArchiveManifest;
+  /** The format version the file was written in. */
+  readonly writtenIn: number;
+  /**
+   * Every part and media file after the manifest, in the file's order. Read
+   * once; each entry's lines or bytes are read before asking for the next,
+   * or are passed over (still checked) when the next is asked for.
+   */
+  entries(): AsyncGenerator<ArchiveEntry>;
+}
+
+/** What `openArchive` can be handed besides the file. */
+export interface OpenArchiveOptions {
+  /** The upgrade steps; the real ones unless a test hands its own. */
+  readonly steps?: readonly ArchiveUpgradeStep[];
+}
+
+/** The first entry, which must be the manifest, as written and as this version reads it. */
+async function readManifest(
+  entry: TarEntry | undefined,
+  steps: readonly ArchiveUpgradeStep[]
+): Promise<{
+  written: z.infer<typeof writtenManifestSchema>;
+  upgrade: ArchiveUpgrade;
+  manifest: ArchiveManifest;
+}> {
+  if (entry?.header.name !== MANIFEST_PATH || entry.header.type !== "file") {
+    throw damaged(NOT_AN_ARCHIVE, "archive-manifest-not-first");
+  }
+  const raw = parsedJson(
+    (await bytesOf(entry.stream, MANIFEST_MAX_BYTES)).toString("utf8"),
+    MANIFEST_PATH
+  );
+  const written = writtenManifestSchema.safeParse(raw);
+  if (!written.success) {
+    throw damaged(NOT_AN_ARCHIVE, "archive-manifest-unreadable", {
+      issues: written.error.issues.slice(0, 5),
+    });
+  }
+  const upgrade = upgradeFrom(written.data.formatVersion, steps);
+  const manifest = archiveManifestSchema.safeParse(
+    upgrade.manifest(written.data)
+  );
+  if (!manifest.success) {
+    throw damaged(
+      "This archive's manifest is not one Nextly can read.",
+      "archive-manifest-invalid",
+      { issues: manifest.error.issues.slice(0, 5) }
+    );
+  }
+  if (manifest.data.profile === "backup") {
+    throw damaged(
+      "This file is an encrypted backup, which this release of Nextly cannot open.",
+      "archive-backup-not-supported"
+    );
+  }
+  return { written: written.data, upgrade, manifest: manifest.data };
+}
+
+/** A value as this version reads it, checked against its part kind's schema. */
+function valueOf(
+  upgrade: ArchiveUpgrade,
+  written: WrittenPart,
+  part: ArchivePart,
+  raw: unknown
+): unknown {
+  const parsed = PART_KINDS[part.kind].schema.safeParse(
+    upgrade.value(written.kind, raw)
+  );
+  if (!parsed.success) {
+    throw damaged(
+      "This archive holds a value Nextly cannot read.",
+      "archive-value-invalid",
+      { path: part.path, issues: parsed.error.issues.slice(0, 5) }
+    );
+  }
+  return parsed.data;
+}
+
+/** A pass-through that counts and hashes what goes through it into `check`. */
+function checking(check: PartCheck): Transform {
+  return new Transform({
+    transform(chunk: Buffer, _encoding, done) {
+      check.update(chunk);
+      done(null, chunk);
+    },
+  });
+}
+
+/** The lines of an NDJSON part, each read, upgraded and checked. */
+async function* linesOf(
+  stream: Readable,
+  check: PartCheck,
+  decode: (raw: unknown) => unknown,
+  path: string
+): AsyncGenerator<unknown> {
+  let carry = Buffer.alloc(0);
+  // Not destroyed when the reader stops part-way: the rest is then drained
+  // through the count, so the part is still checked whole.
+  for await (const chunk of stream.iterator({ destroyOnReturn: false })) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    carry = carry.length === 0 ? buffer : Buffer.concat([carry, buffer]);
+    let newline = carry.indexOf(0x0a);
+    while (newline !== -1) {
+      const line = carry.subarray(0, newline).toString("utf8");
+      carry = carry.subarray(newline + 1);
+      yield decode(parsedJson(line, path));
+      newline = carry.indexOf(0x0a);
+    }
+    if (carry.length > LINE_MAX_BYTES) {
+      throw damaged(
+        "This archive holds a line longer than Nextly reads.",
+        "archive-line-too-long",
+        { path }
+      );
+    }
+  }
+  // Every line the writer writes ends with a newline, so bytes left over
+  // are a cut-off line: the checksum below says so, but say it first.
+  if (carry.length > 0) {
+    throw damaged(DAMAGED, "archive-part-cut-off", { path });
+  }
+  check.done();
+}
+
+/** What the reader has met so far, for the checks at the end. */
+interface Seen {
+  readonly parts: Set<string>;
+  files: number;
+  fileBytes: number;
+}
+
+/**
+ * An entry as it is answered, with what the reader drains and checks once it
+ * moves on: the stream the answer reads from, and the part's check.
+ */
+interface Opened {
+  readonly entry: ArchiveEntry;
+  readonly rest?: { readonly stream: Readable; readonly ended: Promise<void> };
+  readonly check?: PartCheck;
+}
+
+/** A stream the reader drains once it moves on, with its end listened for from now. */
+function drained(stream: Readable): Opened["rest"] {
+  const ended = endOf(stream);
+  ended.catch(() => undefined);
+  return { stream, ended };
+}
+
+/** The entry a tar entry is, or a refusal of one that has no place in an archive. */
+function entryFor(
+  item: TarEntry,
+  context: {
+    readonly written: ReadonlyMap<string, WrittenPart>;
+    readonly current: ReadonlyMap<string, ArchivePart>;
+    readonly upgrade: ArchiveUpgrade;
+    readonly manifest: ArchiveManifest;
+    readonly seen: Seen;
+  }
+): Promise<Opened> | Opened {
+  const { header } = item;
+  if (header.type !== "file") {
+    throw damaged(NOT_AN_ARCHIVE, "archive-entry-not-a-file", {
+      type: header.type,
+    });
+  }
+  const name = header.name;
+  const writtenPart = context.written.get(name);
+  if (writtenPart !== undefined) {
+    if (context.seen.parts.has(name)) {
+      throw damaged(DAMAGED, "archive-part-twice", { path: name });
+    }
+    context.seen.parts.add(name);
+    const part = context.current.get(name);
+    if (part === undefined) {
+      throw damaged(DAMAGED, "archive-part-lost-in-upgrade", { path: name });
+    }
+    return partEntry(item.stream, writtenPart, part, context);
+  }
+  const sha256 = mediaFileHashOf(name);
+  if (sha256 === undefined || !context.manifest.options.mediaFiles) {
+    throw damaged(
+      "This archive holds a file its manifest does not list.",
+      "archive-entry-unlisted",
+      { path: name }
+    );
+  }
+  return mediaEntry(item.stream, sha256, context.seen);
+}
+
+/** A part's entry: a JSON part read and checked whole, or its lines. */
+async function partEntry(
+  stream: Readable,
+  written: WrittenPart,
+  part: ArchivePart,
+  context: { readonly upgrade: ArchiveUpgrade }
+): Promise<Opened> {
+  const check = new PartCheck(written);
+  if (PART_KINDS[part.kind].layout === "json") {
+    const bytes = await bytesOf(stream, LINE_MAX_BYTES);
+    check.update(bytes);
+    check.done();
+    const raw = parsedJson(bytes.toString("utf8"), part.path);
+    return {
+      entry: {
+        type: "json",
+        part,
+        value: valueOf(context.upgrade, written, part, raw),
+      },
+    };
+  }
+  // Counted on its way to the lines, so a reader that stops part-way leaves
+  // the rest to be counted as it is drained, and the part is checked whole.
+  const counted = stream.pipe(checking(check));
+  return {
+    entry: {
+      type: "lines",
+      part,
+      lines: linesOf(
+        counted,
+        check,
+        raw => valueOf(context.upgrade, written, part, raw),
+        part.path
+      ),
+    },
+    rest: drained(counted),
+    check,
+  };
+}
+
+/** A media file's entry: its bytes, refused at their end unless they hash to its name. */
+function mediaEntry(stream: Readable, sha256: string, seen: Seen): Opened {
+  seen.files += 1;
+  const hash = createHash("sha256");
+  const checked = new Transform({
+    transform(chunk: Buffer, _encoding, done) {
+      hash.update(chunk);
+      seen.fileBytes += chunk.length;
+      done(null, chunk);
+    },
+    flush(done) {
+      done(
+        hash.digest("hex") === sha256
+          ? null
+          : damaged(DAMAGED, "archive-media-file-mismatch", { sha256 })
+      );
+    },
+  });
+  const bytes = stream.pipe(checked);
+  return {
+    entry: { type: "media-file", sha256, stream: bytes },
+    rest: drained(bytes),
+  };
+}
+
+/** The checks at the end: every listed part was there, and the counts add up. */
+function finalChecks(
+  manifest: ArchiveManifest,
+  written: ReadonlyMap<string, WrittenPart>,
+  seen: Seen
+): void {
+  for (const path of written.keys()) {
+    if (!seen.parts.has(path)) {
+      throw damaged(
+        "This archive is incomplete: a part its manifest lists is missing.",
+        "archive-part-missing",
+        { path }
+      );
+    }
+  }
+  const counts = countsOf(manifest.parts, {
+    files: seen.files,
+    fileBytes: seen.fileBytes,
+  });
+  if (!dequal(counts, manifest.counts)) {
+    throw damaged(
+      "This archive is incomplete: it holds a different number of items than its manifest says.",
+      "archive-counts-differ",
+      { counted: counts, listed: manifest.counts }
+    );
+  }
+}
+
+/**
+ * Open a `.nextly` file: read its manifest, check it, and bring it up to this
+ * format version. The parts follow through `entries()`.
+ *
+ * @throws {NextlyError} `INVALID_INPUT`, saying what is wrong with the file:
+ *   not an archive, made by a newer Nextly, an encrypted backup, damaged.
+ */
+export async function openArchive(
+  source: Readable,
+  options: OpenArchiveOptions = {}
+): Promise<OpenedArchive> {
+  const tar = tarEntries(source);
+  const first = await tar.next();
+  const { written, upgrade, manifest } = await readManifest(
+    first.done === true ? undefined : first.value,
+    options.steps ?? ARCHIVE_UPGRADE_STEPS
+  );
+  const writtenParts = new Map(written.parts.map(part => [part.path, part]));
+  const currentParts = new Map(manifest.parts.map(part => [part.path, part]));
+  let started = false;
+  return {
+    manifest,
+    writtenIn: written.formatVersion,
+    entries: async function* () {
+      if (started) {
+        throw NextlyError.internal({
+          logContext: { reason: "archive-entries-read-twice" },
+        });
+      }
+      started = true;
+      const seen: Seen = { parts: new Set(), files: 0, fileBytes: 0 };
+      const context = {
+        written: writtenParts,
+        current: currentParts,
+        upgrade,
+        manifest,
+        seen,
+      };
+      for await (const item of tar) {
+        const opened = await entryFor(item, context);
+        yield opened.entry;
+        // The lines or bytes may have been left part-way: drain the rest
+        // through the count, then check the whole before the next entry.
+        if (opened.rest) {
+          opened.rest.stream.resume();
+          await opened.rest.ended;
+        }
+        opened.check?.done();
+      }
+      finalChecks(manifest, writtenParts, seen);
+    },
+  };
+}
