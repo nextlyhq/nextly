@@ -122,6 +122,8 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
           // Set by no one, and filled in when an instance is made without it.
           text({ name: "secret", access: { create: () => false } }),
           number({ name: "priority", defaultValue: 5 }),
+          // Set when an instance is made, and never changed by an update.
+          number({ name: "fixed", access: { update: () => false } }),
         ],
       }),
     ],
@@ -149,6 +151,20 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
             hooks: fieldHooksInto(singleFieldHooks),
           }),
           number({ name: "year", required: true }),
+          // Set when the Single is first saved, and never changed by an update.
+          text({
+            name: "motto",
+            localized: true,
+            access: { update: () => false },
+          }),
+          // A group holding a value no update may change.
+          group({
+            name: "contact",
+            fields: [
+              text({ name: "phone" }),
+              number({ name: "code", access: { update: () => false } }),
+            ],
+          }),
         ],
       }),
     ],
@@ -195,6 +211,17 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
               number({ name: "size" }),
               number({ name: "locked", access: { update: () => false } }),
             ],
+          }),
+          // A translated value no update may change.
+          text({
+            name: "tag",
+            localized: true,
+            access: { update: () => false },
+          }),
+          // A field group held inline in a group, judged by its own rules.
+          group({
+            name: "promo",
+            fields: [fieldGroup({ name: "card", component: SEO })],
           }),
           // A group holding a value no update may change beside one any may.
           group({
@@ -1314,7 +1341,7 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     const id = "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e";
     const base = postInTwoLanguages(id);
     const withSettings = (
-      settings?: Record<string, unknown>
+      settings?: Record<string, unknown> | null
     ): RestoredEntry => ({
       ...base,
       values:
@@ -1330,8 +1357,9 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       restored: true,
       id,
     });
-    // Left out of the group, or the group left out whole, it would be removed.
-    for (const settings of [{ open: 4 }, undefined]) {
+    // Left out of the group, the group left out whole, or given as nothing,
+    // it would be removed.
+    for (const settings of [{ open: 4 }, undefined, null]) {
       expect(await restore(t, withSettings(settings))).toMatchObject({
         restored: false,
         issues: ["en", "de"].map(locale => ({
@@ -1351,9 +1379,11 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     const id = "2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f";
     const row = "3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a";
     const base = postInTwoLanguages(id);
-    const withItems = (items: Record<string, unknown>[]): RestoredEntry => ({
+    const withItems = (
+      items?: Record<string, unknown>[] | null
+    ): RestoredEntry => ({
       ...base,
-      values: { ...base.values, items },
+      values: items === undefined ? base.values : { ...base.values, items },
     });
     expect(
       await restore(t, withItems([{ id: row, size: 1, locked: 2 }]))
@@ -1372,6 +1402,18 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
         locale,
       })),
     });
+    // And so it would with its row left out, the list left out whole, or
+    // given as nothing.
+    for (const items of [[], undefined, null]) {
+      expect(await restore(t, withItems(items))).toMatchObject({
+        restored: false,
+        issues: ["en", "de"].map(locale => ({
+          path: "items.0",
+          code: "FIELD_NOT_WRITABLE",
+          locale,
+        })),
+      });
+    }
     expect(
       await t.nextly.findByID({ collection: POSTS, id, locale: "en" })
     ).toMatchObject({ items: [{ id: row, size: 3, locked: 2 }] });
@@ -1650,6 +1692,175 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(
       await t.nextly.findSingle({ slug: SITE, locale: "en", draft: true })
     ).toMatchObject({ headline: "Welcome" });
+  });
+
+  it("judges a field group held inline in a group by its own rules", async () => {
+    const t = await boot(dialect);
+    const id = "2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c54";
+    const entry = postInTwoLanguages(id);
+
+    expect(
+      await restore(t, {
+        ...entry,
+        values: { ...entry.values, promo: { card: { secret: "hidden" } } },
+      })
+    ).toMatchObject({
+      restored: false,
+      issues: expect.arrayContaining([
+        expect.objectContaining({
+          path: "promo.card.secret",
+          code: "FIELD_NOT_WRITABLE",
+        }),
+      ]),
+    });
+    expect(await postRowOf(t, id)).toBeUndefined();
+  });
+
+  it("refuses to remove a field group holding a value no update may change", async () => {
+    const t = await boot(dialect);
+    const id = "3b4c5d6e-7f8a-4b9c-8d0e-2f3a4b5c6d65";
+    const entry = postInTwoLanguages(id);
+    const withSeo: RestoredEntry = {
+      ...entry,
+      values: { ...entry.values, seo: { weight: 1, fixed: 5 } },
+    };
+    expect(await restore(t, withSeo)).toEqual({ restored: true, id });
+    // The control: given back unchanged, it is written.
+    expect(await restore(t, withSeo)).toEqual({ restored: true, id });
+
+    const { seo: _none, ...withoutSeo } = withSeo.values as Record<
+      string,
+      unknown
+    >;
+    expect(
+      await restore(t, {
+        ...withSeo,
+        values: withoutSeo,
+        languages: {
+          en: { ...withSeo.languages.en, values: { title: "Hello" } },
+          de: { ...withSeo.languages.de, values: { title: "Hallo" } },
+        },
+      })
+    ).toMatchObject({
+      restored: false,
+      issues: expect.arrayContaining([
+        expect.objectContaining({ code: "FIELD_NOT_WRITABLE" }),
+      ]),
+    });
+    expect(
+      await t.nextly.findByID({ collection: POSTS, id, locale: "en" })
+    ).toMatchObject({ seo: { fixed: 5 } });
+  });
+
+  it("refuses to drop a language whose values no update may change", async () => {
+    const t = await boot(dialect);
+    const id = "4c5d6e7f-8a9b-4c0d-9e1f-3a4b5c6d7e76";
+    const entry = postInTwoLanguages(id);
+    const tagged: RestoredEntry = {
+      ...entry,
+      languages: {
+        en: {
+          ...entry.languages.en,
+          values: { ...entry.languages.en.values, tag: "news" },
+        },
+        de: {
+          ...entry.languages.de,
+          values: { ...entry.languages.de.values, tag: "nachricht" },
+        },
+      },
+    };
+    expect(await restore(t, tagged)).toEqual({ restored: true, id });
+
+    expect(
+      await restore(t, { ...tagged, languages: { en: tagged.languages.en } })
+    ).toMatchObject({
+      restored: false,
+      issues: [{ path: "tag", code: "FIELD_NOT_WRITABLE", locale: "de" }],
+    });
+    expect(
+      await t.nextly.findByID({ collection: POSTS, id, locale: "de" })
+    ).toMatchObject({ tag: "nachricht" });
+  });
+
+  it("refuses to drop a Single's language whose values no update may change", async () => {
+    const t = await boot(dialect);
+    const id = "5d6e7f8a-9b0c-4d1e-8f2a-4b5c6d7e8f87";
+    const base = postInTwoLanguages(id);
+    const { createdBy: _author, versions: _none, ...rest } = base;
+    const single: RestoredEntry = {
+      ...rest,
+      kind: "single",
+      slug: SITE,
+      values: { title: "Site", slug: SITE, year: 2024 },
+      languages: {
+        en: { ...base.languages.en, values: { headline: "Welcome" } },
+        de: { ...base.languages.de, values: { headline: "Willkommen" } },
+      },
+    };
+    expect(await restore(t, single)).toEqual({ restored: true, id });
+    // A value no person's save may change, set by a trusted write.
+    await t.nextly.updateSingle({
+      slug: SITE,
+      locale: "de",
+      data: { motto: "Vorwärts", status: "published", _overwrite: true },
+    });
+
+    expect(
+      await restore(t, { ...single, languages: { en: single.languages.en } })
+    ).toMatchObject({
+      restored: false,
+      issues: [{ path: "motto", code: "FIELD_NOT_WRITABLE", locale: "de" }],
+    });
+  });
+
+  it("refuses to remove a Single's group holding a value no update may change", async () => {
+    const t = await boot(dialect);
+    const id = "6e7f8a9b-0c1d-4e2f-9a3b-5c6d7e8f9a98";
+    const base = postInTwoLanguages(id);
+    const { createdBy: _author, versions: _none, ...rest } = base;
+    const single: RestoredEntry = {
+      ...rest,
+      kind: "single",
+      slug: SITE,
+      values: { title: "Site", slug: SITE, year: 2024 },
+      languages: {
+        en: { ...base.languages.en, values: { headline: "Welcome" } },
+        de: { ...base.languages.de, values: { headline: "Willkommen" } },
+      },
+    };
+    expect(await restore(t, single)).toEqual({ restored: true, id });
+    // A value no person's save may change, set by a trusted write.
+    await t.nextly.updateSingle({
+      slug: SITE,
+      data: {
+        contact: { phone: "123", code: 7 },
+        status: "published",
+        _overwrite: true,
+      },
+    });
+
+    // The group left out whole, or given as nothing, would remove it.
+    for (const contact of [undefined, null]) {
+      expect(
+        await restore(t, {
+          ...single,
+          values:
+            contact === undefined
+              ? single.values
+              : { ...single.values, contact },
+        })
+      ).toMatchObject({
+        restored: false,
+        issues: ["en", "de"].map(locale => ({
+          path: "contact.code",
+          code: "FIELD_NOT_WRITABLE",
+          locale,
+        })),
+      });
+    }
+    expect(await t.nextly.findSingle({ slug: SITE })).toMatchObject({
+      contact: { code: 7 },
+    });
   });
 
   it("keeps the change time of a language given no translated values", async () => {

@@ -252,9 +252,9 @@ import {
 } from "../../data/restore-write/restored-rows";
 import { restoredStatusIssues } from "../../data/restore-write/restored-status";
 import {
-  judgedOverHeld,
   type SilentPasses,
   silentChangeIssues,
+  withRemovals,
 } from "../../data/restore-write/silent-changes";
 import type {
   RestoredEntry,
@@ -268,6 +268,7 @@ import {
   shareEntityInProcess,
 } from "../../dynamic-collections/services/entity-hold";
 import { refuseWriteIfRemovedFromCode } from "../../dynamic-collections/services/removed-from-code-writes";
+import { directComponentFields } from "../../field-groups/direct-component-fields";
 import {
   applyFieldGroupWriteAccessToDocument,
   applyInlineFieldGroupWriteAccess,
@@ -2095,7 +2096,7 @@ function restoredEventRow(
   const status = document?.language?.status;
   return {
     ...written.row,
-    ...(written.languageValues.get(locale) ?? {}),
+    ...written.languageValues.get(locale),
     ...(typeof status === "string" ? { status } : {}),
   };
 }
@@ -25137,12 +25138,26 @@ export class CollectionMutationService extends BaseService {
           locales: documents.map(document => document.locale),
         })
       : null;
+    // Its counters as held, which the write moves past (`restoredRevision`),
+    // and the languages it holds a row in.
+    const heldRevisions = target.held
+      ? await heldRevisionsOf(
+          tx,
+          this.dialect,
+          target.held,
+          companion?.companionTableName ?? null,
+          id
+        )
+      : undefined;
     const issues = uniqueIssues([
       ...this.restoredSlugAndTitleIssues(slug, documents),
       ...(await this.restoreAccessIssues(tx, {
         slug,
         id,
-        previous,
+        held: target.held,
+        heldLanguages: [...(heldRevisions?.languages.keys() ?? [])],
+        companion,
+        tableName,
         fields,
         documents,
         person: run.person,
@@ -25158,16 +25173,6 @@ export class CollectionMutationService extends BaseService {
       })),
     ]);
     if (issues.length > 0) return refused(issues);
-    // Its counters as held, which the write moves past (`restoredRevision`).
-    const heldRevisions = target.held
-      ? await heldRevisionsOf(
-          tx,
-          this.dialect,
-          target.held,
-          companion?.companionTableName ?? null,
-          id
-        )
-      : undefined;
     const written = await this.writeRestoredEntry(tx, {
       entry,
       id,
@@ -25744,19 +25749,24 @@ export class CollectionMutationService extends BaseService {
   /**
    * The values of a restored entry's documents a person's write would change
    * in silence (see `restoreEntryOnTx`), each judged in its own language, as a
-   * person's write in it judges its rules: as a create for an entry new to the
-   * collection; and for one it holds, as an update of what it holds
-   * (`previous`), where a value given back unchanged changes nothing, and a
-   * value the restore empties because the given entry has none for it, at
-   * any depth of a group, is judged as a change to empty (`judgedOverHeld`).
+   * person's write in it judges its rules. For an entry new to the
+   * collection, as a create: its own rules, and those of the field groups it
+   * holds inline. For one it holds, as an update of what it holds
+   * (`restoreOverHeldIssues`), in each restored language and in each language
+   * it holds that the restore drops, whose translated values the write
+   * removes.
    */
   private async restoreAccessIssues(
     tx: TransactionContext,
     args: {
       slug: string;
       id: string;
-      /** The entry as the collection holds it, by language; null for one it does not. */
-      previous: ReadonlyMap<string | null, Record<string, unknown>> | null;
+      /** The entry's own row as the collection holds it; undefined for one new to it. */
+      held: Record<string, unknown> | undefined;
+      /** The languages the held entry keeps a row in. */
+      heldLanguages: readonly string[];
+      companion: CompanionSchema | null;
+      tableName: string;
       fields: FieldDefinition[];
       documents: readonly RestoredDocument[];
       person: UserContext;
@@ -25764,52 +25774,162 @@ export class CollectionMutationService extends BaseService {
   ): Promise<RestoreIssue[]> {
     const executor = tx.getDrizzle();
     const reach = await this.passwordReach(args.fields, executor);
-    const grants = this.callerGrants(args.person, undefined, executor);
-    const passes: SilentPasses = {
-      hashPasswords: data => hashPasswordFieldValues(data, args.fields, reach),
-      applyFieldAccess: data =>
-        args.previous !== null
-          ? applyFieldWriteAccess({
-              kind: "collection",
-              slug: args.slug,
-              data,
-              operation: "update",
-              id: args.id,
-              user: args.person,
-              overrideAccess: false,
-              grants,
-            })
-          : this.applyCreateFieldRules(
-              {
-                collectionName: args.slug,
-                user: args.person,
-                overrideAccess: false,
-              },
-              data,
-              grants
-            ),
-    };
-    const issues: RestoreIssue[] = [];
-    for (const document of args.documents) {
-      const held = args.previous?.get(document.locale);
-      const over = held
-        ? judgedOverHeld(fieldNamesOf(args.fields), document.values, held)
-        : { values: document.values, held: undefined };
-      issues.push(
-        ...(await withRuleLanguage(
-          writeLanguagesFor(this.localization, document.locale ?? undefined),
-          () =>
+    const hashPasswords = (data: Record<string, unknown>) =>
+      hashPasswordFieldValues(data, args.fields, reach);
+    const inLanguage = (
+      locale: string | null,
+      judge: () => Promise<RestoreIssue[]>
+    ) =>
+      withRuleLanguage(
+        writeLanguagesFor(this.localization, locale ?? undefined),
+        judge
+      );
+    const held = args.held;
+    if (held === undefined) {
+      const grants = this.callerGrants(args.person, undefined, executor);
+      const params = { user: args.person, overrideAccess: false };
+      const passes: SilentPasses = {
+        hashPasswords,
+        applyFieldAccess: async data => {
+          await this.applyCreateFieldRules(
+            { ...params, collectionName: args.slug },
+            data,
+            grants
+          );
+          await this.judgeInlineFieldGroups({
+            data,
+            fields: args.fields,
+            params,
+            executor,
+            grants,
+          });
+        },
+      };
+      const issues: RestoreIssue[] = [];
+      for (const document of args.documents) {
+        issues.push(
+          ...(await inLanguage(document.locale, () =>
             silentChangeIssues(
-              over.values,
+              document.values,
               document.locale,
               passes,
-              "entry",
-              over.held
+              "entry"
             )
+          ))
+        );
+      }
+      return issues;
+    }
+    const over = { ...args, held, hashPasswords };
+    const restored = new Set(args.documents.map(document => document.locale));
+    const translated = (args.companion?.localizedFields ?? []).map(
+      field => field.name
+    );
+    const issues: RestoreIssue[] = [];
+    for (const document of args.documents) {
+      issues.push(
+        ...(await inLanguage(document.locale, () =>
+          this.restoreOverHeldIssues(tx, {
+            ...over,
+            locale: document.locale,
+            values: document.values,
+            removable: fieldNamesOf(args.fields),
+          })
+        ))
+      );
+    }
+    for (const locale of args.heldLanguages) {
+      if (restored.has(locale)) continue;
+      issues.push(
+        ...(await inLanguage(locale, () =>
+          this.restoreOverHeldIssues(tx, {
+            ...over,
+            locale,
+            values: {},
+            removable: translated,
+          })
         ))
       );
     }
     return issues;
+  }
+
+  /**
+   * {@link restoreAccessIssues} for one language of an entry the collection
+   * holds: the given values, each of `removable` the entry holds and the
+   * given values lack set to empty (`withRemovals`), judged by the update's
+   * own pass (`keepDeniedFieldsAtStored`): the entry's rules and its field
+   * groups', inline and in their own tables, with every denied value inside a
+   * container kept as the entry holds it. What it keeps or puts back is
+   * refused by name.
+   */
+  private async restoreOverHeldIssues(
+    tx: TransactionContext,
+    args: {
+      slug: string;
+      id: string;
+      held: Record<string, unknown>;
+      tableName: string;
+      fields: FieldDefinition[];
+      person: UserContext;
+      locale: string | null;
+      values: Record<string, unknown>;
+      /** The fields whose held values the restore removes where it is not given them. */
+      removable: readonly string[];
+      hashPasswords: (data: Record<string, unknown>) => Promise<void>;
+    }
+  ): Promise<RestoreIssue[]> {
+    const executor = tx.getDrizzle();
+    const locale = args.locale ?? undefined;
+    const params = { user: args.person, overrideAccess: false, locale };
+    // The entry in this language as an update's field rules are judged
+    // against it, and with its field groups' instances, which the refusals
+    // are compared with.
+    const stored = await this.storedForCarryForward({
+      row: args.held,
+      fields: args.fields,
+      tableName: args.tableName,
+      collectionName: args.slug,
+      entryId: args.id,
+      locale,
+      tx,
+      overrideAccess: false,
+    });
+    const grants = this.callerGrants(args.person, undefined, executor);
+    const withGroups = await this.storedFieldGroupsInLanguages({
+      stored,
+      tableName: args.tableName,
+      fields: args.fields,
+      access: { ...this.fieldGroupAccess(params), grants },
+      executor,
+    }).read(locale);
+    return silentChangeIssues(
+      withRemovals(
+        args.removable,
+        args.values,
+        withGroups,
+        new Set(directComponentFields(args.fields).map(field => field.name))
+      ),
+      args.locale,
+      {
+        hashPasswords: args.hashPasswords,
+        applyFieldAccess: async data => {
+          await this.keepDeniedFieldsAtStored({
+            data,
+            storedId: args.id,
+            collectionName: args.slug,
+            stored,
+            tableName: args.tableName,
+            fields: args.fields,
+            params,
+            executor,
+            tx,
+          });
+        },
+      },
+      "entry",
+      withGroups
+    );
   }
 
   /**

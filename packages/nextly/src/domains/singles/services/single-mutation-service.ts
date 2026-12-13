@@ -175,9 +175,8 @@ import {
 } from "../../data/restore-write/restored-rows";
 import { restoredStatusIssues } from "../../data/restore-write/restored-status";
 import {
-  judgedOverHeld,
-  type SilentPasses,
   silentChangeIssues,
+  withRemovals,
 } from "../../data/restore-write/silent-changes";
 import type {
   RestoredEntry,
@@ -187,6 +186,10 @@ import type {
   RestoreWriteAnswer,
 } from "../../data/restore-write/types";
 import { refuseWriteIfRemovedFromCode } from "../../dynamic-collections/services/removed-from-code-writes";
+import {
+  directComponentFields,
+  type DirectField,
+} from "../../field-groups/direct-component-fields";
 import {
   keepDeniedAtStoredOnUpdate,
   keepDeniedFieldGroupsInDraft,
@@ -7487,7 +7490,7 @@ export class SingleMutationService extends BaseService {
       id,
       companion,
       documents,
-      previous: held?.previous ?? null,
+      held,
       person: run.person,
     });
     if (issues.length > 0) return refused(issues);
@@ -7693,7 +7696,14 @@ export class SingleMutationService extends BaseService {
   /**
    * Every refusal a restored Single earns, in each of its languages: what a
    * person's save of it in that language would refuse, and every value that
-   * save would change in silence. Judged on the transaction, never the pool.
+   * save would change in silence. Field access is the save's own pass
+   * (`keepDeniedAtStoredOnUpdate`): the Single's rules and its field groups',
+   * inline and in their own tables, with every denied value inside a container
+   * kept as the Single holds it. Where it holds a document, each value the
+   * restore removes (one the given document lacks, and each translated value
+   * of a language it holds that the restore drops) is judged as a change to
+   * empty, and a value given back as held changes nothing. Judged on the
+   * transaction, never the pool.
    */
   private async restoreSingleIssues(
     tx: TransactionContext,
@@ -7702,94 +7712,168 @@ export class SingleMutationService extends BaseService {
       id: string;
       companion: CompanionSchema | null;
       documents: readonly RestoredDocument[];
-      /** What the Single holds, by language; null where it holds no document. */
-      previous: ReadonlyMap<string | null, Record<string, unknown>> | null;
+      /** The document the Single holds; null where it holds none. */
+      held: Awaited<ReturnType<SingleMutationService["lockHeldSingle"]>>;
       person: UserContext;
     }
   ): Promise<RestoreIssue[]> {
-    const { singleMeta, person } = args;
+    const { singleMeta, held } = args;
     const executor = tx.getDrizzle();
     const reach = await passwordReachOf(
       singleMeta.fields,
       this.fieldGroupDataService,
       executor
     );
-    const grants = callerAccessGrants(
-      person,
-      undefined,
-      executor,
-      this.fieldRuleVisitor
-    );
-    // The fields the Single stores, a group with no name's included.
+    const hashPasswords = (data: Record<string, unknown>) =>
+      hashPasswordFieldValues(data, singleMeta.fields, reach);
+    // The document the Single holds in one language, as a save reads it.
+    const readHeld = async (
+      locale: string | null
+    ): Promise<Record<string, unknown>> => {
+      if (held === null) return {};
+      return (
+        held.previous.get(locale) ??
+        (await this.restoredSingleDocument(
+          tx,
+          singleMeta,
+          args.companion,
+          held.id,
+          locale ?? this.localization?.defaultLocale
+        ))
+      );
+    };
+    const judge = this.restoredSingleAccessPass(tx, {
+      ...args,
+      read: locale => readHeld(locale ?? null),
+    });
+    const inLanguage = (
+      locale: string | null,
+      issuesOf: () => Promise<RestoreIssue[]>
+    ) =>
+      withRuleLanguage(
+        writeLanguagesFor(this.localization, locale ?? undefined),
+        issuesOf
+      );
+    // The fields the Single stores, a group with no name's included, and
+    // those that are field groups, removed whole.
     const fieldNames = (
       addressableFields(singleMeta.fields) as { name?: unknown }[]
     ).flatMap(field => (typeof field.name === "string" ? [field.name] : []));
-    const passes: SilentPasses = {
-      hashPasswords: data =>
-        hashPasswordFieldValues(data, singleMeta.fields, reach),
-      applyFieldAccess: data =>
-        applyFieldWriteAccess({
-          kind: "single",
-          slug: singleMeta.slug,
-          data,
-          operation: "update",
-          id: args.id,
-          user: person,
-          overrideAccess: false,
-          grants,
-        }),
-    };
+    const fieldGroupNames = new Set(
+      directComponentFields(singleMeta.fields as readonly DirectField[]).map(
+        field => String(field.name)
+      )
+    );
     const issues: RestoreIssue[] = [];
     for (const document of args.documents) {
       issues.push(
-        ...(await withRuleLanguage(
-          writeLanguagesFor(this.localization, document.locale ?? undefined),
-          async () => [
-            ...(await this.restoredSingleAccessIssues(
-              document,
-              passes,
-              args.previous?.get(document.locale),
-              fieldNames
+        ...(await inLanguage(document.locale, async () => {
+          const stored = await readHeld(document.locale);
+          return [
+            ...(await silentChangeIssues(
+              held === null
+                ? document.values
+                : withRemovals(
+                    fieldNames,
+                    document.values,
+                    stored,
+                    fieldGroupNames
+                  ),
+              document.locale,
+              { hashPasswords, applyFieldAccess: judge(stored) },
+              "Single",
+              held === null ? undefined : stored
             )),
             ...(await this.restoredSingleValueIssues(tx, args, document)),
-          ]
-        ))
+          ];
+        }))
+      );
+    }
+    const restored = new Set(args.documents.map(document => document.locale));
+    const translated = (args.companion?.localizedFields ?? []).map(
+      field => field.name
+    );
+    for (const locale of held?.revisions.languages.keys() ?? []) {
+      if (restored.has(locale)) continue;
+      issues.push(
+        ...(await inLanguage(locale, async () => {
+          const stored = await readHeld(locale);
+          return silentChangeIssues(
+            withRemovals(translated, {}, stored, fieldGroupNames),
+            locale,
+            { hashPasswords, applyFieldAccess: judge(stored) },
+            "Single",
+            stored
+          );
+        }))
       );
     }
     return issues;
   }
 
   /**
-   * What the passes of a Single's save would change in silence of a restored
-   * document in one language (`silentChangeIssues`), judged as an update of
-   * what the Single holds (`held`), where it holds a document: a value given
-   * back unchanged changes nothing, and a value the restore empties because
-   * the given document has none for it, at any depth of a group, is judged
-   * as a change to empty (`judgedOverHeld`).
+   * The field-access pass a Single's save runs, for a restore of it judged
+   * against `stored`, the document the Single holds in one language (empty
+   * where it holds none): the Single's own rules as an update, and its field
+   * groups' through the same pass (`keepDeniedAtStoredOnUpdate`), with the
+   * instances it holds in each language read through `read`.
    */
-  private restoredSingleAccessIssues(
-    document: RestoredDocument,
-    passes: SilentPasses,
-    held: Record<string, unknown> | undefined,
-    /** The names of the fields the Single stores. */
-    fieldNames: readonly string[]
-  ): Promise<RestoreIssue[]> {
-    if (held === undefined) {
-      return silentChangeIssues(
-        document.values,
-        document.locale,
-        passes,
-        "Single"
-      );
+  private restoredSingleAccessPass(
+    tx: TransactionContext,
+    args: {
+      singleMeta: DynamicSingleRecord;
+      id: string;
+      held: Awaited<ReturnType<SingleMutationService["lockHeldSingle"]>>;
+      person: UserContext;
+      read: (locale?: string) => Promise<Record<string, unknown>>;
     }
-    const over = judgedOverHeld(fieldNames, document.values, held);
-    return silentChangeIssues(
-      over.values,
-      document.locale,
-      passes,
-      "Single",
-      over.held
+  ): (
+    stored: Record<string, unknown>
+  ) => (data: Record<string, unknown>) => Promise<void> {
+    const { singleMeta, person, held } = args;
+    const executor = tx.getDrizzle();
+    const grants = callerAccessGrants(
+      person,
+      undefined,
+      executor,
+      this.fieldRuleVisitor
     );
+    const access = {
+      ...fieldGroupWriteAccessOf(
+        { user: person, overrideAccess: false },
+        this.fieldRuleVisitor
+      ),
+      grants,
+    };
+    const storedIn =
+      held === null
+        ? undefined
+        : {
+            locales: this.localization?.locales.map(l => l.code) ?? [],
+            read: args.read,
+          };
+    return stored => async data => {
+      await keepDeniedAtStoredOnUpdate({
+        data,
+        stored,
+        ...(storedIn ? { storedIn } : {}),
+        fields: singleMeta.fields,
+        source: this.fieldGroupDataService,
+        access,
+        executor,
+        ownRules: document =>
+          applyFieldWriteAccess({
+            kind: "single",
+            slug: singleMeta.slug,
+            data: document,
+            operation: "update",
+            id: held?.id ?? args.id,
+            user: person,
+            overrideAccess: false,
+            grants,
+          }),
+      });
+    };
   }
 
   /**
@@ -8228,7 +8312,7 @@ export class SingleMutationService extends BaseService {
       singleMeta.tableName,
       { where: this.whereEq("id", id) }
     );
-    const parentRow = convertTimestampsToCamelCase({ ...(row ?? {}) });
+    const parentRow = convertTimestampsToCamelCase({ ...row });
     if (companion && locale !== undefined) {
       Object.assign(
         parentRow,

@@ -8,10 +8,12 @@
  * a collection entry and a Single are judged by the passes their own writes
  * run, and this asks which paths each pass changed on a copy.
  *
- * Over a document the target holds already, field access judges an update:
- * a value it may not set is refused only where it would change what the
- * document holds (`held`), as an update that sends a value back unchanged
- * changes nothing.
+ * Over a document the target holds already, the field-access pass is the one
+ * an update runs: the document's own rules, its field groups' (inline, and
+ * their instances in their own tables), with every denied value inside a
+ * container kept as the document holds it. A value the pass keeps or puts
+ * back differs from the one given, and is refused; a value given back as the
+ * document holds it changes nothing, and is not.
  *
  * @module domains/data/restore-write/silent-changes
  */
@@ -28,6 +30,15 @@ export interface SilentPasses {
   applyFieldAccess(data: Record<string, unknown>): Promise<void>;
 }
 
+/** Whether a held value holds nothing a restore could remove. */
+function holdsNothing(value: unknown): boolean {
+  return (
+    value === null ||
+    value === undefined ||
+    (Array.isArray(value) && value.length === 0)
+  );
+}
+
 /** Whether `value` is a plain record of named values, not a list or a date. */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return (
@@ -38,105 +49,75 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   );
 }
 
-/** Whether a held value holds nothing a restore could remove. */
-function holdsNothing(value: unknown): boolean {
-  return (
-    value === null ||
-    value === undefined ||
-    (Array.isArray(value) && value.length === 0)
-  );
+/**
+ * A held value as a restore that removes it is judged: a group as given with
+ * none of its fields, a list as given with none of its rows, anything else as
+ * nothing. The update's pass looks inside no container given as nothing, but
+ * an empty one it judges as it judges any update leaving values out of a
+ * container: a held value no update may change is put back, and so differs.
+ */
+function emptyLike(value: unknown): unknown {
+  if (Array.isArray(value)) return [];
+  return isRecord(value) ? {} : null;
 }
 
 /**
- * A held value as a restore leaves it when it is given none: a record keeps
- * its keys, each emptied, so the rule on each of them is judged; anything
- * else is null.
+ * The given values of a document the target holds, as field access judges
+ * them: each of `fieldNames` the held document has a value for and the given
+ * values lack or give as nothing is judged as its empty form (`emptyLike`),
+ * since the write puts the given document in place of the held one and so
+ * removes what it held. A field group (`wholes`) is judged as nothing: the
+ * update's pass judges a removed instance against the one held. Only the
+ * judgment sees this; the write stores the values as given.
  */
-function emptiedLike(value: unknown): unknown {
-  if (!isRecord(value)) return null;
-  return Object.fromEntries(
-    Object.entries(value).map(([key, inner]) => [key, emptiedLike(inner)])
-  );
-}
-
-/** The row of `held` a given row is, by its id; undefined for a new row. */
-function heldRowOf(row: unknown, held: readonly unknown[]): unknown {
-  if (!isRecord(row) || typeof row.id !== "string") return undefined;
-  return held.find(candidate => isRecord(candidate) && candidate.id === row.id);
-}
-
-/**
- * `given` with each value of `held` it lacks set to empty, at every depth: a
- * group's fields, and the fields of each list row the held list has too,
- * matched by the row's id.
- */
-function withRemovals(given: unknown, held: unknown): unknown {
-  if (Array.isArray(given) && Array.isArray(held)) {
-    return given.map(row => withRemovals(row, heldRowOf(row, held)));
-  }
-  if (!isRecord(given) || !isRecord(held)) return given;
-  const judged: Record<string, unknown> = { ...given };
-  for (const [key, value] of Object.entries(held)) {
-    if (key in given) judged[key] = withRemovals(given[key], value);
-    else if (!holdsNothing(value)) judged[key] = emptiedLike(value);
+export function withRemovals(
+  fieldNames: Iterable<string>,
+  values: Record<string, unknown>,
+  held: Record<string, unknown>,
+  wholes: ReadonlySet<string> = new Set()
+): Record<string, unknown> {
+  const judged: Record<string, unknown> = { ...values };
+  for (const name of fieldNames) {
+    if (values[name] !== undefined && values[name] !== null) continue;
+    if (holdsNothing(held[name])) continue;
+    judged[name] = wholes.has(name) ? null : emptyLike(held[name]);
   }
   return judged;
 }
 
 /**
- * `held` laid out as `given` is, so a value is compared with the one it
- * replaces at the same path: each list row of `given` beside the held row
- * with its id (none for a new row), at every depth.
+ * Each path at which `after` does not hold what `before` held: a value
+ * changed or removed, or one added, which is how the update's pass puts back
+ * a held value a container's given value left out.
  */
-function alignedWith(given: unknown, held: unknown): unknown {
-  if (Array.isArray(given) && Array.isArray(held)) {
-    return given.map(row => alignedWith(row, heldRowOf(row, held)));
-  }
-  if (!isRecord(given) || !isRecord(held)) return held;
-  const aligned: Record<string, unknown> = { ...held };
-  for (const key of Object.keys(given)) {
-    aligned[key] = alignedWith(given[key], held[key]);
-  }
-  return aligned;
+function differingPaths(before: unknown, after: unknown): string[] {
+  return [
+    ...new Set([
+      ...changedPaths(before, after),
+      ...changedPaths(after, before),
+    ]),
+  ];
 }
 
 /**
- * A restored document in one language as field access judges it over the
- * document the target holds (`held`): `values`, the given values with each
- * value the held document has that the given one lacks set to empty, among
- * `fieldNames` and at every depth of a group or a list row; and `held`, laid
- * out as the given values are (`alignedWith`), for each refusal to be
- * compared with the value it replaces. The write puts the given document in
- * place of the held one, so those values are removed, and the rules on each
- * judge the removal as a change to empty.
+ * Whether a refused path changes nothing the document holds: a field the
+ * document's own rules removed from the update at its top level, given with
+ * the value the document holds. Inside a container the update's pass keeps
+ * the held value itself, so a value given back unchanged differs nowhere.
  */
-export function judgedOverHeld(
-  fieldNames: Iterable<string>,
+function unchangedAtTop(
+  path: string,
   values: Record<string, unknown>,
-  held: Record<string, unknown>
-): { values: Record<string, unknown>; held: Record<string, unknown> } {
-  const judged: Record<string, unknown> = { ...values };
-  for (const name of fieldNames) {
-    if (name in values) {
-      judged[name] = withRemovals(values[name], held[name]);
-    } else if (!holdsNothing(held[name])) {
-      judged[name] = emptiedLike(held[name]);
-    }
+  allowed: Record<string, unknown>,
+  held: Record<string, unknown> | undefined
+): boolean {
+  if (held === undefined || path.includes(".") || path in allowed) {
+    return false;
   }
-  return {
-    values: judged,
-    held: alignedWith(judged, held) as Record<string, unknown>,
-  };
-}
-
-/** The value at a dot-joined path of `value`, or undefined. */
-function valueAt(value: unknown, path: string): unknown {
-  let at: unknown = value;
-  for (const key of path.split(".")) {
-    if (at === null || typeof at !== "object") return undefined;
-    at = (at as Record<string, unknown>)[key];
-  }
-  return at;
+  return deepEqual(
+    storedForm(values[path]) ?? null,
+    storedForm(held[path]) ?? null
+  );
 }
 
 /** Every path of `values` either pass would change, one refusal each. */
@@ -160,15 +141,8 @@ export async function silentChangeIssues(
       message: `A password is never restored. Leave it out, and set it again once the ${noun} is back.`,
       locale,
     })),
-    ...changedPaths(values, allowed)
-      .filter(
-        path =>
-          held === undefined ||
-          !deepEqual(
-            storedForm(valueAt(values, path)) ?? null,
-            storedForm(valueAt(held, path)) ?? null
-          )
-      )
+    ...differingPaths(values, allowed)
+      .filter(path => !unchangedAtTop(path, values, allowed, held))
       .map(path => ({
         path,
         code: "FIELD_NOT_WRITABLE",
