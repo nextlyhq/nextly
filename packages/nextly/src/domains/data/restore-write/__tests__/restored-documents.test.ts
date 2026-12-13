@@ -347,6 +347,42 @@ describe("where a restored value belongs", () => {
     });
   });
 
+  it("refuses a field group one language gives as nothing where another gives its instances, since the write clears it on nothing", () => {
+    const three = {
+      ...LANGUAGES,
+      locales: [
+        ...LANGUAGES.locales,
+        { code: "fr", label: "French", rtl: false, fallbackLocale: [] },
+      ],
+    } as unknown as SanitizedLocalizationConfig;
+    const shaped = (french: unknown) =>
+      restoredDocuments(
+        {
+          ...entry({}, { title: "Hallo" }),
+          languages: {
+            en: language({ title: "Hello", links: [{ id: "a" }] }),
+            de: language({ title: "Hallo", links: [{ id: "a" }] }),
+            fr: language({ title: "Bonjour", links: french }),
+          },
+        },
+        three,
+        true,
+        BUCKETS
+      );
+
+    expect(shaped(null)).toEqual({
+      issues: [
+        expect.objectContaining({
+          path: "links",
+          code: "DIFFERS_FROM_DEFAULT_LANGUAGE",
+          locale: "fr",
+        }),
+      ],
+    });
+    // The control: a language that gives none of it says nothing of it.
+    expect("documents" in shaped(undefined)).toBe(true);
+  });
+
   it("refuses a row with no id in a list a field group's instance keeps in every language", () => {
     const withCards: SharedStructureShape = {
       kind: "group",

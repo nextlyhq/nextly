@@ -3364,6 +3364,47 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     ).toMatchObject({ seo: { id: instance, metaTitle: "Hallo SEO" } });
   });
 
+  it("refuses a field group one language gives as nothing where another gives its instances, and writes nothing", async () => {
+    const t = await boot(dialect);
+    const id = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e";
+    const link = "3c4d5e6f-7a8b-4c9d-8e0f-2a3b4c5d6e7f";
+    const base = postInTwoLanguages(id);
+    const entry: RestoredEntry = {
+      ...base,
+      languages: {
+        en: {
+          ...base.languages.en,
+          values: {
+            ...base.languages.en.values,
+            links: [{ id: link, weight: 0, metaTitle: "Link" }],
+          },
+        },
+        de: {
+          ...base.languages.de,
+          values: { ...base.languages.de.values, links: null },
+        },
+      },
+    };
+
+    expect(await restore(t, entry)).toMatchObject({
+      restored: false,
+      entry: { kind: "collection", slug: POSTS, id },
+      issues: [
+        expect.objectContaining({
+          path: "links",
+          code: "DIFFERS_FROM_DEFAULT_LANGUAGE",
+          locale: "de",
+        }),
+      ],
+    });
+    const table = await tableOf(t, POSTS);
+    expect(
+      await t.adapter.select(table, {
+        where: { and: [{ column: "id", op: "=", value: id }] },
+      })
+    ).toEqual([]);
+  });
+
   it("removes a field-group instance the backup does not hold, with its translations", async () => {
     const t = await boot(dialect);
     const id = "1e2f3a4b-5c6d-4e7f-8a9b-0c1d2e3f4a5d";

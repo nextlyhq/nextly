@@ -339,12 +339,13 @@ function disagreeingLanguages(
   if (!buckets || documents.length < 2) return [];
   return [...buckets.rowLists].flatMap(([name, shape]) => {
     // A language that gives none of it says nothing of it: its write leaves
-    // what the others write. A list's or group's structure is the default
-    // language's; a field group's instances are written by each language
-    // that gives them, so they are held to the first language that does.
+    // what the others write. Nothing (null) is a value it gives, since its
+    // write clears a field group on it, and would clear what another language
+    // wrote. A list's or group's structure is the default language's; a field
+    // group's instances are written by each language that gives them, so they
+    // are held to the first language that does.
     const gives = (document: RestoredDocument) =>
-      document.values[name] !== undefined &&
-      (shape !== null || document.values[name] !== null);
+      document.values[name] !== undefined;
     const giving = documents.filter(gives);
     const baseline = shape === null ? giving[0] : documents[0];
     if (baseline === undefined) return [];
