@@ -336,35 +336,38 @@ function disagreeingLanguages(
   documents: readonly RestoredDocument[],
   buckets: RestoreBuckets | undefined
 ): RestoreIssue[] {
-  const [first, ...others] = documents;
-  if (!buckets || first === undefined) return [];
-  return others.flatMap(document =>
-    [...buckets.rowLists].flatMap(([name, shape]) => {
-      // A language that gives none of it says nothing of it: its write
-      // leaves what the others write. A field group's instances are written
-      // by each language that gives them, so neither side giving none
-      // disagrees; a list's or group's structure is the default language's.
-      const gives = (value: unknown) =>
-        value !== undefined && (shape !== null || value !== null);
-      if (!gives(document.values[name])) return [];
-      if (shape === null && !gives(first.values[name])) return [];
-      const instance = buckets.instanceShapes?.get(name);
-      const expected = sharedSkeleton(first.values[name], shape, instance);
-      const given = sharedSkeleton(document.values[name], shape, instance);
-      const paths = new Set([
-        ...changedPaths(expected, given),
-        ...changedPaths(given, expected),
-      ]);
-      return [...paths].map(path =>
-        entryIssue(
-          path === "" ? name : `${name}.${path}`,
-          "DIFFERS_FROM_DEFAULT_LANGUAGE",
-          `This differs from the default language's ("${String(first.locale)}"), but every language shares it, and a restore writes it once for them all.`,
-          document.locale
-        )
-      );
-    })
-  );
+  if (!buckets || documents.length < 2) return [];
+  return [...buckets.rowLists].flatMap(([name, shape]) => {
+    // A language that gives none of it says nothing of it: its write leaves
+    // what the others write. A list's or group's structure is the default
+    // language's; a field group's instances are written by each language
+    // that gives them, so they are held to the first language that does.
+    const gives = (document: RestoredDocument) =>
+      document.values[name] !== undefined &&
+      (shape !== null || document.values[name] !== null);
+    const giving = documents.filter(gives);
+    const baseline = shape === null ? giving[0] : documents[0];
+    if (baseline === undefined) return [];
+    const instance = buckets.instanceShapes?.get(name);
+    const expected = sharedSkeleton(baseline.values[name], shape, instance);
+    return giving
+      .filter(document => document !== baseline)
+      .flatMap(document => {
+        const given = sharedSkeleton(document.values[name], shape, instance);
+        const paths = new Set([
+          ...changedPaths(expected, given),
+          ...changedPaths(given, expected),
+        ]);
+        return [...paths].map(path =>
+          entryIssue(
+            path === "" ? name : `${name}.${path}`,
+            "DIFFERS_FROM_DEFAULT_LANGUAGE",
+            `This differs from what "${String(baseline.locale)}" gives, but every language shares it, and a restore writes it once for them all.`,
+            document.locale
+          )
+        );
+      });
+  });
 }
 
 /**

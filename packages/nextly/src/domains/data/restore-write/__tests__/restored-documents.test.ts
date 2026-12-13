@@ -315,6 +315,38 @@ describe("where a restored value belongs", () => {
     ).toBe(true);
   });
 
+  it("holds a field group to the first language that gives it, where the default gives none", () => {
+    const three = {
+      ...LANGUAGES,
+      locales: [
+        ...LANGUAGES.locales,
+        { code: "fr", label: "French", rtl: false, fallbackLocale: [] },
+      ],
+    } as unknown as SanitizedLocalizationConfig;
+    const shaped = restoredDocuments(
+      {
+        ...entry({}, { title: "Hallo" }),
+        languages: {
+          en: language({ title: "Hello" }),
+          de: language({ title: "Hallo", links: [{ id: "a" }, { id: "b" }] }),
+          fr: language({ title: "Bonjour", links: [{ id: "a" }] }),
+        },
+      },
+      three,
+      true,
+      BUCKETS
+    );
+    expect(shaped).toEqual({
+      issues: [
+        expect.objectContaining({
+          path: "links.1",
+          code: "DIFFERS_FROM_DEFAULT_LANGUAGE",
+          locale: "fr",
+        }),
+      ],
+    });
+  });
+
   it("lets a language give a field group the default language gives none of", () => {
     expect(
       "documents" in
