@@ -45,17 +45,38 @@ describe("resolving a short name", () => {
   );
 
   it.each([
-    ["sitemap", "sitemap"],
+    ["sitemap", "sitemap", []],
     // A version does not turn a short name into a package on npm.
-    ["form@1.0.0", "form"],
-    ["seo-tools@latest", "seo-tools"],
+    ["form@1.0.0", "form", ["forms"]],
+    ["seo-tools@latest", "seo-tools", []],
   ])(
     "refuses %s, a short name the catalogue does not hold, rather than looking for it on npm",
-    (given, name) => {
+    (given, name, nearest) => {
       expect(resolvePluginName(given)).toEqual({
         kind: "unknown-short-name",
         name,
+        nearest,
       });
+    }
+  );
+
+  it.each([
+    // A letter added, removed or changed, and two neighbours swapped.
+    ["seoo", ["seo"]],
+    ["form", ["forms"]],
+    ["pagebuilder", ["page-builder"]],
+    ["mpc", ["mcp"]],
+    // Nothing in the catalogue is near these, so nothing is offered.
+    ["sitemap", []],
+    ["analytics", []],
+  ])(
+    "offers the official short names nearest %s, and only near ones",
+    (given, nearest) => {
+      const resolved = resolvePluginName(given);
+      expect(resolved.kind).toBe("unknown-short-name");
+      expect(
+        resolved.kind === "unknown-short-name" && resolved.nearest
+      ).toEqual(nearest);
     }
   );
 
@@ -63,6 +84,20 @@ describe("resolving a short name", () => {
     const error = pluginShortNameUnknown("sitemap");
     expect(error.code).toBe("PLUGIN_SHORT_NAME_UNKNOWN");
     expect(error.next).toContain("`nextly plugins search sitemap`");
+  });
+
+  it("refuses a near miss by naming the official plugin it most likely meant", () => {
+    const error = pluginShortNameUnknown("seoo", ["seo"]);
+    expect(error.code).toBe("PLUGIN_SHORT_NAME_UNKNOWN");
+    expect(error.next).toContain('Did you mean "seo"?');
+    expect(error.next).toContain("`nextly plugins add seo`");
+    // A suggestion is only offered; nothing is installed under it.
+    expect(error.why).toContain("Nothing was changed.");
+  });
+
+  it("names every official plugin equally near a miss", () => {
+    const error = pluginShortNameUnknown("x", ["ai", "mcp"]);
+    expect(error.next).toContain('"ai" or "mcp"');
   });
 });
 

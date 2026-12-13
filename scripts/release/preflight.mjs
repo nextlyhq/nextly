@@ -87,10 +87,12 @@ async function main() {
     console.log(`  never published:      ${bootstrapNeeded.length}`);
   }
 
-  // The plugin catalogue and the usage-data stamp are checked first; each
-  // check below can only add to them.
-  let blocked = pluginCatalogueBlocks();
-  if (reportUnstampedPublishes(manifest)) blocked = true;
+  // The plugin catalogue and the usage-data stamp are checked first, both
+  // always, so each prints its own report; each check below can only add.
+  let blocked = [
+    pluginCatalogueBlocks(),
+    reportUnstampedPublishes(manifest),
+  ].includes(true);
 
   if (metadataErrors.length > 0) {
     blocked = true;

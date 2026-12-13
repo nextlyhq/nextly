@@ -56,6 +56,11 @@ export interface PluginCatalogueEntry {
   /** The package's one-line description. */
   readonly description: string;
   /**
+   * The name people see for it: its declaration's display name, or its
+   * package name when it gives none.
+   */
+  readonly displayName: string;
+  /**
    * The package's declaration, read as `nextly plugins add` reads any
    * package's: `none` until the package declares what it needs.
    */
@@ -83,15 +88,25 @@ export function readPluginCatalogue(
     });
   }
   return Object.freeze(
-    file.plugins.map(record =>
-      Object.freeze({
+    file.plugins.map(record => {
+      const declaration = readPluginPackageDeclaration({
+        nextly: record.nextly,
+      });
+      // Only a declaration that reads may name the plugin; one that doesn't
+      // read, or none at all, leaves it its package name.
+      const displayName =
+        declaration.kind === "declared"
+          ? (declaration.declaration.displayName ?? record.package)
+          : record.package;
+      return Object.freeze({
         package: record.package,
         shortName: record.shortName,
         tier: pluginTierOf(record.package),
         description: record.description,
-        declaration: readPluginPackageDeclaration({ nextly: record.nextly }),
-      })
-    )
+        displayName,
+        declaration,
+      });
+    })
   );
 }
 

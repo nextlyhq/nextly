@@ -227,6 +227,11 @@ const PLUGINS = z
 export const PLUGIN_PACKAGE_DECLARATION_SCHEMA = z
   .object({
     format: z.literal(PLUGIN_PACKAGE_DECLARATION_FORMAT),
+    // The name people see for the plugin in the catalogue, the plan and the
+    // admin ("MCP server" for `@nextlyhq/plugin-mcp`). Optional: without it a
+    // plugin is shown by its package name. A display name claims nothing: the
+    // tier is still read from the package name alone.
+    displayName: text.optional(),
     core: range,
     databases: uniqueList(z.enum(PLUGIN_DATABASE_KINDS)).min(
       1,

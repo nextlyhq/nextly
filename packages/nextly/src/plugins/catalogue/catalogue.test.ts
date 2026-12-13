@@ -50,6 +50,37 @@ describe("reading the catalogue file", () => {
       reads: 1,
     });
   });
+
+  it("names a plugin by the display name its declaration gives", () => {
+    const declared = {
+      ...record,
+      nextly: {
+        format: 1,
+        core: "^0.0.2",
+        databases: ["postgresql"],
+        displayName: "SEO",
+      },
+    };
+    const [entry] = readPluginCatalogue({ format: 1, plugins: [declared] });
+    expect(entry.displayName).toBe("SEO");
+  });
+
+  it("names a plugin by its package name when its declaration gives no display name", () => {
+    // Neither a declaration without the key nor no declaration at all invents
+    // a name: the package name is what the plugin is known by on npm.
+    const undeclared = readPluginCatalogue({ format: 1, plugins: [record] });
+    const unnamed = readPluginCatalogue({
+      format: 1,
+      plugins: [
+        {
+          ...record,
+          nextly: { format: 1, core: "^0.0.2", databases: ["postgresql"] },
+        },
+      ],
+    });
+    expect(undeclared[0].displayName).toBe("@nextlyhq/plugin-seo");
+    expect(unnamed[0].displayName).toBe("@nextlyhq/plugin-seo");
+  });
 });
 
 describe("the plugin catalogue", () => {

@@ -3,13 +3,16 @@
  * `page-builder`, `mcp`), with or without a version, is looked up only in
  * Nextly's own catalogue, never on the registry: a short name that reached the
  * registry would let anyone who published a package by that word stand in for
- * Nextly's plugin. One the catalogue does not hold is refused, and the person
- * is pointed to `nextly plugins search`.
+ * Nextly's plugin. One the catalogue does not hold is refused, with the
+ * official short names nearest it (a likely misspelling) offered instead, or,
+ * when none is near, the person is pointed to `nextly plugins search`.
  *
  * @experimental Resolution may change before plugin installs are stable.
  *
  * @module plugins/catalogue/resolve
  */
+import { nearestNames } from "../../cli/render/nearest-names";
+
 import { PLUGIN_CATALOGUE, type PluginCatalogueEntry } from "./catalogue";
 import { PACKAGE_NAME } from "./tier";
 
@@ -88,11 +91,12 @@ export function readPluginName(given: string): PluginNameReading {
 /**
  * @experimental A name given for a plugin, resolved: a catalogue plugin (with
  * the version given, if any) for a short name it holds, a short name it does
- * not hold (to be refused), or a package or location, passed on.
+ * not hold (to be refused, with the catalogue's short names nearest it, which
+ * may be none), or a package or location, passed on.
  */
 export type PluginNameResolution =
   | { kind: "catalogue"; entry: PluginCatalogueEntry; version?: string }
-  | { kind: "unknown-short-name"; name: string }
+  | { kind: "unknown-short-name"; name: string; nearest: string[] }
   | Exclude<PluginNameReading, { kind: "short-name" }>;
 
 /** @experimental Resolves a name given for a plugin, through the catalogue alone. */
@@ -104,7 +108,13 @@ export function resolvePluginName(
   if (read.kind !== "short-name") return read;
   const entry = catalogue.find(listed => listed.shortName === read.name);
   if (entry === undefined) {
-    return { kind: "unknown-short-name", name: read.name };
+    // Near is the CLI's one rule for a misspelt word, so a mistyped plugin is
+    // suggested as a mistyped command is. Only an offer: nothing resolves to it.
+    const nearest = nearestNames(
+      read.name,
+      catalogue.map(listed => listed.shortName)
+    );
+    return { kind: "unknown-short-name", name: read.name, nearest };
   }
   return read.version === undefined
     ? { kind: "catalogue", entry }

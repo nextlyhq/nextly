@@ -993,13 +993,25 @@ export function pluginPackageNotInstalled(pkg: string): CliError {
 /**
  * A short name the catalogue of Nextly's own plugins does not hold. It is
  * refused rather than looked up on npm, where anyone could have published a
- * package by that word.
+ * package by that word. `nearest` holds the official short names nearest it,
+ * a likely misspelling, which are offered by name and never installed in its
+ * place; with none near, the person is pointed to the search.
  */
-export function pluginShortNameUnknown(name: string): CliError {
+export function pluginShortNameUnknown(
+  name: string,
+  nearest: readonly string[] = []
+): CliError {
+  const quoted = nearest.map(near => `"${near}"`);
+  const next =
+    nearest.length === 0
+      ? `Run \`nextly plugins search ${name}\` to find plugins that match, each with the command that adds it.`
+      : nearest.length === 1
+        ? `Did you mean ${quoted[0]}? Run \`nextly plugins add ${nearest[0]}\`.`
+        : `Did you mean ${quoted.slice(0, -1).join(", ")} or ${quoted[quoted.length - 1]}? Run \`nextly plugins add\` with the one you meant.`;
   return new CliError("PLUGIN_SHORT_NAME_UNKNOWN", {
     what: `No Nextly plugin is called "${name}".`,
     why: "A short name is looked up only in the catalogue of Nextly's own plugins, never on npm, so a package published under that word cannot stand in for one of them. Nothing was changed.",
-    next: `Run \`nextly plugins search ${name}\` to find plugins that match, each with the command that adds it.`,
+    next,
   });
 }
 

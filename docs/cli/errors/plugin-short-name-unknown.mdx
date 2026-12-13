@@ -11,9 +11,11 @@ Nextly's own plugins can be named by a short name: `seo`, `forms`, `page-builder
 
 These are read as packages, not short names: a scoped name (`@acme/seo`), and an unscoped name that starts with `nextly-plugin-` (`nextly-plugin-sitemap`). Either may have a version or a tag after it.
 
+When the word is close to one of Nextly's own short names, a likely typo, the message names that plugin and the command that adds it ("Did you mean "forms"?"). It only suggests: nothing is installed until you run the command yourself.
+
 ## Fix
 
-- Check the short name for a typo: `forms`, not `form`.
+- Check the short name for a typo: `forms`, not `form`. The message names the closest one when there is one.
 - Run `nextly plugins search <words>` to find a plugin. Each result shows the command that adds it.
 - To add a community plugin, give its package name: scoped, or starting with `nextly-plugin-`.
 
