@@ -182,6 +182,15 @@ async function boot(dialect: TestDialect): Promise<Site> {
       // Never saved: it has no document, and writing the archive must not
       // make one.
       defineSingle({ slug: "about", fields: [text({ name: "story" })] }),
+      // A Single readable in any language but German.
+      defineSingle({
+        slug: "notice",
+        localized: true,
+        access: {
+          read: ({ locale }: { locale?: string }) => locale !== "de",
+        },
+        fields: [text({ name: "message" })],
+      }),
       // Kept out of the admin's navigation, as a plugin's site code is.
       defineSingle({
         slug: "site-code",
@@ -288,6 +297,30 @@ async function boot(dialect: TestDialect): Promise<Site> {
     data: { identity: "card.subtitle" },
     overrideAccess: true,
   });
+  await t.nextly.updateSingle({
+    slug: "notice",
+    data: { message: "Open today", _overwrite: true },
+    locale: "en",
+    overrideAccess: true,
+  } as never);
+  const notice = (await t
+    .getService("singleEntryService")
+    .get("notice", { overrideAccess: true })) as { data?: { id?: string } };
+  for (const [locale, message] of [
+    ["en", "Open late today"],
+    ["de", GERMAN_DRAFT],
+  ] as const) {
+    await new VersionsRepository(t.adapter).upsertWorkingDraft({
+      ref: {
+        scopeKind: "single",
+        scopeSlug: "notice",
+        entryId: String(notice.data?.id),
+      },
+      locale,
+      snapshot: { message },
+      createdBy: author,
+    });
+  }
   await t.nextly.updateSingle({
     slug: "site-code",
     data: { head: "<meta name=x>", _overwrite: true },
@@ -719,6 +752,7 @@ describeEachDialect("a site written as one .nextly file", dialect => {
       "members",
       "journal",
       "diary",
+      "notice",
     ]);
     const control = await archiveOf(site, { history: true, mediaFiles: false });
     // The control: a trusted archive holds the value in the entry, its
@@ -786,6 +820,18 @@ describeEachDialect("a site written as one .nextly file", dialect => {
       )
     ).toBe(true);
     expect(read.bytes.includes(Buffer.from(GERMAN_DRAFT))).toBe(false);
+    // The same for a Single's pending changes: the English one goes, the
+    // German one only to a trusted reader.
+    const noticeDrafts = (read: ReadBack) =>
+      (
+        (read.json.get("singles/notice.json") as {
+          workingDrafts: Array<{ locale: string | null }>;
+        }) ?? { workingDrafts: [] }
+      ).workingDrafts
+        .map(draft => draft.locale)
+        .sort();
+    expect(noticeDrafts(control)).toEqual(["de", "en"]);
+    expect(noticeDrafts(read)).toEqual(["en"]);
     // What the person may not read at all is left out and named.
     expect(read.warnings.unreadable).toEqual(
       expect.arrayContaining([
