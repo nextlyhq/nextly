@@ -96,6 +96,12 @@ export interface RestoreBuckets {
    * it too.
    */
   rowLists: ReadonlyMap<string, SharedStructureShape | null>;
+  /**
+   * The shape of a field group's instance, by field (`fieldGroupShapes`):
+   * its translated values, and what every language shares. A field group
+   * without one is compared by its instances' ids alone.
+   */
+  instanceShapes?: ReadonlyMap<string, SharedStructureShape>;
 }
 
 /**
@@ -153,7 +159,9 @@ export function restoreBuckets(
   } | null,
   fields: readonly unknown[],
   /** Whether it keeps values per language: a translation table, or field groups that do. */
-  translated: boolean
+  translated: boolean,
+  /** Each field group's instance shape, by field (`fieldGroupShapes`). */
+  instanceShapes?: ReadonlyMap<string, SharedStructureShape>
 ): RestoreBuckets | undefined {
   if (!translated) return undefined;
   const refs = companion?.localizedFields ?? [];
@@ -177,6 +185,7 @@ export function restoreBuckets(
       ),
       ...groups.map(name => [name, null] as const),
     ]),
+    instanceShapes,
   };
 }
 
@@ -328,8 +337,12 @@ function disagreeingLanguages(
   if (!buckets || first === undefined) return [];
   return others.flatMap(document =>
     [...buckets.rowLists].flatMap(([name, shape]) => {
-      const expected = sharedSkeleton(first.values[name], shape);
-      const given = sharedSkeleton(document.values[name], shape);
+      // A language that gives none of it says nothing of it: its write
+      // leaves what the others write.
+      if (document.values[name] === undefined) return [];
+      const instance = buckets.instanceShapes?.get(name);
+      const expected = sharedSkeleton(first.values[name], shape, instance);
+      const given = sharedSkeleton(document.values[name], shape, instance);
       const paths = new Set([
         ...changedPaths(expected, given),
         ...changedPaths(given, expected),
@@ -348,31 +361,47 @@ function disagreeingLanguages(
 
 /**
  * What every language must give alike of a value kept in every language: a
- * field group's instances by their ids (`shape` null), and for a list or a
- * group, its rows by their ids with every value but the translated ones
- * (`SharedStructureShape.texts`), the lists it keeps inside it in the same
- * form (`inner`).
+ * field group's instances (`shape` null) with every value their shape
+ * (`instance`) does not keep per language, or by their ids where it has
+ * none; and a list's or group's rows with every value but the translated
+ * ones (`SharedStructureShape.texts`), the lists it keeps inside it in the
+ * same form (`inner`).
  */
 function sharedSkeleton(
   value: unknown,
-  shape: SharedStructureShape | null
+  shape: SharedStructureShape | null,
+  instance?: SharedStructureShape
 ): unknown {
   if (shape === null) {
-    return Array.isArray(value) ? value.map(row => rowId(row) ?? null) : null;
+    if (instance === undefined) {
+      return Array.isArray(value) ? value.map(row => rowId(row) ?? null) : null;
+    }
+    const each = (row: unknown) =>
+      isRecord(row) ? recordSkeleton(row, instance) : row;
+    if (Array.isArray(value)) return value.map(each);
+    return isRecord(value) ? each(value) : null;
   }
-  const skeletonOf = (record: Record<string, unknown>) =>
-    Object.fromEntries(
-      Object.entries(record)
-        .filter(([key]) => !shape.texts.includes(key))
-        .map(([key, inner]) => [
-          key,
-          key in shape.inner ? sharedSkeleton(inner, shape.inner[key]) : inner,
-        ])
-    );
-  if (shape.kind === "group") return isRecord(value) ? skeletonOf(value) : null;
+  if (shape.kind === "group") {
+    return isRecord(value) ? recordSkeleton(value, shape) : null;
+  }
   return Array.isArray(value)
-    ? value.map(row => (isRecord(row) ? skeletonOf(row) : row))
+    ? value.map(row => (isRecord(row) ? recordSkeleton(row, shape) : row))
     : null;
+}
+
+/** {@link sharedSkeleton} for one record: its values but the translated ones. */
+function recordSkeleton(
+  record: Record<string, unknown>,
+  shape: SharedStructureShape
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(record)
+      .filter(([key]) => !shape.texts.includes(key))
+      .map(([key, inner]) => [
+        key,
+        key in shape.inner ? sharedSkeleton(inner, shape.inner[key]) : inner,
+      ])
+  );
 }
 
 /**

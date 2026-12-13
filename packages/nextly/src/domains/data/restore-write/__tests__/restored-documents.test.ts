@@ -199,6 +199,73 @@ describe("where a restored value belongs", () => {
     ]);
   });
 
+  it("refuses a field group whose shared values differ from the default language's, by its instance shape", () => {
+    const seoShape: SharedStructureShape = {
+      kind: "group",
+      texts: ["metaTitle"],
+      inner: {},
+    };
+    const buckets = {
+      ...BUCKETS,
+      instanceShapes: new Map([
+        ["seo", seoShape],
+        ["links", seoShape],
+      ]),
+    };
+    const shaped = (en: Record<string, unknown>, de: Record<string, unknown>) =>
+      restoredDocuments(
+        {
+          ...entry({}, { title: "Hallo", ...de }),
+          languages: {
+            en: language({ title: "Hello", ...en }),
+            de: language({ title: "Hallo", ...de }),
+          },
+        },
+        LANGUAGES,
+        true,
+        buckets
+      );
+
+    // One instance, its shared weight given otherwise.
+    expect(
+      shaped(
+        { seo: { id: "s", weight: 1, metaTitle: "Hello" } },
+        { seo: { id: "s", weight: 2, metaTitle: "Hallo" } }
+      )
+    ).toEqual({
+      issues: [
+        expect.objectContaining({
+          path: "seo.weight",
+          code: "DIFFERS_FROM_DEFAULT_LANGUAGE",
+          locale: "de",
+        }),
+      ],
+    });
+    // A list of them, the same ids, one weight given otherwise.
+    expect(
+      shaped(
+        { links: [{ id: "a", weight: 1, metaTitle: "A" }] },
+        { links: [{ id: "a", weight: 3, metaTitle: "A de" }] }
+      )
+    ).toEqual({
+      issues: [
+        expect.objectContaining({
+          path: "links.0.weight",
+          code: "DIFFERS_FROM_DEFAULT_LANGUAGE",
+          locale: "de",
+        }),
+      ],
+    });
+    // The control: the same shared values, each language's own title.
+    expect(
+      "documents" in
+        shaped(
+          { seo: { id: "s", weight: 1, metaTitle: "Hello" } },
+          { seo: { id: "s", weight: 1, metaTitle: "Hallo" } }
+        )
+    ).toBe(true);
+  });
+
   it("takes a version with no language in a translated entry's history, and refuses one in a language the site lacks", () => {
     const version = (locale: string | null) => ({
       versionNo: locale === null ? 1 : 2,

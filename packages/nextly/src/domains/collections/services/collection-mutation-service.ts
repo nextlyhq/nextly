@@ -227,7 +227,11 @@ import {
 } from "../../content-events/write-event";
 import { dashboardPinsPresent } from "../../dashboard/dashboard-pins";
 import { transactionTableProbe } from "../../dashboard/table-presence";
-import { droppedLanguageValues } from "../../data/restore-write/dropped-language";
+import {
+  droppedLanguages,
+  droppedLanguageValues,
+} from "../../data/restore-write/dropped-language";
+import { fieldGroupShapes } from "../../data/restore-write/field-group-shapes";
 import { keepDeniedInstanceValuesAtHeld } from "../../data/restore-write/held-instances";
 import { openRestoreSeam } from "../../data/restore-write/open-seam";
 import type { RestoreWriteKey } from "../../data/restore-write/restore-write-key";
@@ -25107,7 +25111,26 @@ export class CollectionMutationService extends BaseService {
       entry,
       this.localization,
       translated,
-      restoreBuckets(companion, fields, translated)
+      restoreBuckets(
+        // Its containers' shapes resolved as its write resolves them, and
+        // its field groups' instance shapes, which the languages are
+        // compared by.
+        await withComponentShapesOf(companion, executor),
+        fields,
+        translated,
+        translated
+          ? await fieldGroupShapes(
+              fields,
+              async slug =>
+                (await this.fieldGroupDataService?.getComponentDefinition(
+                  slug,
+                  executor
+                )) ?? null,
+              this.dialect,
+              executor
+            )
+          : undefined
+      )
     );
     if ("issues" in shaped) return refused(shaped.issues);
     const { documents } = shaped;
@@ -25846,10 +25869,6 @@ export class CollectionMutationService extends BaseService {
       return issues;
     }
     const over = { ...args, held, hashPasswords };
-    const restored = new Set(args.documents.map(document => document.locale));
-    const translated = (args.companion?.localizedFields ?? []).map(
-      field => field.name
-    );
     const issues: RestoreIssue[] = [];
     for (const document of args.documents) {
       issues.push(
@@ -25866,11 +25885,11 @@ export class CollectionMutationService extends BaseService {
     // Each language the site keeps that the restore drops, whose translated
     // values the write removes: those the translation table keeps, and those
     // its field groups keep per instance (`droppedLanguageValues`).
-    const dropped = restored.has(null)
-      ? []
-      : (this.localization?.locales ?? [])
-          .map(locale => locale.code)
-          .filter(locale => !restored.has(locale));
+    const { locales: dropped, translated } = droppedLanguages(
+      this.localization?.locales,
+      args.documents,
+      args.companion
+    );
     for (const locale of dropped) {
       issues.push(
         ...(await inLanguage(locale, () =>

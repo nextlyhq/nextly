@@ -152,9 +152,11 @@ import {
   recordWriteEvent,
 } from "../../content-events/write-event";
 import {
+  droppedLanguages,
   droppedLanguageValues,
   type FieldGroupDefinitionOf,
 } from "../../data/restore-write/dropped-language";
+import { fieldGroupShapes } from "../../data/restore-write/field-group-shapes";
 import { keepDeniedInstanceValuesAtHeld } from "../../data/restore-write/held-instances";
 import { openRestoreSeam } from "../../data/restore-write/open-seam";
 import type { RestoreWriteKey } from "../../data/restore-write/restore-write-key";
@@ -7482,7 +7484,22 @@ export class SingleMutationService extends BaseService {
       entry,
       this.localization,
       translated,
-      restoreBuckets(companion, singleMeta.fields, translated)
+      restoreBuckets(
+        // Its containers' shapes resolved as its write resolves them, and
+        // its field groups' instance shapes, which the languages are
+        // compared by.
+        await withComponentShapesOf(companion, executor),
+        singleMeta.fields,
+        translated,
+        translated
+          ? await fieldGroupShapes(
+              singleMeta.fields,
+              slug => this.restoredFieldGroupDefinition(slug, executor),
+              this.adapter.dialect,
+              executor
+            )
+          : undefined
+      )
     );
     if ("issues" in shaped) return refused(shaped.issues);
     const { documents } = shaped;
@@ -7582,6 +7599,8 @@ export class SingleMutationService extends BaseService {
     documents: readonly RestoredDocument[]
   ): Promise<{
     id: string;
+    /** Its row as the lock read it, as it stands now. */
+    row: Record<string, unknown>;
     previous: ReadonlyMap<string | null, Record<string, unknown>>;
     revisions: HeldRevisions;
   } | null> {
@@ -7593,11 +7612,12 @@ export class SingleMutationService extends BaseService {
     const id = String(row.id);
     return {
       id,
+      row,
       previous: await this.heldSingleDocuments(
         tx,
         singleMeta,
         companion,
-        id,
+        row,
         documents
       ),
       revisions: await heldRevisionsOf(
@@ -7809,7 +7829,8 @@ export class SingleMutationService extends BaseService {
           singleMeta,
           args.companion,
           held.id,
-          locale ?? this.localization?.defaultLocale
+          locale ?? this.localization?.defaultLocale,
+          held.row
         ))
       );
     };
@@ -7863,13 +7884,11 @@ export class SingleMutationService extends BaseService {
     // Each language the site keeps that the restore drops, whose translated
     // values the write removes: those its translation table keeps, and those
     // its field groups keep per instance (`droppedLanguageValues`).
-    const restored = new Set(args.documents.map(document => document.locale));
-    const translated = (args.companion?.localizedFields ?? []).map(
-      field => field.name
+    const { locales: dropped, translated } = droppedLanguages(
+      this.localization?.locales,
+      args.documents,
+      args.companion
     );
-    const dropped = (this.localization?.locales ?? [])
-      .map(locale => locale.code)
-      .filter(locale => !restored.has(locale));
     for (const locale of dropped) {
       issues.push(
         ...(await inLanguage(locale, async () => {
@@ -8407,7 +8426,15 @@ export class SingleMutationService extends BaseService {
     singleMeta: DynamicSingleRecord,
     companion: CompanionSchema | null,
     id: string,
-    locale: string | undefined
+    locale: string | undefined,
+    /**
+     * The document's row as its lock read it (`readSingleForCreation`), for
+     * a read of the document a restore writes over: taken as it stands now,
+     * its translations read under a lock too. On MySQL a plain read answers
+     * from the snapshot the transaction's first plain read fixed, which a
+     * save committed since is not in.
+     */
+    locked?: Record<string, unknown>
   ): Promise<{
     parentRow: Record<string, unknown>;
     components: Record<string, unknown>;
@@ -8415,15 +8442,18 @@ export class SingleMutationService extends BaseService {
       componentSlug: string
     ) => DynamicSingleRecord["fields"] | undefined;
   }> {
-    const row = await tx.selectOne<Record<string, unknown>>(
-      singleMeta.tableName,
-      { where: this.whereEq("id", id) }
-    );
+    const row =
+      locked ??
+      (await tx.selectOne<Record<string, unknown>>(singleMeta.tableName, {
+        where: this.whereEq("id", id),
+      }));
     const parentRow = convertTimestampsToCamelCase({ ...row });
     if (companion && locale !== undefined) {
       Object.assign(
         parentRow,
-        await readCompanionValuesInTx(tx, companion, id, locale, parentRow)
+        await readCompanionValuesInTx(tx, companion, id, locale, parentRow, {
+          forUpdate: locked !== undefined && this.adapter.dialect !== "sqlite",
+        })
       );
       if (companion.hasStatus) {
         const own = await this.readCompanionStatusInTx(
@@ -8455,7 +8485,8 @@ export class SingleMutationService extends BaseService {
     tx: TransactionContext,
     singleMeta: DynamicSingleRecord,
     companion: CompanionSchema | null,
-    heldId: string,
+    /** The document's row as its lock read it. */
+    row: Record<string, unknown>,
     documents: readonly RestoredDocument[]
   ): Promise<ReadonlyMap<string | null, Record<string, unknown>>> {
     const held = new Map<string | null, Record<string, unknown>>();
@@ -8466,8 +8497,9 @@ export class SingleMutationService extends BaseService {
           tx,
           singleMeta,
           companion,
-          heldId,
-          document.locale ?? this.localization?.defaultLocale
+          String(row.id),
+          document.locale ?? this.localization?.defaultLocale,
+          row
         )
       );
     }
@@ -8483,10 +8515,19 @@ export class SingleMutationService extends BaseService {
     singleMeta: DynamicSingleRecord,
     companion: CompanionSchema | null,
     id: string,
-    locale: string | undefined
+    locale: string | undefined,
+    /** The row as its lock read it, for a document a restore writes over. */
+    locked?: Record<string, unknown>
   ): Promise<Record<string, unknown>> {
     const { parentRow, components, resolve } =
-      await this.readRestoredSingleParts(tx, singleMeta, companion, id, locale);
+      await this.readRestoredSingleParts(
+        tx,
+        singleMeta,
+        companion,
+        id,
+        locale,
+        locked
+      );
     return assembleDocument({
       parentRow: tagNestedComponentTypes(
         parentRow,

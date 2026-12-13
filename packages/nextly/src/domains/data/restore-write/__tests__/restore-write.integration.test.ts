@@ -45,7 +45,11 @@ import { CONTENT_EVENTS_TABLE } from "../../../../schemas/content-events/types";
 import { registerFieldFunctions } from "../../../../shared/lib/field-level-registry";
 import { VERSIONS_TABLE } from "../../../../schemas/versions/types";
 import { collectionTableName } from "../../../collections/services/collection-utils";
-import { prepareRestore, restoreEntry } from "../restore-entry";
+import {
+  prepareRestore,
+  RESTORE_TRANSACTION_OPTIONS,
+  restoreEntry,
+} from "../restore-entry";
 import type { RestoredEntry, RestoreRun, RestoreWriteAnswer } from "../types";
 
 perLanguageStorageSuite();
@@ -182,6 +186,11 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
             localized: true,
             access: { update: () => false },
           }),
+          // A field group held inline in a group.
+          group({
+            name: "feature",
+            fields: [fieldGroup({ name: "card", component: SEO })],
+          }),
           // A group holding a value no update may change.
           group({
             name: "contact",
@@ -309,7 +318,10 @@ async function restore(
   asRun: RestoreRun = runOf()
 ): Promise<RestoreWriteAnswer> {
   await prepareRestore([entry]);
-  return t.adapter.transaction(tx => restoreEntry(tx, entry, asRun));
+  return t.adapter.transaction(
+    tx => restoreEntry(tx, entry, asRun),
+    RESTORE_TRANSACTION_OPTIONS
+  );
 }
 
 /** The table a collection's entries are stored in. */
@@ -1793,6 +1805,142 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(await postRowOf(t, id)).toBeUndefined();
   });
 
+  it("takes each language's own text of a field group held inline in a group", async () => {
+    const t = await boot(dialect);
+    const id = "3d4e5f6a-7b8c-4d9e-8f0a-2b3c4d5e6f19";
+    const base = postInTwoLanguages(id);
+    const entry: RestoredEntry = {
+      ...base,
+      values: { ...base.values, promo: { card: { weight: 1 } } },
+      languages: {
+        en: {
+          ...base.languages.en,
+          values: {
+            ...base.languages.en.values,
+            promo: { card: { metaTitle: "Offer" } },
+          },
+        },
+        de: {
+          ...base.languages.de,
+          values: {
+            ...base.languages.de.values,
+            promo: { card: { metaTitle: "Angebot" } },
+          },
+        },
+      },
+    };
+
+    expect(await restore(t, entry)).toEqual({ restored: true, id });
+    for (const [locale, metaTitle] of [
+      ["en", "Offer"],
+      ["de", "Angebot"],
+    ] as const) {
+      expect(
+        await t.nextly.findByID({ collection: POSTS, id, locale })
+      ).toMatchObject({ promo: { card: { metaTitle, weight: 1 } } });
+    }
+  });
+
+  it("takes each language's own text of a Single's field group held inline in a group", async () => {
+    const t = await boot(dialect);
+    const id = "4e5f6a7b-8c9d-4e0f-9a1b-3c4d5e6f7a2a";
+    const base = postInTwoLanguages(id);
+    const { createdBy: _author, versions: _none, ...rest } = base;
+    const single: RestoredEntry = {
+      ...rest,
+      kind: "single",
+      slug: SITE,
+      values: {
+        title: "Site",
+        slug: SITE,
+        year: 2024,
+        feature: { card: { weight: 1 } },
+      },
+      languages: {
+        en: {
+          ...base.languages.en,
+          values: {
+            headline: "Welcome",
+            feature: { card: { metaTitle: "Offer" } },
+          },
+        },
+        de: {
+          ...base.languages.de,
+          values: {
+            headline: "Willkommen",
+            feature: { card: { metaTitle: "Angebot" } },
+          },
+        },
+      },
+    };
+
+    expect(await restore(t, single)).toEqual({ restored: true, id });
+    expect(
+      await t.nextly.findSingle({ slug: SITE, locale: "de" })
+    ).toMatchObject({ feature: { card: { metaTitle: "Angebot", weight: 1 } } });
+  });
+
+  it("refuses a field group whose shared value a language gives otherwise, for an entry and a Single", async () => {
+    const t = await boot(dialect);
+    const id = "5f6a7b8c-9d0e-4f1a-8b2c-4d5e6f7a8b3b";
+    const base = postInTwoLanguages(id);
+    const instance = "6a7b8c9d-0e1f-4a2b-9c3d-5e6f7a8b9c4c";
+    const entry: RestoredEntry = {
+      ...base,
+      languages: {
+        en: {
+          ...base.languages.en,
+          values: {
+            title: "Hello",
+            seo: { id: instance, metaTitle: "Hello SEO", weight: 1 },
+          },
+        },
+        de: {
+          ...base.languages.de,
+          values: {
+            title: "Hallo",
+            seo: { id: instance, metaTitle: "Hallo SEO", weight: 2 },
+          },
+        },
+      },
+    };
+    const differs = {
+      restored: false,
+      issues: [
+        {
+          path: "seo.weight",
+          code: "DIFFERS_FROM_DEFAULT_LANGUAGE",
+          locale: "de",
+        },
+      ],
+    };
+    expect(await restore(t, entry)).toMatchObject(differs);
+
+    const { createdBy: _author, versions: _none, ...rest } = base;
+    const banner: RestoredEntry = {
+      ...rest,
+      id: "7b8c9d0e-1f2a-4b3c-8d4e-6f7a8b9c0d5d",
+      kind: "single",
+      slug: BANNER,
+      status: null,
+      firstPublishedAt: null,
+      values: { title: "Banner", slug: BANNER, rank: 1 },
+      languages: {
+        en: {
+          ...base.languages.en,
+          status: null,
+          values: { seo: { id: instance, metaTitle: "Hello", weight: 1 } },
+        },
+        de: {
+          ...base.languages.de,
+          status: null,
+          values: { seo: { id: instance, metaTitle: "Hallo", weight: 2 } },
+        },
+      },
+    };
+    expect(await restore(t, banner)).toMatchObject(differs);
+  });
+
   it("refuses to remove a field group holding a value no update may change", async () => {
     const t = await boot(dialect);
     const id = "3b4c5d6e-7f8a-4b9c-8d0e-2f3a4b5c6d65";
@@ -1961,7 +2109,7 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
           restored: true,
         });
         during = [...spy.tags];
-      });
+      }, RESTORE_TRANSACTION_OPTIONS);
       return during;
     };
 
@@ -2429,9 +2577,9 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
   const concurrent = dialect === "sqlite" ? it.skip : it;
 
   /**
-   * `restored` written in a transaction that, before it writes, has read
-   * (which on MySQL fixes the snapshot its plain reads answer from), while
-   * `meanwhile` commits on a connection of its own.
+   * `restored` written in a transaction opened at the dialect's default that,
+   * before it writes, has read (which on MySQL fixes the snapshot its plain
+   * reads answer from), while `meanwhile` commits on a connection of its own.
    */
   async function restoreAround(
     t: TestNextly,
@@ -2505,6 +2653,58 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
           data: { title: "Stale", _rev: token },
         })
       ).rejects.toMatchObject({ code: "STALE_VERSION" });
+    }
+  );
+
+  concurrent(
+    "judges a Single against a value no update may change saved after its transaction began",
+    async () => {
+      const t = await boot(dialect);
+      const id = "2c3d4e5f-6a7b-4c8d-9e9f-1a2b3c4d5e08";
+      const base = postInTwoLanguages(id);
+      const { createdBy: _author, versions: _none, ...rest } = base;
+      const single: RestoredEntry = {
+        ...rest,
+        kind: "single",
+        slug: SITE,
+        values: { title: "Site", slug: SITE, year: 2024 },
+        languages: {
+          en: { ...base.languages.en, values: { headline: "Welcome" } },
+          de: { ...base.languages.de, values: { headline: "Willkommen" } },
+        },
+      };
+      expect(await restore(t, single)).toEqual({ restored: true, id });
+      // A value no person's save may change, set by a trusted write.
+      const setMotto = (motto: string) =>
+        t.nextly.updateSingle({
+          slug: SITE,
+          locale: "en",
+          data: { motto, status: "published", _overwrite: true },
+        });
+      await setMotto("Old");
+      // The backup holds the value as it was.
+      const backup: RestoredEntry = {
+        ...single,
+        languages: {
+          ...single.languages,
+          en: {
+            ...single.languages.en,
+            values: { headline: "Welcome", motto: "Old" },
+          },
+        },
+      };
+
+      expect(
+        await restoreAround(t, backup, async () => {
+          await setMotto("New");
+        })
+      ).toMatchObject({
+        restored: false,
+        issues: [{ path: "motto", code: "FIELD_NOT_WRITABLE", locale: "en" }],
+      });
+      expect(
+        await t.nextly.findSingle({ slug: SITE, locale: "en" })
+      ).toMatchObject({ motto: "New" });
     }
   );
 

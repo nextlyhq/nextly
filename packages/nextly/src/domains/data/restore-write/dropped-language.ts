@@ -82,3 +82,24 @@ export async function droppedLanguageValues(
   }
   return values;
 }
+
+/**
+ * What a restore drops of a document kept per language: the site's languages
+ * the given documents are not in, and the translated fields of its
+ * translation table, whose values those languages lose. Nothing for a
+ * document with no languages.
+ */
+export function droppedLanguages(
+  siteLanguages: readonly { code: string }[] | undefined,
+  documents: readonly { locale: string | null }[],
+  companion: { localizedFields: readonly { name: string }[] } | null
+): { locales: string[]; translated: string[] } {
+  const restored = new Set(documents.map(document => document.locale));
+  if (restored.has(null)) return { locales: [], translated: [] };
+  return {
+    locales: (siteLanguages ?? [])
+      .map(language => language.code)
+      .filter(locale => !restored.has(locale)),
+    translated: (companion?.localizedFields ?? []).map(field => field.name),
+  };
+}
