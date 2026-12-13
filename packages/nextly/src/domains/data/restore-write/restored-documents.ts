@@ -17,6 +17,7 @@ import {
 } from "../../field-groups/direct-component-fields";
 import type { SanitizedLocalizationConfig } from "../../i18n/config/types";
 import {
+  rowKeyOf,
   shapeOfRow,
   type SharedStructureShape,
 } from "../../i18n/shared-structure";
@@ -477,7 +478,12 @@ function unmatchedRowsIn(
   const seen = new Set<string>();
   return value.flatMap((row: unknown, index): [string, string, string][] => {
     const at = `${path}.${index}`;
-    if (!isRecord(row) || typeof row.id !== "string" || row.id === "") {
+    // A list's rows by the key their translations are stored under
+    // (`rowKeyOf`): a non-empty text id, or a number a list's own id field
+    // holds. A field group's instances (`shape` null) keep a text id, which
+    // their write requires.
+    const key = shape === null ? rowId(row) : rowKeyOf(row);
+    if (!isRecord(row) || key === undefined) {
       return [
         [
           at,
@@ -486,7 +492,7 @@ function unmatchedRowsIn(
         ],
       ];
     }
-    if (seen.has(row.id)) {
+    if (seen.has(key)) {
       return [
         [
           `${at}.id`,
@@ -495,7 +501,7 @@ function unmatchedRowsIn(
         ],
       ];
     }
-    seen.add(row.id);
+    seen.add(key);
     return nested(row, at);
   });
 }

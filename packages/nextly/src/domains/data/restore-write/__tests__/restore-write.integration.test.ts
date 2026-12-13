@@ -93,6 +93,8 @@ const TOPICS = "rw_topics";
 const STORIES = "rw_stories";
 // A Single made in the Schema Builder, linked to them the same way.
 const BOARD = "rw_board";
+// A collection whose list of steps names its rows by a number of its own.
+const STEPS = "rw_steps";
 const LANGUAGES = { locales: ["en", "de"], defaultLocale: "en" };
 
 /** The run, for the site's first person: its super-admin. */
@@ -214,6 +216,21 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
         slug: NOTES,
         status: true,
         fields: [text({ name: "title" })],
+      }),
+      defineCollection({
+        slug: STEPS,
+        localized: true,
+        status: true,
+        versions: { drafts: true },
+        fields: [
+          text({ name: "title", localized: true, required: true }),
+          // Its rows' structure is one for every language, their captions
+          // each language's own, and each row is named by its own `id`.
+          repeater({
+            name: "steps",
+            fields: [number({ name: "id" }), text({ name: "caption" })],
+          }),
+        ],
       }),
       defineCollection({
         slug: POSTS,
@@ -3362,6 +3379,39 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(
       await t.nextly.findByID({ collection: POSTS, id, locale: "de" })
     ).toMatchObject({ seo: { id: instance, metaTitle: "Hallo SEO" } });
+  });
+
+  it("puts back a list whose rows its own id field names by number, in every language", async () => {
+    const t = await boot(dialect);
+    const id = "4d5e6f7a-8b9c-4dad-8ebf-3a4b5c6d7e8f";
+    const base = postInTwoLanguages(id);
+    const steps = (caption: string) => [{ id: 7, caption }];
+    const entry: RestoredEntry = {
+      ...base,
+      slug: STEPS,
+      values: { slug: "steps" },
+      languages: {
+        en: {
+          ...base.languages.en,
+          values: { title: "Hello", steps: steps("First") },
+        },
+        de: {
+          ...base.languages.de,
+          values: { title: "Hallo", steps: steps("Erstens") },
+        },
+      },
+    };
+
+    expect(await restore(t, entry)).toEqual({ restored: true, id });
+
+    for (const [locale, caption] of [
+      ["en", "First"],
+      ["de", "Erstens"],
+    ] as const) {
+      expect(
+        await t.nextly.findByID({ collection: STEPS, id, locale })
+      ).toMatchObject({ steps: [{ id: 7, caption }] });
+    }
   });
 
   it("refuses a field group one language gives as nothing where another gives its instances, and writes nothing", async () => {

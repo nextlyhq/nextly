@@ -551,6 +551,74 @@ describe("where a restored value belongs", () => {
     expect("documents" in rows([{ id: "r1", caption: "eins" }])).toBe(true);
   });
 
+  it("takes a numeric row id a list's own id field holds, as its rows are stored by, and refuses one given twice", () => {
+    const rows = (stats: unknown[]) =>
+      restoredDocuments(
+        {
+          ...entry({ stats }, { title: "Hallo", stats }),
+          languages: {
+            en: language({ title: "Hello", stats }),
+            de: language({ title: "Hallo", stats }),
+          },
+        },
+        LANGUAGES,
+        true,
+        BUCKETS
+      );
+
+    expect("documents" in rows([{ id: 7, caption: "Sieben" }])).toBe(true);
+    // The same row's key whether its id is given as a number or as text.
+    expect(
+      rows([
+        { id: 7, caption: "Sieben" },
+        { id: "7", caption: "Sept" },
+      ])
+    ).toEqual({
+      issues: ["en", "de"].map(locale =>
+        expect.objectContaining({
+          path: "stats.1.id",
+          code: "DUPLICATE",
+          locale,
+        })
+      ),
+    });
+    // A number no row is stored by is no id.
+    expect(rows([{ id: Number.NaN, caption: "Keine" }])).toEqual({
+      issues: ["en", "de"].map(locale =>
+        expect.objectContaining({
+          path: "stats.0",
+          code: "ROW_ID_REQUIRED",
+          locale,
+        })
+      ),
+    });
+  });
+
+  it("keeps requiring a field group's instances to carry a text id", () => {
+    const shaped = restoredDocuments(
+      {
+        ...entry({}, { title: "Hallo", links: [{ id: 7 }] }),
+        languages: {
+          en: language({ title: "Hello", links: [{ id: 7 }] }),
+          de: language({ title: "Hallo", links: [{ id: 7 }] }),
+        },
+      },
+      LANGUAGES,
+      true,
+      BUCKETS
+    );
+
+    expect(shaped).toEqual({
+      issues: ["en", "de"].map(locale =>
+        expect.objectContaining({
+          path: "links.0",
+          code: "ROW_ID_REQUIRED",
+          locale,
+        })
+      ),
+    });
+  });
+
   it("refuses a language whose rows or shared values differ from the default language's, naming the field", () => {
     const shaped = (de: Record<string, unknown>) =>
       restoredDocuments(
