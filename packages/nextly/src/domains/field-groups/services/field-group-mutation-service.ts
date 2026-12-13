@@ -2734,9 +2734,19 @@ export class FieldGroupMutationService extends BaseService {
     parentTable: string,
     fieldName: string
   ): Promise<ComponentRow[]> {
+    // A restore's write ({@link SaveComponentDataParams.exact}) finds the
+    // instances as they stand now, through the transaction's locking view, as
+    // its clearing of the target (`clearRestoreTargetInTransaction`) found the
+    // ones it keeps: on MySQL a plain read answers from the transaction's
+    // snapshot, and would take a kept instance a save committed since for one
+    // to insert under an id the table already holds.
+    const read =
+      writeScope.getStore()?.exact === true
+        ? lockingReads(tx, this.adapter.dialect)
+        : tx;
     try {
       return rememberStored(
-        await tx.select<ComponentRow>(tableName, {
+        await read.select<ComponentRow>(tableName, {
           where: this.whereAnd(instanceKey(parentId, parentTable, fieldName)),
           orderBy: INSTANCE_ORDER,
         })

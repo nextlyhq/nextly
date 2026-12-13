@@ -3276,6 +3276,66 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
   );
 
   concurrent(
+    "writes over a field-group instance another restore stored after its transaction began, under the id the backup gives it",
+    async () => {
+      const t = await boot(dialect);
+      const id = "6f7a8b9c-0d1e-4f2a-8b3c-4d5e6f7a8b9d";
+      const kept = "7a8b9c0d-1e2f-4a3b-9c4d-5e6f7a8b9c0e";
+      const added = "8b9c0d1e-2f3a-4b4c-8d5e-6f7a8b9c0d1f";
+      const base = postInTwoLanguages(id);
+      const withLinks = (links: string[]): RestoredEntry => ({
+        ...base,
+        values: {
+          ...base.values,
+          links: links.map((link, weight) => ({ id: link, weight })),
+        },
+        languages: {
+          en: {
+            ...base.languages.en,
+            values: {
+              ...base.languages.en.values,
+              links: links.map(link => ({ id: link, metaTitle: "Link" })),
+            },
+          },
+          de: {
+            ...base.languages.de,
+            values: {
+              ...base.languages.de.values,
+              links: links.map(link => ({ id: link, metaTitle: "Verweis" })),
+            },
+          },
+        },
+      });
+      expect(await restore(t, withLinks([kept]))).toEqual({
+        restored: true,
+        id,
+      });
+      const backup = withLinks([kept, added]);
+
+      expect(
+        await restoreAround(t, backup, async () => {
+          // The same backup, restored and committed meanwhile, stores the
+          // instance the backup adds under its own id.
+          expect(await restore(t, backup)).toEqual({ restored: true, id });
+        })
+      ).toEqual({ restored: true, id });
+
+      expect(
+        (
+          (await t.nextly.findByID({
+            collection: POSTS,
+            id,
+            locale: "de",
+          })) as { links: { id: string; metaTitle: string }[] }
+        ).links
+      ).toEqual([
+        expect.objectContaining({ id: kept, metaTitle: "Verweis" }),
+        expect.objectContaining({ id: added, metaTitle: "Verweis" }),
+      ]);
+    }
+  );
+
+  concurrent(
     "keeps a Single's version saved after its transaction began, rather than the backup's of that number",
     async () => {
       const t = await boot(dialect);
