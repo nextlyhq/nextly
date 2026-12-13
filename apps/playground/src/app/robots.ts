@@ -1,9 +1,10 @@
 /**
- * robots.txt, served at /robots.txt by Nextly's `nextlyRobots`: on
- * production it keeps the admin and the API out of the index and names the
- * sitemap, crawlers welcome everywhere else; on a local or staging site it
- * keeps every crawler out of everything. It answers when asked, so one
- * production build started as staging (`NEXTLY_ENV=staging`) serves staging's.
+ * robots.txt, served at /robots.txt by Nextly's `nextlyRobots`: the admin and
+ * the API kept out, crawlers welcome everywhere else, in every environment
+ * (off production each page's `noindex` keeps it out of search), and the
+ * sitemap named wherever one is served, so not on staging. It answers when
+ * asked, so one production build started as staging (`NEXTLY_ENV=staging`)
+ * serves staging's.
  */
 import { nextlyRobots } from "nextly/runtime";
 

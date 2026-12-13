@@ -8,8 +8,9 @@
  *   built ahead or not; a page served from its prerendered store is
  *   `e2e/tests/production/environment-search.spec.ts`'s, on a production
  *   build;
- * - the robots file core builds disallows everything for every crawler off
- *   production, and on production keeps its rules and names the sitemap;
+ * - the robots file core builds keeps the same rules in every environment,
+ *   so a crawler reaches the pages and reads their `noindex`, and names the
+ *   sitemap wherever one is served (not on staging);
  * - core's sitemap answers not found on staging, without reading the
  *   database, and lists the published posts the database holds on local and
  *   production;
@@ -153,20 +154,29 @@ describe.each(getConfiguredTestDialects())(
         expect(told).toEqual(ADDRESSES.map(() => (keptOut ? "noindex" : null)));
       });
 
-      it("builds the robots file by the site's environment", async () => {
+      it("builds the robots file crawlable in every environment, naming the sitemap where one is served", async () => {
         await startSite();
         const site = await currentSiteEnvironment();
 
         const robots = await nextlyRobots({ sitemap: `${SITE}/sitemap.xml` })();
 
-        if (site.defaults.search === "normal") {
-          expect(robots.sitemap).toBe(`${SITE}/sitemap.xml`);
-          expect(robots.rules).toMatchObject({ userAgent: "*" });
-          expect((robots.rules as { disallow: string[] }).disallow).toContain(
-            "/admin/"
-          );
+        // The same rules everywhere: a crawler reaches a staging site's pages
+        // and reads their noindex.
+        expect(robots.rules).toEqual({
+          userAgent: "*",
+          disallow: [
+            "/admin/",
+            "/admin$",
+            "/admin?",
+            "/api/",
+            "/api$",
+            "/api?",
+          ],
+        });
+        if (site.defaults.search === "noindex-no-sitemap") {
+          expect(robots).not.toHaveProperty("sitemap");
         } else {
-          expect(robots).toEqual({ rules: { userAgent: "*", disallow: "/" } });
+          expect(robots.sitemap).toBe(`${SITE}/sitemap.xml`);
         }
       });
 

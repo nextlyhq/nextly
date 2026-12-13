@@ -29,8 +29,10 @@ import { stop } from "../../support/playground-dev-server";
  *   the robots file's rules with its sitemap, and serves the sitemap;
  * - a second `next start` of the same build with `NEXTLY_ENV=staging` sends
  *   `X-Robots-Tag: noindex` on a page rendered for the request, on a page
- *   served from its prerendered store and on the robots file, whose rules keep
- *   every crawler out of everything, and answers `/sitemap.xml` not found.
+ *   served from its prerendered store and on the robots file, whose rules are
+ *   production's (so a crawler reaches the pages and reads their `noindex`)
+ *   but name no sitemap, and answers `/sitemap.xml` not found. A robots file
+ *   built ahead with the build's environment would name the sitemap.
  *
  * The staging server runs on the suite's database, which is stamped
  * production, so it starts held; held mode holds sends, not pages, so what it
@@ -180,7 +182,7 @@ test.describe("search on a production build, by the environment it starts in", (
     expect(built.robots).toBe("noindex");
   });
 
-  test("staging's robots file keeps every crawler out of everything, and it serves no sitemap", async ({
+  test("staging's robots file lets crawlers reach its pages and names no sitemap, and it serves none", async ({
     request,
   }) => {
     const robots = await request.get(`${stagingUrl}/robots.txt`);
@@ -188,7 +190,8 @@ test.describe("search on a production build, by the environment it starts in", (
     expect(robots.headers()["x-robots-tag"]).toBe("noindex");
     const rules = await robots.text();
     expect(rules).toMatch(/^User-Agent: \*$/im);
-    expect(rules).toMatch(/^Disallow: \/$/m);
+    expect(rules).toContain("Disallow: /admin/");
+    expect(rules).not.toMatch(/^Disallow: \/$/m);
     expect(rules).not.toMatch(/^Sitemap:/m);
 
     const sitemap = await request.get(`${stagingUrl}/sitemap.xml`);

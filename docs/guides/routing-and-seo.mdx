@@ -774,8 +774,8 @@ A copy of your site that isn't the live one shouldn't appear in search results. 
 
 | Environment  | Every response the Proxy matches | robots.txt (`nextlyRobots`)     | sitemap.xml (`nextlySitemap`) |
 | ------------ | -------------------------------- | ------------------------------- | ----------------------------- |
-| `local`      | `X-Robots-Tag: noindex`          | `Disallow: /` for every crawler | Served                        |
-| `staging`    | `X-Robots-Tag: noindex`          | `Disallow: /` for every crawler | Not found (404)               |
+| `local`      | `X-Robots-Tag: noindex`          | Your rules, naming your sitemap | Served                        |
+| `staging`    | `X-Robots-Tag: noindex`          | Your rules, naming no sitemap   | Not found (404)               |
 | `production` | Nothing added                    | Your rules, naming your sitemap | Served                        |
 
 A Vercel preview deployment is a staging site. The header is sent with or without the SEO plugin;
@@ -787,6 +787,12 @@ the robots file and sitemap in the table are the ones these helpers build, and w
   page rendered for the request, on a page served from its prerendered store, on a redirect a
   plugin answers and on the robots file alike. A plugin handler's own `X-Robots-Tag` is replaced;
   a header your own Proxy function sets inside `composeProxy` is kept as you set it.
+- **The robots file keeps your rules everywhere.** A copy that isn't production is kept out by
+  `noindex`, not by `Disallow: /`: Google [never sees the `noindex` of a page robots.txt
+  blocks](https://developers.google.com/search/docs/crawling-indexing/block-indexing), and can
+  still list its address when other pages link to it. So crawlers may reach a staging site's
+  pages, and each one tells them to leave it out. Only the `Sitemap:` line goes on staging, which
+  serves none.
 - **The robots file and the sitemap** are answered when they are asked for, never built ahead
   by `next build`, so one build serves the right ones wherever it runs: build once, start it
   with `NEXTLY_ENV=staging`, and it serves staging's.
@@ -798,7 +804,7 @@ To check a site by hand:
 
 ```bash
 curl -sI https://staging.example.com/ | grep -i x-robots-tag   # x-robots-tag: noindex
-curl -s https://staging.example.com/robots.txt                 # User-Agent: *  Disallow: /
+curl -s https://staging.example.com/robots.txt                 # your rules, no Sitemap: line
 curl -sI https://staging.example.com/sitemap.xml | head -1     # HTTP/1.1 404 Not Found
 ```
 

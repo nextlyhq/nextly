@@ -3,10 +3,14 @@
  * disallows the framework paths (`/admin`, `/api`) and points crawlers at the
  * sitemap. The `next` import is type-only.
  *
- * Off production (a `local` or `staging` site) it disallows everything for
- * every crawler instead, and names no sitemap. Which one is decided when the
- * file is asked for, never when the site is built: one build is served as
- * staging and as production.
+ * Its rules are the same in every environment. A site that isn't production
+ * is kept out of search by `noindex` (the site's Proxy sends it), never by a
+ * robots.txt that blocks its pages: a crawler blocked from a page never reads
+ * its `noindex`, and can still list the address when other pages link to it.
+ * Only the sitemap line follows the environment: a staging site serves no
+ * sitemap, so its robots.txt names none. That is decided when the file is
+ * asked for, never when the site is built: one build is served as staging and
+ * as production.
  *
  * @module runtime/routing/robots
  */
@@ -33,9 +37,8 @@ export interface NextlyRobotsOptions {
 
 /**
  * Create the `app/robots.ts` default export. It answers when robots.txt is
- * asked for (so Next.js does not build it ahead), by the site's environment:
- * the rules below on production, and everything disallowed for every crawler
- * anywhere else, whatever the options say.
+ * asked for (so Next.js does not build it ahead): the rules below in every
+ * environment, with the sitemap named wherever the site serves one.
  *
  * @example
  * ```ts
@@ -55,11 +58,12 @@ export function nextlyRobots(
   return async () => {
     // At the request, not at the build: the environment is the server's.
     await deferToRequest();
-    if (deploySearchDefault() !== "normal") {
-      // Not production: every crawler is kept out of everything, and no
-      // sitemap is named.
-      return { rules: { userAgent: "*", disallow: "/" } };
-    }
+    // A staging site answers its sitemap not found (`nextlySitemap`), so its
+    // robots.txt points crawlers at none.
+    const sitemap =
+      options.sitemap && deploySearchDefault() !== "noindex-no-sitemap"
+        ? { sitemap: options.sitemap }
+        : {};
     return {
       rules: {
         userAgent: options.userAgent ?? "*",
@@ -68,7 +72,7 @@ export function nextlyRobots(
           : {}),
         disallow,
       },
-      ...(options.sitemap ? { sitemap: options.sitemap } : {}),
+      ...sitemap,
       ...(options.host ? { host: options.host } : {}),
     };
   };
