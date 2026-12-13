@@ -30,6 +30,7 @@ import {
   type OutgoingFilter,
   type UnlabelledWarning,
 } from "../../domains/data/secrets/outgoing-filter";
+import type { SanitizedLocalizationConfig } from "../../domains/i18n/config/types";
 import { declaredJsonReferencesOf } from "../../domains/media/usage/json-media-references";
 import type { FieldGroupSchemas } from "../../domains/media/usage/media-references";
 import { createPluginSettingsStore } from "../../domains/plugins/settings-store";
@@ -59,7 +60,10 @@ import type { PluginDataImported } from "./types";
 
 /** @experimental One part of what an archive would hold of a plugin's data. */
 export interface ArchivePart {
-  /** Where the part sits, for a scan's report: `table:<name>#<page>`. */
+  /**
+   * Where the part sits, for a scan's report: `table:<name>#<page>`, or
+   * `collection:<slug>` with `@<language>` on a site with languages.
+   */
   readonly where: string;
   /** The plugin it belongs to. */
   readonly plugin: string;
@@ -137,12 +141,15 @@ const ENTRY_PAGE = 100;
 interface Site {
   readonly plugins: readonly PluginDefinition[];
   readonly adapter: DrizzleAdapter;
+  readonly localization: SanitizedLocalizationConfig | undefined;
 }
 
 function siteOf(t: TestNextly): Site {
+  const config = t.getService("config");
   return {
-    plugins: t.getService("config").plugins ?? [],
+    plugins: config.plugins ?? [],
     adapter: t.getService("adapter"),
+    localization: config.localization,
   };
 }
 
@@ -180,11 +187,26 @@ async function tableParts(
   return parts;
 }
 
-/** Every entry of one collection, through the filter. */
+/**
+ * How the kit reads an entity: in every lifecycle state, drafts included, as
+ * an archive carries them; and on a site with languages, in one language at a
+ * time with no fallback, so a value stored only in another language is read
+ * in that language rather than missed.
+ */
+function readOf(locale: string | undefined) {
+  return {
+    depth: 0,
+    status: "all" as const,
+    ...(locale === undefined ? {} : { locale, fallbackLocale: false as const }),
+  };
+}
+
+/** Every entry of one collection in one language, through the filter. */
 async function collectionRows(
   t: TestNextly,
   filter: OutgoingFilter,
-  slug: string
+  slug: string,
+  locale: string | undefined
 ): Promise<Record<string, unknown>[]> {
   const rows: Record<string, unknown>[] = [];
   for (let page = 1; ; page += 1) {
@@ -192,7 +214,7 @@ async function collectionRows(
       collection: slug,
       limit: ENTRY_PAGE,
       page,
-      depth: 0,
+      ...readOf(locale),
     });
     for (const item of found.items) {
       const kept = filter.entry({ kind: "collection", slug }, item);
@@ -202,25 +224,51 @@ async function collectionRows(
   }
 }
 
-/** A Single's values, through the filter, as a list of none or one. */
+/** A Single's values in one language, through the filter, as a list of none or one. */
 async function singleRows(
   t: TestNextly,
   filter: OutgoingFilter,
-  slug: string
+  slug: string,
+  locale: string | undefined
 ): Promise<Record<string, unknown>[]> {
   // Asked not to create one: a Single nothing was written to is archived as
   // nothing, and reading it for an archive writes nothing either.
   const values = await t.nextly.findSingle({
     slug,
-    depth: 0,
     createIfMissing: false,
+    ...readOf(locale),
   });
   const kept =
     values === null ? null : filter.entry({ kind: "single", slug }, values);
   return kept === null ? [] : [kept];
 }
 
-/** Each plugin's collections and Singles that are not derived, through the filter. */
+/** A plugin's collections and Singles that are not derived. */
+function entitiesOf(
+  plugin: PluginDefinition,
+  archives: PluginArchives
+): OutgoingEntity[] {
+  const self = resolvePluginSelf(plugin);
+  return [
+    ...Object.values(self.collections)
+      .filter(slug => !archives.derivedCollections.has(slug))
+      .map(slug => ({ kind: "collection" as const, slug })),
+    ...Object.values(self.singles)
+      .filter(slug => !archives.derivedSingles.has(slug))
+      .map(slug => ({ kind: "single" as const, slug })),
+  ];
+}
+
+/** The languages entries are read in: each the site has, or none named. */
+function languagesOf(site: Site): readonly (string | undefined)[] {
+  const codes = site.localization?.locales.map(locale => locale.code) ?? [];
+  return codes.length === 0 ? [undefined] : codes;
+}
+
+/**
+ * Each plugin's collections and Singles that are not derived, through the
+ * filter, a part for each language the site has.
+ */
 async function entityParts(
   t: TestNextly,
   site: Site,
@@ -229,26 +277,19 @@ async function entityParts(
 ): Promise<ArchivePart[]> {
   const parts: ArchivePart[] = [];
   for (const plugin of site.plugins) {
-    const self = resolvePluginSelf(plugin);
-    const entities = [
-      ...Object.values(self.collections)
-        .filter(slug => !archives.derivedCollections.has(slug))
-        .map(slug => ({ kind: "collection" as const, slug })),
-      ...Object.values(self.singles)
-        .filter(slug => !archives.derivedSingles.has(slug))
-        .map(slug => ({ kind: "single" as const, slug })),
-    ];
-    for (const { kind, slug } of entities) {
-      parts.push({
-        where: `${kind}:${slug}`,
-        plugin: plugin.name,
-        kind,
-        name: slug,
-        rows:
-          kind === "collection"
-            ? await collectionRows(t, filter, slug)
-            : await singleRows(t, filter, slug),
-      });
+    for (const { kind, slug } of entitiesOf(plugin, archives)) {
+      for (const locale of languagesOf(site)) {
+        parts.push({
+          where: `${kind}:${slug}${locale === undefined ? "" : `@${locale}`}`,
+          plugin: plugin.name,
+          kind,
+          name: slug,
+          rows:
+            kind === "collection"
+              ? await collectionRows(t, filter, slug, locale)
+              : await singleRows(t, filter, slug, locale),
+        });
+      }
     }
   }
   return parts;

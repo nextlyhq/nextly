@@ -385,14 +385,30 @@ describeEachDialect(
     });
 
     it("archives a site whose plugins keep no table of their own, rather than refusing it", async () => {
-      const t = await createTestNextly({ dialect, plugins: [tablelessPlugin] });
+      const t = await createTestNextly({
+        dialect,
+        plugins: [tablelessPlugin],
+        localization: { locales: ["en", "fr"], defaultLocale: "en" },
+      });
       current = t;
       // The case under test: nothing declares a schema, so there is none.
       expect(activeExtensionSchema()).toBeNull();
       const sender = seed("letter-sender");
-      await t.nextly.create({
+      const greetings = {
+        english: seed("letter-greeting-en"),
+        french: seed("letter-greeting-fr"),
+      };
+      const letter = await t.nextly.create({
         collection: "archive-letters",
-        data: { sender },
+        data: { sender, greeting: greetings.english },
+        locale: "en",
+      });
+      // A value stored only in French, which an English read never shows.
+      await t.nextly.update({
+        collection: "archive-letters",
+        id: String((letter.item as { id: unknown }).id),
+        data: { greeting: greetings.french, _overwrite: true },
+        locale: "fr",
       });
       const kit = archiveTestKit(t);
 
@@ -407,6 +423,9 @@ describeEachDialect(
         includePersonal: true,
       });
       expect(found(withPeople.parts, { sender })).toEqual(["sender"]);
+      // Each language's values are read, through the same labels.
+      expect(found(withPeople.parts, greetings)).toEqual(["english", "french"]);
+      expect(found(exported.parts, greetings)).toEqual([]);
 
       // An entry's id inside a field group, rewritten by the group's fields
       // as the site's registry has them.

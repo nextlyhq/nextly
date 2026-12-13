@@ -473,13 +473,16 @@ export const stamp = defineFieldGroup({
 });
 
 /**
- * Letters people sent: personal. Each may carry a stamp, and a seal whose
- * `json` value names a media item by id, as its field declares.
+ * Letters people sent: personal. Each may carry a greeting in each language,
+ * a stamp, and a seal whose `json` value names a media item by id, as its
+ * field declares.
  */
 export const letters = defineCollection({
   slug: "archive-letters",
+  localized: true,
   fields: [
     text({ name: "sender" }),
+    text({ name: "greeting", localized: true }),
     fieldGroup({ name: "stamp", component: "archive-stamp" }),
     json({
       name: "seal",

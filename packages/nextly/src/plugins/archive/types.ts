@@ -209,7 +209,8 @@ export type PluginArchiveFieldReference =
  * Singles are labelled, by top-level field name. An entry holds values core
  * adds (its id, dates, status, and a title or slug its `define*` call added)
  * beside its fields: they take `label`, or travel as content when there is
- * none. Those added fields may still be named in `fields`.
+ * none. The title and slug it added may still be named in `fields`; the
+ * id, dates and status may not, and take `label`.
  */
 export interface PluginArchiveEntity {
   /** The label of every value `fields` does not name. */
