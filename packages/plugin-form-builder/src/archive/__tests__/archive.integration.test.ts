@@ -263,13 +263,13 @@ describe.each(getConfiguredTestDialects())(
           kind: "import",
         })
       ).toEqual({ rebuilt: [FORMS], failed: [] });
-      // Her key is this site's now, and she is told she has answered.
-      expect((await keysByEmail(target.t))["ada@example.com"]).not.toBe(
-        sourceKey
-      );
+      // She is told she has answered, since her key is this site's now.
       const again = await target.submit("ada@example.com");
       expect(again.success).toBe(false);
       expect(JSON.stringify(again)).toContain(ALREADY_RESPONDED);
+      expect((await keysByEmail(target.t))["ada@example.com"]).not.toBe(
+        sourceKey
+      );
       // Someone who never answered still can.
       expect((await target.submit("grace@example.com")).success).toBe(true);
     });
