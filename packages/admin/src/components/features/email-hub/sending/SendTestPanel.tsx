@@ -207,12 +207,13 @@ export function SendTestPanel({
   const { user } = useDashboardUser();
   const to = user?.email ?? "";
   const { sent, submit, isPending } = useTestSend(provider.id, to, onResult);
-  // Where the site's environment sends every email, a test included: said
-  // in place of where a test goes, which the rule changes.
-  const rule = useSendingSettings().data?.rule ?? null;
-  const ruleSentence = emailRuleSentence(rule);
-
   const isLog = provider.type === LOG_PROVIDER_TYPE;
+  // Where the site's environment sends every email, a test included: said
+  // in place of where a test goes, which the rule changes. Not the test
+  // inbox for Log, which never reaches it.
+  const rule = useSendingSettings().data?.rule ?? null;
+  const ruleSentence =
+    rule?.route === "catch-all" && isLog ? null : emailRuleSentence(rule);
   const from = provider.fromName
     ? `${provider.fromName} <${provider.fromEmail}>`
     : provider.fromEmail;

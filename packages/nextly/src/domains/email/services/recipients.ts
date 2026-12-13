@@ -245,14 +245,58 @@ function intendedLines(envelope: SendEnvelope): string[] {
   return lines;
 }
 
+/** Whether `html` holds an opening `<body` tag at `at`, matched as a tag name. */
+function bodyTagAt(html: string, at: number): boolean {
+  if (html.slice(at, at + 5).toLowerCase() !== "<body") return false;
+  const next = html.charAt(at + 5);
+  return next === "" || !/[a-z0-9-]/i.test(next);
+}
+
+/**
+ * Where the content of `html`'s `<body>` starts, just past its opening tag,
+ * or -1 where it has no complete one. One pass, so no input can make it
+ * slow: a `<body` inside a comment is skipped, and a `>` inside a quoted
+ * attribute value does not end the tag.
+ */
+function bodyContentStart(html: string): number {
+  let at = 0;
+  while (at < html.length) {
+    if (html.startsWith("<!--", at)) {
+      const end = html.indexOf("-->", at + 4);
+      if (end === -1) return -1;
+      at = end + 3;
+    } else if (bodyTagAt(html, at)) {
+      return tagEnd(html, at + 5);
+    } else {
+      at += 1;
+    }
+  }
+  return -1;
+}
+
+/** Just past the `>` that ends the tag whose attributes start at `from`, or -1. */
+function tagEnd(html: string, from: number): number {
+  let quote: string | null = null;
+  for (let at = from; at < html.length; at += 1) {
+    const char = html[at];
+    if (quote !== null) {
+      if (char === quote) quote = null;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === ">") {
+      return at + 1;
+    }
+  }
+  return -1;
+}
+
 /**
  * `html` with `block` first in what a reader sees: just inside its `<body>`
  * when it has one, so a whole document stays one, else at its start.
  */
 function htmlOpenedWith(html: string, block: string): string {
-  const body = /<body\b[^>]*>/i.exec(html);
-  if (body === null) return `${block}${html}`;
-  const at = body.index + body[0].length;
+  const at = bodyContentStart(html);
+  if (at === -1) return `${block}${html}`;
   return `${html.slice(0, at)}${block}${html.slice(at)}`;
 }
 

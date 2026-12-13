@@ -18,11 +18,12 @@ import { SendingOverview } from "../SendingOverview";
 const settings = vi.hoisted(() => ({
   current: undefined as SendingSettings | undefined,
 }));
+const providers = vi.hoisted(() => ({ current: [] as unknown[] }));
 
 vi.mock("@admin/hooks/queries/useEmailProviders", () => ({
   useSendingSettings: () => ({ data: settings.current, isSuccess: true }),
   useEmailProviders: () => ({
-    data: { data: [] },
+    data: { data: providers.current },
     isSuccess: true,
     isError: false,
     refetch: vi.fn(),
@@ -40,6 +41,7 @@ function withRule(rule: EmailRule | null | undefined): SendingSettings {
 
 beforeEach(() => {
   settings.current = withRule(undefined);
+  providers.current = [];
 });
 
 describe("the Sending tab's rule", () => {
@@ -78,5 +80,46 @@ describe("the Sending tab's rule", () => {
     render(<SendingOverview />);
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.queryByText(/This is a .* site/)).toBeNull();
+  });
+});
+
+describe("the Log provider as the default, outside development", () => {
+  const LOG_DEFAULT = {
+    id: "p1",
+    name: "Log",
+    type: "log",
+    fromEmail: "web@example.com",
+    fromName: null,
+    configuration: {},
+    isDefault: true,
+    isActive: true,
+    createdAt: "2026-12-13T00:00:00.000Z",
+    updatedAt: "2026-12-13T00:00:00.000Z",
+  };
+
+  it.each([
+    ["a local site", { environment: "local", route: "log" }],
+    [
+      "a staging site with no test inbox",
+      { environment: "staging", route: "log" },
+    ],
+  ] as const)(
+    "is no problem on %s, whose rule writes to the log anyway",
+    (_name, rule) => {
+      providers.current = [LOG_DEFAULT];
+      settings.current = withRule(rule);
+      render(<SendingOverview />);
+      expect(screen.queryByText("Email is being logged, not sent")).toBeNull();
+    }
+  );
+
+  it.each([
+    ["a production site", { environment: "production", route: "normal" }],
+    ["an older server", undefined],
+  ] as const)("is still a problem on %s", (_name, rule) => {
+    providers.current = [LOG_DEFAULT];
+    settings.current = withRule(rule);
+    render(<SendingOverview />);
+    expect(screen.getByText("Email is being logged, not sent")).toBeTruthy();
   });
 });

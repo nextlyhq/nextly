@@ -264,6 +264,39 @@ describe("adding a provider", () => {
     expect(screen.getByRole("button", { name: "Send again" })).toBeTruthy();
   });
 
+  it("doesn't count a test the site's rule wrote to the log as the provider accepting it", async () => {
+    const user = userEvent.setup();
+    check.mockImplementation((_input, { onSuccess }) =>
+      onSuccess({ checked: true, success: true })
+    );
+    create.mockImplementation((_data, { onSuccess }) => onSuccess(saved()));
+    // A local site writes the test to the log without ever asking SMTP.
+    test.mockImplementation((_input, { onSuccess }) =>
+      onSuccess({
+        success: true,
+        to: "me@example.com",
+        rule: { environment: "local", route: "log" },
+      })
+    );
+    render(<CreateEmailProviderPage />);
+    await connect(user, "SMTP");
+    await user.click(
+      await screen.findByRole("button", { name: "Send a test" })
+    );
+
+    expect(
+      await screen.findByText(
+        "The test email was written to the log, not sent."
+      )
+    ).toBeTruthy();
+    // Still off: SMTP itself was never tried.
+    expect(
+      screen
+        .getByRole("switch", { name: "Turn on" })
+        .getAttribute("aria-checked")
+    ).toBe("false");
+  });
+
   it("only lets an on provider be made the default", async () => {
     const user = userEvent.setup();
     check.mockImplementation((_input, { onSuccess }) =>

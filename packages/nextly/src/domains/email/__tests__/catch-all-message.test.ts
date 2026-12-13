@@ -66,6 +66,27 @@ describe("a message for the catch-all address", () => {
     );
   });
 
+  it("puts the names after the real body tag, not one in a comment, and past a quoted >", () => {
+    const html =
+      '<html><!-- a <body> in a comment --><body data-note="a > b" class="m"><p>Thanks</p></body></html>';
+    const sent = toCatchAll({ ...envelope, html }, destination);
+    expect(
+      sent.html.startsWith(
+        '<html><!-- a <body> in a comment --><body data-note="a > b" class="m"><p>Sent from a staging site'
+      )
+    ).toBe(true);
+  });
+
+  it("puts the names first, in linear time, when no body tag ever closes", () => {
+    const html = "<body ".repeat(20_000);
+    const started = performance.now();
+    const sent = toCatchAll({ ...envelope, html }, destination);
+    // A scan that searched again from each "<body" took seconds here.
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(sent.html.startsWith("<p>Sent from a staging site")).toBe(true);
+    expect(sent.html.endsWith(html)).toBe(true);
+  });
+
   it("keeps the sender, the reply address and the subject, and adds no text where there was none", () => {
     const sent = toCatchAll({ ...envelope, text: undefined }, destination);
     expect(sent).toMatchObject({

@@ -108,6 +108,24 @@ describe("a provider's test on a staging site", () => {
   });
 });
 
+describe("a test of the Log provider on a staging site with a test inbox", () => {
+  it("doesn't promise the test inbox, which Log never reaches", () => {
+    state.rule = {
+      environment: "staging",
+      route: "catch-all",
+      address: "qa@harborcafe.com",
+    };
+    render(
+      <SendTestPanel
+        provider={{ ...RESEND, type: "log" }}
+        providerLabel="Log (no delivery)"
+      />
+    );
+    expect(screen.queryByText(/email goes to qa@harborcafe\.com/)).toBeNull();
+    expect(screen.getByText("What is logged")).toBeTruthy();
+  });
+});
+
 describe("a provider's test on a production site", () => {
   it("reads as it always has", async () => {
     state.rule = { environment: "production", route: "normal" };

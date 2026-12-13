@@ -21,8 +21,10 @@
  *   server log by the log provider, which a send falls back to when no
  *   provider is set up, after the newest email that reached someone. In
  *   development the log provider is the intended setup and counts as sent,
- *   and so it does where the site's environment writes every email to the
- *   log (a staging site with no catch-all address runs in production mode).
+ *   and so it does on a site whose environment is not production: a local or
+ *   staging site writes email to the log by its rule, and a staging site
+ *   (which runs in production mode) may have done so before its catch-all
+ *   address was set.
  *
  * Emails that are only stuck while scheduled work is reported late or not
  * running (`readScheduledWorkState`, the one rule System health and its
@@ -327,8 +329,9 @@ async function readOutage(
   // In production an email the log provider took was written to the server
   // log and reached nobody: with no provider set up, every send goes there.
   // In development that is the intended setup, and it counts as sent; so it
-  // is where the site's environment writes every email to the log.
-  const logReachesNobody = isProductionRuntime() && !(await logIsTheRule());
+  // is on a site whose environment is not production.
+  const logReachesNobody =
+    isProductionRuntime() && !(await notAProductionSite());
   // Never earlier than the newest alert fixed whose delivery has left the
   // log: a delivery that ended an outage may be pruned from the delivery log
   // before the queue forgets the failures it ended, and they would then read
@@ -732,17 +735,19 @@ function floorAfterFixed(
 }
 
 /**
- * Whether the site's environment writes every email to the log
- * (`environments/catch-all/email-rule`), so the log is where it is meant to
- * go. Where the rule can't be read, it is taken not to, and the log reaches
- * nobody, as it does on any production site.
+ * Whether the site's environment is not production, so email the log took is
+ * where its rule sent it: every email on a local site, and on a staging site
+ * every email while no catch-all address was set. Asked of the environment,
+ * not of the rule in effect now, which can't tell what an email written to
+ * the log earlier was sent under. Where it can't be read, the site is taken
+ * for production, and the log reaches nobody.
  */
-async function logIsTheRule(): Promise<boolean> {
+async function notAProductionSite(): Promise<boolean> {
   try {
     const { siteEmailRule } = await import(
       "../environments/catch-all/email-rule"
     );
-    return (await siteEmailRule.now()).route === "log";
+    return (await siteEmailRule.now()).environment !== "production";
   } catch {
     return false;
   }

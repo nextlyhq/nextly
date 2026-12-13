@@ -86,6 +86,9 @@ afterEach(cleanup);
 describe("a template's test on a local site", () => {
   it("says email is written to the log, not to add a provider", () => {
     sendWith(LOCAL);
+    expect(screen.getByTestId("send-test-recipient").textContent).toBe(
+      "It will be written to the server log."
+    );
     expect(screen.getByRole("status").textContent).toBe(
       "This is a local site: email is written to the log."
     );
@@ -100,6 +103,9 @@ describe("a template's test on a local site", () => {
 describe("a template's test on a staging site", () => {
   it("says it goes to the test inbox, and to look there", () => {
     sendWith(STAGING);
+    expect(screen.getByTestId("send-test-recipient").textContent).toBe(
+      "It will be sent to the test inbox, qa@harborcafe.com, naming you."
+    );
     expect(screen.getByRole("status").textContent).toBe(
       "This is a staging site: email goes to qa@harborcafe.com."
     );
@@ -110,9 +116,34 @@ describe("a template's test on a staging site", () => {
   });
 });
 
+describe("a template's test on a staging site with no provider to send through", () => {
+  it("says nothing will be delivered, not that it went to the test inbox", () => {
+    // The site's rule names the test inbox, but with no provider set up the
+    // send falls back to the log, which delivers nothing.
+    sendWith({
+      ...STAGING,
+      provider: "Log (no delivery)",
+      type: "log",
+      delivers: false,
+    });
+    expect(screen.getByTestId("send-test-log").textContent).toMatch(
+      /Nothing will be delivered/
+    );
+    expect(screen.queryByText(/email goes to qa@harborcafe\.com/)).toBeNull();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.warning).toHaveBeenCalledWith(
+      "Test written to the server log",
+      expect.anything()
+    );
+  });
+});
+
 describe("a template's test on a production site", () => {
   it("reads as it always has", () => {
     sendWith({ provider: "Harbor SMTP", type: "smtp", delivers: true });
+    expect(screen.getByTestId("send-test-recipient").textContent).toBe(
+      "It will be sent to maria@harborcafe.com."
+    );
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.getByText("Harbor SMTP")).toBeTruthy();
     expect(toast.success).toHaveBeenCalledWith("Test email sent", {

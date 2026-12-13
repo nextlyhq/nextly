@@ -38,10 +38,20 @@ import type {
 // ============================================================
 
 /**
+ * Whether the site's rule is what explains where a test goes: always for a
+ * rule that writes to the log; for the test inbox, only where a provider
+ * reaches it.
+ */
+function ruleExplains(delivery: TestDelivery): boolean {
+  return delivery.rule?.route === "log" || delivery.delivers;
+}
+
+/**
  * Who will deliver the test, and a warning when that is nobody: the log
  * provider, which a site with no provider falls back to, writes the email to
  * the server log instead of sending it. Where the site's environment sends
- * every email otherwise than as addressed, that rule is what is said.
+ * every email otherwise than as addressed, that rule is what is said, unless
+ * no provider delivers: a test inbox reached through nobody gets nothing.
  */
 function DeliveryLine({
   delivery,
@@ -49,7 +59,9 @@ function DeliveryLine({
   delivery: TestDelivery | undefined;
 }): JSX.Element | null {
   if (!delivery) return null;
-  const ruleSentence = emailRuleSentence(delivery.rule);
+  const ruleSentence = ruleExplains(delivery)
+    ? emailRuleSentence(delivery.rule)
+    : null;
   if (ruleSentence !== null) {
     return (
       <Alert variant="info" role="status" data-testid="send-test-rule">
@@ -133,7 +145,7 @@ function afterTest(
       close: true,
     };
   }
-  if (res.delivery?.rule) return ruleToast(res.delivery.rule);
+  if (res.delivery?.rule?.route === "log") return ruleToast(res.delivery.rule);
   if (res.delivery && !res.delivery.delivers) {
     return {
       level: "warning",
@@ -142,6 +154,48 @@ function afterTest(
       close: true,
     };
   }
+  return sentToast(res.delivery, address);
+}
+
+/**
+ * Where the test goes, as the site's rule sends it: the server log, the test
+ * inbox (naming the person, where a provider reaches it), else the person's
+ * own address.
+ */
+function TestDestination({
+  delivery,
+  address,
+}: {
+  delivery: TestDelivery | undefined;
+  address: string | undefined;
+}): JSX.Element {
+  const rule = delivery?.rule;
+  if (rule?.route === "log") return <>It will be written to the server log.</>;
+  if (rule?.route === "catch-all" && delivery?.delivers) {
+    return (
+      <>
+        It will be sent to the test inbox, <strong>{rule.address}</strong>,
+        naming you.
+      </>
+    );
+  }
+  return (
+    <>
+      It will be sent to{" "}
+      <strong>{address ?? "your account's email address"}</strong>.
+    </>
+  );
+}
+
+/**
+ * What a test that reached a provider says: the test inbox under a rule that
+ * sends there, else the address it went to.
+ */
+function sentToast(
+  delivery: TestDelivery | undefined,
+  address: string | undefined
+): TestToast {
+  if (delivery?.rule) return ruleToast(delivery.rule);
   return {
     level: "success",
     title: "Test email sent",
@@ -217,8 +271,10 @@ export function SendTestDialog({
         </DialogHeader>
         <div className="space-y-4">
           <p className="text-sm" data-testid="send-test-recipient">
-            It will be sent to{" "}
-            <strong>{address ?? "your account's email address"}</strong>.
+            <TestDestination
+              delivery={target.data?.delivery}
+              address={address}
+            />
           </p>
           <DeliveryLine delivery={target.data?.delivery} />
           <DialogFooter>

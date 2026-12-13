@@ -48,11 +48,14 @@ const logger = {
 } as unknown as Logger;
 
 let calls: Sent[];
+/** The id the capturing provider answers with. */
+let messageId: string;
 let lines: string[];
 let recorded: EmailDeliveryInput[];
 
 beforeEach(() => {
   calls = [];
+  messageId = "<m1@mx.test>";
   lines = [];
   recorded = [];
   resetFilterRegistry();
@@ -68,7 +71,7 @@ beforeEach(() => {
         maxToPerMessage: 50,
         send: options => {
           calls.push(options);
-          return Promise.resolve({ success: true, messageId: "<m1@mx.test>" });
+          return Promise.resolve({ success: true, messageId });
         },
       }),
     })
@@ -100,7 +103,13 @@ const DEFAULT_PROVIDER = {
 function service(rule?: EmailRule | (() => Promise<EmailRule>)): EmailService {
   const providerService = {
     getDefaultProviderDecrypted: vi.fn().mockResolvedValue(DEFAULT_PROVIDER),
-    getProviderDecrypted: vi.fn().mockResolvedValue(DEFAULT_PROVIDER),
+    // A provider named by id is found only while it exists: one gone since
+    // can't be read, as a deleted provider's id can't.
+    getProviderDecrypted: vi.fn((id: string) =>
+      id === DEFAULT_PROVIDER.id
+        ? Promise.resolve(DEFAULT_PROVIDER)
+        : Promise.reject(new Error(`no provider ${id}`))
+    ),
   } as unknown as EmailProviderService;
   const deliveries = {
     recordAll: (rows: EmailDeliveryInput[]) => {
@@ -173,13 +182,21 @@ describe("a send on a local site", () => {
   });
 
   it("is written to the log even when a provider it names can't be used here", async () => {
-    const local = service(LOCAL);
-    const result = await local.send({
+    const result = await service(LOCAL).send({
       ...ORDER,
       providerId: "provider-gone",
     });
     expect(result.success).toBe(true);
     expect(calls).toEqual([]);
+    expect(result.messageId).toMatch(/^log-/);
+  });
+
+  it("refuses a send naming a provider that can't be used, where the site sends as addressed", async () => {
+    // The control: the same send on a production site reaches the lookup,
+    // and its failure is the caller's.
+    await expect(
+      service(PRODUCTION).send({ ...ORDER, providerId: "provider-gone" })
+    ).rejects.toThrow("no provider provider-gone");
   });
 });
 
@@ -197,6 +214,14 @@ describe("a send on a staging site", () => {
       "To: alice@customer.example, bob@customer.example\nCc: carol@customer.example\nBcc: dan@customer.example"
     );
     expect(sent.html).toContain("Sent from a staging site to its test inbox.");
+  });
+
+  it("keeps no provider id that carries a recipient the message names", async () => {
+    messageId = "<delivery-alice@customer.example>";
+    const result = await service(STAGING).send(ORDER);
+    expect(result.success).toBe(true);
+    expect(result.messageId).toBeUndefined();
+    expect(recorded.map(row => row.messageId)).toEqual([null]);
   });
 
   it("records the catch-all address as the one recipient, through the site's provider", async () => {

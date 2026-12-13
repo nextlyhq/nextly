@@ -352,6 +352,20 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
+    it("a staging site that sets its catch-all address later still raises nothing for what it wrote to the log before", async () => {
+      const { t } = await site(dialect, "staging");
+      await t.nextly.email.queue(ORDER);
+      await setCatchAllAddress(
+        t.getService("metaService") as unknown as MetaService,
+        CATCH_ALL
+      );
+
+      vi.stubEnv("NODE_ENV", "production");
+      expect(await readEmailSending({ adapter: t.adapter })).toMatchObject({
+        notSending: false,
+      });
+    });
+
     it("a production site with no provider still reads what goes only to the log as not sending", async () => {
       const { t } = await site(dialect, "production", { provider: false });
       await t.nextly.email.queue(ORDER);

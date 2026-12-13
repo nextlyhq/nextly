@@ -332,6 +332,19 @@ function envelopeUnder(
     : envelope;
 }
 
+/**
+ * The mailboxes a message sent in place of `addressed` names in its body
+ * (`envelopeUnder`), or none for one that went as addressed.
+ */
+function namedRecipientsOf(
+  sent: SendEnvelope,
+  addressed: SendEnvelope
+): string[] {
+  return sent === addressed
+    ? []
+    : recipientsOf(addressed).map(({ address }) => mailboxOf(address));
+}
+
 /** Who delivers a send through `provider`, under `rule`. */
 function testDeliveryOf(
   provider: { providerName: string; providerType: string },
@@ -392,6 +405,12 @@ interface DispatchContext {
   templateVersion?: DeliveryTemplateVersion;
   /** The send's secrets, blanked out of a provider's failure wherever it is written. */
   secrets: readonly string[];
+  /**
+   * The recipients a message sent to a catch-all address names in its body,
+   * where they are no longer among its own: a provider's id is checked
+   * against them as against its recipients.
+   */
+  namedRecipients: readonly string[];
   /** The queued email this send is an attempt of. */
   queuedId?: string;
   person: PrincipalRef | null;
@@ -1541,6 +1560,7 @@ export class EmailService extends BaseService {
         (options.templateSlug === undefined ? "none" : undefined),
       queuedId: this.queuedAttempt,
       secrets: this.sendingSecrets,
+      namedRecipients: namedRecipientsOf(envelope, addressed),
       person,
       resolvedAttachments,
       keyed: claimed?.keyed,
@@ -1949,7 +1969,10 @@ export class EmailService extends BaseService {
     const safeMessageId = isRecognisedMessageId(result.messageId)
       ? messageIdWithoutRecipients(
           result.messageId,
-          recipients.map(recipient => recipient.to),
+          [
+            ...recipients.map(recipient => recipient.to),
+            ...context.namedRecipients,
+          ],
           (context.resolvedAttachments ?? []).map(
             attachment => attachment.filename
           )

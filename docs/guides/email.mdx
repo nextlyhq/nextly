@@ -201,8 +201,9 @@ What the screens say:
   "(staging site)".
 - The log line names the site: `[nextly/email] message written to the log (local site):`. It is
   masked as every log line is (below).
-- "Email isn't sending" is not raised for email a local or staging site writes to the log on
-  purpose. On a production site, email that reaches only the log still raises it.
+- "Email isn't sending" is not raised for email a local or staging site writes to the log, even
+  one a staging site wrote there before its test inbox was set. On a production site, email that
+  reaches only the log still raises it.
 
 A [held](/docs/environments/held-mode) site keeps every email unsent, whatever its environment.
 
