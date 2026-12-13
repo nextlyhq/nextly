@@ -213,7 +213,12 @@ const DeliveryDetailContent: React.FC<{
             </MetaRow>
             <MetaRow label="Last response">
               {delivery.lastStatusCode === null ? (
-                "Not yet attempted"
+                // Never "yet" for one that will not be sent.
+                notSent !== undefined ? (
+                  "None: it was not sent"
+                ) : (
+                  "Not yet attempted"
+                )
               ) : (
                 <span className="tabular-nums">
                   {formatStatusCode(delivery.lastStatusCode)} ·{" "}
@@ -266,7 +271,9 @@ const DeliveryDetailContent: React.FC<{
         )}
         {attempts.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            No attempts have been recorded yet.
+            {notSent !== undefined
+              ? "None: it was not sent."
+              : "No attempts have been recorded yet."}
           </p>
         ) : (
           <ol className="space-y-3">

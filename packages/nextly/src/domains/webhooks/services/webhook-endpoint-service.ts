@@ -839,13 +839,12 @@ export class WebhookEndpointService extends BaseService {
     const before = await this.liveRow(id);
     if (before === null) throw this.notFound(id);
     const counted = await this.missedCountOfRow(before);
+    // Asked before the change too, for the same reason.
+    const rule = await this.ruleNow();
     const result = await change();
     const after = await this.liveRow(id);
     if (after === null) throw this.notFound(id);
-    return {
-      result,
-      endpoint: this.withSwitchedOff(after, counted, await this.ruleNow()),
-    };
+    return { result, endpoint: this.withSwitchedOff(after, counted, rule) };
   }
 
   /**
@@ -911,6 +910,9 @@ export class WebhookEndpointService extends BaseService {
     actor?: RequestActor | null
   ): Promise<CreatedWebhookEndpoint> {
     await this.assertDeliverableUrl(input.url);
+    // Asked before anything is written: an answer that fails after the
+    // write would lose the secret this call hands over once.
+    const rule = await this.ruleNow();
 
     const secret = generateWebhookSecret();
     const now = new Date();
@@ -954,10 +956,7 @@ export class WebhookEndpointService extends BaseService {
     await this.refreshRecordingGate();
 
     // A new endpoint starts with its staging switch off.
-    return {
-      endpoint: this.toSummary(row, await this.ruleNow()),
-      secret,
-    };
+    return { endpoint: this.toSummary(row, rule), secret };
   }
 
   /** Every registered endpoint, newest first. */

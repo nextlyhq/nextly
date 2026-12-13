@@ -61,7 +61,7 @@ import {
 } from "../endpoint-registry";
 import { fanOutDueEvents } from "../fan-out";
 import { resetWebhookActivation } from "../recording-activation";
-import type { WebhookEndpointService } from "../services/webhook-endpoint-service";
+import { WebhookEndpointService } from "../services/webhook-endpoint-service";
 
 const POSTS = defineCollection({
   slug: "wbe_posts",
@@ -147,6 +147,12 @@ describe.each(getConfiguredTestDialects())(
 
     /** An entry created, as a person publishing one records its event. */
     async function newEntry(t: TestNextly, title: string): Promise<void> {
+      // Made in the second after the webhooks were. MySQL keeps whole
+      // seconds and rounds, so a webhook made at .7 of a second is stored
+      // at the next one, and fan-out sends it no event from before then.
+      await new Promise(resolve =>
+        setTimeout(resolve, 1000 - (Date.now() % 1000) + 10)
+      );
       await t.nextly.create({ collection: "wbe_posts", data: { title } });
     }
 
@@ -287,6 +293,26 @@ describe.each(getConfiguredTestDialects())(
           attemptCount: 0,
         },
       ]);
+    });
+
+    it("writes no webhook when the site's environment can't be decided", async () => {
+      const t = await site("staging");
+      const undecided = new WebhookEndpointService(
+        t.adapter as never,
+        consoleLogger,
+        undefined,
+        { now: () => Promise.reject(new Error("no environment")) }
+      );
+
+      await expect(
+        undecided.createEndpoint(
+          { name: "Orders", url: ORDERS, eventTypes: ["entry.created"] },
+          null,
+          PERSON
+        )
+      ).rejects.toThrow("no environment");
+      // Refused before the write: no endpoint whose secret nobody was shown.
+      expect(await endpoints(t).listEndpoints()).toEqual([]);
     });
 
     /** A database of the test's own, which sites are booted on in turn. */

@@ -241,10 +241,18 @@ function DeliveryStatusCell({
 }): React.ReactElement {
   const reason = notSentReason(row);
   if (reason === undefined) return <DeliveryStatusBadge status={row.status} />;
+  // Each line follows the cell's own alignment: left in the table, right in
+  // the narrow screen's cards.
   return (
-    <div className="flex flex-col items-start gap-1">
-      <DeliveryStatusBadge status={row.status} />
-      <span className="max-w-64 text-xs text-muted-foreground">{reason}</span>
+    <div className="space-y-1">
+      <div>
+        <DeliveryStatusBadge status={row.status} />
+      </div>
+      <div>
+        <span className="inline-block max-w-64 text-xs text-muted-foreground">
+          {reason}
+        </span>
+      </div>
     </div>
   );
 }

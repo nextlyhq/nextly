@@ -111,6 +111,10 @@ describe("DeliveryDetailContent", () => {
       screen.getByText("Webhooks are off on local sites")
     ).toBeInTheDocument();
     expect(screen.queryByText("Last error")).not.toBeInTheDocument();
+    // Nothing reads as waiting for an attempt that will not come.
+    expect(screen.getByText("None: it was not sent")).toBeInTheDocument();
+    expect(screen.getByText("None: it was not sent.")).toBeInTheDocument();
+    expect(screen.queryByText(/yet/)).not.toBeInTheDocument();
   });
 
   it("scopes the attempt counter to the current cycle without hiding prior history", () => {

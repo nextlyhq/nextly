@@ -323,6 +323,41 @@ A `2xx` response counts as delivered. A `429` or any `5xx` is retried. Other `4x
 responses are not retried, because a receiver rejecting the request as malformed will
 reject it again.
 
+## By environment
+
+What a site sends depends on its [environment](/docs/environments) (`@experimental`), so a copy
+of your site can't call the systems production calls:
+
+| Environment  | What is sent                                                                                                                    |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| `local`      | Nothing. Each delivery is recorded as **Not sent**: "Not sent: webhooks are off on local sites".                                |
+| `staging`    | Only the webhooks switched on for this site. Every webhook starts off, and the others' deliveries are recorded as **Not sent**. |
+| `production` | Every webhook, as described above.                                                                                              |
+
+A Vercel preview deployment is a staging site. A [held](/docs/environments/held-mode) site sends
+nothing, whatever its environment.
+
+On a staging site, a webhook's page has a **Send from this staging site** switch, off until a
+person turns it on and saves. Changing it needs `update-settings` as well as `update-webhooks`,
+and each change is recorded in the [Activity log](/docs/audit-log) with who made it, before and
+after. The switch belongs to the site that set it:
+
+- Only a staging site can set it. A production site can't, so a copy of a production database
+  arrives on staging with every switch off and sends nothing until someone chooses what to send.
+- It never leaves in an export or a copy to another site; this site's own backups keep it.
+- Turning it on sends what happens from then on. A delivery already recorded as not sent stays
+  so; **Redeliver** on its page sends it, once the switch is on.
+
+**Send test** on a webhook's page still sends its sample event on any site: a person starts it,
+and it carries none of the site's data.
+
+Over the API, `PATCH /api/webhooks/{id}` takes `sendFromStaging: true | false`, and a read of an
+endpoint returns `sendFromStaging`: `true` or `false` on a staging site, `null` elsewhere.
+
+Upgrading to the release that adds the switch, `nextly migrate` adds it, off, to every webhook you
+already have; until it has run, a staging site reads every switch as off. A site run with
+`next dev` on a database on its own machine is `local`, so its webhooks stop sending.
+
 ## An endpoint that keeps failing
 
 A delivery **fails for good** when its retries run out, when the receiver refuses it with a
@@ -473,11 +508,13 @@ notice while it needs you:
 ## Delivery history
 
 Deliveries are recorded so you can see what was sent, what came back and how many attempts
-it took. That history is trimmed on a schedule — see
-[retention](/docs/webhooks/retention).
+it took. A delivery the site's environment kept from being sent shows as **Not sent**, with
+the reason beneath it; it is finished, like one that failed, and makes no request. That
+history is trimmed on a schedule — see [retention](/docs/webhooks/retention).
 
 ## Related
 
 - [Retention](/docs/webhooks/retention) — how long delivery history is kept
+- [Safety defaults](/docs/environments/safety-defaults) — what each environment sends
 - [Background jobs](/docs/jobs) — work that runs outside the request
 - [ISR caching](/docs/guides/isr-caching) — updating your own pages on a change

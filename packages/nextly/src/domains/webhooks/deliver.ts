@@ -270,7 +270,8 @@ export interface DeliverResult {
   abandoned: number;
   /**
    * Deliveries the site's environment kept from being sent, recorded as not
-   * sent with the reason. Absent from a round that attempted nothing.
+   * sent with the reason. Every delivery pass gives it; absent only from a
+   * round that ran none, as a held site's.
    */
   notSent?: number;
 }
