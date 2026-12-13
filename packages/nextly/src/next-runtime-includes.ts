@@ -151,9 +151,11 @@ const DATABASE_TRACING_INCLUDES = [
   "./node_modules/@nextlyhq/adapter-sqlite/**/*",
   "./node_modules/@nextlyhq/adapter-drizzle/**/*",
   "./node_modules/drizzle-orm/**/*",
-  // The PostgreSQL and MySQL adapters' optional peer, imported at connect on
-  // Vercel to attach their pool; matches nothing in an app without it.
-  "./node_modules/@vercel/functions/**/*",
+  // Not `@vercel/functions`, the PostgreSQL and MySQL adapters' optional peer:
+  // their import of it is a plain literal the build traces, which ships its
+  // pool-attaching files from the adapter's own resolution. A glob here would
+  // copy the whole package into every function, and gave an app that is not
+  // wrapped in `withNextly` nothing (scripts/adapter-vercel-trace-app.mjs).
 ];
 
 /**
