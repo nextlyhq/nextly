@@ -211,7 +211,7 @@ describe("create-nextly-app without a terminal", () => {
     const manifest = JSON.stringify({
       name: "app",
       dependencies: {
-        next: "^16.4.1",
+        next: "^16.5.1",
         react: "^19.3.0",
         "react-dom": "^19.3.0",
       },
@@ -243,7 +243,7 @@ describe("create-nextly-app without a terminal", () => {
       name: "app",
       packageManager: "yarn@4.9.2",
       dependencies: {
-        next: "^16.4.1",
+        next: "^16.5.1",
         react: "^19.3.0",
         "react-dom": "^19.3.0",
       },
@@ -277,7 +277,7 @@ describe("create-nextly-app without a terminal", () => {
       JSON.stringify({
         name: "app",
         dependencies: {
-          next: "^16.4.1",
+          next: "^16.5.1",
           react: "^19.3.0",
           "react-dom": "^19.3.0",
         },
@@ -346,7 +346,7 @@ describe("create-nextly-app without a terminal", () => {
       JSON.stringify({
         name: "app",
         dependencies: {
-          next: "^16.4.1",
+          next: "^16.5.1",
           react: "^19.3.0",
           "react-dom": "^19.3.0",
         },
@@ -373,7 +373,7 @@ describe("create-nextly-app without a terminal", () => {
       name: "app",
       packageManager: "pnpm@10.18.0",
       dependencies: {
-        next: "^16.4.1",
+        next: "^16.5.1",
         react: "^19.3.0",
         "react-dom": "^19.3.0",
       },

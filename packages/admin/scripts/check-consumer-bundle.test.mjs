@@ -25,6 +25,7 @@ import {
   developmentTexts,
   lexicalDevelopmentTexts,
   mappedSegments,
+  mapSources,
   outputIds,
   readChunk,
   partOf,
@@ -117,10 +118,75 @@ describe("mappedSegments", () => {
       ]
     );
     expect(mappedSegments(code, map)).toEqual([
-      { at: 1, source: 0 },
-      { at: 4, source: 1 },
-      { at: 8, source: 0 },
+      { at: 1, source: "one" },
+      { at: 4, source: "two" },
+      { at: 8, source: "one" },
     ]);
+  });
+
+  // Turbopack writes an index map since Next.js 16.5: a plain map per module,
+  // each at the offset its module starts. The same placements written as one
+  // plain map and as two sections must read the same. The first section starts
+  // mid-line, so its first line counts from that column and its second from
+  // the start of the line; the second section starts a line of its own.
+  it("reads an index map's sections at their offsets, as the same plain map reads", () => {
+    const code = "xxAB\nCD\nEF";
+    const plain = mapFor(
+      code,
+      ["one", "two"],
+      [
+        [2, 0],
+        [3, 0],
+        [6, 0],
+        [9, 1],
+      ]
+    );
+    const index = {
+      version: 3,
+      sources: [],
+      sections: [
+        {
+          offset: { line: 0, column: 2 },
+          map: mapFor(
+            "AB\nCD\n",
+            ["one"],
+            [
+              [0, 0],
+              [1, 0],
+              [4, 0],
+            ]
+          ),
+        },
+        {
+          offset: { line: 2, column: 0 },
+          map: mapFor("EF", ["two"], [[1, 0]]),
+        },
+      ],
+    };
+    const expected = [
+      { at: 2, source: "one" },
+      { at: 3, source: "one" },
+      { at: 6, source: "one" },
+      { at: 9, source: "two" },
+    ];
+    expect(mappedSegments(code, plain)).toEqual(expected);
+    expect(mappedSegments(code, index)).toEqual(expected);
+    // An index map names no sources of its own: they are its sections'.
+    expect(mapSources(index)).toEqual(["one", "two"]);
+    expect(mapSources(plain)).toEqual(["one", "two"]);
+  });
+
+  it("refuses a section that is an index map itself", () => {
+    const nested = {
+      version: 3,
+      sections: [
+        {
+          offset: { line: 0, column: 0 },
+          map: { version: 3, sections: [] },
+        },
+      ],
+    };
+    expect(() => mappedSegments("x", nested)).toThrow(/index map itself/);
   });
 });
 

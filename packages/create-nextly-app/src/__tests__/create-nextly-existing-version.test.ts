@@ -113,7 +113,7 @@ async function withPackageJson(nextly?: string, dir = app) {
     JSON.stringify(
       {
         name: "app",
-        dependencies: { next: "16.4.2", ...(nextly ? { nextly } : {}) },
+        dependencies: { next: "16.5.1", ...(nextly ? { nextly } : {}) },
       },
       null,
       2
@@ -171,7 +171,7 @@ describe("an existing app with Nextly at another version", () => {
           path.join(app, "package.json"),
           JSON.stringify({
             name: "app",
-            dependencies: { next: "16.4.2", nextly: release },
+            dependencies: { next: "16.5.1", nextly: release },
             optionalDependencies: { nextly: "0.0.1" },
           })
         ),

@@ -43,7 +43,7 @@
     "@nextlyhq/ui": "workspace:^",
     "@tanstack/react-query": ">=5.0.0",
     "lucide-react": ">=0.400.0",
-    "next": "^16.4.1",
+    "next": "^16.5.1",
     "nextly": "0.0.2-alpha.87",
     "react": "^19.3.0"
   },
