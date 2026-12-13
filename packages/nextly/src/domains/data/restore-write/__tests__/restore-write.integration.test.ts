@@ -30,6 +30,7 @@ import {
   repeater,
   text,
 } from "../../../../config";
+import { seedBuilderCollection } from "../../../../plugins/__tests__/seed-builder-entity";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -41,6 +42,7 @@ import type {
   RevalidationIntent,
 } from "../../../../revalidation/types";
 import { CONTENT_EVENTS_TABLE } from "../../../../schemas/content-events/types";
+import { registerFieldFunctions } from "../../../../shared/lib/field-level-registry";
 import { VERSIONS_TABLE } from "../../../../schemas/versions/types";
 import { collectionTableName } from "../../../collections/services/collection-utils";
 import { prepareRestore, restoreEntry } from "../restore-entry";
@@ -77,6 +79,13 @@ const SEO = "rw_seo";
 const SITE = "rw_site";
 // A Single whose only translated content is a field group.
 const BANNER = "rw_banner";
+// A collection and a Single with a lifecycle, which keep no working drafts.
+const NOTES = "rw_notes";
+const NOTICE = "rw_notice";
+// Collections made in the Schema Builder, linked many-to-many through a
+// table of their own.
+const TOPICS = "rw_topics";
+const STORIES = "rw_stories";
 const LANGUAGES = { locales: ["en", "de"], defaultLocale: "en" };
 
 /** The run, for the site's first person: its super-admin. */
@@ -129,10 +138,21 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
           number({ name: "priority", defaultValue: 5 }),
           // Set when an instance is made, and never changed by an update.
           number({ name: "fixed", access: { update: () => false } }),
+          // The same, kept per language.
+          text({
+            name: "pinned",
+            localized: true,
+            access: { update: () => false },
+          }),
         ],
       }),
     ],
     singles: [
+      defineSingle({
+        slug: NOTICE,
+        status: true,
+        fields: [text({ name: "message" })],
+      }),
       defineSingle({
         slug: BANNER,
         localized: true,
@@ -174,6 +194,11 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
       }),
     ],
     collections: [
+      defineCollection({
+        slug: NOTES,
+        status: true,
+        fields: [text({ name: "title" })],
+      }),
       defineCollection({
         slug: POSTS,
         localized: true,
@@ -227,6 +252,14 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
           group({
             name: "promo",
             fields: [fieldGroup({ name: "card", component: SEO })],
+          }),
+          // A group whose own rule refuses an update that leaves it empty.
+          group({
+            name: "box",
+            access: {
+              update: ({ data }) => data?.box !== null,
+            },
+            fields: [text({ name: "label" })],
           }),
           // A group holding a value no update may change beside one any may.
           group({
@@ -481,6 +514,30 @@ function snapshotOf(row: Record<string, unknown>): Record<string, unknown> {
   return (
     typeof row.snapshot === "string" ? JSON.parse(row.snapshot) : row.snapshot
   ) as Record<string, unknown>;
+}
+
+/**
+ * The snapshot a language's working draft is based on: the version its base
+ * pin names; null where it has none.
+ */
+async function draftBaseOf(
+  t: TestNextly,
+  id: string,
+  locale: string
+): Promise<Record<string, unknown> | null> {
+  const pins = await t.adapter.select<Record<string, unknown>>(
+    "nextly_version_pins",
+    { where: { and: [{ column: "entryId", op: "=", value: id }] } }
+  );
+  const pin = pins.find(
+    row =>
+      row.holder === "shared-publish-base" && row.slot === `pending:${locale}`
+  );
+  if (!pin) return null;
+  const version = (await versionRowsOf(t, id)).find(
+    row => Number(row.versionNo) === Number(pin.versionNo)
+  );
+  return version ? snapshotOf(version) : null;
 }
 
 /** The languages (null for the shared one) a document holds a working draft in. */
@@ -1694,10 +1751,14 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       data: { headline: "Pending", _overwrite: true },
     });
     expect((await draftLocalesOf(t, id)).length).toBeGreaterThan(0);
+    // The change's base: the version it began over.
+    expect(await draftBaseOf(t, id, "en")).toMatchObject({ year: 2024 });
 
     expect(await restore(t, single)).toEqual({ restored: true, id });
 
     expect(await draftLocalesOf(t, id)).toEqual([]);
+    // Its base goes with it.
+    expect(await draftBaseOf(t, id, "en")).toBeNull();
     expect(
       (await versionRowsOf(t, id)).some(
         row =>
@@ -1947,6 +2008,575 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(await restoredInTransaction(single)).toEqual([]);
     expect(spy.tags).toContain(`nextly:single:${SITE}`);
   });
+
+  it("refuses a working draft where the target keeps none, for an entry and a Single", async () => {
+    const t = await boot(dialect);
+    const draft = {
+      locale: null,
+      snapshot: { title: "Pending" },
+      createdBy: null,
+      createdAt: at("2024-02-01T08:00:00.000Z"),
+      updatedAt: at("2024-02-02T08:00:00.000Z"),
+    };
+    const noteId = "8a9b0c1d-2e3f-4a5b-9c6d-7e8f9a0b1c2a";
+    const { versions: _none, ...base } = postInTwoLanguages(noteId);
+    const note: RestoredEntry = {
+      ...base,
+      slug: NOTES,
+      values: { slug: "note" },
+      languages: {
+        en: { ...base.languages.en, status: null, values: { title: "Note" } },
+        de: { ...base.languages.de, status: null, values: { title: "Notiz" } },
+      },
+    };
+    const noticeId = "9b0c1d2e-3f4a-4b5c-8d6e-8f9a0b1c2d3b";
+    const { createdBy: _author, ...unowned } = base;
+    const notice: RestoredEntry = {
+      ...unowned,
+      id: noticeId,
+      kind: "single",
+      slug: NOTICE,
+      values: { title: "Notice", slug: NOTICE },
+      languages: {
+        en: {
+          ...base.languages.en,
+          status: null,
+          values: { message: "Hello" },
+        },
+        de: {
+          ...base.languages.de,
+          status: null,
+          values: { message: "Hallo" },
+        },
+      },
+    };
+    const refusedDraft = {
+      restored: false,
+      issues: [
+        expect.objectContaining({ path: "workingDrafts", code: "NOT_HELD" }),
+      ],
+    };
+
+    expect(await restore(t, { ...note, workingDrafts: [draft] })).toMatchObject(
+      refusedDraft
+    );
+    expect(
+      await restore(t, { ...notice, workingDrafts: [draft] })
+    ).toMatchObject(refusedDraft);
+    // The controls: without the draft, each is written.
+    expect(await restore(t, note)).toEqual({ restored: true, id: noteId });
+    expect(await restore(t, notice)).toEqual({ restored: true, id: noticeId });
+  });
+
+  it("judges a group's own rule on what the restore writes, nothing where it gives nothing", async () => {
+    const t = await boot(dialect);
+    const id = "0c1d2e3f-4a5b-4c6d-9e7f-9a0b1c2d3e4c";
+    const base = postInTwoLanguages(id);
+    const withBox = (box?: unknown): RestoredEntry => ({
+      ...base,
+      values: box === undefined ? base.values : { ...base.values, box },
+    });
+    expect(await restore(t, withBox({ label: "Kept" }))).toEqual({
+      restored: true,
+      id,
+    });
+    // An empty group, which the rule allows.
+    expect(await restore(t, withBox({}))).toEqual({ restored: true, id });
+
+    // Given as nothing, or left out, the group is written as nothing, which
+    // the rule refuses.
+    for (const box of [null, undefined]) {
+      expect(await restore(t, withBox(box))).toMatchObject({
+        restored: false,
+        issues: ["en", "de"].map(locale => ({
+          path: "box",
+          code: "FIELD_NOT_WRITABLE",
+          locale,
+        })),
+      });
+    }
+  });
+
+  it("takes the fields a Single's running configuration declares over an older registry row", async () => {
+    const t = await boot(dialect);
+    const id = "1d2e3f4a-5b6c-4d7e-8f9a-0b1c2d3e4f5d";
+    const base = postInTwoLanguages(id);
+    const { createdBy: _author, versions: _none, ...rest } = base;
+    const single: RestoredEntry = {
+      ...rest,
+      kind: "single",
+      slug: SITE,
+      values: { title: "Site", slug: SITE, year: 2024 },
+      languages: {
+        en: { ...base.languages.en, values: { headline: "Welcome" } },
+        de: { ...base.languages.de, values: { headline: "Willkommen" } },
+      },
+    };
+    type Registry = {
+      getSingleBySlug(
+        slug: string,
+        executor?: unknown
+      ): Promise<{ fields: { name?: string }[] } | null>;
+    };
+    const registry = t.getService(
+      "singleRegistryService" as never
+    ) as unknown as Registry;
+    const read = registry.getSingleBySlug.bind(registry);
+    // The registry row an earlier build wrote, before `headline` was declared:
+    // a production start writes no registry row.
+    const older = vi
+      .spyOn(registry, "getSingleBySlug")
+      .mockImplementation(async (slug, executor) => {
+        const record = await read(slug, executor);
+        return record && slug === SITE
+          ? {
+              ...record,
+              fields: record.fields.filter(field => field.name !== "headline"),
+            }
+          : record;
+      });
+    try {
+      expect(await restore(t, single)).toEqual({ restored: true, id });
+    } finally {
+      older.mockRestore();
+    }
+    expect(
+      await t.nextly.findSingle({ slug: SITE, locale: "de" })
+    ).toMatchObject({ headline: "Willkommen" });
+  });
+
+  it("refuses to drop a language whose field-group values no update may change", async () => {
+    const t = await boot(dialect);
+    const id = "2e3f4a5b-6c7d-4e8f-9a0b-1c2d3e4f5a6e";
+    const base = postInTwoLanguages(id);
+    const instance = "3f4a5b6c-7d8e-4f9a-8b0c-2d3e4f5a6b7f";
+    const pinned: RestoredEntry = {
+      ...base,
+      values: { ...base.values, seo: { id: instance, weight: 1 } },
+      languages: {
+        en: {
+          ...base.languages.en,
+          values: {
+            title: "Hello",
+            seo: { metaTitle: "Hello SEO", pinned: "Fixed" },
+          },
+        },
+        de: {
+          ...base.languages.de,
+          values: {
+            title: "Hallo",
+            seo: { metaTitle: "Hallo SEO", pinned: "Fest" },
+          },
+        },
+      },
+    };
+    expect(await restore(t, pinned)).toEqual({ restored: true, id });
+
+    expect(
+      await restore(t, { ...pinned, languages: { en: pinned.languages.en } })
+    ).toMatchObject({
+      restored: false,
+      issues: [
+        { path: "seo.pinned", code: "FIELD_NOT_WRITABLE", locale: "de" },
+      ],
+    });
+    expect(
+      await t.nextly.findByID({ collection: POSTS, id, locale: "de" })
+    ).toMatchObject({ seo: { pinned: "Fest" } });
+  });
+
+  it("refuses to drop a language of a Single with no translation table whose field-group values no update may change", async () => {
+    const t = await boot(dialect);
+    const id = "4a5b6c7d-8e9f-4a0b-9c1d-3e4f5a6b7c80";
+    const base = postInTwoLanguages(id);
+    const { createdBy: _author, versions: _none, ...rest } = base;
+    const banner: RestoredEntry = {
+      ...rest,
+      kind: "single",
+      slug: BANNER,
+      status: null,
+      firstPublishedAt: null,
+      values: { title: "Banner", slug: BANNER, rank: 1, seo: { weight: 2 } },
+      languages: {
+        en: {
+          ...base.languages.en,
+          status: null,
+          values: { seo: { metaTitle: "Hello" } },
+        },
+        de: {
+          ...base.languages.de,
+          status: null,
+          values: { seo: { metaTitle: "Hallo" } },
+        },
+      },
+    };
+    expect(await restore(t, banner)).toEqual({ restored: true, id });
+    const held = (await t.nextly.findSingle({
+      slug: BANNER,
+      locale: "de",
+    })) as {
+      seo: { id: string };
+    };
+    // A value no person's save may change, set in German by a trusted write.
+    await t.nextly.updateSingle({
+      slug: BANNER,
+      locale: "de",
+      data: {
+        seo: { id: held.seo.id, weight: 2, metaTitle: "Hallo", pinned: "Fest" },
+        _overwrite: true,
+      },
+    });
+    expect(
+      await t.nextly.findSingle({ slug: BANNER, locale: "de" })
+    ).toMatchObject({ seo: { pinned: "Fest" } });
+
+    expect(
+      await restore(t, {
+        ...banner,
+        values: { ...banner.values, seo: { id: held.seo.id, weight: 2 } },
+        languages: { en: banner.languages.en },
+      })
+    ).toMatchObject({
+      restored: false,
+      issues: [
+        { path: "seo.pinned", code: "FIELD_NOT_WRITABLE", locale: "de" },
+      ],
+    });
+  });
+
+  it("refuses to remove many-to-many links no update may change", async () => {
+    const t = await boot(dialect);
+    await seedBuilderCollection(t.adapter, {
+      slug: TOPICS,
+      fields: [{ name: "name", type: "text" }],
+    });
+    const topics = {
+      name: "topics",
+      type: "relationship",
+      options: { relationType: "manyToMany", target: TOPICS },
+    };
+    await seedBuilderCollection(t.adapter, { slug: STORIES, fields: [topics] });
+    // Set when a story is made, and never changed by an update.
+    registerFieldFunctions("collection", STORIES, [
+      { ...topics, access: { update: () => false } },
+    ]);
+    const topicIds: string[] = [];
+    for (const name of ["Alpha", "Beta"]) {
+      const created = (await t.nextly.create({
+        collection: TOPICS,
+        data: { title: name, slug: name.toLowerCase(), name },
+      } as never)) as unknown as { item: { id: unknown } };
+      topicIds.push(String(created.item.id));
+    }
+    const id = "5b6c7d8e-9f0a-4b1c-8d2e-4f5a6b7c8d91";
+    const { versions: _none, ...base } = postInTwoLanguages(id);
+    const story: RestoredEntry = {
+      ...base,
+      slug: STORIES,
+      status: null,
+      firstPublishedAt: null,
+      values: { title: "Story", slug: "story", topics: topicIds },
+      languages: {},
+    };
+    await prepareRestore([story]);
+    expect(await restore(t, story)).toEqual({ restored: true, id });
+    // The control: given back as held, in any order, they are written.
+    expect(await restore(t, story)).toEqual({ restored: true, id });
+    expect(
+      await restore(t, {
+        ...story,
+        values: { ...story.values, topics: [...topicIds].reverse() },
+      })
+    ).toEqual({ restored: true, id });
+
+    const { topics: _links, ...withoutLinks } = story.values;
+    expect(await restore(t, { ...story, values: withoutLinks })).toMatchObject({
+      restored: false,
+      issues: [{ path: "topics", code: "FIELD_NOT_WRITABLE", locale: null }],
+    });
+  });
+
+  it("bases a Single's restored working draft on the live document it sits over, and publishes it at once", async () => {
+    const t = await boot(dialect);
+    const singles = t.getService("singleEntryService" as never) as unknown as {
+      update(
+        slug: string,
+        data: Record<string, unknown>,
+        options: { locale: string; overrideAccess: boolean }
+      ): Promise<{ success: boolean; publicData?: unknown }>;
+    };
+    const id = "6c7d8e9f-0a1b-4c2d-9e3f-5a6b7c8d9ea2";
+    const base = postInTwoLanguages(id);
+    const { createdBy: _author, versions: _none, ...rest } = base;
+    const single: RestoredEntry = {
+      ...rest,
+      kind: "single",
+      slug: SITE,
+      values: { title: "Site", slug: SITE, year: 2024 },
+      languages: {
+        en: { ...base.languages.en, values: { headline: "Welcome" } },
+        de: { ...base.languages.de, values: { headline: "Willkommen" } },
+      },
+    };
+    expect(await restore(t, single)).toEqual({ restored: true, id });
+    // An English change, begun over the year 2024.
+    expect(
+      (
+        await singles.update(
+          SITE,
+          { headline: "Pending", _overwrite: true },
+          { locale: "en", overrideAccess: true }
+        )
+      ).success
+    ).toBe(true);
+    const [pending] = (await versionRowsOf(t, id)).filter(
+      row => row.versionNo == null && !row.isAutosave && row.locale === "en"
+    );
+
+    // A backup whose live year is 2030, with an English change of its own.
+    expect(
+      await restore(t, {
+        ...single,
+        values: { ...single.values, year: 2030 },
+        workingDrafts: [
+          {
+            locale: "en",
+            snapshot: { ...snapshotOf(pending), headline: "Backup change" },
+            createdBy: null,
+            createdAt: at("2024-02-01T08:00:00.000Z"),
+            updatedAt: at("2024-02-02T08:00:00.000Z"),
+          },
+        ],
+      })
+    ).toEqual({ restored: true, id });
+
+    // Its base is the live document it sits over, not the one the change it
+    // replaced began from.
+    expect(await draftBaseOf(t, id, "en")).toMatchObject({ year: 2030 });
+    const published = await singles.update(
+      SITE,
+      { status: "published", _overwrite: true },
+      { locale: "en", overrideAccess: true }
+    );
+    expect(published.publicData ?? null).toBeNull();
+    expect(published.success).toBe(true);
+    expect(
+      await t.nextly.findSingle({ slug: SITE, locale: "en" })
+    ).toMatchObject({ year: 2030, headline: "Backup change" });
+  });
+
+  it("bases an entry's restored working draft on the live document it sits over, and publishes it at once", async () => {
+    const t = await boot(dialect);
+    const entries = (
+      t.getService("collectionsHandler" as never) as unknown as {
+        getEntryService(): {
+          updateEntry(
+            params: Record<string, unknown>,
+            body: Record<string, unknown>
+          ): Promise<{ success: boolean; publicData?: unknown }>;
+        };
+      }
+    ).getEntryService();
+    const id = "7d8e9f0a-1b2c-4d3e-8f4a-6b7c8d9e0fb3";
+    const save = (body: Record<string, unknown>) =>
+      entries.updateEntry(
+        {
+          collectionName: POSTS,
+          entryId: id,
+          overrideAccess: true,
+          locale: "en",
+        },
+        { ...body, _overwrite: true }
+      );
+    const entry = postInTwoLanguages(id);
+    expect(await restore(t, entry)).toEqual({ restored: true, id });
+    // An English change, begun over rank 3.
+    expect((await save({ title: "Pending" })).success).toBe(true);
+    const [pending] = (await versionRowsOf(t, id)).filter(
+      row => row.versionNo == null && !row.isAutosave && row.locale === "en"
+    );
+
+    // A backup whose live rank is 5, with an English change of its own.
+    expect(
+      await restore(t, {
+        ...entry,
+        values: { ...entry.values, rank: 5 },
+        workingDrafts: [
+          {
+            locale: "en",
+            snapshot: { ...snapshotOf(pending), title: "Backup" },
+            createdBy: null,
+            createdAt: at("2024-02-01T08:00:00.000Z"),
+            updatedAt: at("2024-02-02T08:00:00.000Z"),
+          },
+        ],
+      })
+    ).toEqual({ restored: true, id });
+
+    // Its base is the live document it sits over, not the one the change it
+    // replaced began from.
+    expect(await draftBaseOf(t, id, "en")).toMatchObject({ rank: 5 });
+    const published = await save({ status: "published" });
+    expect(published.publicData ?? null).toBeNull();
+    expect(published.success).toBe(true);
+    expect(
+      await t.nextly.findByID({ collection: POSTS, id, locale: "en" })
+    ).toMatchObject({ rank: 5, title: "Backup" });
+  });
+
+  // SQLite runs one writing transaction at a time, so no save commits while
+  // a restore's transaction is open; PostgreSQL and MySQL let one.
+  const concurrent = dialect === "sqlite" ? it.skip : it;
+
+  /**
+   * `restored` written in a transaction that, before it writes, has read
+   * (which on MySQL fixes the snapshot its plain reads answer from), while
+   * `meanwhile` commits on a connection of its own.
+   */
+  async function restoreAround(
+    t: TestNextly,
+    restored: RestoredEntry,
+    meanwhile: () => Promise<void>
+  ): Promise<RestoreWriteAnswer> {
+    await prepareRestore([restored]);
+    let began!: () => void;
+    const begun = new Promise<void>(resolve => (began = resolve));
+    let done!: () => void;
+    const committed = new Promise<void>(resolve => (done = resolve));
+    const restoring = t.adapter.transaction(async tx => {
+      await tx.select(VERSIONS_TABLE, { columns: ["id"], limit: 1 });
+      began();
+      await committed;
+      return restoreEntry(tx, restored, runOf());
+    });
+    await begun;
+    try {
+      await meanwhile();
+    } finally {
+      done();
+    }
+    return restoring;
+  }
+
+  concurrent(
+    "moves a translation's counter past one saved after its transaction began",
+    async () => {
+      const t = await boot(dialect);
+      const id = "9f0a1b2c-3d4e-4f5a-8b6c-8d9e0f1a2bd5";
+      const entry = postInTwoLanguages(id);
+      expect(await restore(t, entry)).toEqual({ restored: true, id });
+      let token: unknown;
+
+      expect(
+        await restoreAround(t, entry, async () => {
+          // German published, moving its own counter.
+          await t.nextly.update({
+            collection: POSTS,
+            id,
+            locale: "de",
+            data: { title: "Neu", status: "published", _overwrite: true },
+          });
+          token = (
+            (await t.nextly.findByID({
+              collection: POSTS,
+              id,
+              locale: "de",
+            })) as { _rev?: unknown }
+          )._rev;
+        })
+      ).toEqual({ restored: true, id });
+
+      // German's own counter moved past the one the save left, not onto it.
+      const germanCounter = (rev: unknown) =>
+        Number(/(?:^|\.)de:(\d+)/.exec(String(rev))?.[1]);
+      const after = (
+        (await t.nextly.findByID({
+          collection: POSTS,
+          id,
+          locale: "de",
+        })) as { _rev?: unknown }
+      )._rev;
+      expect(germanCounter(after)).toBeGreaterThan(germanCounter(token));
+      await expect(
+        t.nextly.update({
+          collection: POSTS,
+          id,
+          locale: "de",
+          data: { title: "Stale", _rev: token },
+        })
+      ).rejects.toMatchObject({ code: "STALE_VERSION" });
+    }
+  );
+
+  concurrent(
+    "keeps a Single's version saved after its transaction began, rather than the backup's of that number",
+    async () => {
+      const t = await boot(dialect);
+      const singles = t.getService(
+        "singleEntryService" as never
+      ) as unknown as {
+        update(
+          slug: string,
+          data: Record<string, unknown>,
+          options: { locale: string; overrideAccess: boolean }
+        ): Promise<{ success: boolean }>;
+      };
+      const id = "0a1b2c3d-4e5f-4a6b-9c7d-9e0f1a2b3ce6";
+      const base = postInTwoLanguages(id);
+      const { createdBy: _author, versions: _none, ...rest } = base;
+      const single: RestoredEntry = {
+        ...rest,
+        kind: "single",
+        slug: SITE,
+        values: { title: "Site", slug: SITE, year: 2024 },
+        languages: {
+          en: { ...base.languages.en, values: { headline: "Welcome" } },
+          de: { ...base.languages.de, values: { headline: "Willkommen" } },
+        },
+      };
+      expect(await restore(t, single)).toEqual({ restored: true, id });
+      // The number the next version takes.
+      const next =
+        Math.max(
+          0,
+          ...(await versionRowsOf(t, id)).map(row => Number(row.versionNo ?? 0))
+        ) + 1;
+      const backupVersion = {
+        versionNo: next,
+        status: "published",
+        locale: "en",
+        snapshot: { headline: "From the backup" },
+        label: null,
+        sourceVersionNo: null,
+        createdBy: null,
+        createdAt: at("2024-02-01T08:00:00.000Z"),
+        updatedAt: at("2024-02-01T08:00:00.000Z"),
+      };
+
+      expect(
+        await restoreAround(
+          t,
+          { ...single, versions: [backupVersion] },
+          async () => {
+            // A save of the Single records that version first.
+            expect(
+              (
+                await singles.update(
+                  SITE,
+                  {
+                    headline: "Saved",
+                    status: "published",
+                    _overwrite: true,
+                  },
+                  { locale: "en", overrideAccess: true }
+                )
+              ).success
+            ).toBe(true);
+          }
+        )
+      ).toEqual({ restored: true, id });
+    }
+  );
 
   it("keeps the change time of a language given no translated values", async () => {
     const t = await boot(dialect);

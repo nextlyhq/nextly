@@ -21,11 +21,13 @@ const LANGUAGES = {
 } as unknown as SanitizedLocalizationConfig;
 const BUCKETS = {
   localized: new Set(["title"]),
-  perLanguage: new Set(["title", "seo", "stats", "meta"]),
+  perLanguage: new Set(["title", "seo", "links", "stats", "meta"]),
   // A field group's instances, and a list keeping one structure in every
   // language, whose rows' own lists keep it too.
   rowLists: new Map<string, SharedStructureShape | null>([
     ["seo", null],
+    // A repeatable field group's instances.
+    ["links", null],
     [
       "stats",
       {
@@ -312,12 +314,66 @@ describe("where a restored value belongs", () => {
     // The controls: a row lined up with the shared one takes its id, and a
     // row given its own id needs nothing more.
     expect("documents" in rows([{ caption: "eins" }])).toBe(true);
+    expect("documents" in rows([{ id: "r1", caption: "eins" }])).toBe(true);
+  });
+
+  it("refuses a language whose rows or shared values differ from the default language's, naming the field", () => {
+    const shaped = (de: Record<string, unknown>) =>
+      restoredDocuments(
+        entry(
+          {
+            stats: [{ id: "r1", count: 1 }],
+            meta: { layout: "wide" },
+            links: [
+              { id: "a", weight: 1 },
+              { id: "b", weight: 2 },
+            ],
+          },
+          { title: "Hallo", ...de }
+        ),
+        LANGUAGES,
+        true,
+        BUCKETS
+      );
+    const differs = (...paths: string[]) => ({
+      issues: paths.map(path =>
+        expect.objectContaining({
+          path,
+          code: "DIFFERS_FROM_DEFAULT_LANGUAGE",
+          locale: "de",
+        })
+      ),
+    });
+
+    // A row the default language's list does not have: the list does not
+    // line up with the shared one, so it is taken as given, without its count.
     expect(
-      "documents" in
-        rows([
+      shaped({
+        stats: [
           { id: "r1", caption: "eins" },
           { id: "r2", caption: "zwei" },
-        ])
+        ],
+      })
+    ).toEqual(differs("stats.0.count", "stats.1"));
+    // A value every language shares, given otherwise.
+    expect(shaped({ meta: { layout: "narrow" } })).toEqual(
+      differs("meta.layout")
+    );
+    // A field group's instances, one of them left out.
+    expect(shaped({ links: [{ id: "a", metaTitle: "A" }] })).toEqual(
+      differs("links.1")
+    );
+    // The control: the same rows and shared values, with the language's own text.
+    expect(
+      "documents" in
+        shaped({
+          stats: [{ id: "r1", caption: "eins" }],
+          meta: { layout: "wide" },
+          links: [
+            { id: "a", metaTitle: "A" },
+            { id: "b", metaTitle: "B" },
+          ],
+        })
     ).toBe(true);
   });
 
@@ -372,13 +428,25 @@ describe("where a restored value belongs", () => {
         }),
       ],
     });
-    // The control: nested rows with their ids, each id once.
+    // The control: nested rows with their ids, each id once, alike in every
+    // language.
     expect(
       "documents" in
-        shaped([
-          { id: "r1", caption: "eins", notes: [{ id: "n1", text: "a" }] },
-          { id: "r2", caption: "zwei" },
-        ])
+        restoredDocuments(
+          entry(
+            { stats: [{ id: "r1", notes: [{ id: "n1" }] }, { id: "r2" }] },
+            {
+              title: "Hallo",
+              stats: [
+                { id: "r1", caption: "eins", notes: [{ id: "n1", text: "a" }] },
+                { id: "r2", caption: "zwei" },
+              ],
+            }
+          ),
+          LANGUAGES,
+          true,
+          BUCKETS
+        )
     ).toBe(true);
   });
 

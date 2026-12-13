@@ -40,6 +40,7 @@ const rule = (over: Partial<StatusRule>): StatusRule => ({
   governed: false,
   lifecycle: false,
   perLanguage: false,
+  keepsDrafts: false,
   ...over,
 });
 
@@ -152,5 +153,30 @@ describe("the statuses a restore refuses", () => {
         locale: "de",
       }),
     ]);
+  });
+
+  it("refuses a working draft where the target keeps none, a lifecycle or not", () => {
+    const withDraft = {
+      ...entry("published", {}),
+      workingDrafts: [
+        {
+          locale: null,
+          snapshot: {},
+          createdBy: null,
+          createdAt: new Date(0),
+          updatedAt: new Date(0),
+        },
+      ],
+    };
+    expect(restoredStatusIssues(withDraft, rule({ lifecycle: true }))).toEqual([
+      expect.objectContaining({ path: "workingDrafts", code: "NOT_HELD" }),
+    ]);
+    // The control: one that keeps them takes it.
+    expect(
+      restoredStatusIssues(
+        withDraft,
+        rule({ lifecycle: true, keepsDrafts: true })
+      )
+    ).toEqual([]);
   });
 });

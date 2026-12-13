@@ -227,6 +227,8 @@ import {
 } from "../../content-events/write-event";
 import { dashboardPinsPresent } from "../../dashboard/dashboard-pins";
 import { transactionTableProbe } from "../../dashboard/table-presence";
+import { droppedLanguageValues } from "../../data/restore-write/dropped-language";
+import { keepDeniedInstanceValuesAtHeld } from "../../data/restore-write/held-instances";
 import { openRestoreSeam } from "../../data/restore-write/open-seam";
 import type { RestoreWriteKey } from "../../data/restore-write/restore-write-key";
 import { restoredEntryIntent } from "../../data/restore-write/restored-cache";
@@ -255,7 +257,6 @@ import { restoredStatusIssues } from "../../data/restore-write/restored-status";
 import {
   type SilentPasses,
   silentChangeIssues,
-  withRemovals,
 } from "../../data/restore-write/silent-changes";
 import type {
   RestoredEntry,
@@ -269,7 +270,10 @@ import {
   shareEntityInProcess,
 } from "../../dynamic-collections/services/entity-hold";
 import { refuseWriteIfRemovedFromCode } from "../../dynamic-collections/services/removed-from-code-writes";
-import { directComponentFields } from "../../field-groups/direct-component-fields";
+import {
+  directComponentFields,
+  type DirectField,
+} from "../../field-groups/direct-component-fields";
 import {
   applyFieldGroupWriteAccessToDocument,
   applyInlineFieldGroupWriteAccess,
@@ -25122,6 +25126,7 @@ export class CollectionMutationService extends BaseService {
       governed: workflowAttachedTo("collection", slug) !== undefined,
       lifecycle: hasLifecycle(collection),
       perLanguage: companion?.hasStatus === true,
+      keepsDrafts: await this.holdsWorkingDrafts(collection, executor),
     });
     if (target.issues.length + history.issues.length + statuses.length > 0) {
       return refused([...target.issues, ...history.issues, ...statuses]);
@@ -25157,7 +25162,6 @@ export class CollectionMutationService extends BaseService {
         slug,
         id,
         held: target.held,
-        heldLanguages: [...(heldRevisions?.languages.keys() ?? [])],
         companion,
         tableName,
         fields,
@@ -25209,6 +25213,14 @@ export class CollectionMutationService extends BaseService {
             run,
           })
         : [];
+    await this.recordRestoredDraftBases(tx, {
+      collection,
+      slug,
+      id,
+      tableName,
+      fields,
+      drafts: entry.workingDrafts,
+    });
     await this.recordRestoredEvents(tx, {
       slug,
       id,
@@ -25778,8 +25790,6 @@ export class CollectionMutationService extends BaseService {
       id: string;
       /** The entry's own row as the collection holds it; undefined for one new to it. */
       held: Record<string, unknown> | undefined;
-      /** The languages the held entry keeps a row in. */
-      heldLanguages: readonly string[];
       companion: CompanionSchema | null;
       tableName: string;
       fields: FieldDefinition[];
@@ -25853,14 +25863,21 @@ export class CollectionMutationService extends BaseService {
         ))
       );
     }
-    for (const locale of args.heldLanguages) {
-      if (restored.has(locale)) continue;
+    // Each language the site keeps that the restore drops, whose translated
+    // values the write removes: those the translation table keeps, and those
+    // its field groups keep per instance (`droppedLanguageValues`).
+    const dropped = restored.has(null)
+      ? []
+      : (this.localization?.locales ?? [])
+          .map(locale => locale.code)
+          .filter(locale => !restored.has(locale));
+    for (const locale of dropped) {
       issues.push(
         ...(await inLanguage(locale, () =>
           this.restoreOverHeldIssues(tx, {
             ...over,
             locale,
-            values: {},
+            values: "dropped",
             removable: translated,
           })
         ))
@@ -25872,7 +25889,7 @@ export class CollectionMutationService extends BaseService {
   /**
    * {@link restoreAccessIssues} for one language of an entry the collection
    * holds: the given values, each of `removable` the entry holds and the
-   * given values lack set to empty (`withRemovals`), judged by the update's
+   * given values lack judged as removed (`silentChangeIssues`), by the update's
    * own pass (`keepDeniedFieldsAtStored`): the entry's rules and its field
    * groups', inline and in their own tables, with every denied value inside a
    * container kept as the entry holds it. What it keeps or puts back is
@@ -25888,7 +25905,8 @@ export class CollectionMutationService extends BaseService {
       fields: FieldDefinition[];
       person: UserContext;
       locale: string | null;
-      values: Record<string, unknown>;
+      /** The given values, or a language the restore drops (`droppedLanguageValues`). */
+      values: Record<string, unknown> | "dropped";
       /** The fields whose held values the restore removes where it is not given them. */
       removable: readonly string[];
       hashPasswords: (data: Record<string, unknown>) => Promise<void>;
@@ -25911,20 +25929,44 @@ export class CollectionMutationService extends BaseService {
       overrideAccess: false,
     });
     const grants = this.callerGrants(args.person, undefined, executor);
-    const withGroups = await this.storedFieldGroupsInLanguages({
-      stored,
-      tableName: args.tableName,
-      fields: args.fields,
-      access: { ...this.fieldGroupAccess(params), grants },
-      executor,
-    }).read(locale);
+    const access = { ...this.fieldGroupAccess(params), grants };
+    const withGroups = {
+      ...(await this.storedFieldGroupsInLanguages({
+        stored,
+        tableName: args.tableName,
+        fields: args.fields,
+        access,
+        executor,
+      }).read(locale)),
+      // Its many-to-many links, kept in a table of their own, which the
+      // write replaces with the given ones: what it removes of them is
+      // judged as any removal is.
+      ...(await this.heldManyToMany(
+        tx,
+        args.slug,
+        args.id,
+        args.fields,
+        args.values === "dropped" ? {} : args.values
+      )),
+    };
+    const schemas = await resolveComponentSchemas(
+      args.fields as unknown as FieldConfig[],
+      executor
+    );
+    const values =
+      args.values === "dropped"
+        ? await droppedLanguageValues(
+            withGroups,
+            args.fields,
+            async slug =>
+              (await this.fieldGroupDataService?.getComponentDefinition(
+                slug,
+                executor
+              )) ?? null
+          )
+        : args.values;
     return silentChangeIssues(
-      withRemovals(
-        args.removable,
-        args.values,
-        withGroups,
-        new Set(directComponentFields(args.fields).map(field => field.name))
-      ),
+      values,
       args.locale,
       {
         hashPasswords: args.hashPasswords,
@@ -25940,11 +25982,109 @@ export class CollectionMutationService extends BaseService {
             executor,
             tx,
           });
+          // And its field groups' instances, as their own writes judge an
+          // update of an instance the entry holds.
+          await keepDeniedInstanceValuesAtHeld({
+            data,
+            held: withGroups,
+            fields: args.fields as unknown as FieldConfig[],
+            schemas,
+            access,
+          });
         },
       },
       "entry",
-      withGroups
+      {
+        held: withGroups,
+        removals: {
+          fieldNames: args.removable,
+          wholes: new Set(
+            directComponentFields(args.fields).map(field => field.name)
+          ),
+        },
+      }
     );
+  }
+
+  /**
+   * The base of each working draft a restore brought (`recordSharedBase`):
+   * the live document it now sits over, as a draft begun over it records its
+   * base, so its publish judges the shared values against what is live
+   * rather than against a base the restore replaced. Recorded once the run's
+   * versions are, so the version naming the restored document is the one it
+   * pins. Only a collection with languages has values another language
+   * shares.
+   */
+  private async recordRestoredDraftBases(
+    tx: TransactionContext,
+    args: {
+      collection: unknown;
+      slug: string;
+      id: string;
+      tableName: string;
+      fields: FieldDefinition[];
+      drafts: RestoredEntry["workingDrafts"];
+    }
+  ): Promise<void> {
+    if ((args.collection as { localized?: boolean }).localized !== true) {
+      return;
+    }
+    const locales = [...new Set((args.drafts ?? []).map(d => d.locale))];
+    if (locales.length === 0) return;
+    const row = await tx.selectOne<Record<string, unknown>>(args.tableName, {
+      where: this.whereEq("id", args.id),
+    });
+    if (!row) return;
+    const main = this.deserializeJsonFieldsForSnapshot(
+      convertTimestampsToCamelCase({ ...row }),
+      args.fields
+    );
+    const ref = {
+      scopeKind: "collection" as const,
+      scopeSlug: args.slug,
+      entryId: args.id,
+    };
+    for (const locale of locales) {
+      const { live, shared, views } = await this.liveSharedDocument(tx, {
+        collectionName: args.slug,
+        entryId: args.id,
+        tableName: args.tableName,
+        fields: args.fields,
+        main,
+        locale,
+      });
+      await recordSharedBase(tx, { ref, locale, shared, live, views });
+    }
+  }
+
+  /**
+   * The many-to-many links an entry holds, by field: the ids each of its
+   * junction tables holds, read on the transaction. A junction keeps no
+   * order (`asIdSet`), so where `given` names the same links in another
+   * order, they are the ones it holds, in the order given.
+   */
+  private async heldManyToMany(
+    tx: TransactionContext,
+    slug: string,
+    id: string,
+    fields: FieldDefinition[],
+    given: Record<string, unknown>
+  ): Promise<Record<string, unknown>> {
+    const executor = tx.getDrizzle<RelationshipDbExecutor>();
+    const held: Record<string, unknown> = {};
+    for (const field of manyToManyFieldsOf(fields)) {
+      const ids = await this.relationshipService.fetchManyToManyTargetIds(
+        slug,
+        id,
+        field,
+        executor
+      );
+      const named = given[field.name];
+      held[field.name] = isDeepStrictEqual(asIdSet(named), asIdSet(ids))
+        ? named
+        : ids;
+    }
+    return held;
   }
 
   /**

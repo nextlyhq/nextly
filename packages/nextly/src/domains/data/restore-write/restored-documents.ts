@@ -10,7 +10,7 @@
  *
  * @module domains/data/restore-write/restored-documents
  */
-import { rowPairing } from "../../../shared/lib/denied-change";
+import { rowId, rowPairing } from "../../../shared/lib/denied-change";
 import {
   directComponentFields,
   type DirectField,
@@ -18,6 +18,7 @@ import {
 import type { SanitizedLocalizationConfig } from "../../i18n/config/types";
 import type { SharedStructureShape } from "../../i18n/shared-structure";
 
+import { changedPaths } from "./changed-paths";
 import type { RestoredEntry, RestoredLanguage, RestoreIssue } from "./types";
 
 /** One language of the entry, as one document. */
@@ -306,7 +307,72 @@ export function restoredDocuments(
     };
   });
   const unmatched = unmatchedRows(documents, buckets);
-  return unmatched.length > 0 ? { issues: unmatched } : { documents };
+  if (unmatched.length > 0) return { issues: unmatched };
+  const disagreeing = disagreeingLanguages(documents, buckets);
+  return disagreeing.length > 0 ? { issues: disagreeing } : { documents };
+}
+
+/**
+ * Where a language's document disagrees with the default language's on what
+ * every language writes once for them all (`RestoreBuckets.rowLists`): a
+ * field group's instances, and a list's or group's rows and the values it
+ * keeps alike in every language. A restore writes one set of them, so the
+ * others' would be lost, or would land on rows no language reads back; each
+ * place is refused by name, in the language that disagrees.
+ */
+function disagreeingLanguages(
+  documents: readonly RestoredDocument[],
+  buckets: RestoreBuckets | undefined
+): RestoreIssue[] {
+  const [first, ...others] = documents;
+  if (!buckets || first === undefined) return [];
+  return others.flatMap(document =>
+    [...buckets.rowLists].flatMap(([name, shape]) => {
+      const expected = sharedSkeleton(first.values[name], shape);
+      const given = sharedSkeleton(document.values[name], shape);
+      const paths = new Set([
+        ...changedPaths(expected, given),
+        ...changedPaths(given, expected),
+      ]);
+      return [...paths].map(path =>
+        entryIssue(
+          path === "" ? name : `${name}.${path}`,
+          "DIFFERS_FROM_DEFAULT_LANGUAGE",
+          `This differs from the default language's ("${String(first.locale)}"), but every language shares it, and a restore writes it once for them all.`,
+          document.locale
+        )
+      );
+    })
+  );
+}
+
+/**
+ * What every language must give alike of a value kept in every language: a
+ * field group's instances by their ids (`shape` null), and for a list or a
+ * group, its rows by their ids with every value but the translated ones
+ * (`SharedStructureShape.texts`), the lists it keeps inside it in the same
+ * form (`inner`).
+ */
+function sharedSkeleton(
+  value: unknown,
+  shape: SharedStructureShape | null
+): unknown {
+  if (shape === null) {
+    return Array.isArray(value) ? value.map(row => rowId(row) ?? null) : null;
+  }
+  const skeletonOf = (record: Record<string, unknown>) =>
+    Object.fromEntries(
+      Object.entries(record)
+        .filter(([key]) => !shape.texts.includes(key))
+        .map(([key, inner]) => [
+          key,
+          key in shape.inner ? sharedSkeleton(inner, shape.inner[key]) : inner,
+        ])
+    );
+  if (shape.kind === "group") return isRecord(value) ? skeletonOf(value) : null;
+  return Array.isArray(value)
+    ? value.map(row => (isRecord(row) ? skeletonOf(row) : row))
+    : null;
 }
 
 /**
@@ -412,22 +478,32 @@ function mergedValues(
 /** {@link mergedValues} for one value. */
 function mergedValue(shared: unknown, own: unknown): unknown {
   if (isRecord(shared) && isRecord(own)) return mergedValues(shared, own);
-  if (
-    Array.isArray(shared) &&
-    Array.isArray(own) &&
-    shared.length === own.length &&
-    shared.every(isRecord) &&
-    own.every(isRecord)
-  ) {
-    const pairing = rowPairing(shared, own);
-    const paired = shared.flatMap((_, index) => {
-      const at = pairing(index);
-      return at === undefined ? [] : [at];
-    });
-    // Every shared row paired, each with a row of its own.
-    if (paired.length === own.length && new Set(paired).size === own.length) {
-      return shared.map((row, index) => mergedValues(row, own[paired[index]]));
-    }
+  if (Array.isArray(shared) && Array.isArray(own)) {
+    return mergedRows(shared, own) ?? own;
   }
   return own;
+}
+
+/**
+ * {@link mergedValues} for two lists of rows: each shared row with the row
+ * of its own it pairs with (`rowPairing`), in the shared order; undefined
+ * where they do not line up (a different length, a row that is not a
+ * record, or a row left without a pair).
+ */
+function mergedRows(
+  shared: readonly unknown[],
+  own: readonly unknown[]
+): Record<string, unknown>[] | undefined {
+  if (shared.length !== own.length) return undefined;
+  if (!shared.every(isRecord) || !own.every(isRecord)) return undefined;
+  const pairing = rowPairing(shared, own);
+  const paired = shared.flatMap((_, index) => {
+    const at = pairing(index);
+    return at === undefined ? [] : [at];
+  });
+  // Every shared row paired, each with a row of its own.
+  if (paired.length !== own.length || new Set(paired).size !== own.length) {
+    return undefined;
+  }
+  return shared.map((row, index) => mergedValues(row, own[paired[index]]));
 }

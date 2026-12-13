@@ -19,6 +19,12 @@ export interface StatusRule {
   lifecycle: boolean;
   /** Whether each language's row holds a status of its own. */
   perLanguage: boolean;
+  /**
+   * Whether it keeps working drafts: the answer the editor's drafts and a
+   * save's hold take (`isDraftSplitEligible`), which a lifecycle alone does
+   * not give.
+   */
+  keepsDrafts: boolean;
 }
 
 /**
@@ -64,15 +70,15 @@ export function restoredStatusIssues(
       ([locale, language]): [string, unknown] => [locale, language.status]
     ),
   ];
-  // A working draft exists only under the Draft and Published lifecycle.
+  // A working draft only where the target keeps them, so the editor shows it.
   const drafts: RestoreIssue[] =
-    !rule.lifecycle && (entry.workingDrafts?.length ?? 0) > 0
+    !rule.keepsDrafts && (entry.workingDrafts?.length ?? 0) > 0
       ? [
           {
             path: "workingDrafts",
             code: "NOT_HELD",
             message:
-              "This keeps no drafts, so a restore cannot store a working draft.",
+              "This keeps no working drafts, so a restore cannot store one.",
             locale: null,
           },
         ]

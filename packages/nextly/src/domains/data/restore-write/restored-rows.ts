@@ -27,7 +27,10 @@ import {
   revisionOf,
 } from "../../versions/document-revision";
 import { BEFORE_RESTORE_LABEL } from "../../versions/draft-save";
-import { snapshotRecord } from "../../versions/shared-publish-base";
+import {
+  releaseAllSharedBases,
+  snapshotRecord,
+} from "../../versions/shared-publish-base";
 import type { VersionCaptureService } from "../../versions/version-capture-service";
 import {
   VersionsRepository,
@@ -97,7 +100,14 @@ export async function heldRevisionsOf(
       : ((
           await readLanguageRevisions(
             tx.getDrizzle<Parameters<typeof readLanguageRevisions>[0]>(),
-            { dialect, table: companionTableName, ids: [parentId] }
+            // As they stand now, under the restore's lock: what a save
+            // committed after the transaction began is what a form holds.
+            {
+              dialect,
+              table: companionTableName,
+              ids: [parentId],
+              forUpdate: true,
+            }
           )
         ).get(parentId) ?? new Map<string, number>());
   return { main: revisionOf(row[DOCUMENT_REVISION_COLUMN]), languages };
@@ -199,7 +209,12 @@ export async function restoredHistory(
   versions: readonly RestoredVersion[] | undefined
 ): Promise<{ missing: RestoredVersion[]; issues: RestoreIssue[] }> {
   if (!versions || versions.length === 0) return { missing: [], issues: [] };
-  const held = await new VersionsRepository(tx).listDurableForPrune(ref);
+  // A locking read, as the history stands now: on MySQL a plain read answers
+  // from the transaction's first snapshot, which a save committed since is
+  // not in, and its version would then be taken for one the history lacks.
+  const held = await new VersionsRepository(tx).listDurableForPrune(ref, {
+    latest: true,
+  });
   const taken = new Set(held.map(version => Number(version.versionNo)));
   const known = new Set([...taken, ...versions.map(v => v.versionNo)]);
   const issues = versions.flatMap((version, index) => [
@@ -290,6 +305,9 @@ export async function setAsideWorkingDrafts(
     });
   }
   await repository.deleteAllWorkingDrafts(ref);
+  // Their bases go with them: a working draft the backup brings takes the
+  // live document it sits over as its own.
+  await releaseAllSharedBases(tx, ref);
 }
 
 /** The entry's given working drafts, each stored as it was recorded. */

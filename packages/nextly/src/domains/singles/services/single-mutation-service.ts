@@ -151,6 +151,11 @@ import {
   recordTransitionEvents,
   recordWriteEvent,
 } from "../../content-events/write-event";
+import {
+  droppedLanguageValues,
+  type FieldGroupDefinitionOf,
+} from "../../data/restore-write/dropped-language";
+import { keepDeniedInstanceValuesAtHeld } from "../../data/restore-write/held-instances";
 import { openRestoreSeam } from "../../data/restore-write/open-seam";
 import type { RestoreWriteKey } from "../../data/restore-write/restore-write-key";
 import {
@@ -174,10 +179,7 @@ import {
   storeRestoredWorkingDrafts,
 } from "../../data/restore-write/restored-rows";
 import { restoredStatusIssues } from "../../data/restore-write/restored-status";
-import {
-  silentChangeIssues,
-  withRemovals,
-} from "../../data/restore-write/silent-changes";
+import { silentChangeIssues } from "../../data/restore-write/silent-changes";
 import type {
   RestoredEntry,
   RestoredVersion,
@@ -358,6 +360,7 @@ import {
 } from "../../versions/publish-all-plan";
 import { hasLifecycle } from "../../versions/recorded-status";
 import { removePendingChangeJudged } from "../../versions/remove-pending-change";
+import type { ComponentSchemas } from "../../versions/restore-snapshot";
 import { resolveComponentSchemas } from "../../versions/restore-version";
 import {
   restoredFromOf,
@@ -7376,13 +7379,21 @@ export class SingleMutationService extends BaseService {
    * only, and safe to ask more than once.
    */
   async prepareSingleRestore(slug: string): Promise<void> {
-    const singleMeta = await resolveSingleForRequest(
+    const storedMeta = await resolveSingleForRequest(
       this.adapter,
       this.singleRegistryService,
       slug,
       this.logger,
       { intent: "write" }
     );
+    // With the fields the running configuration declares, as the restore
+    // inside the transaction reads them.
+    const singleMeta =
+      storedMeta &&
+      withDeclaredFields(
+        storedMeta,
+        this.singleRegistryService.getCodeFirstFields(slug)
+      );
     const companion = singleMeta ? this.translationsOf(singleMeta) : null;
     if (companion) {
       await resolveCompanionSchemaReadiness(this.adapter, companion);
@@ -7440,13 +7451,20 @@ export class SingleMutationService extends BaseService {
       entry,
       key
     );
-    const singleMeta = await this.singleRegistryService.getSingleBySlug(
+    const storedMeta = await this.singleRegistryService.getSingleBySlug(
       slug,
       executor
     );
-    if (!singleMeta) {
+    if (!storedMeta) {
       throw NextlyError.notFound({ logContext: { entity: "single", slug } });
     }
+    // With the fields the running configuration declares that the registry
+    // row predates, as a save takes them: a production start writes no
+    // registry row, and serves those fields over it.
+    const singleMeta = withDeclaredFields(
+      storedMeta,
+      this.singleRegistryService.getCodeFirstFields(slug)
+    );
     let id: string;
     try {
       id = keptEntryId(entry.id);
@@ -7482,6 +7500,7 @@ export class SingleMutationService extends BaseService {
       governed: workflowAttachedTo("single", slug) !== undefined,
       lifecycle: hasLifecycle(singleMeta),
       perLanguage: companion?.hasStatus === true,
+      keepsDrafts: await this.restoredSingleKeepsDrafts(singleMeta, executor),
     });
     if (history.issues.length + statuses.length > 0) {
       return refused([...history.issues, ...statuses]);
@@ -7518,6 +7537,32 @@ export class SingleMutationService extends BaseService {
       run,
     });
     return { restored: true, id };
+  }
+
+  /**
+   * Whether the Single keeps working drafts, by the predicate its save's hold
+   * and the editor's drafts take (`isDraftSplitEligible`), its field groups'
+   * schemas read on the restore's transaction.
+   */
+  private async restoredSingleKeepsDrafts(
+    singleMeta: DynamicSingleRecord,
+    executor: unknown
+  ): Promise<boolean> {
+    const collectionHasStatus =
+      (singleMeta as { status?: boolean }).status === true;
+    const draftsVersioningEnabled =
+      singleMeta.versions?.drafts?.enabled === true;
+    return isDraftSplitEligible({
+      collectionHasStatus,
+      draftsVersioningEnabled,
+      documentLocalized: singleMeta.localized === true,
+      entityKind: "single",
+      fields: singleMeta.fields,
+      componentSchemas:
+        collectionHasStatus && draftsVersioningEnabled
+          ? await resolveComponentSchemas(singleMeta.fields, executor)
+          : null,
+    });
   }
 
   /**
@@ -7622,6 +7667,23 @@ export class SingleMutationService extends BaseService {
             run,
           })
         : [];
+    // Each working draft the backup brought, based on the live document it
+    // now sits over, as a change begun over it records its base: once the
+    // run's versions are recorded, so the one naming it is what it pins.
+    if (companion) {
+      for (const locale of new Set(
+        (entry.workingDrafts ?? []).map(draft => draft.locale)
+      )) {
+        const { live, shared, views } = await this.liveSharedDocument(
+          tx,
+          singleMeta,
+          id,
+          companion,
+          locale
+        );
+        await recordSharedBase(tx, { ref, locale, shared, live, views });
+      }
+    }
     await this.recordRestoredSingleSave(tx, {
       singleMeta,
       companion,
@@ -7754,6 +7816,7 @@ export class SingleMutationService extends BaseService {
     const judge = this.restoredSingleAccessPass(tx, {
       ...args,
       read: locale => readHeld(locale ?? null),
+      schemas: await resolveComponentSchemas(singleMeta.fields, executor),
     });
     const inLanguage = (
       locale: string | null,
@@ -7780,44 +7843,66 @@ export class SingleMutationService extends BaseService {
           const stored = await readHeld(document.locale);
           return [
             ...(await silentChangeIssues(
-              held === null
-                ? document.values
-                : withRemovals(
-                    fieldNames,
-                    document.values,
-                    stored,
-                    fieldGroupNames
-                  ),
+              document.values,
               document.locale,
               { hashPasswords, applyFieldAccess: judge(stored) },
               "Single",
-              held === null ? undefined : stored
+              held === null
+                ? undefined
+                : {
+                    held: stored,
+                    removals: { fieldNames, wholes: fieldGroupNames },
+                  }
             )),
             ...(await this.restoredSingleValueIssues(tx, args, document)),
           ];
         }))
       );
     }
+    if (held === null) return issues;
+    // Each language the site keeps that the restore drops, whose translated
+    // values the write removes: those its translation table keeps, and those
+    // its field groups keep per instance (`droppedLanguageValues`).
     const restored = new Set(args.documents.map(document => document.locale));
     const translated = (args.companion?.localizedFields ?? []).map(
       field => field.name
     );
-    for (const locale of held?.revisions.languages.keys() ?? []) {
-      if (restored.has(locale)) continue;
+    const dropped = (this.localization?.locales ?? [])
+      .map(locale => locale.code)
+      .filter(locale => !restored.has(locale));
+    for (const locale of dropped) {
       issues.push(
         ...(await inLanguage(locale, async () => {
           const stored = await readHeld(locale);
           return silentChangeIssues(
-            withRemovals(translated, {}, stored, fieldGroupNames),
+            await droppedLanguageValues(stored, singleMeta.fields, slug =>
+              this.restoredFieldGroupDefinition(slug, executor)
+            ),
             locale,
             { hashPasswords, applyFieldAccess: judge(stored) },
             "Single",
-            stored
+            {
+              held: stored,
+              removals: { fieldNames: translated, wholes: fieldGroupNames },
+            }
           );
         }))
       );
     }
     return issues;
+  }
+
+  /** A field group's definition, read on the restore's transaction; null without the service. */
+  private async restoredFieldGroupDefinition(
+    slug: string,
+    executor: unknown
+  ): ReturnType<FieldGroupDefinitionOf> {
+    return (
+      (await this.fieldGroupDataService?.getComponentDefinition(
+        slug,
+        executor
+      )) ?? null
+    );
   }
 
   /**
@@ -7835,6 +7920,8 @@ export class SingleMutationService extends BaseService {
       held: Awaited<ReturnType<SingleMutationService["lockHeldSingle"]>>;
       person: UserContext;
       read: (locale?: string) => Promise<Record<string, unknown>>;
+      /** The field groups' schemas, by slug. */
+      schemas: ComponentSchemas;
     }
   ): (
     stored: Record<string, unknown>
@@ -7882,6 +7969,17 @@ export class SingleMutationService extends BaseService {
             grants,
           }),
       });
+      // And the instances its field groups hold, as their own writes judge
+      // an update of an instance the Single holds.
+      if (held !== null) {
+        await keepDeniedInstanceValuesAtHeld({
+          data,
+          held: stored,
+          fields: singleMeta.fields,
+          schemas: args.schemas,
+          access,
+        });
+      }
     };
   }
 

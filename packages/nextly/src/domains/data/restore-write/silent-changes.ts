@@ -61,42 +61,94 @@ function emptyLike(value: unknown): unknown {
   return isRecord(value) ? {} : null;
 }
 
+/** What a restore over a document the target holds removes of it. */
+export interface Removals {
+  /** The fields whose held values the write removes where it is not given them. */
+  fieldNames: Iterable<string>;
+  /** Those of them that are field groups, removed instance by instance. */
+  wholes?: ReadonlySet<string>;
+}
+
+/** A document the target holds, and what a restore over it removes. */
+export interface OverHeld {
+  /** The document as the target holds it in this language. */
+  held: Record<string, unknown>;
+  removals: Removals;
+}
+
 /**
- * The given values of a document the target holds, as field access judges
- * them: each of `fieldNames` the held document has a value for and the given
- * values lack or give as nothing is judged as its empty form (`emptyLike`),
- * since the write puts the given document in place of the held one and so
- * removes what it held. A field group (`wholes`) is judged as nothing: the
- * update's pass judges a removed instance against the one held. Only the
- * judgment sees this; the write stores the values as given.
+ * The given values with each field the write removes in place: each of
+ * `removals.fieldNames` the held document has a value for and the given
+ * values lack or give as nothing, as `removed` makes it.
  */
-export function withRemovals(
-  fieldNames: Iterable<string>,
+function withRemoved(
   values: Record<string, unknown>,
-  held: Record<string, unknown>,
-  wholes: ReadonlySet<string> = new Set()
+  over: OverHeld,
+  removed: (name: string, held: unknown) => unknown
 ): Record<string, unknown> {
   const judged: Record<string, unknown> = { ...values };
-  for (const name of fieldNames) {
+  for (const name of over.removals.fieldNames) {
     if (values[name] !== undefined && values[name] !== null) continue;
-    if (holdsNothing(held[name])) continue;
-    judged[name] = wholes.has(name) ? null : emptyLike(held[name]);
+    if (holdsNothing(over.held[name])) continue;
+    judged[name] = removed(name, over.held[name]);
   }
   return judged;
 }
 
 /**
+ * The given values of a document the target holds, as field access judges
+ * them, twice. As written: each value the write removes is nothing, as it
+ * stores it, so a rule reading the document reads what it will hold. And
+ * with each removed container in its empty form (`emptyLike`), the field
+ * groups (`wholes`) as nothing, so the pass judges the held values inside
+ * them: it looks inside no container given as nothing. Only the judgment sees
+ * these; the write stores the values as given.
+ */
+function judgedForms(
+  values: Record<string, unknown>,
+  over: OverHeld
+): Record<string, unknown>[] {
+  const wholes = over.removals.wholes ?? new Set<string>();
+  return [
+    withRemoved(values, over, () => null),
+    withRemoved(values, over, (name, held) =>
+      wholes.has(name) ? null : emptyLike(held)
+    ),
+  ];
+}
+
+/** The value at a dot-joined path of `value`; undefined where there is none. */
+function valueAt(value: unknown, path: string): unknown {
+  let at: unknown = value;
+  for (const key of path === "" ? [] : path.split(".")) {
+    if (typeof at !== "object" || at === null) return undefined;
+    at = (at as Record<string, unknown>)[key];
+  }
+  return at;
+}
+
+/**
  * Each path at which `after` does not hold what `before` held: a value
  * changed or removed, or one added, which is how the update's pass puts back
- * a held value a container's given value left out.
+ * a held value a container's given value left out. Inside a container,
+ * nothing on both sides, one of them an absent key and the other an empty
+ * one, is no difference: the container is written whole, and stores the same
+ * nothing either way. At the top level a field the pass takes out keeps the
+ * held value, which `unchangedAtTop` weighs.
  */
 function differingPaths(before: unknown, after: unknown): string[] {
+  const empty = (path: string, side: unknown) => {
+    const held = valueAt(side, path);
+    return held === undefined || held === null;
+  };
   return [
     ...new Set([
       ...changedPaths(before, after),
       ...changedPaths(after, before),
     ]),
-  ];
+  ].filter(
+    path => !path.includes(".") || !(empty(path, before) && empty(path, after))
+  );
 }
 
 /**
@@ -120,34 +172,42 @@ function unchangedAtTop(
   );
 }
 
-/** Every path of `values` either pass would change, one refusal each. */
+/**
+ * Every path of `values` either pass would change, one refusal each. Over a
+ * document the target holds (`over`), field access judges the values as the
+ * write leaves that document (`judgedForms`).
+ */
 export async function silentChangeIssues(
   values: Record<string, unknown>,
   locale: string | null,
   passes: SilentPasses,
   /** What is restored, as the refusal names it. */
   noun: "entry" | "Single",
-  /** The document as the target holds it in this language, where it holds one. */
-  held?: Record<string, unknown>
+  over?: OverHeld
 ): Promise<RestoreIssue[]> {
-  const hashed = detachData(values);
+  const forms = over ? judgedForms(values, over) : [values];
+  const hashed = detachData(forms[0]);
   await passes.hashPasswords(hashed);
-  const allowed = detachData(values);
-  await passes.applyFieldAccess(allowed);
+  const refused = new Set<string>();
+  for (const form of forms) {
+    const allowed = detachData(form);
+    await passes.applyFieldAccess(allowed);
+    for (const path of differingPaths(form, allowed)) {
+      if (!unchangedAtTop(path, form, allowed, over?.held)) refused.add(path);
+    }
+  }
   return [
-    ...changedPaths(values, hashed).map(path => ({
+    ...changedPaths(forms[0], hashed).map(path => ({
       path,
       code: "PASSWORD_NOT_RESTORED",
       message: `A password is never restored. Leave it out, and set it again once the ${noun} is back.`,
       locale,
     })),
-    ...differingPaths(values, allowed)
-      .filter(path => !unchangedAtTop(path, values, allowed, held))
-      .map(path => ({
-        path,
-        code: "FIELD_NOT_WRITABLE",
-        message: "The person this restore runs for may not set this field.",
-        locale,
-      })),
+    ...[...refused].map(path => ({
+      path,
+      code: "FIELD_NOT_WRITABLE",
+      message: "The person this restore runs for may not set this field.",
+      locale,
+    })),
   ];
 }
