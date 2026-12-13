@@ -21,6 +21,7 @@ import type { DatabasePlace } from "../../shared/lib/database-place";
 import { databaseText, type DatabaseTarget } from "../database-target";
 import { toCliError } from "../errors/from-thrown";
 import { cliErrorDocsUrl } from "../errors/registry";
+import { recordRunErrorCode } from "../usage-data/run-error";
 
 /** An error or a warning, in the CLI's error shape. */
 export interface DocumentProblem {
@@ -185,6 +186,10 @@ export function documentOf<Result>(args: {
   outcome: RunOutcome<Result>;
 }): JsonDocument<Result> {
   const { operation, command, outcome } = args;
+  const errors = (outcome.errors ?? []).map(documentProblemOf);
+  // The code of the error the run ended on goes with its usage data, as the text shape's would.
+  const ended = errors[0];
+  if (ended !== undefined) recordRunErrorCode(ended.code);
   return {
     schema: documentSchemaOf(operation),
     command: command.join(" "),
@@ -199,7 +204,7 @@ export function documentOf<Result>(args: {
     approval: outcome.approval ?? null,
     job: outcome.job ?? null,
     page: outcome.page ?? null,
-    errors: (outcome.errors ?? []).map(documentProblemOf),
+    errors,
     warnings: (outcome.warnings ?? []).map(documentProblemOf),
   };
 }

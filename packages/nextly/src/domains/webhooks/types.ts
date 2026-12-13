@@ -341,6 +341,9 @@ export type DeliveryStatus =
   | "processing"
   | "delivered"
   | "retrying"
+  // Kept unsent while the site is held; no attempt follows until a person
+  // chooses what happens to it.
+  | "held"
   | "failed";
 
 /**
@@ -377,6 +380,10 @@ export type FilterSpec = FilterSpecV1 | FilterSpecExpression;
 export interface WebhookEndpoint {
   id: string;
   name: string;
+  /**
+   * The target address as stored: sealed with the site's main secret, since it
+   * often carries the receiver's key. Delivery opens it to send.
+   */
   url: string;
   enabled: boolean;
   /** Subscribed event types, or the wildcard for all-and-future. */

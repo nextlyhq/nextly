@@ -21,6 +21,7 @@
     "permissions",
     "audit-log",
     "preview",
+    "environments",
     "guides",
     "---Extend---",
     "plugins",

@@ -12,6 +12,10 @@
  *   the switch on.
  * - A server run with `NEXTLY_TELEMETRY_DISABLED`: the switch is off and
  *   locked on the screen and in Settings, naming the variable.
+ * - What the site then sends, at a capturing receiver standing in for the
+ *   ingest address, from a server run outside any test run (`support/usage-site`):
+ *   with the switch left ticked, its first-admin milestone and its summary;
+ *   unticked, nothing at all.
  *
  * The installer is the built one, run as a person would run it, so the
  * spelling it writes and the spelling the site reads meet here and nowhere
@@ -34,6 +38,13 @@ import {
 } from "../support/playground-dev-server";
 import type { Theme } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
+import {
+  eventNames,
+  eventsArrive,
+  outsideTestRun,
+  startReceiver,
+  type Receiver,
+} from "../support/usage-site";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { THEME_STORAGE_KEY } from "./support/theme.mjs";
@@ -382,6 +393,83 @@ test.describe("a server run with NEXTLY_TELEMETRY_DISABLED", () => {
         await expect(page.getByText(LOCKED)).toBeVisible();
         await expectNoAxeViolations(page);
       }
+    });
+  });
+});
+
+/**
+ * How long a site's after-response run is given to send once its requests
+ * are answered, at most: it is waited for where it should send, and waited
+ * out where it must not.
+ */
+const SENDS_WITHIN_MS = 30_000;
+
+/** An empty playground run outside any test run, sending to `receiver`. */
+function startSending(label: string, receiver: Receiver) {
+  return startEmptyPlayground(label, {
+    env: outsideTestRun(withoutUsageVariables(process.env), receiver),
+  });
+}
+
+test.describe("what a site sends once its first admin is made", () => {
+  test.describe.configure({ mode: "serial", timeout: 8 * 60 * 1000 });
+  const removeNextWrites = cleanUpNextWrites();
+  let receiver: Receiver | undefined;
+  let playground: EmptyPlayground | undefined;
+
+  test.afterEach(async () => {
+    await playground?.close();
+    playground = undefined;
+    await receiver?.close();
+    receiver = undefined;
+  });
+  test.afterAll(() => removeNextWrites());
+
+  test("with the switch left ticked: its first-admin milestone and its summary", async ({
+    page,
+  }, testInfo) => {
+    receiver = await startReceiver();
+    playground = await startSending("usage-sends", receiver);
+    const base = `http://localhost:${playground.port}`;
+    await withServerLog(playground, testInfo, async () => {
+      await openSetup(page, base, "light");
+      await expect(usageSwitch(page)).toBeChecked();
+      await createAccount(page, base);
+      const sent = receiver;
+      if (!sent) throw new Error("no receiver");
+      await eventsArrive(
+        sent,
+        ["admin_first_opened", "daily_summary"],
+        SENDS_WITHIN_MS
+      );
+      const opened = sent.events.find(e => e.event === "admin_first_opened");
+      // This screen does not ask how the person heard of Nextly.
+      expect(opened?.properties).toMatchObject({
+        source: "site",
+        environment: "local",
+        heard_from: "not_asked",
+      });
+    });
+  });
+
+  test("with the switch unticked: nothing at all", async ({
+    page,
+  }, testInfo) => {
+    receiver = await startReceiver();
+    playground = await startSending("usage-silent", receiver);
+    const base = `http://localhost:${playground.port}`;
+    await withServerLog(playground, testInfo, async () => {
+      await openSetup(page, base, "light");
+      await usageSwitch(page).click();
+      await expect(usageSwitch(page)).not.toBeChecked();
+      await createAccount(page, base);
+      // More requests, read and write, each with a run after it.
+      await openSettings(page, base, "light");
+      await page.reload();
+      await expect(usageSwitch(page)).toBeVisible({ timeout: 60_000 });
+      // As long as the site with the switch ticked was given to send.
+      await page.waitForTimeout(SENDS_WITHIN_MS);
+      expect(receiver ? eventNames(receiver) : []).toEqual([]);
     });
   });
 });

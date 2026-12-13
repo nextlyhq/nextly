@@ -6,9 +6,11 @@
  *
  * Each notice lands in the person's own list in the transaction of the move, once for the part's
  * new review-state revision, with its email job beside it where the site sends email and the
- * trigger's switch in the workflow settings is not off. Work routed to a role, a part no one is
- * accountable for, and a person's own act tell no one. The email is sent through a capturing
- * provider, so what the person would receive is read as the provider was handed it.
+ * trigger's switch in the workflow settings is not off. The email waits an hour for the person
+ * to read the notice: its job runs an hour after the move, and sends nothing for a notice read by
+ * then. Work routed to a role, a part no one is accountable for, and a person's own act tell no
+ * one. The email is sent through a capturing provider, so what the person would receive is read
+ * as the provider was handed it.
  */
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
@@ -29,6 +31,7 @@ import { defineEmailProvider } from "../../email/provider-definition";
 import type { EmailProviderAdapter } from "../../email/types";
 import type { JobRegistry } from "../../jobs/job-registry";
 import { runJobsPass } from "../../jobs/jobs-runner";
+import { NOTICE_EMAIL_UNREAD_DELAY_MS } from "../../notices/notice-email";
 import type { NoticesService } from "../../notices/notices-service";
 import type { SingleEntryService } from "../../singles/services/single-entry-service";
 import { resolveSingleDocumentId } from "../../singles/services/single-document-access";
@@ -156,6 +159,41 @@ async function emailJobNotices(): Promise<string[]> {
   return rows.map(row => (parsed(row.input) as { noticeId: string }).noticeId);
 }
 
+/** Each workflow notice email job: its notice, when it may run, and its state. */
+async function emailJobs() {
+  const rows = await app().adapter.select<Record<string, unknown>>(
+    "nextly_jobs",
+    { where: { and: [{ column: "slug", op: "=", value: EMAIL_JOB }] } }
+  );
+  return rows.map(row => {
+    // Read as each dialect answers it: a Date, or epoch milliseconds, or
+    // text, under the column's name or the field's.
+    const at = row.runAt ?? row.run_at;
+    return {
+      noticeId: (parsed(row.input) as { noticeId: string }).noticeId,
+      runAt:
+        at instanceof Date
+          ? at
+          : new Date(typeof at === "number" ? at : String(at)),
+      state: String(row.state),
+    };
+  });
+}
+
+/** A jobs pass of the site's own registry, at `now` (the real clock when omitted). */
+const runJobs = (now?: () => Date) =>
+  runJobsPass(app().adapter, container.get<JobRegistry>("jobRegistry"), {
+    retentionMs: null,
+    ...(now === undefined ? {} : { now }),
+  });
+
+/**
+ * A jobs pass an hour and a minute from now: past the hour a workflow notice's email waits for
+ * its notice to be read.
+ */
+const runJobsAnHourOn = () =>
+  runJobs(() => new Date(Date.now() + NOTICE_EMAIL_UNREAD_DELAY_MS + 60_000));
+
 /** Takes `name` on `parts`, as a caller that just read each of them. */
 async function take(
   slug: string,
@@ -280,6 +318,7 @@ describe.each(getConfiguredTestDialects())(
         ["sign-off", "posts"],
       ]);
       const post = await postInLegal();
+      const before = Date.now();
 
       await assign("posts", post, "en", { kind: "user", id: "bob" }, dave);
 
@@ -308,19 +347,65 @@ describe.each(getConfiguredTestDialects())(
       ]);
       expect(await emailJobNotices()).toEqual([notices[0]?.id]);
 
-      await runJobsPass(
-        app().adapter,
-        container.get<JobRegistry>("jobRegistry"),
-        {
-          retentionMs: null,
-        }
+      // Queued to run an hour after the move, not at once.
+      const [job] = await emailJobs();
+      expect(job!.runAt.getTime()).toBeGreaterThanOrEqual(
+        before + NOTICE_EMAIL_UNREAD_DELAY_MS - 1000
       );
+      expect(job!.runAt.getTime()).toBeLessThanOrEqual(
+        Date.now() + NOTICE_EMAIL_UNREAD_DELAY_MS + 1000
+      );
+      // A pass now sends nothing: the email waits for bob to read the notice.
+      await runJobs();
+      expect(sent).toEqual([]);
+      expect((await emailJobs()).map(each => each.state)).toEqual(["pending"]);
+
+      // An hour on, still unread, it is sent.
+      await runJobsAnHourOn();
       expect(sent).toHaveLength(1);
       expect(sent[0]).toMatchObject({
         to: "bob@example.test",
         subject: "“Hello” was assigned to you",
       });
     });
+
+    it.each([
+      [
+        "read",
+        (s: NoticesService, userId: string, id: string) =>
+          s.markRead({ userId, ids: [id] }),
+      ],
+      [
+        "marked Done",
+        (s: NoticesService, userId: string, id: string) =>
+          s.markDone({ userId, ids: [id] }),
+      ],
+    ])(
+      "sends no email for a notice %s within the hour",
+      async (_what, dealt) => {
+        await boot(dialect);
+        const dave = await person(app(), "dave", [
+          ["read", "posts"],
+          ["update", "posts"],
+        ]);
+        await person(app(), "bob", [
+          ["read", "posts"],
+          ["sign-off", "posts"],
+        ]);
+        const post = await postInLegal();
+        await assign("posts", post, "en", { kind: "user", id: "bob" }, dave);
+        const [notice] = await workflowNotices();
+        expect(await emailJobNotices()).toEqual([notice?.id]);
+
+        const service = container.get<NoticesService>("noticesService");
+        await dealt(service, "bob", notice!.id);
+        await runJobsAnHourOn();
+
+        // Positive control: the job ran an hour on, so nothing sent is its answer.
+        expect((await emailJobs()).map(each => each.state)).toEqual(["done"]);
+        expect(sent).toEqual([]);
+      }
+    );
 
     it("tells a stage's default reviewer, a person, on entering it", async () => {
       await boot(dialect);
@@ -430,11 +515,7 @@ describe.each(getConfiguredTestDialects())(
       expect(shown?.body).toMatch(/^bob asked for changes to .*\n\nComment: /);
       expect(shown?.body).toContain(comment);
 
-      await runJobsPass(
-        app().adapter,
-        container.get<JobRegistry>("jobRegistry"),
-        { retentionMs: null }
-      );
+      await runJobsAnHourOn();
       expect(sent).toHaveLength(1);
       expect(sent[0]?.text).toContain(`Comment: ${comment}`);
       expect(sent[0]?.html).toContain(
@@ -728,11 +809,9 @@ describe.each(getConfiguredTestDialects())(
 
       // The email the notice queued is not sent.
       expect(await emailJobNotices()).toEqual([notice?.id]);
-      await runJobsPass(
-        app().adapter,
-        container.get<JobRegistry>("jobRegistry"),
-        { retentionMs: null }
-      );
+      await runJobsAnHourOn();
+      // Positive control: the job ran once its hour was up, so nothing sent is its answer.
+      expect((await emailJobs()).map(each => each.state)).toEqual(["done"]);
       expect(sent).toEqual([]);
     });
 
@@ -773,11 +852,7 @@ describe.each(getConfiguredTestDialects())(
       );
 
       // Nor does her email name it.
-      await runJobsPass(
-        app().adapter,
-        container.get<JobRegistry>("jobRegistry"),
-        { retentionMs: null }
-      );
+      await runJobsAnHourOn();
       expect(sent).toHaveLength(1);
       expect(JSON.stringify(sent[0])).not.toContain("Hello");
     });
@@ -846,11 +921,7 @@ describe.each(getConfiguredTestDialects())(
       expect(JSON.stringify(after)).not.toContain("Robert Brown");
       expect(after?.body).toContain("A former user");
       // Nor does the email the notice queued, sent after the deletion.
-      await runJobsPass(
-        app().adapter,
-        container.get<JobRegistry>("jobRegistry"),
-        { retentionMs: null }
-      );
+      await runJobsAnHourOn();
       expect(sent).toHaveLength(1);
       expect(JSON.stringify(sent[0])).not.toContain("Robert Brown");
     });

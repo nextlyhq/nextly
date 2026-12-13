@@ -6,6 +6,7 @@
 "@nextlyhq/blocks-engine": patch
 "@nextlyhq/blocks-react": patch
 "@nextlyhq/plugin-mcp": patch
+"@nextlyhq/mcp": patch
 "@nextlyhq/ui": patch
 "@nextlyhq/adapter-drizzle": patch
 "@nextlyhq/adapter-postgres": patch

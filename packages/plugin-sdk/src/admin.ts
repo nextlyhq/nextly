@@ -411,6 +411,27 @@ export {
 } from "@nextlyhq/admin/kit/document";
 
 /**
+ * The document's Languages button as its editor draws it in the header
+ * (@experimental), for a full-window view's bar that replaces the header.
+ *
+ * `<DocumentLanguages />` counts the translations that need work and opens
+ * the menu: each language with its state and its word ("Edit", "Translate"
+ * where the person may change it, "Open" where they may only read it), a
+ * filter once the site has more than eight languages, then "Publish other
+ * languages…" and "Manage languages…" where the person may. `iconOnly` keeps
+ * the globe alone, the word spoken, for a bar too narrow for it, as the
+ * editor's button does on a phone; the bar decides by its own room.
+ *
+ * Drawn by the admin from the props the editor gives its own header's
+ * button, so the two can't disagree. Nothing outside a document editor, on a
+ * document that is not translated, or on a site with one language.
+ *
+ * Experimental while the first view that places it settles: its props may
+ * change, and it may come to read the bar's room itself.
+ */
+export { DocumentLanguages } from "@nextlyhq/admin/kit/document";
+
+/**
  * The rules `<DocumentSaveAndPublish />` reads its Save and Publish by
  * (@experimental), for a Save and Publish that store something other than
  * the document, so their states can't drift from the document's:

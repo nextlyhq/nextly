@@ -773,6 +773,10 @@ const LEDGER: Record<string, Entry> = {
     "Answers whether AI is configured and what the caller may do with it."
   ),
   "previewUrl.*": exempt("read-only", "Answers a document's preview address."),
+  "environment.*": exempt(
+    "read-only",
+    "Answers whether the site is held, what waits, and whom to ask."
+  ),
   "contentEvents.*": exempt("read-only", "Reads a subject's content events."),
   "activityLogRead.listActivityLog": exempt(
     "read-only",

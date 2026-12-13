@@ -124,6 +124,27 @@ const factNames = (card: HTMLElement) =>
   Array.from(card.querySelectorAll("dt")).map(dt => dt.textContent);
 
 describe("the System health card", () => {
+  it("shows a held site as a danger item: the Environment fact's red Held chip, why, and one problem", () => {
+    const { status, fact } = draw({
+      ...HEALTHY,
+      held: {
+        held: true,
+        reason: {
+          kind: "differs-from-stamp",
+          stamped: "production",
+          environment: "staging",
+        },
+      },
+    });
+    expect(status.textContent).toBe("1 problem needs attention");
+    expect(status.getAttribute("data-tone")).toBe("destructive");
+    const environment = fact("environment");
+    expect(environment).toHaveTextContent("Held");
+    expect(environment).toHaveTextContent(
+      "This database was stamped live. Email and webhooks wait."
+    );
+  });
+
   it("says everything is working, then nine facts, for a healthy install", () => {
     const { card, status, fact } = draw(HEALTHY);
     expect(status.textContent).toBe("Everything is working");

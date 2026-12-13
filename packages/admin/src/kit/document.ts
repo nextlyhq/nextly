@@ -167,6 +167,13 @@ export {
 } from "../components/features/entries/EntryForm/DocumentSavePublish";
 
 /**
+ * The document's Languages button as its editor draws it in the header, for a
+ * full-window view's bar that replaces the header. Exported for the plugin
+ * surface, so that bar shows the editor's own button rather than a copy.
+ */
+export { DocumentLanguages } from "../components/features/languages-menu/DocumentLanguagesScope";
+
+/**
  * What a status-carrying Save and Publish read, decided apart from drawing
  * them: Save's "Save", "Saving…", "Retry save" or a quiet "✓ Saved", and
  * Publish's "Publishing…", "Scheduled", "Publish", "Publish changes" or a

@@ -31,6 +31,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
   cp,
+  link,
   mkdir,
   mkdtemp,
   readdir,
@@ -237,6 +238,10 @@ import {
   deletionHoldOf,
   isDeletionCountRefusal,
 } from "./deletion-counts";
+import {
+  recordFileRoadSave,
+  type FileRoadSaveEvent,
+} from "./file-road-journal";
 import { nextSteps, partlyAppliedChange } from "./landing-push";
 import {
   defaultLanguage,
@@ -465,6 +470,12 @@ export interface CollectionSaveResult {
    */
   checked?: string | null;
   /**
+   * With `journal: "caller"`, where the file ran here: the save's journal row, left for the
+   * caller to write once its own check of the create has decided how it went
+   * (`recordFileRoadOutcome`). Absent where no file ran, so no row is owed.
+   */
+  journalEvent?: FileRoadSaveEvent;
+  /**
    * Where a push stopped part way and settling what of it applied failed: that failure, for the
    * caller to tell after the push's own (`partWayPush`). The save is left as far as it got.
    */
@@ -547,6 +558,14 @@ export async function writeCollectionSave(
      * the save keeps its own, let go when it returns.
      */
     holdScope?: SaveHoldScope | undefined;
+    /**
+     * Who writes the journal row of a save that runs its file: the save, in the file's last
+     * transaction (the default), or `"caller"`, for a create whose caller checks the table the
+     * file built after the save returns and can still record it failed. The save then writes no
+     * row and hands back its event (`journalEvent`), and the caller records the outcome its check
+     * decides, so the row never says done for a create the registry records as failed.
+     */
+    journal?: "caller";
   } = {}
 ): Promise<CollectionSaveResult> {
   // A drift refusal leaves the save's files withdrawn, so it is told with the Builder's way on.
@@ -583,6 +602,9 @@ async function writeCollectionSaveHeld(
   // where one is open around it (`withSaveRecords`), as its outcome allows.
   return withSaveRecords(async () => {
     const bounds = boundsFor(deps);
+    // The save's journal row on the file road: its id, chosen once so a write tried again
+    // writes it once, and when the save began, the row's start.
+    const journalEvent = { id: randomUUID(), startedAt: Date.now() };
     // The save's activity row, written with the caller's registry write in the
     // transaction that records the files where they run in one, so the row
     // commits with the save or not at all (`schema-activity`).
@@ -649,10 +671,22 @@ async function writeCollectionSaveHeld(
             written.files,
             written.table,
             bounds,
-            inLastTransaction,
+            // A save that runs its file writes no journal row through a push, so its own is
+            // written here, in the file's last transaction, and lists a create as an edit is:
+            // after the save's other writes there, so one that fails leaves no row behind it.
+            // A caller that records the outcome itself (`journal: "caller"`) is handed the event.
+            async () => {
+              await inLastTransaction();
+              if (options.journal !== "caller") {
+                await recordFileRoadSave(deps.adapter, save, journalEvent);
+              }
+            },
             hold
           )
         );
+        if (options.journal === "caller") {
+          return { ...(await finishedResult(deps, written)), journalEvent };
+        }
       } else {
         pushed = await applyAfterWrite(deps, save, written, scope, options);
       }
@@ -1702,6 +1736,53 @@ async function unappliedFileChanges(
 }
 
 /**
+ * Puts each of `names` (every entry of `from` when none are given) into the
+ * empty folder `to`, as a hard link to the same file where the system allows
+ * one, else as a copy that keeps the file's change time.
+ *
+ * For a save's preview, which generates into a folder of its own holding the
+ * project's history. Copying every snapshot, each a copy of the whole schema,
+ * took most of a preview's time on a long history; a link is a name, not a
+ * copy. Safe because generating never writes into a file that exists: it
+ * creates new ones (`wx`, a rename over a temporary) and removes its own. A
+ * link is the same file, so the history's readers answer it from what they
+ * read of the folder itself (`readUnchanged`). A symbolic link and a folder are
+ * copied as before: a hard link to a symbolic link with a relative target would
+ * resolve that target from the scratch folder, where it does not lead.
+ */
+async function mirrorFiles(
+  from: string,
+  to: string,
+  names?: readonly string[]
+): Promise<void> {
+  const wanted = names === undefined ? undefined : new Set(names);
+  for (const entry of await readdir(from, { withFileTypes: true })) {
+    if (wanted !== undefined && !wanted.has(entry.name)) continue;
+    const [source, target] = [join(from, entry.name), join(to, entry.name)];
+    if (!entry.isFile()) {
+      await cp(source, target, { recursive: true, preserveTimestamps: true });
+      continue;
+    }
+    try {
+      await link(source, target);
+    } catch (error) {
+      // Another device (a temporary folder on its own file system) or a
+      // file system without hard links: a copy, keeping the change time.
+      if (!["EXDEV", "EPERM", "ENOTSUP", "EMLINK"].includes(errorCode(error))) {
+        throw error;
+      }
+      await cp(source, target, { preserveTimestamps: true });
+    }
+  }
+}
+
+/** The system error code `error` carries, or "" where it carries none. */
+function errorCode(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" ? code : "";
+}
+
+/**
  * What the save would write, generated as the save generates it into a
  * scratch folder holding the latest snapshots, with nothing written where the
  * app reads: the files, and each column the save also brings to the one
@@ -1716,13 +1797,16 @@ export async function previewCollectionSave(
   try {
     const meta = join(deps.migrationsDir, "meta");
     if (existsSync(meta)) {
-      await cp(meta, join(scratch, "meta"), { recursive: true });
+      await mkdir(join(scratch, "meta"));
+      await mirrorFiles(meta, join(scratch, "meta"));
       // And each snapshot's migration file beside it: a snapshot counts as
       // written only with its file there (`recordedSnapshotNames`), so
       // without them the preview would start from no snapshot at all.
-      for (const file of await sqlFiles(deps.migrationsDir)) {
-        await cp(join(deps.migrationsDir, file), join(scratch, file));
-      }
+      await mirrorFiles(
+        deps.migrationsDir,
+        scratch,
+        await sqlFiles(deps.migrationsDir)
+      );
     }
     const files = await writeFiles(
       { ...deps, migrationsDir: scratch },

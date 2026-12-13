@@ -177,6 +177,7 @@ const EditWebhookContent: React.FC<{ id: string }> = ({ id }) => {
             existingHeaderNames={
               webhook.headers ? Object.keys(webhook.headers) : []
             }
+            savedUrlPrefix={webhook.urlPrefix}
             onSubmit={handleSubmit}
             isPending={isPending}
             submitLabel="Save changes"

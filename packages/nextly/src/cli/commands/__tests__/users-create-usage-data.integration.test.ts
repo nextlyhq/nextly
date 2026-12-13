@@ -149,6 +149,9 @@ function createAdmin(env: Record<string, string | undefined> = {}) {
       DO_NOT_TRACK: undefined,
       NEXTLY_TELEMETRY_DISABLED: undefined,
       NEXTLY_USAGE_DATA_START: undefined,
+      // With no CI, the command's own usage data is on: its request goes to
+      // the ingest preload's offline receiver, refused there, never sent.
+      NEXTLY_TEST_USAGE_RECEIVER: "offline",
       ...env,
     },
     NEXTLY_RUN_TIMEOUT,

@@ -147,6 +147,9 @@ export async function recordSiteFirstStartAtStart(
   // The site's usage-data identity, made and kept the same way by both cold
   // boots: see `recordUsageIdentityAtStart`.
   await recordUsageIdentityAtStart();
+  // The site's environment, and its database's stamp where it has none, after
+  // the site ID it is stamped beside: see `decideSiteEnvironmentAtStart`.
+  await decideSiteEnvironmentAtStart();
   // Every start's other facts of its own, taken by both cold boots from here:
   // the runs an earlier process left unfinished, and the retention windows.
   const target = appSystemRunTarget();
@@ -168,6 +171,40 @@ async function recordUsageIdentityAtStart(): Promise<void> {
     await recordUsageIdentity(getService("metaService"), process.env);
   } catch {
     // Meta may not be registered: the next start makes them.
+  }
+}
+
+/**
+ * Decide the site's environment, stamp its database where it has no stamp,
+ * and log the environment, where it came from and whether the site is held
+ * (`domains/environments`). Asked here so every start says it; a send that
+ * comes first asks the same one answer, so none goes out before it. Loaded
+ * here, as the usage-data step is. Never throws: a decision that fails is
+ * logged, and the next ask makes it.
+ */
+async function decideSiteEnvironmentAtStart(): Promise<void> {
+  try {
+    const { currentSiteEnvironment } = await import(
+      "../domains/environments/current"
+    );
+    await currentSiteEnvironment();
+    // A held site on a copy of a database holds what the copy brought with
+    // it waiting, before a jobs pass or a drain could reach it. Asking the
+    // gate settles a database a held copy marked, on a site that is not held.
+    const [{ holdWaitingAtStart, siteHeldWork }, { siteHeldGate }] =
+      await Promise.all([
+        import("../domains/environments/held/at-start"),
+        import("../domains/environments/held/gate"),
+      ]);
+    await holdWaitingAtStart(siteHeldGate, siteHeldWork());
+  } catch (error) {
+    try {
+      getService("logger").warn(
+        `Could not decide the site's environment at start: ${error instanceof Error ? error.message : String(error)}`
+      );
+    } catch {
+      // No logger registered: there is nowhere to say it.
+    }
   }
 }
 
@@ -228,7 +265,9 @@ async function recordRetentionWindowsAtStart(): Promise<void> {
  *
  * - Seeds built-in email templates (welcome, password-reset, email-verification, layout)
  * - Records when the site first started, once (`recordSiteFirstStarted`),
- *   and its usage-data identity (`recordUsageIdentityAtStart`)
+ *   its usage-data identity (`recordUsageIdentityAtStart`), and its
+ *   environment and
+ *   stamp (`decideSiteEnvironmentAtStart`)
  *
  * The user fields are not here: the start waits for them
  * (`provisionUserFieldsAtStart`), for the reason given there.

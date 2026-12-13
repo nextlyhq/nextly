@@ -30,11 +30,11 @@ import { entryHeadingSource } from "../../lib/entry-heading";
 import { documentSubjectId } from "../../services/lib/document-notices";
 import type { CollectionRegistryService } from "../collections/services/collection-registry-service";
 import type { ContentEventActor } from "../content-events/actor";
-import type { EmailService } from "../email/services/email-service";
 import { appLocalization } from "../i18n/configured-locales";
 import { enqueueNoticeEmail } from "../notices/notice-email";
 import { registeredNoticeKind, type NoticeKind } from "../notices/notice-kinds";
 import type { NoticesService } from "../notices/notices-service";
+import { siteSendsEmail } from "../notices/site-sends-email";
 import { VersionsRepository } from "../versions/versions-repository";
 
 import {
@@ -125,12 +125,6 @@ async function readyNotices(): Promise<NoticesService | null> {
   return (await service.ready()) ? service : null;
 }
 
-/** Whether the site sends email: core's service registered, and a provider set up. */
-async function sendsEmail(): Promise<boolean> {
-  if (!container.has("emailService")) return false;
-  return container.get<EmailService>("emailService").isConfigured();
-}
-
 /**
  * Who acted, as a notice stores them: a key as a key, and nobody by name. A person is kept by
  * their account's id alone ({@link actorUserIdOf}) and named when the notice is shown, so an
@@ -198,7 +192,7 @@ export async function prepareNoticeTelling(
     accountable: caller.accountable,
     actor: actorName(caller.event),
     actorUserId: actorUserIdOf(caller.event),
-    sendsEmail: await sendsEmail(),
+    sendsEmail: await siteSendsEmail(),
     emails: await emailSwitches(
       adapter,
       documents.map(document => document.workflow)
@@ -333,11 +327,13 @@ async function tellOne(
   // Only the call that created the notice queues its email, so one notice has one.
   if (!recorded.created || recorded.id === null) return;
   if (!emailsFor(telling, notice)) return;
+  // Queued as the kind's timing says: an hour on, sent only if still unread then.
   await enqueueNoticeEmail(
     tx,
     WORKFLOW_NOTICE_EMAIL_JOB,
     recorded.id,
-    new Date()
+    new Date(),
+    KIND_OF[notice.trigger]
   );
 }
 

@@ -94,6 +94,8 @@ const STATUS_WRITES_ALLOWED: Record<string, string> = {
     "the status a version records of its document, a copy in history, not the document's own",
   "domains/versions/versions-repository.ts#upsertAutosave -> status":
     "the status an author's recovery point records, not the document's own",
+  "domains/webhooks/deliver.ts#holdWaitingDeliveries -> status":
+    "a webhook delivery's state, held while the site runs on a copied database",
   "domains/webhooks/failure-run.ts#endQueuedDeliveries -> status":
     "a webhook delivery's state, ended when its endpoint is turned off",
   "domains/webhooks/fan-out.ts#resendMissedEvents -> status":

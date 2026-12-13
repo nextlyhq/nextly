@@ -155,6 +155,27 @@ describe("Direct API - Email namespace", () => {
   });
 
   describe("send()", () => {
+    it("says a send a held site kept unsent is held, for send and sendWithTemplate", async () => {
+      const { email, send, sendWithTemplate } = build();
+      send.mockResolvedValueOnce({ success: true, held: true });
+      sendWithTemplate.mockResolvedValueOnce({
+        success: true,
+        held: true,
+        repeat: true,
+      });
+
+      expect(
+        await email.send({ to: "a@example.com", subject: "S", html: "<p/>" })
+      ).toEqual({ success: true, held: true });
+      expect(
+        await email.sendWithTemplate({
+          to: "a@example.com",
+          template: "welcome",
+          variables: {},
+        })
+      ).toEqual({ success: true, held: true, repeat: true });
+    });
+
     it("forwards cc/bcc to the email service", async () => {
       const { email, send } = build();
 

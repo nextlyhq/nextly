@@ -13,6 +13,7 @@
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
+import { saveLanded } from "./support/builder-save";
 import { expectNoAxeViolations } from "./support/axe";
 import { LOCK } from "./support/locks";
 import {
@@ -194,6 +195,7 @@ test("a field change saved, the hooks read back unchanged", async ({
       .getByRole("textbox", { name: "Label", exact: true })
       .fill("Title line");
     await page.getByRole("button", { name: "Save", exact: true }).click();
+    await saveLanded(page);
 
     await expect
       .poll(async () => {
@@ -299,6 +301,7 @@ test("a settings change saved, the hooks read back unchanged", async ({
       "Description: none → Pages with stored hooks"
     );
     await review.getByRole("button", { name: "Save", exact: true }).click();
+    await saveLanded(page);
 
     await expect
       .poll(async () => {

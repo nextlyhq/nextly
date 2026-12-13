@@ -40,6 +40,7 @@ import { createDynamicHandlers } from "../../../routeHandler";
 import type { JobRegistry } from "../../jobs/job-registry";
 import { runJobsPass } from "../../jobs/jobs-runner";
 import { defineEmailProvider } from "../provider-definition";
+import { holdWaitingQueuedEmails } from "../queued-send";
 import type { QueuedEmailChange } from "../queued-send-changes";
 import type { EmailProviderAdapter } from "../types";
 
@@ -613,6 +614,28 @@ describe.each(getConfiguredTestDialects())(
           id: "00000000-0000-4000-8000-000000000000",
         })
       ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    });
+
+    it("refuses a retry of a held email, which stays held and unsent through the next pass", async () => {
+      const t = await boot(dialect);
+      behaviour.failures = Number.MAX_SAFE_INTEGER;
+      const held = await t.nextly.email.queue({ ...message, to: ADA });
+      // Kept unsent with its job still pending, as a site on a copied
+      // database keeps what waits when it starts.
+      await holdWaitingQueuedEmails(t.adapter, new Date());
+      expect((await queued(t, held.id)).state).toBe("held");
+      behaviour.failures = 0;
+      const attempts = calls.length;
+
+      await expect(
+        t.nextly.email.retryQueued({ id: held.id })
+      ).rejects.toMatchObject({
+        code: "CONFLICT",
+        publicMessage: expect.stringContaining("held"),
+      });
+      await trigger(t, 24 * 60 * 60 * 1000);
+      expect((await queued(t, held.id)).state).toBe("held");
+      expect(calls).toHaveLength(attempts);
     });
 
     it("sends a template-caused failure again from the template as fixed and saved", async () => {

@@ -62,9 +62,10 @@ const WEBHOOK_COLUMNS: NextlyColumn<WebhookEndpointSummary>[] = [
     cell: ({ row }) => (
       <span
         className="block max-w-48 truncate text-sm text-muted-foreground 2xl:max-w-80"
-        title={row.url}
+        title={`${row.urlPrefix}…`}
       >
-        {row.url}
+        {/* Only its start: the address is stored sealed and never sent back. */}
+        {row.urlPrefix}…
       </span>
     ),
   },
@@ -190,7 +191,7 @@ export const WebhookTable: React.FC<WebhookTableProps> = ({
     const term = search.trim().toLowerCase();
     if (!term) return data;
     return data.filter(webhook =>
-      `${webhook.name} ${webhook.url}`.toLowerCase().includes(term)
+      `${webhook.name} ${webhook.urlPrefix}`.toLowerCase().includes(term)
     );
   }, [data, search]);
 

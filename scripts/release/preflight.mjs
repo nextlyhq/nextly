@@ -13,6 +13,24 @@ import {
   readFirstPublishAcknowledgements,
 } from "./lib.mjs";
 import { skillsVersionMismatches } from "./skills-version.mjs";
+import { stampWiringProblems } from "./stamp-usage-build.mjs";
+
+/**
+ * Prints the sending packages whose publish would not stamp their usage data,
+ * and says whether there were any. Only a stamped build sends usage data to
+ * production, and the stamp is written by each sending package's own publish
+ * scripts: a package missing them would publish a sender whose every event
+ * goes to the test project.
+ */
+function reportUnstampedPublishes(manifest) {
+  const unstamped = stampWiringProblems(manifest);
+  if (unstamped.length === 0) return false;
+  console.error("\nBlocked: a package's publish would not stamp its usage data");
+  for (const { name, reason } of unstamped) {
+    console.error(`  ${name}: ${reason}`);
+  }
+  return true;
+}
 
 async function main() {
   const manifest = getReleaseManifest();
@@ -48,7 +66,8 @@ async function main() {
     console.log(`  never published:      ${bootstrapNeeded.length}`);
   }
 
-  let blocked = false;
+  // Printed first among the refusals; the others below add to it.
+  let blocked = reportUnstampedPublishes(manifest);
 
   if (metadataErrors.length > 0) {
     blocked = true;

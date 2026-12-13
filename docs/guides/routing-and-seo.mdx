@@ -761,10 +761,10 @@ import { nextlyRobots } from "nextly/runtime";
 export default nextlyRobots({ sitemap: "https://example.com/sitemap.xml" });
 ```
 
-## Reference: the blog template
+## Reference: a Blank project's pages
 
-The `blog` template dogfoods these helpers: `app/robots.ts` is `nextlyRobots`,
-`app/sitemap.ts` is `nextlySitemap` over the published post/category/tag/author
-slugs, and the post detail page's `generateMetadata` is `buildMetadata` reading
-the Posts `seo` group. Its per-type typed routes keep `resolveContent`-style
-reads inside each page rather than a single catch-all.
+[Build your front end in code](/docs/guides/build-your-front-end-in-code) puts
+these helpers together in a Blank project: `src/app/robots.ts` is
+`nextlyRobots`, `src/app/sitemap.ts` is `nextlySitemap` over the published post
+slugs, and the post page's `generateMetadata` is `buildMetadata`. Its post pages
+keep their reads inside each page rather than a single catch-all.

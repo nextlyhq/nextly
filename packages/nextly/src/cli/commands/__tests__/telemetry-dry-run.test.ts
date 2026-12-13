@@ -1,8 +1,9 @@
 /**
  * `nextly telemetry enable|disable|reset --dry-run` names the user-level
  * setting it would change and its new value, and leaves the setting alone:
- * the consent store is neither opened nor written. Without the flag, each
- * makes its change.
+ * the machine's store is neither opened nor written. Without the flag, each
+ * makes its change. None of them sends anything, which
+ * `command-run-usage.test.ts` shows against a receiver.
  */
 import { stripVTControlCharacters } from "node:util";
 
@@ -17,17 +18,18 @@ import {
   telemetryResetAction,
 } from "../telemetry";
 
-// Every call that opens or writes the user's consent store, by name.
+// Every call that opens or writes the machine's store, or opens usage data, by name.
 const store = vi.hoisted(() => ({ calls: [] as string[] }));
 
 vi.mock("@nextlyhq/telemetry", () => ({
-  init: async () => void store.calls.push("init"),
-  shutdown: async () => void store.calls.push("shutdown"),
-  setEnabled: (enabled: boolean) =>
-    void store.calls.push(`setEnabled(${String(enabled)})`),
-  resetConsent: () => void store.calls.push("resetConsent"),
-  capture: () => void store.calls.push("capture"),
-  getStatus: () => ({ disabled: false }),
+  readMachineUsage: () => {
+    store.calls.push("readMachineUsage");
+    return { enabled: true, anonymousId: "", noticeVersion: 0 };
+  },
+  saveMachineUsageOn: () => void store.calls.push("saveMachineUsageOn"),
+  saveMachineUsageOff: () => void store.calls.push("saveMachineUsageOff"),
+  resetMachineUsage: () => void store.calls.push("resetMachineUsage"),
+  openToolsUsage: () => void store.calls.push("openToolsUsage"),
   // The run's defaults read agent detection from this module too; every run here is a person's,
   // and reading it opens no consent store.
   detectAgent: () => ({ run_by: "person" }),
@@ -65,13 +67,13 @@ describe("nextly telemetry --dry-run", () => {
       name: "enable",
       action: telemetryEnableAction,
       changes: ["telemetry to enabled for this user"],
-      real: ["init", "setEnabled(true)", "shutdown"],
+      real: ["saveMachineUsageOn"],
     },
     {
       name: "disable",
       action: telemetryDisableAction,
       changes: ["telemetry to disabled for this user"],
-      real: ["init", "setEnabled(false)", "shutdown"],
+      real: ["saveMachineUsageOff"],
     },
     {
       name: "reset",
@@ -81,12 +83,12 @@ describe("nextly telemetry --dry-run", () => {
         "telemetry to enabled for this user",
         "the first-run telemetry notice to show again",
       ],
-      real: ["init", "resetConsent", "shutdown"],
+      real: ["resetMachineUsage"],
     },
   ])(
     "$name names the setting it would change and leaves the store alone",
-    async ({ action, changes, real }) => {
-      await action({ dryRun: true }, command());
+    ({ action, changes, real }) => {
+      action({ dryRun: true }, command());
 
       expect(store.calls).toEqual([]);
       expect(info()).toEqual(
@@ -96,17 +98,17 @@ describe("nextly telemetry --dry-run", () => {
       );
 
       // Without the flag, the same command makes its change.
-      await action({}, command());
+      action({}, command());
       expect(store.calls).toEqual(real);
     }
   );
 });
 
 describe("nextly telemetry --dry-run, run through the program", () => {
-  // The program's own hooks run before the action, and one of them starts
-  // telemetry for every other command; a telemetry command handles its own.
+  // The program's own hooks run before the action; the run's usage data
+  // opens for every other command, never for a telemetry command.
   it.each(["enable", "disable", "reset"])(
-    "%s opens no consent store before its action either",
+    "%s opens no machine store before its action either",
     async name => {
       await createProgram().parseAsync([
         "node",

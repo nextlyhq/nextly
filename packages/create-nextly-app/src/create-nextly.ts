@@ -226,10 +226,9 @@ export async function createNextly(
   let projectName: string | undefined;
 
   // --- Header ---
-
-  p.intro(
-    pc.bold(pc.cyan("Nextly")) + pc.dim(" - Open-source CMS for Next.js")
-  );
+  // Names the product the way the README and npm describe it, so the first
+  // line a new user sees matches what they searched for and read.
+  p.intro(pc.bold(pc.cyan("Nextly")) + pc.dim(" - Open-source Next.js CMS"));
 
   // --- Step 1: Detect or prompt for project name ---
 
@@ -318,7 +317,9 @@ export async function createNextly(
     });
     if (missing.length > 0) {
       p.cancel(missingAnswersMessage(missing), "missing-answers");
-      return stopInstall(1, { step: "review", error_code: "unknown" });
+      // Its own code, so this refusal to guess is counted apart from the
+      // installs that failed.
+      return stopInstall(1, { step: "review", error_code: "answers_missing" });
     }
   }
 

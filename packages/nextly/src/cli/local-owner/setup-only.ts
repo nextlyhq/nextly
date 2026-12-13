@@ -134,6 +134,66 @@ export function kindOf(words: string): CommandKind {
   return Object.hasOwn(COMMAND_KINDS, words) ? COMMAND_KINDS[words] : "person";
 }
 
+/** The kind of each command built from the operation list, from its operation's declaration. */
+const builtKinds = new WeakMap<Command, CommandKind>();
+
+/**
+ * What a command built from an operation is, from the operation's declaration: project work and
+ * schema upkeep are setup, which runs as no one before any administrator exists; upkeep that
+ * removes or overwrites data needs a super-admin once one does; anything else works on the
+ * site's data, as a person. A declaration that says neither is taken to need a person.
+ */
+export function operationCommandKind(operation: {
+  permission?: { kind: string };
+  effects?: { destroys: boolean };
+}): CommandKind {
+  switch (operation.permission?.kind) {
+    case "project":
+      return "setup";
+    case "maintenance":
+      return operation.effects?.destroys === true ? "super-admin" : "setup";
+    default:
+      return "person";
+  }
+}
+
+/** Records what `command`, built from the operation list, is, for the run that runs it. */
+export function declareBuiltCommandKind(
+  command: Command,
+  kind: CommandKind
+): void {
+  builtKinds.set(command, kind);
+}
+
+/** Whether this run's gate hands its refusal back by throwing it, rather than ending the run. */
+let gateRefusalsThrow = false;
+
+/** The refusals the gate threw, so the run that catches one can end with the gate's code. */
+const gateRefusals = new WeakSet<object>();
+
+/**
+ * Has this run's gate throw its refusal rather than print it and end the process: for a runner
+ * that writes the run's outcome itself, its JSON document included. Set again by every run.
+ */
+export function throwGateRefusals(): void {
+  gateRefusalsThrow = true;
+}
+
+/** Whether this run's gate throws its refusal (`throwGateRefusals`). */
+export function gateThrowsRefusals(): boolean {
+  return gateRefusalsThrow;
+}
+
+/** Records `refusal` as one the gate threw. */
+export function markGateRefusal(refusal: CliError): void {
+  gateRefusals.add(refusal);
+}
+
+/** Whether `error` is a refusal the gate threw: a refusal, which ends the run with 2. */
+export function isGateRefusal(error: unknown): boolean {
+  return typeof error === "object" && error !== null && gateRefusals.has(error);
+}
+
 /** The run, as the program began it. */
 interface LocalOwnerRun {
   command: string;
@@ -163,13 +223,15 @@ export function beginLocalOwnerRun(
   const words = commandWords(command);
   run = {
     command: words,
-    kind: kindOf(words),
+    // A built command's kind comes from its operation; the list above names the others.
+    kind: builtKinds.get(command) ?? kindOf(words),
     options: command.opts(),
     verbose: globals.verbose === true,
     noColor: globals.color === false,
   };
   settled = undefined;
   held = false;
+  gateRefusalsThrow = false;
   passedBy = false;
   consentRefused = undefined;
   // A new run holds no consent to anyone until its gate says who it acts as, and has honoured none.

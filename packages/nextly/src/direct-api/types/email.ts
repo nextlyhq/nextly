@@ -574,7 +574,10 @@ export interface SendTemplateEmailArgs extends DirectAPIConfig {
  * Result of an email send operation.
  */
 export interface SendEmailResult {
-  /** Whether the email was sent successfully */
+  /**
+   * Whether the email was sent successfully, or, with `held`, taken and kept
+   * unsent by a held site.
+   */
   success: boolean;
   /** Provider-assigned message ID (on success) */
   messageId?: string;
@@ -597,6 +600,13 @@ export interface SendEmailResult {
    * key; nothing was sent this time.
    */
   repeat?: true;
+  /**
+   * @experimental The site is held (it runs on a copied or unconfirmed
+   * database), so the email was kept in the queue, unsent, rather than sent.
+   * Beside `success: true`; with `repeat`, an earlier held send with the same
+   * key.
+   */
+  held?: true;
   /**
    * @experimental Some recipients were accepted and the send still did not
    * succeed. Present only then, beside `recipients`.

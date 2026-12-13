@@ -221,6 +221,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
   // The session a header edited in place opens; none is opened here.
   useDocumentSession: () => closedDocumentSession(),
   // The header's controls the bar places; drawn by the admin, not here.
+  DocumentLanguages: () => null,
   DocumentSaveAndPublish: () => null,
   // The page's life stage as the admin answers it from the saved status:
   // the rule itself is the admin's, tested there; here it stands for it,

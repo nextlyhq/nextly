@@ -179,7 +179,7 @@ function webhookProblem(
   endpoint: WebhookEndpointState,
   missed: number
 ): { occurrence: string; data: WebhookDisabledNoticeData } | null {
-  const host = webhookHost(endpoint.url);
+  const host = webhookHost(endpoint.urlPrefix);
   if (stillDisabled(endpoint) && endpoint.switchedOff !== null) {
     const off = endpoint.switchedOff;
     const since = (off.failingSince ?? off.at).toISOString();
@@ -397,7 +397,8 @@ export const WEBHOOK_DISABLED_NOTICE: OperationalNoticeKind<WebhookDisabledNotic
 export interface WebhookSwitchOff {
   webhookId: string;
   name: string;
-  url: string;
+  /** The address's scheme, host and start of path; never the address. */
+  urlPrefix: string;
   at: Date;
   reason: string;
   failures: number;
@@ -488,7 +489,7 @@ export function webhookDisabledAlerts(
         recordProblem(inbox, switchOff.webhookId, since, {
           state: "disabled",
           name: switchOff.name,
-          host: webhookHost(switchOff.url),
+          host: webhookHost(switchOff.urlPrefix),
           since,
           failures: switchOff.failures,
           at: switchOff.at.toISOString(),

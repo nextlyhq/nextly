@@ -4397,6 +4397,22 @@ export function parseRestRoute(
         };
   }
 
+  // Whether the site is held, for the admin's held banner (@experimental). Only this one path:
+  // any other tail is an unknown route. Named whatever the verb, so the handler answers a verb it
+  // does not serve as not allowed.
+  if (
+    resource === "environment" &&
+    id === "held" &&
+    subresource === undefined
+  ) {
+    return {
+      service: "environment",
+      operation: "single",
+      method: "getHeldSite",
+      routeParams,
+    };
+  }
+
   // Handle General Settings endpoint
   if (resource === "general-settings") {
     const method =

@@ -1,9 +1,10 @@
 import { detectArch, detectOs, detectPackageManager } from "../environment.js";
 
 import { detectAgent, type DetectAgentOptions } from "./agent.js";
+import { buildProject } from "./build-stamp.js";
 import { nodeMajor } from "./builders.js";
 import {
-  type SITE_ROLES,
+  type SITE_ENVIRONMENTS,
   CATALOG_VERSION,
   DISTINCT_ID_PATTERNS,
   type ToolsSource,
@@ -18,6 +19,7 @@ import {
   createSender,
   type FlushOptions,
   type Sender,
+  type SenderOptions,
   type UsageProject,
   type WireEvent,
 } from "./sender.js";
@@ -33,8 +35,9 @@ import { basePropertiesFor, checkEvent } from "./validate.js";
 //
 // `NEXTLY_TELEMETRY_DEBUG=1` prints each event that would be sent and sends
 // nothing: to standard error from the installer and the CLI, to the server
-// log from a site. `NEXTLY_TELEMETRY_PROJECT=test` marks the run's events for
-// the test project.
+// log from a site. Only a published release sends to the production project,
+// and `NEXTLY_TELEMETRY_PROJECT=test` sends even a release's run to the test
+// project; every other build sends to the test project (`build-stamp.ts`).
 
 export interface UsageSession<E extends string, D> {
   /** Whether usage data is on for this run, and if not, which rule said so. */
@@ -50,6 +53,12 @@ export interface UsageSession<E extends string, D> {
    * aborts, with no timer of its own (see `FlushOptions`). Never rejects.
    */
   flush(options?: FlushOptions): Promise<void>;
+  /**
+   * Sends what was captured before this process exits, waiting synchronously
+   * for at most what is left of the run's 2 seconds: for a process `exit`
+   * listener, where nothing can be awaited. Never throws.
+   */
+  flushBeforeExit(): void;
 }
 
 interface CommonOptions {
@@ -63,6 +72,8 @@ interface CommonOptions {
   fetch?: typeof fetch;
   /** For tests: a shorter send budget. */
   timeoutMs?: number;
+  /** For tests: what sends `flushBeforeExit`'s request. */
+  sendBeforeExit?: SenderOptions["sendBeforeExit"];
   /** Where debug mode prints. Defaults by source (see above). */
   debugWrite?: (line: string) => void;
   /** For tests: the clock. */
@@ -84,8 +95,8 @@ export interface ToolsUsageOptions<S extends ToolsSource = ToolsSource>
 export interface SiteUsageOptions extends CommonOptions {
   /** The site's random site ID. */
   siteId: string;
-  /** The site's role. */
-  role: (typeof SITE_ROLES)[number];
+  /** The site's environment, as its environment service answers it. */
+  environment: (typeof SITE_ENVIRONMENTS)[number];
   /** The site's "Share anonymous usage data" switch. */
   switchOn: boolean;
 }
@@ -97,9 +108,39 @@ export type SiteUsageSession = UsageSession<
   SiteDecision
 >;
 
-/** The line debug mode prints for one event. */
-function debugLine(event: string, properties: object): string {
-  return `nextly usage data (debug, not sent): ${event} ${JSON.stringify(properties)}`;
+/**
+ * The line debug mode prints for one event, naming the project it would go
+ * to, so the run's mark can be checked where it is printed.
+ */
+function debugLine(
+  project: UsageProject,
+  event: string,
+  properties: object
+): string {
+  return `nextly usage data (debug, not sent, project ${project}): ${event} ${JSON.stringify(properties)}`;
+}
+
+/**
+ * Whether the run is in debug mode, which prints what it would send and
+ * sends nothing.
+ *
+ * @experimental
+ */
+export function usageDebug(env: Env): boolean {
+  return isSwitchedOn(env.NEXTLY_TELEMETRY_DEBUG);
+}
+
+/**
+ * The PostHog project a run's events go to: the one place that decides it.
+ * Production only from a published release (`build-stamp.ts`), and the test
+ * project from every other build. `NEXTLY_TELEMETRY_PROJECT=test` sends even
+ * a release's run to the test project; no value of it sends an unreleased
+ * build's events to production.
+ */
+function usageProject(env: Env): UsageProject {
+  return env.NEXTLY_TELEMETRY_PROJECT?.trim().toLowerCase() === "test"
+    ? "test"
+    : buildProject();
 }
 
 function inertSession<D>(decision: D): UsageSession<never, D> {
@@ -109,6 +150,9 @@ function inertSession<D>(decision: D): UsageSession<never, D> {
       // Off: nothing is recorded, so nothing can be sent.
     },
     flush: () => Promise.resolve(),
+    flushBeforeExit() {
+      // Off: nothing was recorded.
+    },
   };
 }
 
@@ -117,16 +161,13 @@ function inertSession<D>(decision: D): UsageSession<never, D> {
  * one so it cannot send by mistake.
  */
 function senderFor(env: Env, opts: CommonOptions): Sender | null {
-  if (isSwitchedOn(env.NEXTLY_TELEMETRY_DEBUG)) return null;
-  const project: UsageProject =
-    env.NEXTLY_TELEMETRY_PROJECT?.trim().toLowerCase() === "test"
-      ? "test"
-      : "production";
+  if (usageDebug(env)) return null;
   return createSender({
-    project,
+    project: usageProject(env),
     ...(opts.endpoint ? { endpoint: opts.endpoint } : {}),
     ...(opts.fetch ? { fetch: opts.fetch } : {}),
     ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+    ...(opts.sendBeforeExit ? { sendBeforeExit: opts.sendBeforeExit } : {}),
   });
 }
 
@@ -160,7 +201,9 @@ function liveSession<E extends string, D>(
   opts: CommonOptions,
   defaultDebugWrite: (line: string) => void
 ): UsageSession<E, D> {
-  const sender = senderFor(opts.env ?? process.env, opts);
+  const env = opts.env ?? process.env;
+  const sender = senderFor(env, opts);
+  const project = usageProject(env);
   const debugWrite = opts.debugWrite ?? defaultDebugWrite;
   const now = opts.now ?? (() => new Date());
   const validId = isSourceId(source, distinctId);
@@ -182,7 +225,7 @@ function liveSession<E extends string, D>(
       const checked = checkEvent(source, event, { ...own, ...base });
       if (!checked) return;
       if (!sender) {
-        debugWrite(debugLine(event, checked));
+        debugWrite(debugLine(project, event, checked));
         return;
       }
       const wire: WireEvent = {
@@ -194,6 +237,7 @@ function liveSession<E extends string, D>(
       sender.enqueue(wire);
     },
     flush: options => (sender ? sender.flush(options) : Promise.resolve()),
+    flushBeforeExit: () => sender?.flushBeforeExit(),
   };
 }
 
@@ -238,7 +282,7 @@ export function openSiteUsage(opts: SiteUsageOptions): SiteUsageSession {
     source: "site",
     catalog_version: CATALOG_VERSION,
     nextly_version: opts.nextlyVersion,
-    role: opts.role,
+    environment: opts.environment,
   };
   return liveSession("site", decision, opts.siteId, base, opts, line =>
     console.log(line)

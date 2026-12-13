@@ -9,14 +9,25 @@
 // `pkg@alpha` keeps resolving to the previous release (or to nothing at all) even
 // though the new version is on the registry.
 //
-// Exit codes: 0 = registry matches the workspace, 1 = incomplete.
+// A release is also checked for its usage-data build stamp, in the tarballs
+// npm serves: a package published unstamped sends every install's usage data
+// to the test project, and nothing else would ever say so.
+//
+// Exit codes: 0 = registry matches the workspace, 1 = incomplete or unstamped.
 
 import {
   fetchAllRegistryStates,
+  fetchPublishedTarball,
   getReleaseManifest,
   readPreState,
+  tarballFiles,
   waitForCompleteRelease,
 } from "./lib.mjs";
+import {
+  isCodeFile,
+  publishedStampProblems,
+  usageSendingPackages,
+} from "./stamp-usage-build.mjs";
 
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 
@@ -69,6 +80,42 @@ async function main() {
     );
     process.exit(1);
   }
+
+  // Every published tarball, not only the sending packages': the placeholder
+  // in any of them means a sender that ships unstamped, whichever package
+  // bundled it.
+  const sending = new Set(
+    usageSendingPackages(manifest).map(entry => entry.name)
+  );
+  const published = await Promise.all(
+    manifest.map(async entry => ({
+      name: entry.name,
+      sends: sending.has(entry.name),
+      files: tarballFiles(
+        await fetchPublishedTarball(entry.name, entry.version)
+      )
+        .filter(file => isCodeFile(file.path))
+        .map(file => ({ path: file.path, text: file.bytes.toString("utf8") })),
+    }))
+  );
+  const stampProblems = publishedStampProblems(published);
+  if (stampProblems.length > 0) {
+    console.error(
+      `\nUnstamped release: ${stampProblems.length} package(s) do not send usage data to production`
+    );
+    for (const { name, reason } of stampProblems) {
+      console.error(`  ${name}: ${reason}`);
+    }
+    console.error(
+      "\n  A published version cannot be replaced. Fix the publish step (each\n" +
+        "  sending package's prepublishOnly, scripts/release/stamp-usage-build.mjs)\n" +
+        "  and release the next version."
+    );
+    process.exit(1);
+  }
+  console.log(
+    `\nUsage-data stamp: present in ${sending.size} sending package(s), no placeholder in any tarball.`
+  );
 
   console.log(
     `\nComplete release: all ${manifest.length} packages are live at ${expectedVersion}` +

@@ -10,9 +10,15 @@
  * @module domains/webhooks/run-drain
  */
 
-import { deliverDueDeliveries, type DeliverDeps } from "./deliver";
+import {
+  deliverDueDeliveries,
+  holdWaitingDeliveries,
+  type DeliverDeps,
+  type DeliverResult,
+} from "./deliver";
 import { fanOutDueEvents, type FanOutDeps } from "./fan-out";
 import { pruneAuditDataSafely } from "../audit/prune";
+import type { HeldGate } from "../environments/held/gate";
 import { pruneEmailDataSafely } from "../email/prune";
 import {
   activeEmailRetention,
@@ -75,12 +81,29 @@ import {
 /** Batches of the ledger's prune one drain runs, so its turn stays short. */
 const DRAIN_LEDGER_PRUNE_BATCHES = 5;
 
+/** What a held site's round attempts: nothing. */
+const NOTHING_DELIVERED: DeliverResult = Object.freeze({
+  attempted: 0,
+  delivered: 0,
+  retried: 0,
+  failed: 0,
+  abandoned: 0,
+});
+
 /** Hard cap on rounds so a persistently-retrying backlog can't loop unbounded. */
 const DEFAULT_MAX_ROUNDS = 100;
 
 export interface RunDrainDeps {
   fanOut: FanOutDeps;
   deliver: DeliverDeps;
+  /**
+   * Whether the site is held, asked before anything is drained. A held site
+   * sends nothing: on a copy of a database it fans out as usual and holds
+   * every delivery waiting; on the stamped database itself it drains nothing,
+   * leaving the rows to the site that stamped it. The site's own drain always
+   * passes it; a test that leaves it out drains as a site that is not held.
+   */
+  held?: HeldGate;
   /** Max fan-out/deliver rounds before returning. Defaults to 100. */
   maxRounds?: number;
   /**
@@ -293,11 +316,20 @@ export async function runDrain(deps: RunDrainDeps): Promise<RunDrainResult> {
     },
   };
 
+  // Asked once, before the first round: the answer is the site's for as long
+  // as it runs.
+  const mode = await deps.held?.now();
+  if (mode?.held === true && !mode.holdsWaiting) return result;
+  const held = mode?.held === true;
+
   for (let round = 0; round < maxRounds; round += 1) {
     const fan = await fanOutDueEvents(deps.fanOut);
-    const del = await deliverDueDeliveries(
-      deadline ? { ...deps.deliver, deadline } : deps.deliver
-    );
+    // A held site attempts nothing: what fan-out made waits, held below.
+    const del = held
+      ? NOTHING_DELIVERED
+      : await deliverDueDeliveries(
+          deadline ? { ...deps.deliver, deadline } : deps.deliver
+        );
 
     result.rounds += 1;
     result.eventsProcessed += fan.eventsProcessed;
@@ -314,6 +346,10 @@ export async function runDrain(deps: RunDrainDeps): Promise<RunDrainResult> {
     // Budget spent → stop before starting a new round; the next tick continues.
     if (deadline && now() >= deadline) break;
   }
+
+  // Every delivery waiting on a held copy is held, the ones fan-out just made
+  // among them, so none goes out and each is counted as waiting.
+  if (held) await holdWaitingDeliveries(deps.deliver.db, now());
 
   // After the queue is quiet, not between rounds: pruning mid-drain would race
   // the deliveries this very call is still working through. Failure is

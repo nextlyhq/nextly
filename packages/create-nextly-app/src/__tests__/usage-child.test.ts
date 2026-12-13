@@ -52,15 +52,17 @@ afterEach(async () => {
   await removeWorkdir(dir);
 });
 
-const DEBUG = "nextly usage data (debug, not sent): ";
+/** The start of each line debug mode prints, whichever project it names. */
+const DEBUG =
+  /^nextly usage data \(debug, not sent, project (?:test|production)\): /;
 const YES = ["my-site", "--yes", "--start", "blank", ...HERMETIC];
 
 /** The events debug mode printed, in order. */
 function printedEvents(stderr: string): string[] {
   return stderr
     .split("\n")
-    .filter(line => line.startsWith(DEBUG))
-    .map(line => line.slice(DEBUG.length).split(" ")[0] ?? "");
+    .filter(line => DEBUG.test(line))
+    .map(line => line.replace(DEBUG, "").split(" ")[0] ?? "");
 }
 
 describe("with no terminal", () => {
@@ -71,7 +73,7 @@ describe("with no terminal", () => {
     const notice = lines.indexOf(
       "Nextly sends anonymous usage data. Turn it off: --no-telemetry or NEXTLY_TELEMETRY_DISABLED=1"
     );
-    const firstEvent = lines.findIndex(line => line.startsWith(DEBUG));
+    const firstEvent = lines.findIndex(line => DEBUG.test(line));
     expect(notice).toBeGreaterThanOrEqual(0);
     expect(firstEvent).toBeGreaterThan(notice);
     expect(printedEvents(result.stderr)).toEqual([
@@ -94,7 +96,7 @@ describe("with no terminal", () => {
       env,
     });
     expect(result.code, result.stderr).toBe(0);
-    expect(result.stderr).not.toContain(DEBUG);
+    expect(result.stderr).not.toMatch(/nextly usage data \(debug/);
     expect(result.stderr).toContain(
       "Usage data is off, and saved off on this machine."
     );
@@ -102,6 +104,51 @@ describe("with no terminal", () => {
       (JSON.parse(result.stdout) as { result: { usageData: string } }).result
         .usageData
     ).toBe("off");
+  }, 60_000);
+});
+
+/** The properties of the one `install_failed` debug mode printed. */
+function failedProperties(stderr: string): Record<string, unknown> {
+  const failed = stderr
+    .split("\n")
+    .filter(line => DEBUG.test(line))
+    .map(line => line.replace(DEBUG, ""))
+    .filter(event => event.startsWith("install_failed "));
+  expect(failed, stderr).toHaveLength(1);
+  const json = (failed[0] ?? "").slice("install_failed ".length);
+  return JSON.parse(json) as Record<string, unknown>;
+}
+
+describe("a stop with no terminal", () => {
+  it("records a refusal for missing answers as answers_missing at the review, not as a failure", async () => {
+    // No --start, --db or --agents, and no --yes: the run cannot ask for
+    // them, so it refuses before anything is written.
+    const result = await runChild(["my-site", ...HERMETIC], {
+      cwd: work,
+      env,
+    });
+    expect(result.code).toBe(1);
+    // The refusal itself, so the event below is the one it recorded.
+    expect(`${result.stdout}${result.stderr}`).toContain(
+      "There is no terminal to ask on, and these answers were not given:"
+    );
+    expect(failedProperties(result.stderr)).toMatchObject({
+      step: "review",
+      error_code: "answers_missing",
+    });
+    expect(printedEvents(result.stderr)).not.toContain("install_completed");
+  }, 60_000);
+
+  it("still records a failed dependency install with its own code", async () => {
+    const result = await runChild(YES, {
+      cwd: work,
+      env: { ...env, FAKE_PM_FAIL_WITH: "no registry" },
+    });
+    expect(result.code).toBe(1);
+    expect(failedProperties(result.stderr)).toMatchObject({
+      step: "install_dependencies",
+      error_code: "install_failed",
+    });
   }, 60_000);
 });
 
@@ -125,7 +172,11 @@ describe("Ctrl+C while the dependencies install", () => {
     expect(result.code).toBe(130);
     const failed = result.stderr
       .split("\n")
-      .find(line => line.startsWith(`${DEBUG}install_failed`));
+      .find(
+        line =>
+          DEBUG.test(line) &&
+          line.replace(DEBUG, "").startsWith("install_failed")
+      );
     expect(failed).toContain('"step":"install_dependencies"');
     expect(failed).toContain('"error_code":"cancelled"');
     expect(printedEvents(result.stderr)).not.toContain("install_completed");
@@ -178,7 +229,7 @@ describe("Ctrl+C while the dependencies install, sending for real", () => {
       const exitedAt = Date.now();
       expect(interrupted).toBe(true);
       expect(result.code).toBe(130);
-      expect(result.stderr).not.toContain(DEBUG);
+      expect(result.stderr).not.toMatch(/nextly usage data \(debug/);
       const failed = receiver
         .arrivals()
         .find(({ event }) => event === "install_failed");

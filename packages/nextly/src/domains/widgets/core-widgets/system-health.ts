@@ -31,6 +31,7 @@
  */
 
 import { NextlyError } from "../../../errors/nextly-error";
+import type { HeldReasonView } from "../../environments/held/reason";
 import type {
   DatabaseHealth,
   EmailHealth,
@@ -63,6 +64,13 @@ export interface SystemHealthData {
    * deployment (`admin.environment.label`), when it gives one.
    */
   environment: { production: boolean; label?: string };
+  /**
+   * Whether the site is held, and why (`environments/held`): a danger item
+   * while it is. Null when it could not be read, never read as not held.
+   *
+   * @experimental
+   */
+  held: { held: false } | { held: true; reason: HeldReasonView } | null;
   /** The database, its round trip, and whether its connection is encrypted. */
   database: DatabaseHealth;
   migrations: {
@@ -176,6 +184,7 @@ const HEALTHY: SystemHealthData = {
   version: "0.0.2-alpha.66",
   latest: { status: "latest", version: "0.0.2-alpha.66" },
   environment: { production: true },
+  held: { held: false },
   database: {
     dialect: "postgresql",
     serverVersion: "17.2",
@@ -201,6 +210,7 @@ const WITH_PROBLEMS: SystemHealthData = {
   version: "0.0.2-alpha.66",
   latest: { status: "unknown" },
   environment: { production: true },
+  held: { held: false },
   database: {
     dialect: "postgresql",
     serverVersion: "17.2",

@@ -35,6 +35,7 @@ import { container } from "../../di/container";
 import { NextlyError } from "../../errors";
 import { getNextlyLogger } from "../../observability/logger";
 import type {
+  ActivityLogAction,
   RecordedActivityAction,
   ActivityLogService,
   ActivityWriteDb,
@@ -106,9 +107,14 @@ export function recordableActor(actor?: RequestActor | null): {
     : { type: actor.type, id: actor.id };
 }
 
-/** One recorded settings mutation. */
+/** One recorded settings mutation, or one run of something. */
 export interface SettingsActivityInput {
-  action: RecordedActivityAction;
+  /**
+   * What happened. `run` records one run of something as its own row (an
+   * operation's run, through any door): never counted into a system run,
+   * and, like every run row, left out of the dashboard's feed.
+   */
+  action: ActivityLogAction;
   /**
    * The activity-log `collection` these entries are filed under.
    *
@@ -214,12 +220,14 @@ export async function recordSettingsActivity(
   // A change that must be recorded (`required`) always gets its own row,
   // written or refused here: a run's row cannot carry who made it or what it
   // found, and a run's row that fails to write fails nobody. So does the
-  // site's own change (`bySite`), whose row keeps why the site made it.
+  // site's own change (`bySite`), whose row keeps why the site made it, and
+  // a run recorded as one (`run`), which is a row of its own by what it is.
   if (
+    input.action !== "run" &&
     !input.required &&
     !input.bySite &&
     worthRecording(input) &&
-    (await settleSystemSettingsWrite(input))
+    (await settleSystemSettingsWrite(input, input.action))
   ) {
     return;
   }
@@ -379,9 +387,10 @@ const RUN_VERBS: Readonly<Record<RecordedActivityAction, RunWriteVerb>> = {
  * of a change that must be recorded (`required`), which gets its own row.
  */
 async function settleSystemSettingsWrite(
-  input: SettingsActivityInput
+  input: SettingsActivityInput,
+  action: RecordedActivityAction
 ): Promise<boolean> {
-  const verb = RUN_VERBS[input.action];
+  const verb = RUN_VERBS[action];
   const run = currentSystemRun();
   if (run !== undefined) {
     // Once the change commits: a settings change made inside an enclosing

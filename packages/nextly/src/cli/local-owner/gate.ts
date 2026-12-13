@@ -49,6 +49,8 @@ import { COMMAND_NEEDS } from "./command-needs";
 import { unmetNeeds } from "./permitted";
 import type { ActingPerson } from "./person";
 import {
+  gateThrowsRefusals,
+  markGateRefusal,
   passRunBy,
   refuseDataLossConsent,
   runToHold,
@@ -164,6 +166,11 @@ export async function holdToLocalPerson(
   }
   if (refusal === undefined) return;
   await adapter.disconnect().catch(() => {});
+  // A runner that writes the run's outcome itself takes the refusal back, to name it there.
+  if (gateThrowsRefusals()) {
+    markGateRefusal(refusal);
+    throw refusal;
+  }
   reportCliError(refusal, { verbose: run.verbose, noColor: run.noColor });
   // A refusal, not a failure: exit 2, as every refusal of the local owner rule ends, since
   // something named has to be fixed before the command can run.

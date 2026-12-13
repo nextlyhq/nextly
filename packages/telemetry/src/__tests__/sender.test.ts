@@ -32,7 +32,11 @@ function cliSession(extra: Partial<ToolsUsageOptions> = {}) {
   });
 }
 
-const run = { command: "schema pull", alias: false, role: "local" } as const;
+const run = {
+  command: "schema pull",
+  alias: false,
+  environment: "local",
+} as const;
 
 interface Batch {
   project: string;
@@ -54,7 +58,9 @@ describe("what the sender sends", () => {
       expect(receiver.requests).toHaveLength(1);
       expect(receiver.requests[0]?.path).toBe("/batch/");
       const body = receiver.bodies[0] as Batch;
-      expect(body.project).toBe("production");
+      // The test project: this is the workspace's unreleased source, which
+      // no release's publish step has stamped (see build-stamp.test.ts).
+      expect(body.project).toBe("test");
       expect(body.batch).toHaveLength(1);
       expect(body.batch[0]).toMatchObject({
         event: "command_run",
@@ -95,17 +101,6 @@ describe("what the sender sends", () => {
     expect(text).not.toMatch(/phc_/);
     expect(call?.body).not.toHaveProperty("api_key");
     expect(Object.keys(call?.headers ?? {})).toEqual(["content-type"]);
-  });
-
-  it("marks the test project with NEXTLY_TELEMETRY_PROJECT=test", async () => {
-    const recorder = recordingFetch();
-    const session = cliSession({
-      fetch: recorder.fetch,
-      env: { NEXTLY_TELEMETRY_PROJECT: "test" },
-    });
-    session.capture("command_run", run);
-    await session.flush();
-    expect((recorder.calls[0]?.body as Batch).project).toBe("test");
   });
 
   it("drops a property the catalog does not list, and keeps the event", async () => {
@@ -151,7 +146,7 @@ describe("what the sender sends", () => {
   it("sends nothing at all when every event was dropped", async () => {
     const recorder = recordingFetch();
     const session = cliSession({ fetch: recorder.fetch });
-    session.capture("command_run", { ...run, role: "prod" as "local" });
+    session.capture("command_run", { ...run, environment: "prod" as "local" });
     await session.flush();
     expect(recorder.calls).toHaveLength(0);
   });
@@ -165,7 +160,7 @@ describe("what the sender sends", () => {
     const site = openSiteUsage({
       nextlyVersion: "1.2.3",
       siteId: MACHINE_ID,
-      role: "local",
+      environment: "local",
       switchOn: true,
       env: {},
       fetch: recorder.fetch,
@@ -225,7 +220,7 @@ describe("what the sender sends", () => {
     const site = openSiteUsage({
       nextlyVersion: "1.2.3",
       siteId: SITE_ID,
-      role: "local",
+      environment: "local",
       switchOn: true,
       env: {},
       fetch: recorder.fetch,

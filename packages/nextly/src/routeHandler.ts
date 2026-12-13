@@ -75,6 +75,7 @@ import {
   releaseLock,
   renewLock,
 } from "./api/document-lock";
+import { getHeldSite } from "./api/environment-held";
 import { buildErrorResponse } from "./api/error-response";
 import { handleFileRoute } from "./api/file-routes";
 import {
@@ -172,6 +173,7 @@ import {
   withCurrentLanguages,
 } from "./domains/i18n/configured-locales";
 import { resolveSingleTableName } from "./domains/singles/services/resolve-single-table-name";
+import { offerSiteUsage } from "./domains/usage-data/after-response";
 import { hasLifecycle } from "./domains/versions/recorded-status";
 import { collectionDefaultForReader } from "./domains/widgets/collection-cards";
 import { visibilityToken } from "./domains/widgets/layout";
@@ -467,6 +469,8 @@ export const DIRECT_DISPATCH_SERVICES: ReadonlySet<string> = new Set<string>([
   "generalSettings",
   // The usage-data switch (`/api/usage-data`).
   "usageData",
+  // Whether the site is held (`/api/environment/held`).
+  "environment",
   "languages",
   "previewLinks",
   "previewUrl",
@@ -1938,6 +1942,14 @@ async function serveServiceRequest(
     return handleUsageDataRequest(req, httpMethod, method);
   }
 
+  // ==================== HELD SITE DIRECT DISPATCH ====================
+  // Owns its auth (requireAuthentication) and is read-only.
+  if (service === "environment") {
+    return httpMethod === "GET"
+      ? getHeldSite(req)
+      : methodNotAllowed(req, ["GET"]);
+  }
+
   // ==================== DASHBOARD DIRECT DISPATCH ====================
   // Dashboard handlers own their auth (requireAuthentication). Intercepting
   // here keeps the pattern consistent with API keys and general settings; the
@@ -3093,6 +3105,9 @@ function isAuthRoute(params: string[]) {
   return params.length > 0 && params[0] === "auth";
 }
 
+/** The methods that only read, after which no milestone can have passed. */
+const READ_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS"]);
+
 // ============================================================================
 // Public API
 // ============================================================================
@@ -3318,6 +3333,10 @@ export function createDynamicHandlers(options?: {
       req,
       privateToSignedIn(req, answered)
     );
+    // The site's usage data takes its turn once this response has been sent,
+    // never before it: told only whether the request could have changed the
+    // site. Synchronous, and it never throws.
+    offerSiteUsage({ mutating: !READ_METHODS.has(req.method) });
     return applySecurityHeaders(corsResponse);
   }
 

@@ -21,6 +21,7 @@ import {
   type OperationRunner,
 } from "../build";
 import { FLAG_HELP } from "../flags";
+import { SITE_HELP } from "../site-flag";
 
 /** An operation with `words`, declaring nothing that adds a flag unless `more` does. */
 function op(
@@ -89,9 +90,14 @@ function at(program: Command, words: readonly string[]): Command {
   return command;
 }
 
-/** The long flags `command` shows, in the order it declares them. */
+/**
+ * The long flags `command` shows, in the order it declares them, but `--site`, which every built
+ * command takes whatever its operation declares (`site-flag.test.ts`).
+ */
 function flagsOf(command: Command): (string | undefined)[] {
-  return command.options.map(option => option.long);
+  return command.options
+    .map(option => option.long)
+    .filter(flag => flag !== "--site");
 }
 
 describe("a built command's flags", () => {
@@ -220,6 +226,7 @@ describe("the vocabulary over every built command", () => {
       "--no-wait": [FLAG_HELP.noWait],
       "--reveal": [FLAG_HELP.reveal],
       "--locale": [FLAG_HELP.locale],
+      "--site": [SITE_HELP],
     });
   });
 

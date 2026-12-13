@@ -212,6 +212,7 @@ import {
   type PluginMigrationSet,
   type PluginModulePreview,
 } from "../../domains/schema/migrate/plugin/run-plugin-migrations";
+import { readUnchanged } from "../../domains/schema/migrate/read-unchanged";
 import {
   asServiceLogger,
   deletionEventsOfRetiredDocuments,
@@ -1376,6 +1377,24 @@ export async function runMigrate(
 
     // Last, once the read-only notices above have run.
     endIfFailed(hooksFailed, fail);
+
+    // A deploy's migrate that reaches a database with no stamp stamps it with
+    // the environment the deploy names, as the site's first start would: on a host
+    // the build migrates a new database before the site starts. Never fails
+    // the run; a stamp left unwritten is the first start's to write.
+    const { stampAtMigrate } = await import(
+      "../../domains/environments/at-migrate"
+    );
+    await stampAtMigrate({
+      adapter: adapter as unknown as DrizzleAdapter,
+      logger: serviceLoggerOf(logger),
+      env: process.env,
+      cwd,
+      storage: configResult.config.storage,
+      ...(configResult.config.db.postgres?.schema === undefined
+        ? {}
+        : { postgresSchema: configResult.config.db.postgres.schema }),
+    });
 
     const duration = Date.now() - startTime;
     logger.divider();
@@ -6599,9 +6618,14 @@ async function discoverMigrations(
     }
 
     try {
-      const content = await readFile(filePath, "utf-8");
-      const parsed = parseMigrationFile(baseName, filePath, content, source);
-      migrations.push(parsed);
+      // Read only when the file changed: a Schema Builder save checks the history whole, several
+      // times over (`readUnchanged`). The parse is kept with it, and given this read's path.
+      const parsed = await readUnchanged(
+        `migrate parse (${source})`,
+        filePath,
+        content => parseMigrationFile(baseName, filePath, content, source)
+      );
+      migrations.push({ ...parsed, filePath });
     } catch (error) {
       // A declared intent this build cannot read has to stop the run. Dropping the file with a
       // warning, as an unreadable file is dropped, would let every later migration apply and the

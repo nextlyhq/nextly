@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ENTRY = fileURLToPath(new URL("../../nextly.ts", import.meta.url));
+
 // The package's own path aliases, which the loader looks for beside the
 // working directory, a project folder here.
 const TSCONFIG = fileURLToPath(
@@ -23,6 +24,20 @@ const TSX = pathToFileURL(
     "dist/loader.mjs"
   )
 ).href;
+
+/**
+ * The arguments that start `entry`, a TypeScript entry point, as `runNextly`
+ * starts the CLI's own: Node with the TypeScript loader, on the calling test
+ * file's layout. For a test's own entry point beside the CLI's.
+ */
+export function entryArgs(entry: string): string[] {
+  return ["--import", TSX, ...childLayoutArgs(), entry];
+}
+
+/** What a run from source needs in its environment: the package's path aliases. */
+export const ENTRY_ENV: Readonly<Record<string, string>> = {
+  TSX_TSCONFIG_PATH: TSCONFIG,
+};
 
 /** How long one command may take: each run compiles the CLI from source. */
 export const NEXTLY_RUN_TIMEOUT = 120_000;
@@ -47,7 +62,7 @@ export function runNextly(
   const merged: NodeJS.ProcessEnv = {
     ...process.env,
     NEXTLY_TELEMETRY_DISABLED: "1",
-    TSX_TSCONFIG_PATH: TSCONFIG,
+    ...ENTRY_ENV,
   };
   for (const [name, value] of Object.entries(env)) {
     if (value === undefined) delete merged[name];
@@ -55,16 +70,12 @@ export function runNextly(
   }
   return new Promise(settle => {
     // On the layout the calling test file runs on (`storage-layout`).
-    const child = spawn(
-      process.execPath,
-      ["--import", TSX, ...childLayoutArgs(), ENTRY, ...args],
-      {
-        cwd,
-        env: merged,
-        timeout: timeoutMs,
-        stdio: [stdin === "closed" ? "ignore" : "pipe", "pipe", "pipe"],
-      }
-    );
+    const child = spawn(process.execPath, [...entryArgs(ENTRY), ...args], {
+      cwd,
+      env: merged,
+      timeout: timeoutMs,
+      stdio: [stdin === "closed" ? "ignore" : "pipe", "pipe", "pipe"],
+    });
     let stdout = "";
     let stderr = "";
     // A run that never started, timed out or was killed has no status of its

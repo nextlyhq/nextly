@@ -28,9 +28,11 @@ import {
   SafeFetchError,
   safeFetch,
 } from "../../utils/validate-external-url";
+import { HELD_REASON, HELD_STATE } from "../environments/held/gate";
 import { errorForLog } from "../media/remove-stored-files";
 import { webhookDisabledAlerts } from "../notices/webhook-disabled-notice";
 
+import { openWebhookUrl, storedUrlPrefix, withoutWebhookUrl } from "./address";
 import {
   deliveryFailureAlerts,
   stillDelivering,
@@ -92,7 +94,10 @@ interface DeliveryRow {
 /** The subset of a `nextly_webhooks` row delivery needs (camelCase). */
 interface WebhookRow {
   id: string;
+  /** Sealed (`address.ts`): opened only to send, never logged or recorded. */
   url: string;
+  /** What logs, alerts and records name the address by. */
+  urlPrefix?: string | null;
   headers: Record<string, string> | null;
   /**
    * The raw `secret_hash` JSON cell: a list of encrypted signing-secret entries
@@ -175,6 +180,12 @@ export interface DeliverDeps {
    * `ct => decrypt(ct, env.NEXTLY_SECRET)`.
    */
   decryptSecret: (ciphertext: string) => string;
+  /**
+   * Open a stored address to send to. Defaults to `openWebhookUrl`, which
+   * reads the main secret only for a sealed address, so an engine handed
+   * addresses written before sealing needs no key.
+   */
+  openUrl?: (stored: string) => string;
   /** HTTP transport. Defaults to {@link safeFetch}. */
   transport?: DeliverTransport;
   /** Max deliveries to claim this pass. Defaults to 50. */
@@ -529,6 +540,9 @@ async function attemptDelivery(
     );
   }
 
+  // What every failure below names the address by.
+  const urlPrefix = storedUrlPrefix(webhook);
+
   // Resolve the live signing secrets: normalize the stored cell (tolerating the
   // legacy bare-string form) and drop any overlap secret whose window has
   // closed, so a rotated-away key stops signing exactly when it expires. The
@@ -564,7 +578,7 @@ async function attemptDelivery(
           error: "no signing secret",
         }),
       },
-      { url: webhook.url, problem: "no-signing-secret" },
+      { urlPrefix, problem: "no-signing-secret" },
       { problem: "no-signing-secret" }
     );
   }
@@ -596,8 +610,37 @@ async function attemptDelivery(
           error: "secret decrypt failed",
         }),
       },
-      { url: webhook.url, problem: "unreadable-signing-secret" },
+      { urlPrefix, problem: "unreadable-signing-secret" },
       { problem: "unreadable-signing-secret" }
+    );
+  }
+
+  // The address is opened only here, to send. One sealed with a main secret
+  // this server does not have can never be sent to, as a signing secret that
+  // cannot be read cannot sign: the delivery fails for good and says why.
+  let url: string;
+  try {
+    url = (deps.openUrl ?? openWebhookUrl)(webhook.url);
+  } catch {
+    deps.logger?.warn(
+      `webhook delivery ${row.id} could not open its webhook's address; marking failed`
+    );
+    return finalizeFailedForGood(
+      deps,
+      row,
+      now(),
+      {
+        attempt_count: attemptCount,
+        next_attempt_at: null,
+        last_error: "address could not be read",
+        attempts: appendAttempt(row.attempts, {
+          at: claimedAt.toISOString(),
+          outcome: "failed",
+          error: "address could not be read",
+        }),
+      },
+      { urlPrefix, problem: "unreadable-address" },
+      { problem: "unreadable-address" }
     );
   }
 
@@ -624,7 +667,7 @@ async function attemptDelivery(
 
   const sentAt = now();
   try {
-    const response = await transport(webhook.url, {
+    const response = await transport(url, {
       method: "POST",
       headers,
       body,
@@ -635,7 +678,9 @@ async function attemptDelivery(
     statusCode = response.status;
     outcome = classifyResponse(response.status);
     try {
-      const text = await response.text();
+      // A receiver can echo the request back; the address comes out before
+      // the reply is recorded.
+      const text = withoutWebhookUrl(await response.text(), url);
       responseSnippet = text.slice(0, RESPONSE_SNIPPET_LIMIT);
     } catch {
       // The status is what decides the outcome; a body we cannot read is not
@@ -648,7 +693,8 @@ async function attemptDelivery(
     latencyMs = now().getTime() - sentAt.getTime();
     const classified = classifyTransportError(err);
     outcome = classified.outcome;
-    errorMessage = classified.message;
+    // A transport's message can quote the address it was given.
+    errorMessage = withoutWebhookUrl(classified.message, url);
     connection = classified.connection;
   }
 
@@ -691,7 +737,7 @@ async function attemptDelivery(
     row,
     now(),
     { ...common, next_attempt_at: null, last_error: decision.reason },
-    { url: webhook.url, ...finalProblem(outcome, statusCode) },
+    { urlPrefix, ...finalProblem(outcome, statusCode) },
     // The switch-off's reason names the last answer, or the transport's
     // error when there was none.
     { ...finalProblem(outcome, statusCode), status: statusCode, connection }
@@ -714,7 +760,7 @@ async function finalizeFailedForGood(
   row: DeliveryRow,
   at: Date,
   update: Record<string, unknown>,
-  failure: Pick<FailedDelivery, "url" | "problem" | "status">,
+  failure: Pick<FailedDelivery, "urlPrefix" | "problem" | "status">,
   reason: FinalFailure
 ): Promise<OutcomeBucket> {
   // Asked before the transaction opens, on the pool: a failure here may
@@ -876,12 +922,16 @@ async function alertExhausted(
   row: DeliveryRow,
   failedAt: Date
 ): Promise<void> {
-  type Webhook = Pick<WebhookRow, "url" | "enabled"> & { deletedAt: unknown };
+  type Webhook = Pick<WebhookRow, "url" | "urlPrefix" | "enabled"> & {
+    deletedAt: unknown;
+  };
   let webhook: Webhook | undefined;
   try {
     webhook = (
       await deps.db.select<Webhook>("nextly_webhooks", {
-        columns: ["url", "enabled", "deletedAt"],
+        // The address is read only for a row written before sealing, whose
+        // prefix is worked out from it.
+        columns: ["url", "urlPrefix", "enabled", "deletedAt"],
         where: { and: [{ column: "id", op: "=", value: row.webhookId }] },
         limit: 1,
       })
@@ -901,10 +951,42 @@ async function alertExhausted(
   await alertsOf(deps).failed({
     id: row.id,
     webhookId: row.webhookId,
-    url: webhook.url,
+    urlPrefix: storedUrlPrefix(webhook),
     problem: "exhausted",
     failedAt,
   });
+}
+
+/**
+ * Hold every delivery still waiting to be sent (`pending` or `retrying`, due
+ * or not): kept unsent, with "held" as its reason, no attempt due and no
+ * lease, as a held site on a copy of a database does. Its attempts so far and
+ * their log are kept. Nothing sends a held delivery until a person chooses
+ * what happens to it.
+ *
+ * A lease is cleared with it: on a copy, a lease was taken by a process of the
+ * site the database was copied from, and no process of a held site claims one.
+ *
+ * @returns Once the write is in.
+ */
+export async function holdWaitingDeliveries(
+  db: Pick<DeliverDatabase, "update">,
+  at: Date
+): Promise<void> {
+  await db.update(
+    "nextly_webhook_deliveries",
+    {
+      status: HELD_STATE,
+      last_error: HELD_REASON,
+      next_attempt_at: null,
+      locked_by: null,
+      locked_until: null,
+      updated_at: at,
+    },
+    {
+      and: [{ column: "status", op: "IN", value: ["pending", "retrying"] }],
+    }
+  );
 }
 
 /**

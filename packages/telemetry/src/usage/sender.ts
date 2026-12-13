@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+
 import { TELEMETRY_ENDPOINT } from "../constants.js";
 
 import { TRANSPORT_PROPERTIES } from "./catalog.js";
@@ -26,6 +28,13 @@ import { TRANSPORT_PROPERTIES } from "./catalog.js";
 // neither reads nor spends the run's shared time either. A caller that sends
 // this way owns the wait, and must abort the signal before the run ends, or
 // an unanswered request could keep the process open.
+//
+// `flushBeforeExit` is for the one moment nothing can be awaited: a process
+// `exit` listener, reached when code calls `process.exit` before the run's
+// own ending could send. It hands the request to a short-lived Node.js
+// process and waits for that process synchronously, for at most what is left
+// of the run's 2 seconds, so the closing event still leaves before this
+// process does, and the run still ends within its 2 seconds.
 
 /** One event as PostHog's batch endpoint reads it. */
 export interface WireEvent {
@@ -41,6 +50,14 @@ export type UsageProject = "production" | "test";
 /** The longest all of a run's flushes may wait together, in milliseconds. */
 const SEND_BUDGET_MS = 2000;
 
+/** One request, as `flushBeforeExit` hands it on. */
+export interface ExitRequest {
+  url: string;
+  body: string;
+  /** The longest it may take, the time to start the sending process included. */
+  timeoutMs: number;
+}
+
 export interface SenderOptions {
   project: UsageProject;
   /** Defaults to Nextly's ingest address. */
@@ -49,6 +66,8 @@ export interface SenderOptions {
   timeoutMs?: number;
   /** For tests. Defaults to the global `fetch`. */
   fetch?: typeof fetch;
+  /** For tests: what sends `flushBeforeExit`'s request. */
+  sendBeforeExit?: (request: ExitRequest) => void;
 }
 
 /** How one flush waits. */
@@ -72,6 +91,50 @@ export interface Sender {
   enqueue(event: WireEvent): void;
   /** Sends what is queued in one request. Never rejects. */
   flush(options?: FlushOptions): Promise<void>;
+  /**
+   * Sends what is queued in one request before this process exits, waiting
+   * synchronously for at most what is left of the run's 2 seconds: for a
+   * process `exit` listener, which cannot wait for a promise. Never throws.
+   */
+  flushBeforeExit(): void;
+}
+
+/**
+ * The sending process's own code: read the request from standard input,
+ * post it, and end. Plain JavaScript run by `node -e`, so it loads nothing
+ * from the package that started it, whatever bundle that package is in.
+ */
+const EXIT_SENDER_SOURCE = [
+  'let raw = "";',
+  "for await (const chunk of process.stdin) raw += chunk;",
+  "const { url, body } = JSON.parse(raw);",
+  "try {",
+  '  const response = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body });',
+  "  await response.body?.cancel();",
+  "} catch {}",
+].join("\n");
+
+/**
+ * Sends `request` from a Node.js process of its own and waits for it to end,
+ * for at most `request.timeoutMs`, after which it is killed. Its output is
+ * discarded and its failure ignored: nothing about usage data is ever said.
+ */
+function sendFromOwnProcess(request: ExitRequest): void {
+  try {
+    spawnSync(
+      process.execPath,
+      ["--input-type=module", "--eval", EXIT_SENDER_SOURCE],
+      {
+        input: JSON.stringify({ url: request.url, body: request.body }),
+        stdio: ["pipe", "ignore", "ignore"],
+        timeout: request.timeoutMs,
+        killSignal: "SIGKILL",
+        windowsHide: true,
+      }
+    );
+  } catch {
+    // A process that could not start sends nothing, and says nothing.
+  }
 }
 
 /**
@@ -169,10 +232,31 @@ export function createSender(opts: SenderOptions): Sender {
     }
   }
 
+  function flushBeforeExit(): void {
+    // Whole milliseconds: a fraction of one left is no time to send in.
+    const budget = Math.floor(remaining);
+    if (queue.length === 0 || budget <= 0) return;
+    const events = queue;
+    queue = [];
+    const started = performance.now();
+    try {
+      (opts.sendBeforeExit ?? sendFromOwnProcess)({
+        url: new URL("batch/", endpoint).href,
+        body: batchBody(opts.project, events),
+        timeoutMs: budget,
+      });
+    } catch {
+      // Never a word about usage data, whatever the sending did.
+    } finally {
+      remaining -= performance.now() - started;
+    }
+  }
+
   return {
     enqueue(event) {
       queue.push(event);
     },
     flush,
+    flushBeforeExit,
   };
 }

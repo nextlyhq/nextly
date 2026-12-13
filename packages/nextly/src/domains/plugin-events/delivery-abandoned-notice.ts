@@ -364,8 +364,10 @@ export const PLUGIN_EVENT_ABANDONED_NOTICE: OperationalNoticeKind<AbandonedDeliv
       );
       return new Set([...removed, ...settled]);
     },
-    // In the app only: the agreed defaults send no email for it.
-    channels: { inApp: true, email: false },
+    // In the app only: the agreed defaults send no email for it. A person who
+    // turns its email on gets one summary an hour of the events abandoned in
+    // it, as for failed jobs and webhook deliveries.
+    channels: { inApp: true, email: false, emailTiming: "hourly" },
   });
 
 /** The notices service, when the install has one. */

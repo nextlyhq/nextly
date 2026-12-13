@@ -36,9 +36,9 @@
 > [!IMPORTANT]
 > Nextly is in alpha. APIs may change before 1.0. Pin exact versions in production.
 
-Nextly is an open-source content platform for Next.js.
+Nextly is an open-source Next.js CMS with a visual page builder. It runs inside your Next.js app, keeps content in your own database, and is MIT licensed and in alpha.
 
-Developers define the content model in TypeScript, or build it in the admin with the Visual Schema Builder; either way it is the same data model. Your team then composes pages in the Visual Page Builder, translates them, keeps a version history, and schedules what goes live. MIT licensed, self-hosted: it runs inside your own Next.js app, on your own PostgreSQL or MySQL database, or on SQLite, which is great on your own machine and on a single server; on Vercel, choose PostgreSQL.
+Developers define the content model in TypeScript, or build it in the admin with the Visual Schema Builder; either way it is the same data model. Your team then composes pages in the Visual Page Builder, translates them, keeps a version history, and schedules what goes live. The database can be PostgreSQL, MySQL or SQLite. SQLite is great on your own machine and on a single server; on Vercel, choose PostgreSQL.
 
 ## Why Nextly?
 
@@ -257,11 +257,13 @@ Local boot is one command: `pnpm install && pnpm dev:app` from a fresh clone lan
 
 Nextly sends anonymous usage data under a random ID, so the team can see which features are used and where installs fail. Never sent: your name or email, file paths or folder names, project or site names, URLs or host names, the names you give collections, fields or plugins, content of any kind, environment values, connection strings, keys, or error messages and stack traces.
 
-Releases up to now: the installer (`create-nextly-app`) and the `nextly` CLI send it, and a running site sends nothing. They have one exception to the list above: when a `nextly` command fails, they send the first word typed after `nextly`, and that word can be an option with its value, such as a folder path given as `--cwd=…`. They send nothing in CI, in Docker, with `NODE_ENV=production` or with no terminal.
+Releases up to now: since 0.0.2-alpha.86, the installer (`create-nextly-app`) sends the new usage data. Runs by coding agents are counted and marked as an agent's, and so are runs in Docker, in production mode and with no terminal. CI runs and deploy builds are not counted.
 
-Still to come, from the release that adds the new usage data: runs by coding agents are counted and marked as an agent's, and so are runs in Docker, in production mode and with no terminal. CI runs and deploy builds are not counted. A running site sends three first-time milestones and one small daily summary from its server, unless its "Share anonymous usage data" switch is off.
+The `nextly` CLI still sends the earlier usage data, as the installer did before 0.0.2-alpha.86. It sends nothing in CI, in Docker, with `NODE_ENV=production` or with no terminal. It has one exception to the list above: when a command fails, it sends the first word typed after `nextly`, and that word can be an option with its value, such as a folder path given as `--cwd=…`. Such an event is dropped before it is stored unless that word is a plain command name, so a path given this way is never stored. A running site sends nothing.
 
-To turn it off, run `nextly telemetry disable`, or set `NEXTLY_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`. [nextlyhq.com/docs/telemetry](https://nextlyhq.com/docs/telemetry) lists every event and property, and every way to turn it off.
+Still to come, from the release that brings the new usage data to the CLI and to sites: the `nextly` CLI counts runs the way the installer does now. A running site sends three first-time milestones and one small daily summary from its server, unless its "Share anonymous usage data" switch is off.
+
+To turn it off, run `nextly telemetry disable`, set `NEXTLY_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`, or run the installer with `--no-telemetry`. [nextlyhq.com/docs/telemetry](https://nextlyhq.com/docs/telemetry) lists every event and property, and every way to turn it off.
 
 ## License
 
