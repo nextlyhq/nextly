@@ -81,11 +81,11 @@ Most users do not need this.
 
 ## Compatibility
 
-| Tool             | Version       |
-| ---------------- | ------------- |
-| Node.js          | 22.12+ or 24+ |
-| `better-sqlite3` | 11+           |
-| `nextly`         | 0.0.x         |
+| Tool             | Version                 |
+| ---------------- | ----------------------- |
+| Node.js          | 22.22.2+, 24.15+ or 26+ |
+| `better-sqlite3` | 11+                     |
+| `nextly`         | 0.0.x                   |
 
 ## Documentation
 

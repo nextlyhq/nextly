@@ -569,9 +569,9 @@ export async function createNextly(
     asked.start = projectType;
   }
 
-  // A plugin builds and tests on tools with a higher Node floor than the
-  // packages', so it is refused here, before anything is written, rather
-  // than scaffolded into a project whose first build fails.
+  // A plugin's Node floor is its build tools' and the Nextly packages' it
+  // installs, so a Node below it is refused here, before anything is
+  // written, rather than scaffolded into a project whose first build fails.
   if (projectType === "plugin") {
     const refusal = pluginNodeRefusal(process.versions.node);
     if (refusal) {

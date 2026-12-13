@@ -330,7 +330,7 @@
     "db:seed:all": "tsx scripts/seed-all.ts"
   },
   "engines": {
-    "node": "^22.12.0 || >=24.0.0"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "devDependencies": {
     "@nextlyhq/adapter-mysql": "workspace:*",
