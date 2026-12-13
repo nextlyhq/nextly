@@ -1,5 +1,6 @@
 import type { GeneratedFiles } from "./generators/generated-files";
 import type { PackageManager, PlanAnswers } from "./plan";
+import type { Host } from "./plan/values";
 import type { PlanFindings } from "./plan/warnings";
 
 /**
@@ -85,6 +86,12 @@ export interface CreateNextlyOptions {
   projectType?: StartTemplate;
   /** Pre-selected database type */
   database?: DatabaseType;
+  /**
+   * Where the site will run (`--host`). It adds the packages that host needs
+   * to a new project's package.json and to an existing app's install; left
+   * out, the host is not known and nothing is added.
+   */
+  host?: Host;
   /** Skip dependency installation (useful for local testing before packages are published) */
   skipInstall?: boolean;
   /** Use yalc for local package installation (for testing before npm publish) */
