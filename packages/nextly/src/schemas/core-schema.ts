@@ -29,6 +29,7 @@ import { contentEventsTables } from "./content-events";
 import { CORE_TABLE_NAMES } from "./core-table-names";
 import { dashboardPinsTables } from "./dashboard-pins";
 import { dashboardPreferencesTables } from "./dashboard-preferences";
+import { dataRunsTables } from "./data-runs";
 import { deletedPrincipalsTables } from "./deleted-principals";
 import { documentLockTables } from "./document-lock";
 import { emailBrandTables } from "./email-brand";
@@ -218,6 +219,11 @@ export function getCoreSchema(
     // agents hold. Declared here for the same reason as its neighbours: a table
     // outside this set is never created on a real installation.
     ...Object.values(cliCredentialsTables(dialect)),
+    // `nextly_data_runs` — one row per long data run, its progress and the
+    // position its next step starts from. Declared here for the same reason
+    // as its neighbours: a table outside this set is never created on a real
+    // installation.
+    ...Object.values(dataRunsTables(dialect)),
     // `nextly_spent_challenges` — the two-factor challenges already answered,
     // so an answer is accepted once on every instance. Declared here for the
     // same reason as its neighbours: a table outside this set is never created

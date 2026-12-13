@@ -716,6 +716,9 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
   nextly_jobs: RUNTIME(
     "background jobs, with what each was given and its handler's own error text"
   ),
+  nextly_data_runs: RUNTIME(
+    "long data runs, with what each was given, where it stands and a step's own error text"
+  ),
   nextly_events: RUNTIME(
     "the event outbox, with plugins' own payloads, which core cannot read"
   ),
