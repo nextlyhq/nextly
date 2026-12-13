@@ -13,8 +13,11 @@
  *
  * Each is run through its command action, the gate included, so a check left out of the action is
  * found here. The configuration the commands load is the test's own; the database is the harness's.
+ *
+ * A command built from the operation list starts the site for its run, which this file has already
+ * started, so `webhooks prune`'s consent is proved in a process of its own, in
+ * `commands/__tests__/webhooks-prune-consent.integration.test.ts`.
  */
-import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,8 +29,6 @@ import { defineCollection, text } from "../../config";
 import { createAdapter } from "../../database/factory";
 import { ensureI18nArchive } from "../../domains/i18n/migration/ensure-archive";
 import { companionHasColumn } from "../../domains/i18n/runtime/companion-io";
-import { buildEnvelope } from "../../domains/webhooks/envelope";
-import { recordEvent } from "../../domains/webhooks/record-event";
 import { defineWorkflow } from "../../domains/workflows/define-workflow";
 import { workflowDefinitionHash } from "../../domains/workflows/hash";
 import {
@@ -260,16 +261,14 @@ async function nextly(args: string[]): Promise<{ code: number; out: string }> {
   vi.spyOn(console, "log").mockImplementation(keep);
   vi.spyOn(console, "error").mockImplementation(keep);
   vi.spyOn(console, "warn").mockImplementation(keep);
-  // Each write's callback is called, as a stream calls it once written: a command built from the
-  // operation list waits for its output to be handed on before it ends.
-  const written = (chunk: unknown, ...rest: unknown[]) => {
+  vi.spyOn(process.stdout, "write").mockImplementation(chunk => {
     keep(chunk);
-    const done = rest.find(each => typeof each === "function");
-    if (typeof done === "function") (done as () => void)();
     return true;
-  };
-  vi.spyOn(process.stdout, "write").mockImplementation(written);
-  vi.spyOn(process.stderr, "write").mockImplementation(written);
+  });
+  vi.spyOn(process.stderr, "write").mockImplementation(chunk => {
+    keep(chunk);
+    return true;
+  });
   // The first exit ends a real process, whatever a command's own catch would do with the throw
   // that stands in for it here.
   const exits: (number | undefined)[] = [];
@@ -391,46 +390,6 @@ describe.each(getConfiguredTestDialects())(
       expect(refused.code, refused.out).toBe(2);
       expect(refused.out).toContain("LOCAL_OWNER_NOT_SUPER_ADMIN");
       expect(await db.select().from(nextlyI18nArchive)).toHaveLength(1);
-    });
-
-    it("webhooks prune --accept-data-loss is refused for an editor who may update webhooks, deleting nothing", async () => {
-      loaded.config = defineConfig({ collections: [] });
-      const n = await boot(dialect, { collections: [] });
-      await people(n, [["update", "webhooks"]]);
-      await n.adapter.insert("nextly_webhooks", {
-        id: "wh-retention",
-        name: "endpoint",
-        url: "https://example.test/hook",
-        enabled: true,
-        event_types: ["entry.updated"],
-        secret_hash: [],
-        secret_prefix: "whsec_r",
-      });
-      // An event fanned out long ago, which a pass removes.
-      const id = randomUUID();
-      const envelope = buildEnvelope({
-        id,
-        type: "entry.updated",
-        timestamp: new Date(),
-        resource: { kind: "entry", collection: "posts", id: "p1" },
-        data: { id: "p1", title: "Hello" },
-      });
-      await n.adapter.transaction(async tx => recordEvent(tx, { envelope }));
-      const longAgo = new Date(Date.now() - 400 * 24 * 60 * 60 * 1000);
-      await n.adapter.update(
-        "nextly_events",
-        { created_at: longAgo, fanned_out_at: longAgo },
-        { and: [{ column: "id", op: "=", value: id }] }
-      );
-      const events = async () =>
-        (await n.adapter.select("nextly_events", {})).length;
-      expect(await events()).toBe(1);
-
-      const refused = await nextly(["webhooks", "prune", "--accept-data-loss"]);
-
-      expect(refused.code, refused.out).toBe(2);
-      expect(refused.out).toContain("LOCAL_OWNER_NOT_SUPER_ADMIN");
-      expect(await events()).toBe(1);
     });
 
     it("db:sync --accept-data-loss drops the column for a super-admin", async () => {

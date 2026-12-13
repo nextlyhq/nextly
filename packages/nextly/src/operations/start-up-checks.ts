@@ -21,6 +21,7 @@ import { SLUG_PATTERN } from "../shared/slug-pattern";
 
 import {
   DOORS,
+  mayWrite,
   RISK_LEVELS,
   SHARED_EXIT_CODES,
   type OperationDefinition,
@@ -199,11 +200,6 @@ export function isStoredPermission(name: string): boolean {
 
 function isObject(value: unknown): value is object {
   return typeof value === "object" && value !== null;
-}
-
-/** Whether `op` declares any rule that raises its level. */
-function raises(op: OperationDefinition): boolean {
-  return Array.isArray(op.raise) && op.raise.some(isObject);
 }
 
 /** Core, or a plugin with a name: nothing else may register an operation. */
@@ -460,7 +456,7 @@ function ownDataProblems(op: OperationDefinition): string[] {
       "only a plugin's operation may read its own data without a permission"
     );
   }
-  if (op.level !== "read" || raises(op)) {
+  if (mayWrite(op)) {
     problems.push(
       "an operation without a permission for its own data may only read"
     );
@@ -531,7 +527,7 @@ const dryRunProblems: DefinitionCheck = op => {
   }
   // An unknown level is refused on its own; whether it writes is not known.
   if (!RISK_LEVELS.includes(op.level)) return [];
-  const writes = op.level !== "read" || raises(op);
+  const writes = mayWrite(op);
   if (writes && op.permission?.kind !== "project" && !op.dryRun) {
     return ["it writes but offers no dry run"];
   }
@@ -551,7 +547,7 @@ const handlerProblems: DefinitionCheck = op => {
   } else if (
     op.plan === undefined &&
     RISK_LEVELS.includes(op.level) &&
-    (op.level !== "read" || raises(op))
+    mayWrite(op)
   ) {
     problems.push("it may write but has no plan()");
   }

@@ -75,7 +75,12 @@ import { createCliAdapter, openDryRunAdapter } from "../../cli/utils/adapter";
 import { databaseEnvOrThrow } from "../../cli/utils/command-prerequisites";
 import { loadConfig } from "../../cli/utils/config-loader";
 import { getEventBus } from "../../events/event-bus";
-import type { Door, OperationDefinition, OperationPlan } from "../definition";
+import {
+  mayWrite,
+  type Door,
+  type OperationDefinition,
+  type OperationPlan,
+} from "../definition";
 import { assembleOperationList, type OperationList } from "../list";
 
 import { SITE_ACTIVITY_LOG } from "./activity";
@@ -207,19 +212,19 @@ function outsideProject(
 }
 
 /**
- * The run's database, opened as a run of its kind opens it: a dry run's read-only, creating
- * nothing (no SQLite file or folder, no PostgreSQL schema), and refused as not there where it is
- * not; any other run's as every command opens it.
+ * The run's database, opened as a run of its kind opens it: a run that changes nothing (a dry
+ * run, a plain read) read-only, creating nothing (no SQLite file or folder, no PostgreSQL schema),
+ * and refused as not there where it is not; any other run's as every command opens it.
  */
 async function openFor(
   database: ReturnType<typeof databaseEnvOrThrow>,
-  dryRun: boolean
+  readOnly: boolean
 ): Promise<DrizzleAdapter> {
   const connection = {
     dialect: database.dialect,
     databaseUrl: database.databaseUrl,
   };
-  if (!dryRun) {
+  if (!readOnly) {
     return (await createCliAdapter(connection)) as unknown as DrizzleAdapter;
   }
   const opened = await openDryRunAdapter(connection);
@@ -300,8 +305,11 @@ async function commandOutcome(
     // The gate's refusal comes back here, to be written in the run's own outcome.
     throwGateRefusals();
     const dryRun = command.opts<{ dryRun?: boolean }>().dryRun === true;
+    // A run that changes nothing, a dry run or a plain read, opens the database read-only and
+    // starts the site as stored: a full start may write (in development it syncs the schema).
+    const readOnly = dryRun || !mayWrite(operation);
     // The gate settles who the run acts as at this first connection, or ends the run.
-    const adapter = await openFor(database, dryRun);
+    const adapter = await openFor(database, readOnly);
     try {
       const gate = runGateAnswer();
       const caller = localCaller(adapter, gate, loaded.config);
@@ -325,10 +333,10 @@ async function commandOutcome(
           site: LOCAL_SITE,
           activity: SITE_ACTIVITY_LOG,
         });
-      // A dry run, and a run those checks refuse, start plan-only: they change nothing, and the
-      // refused run still reaches the run path, which refuses it the same way and records it in
-      // the Activity log.
-      const planOnly = dryRun || refused !== undefined;
+      // A run that changes nothing, and a run those checks refuse, start plan-only: neither
+      // changes anything, and the refused run still reaches the run path, which refuses it the
+      // same way and records it in the Activity log.
+      const planOnly = readOnly || refused !== undefined;
       const outcome = withConsentRefusal(
         await bootedFor(operation, loaded, adapter, globals, planOnly, ask)
       );
@@ -423,7 +431,8 @@ async function bootedFor(
       adapter,
       logger: createContext(globals).logger,
       projectRoot: loaded.projectRoot,
-      // A dry run changes nothing, the start included: it serves the schema as stored.
+      // A run that changes nothing changes nothing at its start either: it serves the schema as
+      // stored.
       mode: planOnly ? "plan-only" : "full",
       running: {
         name: `\`nextly ${operation.command.join(" ")}\``,

@@ -709,7 +709,7 @@ describe.each(getConfiguredTestDialects())(
       expect(warned[0]).toContain('"@test/email:receipt"');
       expect(warned[0]).toContain("ran out of attempts");
       expect(warned[0]).not.toContain("held");
-      expect(warned[0]).toContain("nextly events report");
+      expect(warned[0]).toContain("List them with `nextly events list`");
       expect(warned[0]).toContain(
         "nextly events abandon --subscriber @test/email:receipt"
       );
