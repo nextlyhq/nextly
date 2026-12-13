@@ -21,7 +21,7 @@ const LANGUAGES = {
 } as unknown as SanitizedLocalizationConfig;
 const BUCKETS = {
   localized: new Set(["title"]),
-  perLanguage: new Set(["title", "seo", "stats"]),
+  perLanguage: new Set(["title", "seo", "stats", "meta"]),
   // A field group's instances, and a list keeping one structure in every
   // language, whose rows' own lists keep it too.
   rowLists: new Map<string, SharedStructureShape | null>([
@@ -32,6 +32,15 @@ const BUCKETS = {
         kind: "repeater",
         texts: ["caption"],
         inner: { notes: { kind: "repeater", texts: ["text"], inner: {} } },
+      },
+    ],
+    // A group keeping one structure in every language, holding such a list.
+    [
+      "meta",
+      {
+        kind: "group",
+        texts: [],
+        inner: { links: { kind: "repeater", texts: ["label"], inner: {} } },
       },
     ],
   ]),
@@ -315,6 +324,23 @@ describe("where a restored value belongs", () => {
         expect.objectContaining({
           path: "stats.1.id",
           code: "DUPLICATE",
+          locale: "de",
+        }),
+      ],
+    });
+    // A list a group keeps in every language is checked as well.
+    expect(
+      restoredDocuments(
+        entry({}, { title: "Hallo", meta: { links: [{ label: "eins" }] } }),
+        LANGUAGES,
+        true,
+        BUCKETS
+      )
+    ).toEqual({
+      issues: [
+        expect.objectContaining({
+          path: "meta.links.0",
+          code: "ROW_ID_REQUIRED",
           locale: "de",
         }),
       ],
