@@ -247,6 +247,7 @@ import {
 } from "../../data/restore-write/restored-rows";
 import { restoredStatusIssues } from "../../data/restore-write/restored-status";
 import {
+  emptiedByRestore,
   type SilentPasses,
   silentChangeIssues,
 } from "../../data/restore-write/silent-changes";
@@ -2067,6 +2068,32 @@ function restoredEntryRow(
         }
       : {}),
   };
+}
+
+/**
+ * A restored entry's row as its events read it in one language: its own row,
+ * that language's translated values, and that language's own status where its
+ * row keeps one (a status given where none is kept is refused,
+ * `restoredStatusIssues`).
+ */
+function restoredEventRow(
+  written: RestoredRows,
+  document: RestoredDocument | undefined
+): Record<string, unknown> {
+  const locale = document?.locale ?? null;
+  const status = document?.language?.status;
+  return {
+    ...written.row,
+    ...(written.languageValues.get(locale) ?? {}),
+    ...(typeof status === "string" ? { status } : {}),
+  };
+}
+
+/** The names of the fields an entry stores (`fieldsStoredOnRow`). */
+function fieldNamesOf(fields: FieldDefinition[]): string[] {
+  return fieldsStoredOnRow(fields).flatMap(field =>
+    typeof field.name === "string" ? [field.name] : []
+  );
 }
 
 /**
@@ -25086,12 +25113,25 @@ export class CollectionMutationService extends BaseService {
       return refused([...target.issues, ...history.issues, ...statuses]);
     }
     const held = target.held !== undefined;
+    // The entry as it stands in each restored language, read before anything
+    // is written over it: what an update's field rules judge a change
+    // against, and what the write's events name as the document it replaced.
+    const previous = target.held
+      ? await this.restoreTargetDocuments(tx, {
+          slug,
+          id,
+          tableName,
+          fields,
+          row: target.held,
+          locales: documents.map(document => document.locale),
+        })
+      : null;
     const issues = uniqueIssues([
       ...this.restoredSlugAndTitleIssues(slug, documents),
       ...(await this.restoreAccessIssues(tx, {
         slug,
         id,
-        held,
+        previous,
         fields,
         documents,
         person: run.person,
@@ -25107,18 +25147,6 @@ export class CollectionMutationService extends BaseService {
       })),
     ]);
     if (issues.length > 0) return refused(issues);
-    // The entry as it stood, read before it is written over: what its events
-    // name as the document the restore replaced.
-    const previous = target.held
-      ? await this.restoreTargetDocument(tx, {
-          slug,
-          id,
-          tableName,
-          fields,
-          row: target.held,
-          locale: documents[0]?.locale ?? null,
-        })
-      : null;
     const written = await this.writeRestoredEntry(tx, {
       entry,
       id,
@@ -25152,7 +25180,7 @@ export class CollectionMutationService extends BaseService {
       collection,
       fields,
       tableName,
-      document: documents[0],
+      documents,
       written,
       previous,
       runVersions,
@@ -25291,11 +25319,12 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
-   * An entry the restore writes over, as it stands before the write, in the
-   * language its events describe: read on the transaction as a save reads the
-   * document it replaces (`storedDocumentsOnTx`).
+   * An entry the restore writes over, as it stands before the write, in each
+   * restored language (keyed by language; null for an entry with no
+   * languages): read on the transaction as a save reads the document it
+   * replaces (`storedDocumentsOnTx`), all languages at once.
    */
-  private async restoreTargetDocument(
+  private async restoreTargetDocuments(
     tx: TransactionContext,
     args: {
       slug: string;
@@ -25303,12 +25332,11 @@ export class CollectionMutationService extends BaseService {
       tableName: string;
       fields: FieldDefinition[];
       row: Record<string, unknown>;
-      locale: string | null;
+      locales: readonly (string | null)[];
     }
-  ): Promise<Record<string, unknown>> {
-    const executor = tx.getDrizzle();
-    const locale = args.locale ?? undefined;
-    const [stored] = await this.storedDocumentsOnTx(tx, {
+  ): Promise<ReadonlyMap<string | null, Record<string, unknown>>> {
+    const [first] = args.locales;
+    const stored = await this.storedDocumentsOnTx(tx, {
       row: args.row,
       collectionName: args.slug,
       entryId: args.id,
@@ -25316,18 +25344,20 @@ export class CollectionMutationService extends BaseService {
       fields: args.fields,
       manyToManyFields: manyToManyFieldsOf(args.fields),
       localizedUpdate:
-        locale === undefined
+        first === null || first === undefined
           ? null
           : await this.splitLocalizedWriteData(
               args.slug,
               {},
-              locale,
+              first,
               false,
-              executor
+              tx.getDrizzle()
             ),
-      locales: [locale],
+      locales: args.locales.map(locale => locale ?? undefined),
     });
-    return stored.document;
+    return new Map(
+      args.locales.map((locale, index) => [locale, stored[index].document])
+    );
   }
 
   /**
@@ -25352,22 +25382,16 @@ export class CollectionMutationService extends BaseService {
       collection: unknown;
       fields: FieldDefinition[];
       tableName: string;
-      document: RestoredDocument | undefined;
+      documents: readonly RestoredDocument[];
       written: RestoredRows;
-      previous: Record<string, unknown> | null;
+      /** The entry as the collection held it, by language; null for one new to it. */
+      previous: ReadonlyMap<string | null, Record<string, unknown>> | null;
       runVersions: readonly RunVersion[];
       person: UserContext;
     }
   ): Promise<void> {
-    const locale = args.document?.locale ?? null;
-    const languageStatus = args.document?.language?.status;
-    const entry: Record<string, unknown> = {
-      ...args.written.row,
-      ...(args.written.languageValues.get(locale) ?? {}),
-      // Given only where each language's row keeps a status of its own: one
-      // given where none is kept is refused (`restoredStatusIssues`).
-      ...(typeof languageStatus === "string" ? { status: languageStatus } : {}),
-    };
+    const locale = args.documents[0]?.locale ?? null;
+    const entry = restoredEventRow(args.written, args.documents[0]);
     if (args.previous === null) {
       const effects = await this.recordCreateSideEffects(tx, {
         collectionName: args.slug,
@@ -25393,8 +25417,6 @@ export class CollectionMutationService extends BaseService {
     }
     const changedFields = await this.recordOverwriteSideEffects(tx, {
       ...args,
-      entry,
-      locale,
       previous: args.previous,
     });
     await this.announceAtCommit(
@@ -25408,7 +25430,11 @@ export class CollectionMutationService extends BaseService {
 
   /**
    * {@link recordRestoredEvents} for an entry the restore wrote over: what a
-   * save of it records. Answers the fields the update event names as changed.
+   * save of it records. Its media use; a save in its history for each version
+   * the run recorded, which withdraws an approval of a part it changed; an
+   * update event in the default language naming the document replaced; and
+   * each restored language's status move, tagged with that language. Answers
+   * the fields the update event names as changed.
    */
   private async recordOverwriteSideEffects(
     tx: TransactionContext,
@@ -25418,28 +25444,14 @@ export class CollectionMutationService extends BaseService {
       collection: unknown;
       fields: FieldDefinition[];
       tableName: string;
-      entry: Record<string, unknown>;
-      locale: string | null;
-      previous: Record<string, unknown>;
+      documents: readonly RestoredDocument[];
+      written: RestoredRows;
+      previous: ReadonlyMap<string | null, Record<string, unknown>>;
       runVersions: readonly RunVersion[];
       person: UserContext;
     }
   ): Promise<string[]> {
     const { slug, id, person } = args;
-    const { document } = await this.readTxDocumentParts(tx, {
-      collectionName: slug,
-      tableName: args.tableName,
-      entryId: id,
-      parentRow: this.readShapeEventDocument(
-        args.entry,
-        args.fields,
-        args.tableName,
-        await this.passwordReach(args.fields, tx.getDrizzle())
-      ),
-      fields: args.fields,
-      manyToManyFields: manyToManyFieldsOf(args.fields),
-      needsRelations: true,
-    });
     await this.recordEntryMediaUsage(tx, {
       collectionName: slug,
       entryId: id,
@@ -25447,10 +25459,6 @@ export class CollectionMutationService extends BaseService {
       fields: args.fields,
     });
     const actor = actorForWrite(undefined, person);
-    const status =
-      typeof args.entry.status === "string" ? args.entry.status : null;
-    // A save in its history for each version the run recorded; a save that
-    // changed an approved part withdraws that approval here too.
     for (const version of args.runVersions) {
       await this.recordSaveHistory(
         tx,
@@ -25460,7 +25468,7 @@ export class CollectionMutationService extends BaseService {
           actor,
           personName: person.name ?? null,
           locale: version.locale,
-          toState: status,
+          toState: version.status,
           versionNo: version.versionNo,
         },
         this.translatedFieldsOf(args.collection, args.fields)
@@ -25470,33 +25478,36 @@ export class CollectionMutationService extends BaseService {
       args.fields,
       tx.getDrizzle()
     );
+    const moves = await this.restoredLanguageMoves(tx, args);
+    const [first] = moves;
     await recordMutationEvent(tx, {
       type: "entry.updated",
       resource: {
         kind: "entry",
         collection: slug,
         id,
-        ...(args.locale === null ? {} : { locale: args.locale }),
+        ...(first?.locale ? { locale: first.locale } : {}),
       },
-      data: document,
-      previous: args.previous,
+      data: first?.document ?? {},
+      previous: first?.previous ?? null,
       fields: eventFields,
       actor,
     });
     if ((args.collection as { status?: boolean }).status === true) {
-      const from = readStringField(args.previous, "status") ?? null;
-      await this.recordStatusEvents(tx, {
-        collection: slug,
-        id,
-        ...(args.locale === null ? {} : { locale: args.locale }),
-        from,
-        to: status,
-        isCreate: false,
-        data: document,
-        previous: args.previous,
-        fields: eventFields,
-        actor,
-      });
+      for (const move of moves) {
+        await this.recordStatusEvents(tx, {
+          collection: slug,
+          id,
+          ...(move.locale === null ? {} : { locale: move.locale }),
+          from: move.from,
+          to: move.to,
+          isCreate: false,
+          data: move.document,
+          previous: move.previous,
+          fields: eventFields,
+          actor,
+        });
+      }
       await this.recordTransitionHistory(
         tx,
         slug,
@@ -25506,14 +25517,74 @@ export class CollectionMutationService extends BaseService {
           personName: person.name ?? null,
           versionNo: args.runVersions[0]?.versionNo ?? null,
         },
-        [{ locale: args.locale ?? undefined, from, to: status }]
+        moves.map(move => ({
+          locale: move.locale ?? undefined,
+          from: move.from,
+          to: move.to,
+        }))
       );
     }
     return eventChangedFields({
-      data: document,
-      previous: args.previous,
+      data: first?.document ?? {},
+      previous: first?.previous ?? null,
       fields: eventFields,
     });
+  }
+
+  /**
+   * Each restored language of an entry the restore wrote over, the default
+   * language's first: its document as written, read in the event shape; the
+   * document the entry held in it; and the status it moved from and to, that
+   * language's own where its row keeps one.
+   */
+  private async restoredLanguageMoves(
+    tx: TransactionContext,
+    args: {
+      slug: string;
+      id: string;
+      fields: FieldDefinition[];
+      tableName: string;
+      documents: readonly RestoredDocument[];
+      written: RestoredRows;
+      previous: ReadonlyMap<string | null, Record<string, unknown>>;
+    }
+  ): Promise<
+    {
+      locale: string | null;
+      document: Record<string, unknown>;
+      previous: Record<string, unknown> | null;
+      from: string | null;
+      to: string | null;
+    }[]
+  > {
+    const reach = await this.passwordReach(args.fields, tx.getDrizzle());
+    const moves = [];
+    for (const restored of args.documents) {
+      const row = restoredEventRow(args.written, restored);
+      const { document } = await this.readTxDocumentParts(tx, {
+        collectionName: args.slug,
+        tableName: args.tableName,
+        entryId: args.id,
+        parentRow: this.readShapeEventDocument(
+          row,
+          args.fields,
+          args.tableName,
+          reach
+        ),
+        fields: args.fields,
+        manyToManyFields: manyToManyFieldsOf(args.fields),
+        needsRelations: true,
+      });
+      const previous = args.previous.get(restored.locale) ?? null;
+      moves.push({
+        locale: restored.locale,
+        document,
+        previous,
+        from: previous ? (readStringField(previous, "status") ?? null) : null,
+        to: typeof row.status === "string" ? row.status : null,
+      });
+    }
+    return moves;
   }
 
   /**
@@ -25545,11 +25616,12 @@ export class CollectionMutationService extends BaseService {
     const recorded: RunVersion[] = [];
     for (const document of args.documents) {
       const locale = document.locale;
+      // The language's own status where its row keeps one, as a read of that
+      // language shows it; the entry's own otherwise.
+      const row = restoredEventRow(args.written, document);
+      const status = row.status;
       const parentRow = this.readShapeEventDocument(
-        {
-          ...args.written.row,
-          ...(args.written.languageValues.get(locale) ?? {}),
-        },
+        row,
         args.fields,
         args.tableName,
         reach
@@ -25570,7 +25642,7 @@ export class CollectionMutationService extends BaseService {
             scopeSlug: args.slug,
             entryId: args.id,
           },
-          contentStatus: document.language?.status ?? args.written.row.status,
+          contentStatus: status,
           parts: await this.snapshotPartsFor(
             { parentRow, components, manyToMany },
             args.fields,
@@ -25585,7 +25657,11 @@ export class CollectionMutationService extends BaseService {
           // them. The next save prunes as it always does.
           lifecycle: hasLifecycle(args.collection),
         });
-        recorded.push({ locale, versionNo });
+        recorded.push({
+          locale,
+          versionNo,
+          status: typeof status === "string" ? status : null,
+        });
       } catch (error: unknown) {
         throw markWriteIntegrityFailure(error);
       }
@@ -25597,15 +25673,18 @@ export class CollectionMutationService extends BaseService {
    * The values of a restored entry's documents a person's write would change
    * in silence (see `restoreEntryOnTx`), each judged in its own language, as a
    * person's write in it judges its rules: as a create for an entry new to the
-   * collection, and as an update of it for one it holds.
+   * collection; and for one it holds, as an update of what it holds
+   * (`previous`), where a value given back unchanged changes nothing, and a
+   * field the restore empties because the given entry has no value for it is
+   * judged as a change to empty.
    */
   private async restoreAccessIssues(
     tx: TransactionContext,
     args: {
       slug: string;
       id: string;
-      /** Whether the collection holds the entry already. */
-      held: boolean;
+      /** The entry as the collection holds it, by language; null for one it does not. */
+      previous: ReadonlyMap<string | null, Record<string, unknown>> | null;
       fields: FieldDefinition[];
       documents: readonly RestoredDocument[];
       person: UserContext;
@@ -25617,7 +25696,7 @@ export class CollectionMutationService extends BaseService {
     const passes: SilentPasses = {
       hashPasswords: data => hashPasswordFieldValues(data, args.fields, reach),
       applyFieldAccess: data =>
-        args.held
+        args.previous !== null
           ? applyFieldWriteAccess({
               kind: "collection",
               slug: args.slug,
@@ -25640,15 +25719,26 @@ export class CollectionMutationService extends BaseService {
     };
     const issues: RestoreIssue[] = [];
     for (const document of args.documents) {
+      const held = args.previous?.get(document.locale);
       issues.push(
         ...(await withRuleLanguage(
           writeLanguagesFor(this.localization, document.locale ?? undefined),
           () =>
             silentChangeIssues(
-              document.values,
+              held
+                ? {
+                    ...emptiedByRestore(
+                      fieldNamesOf(args.fields),
+                      document.values,
+                      held
+                    ),
+                    ...document.values,
+                  }
+                : document.values,
               document.locale,
               passes,
-              "entry"
+              "entry",
+              held
             )
         ))
       );
@@ -25768,6 +25858,8 @@ export class CollectionMutationService extends BaseService {
           overrideAccess: false,
         }),
         write: this.validationWrite(args.slug, args.id, tx, locale, values),
+        // Judged as the restore's write stores them: as given, or refused.
+        exact: true,
       });
       return [];
     } catch (error: unknown) {
@@ -25897,6 +25989,8 @@ export class CollectionMutationService extends BaseService {
         parentId: args.id,
         parentTable: args.tableName,
         fields: args.fields as unknown as FieldConfig[],
+        // A field group left behind would stand beside the restored one.
+        strict: true,
       });
     }
     const executor = tx.getDrizzle<RelationshipDbExecutor>();
@@ -26050,6 +26144,9 @@ export class CollectionMutationService extends BaseService {
             locale,
             args.values
           ),
+          // Each instance stored as given, under the id it was given, in
+          // every language.
+          exact: true,
         })
       );
     } catch (error: unknown) {

@@ -131,11 +131,19 @@ export function resolveEntryId(
  * key every relation resolves through.
  */
 export function keptEntryId(supplied: unknown): string {
-  if (typeof supplied === "string" && UUID.test(supplied)) return supplied;
+  if (isUuid(supplied)) return supplied;
   throw NextlyError.validation({
     errors: [{ path: "id", code: "INVALID", message: "id must be a UUID." }],
     logContext: { reason: "restored-id-invalid" },
   });
+}
+
+/**
+ * Whether `value` is a UUID of any version: the ids a restore keeps as given,
+ * an entry's (`keptEntryId`) and a field group instance's.
+ */
+export function isUuid(value: unknown): value is string {
+  return typeof value === "string" && UUID.test(value);
 }
 
 /**

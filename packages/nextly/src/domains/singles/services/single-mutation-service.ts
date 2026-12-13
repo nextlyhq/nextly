@@ -170,6 +170,7 @@ import {
 } from "../../data/restore-write/restored-rows";
 import { restoredStatusIssues } from "../../data/restore-write/restored-status";
 import {
+  emptiedByRestore,
   type SilentPasses,
   silentChangeIssues,
 } from "../../data/restore-write/silent-changes";
@@ -7455,6 +7456,12 @@ export class SingleMutationService extends BaseService {
     if ("issues" in shaped) return refused(shaped.issues);
     const { documents } = shaped;
     const ref = { scopeKind: "single" as const, scopeSlug: slug, entryId: id };
+    // The document the Single holds, locked before its history is read, so a
+    // save that commits meanwhile is in the history this restore adds to.
+    const held = await readSingleForCreation<Record<string, unknown>>(
+      tx,
+      singleMeta
+    );
     const history = await restoredHistory(tx, ref, entry.versions);
     const statuses = restoredStatusIssues(entry, {
       governed: workflowAttachedTo("single", slug) !== undefined,
@@ -7464,31 +7471,29 @@ export class SingleMutationService extends BaseService {
     if (history.issues.length + statuses.length > 0) {
       return refused([...history.issues, ...statuses]);
     }
+    // The document the restore replaces, in each restored language, read as a
+    // save reads it: what an update's field rules judge a change against, and
+    // what the event names as the document replaced.
+    const heldId = held ? String(held.id) : null;
+    const previous =
+      heldId === null
+        ? null
+        : await this.heldSingleDocuments(
+            tx,
+            singleMeta,
+            companion,
+            heldId,
+            documents
+          );
     const issues = await this.restoreSingleIssues(tx, {
       singleMeta,
       id,
       companion,
       documents,
+      previous,
       person: run.person,
     });
     if (issues.length > 0) return refused(issues);
-    // The document the Single holds, locked, which the restore replaces: read
-    // as a save reads it, in the default language, for its event to name.
-    const held = await readSingleForCreation<Record<string, unknown>>(
-      tx,
-      singleMeta
-    );
-    const heldId = held ? String(held.id) : null;
-    const previous =
-      heldId === null
-        ? null
-        : await this.restoredSingleDocument(
-            tx,
-            singleMeta,
-            companion,
-            heldId,
-            this.localization?.defaultLocale
-          );
     if (heldId !== null) {
       await this.removeSingleDocument(tx, singleMeta, companion, heldId);
     }
@@ -7531,7 +7536,7 @@ export class SingleMutationService extends BaseService {
       id,
       locale: documents[0]?.locale ?? null,
       status: entry.status ?? null,
-      previous,
+      previous: previous?.get(documents[0]?.locale ?? null) ?? null,
       sameDocument,
       runVersions,
       person: run.person,
@@ -7611,6 +7616,8 @@ export class SingleMutationService extends BaseService {
       id: string;
       companion: CompanionSchema | null;
       documents: readonly RestoredDocument[];
+      /** What the Single holds, by language; null where it holds no document. */
+      previous: ReadonlyMap<string | null, Record<string, unknown>> | null;
       person: UserContext;
     }
   ): Promise<RestoreIssue[]> {
@@ -7627,6 +7634,10 @@ export class SingleMutationService extends BaseService {
       executor,
       this.fieldRuleVisitor
     );
+    // The fields the Single stores, a group with no name's included.
+    const fieldNames = (
+      addressableFields(singleMeta.fields) as { name?: unknown }[]
+    ).flatMap(field => (typeof field.name === "string" ? [field.name] : []));
     const passes: SilentPasses = {
       hashPasswords: data =>
         hashPasswordFieldValues(data, singleMeta.fields, reach),
@@ -7648,11 +7659,11 @@ export class SingleMutationService extends BaseService {
         ...(await withRuleLanguage(
           writeLanguagesFor(this.localization, document.locale ?? undefined),
           async () => [
-            ...(await silentChangeIssues(
-              document.values,
-              document.locale,
+            ...(await this.restoredSingleAccessIssues(
+              document,
               passes,
-              "Single"
+              args.previous?.get(document.locale),
+              fieldNames
             )),
             ...(await this.restoredSingleValueIssues(tx, args, document)),
           ]
@@ -7660,6 +7671,40 @@ export class SingleMutationService extends BaseService {
       );
     }
     return issues;
+  }
+
+  /**
+   * What the passes of a Single's save would change in silence of a restored
+   * document in one language (`silentChangeIssues`), judged as an update of
+   * what the Single holds (`held`), where it holds a document: a value given
+   * back unchanged changes nothing, and a value the restore empties because
+   * the given document has none for it is judged as a change to empty.
+   */
+  private restoredSingleAccessIssues(
+    document: RestoredDocument,
+    passes: SilentPasses,
+    held: Record<string, unknown> | undefined,
+    /** The names of the fields the Single stores. */
+    fieldNames: readonly string[]
+  ): Promise<RestoreIssue[]> {
+    if (held === undefined) {
+      return silentChangeIssues(
+        document.values,
+        document.locale,
+        passes,
+        "Single"
+      );
+    }
+    return silentChangeIssues(
+      {
+        ...emptiedByRestore(fieldNames, document.values, held),
+        ...document.values,
+      },
+      document.locale,
+      passes,
+      "Single",
+      held
+    );
   }
 
   /**
@@ -7729,6 +7774,8 @@ export class SingleMutationService extends BaseService {
         req: { user: person },
         access: this.restoredSingleAccess(person),
         write,
+        // Judged as the restore's write stores them: as given, or refused.
+        exact: true,
       });
     } catch (error: unknown) {
       issues.push(...restoreIssuesOf(error, locale));
@@ -7800,6 +7847,8 @@ export class SingleMutationService extends BaseService {
         parentId: documentId,
         parentTable: singleMeta.tableName,
         fields: singleMeta.fields,
+        // A field group left behind would stand beside the restored one.
+        strict: true,
       });
     }
     const unlinked: Record<string, string[]> = {};
@@ -7996,6 +8045,9 @@ export class SingleMutationService extends BaseService {
           req: { user: args.person },
           access: this.restoredSingleAccess(args.person),
           write: this.restoredSingleWrite(tx, args.singleMeta.slug, locale),
+          // Each instance stored as given, under the id it was given, in
+          // every language.
+          exact: true,
         })
     );
   }
@@ -8110,6 +8162,34 @@ export class SingleMutationService extends BaseService {
   }
 
   /**
+   * The document a Single holds, in each language a restore writes, keyed by
+   * language (null for a Single with no languages): read on the transaction
+   * as a save reads it (`restoredSingleDocument`).
+   */
+  private async heldSingleDocuments(
+    tx: TransactionContext,
+    singleMeta: DynamicSingleRecord,
+    companion: CompanionSchema | null,
+    heldId: string,
+    documents: readonly RestoredDocument[]
+  ): Promise<ReadonlyMap<string | null, Record<string, unknown>>> {
+    const held = new Map<string | null, Record<string, unknown>>();
+    for (const document of documents) {
+      held.set(
+        document.locale,
+        await this.restoredSingleDocument(
+          tx,
+          singleMeta,
+          companion,
+          heldId,
+          document.locale ?? this.localization?.defaultLocale
+        )
+      );
+    }
+    return held;
+  }
+
+  /**
    * A Single's document in one language as its save's hooks and events see
    * it: read back on the transaction and assembled, its field groups tagged.
    */
@@ -8170,7 +8250,7 @@ export class SingleMutationService extends BaseService {
             actor,
             personName: person.name ?? null,
             locale: version.locale,
-            toState: args.status,
+            toState: version.status,
             versionNo: version.versionNo,
           }
         );
@@ -8276,7 +8356,11 @@ export class SingleMutationService extends BaseService {
         // No retention here: each language's version is kept, and none the
         // document held before is pruned by them, as on a collection entry.
       });
-      recorded.push({ locale: document.locale, versionNo });
+      recorded.push({
+        locale: document.locale,
+        versionNo,
+        status: typeof parentRow.status === "string" ? parentRow.status : null,
+      });
     }
     return recorded;
   }

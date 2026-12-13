@@ -29,11 +29,13 @@ import type { RestoredLanguage, RestoredVersion, RestoreIssue } from "./types";
 
 /**
  * A version a restore recorded naming its run, in one language (null for a
- * document with no languages): its number, or null where none was recorded.
+ * document with no languages): its number, or null where none was recorded,
+ * and the status that language was restored with.
  */
 export interface RunVersion {
   locale: string | null;
   versionNo: number | null;
+  status: string | null;
 }
 
 /** One language's row as the write splits it from the entry's values. */

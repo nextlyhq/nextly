@@ -77,27 +77,53 @@ function historyIssues(
   return issues;
 }
 
+/** Which values belong where, for an entry kept per language; see {@link restoreBuckets}. */
+export interface RestoreBuckets {
+  /** The fields translated whole, which only each language's values may carry. */
+  localized: ReadonlySet<string>;
+  /** Every field a language's values may carry. */
+  perLanguage: ReadonlySet<string>;
+  /**
+   * The lists each language writes to the same rows: one keeping one
+   * structure in every language, and a field group's instances.
+   */
+  rowLists: ReadonlySet<string>;
+}
+
 /**
- * Which values belong where for a collection or Single with `companion`: the
- * fields it keeps per language, and those with its field groups, which keep
- * their values per language in their own tables.
+ * Which values belong where for a collection or Single with `companion`.
+ * A field translated whole is given in each language's values alone. A list
+ * or group keeping one structure in every language (`sharedStructure`) is
+ * given in each language's values, and its shared part may come with the
+ * values shared by every language too, as a field group's may: each
+ * language's document merges the two. Field groups keep their values per
+ * language in their own tables.
  */
 export function restoreBuckets(
-  companion: { localizedFields: readonly { name: string }[] } | null,
+  companion: {
+    localizedFields: readonly { name: string; sharedStructure?: unknown }[];
+  } | null,
   fields: readonly unknown[],
   /** Whether it keeps values per language: a translation table, or field groups that do. */
   translated: boolean
-):
-  | { localized: ReadonlySet<string>; perLanguage: ReadonlySet<string> }
-  | undefined {
+): RestoreBuckets | undefined {
   if (!translated) return undefined;
-  const localized = new Set(
-    (companion?.localizedFields ?? []).map(field => field.name)
-  );
-  const groups = (fields as { name?: unknown }[])
-    .filter(field => isFieldGroupField(field as never))
+  const refs = companion?.localizedFields ?? [];
+  const shared = refs
+    .filter(field => field.sharedStructure !== undefined)
+    .map(field => field.name);
+  const groups = (fields as { name?: unknown; type: string }[])
+    .filter(field => isFieldGroupField(field))
     .map(field => String(field.name));
-  return { localized, perLanguage: new Set([...localized, ...groups]) };
+  return {
+    localized: new Set(
+      refs
+        .filter(field => field.sharedStructure === undefined)
+        .map(field => field.name)
+    ),
+    perLanguage: new Set([...refs.map(field => field.name), ...groups]),
+    rowLists: new Set([...shared, ...groups]),
+  };
 }
 
 /**
@@ -108,9 +134,7 @@ export function restoreBuckets(
  */
 function bucketIssues(
   entry: RestoredEntry,
-  buckets:
-    | { localized: ReadonlySet<string>; perLanguage: ReadonlySet<string> }
-    | undefined
+  buckets: RestoreBuckets | undefined
 ): RestoreIssue[] {
   if (!buckets) return [];
   return [
@@ -150,12 +174,10 @@ export function restoredDocuments(
   /** Whether the collection keeps its values per language. */
   translated: boolean,
   /**
-   * Which values belong where: `localized`, the fields kept per language,
-   * which only each language's values may carry; `perLanguage`, every field a
-   * language's values may carry (those, and field groups, kept per language
-   * in their own tables). Absent for a collection with no languages.
+   * Which values belong where (`restoreBuckets`). Absent for a collection
+   * with no languages.
    */
-  buckets?: { localized: ReadonlySet<string>; perLanguage: ReadonlySet<string> }
+  buckets?: RestoreBuckets
 ): { documents: RestoredDocument[] } | { issues: RestoreIssue[] } {
   const given = Object.keys(entry.languages);
   if (!translated || !localization) {
@@ -198,9 +220,13 @@ export function restoredDocuments(
     );
   }
   issues.push(
+    // A version with no language is one whose snapshot no language owns (an
+    // older version, or one with nothing translated in it), which a
+    // translated document's history may hold; one in a language the site
+    // lacks is refused.
     ...historyIssues(
       entry,
-      locale => locale !== null && configured.has(locale)
+      locale => locale === null || configured.has(locale)
     ),
     ...bucketIssues(entry, buckets)
   );
@@ -209,17 +235,48 @@ export function restoredDocuments(
     defaultLocale,
     ...given.filter(locale => locale !== defaultLocale),
   ];
-  return {
-    documents: ordered.map(locale => {
-      const language = entry.languages[locale];
-      return {
-        locale,
-        values: mergedValues(entry.values, language.values),
-        ownValues: language.values,
-        language,
-      };
-    }),
-  };
+  const documents = ordered.map(locale => {
+    const language = entry.languages[locale];
+    return {
+      locale,
+      values: mergedValues(entry.values, language.values),
+      ownValues: language.values,
+      language,
+    };
+  });
+  const unmatched = unmatchedRows(documents, buckets);
+  return unmatched.length > 0 ? { issues: unmatched } : { documents };
+}
+
+/**
+ * Each row with no id of a list every language writes to the same rows
+ * (`RestoreBuckets.rowLists`), where the entry has more than one language:
+ * each language's write would give it an id of its own, and its values in
+ * one language would land on a row the others do not have.
+ */
+function unmatchedRows(
+  documents: readonly RestoredDocument[],
+  buckets: RestoreBuckets | undefined
+): RestoreIssue[] {
+  if (!buckets || documents.length < 2) return [];
+  return documents.flatMap(document =>
+    [...buckets.rowLists].flatMap(name => {
+      const rows = document.values[name];
+      if (!Array.isArray(rows)) return [];
+      return rows.flatMap((row: unknown, index) =>
+        isRecord(row) && typeof row.id === "string" && row.id !== ""
+          ? []
+          : [
+              entryIssue(
+                `${name}.${index}`,
+                "ROW_ID_REQUIRED",
+                "A row of a list kept in every language needs its id, so each language's values are written to the same row.",
+                document.locale
+              ),
+            ]
+      );
+    })
+  );
 }
 
 /** Whether `value` is a plain record of named values, not a list or a date. */

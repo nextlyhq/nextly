@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { SanitizedLocalizationConfig } from "../../../i18n/config/types";
-import { restoredDocuments } from "../restored-documents";
+import { restoreBuckets, restoredDocuments } from "../restored-documents";
 import type { RestoredEntry, RestoredLanguage } from "../types";
 
 const at = new Date("2024-01-01T00:00:00.000Z");
@@ -20,7 +20,8 @@ const LANGUAGES = {
 } as unknown as SanitizedLocalizationConfig;
 const BUCKETS = {
   localized: new Set(["title"]),
-  perLanguage: new Set(["title", "seo"]),
+  perLanguage: new Set(["title", "seo", "stats"]),
+  rowLists: new Set(["seo", "stats"]),
 };
 const language = (values: Record<string, unknown>): RestoredLanguage => ({
   values,
@@ -145,6 +146,104 @@ describe("where a restored value belongs", () => {
     expect("documents" in shaped && shaped.documents[1]?.values.seo).toEqual({
       links: [{ text: "A" }, { text: "B" }],
     });
+  });
+
+  it("takes a version with no language in a translated entry's history, and refuses one in a language the site lacks", () => {
+    const version = (locale: string | null) => ({
+      versionNo: locale === null ? 1 : 2,
+      status: "draft",
+      locale,
+      snapshot: {},
+      label: null,
+      sourceVersionNo: null,
+      createdBy: null,
+      createdAt: at,
+      updatedAt: at,
+    });
+    const withHistory = (locale: string | null): RestoredEntry => ({
+      ...entry({ rank: 1 }, { title: "Hallo" }),
+      versions: [version(locale)],
+    });
+
+    expect(
+      "documents" in
+        restoredDocuments(withHistory(null), LANGUAGES, true, BUCKETS)
+    ).toBe(true);
+    expect(
+      restoredDocuments(withHistory("fr"), LANGUAGES, true, BUCKETS)
+    ).toEqual({
+      issues: [
+        expect.objectContaining({
+          path: "versions.0",
+          code: "UNKNOWN_LANGUAGE",
+        }),
+      ],
+    });
+  });
+
+  it("lets a list or group that keeps one structure in every language come with the shared values too, and lists its rows and the field groups", () => {
+    const buckets = restoreBuckets(
+      {
+        localizedFields: [
+          { name: "title" },
+          { name: "stats", sharedStructure: { kind: "repeater" } },
+        ],
+      },
+      [
+        { name: "title", type: "text" },
+        { name: "stats", type: "repeater" },
+        { name: "seo", type: "component", component: "seo" },
+      ],
+      true
+    );
+
+    expect(buckets && [...buckets.localized]).toEqual(["title"]);
+    expect(buckets && [...buckets.perLanguage].sort()).toEqual([
+      "seo",
+      "stats",
+      "title",
+    ]);
+    expect(buckets && [...buckets.rowLists].sort()).toEqual(["seo", "stats"]);
+  });
+
+  it("refuses a row with no id in a list each language writes, where the entry has more than one language", () => {
+    const rows = (de: unknown[]) =>
+      restoredDocuments(
+        entry(
+          { stats: [{ id: "r1", count: 1 }] },
+          { title: "Hallo", stats: de }
+        ),
+        LANGUAGES,
+        true,
+        BUCKETS
+      );
+
+    // Two rows where the shared list has one: they do not line up, so the
+    // language's list is taken as given, and neither row has an id.
+    expect(rows([{ caption: "eins" }, { caption: "zwei" }])).toEqual({
+      issues: [
+        expect.objectContaining({
+          path: "stats.0",
+          code: "ROW_ID_REQUIRED",
+          locale: "de",
+        }),
+        expect.objectContaining({
+          path: "stats.1",
+          code: "ROW_ID_REQUIRED",
+          locale: "de",
+        }),
+      ],
+    });
+    // The controls: a row lined up with the shared one takes its id, and a
+    // row given its own id needs nothing more.
+    expect("documents" in rows([{ caption: "eins" }])).toBe(true);
+    expect(
+      "documents" in
+        rows([
+          { id: "r1", caption: "eins" },
+          { id: "r2", caption: "zwei" },
+        ])
+    ).toBe(true);
   });
 
   it("CONTROL: with no buckets, as for a collection without languages, refuses neither", () => {

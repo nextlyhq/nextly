@@ -63,6 +63,8 @@ import {
 } from "../../../shared/lib/repeater-row-ids";
 import { issuesTheReaderMaySee } from "../../../shared/lib/unreadable-field-issues";
 import type { Logger } from "../../../shared/types";
+import { isUuid } from "../../collections/services/collection-id";
+import { changedPaths } from "../../data/restore-write/changed-paths";
 import {
   COMPANION_LOCALE_COLUMN,
   COMPANION_PARENT_COLUMN,
@@ -233,6 +235,16 @@ export interface SaveComponentDataParams {
 
   /** Who the write is made as; see {@link FieldGroupWriteAccess}. */
   access: FieldGroupWriteAccess;
+
+  /**
+   * A restore's write, which stores each instance exactly as given or refuses
+   * it: a new instance is stored under the id it was given (a UUID), so every
+   * language of a restored document writes the same instances and each keeps
+   * the id it had; it takes no defaults; and a value its writer may not set,
+   * or a password a write would store as its hash, is refused by name rather
+   * than dropped or hashed. Absent for every other write.
+   */
+  exact?: boolean;
 }
 
 /**
@@ -269,6 +281,12 @@ export interface DeleteComponentDataParams {
   parentId: string;
   parentTable: string;
   fields: FieldConfig[];
+  /**
+   * Fail on a delete the database refused, rather than log it and go on: a
+   * restore clears an entry's field groups to put its own in their place, and
+   * one left behind would stand beside them. Absent for every other delete.
+   */
+  strict?: boolean;
 }
 
 /**
@@ -302,14 +320,67 @@ interface WriteScope {
     tableName: string,
     options: SelectOptions
   ) => Promise<Record<string, unknown>[]>;
+  /** A restore's write: see {@link SaveComponentDataParams.exact}. */
+  exact?: boolean;
 }
 
 const writeScope = new AsyncLocalStorage<WriteScope>();
 
+/**
+ * How one instance is judged: as the save path asks, or, in a restore's write
+ * ({@link SaveComponentDataParams.exact}), as one being made whether its row
+ * exists yet or not. A restore puts a whole document in place of what was
+ * stored, so the check it makes before its transaction and its write judge
+ * every instance alike.
+ */
+function judgingOf(
+  mode: "create" | "update",
+  storedId: string | undefined
+): { mode: "create" | "update"; storedId: string | undefined } {
+  return writeScope.getStore()?.exact === true
+    ? { mode: "create", storedId: undefined }
+    : { mode, storedId };
+}
+
+/**
+ * Run `pass` over `instance`; in a restore's write
+ * ({@link SaveComponentDataParams.exact}), refuse by path every value it was
+ * given that the pass changed, since a restore stores what it was given. A key
+ * the pass only added (a repeater row's id) changes nothing given.
+ */
+async function refusingSilentChanges<T>(
+  instance: ComponentInstanceData,
+  refusal: { code: string; message: string },
+  pass: () => Promise<T>
+): Promise<T> {
+  if (writeScope.getStore()?.exact !== true) return pass();
+  const given = structuredClone(instance);
+  const result = await pass();
+  const changed = changedPaths(given, instance);
+  if (changed.length > 0) {
+    throw NextlyError.validation({
+      errors: changed.map(path => ({ path, ...refusal })),
+    });
+  }
+  return result;
+}
+
+/**
+ * The id a new instance is stored under in a restore's write
+ * ({@link SaveComponentDataParams.exact}): the one it was given, where that is
+ * a UUID, so every language of the restored document writes the same instance
+ * and the instance keeps the id it had. Undefined otherwise, for a new id.
+ */
+function keptInstanceId(given: unknown): string | undefined {
+  return writeScope.getStore()?.exact === true && isUuid(given)
+    ? given
+    : undefined;
+}
+
 function newWriteScope(
   executor: unknown,
   access: FieldGroupWriteAccess,
-  connection: Pick<WriteScope, "locale" | "select">
+  connection: Pick<WriteScope, "locale" | "select" | "exact">
 ): WriteScope {
   // One grants resolver for the whole write, read on its own connection, so
   // every instance it judges reads the caller's roles once.
@@ -1116,6 +1187,7 @@ export class FieldGroupMutationService extends BaseService {
       locale: params.locale,
       select: (tableName: string, options: SelectOptions) =>
         tx.select<Record<string, unknown>>(tableName, options),
+      exact: params.exact === true,
     };
     await writeScope.run(
       newWriteScope(tx.getDrizzle(), params.access, connection),
@@ -1261,7 +1333,8 @@ export class FieldGroupMutationService extends BaseService {
             parentId,
             parentTable,
             f.name,
-            f
+            f,
+            params.strict === true
           );
         }
       },
@@ -1484,6 +1557,7 @@ export class FieldGroupMutationService extends BaseService {
       } else {
         const row = this.buildInsertRow({
           data: main,
+          givenId: data.id,
           componentFields,
           tableName,
           parentId,
@@ -1763,6 +1837,7 @@ export class FieldGroupMutationService extends BaseService {
           this.txWriteAdapter(tx),
           {
             existing: existingRow,
+            givenId: instanceId,
             tableName,
             split: { schema, main, companion, sharedStructures },
             componentFields,
@@ -2120,6 +2195,7 @@ export class FieldGroupMutationService extends BaseService {
           this.txWriteAdapter(tx),
           {
             existing: existingRow,
+            givenId: instanceId,
             tableName: meta.tableName,
             split: { schema, main, companion, sharedStructures },
             componentFields,
@@ -2204,7 +2280,9 @@ export class FieldGroupMutationService extends BaseService {
     parentId: string,
     parentTable: string,
     fieldName: string,
-    field: FieldGroupFieldConfig
+    field: FieldGroupFieldConfig,
+    /** See {@link DeleteComponentDataParams.strict}. */
+    strict = false
   ): Promise<void> {
     const slugs = this.getComponentSlugs(field);
 
@@ -2241,6 +2319,7 @@ export class FieldGroupMutationService extends BaseService {
           error,
           executor: tx.getDrizzle(),
         });
+        if (strict) throw this.mappedFailure(error);
         this.logger.debug("Could not delete component data for field in tx", {
           slug,
           fieldName,
@@ -2345,6 +2424,8 @@ export class FieldGroupMutationService extends BaseService {
       | undefined,
     params: {
       existing: { id: string; tableName: string } | undefined;
+      /** The id a new instance was given; see `buildInsertRow`. */
+      givenId?: unknown;
       tableName: string;
       split: Pick<
         Awaited<
@@ -2395,6 +2476,7 @@ export class FieldGroupMutationService extends BaseService {
     } else {
       const row = this.buildInsertRow({
         data: split.main,
+        givenId: params.givenId,
         componentFields,
         tableName: params.tableName,
         ...params.parent,
@@ -2423,6 +2505,8 @@ export class FieldGroupMutationService extends BaseService {
 
   private buildInsertRow(params: {
     data: ComponentInstanceData;
+    /** The id the instance was given; kept only by a restore's write (`keptInstanceId`). */
+    givenId?: unknown;
     componentFields: FieldConfig[];
     /** The table the row is inserted into. */
     tableName: string;
@@ -2451,7 +2535,7 @@ export class FieldGroupMutationService extends BaseService {
     );
 
     return {
-      id: crypto.randomUUID(),
+      id: keptInstanceId(params.givenId) ?? crypto.randomUUID(),
       [STORAGE_FORMAT.columns.parentId]: parentId,
       [STORAGE_FORMAT.columns.parentTable]: parentTable,
       [STORAGE_FORMAT.columns.parentField]: fieldName,
@@ -2516,12 +2600,26 @@ export class FieldGroupMutationService extends BaseService {
         ],
       });
     }
-    const restoredHashes = await this.judgeInstanceForWrite(
-      instance,
-      componentFields,
+    // As a restore's write judges it, where it is one (`judgingOf`), and with
+    // what the field rules would change in silence refused there.
+    const { mode: judgedMode, storedId: judgedStoredId } = judgingOf(
       mode,
-      slug,
       storedId
+    );
+    const restoredHashes = await refusingSilentChanges(
+      instance,
+      {
+        code: "FIELD_NOT_WRITABLE",
+        message: "The person this restore runs for may not set this field.",
+      },
+      () =>
+        this.judgeInstanceForWrite(
+          instance,
+          componentFields,
+          judgedMode,
+          slug,
+          judgedStoredId
+        )
     );
     // Reduced in place, and before validation, because both halves of the write
     // depend on it. A validator is written against a field's public value, the
@@ -2549,7 +2647,7 @@ export class FieldGroupMutationService extends BaseService {
         ? attachFieldValidators("fieldGroup", slug, componentFields)
         : componentFields,
       {
-        mode,
+        mode: judgedMode,
         req,
         // An assembled write carries the row's own component values, and
         // the floor leaves those to the row, as the entry gate judged them.
@@ -2579,7 +2677,7 @@ export class FieldGroupMutationService extends BaseService {
           instance,
           componentFields,
           slug,
-          storedId,
+          storedId: judgedStoredId,
         }),
       });
     }
@@ -2591,11 +2689,15 @@ export class FieldGroupMutationService extends BaseService {
     const reach = reachOf(nested);
     const carriesPasswords = reachesPasswordField(componentFields, reach);
     const stored =
-      mode === "update" &&
+      judgedMode === "update" &&
       slug !== undefined &&
-      storedId !== undefined &&
+      judgedStoredId !== undefined &&
       (carriesPasswords || reachesRepeaterField(componentFields, reach))
-        ? await this.storedContainerValues(slug, storedId, componentFields)
+        ? await this.storedContainerValues(
+            slug,
+            judgedStoredId,
+            componentFields
+          )
         : undefined;
     if (carriesPasswords && stored) {
       const carried = carryStoredPasswords(
@@ -2609,7 +2711,15 @@ export class FieldGroupMutationService extends BaseService {
     // Through the field groups held inline in this one's containers too: their
     // passwords are stored in those containers, which no save of their own
     // reaches.
-    await hashPasswordFieldValues(instance, componentFields, reach, keep);
+    await refusingSilentChanges(
+      instance,
+      {
+        code: "PASSWORD_NOT_RESTORED",
+        message:
+          "A password is never restored. Leave it out, and set it again once the entry is back.",
+      },
+      () => hashPasswordFieldValues(instance, componentFields, reach, keep)
+    );
     // Last, once the field rules and the password pass have decided the
     // value: every repeater row in the instance gets its saved id, paired
     // with the stored instance's rows on an update and fresh on a create.
@@ -2695,7 +2805,9 @@ export class FieldGroupMutationService extends BaseService {
     // entry does, so a required child with a default is not refused on an
     // instance the caller could not have completed. An existing instance is
     // left alone: its absent keys are the caller's patch, not missing values.
-    if (mode === "create") {
+    // A restore's write takes none: a value it was not given stays empty, and
+    // a required one is refused by validation.
+    if (mode === "create" && writeScope.getStore()?.exact !== true) {
       applyFieldDefaults(
         instance,
         componentFields,

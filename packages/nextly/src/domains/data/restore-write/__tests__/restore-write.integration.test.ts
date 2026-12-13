@@ -117,6 +117,9 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
         fields: [
           text({ name: "metaTitle", localized: true }),
           number({ name: "weight" }),
+          // Set by no one, and filled in when an instance is made without it.
+          text({ name: "secret", access: { create: () => false } }),
+          number({ name: "priority", defaultValue: 5 }),
         ],
       }),
     ],
@@ -180,6 +183,9 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
           // A field whose column is named apart from it (`reading_time`).
           number({ name: "readingTime" }),
           fieldGroup({ name: "seo", component: SEO }),
+          fieldGroup({ name: "links", component: SEO, repeatable: true }),
+          // Set when an entry is made, and never changed by an update.
+          number({ name: "batch", access: { update: () => false } }),
           // A rule that answers by language: no one sets the German note.
           text({
             name: "note",
@@ -407,6 +413,13 @@ async function postRowOf(
     { where: { and: [{ column: "id", op: "=", value: id }] } }
   );
   return row;
+}
+
+/** A version row's snapshot, however the driver gave its JSON. */
+function snapshotOf(row: Record<string, unknown>): Record<string, unknown> {
+  return (
+    typeof row.snapshot === "string" ? JSON.parse(row.snapshot) : row.snapshot
+  ) as Record<string, unknown>;
 }
 
 /** Every version row an entry or Single document has, as stored. */
@@ -1021,6 +1034,7 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     // Every version it held is kept, the one it lacked is back, and one
     // version per language, after them all, names the run and the person.
     expect(await numbersOf()).toEqual([...edited, newest + 1, newest + 2]);
+    // Each in its own language's status, in its index and its snapshot.
     expect(
       rows
         .filter(row => Number(row.versionNo) > newest)
@@ -1028,11 +1042,25 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
           locale: row.locale,
           run: row.importRunId,
           by: row.createdBy,
+          status: row.status,
+          snapshotStatus: snapshotOf(row).status,
         }))
         .sort((a, b) => String(a.locale).localeCompare(String(b.locale)))
     ).toEqual([
-      { locale: "de", run: "run-2", by: runOf().person.id },
-      { locale: "en", run: "run-2", by: runOf().person.id },
+      {
+        locale: "de",
+        run: "run-2",
+        by: runOf().person.id,
+        status: "draft",
+        snapshotStatus: "draft",
+      },
+      {
+        locale: "en",
+        run: "run-2",
+        by: runOf().person.id,
+        status: "published",
+        snapshotStatus: "published",
+      },
     ]);
     expect(
       rows.find(row => Number(row.versionNo) === 1)?.importRunId ?? null
@@ -1050,6 +1078,125 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
         documents: [{ scopeKind: "collection", scopeSlug: POSTS, entryId: id }],
       })
     );
+  });
+
+  it("writes over an entry only where its field rules let an update change what it holds", async () => {
+    const t = await boot(dialect);
+    const id = "5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d";
+    const base = postInTwoLanguages(id);
+    const withBatch = (batch?: number): RestoredEntry => ({
+      ...base,
+      values: batch === undefined ? base.values : { ...base.values, batch },
+    });
+    expect(await restore(t, withBatch(7))).toEqual({ restored: true, id });
+
+    // The value it holds, given again, changes nothing a rule guards.
+    expect(await restore(t, withBatch(7))).toEqual({ restored: true, id });
+    // Another value, or none, would change it, and no update may: refused in
+    // each language, whose rules judge the value shared by both.
+    for (const batch of [8, undefined]) {
+      expect(await restore(t, withBatch(batch))).toMatchObject({
+        restored: false,
+        issues: ["en", "de"].map(locale => ({
+          path: "batch",
+          code: "FIELD_NOT_WRITABLE",
+          locale,
+        })),
+      });
+    }
+    expect(
+      await t.nextly.findByID({ collection: POSTS, id, locale: "en" })
+    ).toMatchObject({ batch: 7 });
+  });
+
+  it("keeps a repeatable field group's instances, under their own ids, in every language", async () => {
+    const t = await boot(dialect);
+    const id = "6b7c8d9e-0f1a-4b2c-9d3e-4f5a6b7c8d9e";
+    const first = "7c8d9e0f-1a2b-4c3d-8e4f-5a6b7c8d9e0f";
+    const second = "8d9e0f1a-2b3c-4d4e-9f5a-6b7c8d9e0f1a";
+    const entry = postInTwoLanguages(id);
+    const links = (titles: [string, string]) =>
+      [first, second].map((instance, index) => ({
+        id: instance,
+        metaTitle: titles[index],
+      }));
+
+    expect(
+      await restore(t, {
+        ...entry,
+        values: {
+          ...entry.values,
+          links: [
+            { id: first, weight: 1 },
+            { id: second, weight: 2 },
+          ],
+        },
+        languages: {
+          en: {
+            ...entry.languages.en,
+            values: { ...entry.languages.en.values, links: links(["A", "B"]) },
+          },
+          de: {
+            ...entry.languages.de,
+            values: {
+              ...entry.languages.de.values,
+              links: links(["A de", "B de"]),
+            },
+          },
+        },
+      })
+    ).toEqual({ restored: true, id });
+
+    for (const [locale, titles] of [
+      ["en", ["A", "B"]],
+      ["de", ["A de", "B de"]],
+    ] as const) {
+      expect(
+        await t.nextly.findByID({ collection: POSTS, id, locale })
+      ).toMatchObject({
+        links: [
+          { id: first, metaTitle: titles[0], weight: 1 },
+          { id: second, metaTitle: titles[1], weight: 2 },
+        ],
+      });
+    }
+  });
+
+  it("refuses a field group's value its person may not set, and stores no default it was not given", async () => {
+    const t = await boot(dialect);
+    const id = "9e0f1a2b-3c4d-4e5f-8a6b-7c8d9e0f1a2b";
+    const entry = postInTwoLanguages(id);
+
+    expect(
+      await restore(t, {
+        ...entry,
+        values: { ...entry.values, seo: { weight: 1, secret: "hidden" } },
+      })
+    ).toMatchObject({
+      restored: false,
+      // The shared value is in each language's document, judged in each.
+      issues: ["en", "de"].map(locale => ({
+        path: "secret",
+        code: "FIELD_NOT_WRITABLE",
+        locale,
+      })),
+    });
+    expect(await postRowOf(t, id)).toBeUndefined();
+
+    // The control: without the value no one may set, it is written, and the
+    // value it was not given stays empty rather than taking its default.
+    expect(
+      await restore(t, {
+        ...entry,
+        values: { ...entry.values, seo: { weight: 1 } },
+      })
+    ).toEqual({ restored: true, id });
+    const read = (await t.nextly.findByID({
+      collection: POSTS,
+      id,
+      locale: "en",
+    })) as { seo?: { priority?: unknown } };
+    expect(read.seo?.priority ?? null).toBeNull();
   });
 
   it("puts back a field group whose shared fields come with the shared values, in every language", async () => {

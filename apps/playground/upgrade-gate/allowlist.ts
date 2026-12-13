@@ -419,7 +419,8 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
     reason: IMPORT_RUN,
   },
   {
-    operation: "add column nextly_versions.import_run_id: varchar(191) null",
+    operation:
+      "add column nextly_versions.import_run_id: varchar(191) null collate utf8mb4_0900_ai_ci",
     dialects: ["mysql"],
     reason: IMPORT_RUN,
   },
