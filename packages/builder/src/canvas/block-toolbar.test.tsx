@@ -485,7 +485,7 @@ describe("BlockToolbar", () => {
 
   it("says Locked, with the reason, where the author may not lift the lock", () => {
     const HELD =
-      "This area of Frame is locked to its content. Leaf's design and settings can't change here.";
+      "This part of Frame is locked to its content. Leaf's design and settings can't change here.";
     // A block locked in Layers inside a contentOnly area: the area pins the
     // block's own lock with its design, so the save would refuse an unlock.
     register();

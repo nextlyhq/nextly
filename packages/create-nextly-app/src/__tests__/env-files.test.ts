@@ -112,12 +112,14 @@ describe("a new project's env files", () => {
       const keys = await keysOf(name);
       expect(keys.get("DB_DIALECT")).toBe("sqlite");
       expect(keys.get("DATABASE_URL")).toBe("file:./data/nextly.db");
-      // The core reads NEXT_PUBLIC_APP_URL for preview links, invite emails and
-      // absolute API URLs.
-      expect(keys.get("NEXT_PUBLIC_APP_URL")).toBe("http://localhost:3000");
-      // The public site's origin is documented but commented: an uncommented
-      // localhost here would override the app's own origin in every deployment.
+      // No fixed address: links are built from the address the app is served
+      // on, and a localhost written here sent every link to port 3000 whatever
+      // port the app ran on, and to localhost from a deployment that copied it.
+      // Both addresses are documented, commented, for when one must be fixed.
+      expect(keys.has("NEXT_PUBLIC_APP_URL")).toBe(false);
       expect(keys.has("NEXT_PUBLIC_SITE_URL")).toBe(false);
+      expect(await read(name)).not.toContain("localhost:3000");
+      expect(await read(name)).toContain("# NEXT_PUBLIC_APP_URL=");
       expect(await read(name)).toContain("# NEXT_PUBLIC_SITE_URL=");
       // The diagnostics opt-in is explained, and left off: it is the second of
       // two signals, and a default here would be true in exactly the case it
@@ -163,17 +165,15 @@ export SOME_APP_KEY="kept as it is"
     // is added beside the app's URL: a second, explicit one could disagree.
     expect(keys.has("DB_DIALECT")).toBe(false);
     expect(keys.get("NEXTLY_SECRET")?.length).toBeGreaterThanOrEqual(32);
-    expect(keys.get("NEXT_PUBLIC_APP_URL")).toBe("http://localhost:3000");
+    // No fixed app address is added: the app builds its links from the
+    // address it is served on.
+    expect(keys.has("NEXT_PUBLIC_APP_URL")).toBe(false);
     // DATABASE_URL was there, so it is not added a second time.
     expect(after.match(/^DATABASE_URL=/gm)).toHaveLength(1);
     expect(files.changed).toEqual([
       {
         path: ".env",
-        added: [
-          "NEXTLY_SECRET",
-          "NEXT_PUBLIC_APP_URL",
-          "the NEXTLY_DEV_DIAGNOSTICS note",
-        ],
+        added: ["NEXTLY_SECRET", "the NEXTLY_DEV_DIAGNOSTICS note"],
       },
     ]);
   });
@@ -901,9 +901,8 @@ describe("keeping .env out of git", () => {
     const env = await read(".env");
     expect(readEnvKeys(env).defined.has("NEXTLY_SECRET")).toBe(false);
     expect(env).not.toContain("S3cr3tPassw0rd");
-    expect(readEnvKeys(env).defined.get("NEXT_PUBLIC_APP_URL")).toBe(
-      "http://localhost:3000"
-    );
+    // What is not secret is still added: the diagnostics note.
+    expect(env).toContain("# NEXTLY_DEV_DIAGNOSTICS=1");
     const said = warnings.join("\n");
     expect(said).toMatch(/\.env is tracked by git/);
     expect(said).toContain("git rm --cached .env");
@@ -978,7 +977,9 @@ describe("keeping .env out of git", () => {
       );
       const skipped = files.skipped.find(f => f.path === ".env");
       expect(skipped?.toAdd).toMatch(/^NEXTLY_SECRET=$/m);
-      expect(skipped?.toAdd).toMatch(/^NEXT_PUBLIC_APP_URL=$/m);
+      expect(skipped?.toAdd).toMatch(/^DB_DIALECT=$/m);
+      // An app address is optional, so it is not on the list.
+      expect(skipped?.toAdd).not.toContain("NEXT_PUBLIC_APP_URL");
     } finally {
       await rm(shared, { recursive: true, force: true });
     }

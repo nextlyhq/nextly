@@ -30,7 +30,7 @@ export default defineConfig({
       ],
       roles: {
         fast: { provider: "ollama", model: "llama3.2" },
-        writer: { provider: "openai", model: "gpt-5" },
+        writer: { provider: "openai", model: "gpt-6.2-sol" },
       },
     }),
   ],
@@ -46,8 +46,19 @@ OpenAI, Anthropic, Google, Mistral, Azure OpenAI (by `resourceName` or
 any service speaking OpenAI's API at an address you give
 (`openai-compatible`: Ollama, LM Studio, OpenRouter and others).
 
-Several providers can serve one site, each role (`fast`, `writer`, `vision`,
-`embedding`, `image`) mapped to one provider's model. Requests go only to the
+Several providers can serve one site. A task asks for a role (`fast`,
+`writer`, `vision`, `embedding`, `image`), never a model, and each role is
+mapped to one provider's model: in the config's `roles`, which wins and is
+shown as "set in config", or in the AI settings. Setting a provider up
+proposes a model for each role from a dated list the package ships, read from
+each provider's own documentation (`src/roles/model-list.ts`); a model the
+list knows can't do a role's work is refused with the reason, and one it
+doesn't know is allowed and shown as untested. A role may name a `fallback`
+on another provider, asked only when the first can't be reached or fails in a
+way worth retrying (408, 409, 429 or 5xx), never when it refuses the key or
+the request; there is none by default.
+
+Requests go only to the
 providers listed: the package declares their hosts as its outbound hosts, and
 every request goes through Nextly's plugin transport, which reaches no other
 host, follows a redirect only to one of them, and refuses an address inside
@@ -67,15 +78,36 @@ the task pipeline isn't in place, and no model is asked.
 
 ## Keys
 
-Each provider's key is read from its usual environment variable
+A provider's key comes from the server first: its usual environment variable
 (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`,
 `MISTRAL_API_KEY`, `AZURE_API_KEY`, `AI_GATEWAY_API_KEY`; for Bedrock,
 `AWS_BEARER_TOKEN_BEDROCK` or `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
 `AWS_SESSION_TOKEN`, with `AWS_REGION` when a `baseURL` is given without a
-`region`), or from the one its `apiKeyEnv` names, which can't be one of the
-site's own secrets. A key is never written in the config. A variable that is
-unset or empty refuses the run before any request, rather than the provider
-looking for a key anywhere else.
+`region`), or the one its `apiKeyEnv` names, which can't be one of the site's
+own secrets. A key is never written in the config.
+
+A key can instead be saved in the AI settings, encrypted under the site's
+secret, `NEXTLY_SECRET`: saving is refused without it, and `storedKeys: false`
+in `ai(...)` turns saving off: a key sent to be saved from the AI settings or
+the API is refused (a command-line way to save one, when it comes, goes
+through the same service and the same rules). The server's key wins over a
+saved one. A saved key is never returned
+by any route or error, only where it comes from and its last four
+characters; it is never logged, never in an export, backup or copy to another
+site, and never handed to a task or another plugin. A saved key is bound
+to its provider's id, kind and address, so it opens for no other provider;
+if `NEXTLY_SECRET` changes, or the config points the provider elsewhere, a
+saved key can't be read and has to be entered again. Saving,
+replacing and removing a key are in the activity log, without the key.
+
+The AI settings routes, each asking for "Manage AI settings", answer under
+`/admin/api/plugins/@nextlyhq/plugin-ai`: `GET /settings`,
+`PUT`/`DELETE /keys/:provider` (`DELETE` also removes a key left by a
+provider the config no longer lists, which `GET /settings` lists as
+`unusedKeys`) and `PUT`/`DELETE /roles/:role`.
+
+A provider whose key is nowhere refuses the run before any request, rather
+than the provider looking for a key anywhere else.
 
 ## Permissions
 

@@ -101,7 +101,7 @@ describe("the Page Builder's panel", () => {
     const libraries = menu.filter(item => item.group === "library");
 
     expect(libraries.map(item => item.label)).toEqual([
-      "Saved sections",
+      "Sections",
       "Components",
       "Header & footer",
       "Collection templates",
@@ -148,7 +148,7 @@ describe("the Page Builder's panel", () => {
     const menu = pageBuilder().contributes?.admin?.menu ?? [];
     // Appended: every item before it keeps its name and its place.
     expect(menu.map(item => item.label)).toEqual([
-      "Saved sections",
+      "Sections",
       "Components",
       "Header & footer",
       "Collection templates",

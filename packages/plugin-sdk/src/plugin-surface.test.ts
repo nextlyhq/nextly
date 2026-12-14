@@ -223,6 +223,27 @@ describe("plugin-sdk public export surface", () => {
     });
   });
 
+  it("publishes the operations seam as experimental", () => {
+    // Held experimental until Nextly's own plugins add their commands through
+    // it. The snapshot above records names and kinds only, so the tag on each
+    // declaration is pinned here: the doc block right before it must carry
+    // it, and no other doc block may come between.
+    const source = readFileSync(path.join(SRC, "index.ts"), "utf8");
+    const tagged = (declaration: RegExp) => {
+      const at = source.search(declaration);
+      expect(at).toBeGreaterThan(-1);
+      const before = source.slice(0, at);
+      const doc = before.slice(before.lastIndexOf("/**"));
+      return doc.includes("*/") && doc.includes("@experimental");
+    };
+    expect({
+      types: tagged(
+        /export type \{\s*Door,\s*OperationEffects,\s*PluginOperationDefinition as OperationDefinition,\s*RiskLevel,\s*\} from "nextly"/
+      ),
+      defineOperation: tagged(/export function defineOperation\b/),
+    }).toEqual({ types: true, defineOperation: true });
+  });
+
   it("publishes no other way to add, change or remove a widget or a source", () => {
     // Held by name as well as by the snapshots, because a snapshot is updated
     // with one flag: a widget reaches the dashboard only through

@@ -44,7 +44,10 @@ import {
 import { createMemoryLimitStore } from "../../../domains/limits/memory-limit-store";
 import { readOperation } from "../../../operations/__tests__/fixtures";
 import type { OperationSite } from "../../../operations/definition";
-import { assembleOperationList } from "../../../operations/list";
+import {
+  assembleOperationList,
+  type OperationListSources,
+} from "../../../operations/list";
 import type { OperationRunRow } from "../../../operations/run/activity";
 import { rateLimitClient } from "../../../plugins/routes/route-options";
 import type { CommandDoorApiKey } from "../authenticate";
@@ -91,7 +94,16 @@ interface Door {
 
 async function doorAt(
   level: AIAccessLevel,
-  options: { store?: LimitStore } = {}
+  options: {
+    store?: LimitStore;
+    /**
+     * Plugins' operations, listed after core's, typed as the list takes them
+     * so a fixture carries everything the list requires of a plugin.
+     */
+    plugins?: OperationListSources["plugins"];
+    /** Whether the site's configuration allows phone sign-in; it does unless said. */
+    phoneSignIn?: boolean;
+  } = {}
 ): Promise<Door> {
   const credentialStore = memoryCliCredentialStore();
   const credentials = createCliCredentialService({
@@ -156,6 +168,7 @@ async function doorAt(
         doors: ["local"],
       }),
     ],
+    plugins: options.plugins,
   });
   const rows: OperationRunRow[] = [];
   const key: CommandDoorApiKey = {
@@ -196,6 +209,7 @@ async function doorAt(
         );
       },
       limits,
+      phoneSignInAllowed: () => options.phoneSignIn !== false,
       operations: () => Promise.resolve(operations),
       // Who holds every permission: this suite is about the door, and the
       // run path's own check is held on a database elsewhere.
@@ -236,7 +250,12 @@ async function doorAt(
       serve(
         new Request(`${SITE}/api/${path.join("/")}`, {
           method,
-          headers: { "x-test-address": "203.0.113.9", ...headers },
+          // The protocol version the command line speaks, unless the test names another.
+          headers: {
+            "x-test-address": "203.0.113.9",
+            "nextly-protocol-version": "1",
+            ...headers,
+          },
           ...(method === "POST" ? { body: JSON.stringify(body) } : {}),
         }),
         path
@@ -380,8 +399,10 @@ describe("the command door while it is open", () => {
   it("shows the door's shape only to an authenticated caller", async () => {
     const door = await doorAt("read-only");
     // Unauthenticated, a path beneath the door is refused as unauthenticated,
-    // not answered as missing: the whole subtree is the door's.
-    expect((await door.call("GET", {}, ["command", "discovery"])).status).toBe(
+    // not answered as missing: the whole subtree is the door's, the
+    // discovery document's one verb and path apart.
+    expect((await door.call("GET", {}, ["command", "jobs"])).status).toBe(401);
+    expect((await door.call("POST", {}, ["command", "discovery"])).status).toBe(
       401
     );
     for (const token of [door.signIn, door.pass]) {
@@ -596,5 +617,223 @@ describe("the command door's runs", () => {
     }
     // Ten refused keys in a row: the address now waits, valid key or not.
     expect((await door.call("POST", bearer(GOOD_KEY))).status).toBe(429);
+  });
+});
+
+describe("the command door's discovery document", () => {
+  /** The document a GET answers with, the site's version read as written. */
+  async function documentOf(response: Response) {
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    return (await response.json()) as Record<string, unknown> & {
+      nextly: { version: string };
+      operations: { id: string }[];
+      signIn: { methods: string[] };
+    };
+  }
+
+  it("describes the site to a caller with no token, offering only the site door's operations", async () => {
+    const door = await doorAt("read-only");
+    const document = await documentOf(
+      await door.call("GET", {}, ["command", "discovery"])
+    );
+    expect(document.nextly.version).toMatch(/^\d+\.\d+\.\d+/);
+    expect({ ...document, nextly: { version: "<version>" } })
+      .toMatchInlineSnapshot(`
+      {
+        "limits": {
+          "files": "none",
+          "requestBytes": 1048576,
+        },
+        "nextly": {
+          "version": "<version>",
+        },
+        "operations": [
+          {
+            "command": [
+              "fixture",
+              "read",
+            ],
+            "id": "fixture.read",
+            "level": "read",
+            "long": false,
+            "version": 1,
+          },
+        ],
+        "protocol": {
+          "current": 1,
+          "served": [
+            1,
+          ],
+        },
+        "signIn": {
+          "issuer": "https://site.example",
+          "methods": [
+            "browser",
+            "phone",
+          ],
+        },
+      }
+    `);
+  });
+
+  it("lists a plugin's operation once the plugin is installed", async () => {
+    const plugin = "@acme/nextly-plugin-stock";
+    const without = await documentOf(
+      await (await doorAt("full")).call("GET", {}, ["command", "discovery"])
+    );
+    expect(without.operations.map(op => op.id)).toEqual([SITE_READ]);
+    const door = await doorAt("full", {
+      plugins: [
+        {
+          name: plugin,
+          // The plugin declares the one permission its operation names, as a
+          // plugin must: the list refuses an operation naming one it doesn't own.
+          owns: { collections: [], permissions: ["read-stock"] },
+          operations: [
+            readOperation({
+              id: "stock.count",
+              command: ["stock", "count"],
+              input: z.object({}),
+              examples: [{ summary: "Count", input: {} }],
+              permission: { kind: "permission", name: "read-stock" },
+              level: "read",
+              long: true,
+              source: { kind: "plugin", name: plugin },
+              plan: undefined,
+            }),
+          ],
+        },
+      ],
+    });
+    const document = await documentOf(
+      await door.call("GET", {}, ["command", "discovery"])
+    );
+    expect(document.operations).toEqual([
+      expect.objectContaining({ id: SITE_READ }),
+      {
+        id: "stock.count",
+        version: 1,
+        command: ["stock", "count"],
+        level: "read",
+        long: true,
+      },
+    ]);
+  });
+
+  it("names browser sign-in alone where the site turns phone sign-in off", async () => {
+    const door = await doorAt("drafts", { phoneSignIn: false });
+    const document = await documentOf(
+      await door.call("GET", {}, ["command", "discovery"])
+    );
+    expect(document.signIn.methods).toEqual(["browser"]);
+  });
+
+  it("answers whatever protocol version the call names, or none", async () => {
+    const door = await doorAt("read-only");
+    for (const version of ["1", "0", "2", "not-a-version"]) {
+      const response = await door.call(
+        "GET",
+        { "nextly-protocol-version": version },
+        ["command", "discovery"]
+      );
+      expect(response.status, version).toBe(200);
+    }
+  });
+
+  it("is held to the client's own limit, before anything is listed", async () => {
+    const door = await doorAt("full");
+    // An address's 300 calls a minute, then the 301st refused.
+    for (let call = 0; call < 300; call++) {
+      const response = await door.call("GET", {}, ["command", "discovery"]);
+      expect(response.status).toBe(200);
+    }
+    const refused = await door.call("GET", {}, ["command", "discovery"]);
+    expect(refused.status).toBe(429);
+    expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(0);
+  });
+});
+
+describe("the command door's protocol version", () => {
+  it("lets a call naming the version it serves on to authentication", async () => {
+    const door = await doorAt("full");
+    expect((await door.call("POST")).status).toBe(401);
+  });
+
+  it("refuses a call naming none, an older or a newer version, 400, before authentication", async () => {
+    const door = await doorAt("full");
+    const cases = [
+      { given: undefined, asked: null, upgrade: "Upgrade the command line" },
+      { given: "0", asked: 0, upgrade: "Upgrade the command line" },
+      { given: "2", asked: 2, upgrade: "Upgrade Nextly on the site" },
+    ];
+    for (const { given, asked, upgrade } of cases) {
+      const headers: Record<string, string> = {
+        ...bearer(door.signIn),
+        "nextly-protocol-version": given ?? "",
+      };
+      const response = await door.call("POST", headers);
+      expect(response.status, String(given)).toBe(400);
+      const body = (await response.json()) as {
+        error: { code: string; message: string; data: unknown };
+      };
+      expect(body.error.code).toBe("PROTOCOL_VERSION_UNSUPPORTED");
+      expect(body.error.message).toContain("serves command protocol 1");
+      expect(body.error.message).toContain(upgrade);
+      expect(body.error.data).toEqual({ served: [1], asked });
+    }
+    // Refused before the operation was reached: nothing ran, nothing recorded.
+    expect(door.rows).toEqual([]);
+  });
+
+  it("refuses a body declared larger than the limit the document states, 413", async () => {
+    const door = await doorAt("full");
+    const response = await door.call("POST", {
+      ...bearer(door.signIn),
+      "content-length": String(1_048_577),
+    });
+    expect(response.status).toBe(413);
+    expect((await errorOf(response)).message).toContain("1048576 bytes");
+    expect(door.rows).toEqual([]);
+  });
+});
+
+describe("the command door's caller", () => {
+  it("names who a token acts for: the person, the credential and the agent of a pass", async () => {
+    const door = await doorAt("read-only");
+    const signedIn = await door.call("GET", bearer(door.signIn), [
+      "command",
+      "caller",
+    ]);
+    expect(signedIn.status).toBe(200);
+    expect(signedIn.headers.get("cache-control")).toBe("no-store");
+    expect(await signedIn.json()).toEqual({
+      person: { id: "u1", name: "Uma" },
+      credential: "cli-sign-in",
+      agent: null,
+    });
+    const pass = await door.call("GET", bearer(door.pass), [
+      "command",
+      "caller",
+    ]);
+    expect(await pass.json()).toEqual({
+      person: { id: "u1", name: "Uma" },
+      credential: "agent-pass",
+      agent: "an agent",
+    });
+    // Nothing ran, so nothing was recorded.
+    expect(door.rows).toEqual([]);
+  });
+
+  it("answers no one who presents no token, and is not there while AI access is Off", async () => {
+    const open = await doorAt("full");
+    expect((await open.call("GET", {}, ["command", "caller"])).status).toBe(
+      401
+    );
+    const shut = await doorAt("off");
+    expect(
+      (await shut.call("GET", bearer(shut.signIn), ["command", "caller"]))
+        .status
+    ).toBe(404);
   });
 });

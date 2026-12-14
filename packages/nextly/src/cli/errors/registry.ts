@@ -21,6 +21,7 @@ import { PLUGIN_CONFIG_CODES } from "./areas/plugin-config";
 import { PLUGIN_CODES } from "./areas/plugins";
 import { SCHEMA_CODES } from "./areas/schema";
 import { SIGN_IN_CODES } from "./areas/sign-in";
+import { SITE_CODES } from "./areas/sites";
 import { SYNC_CODES } from "./areas/sync";
 import { UPGRADE_CODES } from "./areas/upgrade";
 import type { CliCodeDefinition } from "./define";
@@ -40,6 +41,7 @@ export const CLI_ERROR_AREAS = [
   LOCAL_OWNER_CODES,
   OPERATION_CODES,
   SIGN_IN_CODES,
+  SITE_CODES,
   GENERAL_CODES,
 ] as const;
 
@@ -57,6 +59,7 @@ export const CLI_ERROR_CODES = {
   ...LOCAL_OWNER_CODES,
   ...OPERATION_CODES,
   ...SIGN_IN_CODES,
+  ...SITE_CODES,
   ...GENERAL_CODES,
 } as const satisfies Record<string, CliCodeDefinition>;
 

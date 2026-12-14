@@ -524,6 +524,13 @@ exports[`each code, as a command ends with it > AI_ACCESS_LEVEL_EXCEEDED 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/ai-access-level-exceeded  (AI_ACCESS_LEVEL_EXCEEDED)"
 `;
 
+exports[`each code, as a command ends with it > AI_ACCESS_OFF 1`] = `
+"✗ AI access is off on example.com: an owner turns it on in Settings › AI › Access.
+  Why:  The site answered that it has no command door, which is how a Nextly site answers while its AI access is Off. An address that is not a Nextly site answers the same way.
+  Next: Ask an owner of the site to turn AI access on, or check the address, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-access-off  (AI_ACCESS_OFF)"
+`;
+
 exports[`each code, as a command ends with it > APPROVALS_NOT_AVAILABLE 1`] = `
 "✗ \`nextly media orphans\` can't run through a saved site's command door yet: whether a critical run there may go ahead is for approval rules this version of Nextly does not have. Nothing was changed.
   Why:  Whether a run goes ahead, waits for a person's approval or is refused is decided by the approval rules, never by the operation; until they exist for this door, only what they already settle runs there.
@@ -1556,9 +1563,9 @@ exports[`each code, as a command ends with it > OLD_BUILDER_FILE_VARIANT_ADDED 1
 `;
 
 exports[`each code, as a command ends with it > OPERATION_DOOR_NOT_AVAILABLE 1`] = `
-"✗ \`nextly media orphans\` can't run through a saved site's command door from this version of Nextly's command line yet. Nothing was read or changed.
-  Why:  Reaching a saved site through its command door needs the site door, which this version does not have.
-  Next: Where \`nextly media orphans\` also runs on this machine, run it there without --site; otherwise wait for a version of Nextly that reaches saved sites.
+"✗ \`nextly media orphans\` can't run in a deploy pipeline from this version of Nextly's command line yet. Nothing was read or changed.
+  Why:  Running as the deployment in a deploy pipeline needs the deployment's own identity, which this version does not have.
+  Next: Where \`nextly media orphans\` also runs on this machine, run it against a database there; otherwise wait for a version of Nextly that runs it in a deploy pipeline.
   Docs: https://nextlyhq.com/docs/cli/errors/operation-door-not-available  (OPERATION_DOOR_NOT_AVAILABLE)"
 `;
 
@@ -1572,7 +1579,7 @@ exports[`each code, as a command ends with it > OPERATION_DOOR_REFUSED 1`] = `
 exports[`each code, as a command ends with it > OPERATION_LIVE_DATABASE_REFUSED 1`] = `
 "✗ \`nextly media orphans\` would work on db.example.com:5432/shop · PostgreSQL, which is not on this machine. Nothing was read or changed.
   Why:  On this machine a command acts as its local owner, on a database on this machine; a live site is reached only through its command door, as the person signed in there, or from its deploy pipeline.
-  Next: Point DATABASE_URL at a database on this machine, then run \`nextly media orphans\` again. Reaching the live site with \`--site <name>\` needs its command door, which this version of Nextly does not have yet.
+  Next: Point DATABASE_URL at a database on this machine, then run \`nextly media orphans\` again; or run it on the live site through its command door: save it with \`nextly sites add <name> <url>\`, then add \`--site <name>\`.
   Docs: https://nextlyhq.com/docs/cli/errors/operation-live-database-refused  (OPERATION_LIVE_DATABASE_REFUSED)"
 `;
 
@@ -2216,6 +2223,13 @@ exports[`each code, as a command ends with it > PROMOTE_COLLECTION_NOT_FOUND 1`]
   Docs: https://nextlyhq.com/docs/cli/errors/promote-collection-not-found  (PROMOTE_COLLECTION_NOT_FOUND)"
 `;
 
+exports[`each code, as a command ends with it > PROTOCOL_VERSION_UNSUPPORTED 1`] = `
+"✗ This site serves command protocol 1, and the request speaks 2, which is newer. Upgrade Nextly on the site, or use a command line of the site's Nextly version.
+  Why:  A site serves its current command protocol version and the one before it, so a command line more than one version behind or ahead of it can't reach it until one of the two is upgraded.
+  Next: Upgrade whichever side the message names: the command line with \`npm install nextly@latest\`, or Nextly on the site.
+  Docs: https://nextlyhq.com/docs/cli/errors/protocol-version-unsupported  (PROTOCOL_VERSION_UNSUPPORTED)"
+`;
+
 exports[`each code, as a command ends with it > RECORD_SNAPSHOT_NEEDS_APP_MIGRATION 1`] = `
 "✗ \`--record-snapshot\` can't be combined with \`--blank\` or \`--plugin\`.
   Why:  It writes the app's migration and the snapshot that records which fields are translated, and a blank migration or a plugin module has no such snapshot.
@@ -2453,6 +2467,69 @@ exports[`each code, as a command ends with it > SIGN_OUT_SITE_UNREACHABLE 1`] = 
   Why:  The site did not answer, so it could not revoke the sign-in.
   Next: It ends on its own 90 days after it was made, or after 30 days unused, whichever comes first.
   Docs: https://nextlyhq.com/docs/cli/errors/sign-out-site-unreachable  (SIGN_OUT_SITE_UNREACHABLE)"
+`;
+
+exports[`each code, as a command ends with it > SITE_CALL_FAILED 1`] = `
+"✗ example.com answered 500 (INTERNAL_ERROR): An unexpected error occurred.
+  Why:  The site refused the call or failed on it, with an error this command line has no code of its own for.
+  Next: Do what the site's message says, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-call-failed  (SITE_CALL_FAILED)"
+`;
+
+exports[`each code, as a command ends with it > SITE_DISCOVERY_UNREADABLE 1`] = `
+"✗ https://example.com answered 200 for its discovery document, with nothing the command line can read. Nothing else was sent to it, and nothing was saved.
+  Why:  A Nextly site whose AI access is on answers with a JSON document naming its version, protocol versions, sign-in, operations and limits. Something else answered: a proxy, another app, or a Nextly version too old to have a command door.
+  Next: Check the address is the site's own, and that the site runs a Nextly version with a command door.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-discovery-unreadable  (SITE_DISCOVERY_UNREADABLE)"
+`;
+
+exports[`each code, as a command ends with it > SITE_NAME_TAKEN 1`] = `
+"✗ This project already saves a site as "live" (https://example.com). Nothing was saved.
+  Why:  A saved site's name is how every command names it, so one name holds one site in nextly.sites.json.
+  Next: Choose another name, or run \`nextly sites remove live\` first.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-name-taken  (SITE_NAME_TAKEN)"
+`;
+
+exports[`each code, as a command ends with it > SITE_NOT_SAVED 1`] = `
+"✗ This project saves no site as "staging". Nothing was changed.
+  Why:  The sites saved in nextly.sites.json are: live.
+  Next: Run \`nextly sites list\` to see them, or \`nextly sites add <name> <url>\` to save one.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-not-saved  (SITE_NOT_SAVED)"
+`;
+
+exports[`each code, as a command ends with it > SITE_NOT_SIGNED_IN 1`] = `
+"✗ This command line is not signed in to example.com. Nothing was sent to it.
+  Why:  A command runs on a live site as the person signed in to it from this machine, and nobody is.
+  Next: Run \`nextly login live\`, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-not-signed-in  (SITE_NOT_SIGNED_IN)"
+`;
+
+exports[`each code, as a command ends with it > SITE_OPERATION_NOT_OFFERED 1`] = `
+"✗ \`nextly sites list\` needs Nextly 0.0.2-alpha.95 or later on example.com. Nothing was sent to it.
+  Why:  The site's discovery document lists the operations its command door offers, and this one is not among them: the site runs an earlier Nextly, or a plugin that adds it is not installed there.
+  Next: Upgrade Nextly on example.com, or install the plugin there, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-operation-not-offered  (SITE_OPERATION_NOT_OFFERED)"
+`;
+
+exports[`each code, as a command ends with it > SITE_SIGN_IN_ELSEWHERE 1`] = `
+"✗ The saved site "live" is at https://example.net, and the sign-in kept for it was made at https://example.com. Nothing was sent to either.
+  Why:  A sign-in is sent only to the address it was made at. The saved site's address and its issuer name different places: the saved-sites file may have been edited to send your sign-in elsewhere.
+  Next: Check nextly.sites.json. If https://example.net is the site you mean, sign in to it with \`nextly login https://example.net\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-sign-in-elsewhere  (SITE_SIGN_IN_ELSEWHERE)"
+`;
+
+exports[`each code, as a command ends with it > SITE_UNREACHABLE 1`] = `
+"✗ Could not reach https://example.com. Nothing was sent to it, and nothing was saved.
+  Why:  The site did not answer: it may be down, or the address may be wrong.
+  Next: Check the address opens in a browser on this machine, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-unreachable  (SITE_UNREACHABLE)"
+`;
+
+exports[`each code, as a command ends with it > SITES_FILE_DAMAGED 1`] = `
+"✗ /home/you/app/nextly.sites.json is not a saved-sites file the command line can read. Nothing was changed.
+  Why:  It must be JSON of the shape { "sites": { "<name>": { "url": "https://…", "issuer": "https://…" } } }, as \`nextly sites add\` writes it.
+  Next: Fix the file, or remove it and save each site again with \`nextly sites add <name> <url>\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/sites-file-damaged  (SITES_FILE_DAMAGED)"
 `;
 
 exports[`each code, as a command ends with it > SNAPSHOT_WITHOUT_ENTITIES 1`] = `

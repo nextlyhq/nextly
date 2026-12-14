@@ -252,7 +252,8 @@ describe("the canvas surface is the site's, not the admin's", () => {
      * exceptions are the admin's words on the page, which take the tokens the
      * frame hands them: a Layout region's badge and tag, a collection list's
      * note to its author and its "When empty" tag, and the danger hue of an
-     * Entry content block's failed note to its author. A hidden block's
+     * Entry content block's failed note to its author, and the outline a
+     * block just added wears for a moment. A hidden block's
      * edge reads a value the sheet itself sets on that block, never the
      * admin's.
      */
@@ -279,7 +280,7 @@ describe("the canvas surface is the site's, not the admin's", () => {
       // content is, by the same handed token.
       for (const part of selectors) {
         expect(part, "a rule painting with an admin token").toMatch(
-          /^(\.nx-canvas-region|\[data-nx-site-chrome\]|\[data-nx-list-diagnostic|\.nx-canvas \[data-nx-list-|\[data-nx-entry-content-note="failed"\])/
+          /^(\.nx-canvas-region|\[data-nx-site-chrome\]|\[data-nx-list-diagnostic|\.nx-canvas \[data-nx-list-|\[data-nx-entry-content-note="failed"\]|\.nx-canvas \[data-nx-just-added\])/
         );
       }
     }

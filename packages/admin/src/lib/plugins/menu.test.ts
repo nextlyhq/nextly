@@ -114,7 +114,11 @@ describe("resolveVisibleMenuItems", () => {
         name: "tools",
         collections: [],
         pages: [
-          { path: "secret", component: "x#Secret", requiredPermission: "read-secret" },
+          {
+            path: "secret",
+            component: "x#Secret",
+            requiredPermission: "read-secret",
+          },
           { path: "open", component: "x#Open" },
         ],
         menu: [

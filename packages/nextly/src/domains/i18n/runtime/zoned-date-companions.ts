@@ -171,9 +171,9 @@ export async function convertZonedDateColumns(
     await adapter.executeQuery(
       `ALTER TABLE ${q(table)} ALTER COLUMN ${q(column)} TYPE ${type} USING ${q(column)} AT TIME ZONE current_setting('TimeZone')`
     );
-    const [setting] = (await adapter.executeQuery(
+    const [setting] = await adapter.executeQuery<{ zone?: string }>(
       "SELECT current_setting('TimeZone') AS zone"
-    )) as { zone?: string }[];
+    );
     onNotice?.(
       `Converted ${table}.${column} from a date with a time zone to ${type}, reading each ` +
         `value in this connection's time zone (${setting?.zone ?? "unknown"}), so each date ` +
