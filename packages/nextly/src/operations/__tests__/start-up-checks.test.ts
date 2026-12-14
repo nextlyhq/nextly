@@ -528,6 +528,70 @@ describe("the permission an operation needs", () => {
   });
 });
 
+describe("an operation judged on the background run it reads or steers", () => {
+  /** A read of one run, as core's jobs operations declare it. */
+  const followsRuns = {
+    kind: "background-run",
+    reason: "A person follows the runs of the operations they may run.",
+  } as const;
+
+  it("is refused to a plugin's operation, whatever its ID", async () => {
+    const problems = await refusal({
+      core: [],
+      plugins: [
+        {
+          name: SEO_PLUGIN,
+          operations: [
+            fromPlugin(
+              readOperation({
+                id: "jobs.peek",
+                command: ["jobs", "peek"],
+                permission: followsRuns,
+              })
+            ),
+          ],
+        },
+      ],
+    });
+    expect(problems).toEqual([
+      `Operation "jobs.peek" from plugin "${SEO_PLUGIN}": it is judged on the background run it reads or steers (background-run), which only core's own jobs.* operations may be`,
+    ]);
+  });
+
+  it("is refused to a core operation outside the jobs operations", async () => {
+    const problems = await refusal({
+      core: [readOperation({ permission: followsRuns })],
+    });
+    expect(problems).toEqual([
+      `Operation "posts.list" from core: it is judged on the background run it reads or steers (background-run), which only core's own jobs.* operations may be`,
+    ]);
+  });
+
+  it("is accepted for a core jobs operation (control)", async () => {
+    const list = await assembleOperationList({
+      core: [
+        readOperation({
+          id: "jobs.peek",
+          command: ["jobs", "peek"],
+          permission: followsRuns,
+        }),
+      ],
+    });
+    expect(list.byId("jobs.peek")?.permission).toEqual(followsRuns);
+  });
+});
+
+describe("a long operation", () => {
+  it("writes, since every run records a background run, so a read-level one must offer a dry run", async () => {
+    const problems = await refusal({
+      core: [readOperation({ long: true })],
+    });
+    expect(problems).toEqual([
+      'Operation "posts.list" from core: it writes but offers no dry run',
+    ]);
+  });
+});
+
 describe("who registered an operation", () => {
   it("must be core or a plugin with a name", async () => {
     const problems = await refusal({
