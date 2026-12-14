@@ -9,6 +9,7 @@
  * @module operations/plugin-claims
  * @experimental
  */
+import CORE_COMMAND_WORDS from "../cli/core-command-words.json";
 import { isCoreNoun } from "../cli/render/names";
 
 import type { OperationDefinition } from "./definition";
@@ -90,13 +91,11 @@ function standsAlone(words: readonly string[]): boolean {
 
 /**
  * The nouns core's operations lead with, the words core's own commands lead
- * with (`commandWords`), and every noun the command grammar keeps for core.
+ * with (recorded from the program in `core-command-words.json`), and every
+ * noun the command grammar keeps for core.
  */
-function coreNounCheck(
-  core: readonly unknown[],
-  commandWords: ReadonlySet<string>
-): (noun: string) => boolean {
-  const nouns = new Set<string>(commandWords);
+function coreNounCheck(core: readonly unknown[]): (noun: string) => boolean {
+  const nouns = new Set<string>(CORE_COMMAND_WORDS);
   for (const op of core) {
     if (typeof op !== "object" || op === null) continue;
     for (const { words } of claimedWords(op as OperationDefinition)) {
@@ -189,8 +188,8 @@ function nounOwners(plugins: readonly PluginClaims[]) {
 
 /**
  * Every problem with what the plugins' operations claim, given core's
- * operations and the words core's own commands lead with
- * (`cli/core-command-words.ts`): a command of one word, a noun core keeps or another plugin
+ * operations and the words core's own commands lead with: a command of one
+ * word, a noun core keeps or another plugin
  * holds, a verb Nextly makes for the plugin's own collection, and a permission
  * the plugin does not declare. Each names the operation and the plugin.
  * Operations that are not objects, and words that are not text, are refused
@@ -200,10 +199,9 @@ function nounOwners(plugins: readonly PluginClaims[]) {
  */
 export function pluginClaimProblems(
   core: readonly unknown[],
-  plugins: readonly PluginClaims[],
-  commandWords: ReadonlySet<string>
+  plugins: readonly PluginClaims[]
 ): string[] {
-  const isCore = coreNounCheck(core, commandWords);
+  const isCore = coreNounCheck(core);
   const holderOf = nounOwners(plugins);
   const problems: string[] = [];
   for (const plugin of plugins) {
