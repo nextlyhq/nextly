@@ -161,15 +161,23 @@ export function createRoleStore(
       notInConfig(change.role);
       const mapping = checkedMapping(change.role, change.mapping, kindOf);
       const key = settingKey(change.role);
-      const written = await deps.db
-        .update(settings, { value: mapping, updatedBy: change.actorUserId })
-        .where(eq(table.key, key));
-      if (written === 0) {
-        await deps.db.insert(settings, {
-          key,
-          value: mapping,
-          updatedBy: change.actorUserId,
-        });
+      // The row is replaced when there is one, else added. Two first saves
+      // of a role at once both find no row; the one whose insert loses to the
+      // unique key replaces the row the other added, so neither request fails.
+      const replace = () =>
+        deps.db
+          .update(settings, { value: mapping, updatedBy: change.actorUserId })
+          .where(eq(table.key, key));
+      if ((await replace()) === 0) {
+        try {
+          await deps.db.insert(settings, {
+            key,
+            value: mapping,
+            updatedBy: change.actorUserId,
+          });
+        } catch (insertFailed) {
+          if ((await replace()) === 0) throw insertFailed;
+        }
       }
       await deps.audit()?.write({
         kind: ROLE_AUDIT_KINDS.set,

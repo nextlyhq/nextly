@@ -26,6 +26,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
+import { eq } from "@nextlyhq/plugin-sdk/db";
 import { createDynamicHandlers } from "nextly/runtime";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -46,10 +47,17 @@ import { createKeyStore } from "./store";
 const SLOW = 180_000;
 const SAVED_KEY = "sk-saved-here-7d41c9e2b8a05f3a";
 const SERVER_KEY = "sk-on-the-server-0b9e66d1c3f2a817";
+const NEWER_KEY = "sk-saved-again-later-4c2d8a71f09e9e21";
 const FIRST_SECRET = "the-first-site-secret-0123456789abcdef0123";
 const OTHER_SECRET = "another-site-secret-entirely-abcdef0123456789";
 const PREFIX = ["plugins", "@nextlyhq", "plugin-ai"];
 const TASK = { owner: "@test/media", name: "alt-text" };
+
+/** The `ai__keys` row of one provider, as a predicate over the table. */
+function eqProvider(db: PluginContext["db"], provider: string) {
+  return eq(db.table(keys).provider, provider);
+}
+
 const trusted = { overrideAccess: true } as const;
 
 /** A plugin owning one task on the fast role. */
@@ -428,6 +436,59 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
       } finally {
         await server.close();
       }
+    },
+    SLOW
+  );
+
+  it(
+    "keeps a key an owner saves while a run seals the old one again: the old key never replaces it",
+    async () => {
+      const baseURL = "http://localhost:9/v1";
+      vi.stubEnv("AI_STUB_KEY", undefined);
+      const row = await rowSealedUnder(dialect, baseURL);
+
+      vi.stubEnv("NEXTLY_SECRET", OTHER_SECRET);
+      vi.stubEnv("NEXTLY_SECRET_PREVIOUS", FIRST_SECRET);
+      const { ctx } = await start(dialect, stubOptions(baseURL));
+      await ctx.db.insert(keys, copyOf(row));
+      const options = resolveOptions(stubOptions(baseURL));
+      const [stub] = options.providers;
+      const newer = ctx.security.sealed.seal(NEWER_KEY, keyPath(stub));
+
+      // The database as the run sees it, with an owner's save of a newer key
+      // landing after the run opened the old one and before it writes the
+      // old key back sealed under the current secret.
+      const db = new Proxy(ctx.db, {
+        get(target, property, receiver) {
+          if (property !== "update") {
+            return Reflect.get(target, property, receiver) as unknown;
+          }
+          return (...args: Parameters<PluginContext["db"]["update"]>) => {
+            const pending = target.update(...args);
+            return {
+              where: async (...predicate: Parameters<typeof pending.where>) => {
+                await target
+                  .update(keys, { sealedKey: newer, lastFour: "9e21" })
+                  .where(eqProvider(target, "stub"));
+                return pending.where(...predicate);
+              },
+            };
+          };
+        },
+      });
+      const store = createKeyStore(options, {
+        db,
+        sealed: () => sealedValuesOf(ctx),
+        audit: () => ctx.audit,
+        logger: ctx.logger,
+      });
+
+      // The run still gets the key it opened.
+      expect((await store.apiKey(stub)).reveal()).toBe(SAVED_KEY);
+      // The owner's newer key stays, with the last four that describe it.
+      const [after] = await ctx.db.select(keys).all();
+      expect(after?.sealedKey).toBe(newer);
+      expect(after?.lastFour).toBe("9e21");
     },
     SLOW
   );

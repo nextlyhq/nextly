@@ -4,7 +4,7 @@ import {
   type PluginContext,
   type Secret,
 } from "@nextlyhq/plugin-sdk";
-import { eq } from "@nextlyhq/plugin-sdk/db";
+import { and, eq } from "@nextlyhq/plugin-sdk/db";
 import { z } from "zod";
 
 import type { ResolvedOptions, ResolvedProvider } from "../options";
@@ -263,17 +263,28 @@ export function createKeyStore(
    * current one, so the previous secret can be retired. Only a run does
    * this, never a read of the settings. Best effort: the key opened either
    * way, and a failed rewrite is tried again at the next run.
+   *
+   * The row is rewritten only while it still holds the envelope the run
+   * opened: a key an owner saved in between is newer, and the run's old key
+   * must not replace it (nor leave the row's last four describing another
+   * key). A rewrite that finds the row changed does nothing.
    */
   const resealed = async (
     provider: ResolvedProvider,
-    value: Secret<string>
+    value: Secret<string>,
+    openedEnvelope: string
   ): Promise<void> => {
     try {
       await deps.db
         .update(keys, {
           sealedKey: deps.sealed().seal(value.reveal(), keyPath(provider)),
         })
-        .where(eq(table.provider, provider.id));
+        .where(
+          and(
+            eq(table.provider, provider.id),
+            eq(table.sealedKey, openedEnvelope)
+          )
+        );
     } catch (error) {
       deps.logger.warn(
         `@nextlyhq/plugin-ai: the key saved for "${provider.id}" opened under the previous secret but couldn't be sealed again under the current one (${error instanceof Error ? error.name : typeof error}); it is tried again at its next use.`
@@ -370,7 +381,9 @@ export function createKeyStore(
         if (row !== null) {
           const result = opened(provider, row);
           if (!result.readable) throw keyUnreadable(provider, result.reason);
-          if (result.stale) await resealed(provider, result.value);
+          if (result.stale) {
+            await resealed(provider, result.value, row.sealedKey);
+          }
           return result.value;
         }
       }
