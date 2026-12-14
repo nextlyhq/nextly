@@ -184,6 +184,17 @@ describe("a declaration plain JavaScript got wrong", () => {
     ],
     ["content", "edit", 'its content mark "edit" is neither read nor write'],
     [
+      "positional",
+      "limit",
+      'its positional fields are "limit", not a list of field names',
+    ],
+    ["positional", ["limit", "limit"], "it names one positional field twice"],
+    [
+      "positional",
+      ["limit"],
+      'it takes "limit" as a word, and an example does not give it as text',
+    ],
+    [
       "source",
       { kind: "plugni", name: "posts" },
       "it says it comes from nowhere, but core registered it",

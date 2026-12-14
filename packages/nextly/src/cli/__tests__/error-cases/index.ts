@@ -17,6 +17,7 @@ import { PLUGIN_CONFIG_CASES } from "./plugin-config";
 import { PLUGIN_CASES } from "./plugins";
 import { SCHEMA_CASES } from "./schema";
 import { SIGN_IN_CASES } from "./sign-in";
+import { SITE_CASES } from "./sites";
 import { SYNC_CASES } from "./sync";
 import { UPGRADE_CASES } from "./upgrade";
 import type { ErrorCase } from "./types";
@@ -35,6 +36,7 @@ export const ERROR_CASES = {
   ...LOCAL_OWNER_CASES,
   ...OPERATION_CASES,
   ...SIGN_IN_CASES,
+  ...SITE_CASES,
   ...GENERAL_CASES,
 } satisfies Record<CliErrorCode, ErrorCase>;
 

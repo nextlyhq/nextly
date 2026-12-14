@@ -15,11 +15,19 @@
  * origin and runs the admin on another.
  *
  * So the public one wins when it is set, and the app's own origin is used when
- * it is not. That second step matters more than it looks: the generated `.env`
- * sets `NEXT_PUBLIC_APP_URL`, so without it a project that configured the only
- * URL it was given would still publish `localhost` canonicals and OG tags to
- * production — silently, because nothing about a wrong absolute URL fails at
- * build time.
+ * it is not: a project that set only the app's address must not publish
+ * `localhost` canonicals and OG tags to production, silently, because nothing
+ * about a wrong absolute URL fails at build time.
+ *
+ * ## On Vercel, Vercel's production address
+ *
+ * With neither set, a Vercel deployment uses the production address Vercel
+ * gives the project (`VERCEL_PROJECT_PRODUCTION_URL`, always https), so a
+ * project deployed with no address configured still publishes its real one.
+ * Previews use it too, which is what a canonical link should name. The
+ * browser reads Vercel's `NEXT_PUBLIC_` copy, the only one Next inlines.
+ * `VERCEL_ENV=development` is `vercel dev` or `vercel env pull` on a laptop,
+ * where links must stay on the local server, so it is skipped there.
  *
  * ## The development fallback reads the port it is actually served on
  *
@@ -33,13 +41,24 @@
  * `PORT` is a server-side value and is not inlined into client bundles, so a
  * client component importing this reads the plain default. That is the same
  * answer it would have had anyway, and client code should prefer
- * `window.location.origin`, which is exact.
+ * `window.location.origin`, which is exact. The `3000` left is Next's own
+ * default port, for when nothing has set `PORT`, as in `next build`.
  */
 const DEV_PORT = process.env.PORT ?? "3000";
+
+/** Vercel's production address for this project, outside development; else undefined. */
+function vercelProductionUrl(): string | undefined {
+  const host =
+    process.env.VERCEL_PROJECT_PRODUCTION_URL ??
+    process.env.NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL;
+  const env = process.env.VERCEL_ENV ?? process.env.NEXT_PUBLIC_VERCEL_ENV;
+  return host && env !== "development" ? `https://${host}` : undefined;
+}
 
 export const SITE_URL =
   process.env.NEXT_PUBLIC_SITE_URL ??
   process.env.NEXT_PUBLIC_APP_URL ??
+  vercelProductionUrl() ??
   `http://localhost:${DEV_PORT}`;
 
 /**

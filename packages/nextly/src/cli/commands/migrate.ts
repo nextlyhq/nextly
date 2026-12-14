@@ -363,10 +363,10 @@ import { configWatchAllowed } from "../../runtime/hmr-listener";
 import { getCoreTableNames } from "../../schemas/core-schema";
 import type { UserConfig } from "../../users/config/types";
 import { busyTableNotices } from "../busy-table-options";
+import type { CommandContext } from "../context";
 import { reportDryRun } from "../dry-run";
 import { CliError, exitWithError } from "../errors";
 import { runPersonRef } from "../local-owner/setup-only";
-import type { CommandContext } from "../program";
 import {
   openCommandAdapter,
   getDialectDisplayName,

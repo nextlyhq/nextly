@@ -5,6 +5,7 @@ import { aiPlugin } from "./plugin";
 
 export {
   AI_PROVIDER_KINDS,
+  type AIModelTarget,
   type AIOptions,
   type AIProviderKind,
   type AIProviderOptions,
@@ -24,7 +25,7 @@ export { AI_PLUGIN_NAME } from "./name";
  *     ai({
  *       providers: [{ kind: "openai" }, { kind: "anthropic" }],
  *       roles: {
- *         fast: { provider: "openai", model: "gpt-5-mini" },
+ *         fast: { provider: "openai", model: "gpt-6-luna" },
  *         writer: { provider: "anthropic", model: "claude-sonnet-5-5" },
  *       },
  *     }),
@@ -36,7 +37,9 @@ export { AI_PLUGIN_NAME } from "./name";
  * through core's plugin transport, which reaches only the hosts the plugin
  * declares for them and refuses an address inside the network. Each provider's key is read
  * from its usual environment variable (`OPENAI_API_KEY` and the others), or
- * from the one its `apiKeyEnv` names, and never from the config itself.
+ * from the one its `apiKeyEnv` names, else from a key saved in the AI
+ * settings, sealed under the site's secret (`storedKeys: false` turns saving
+ * off); never from the config itself.
  */
 export function ai(options: AIOptions): PluginDefinition {
   return aiPlugin(options);

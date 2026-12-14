@@ -24,6 +24,12 @@ const RENAME_TABLE: readonly {
   becomes: string;
   operation: string;
 }[] = [
+  // New commands: their names are the ones they start with.
+  ...["add", "list", "remove"].map(verb => ({
+    today: `sites ${verb}`,
+    becomes: `sites ${verb}`,
+    operation: `sites.${verb}`,
+  })),
   ...["status", "enable", "disable", "reset"].map(verb => ({
     today: `telemetry ${verb}`,
     becomes: `telemetry ${verb}`,
