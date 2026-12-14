@@ -315,7 +315,7 @@ describe("SeoOverviewPage", () => {
   it.each([
     ["staging", "This is a staging site, so no search pings are sent from it."],
     ["local", "This is a local site, so no search pings are sent from it."],
-    ["held", "This site is held, so no search pings are sent from it for now."],
+    ["held", "This site is held, so its search pings wait until it isn't."],
   ] as const)(
     "says on a %s site, under its connections, that no search pings are sent",
     (pings, sentence) => {

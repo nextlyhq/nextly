@@ -83,7 +83,8 @@ export interface SearchConsoleState {
 /**
  * Whether this site sends search pings (IndexNow's notices): only a
  * production site does, and not while it is held. `local` and `staging` send
- * none, and the changes they note are dropped; a held site's wait, unsent.
+ * none, and the changes they note are dropped; a held site's wait, unsent,
+ * and are told once it isn't.
  */
 export type SearchPings = "sent" | "local" | "staging" | "held";
 
@@ -108,7 +109,7 @@ export function searchPingsLine(pings: SearchPings): string | undefined {
     case "sent":
       return undefined;
     case "held":
-      return "This site is held, so no search pings are sent from it for now.";
+      return "This site is held, so its search pings wait until it isn't.";
     case "local":
       return "This is a local site, so no search pings are sent from it.";
     case "staging":

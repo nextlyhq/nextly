@@ -834,7 +834,9 @@ one saved.
 Only a production site sends notices. A `local` or `staging` site (a Vercel preview deployment
 included) sends none, whatever the switch says, and drops what it notes, so a copy never tells
 search engines about its pages. A production site that is [held](/docs/environments/held-mode)
-keeps what it notes waiting, unsent, while it runs held. The Overview says so on each of these.
+keeps what it notes waiting, unsent, in the plugin's settings (the newest 1,000 addresses), and
+tells search engines about them with its first notice once it isn't held. The Overview says so on
+each of these.
 Search Console only reads from Google, with read-only access, so it has nothing to send.
 
 The plugin may reach only `api.indexnow.org`, `oauth2.googleapis.com`, `www.googleapis.com`
@@ -1407,8 +1409,9 @@ so in its place and the rest still show:
   opens a new redirect from that address, its To the closest live page where there is one.
 - **Connections**: Search Console, IndexNow and the redirects running on the site, each connected,
   not connected or failing, linked to where it is set up. On a site that isn't live production
-  it also says that no search pings are sent from it: "This is a staging site, so no search pings
-  are sent from it.", and the same for a local site or a held one.
+  it also says why no search pings are sent from it: "This is a staging site, so no search pings
+  are sent from it.", the same for a local site, and "This site is held, so its search pings wait
+  until it isn't." on a held one.
 
 The first time someone who may change the settings opens the section, the three questions below
 come first, and their last step leads to the Overview.

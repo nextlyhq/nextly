@@ -7,8 +7,10 @@
  * - A local site, a staging site and a Vercel preview deployment (staging)
  *   tell it nothing, and keep no attempt for the Connections tab.
  * - A held production site (its `NEXTLY_ENV` names no environment, so its
- *   environment is the host's) tells it nothing either: the notes wait,
- *   unsent, and are sent once the site the queue reads is no longer held.
+ *   environment is the host's) tells it nothing either: what it noted waits
+ *   in the plugin's settings, and none of it is kept on any other site.
+ * - What waited is told with the next notice of a production site that isn't
+ *   held, and then waits no more.
  * - The Connections route, which the Overview reads, says which of these the
  *   site is.
  *
@@ -38,10 +40,9 @@ import { keptSeoContext } from "../../not-found/report";
 import { seoPlugin } from "../../plugin";
 import { SEO_SETTINGS_SLUG } from "../../settings/contract";
 import { CONNECTIONS_ROUTE_PATH, type ConnectionsBody } from "../contract";
-import { readSeoRules } from "../../settings/rules";
-import { flushIndexNow, watchForIndexNow } from "../indexnow";
+import { flushIndexNow } from "../indexnow";
 import type { IndexNowNotice } from "../indexnow-send";
-import { readConnections } from "../store";
+import { readConnections, writeConnections } from "../store";
 
 /** What the stand-in IndexNow endpoint was sent. */
 const indexNow = vi.hoisted(() => ({ notices: [] as IndexNowNotice[] }));
@@ -177,47 +178,34 @@ describe.each(getConfiguredTestDialects())(
         expect(await publishAndTell(t, "pricing")).toEqual(
           pings === "sent" ? [`${SITE}/pricing`] : []
         );
-        // Nothing was tried, so the Connections tab keeps no attempt.
-        const last = (await readConnections(seo)).indexNowLast?.result;
-        expect(last).toBe(pings === "sent" ? "sent" : undefined);
+        // Nothing was tried, so the Connections tab keeps no attempt; only a
+        // held site keeps what it noted, waiting.
+        const stored = await readConnections(seo);
+        expect(stored.indexNowLast?.result).toBe(
+          pings === "sent" ? "sent" : undefined
+        );
+        expect(stored.indexNowWaiting).toEqual(
+          pings === "held" ? [{ locale: "en", path: "/pricing" }] : undefined
+        );
         expect((await connections(plugin, seo)).searchPings).toBe(pings);
       }
     );
 
-    it("on a held site, the notes wait, and are sent once the site is no longer held", async () => {
-      const { t, seo } = await boot(dialect, {
-        NEXTLY_ENV: "live",
-        VERCEL_ENV: "production",
+    it("tells what waited from a held time with the next notice once the site isn't held, then no more", async () => {
+      const { t, seo } = await boot(dialect, { NEXTLY_ENV: "production" });
+      // As a held process of this site left it, before a deploy that agrees
+      // with the stamp.
+      await writeConnections(seo, {
+        indexNowWaiting: [{ locale: "en", path: "/about" }],
       });
-      // A queue of its own, on the started site, reading a site that is
-      // held until the test says otherwise. The plugin's own queue reads the
-      // real site, which stays held, so it sends nothing throughout.
-      const site = { held: true };
-      const stop = watchForIndexNow(
-        {
-          ...seo,
-          site: {
-            read: async () => ({ environment: "production", held: site.held }),
-            productionAddresses: [],
-          },
-        },
-        { readRules: readSeoRules, origin: SITE },
-        { collections: ["pages"] }
-      );
-      try {
-        expect(await publishAndTell(t, "pricing")).toEqual([]);
-        // Asked again while still held: still waiting, still unsent.
-        await flushIndexNow();
-        expect(indexNow.notices).toEqual([]);
 
-        site.held = false;
-        await flushIndexNow();
-        expect(indexNow.notices.flatMap(notice => notice.urlList)).toEqual([
-          `${SITE}/pricing`,
-        ]);
-      } finally {
-        await stop();
-      }
+      expect((await publishAndTell(t, "pricing")).sort()).toEqual([
+        `${SITE}/about`,
+        `${SITE}/pricing`,
+      ]);
+      expect((await readConnections(seo)).indexNowWaiting).toBeUndefined();
+      indexNow.notices.length = 0;
+      expect(await publishAndTell(t, "contact")).toEqual([`${SITE}/contact`]);
     });
   }
 );
