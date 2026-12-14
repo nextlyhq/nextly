@@ -217,8 +217,12 @@ describe.each(getConfiguredTestDialects())(
       expect(found(plain.parts, seeds)).toEqual([]);
       // The form itself travels, without its notification rules.
       const formsPart = plain.parts.find(part => part.name === "forms");
-      expect(formsPart?.rows.map(row => row.name)).toEqual(["Meetup"]);
-      expect(formsPart?.rows[0]).not.toHaveProperty("notifications");
+      // An entry's fields are under `values`, as the archive writes an entry.
+      const forms = (formsPart?.rows ?? []).map(
+        row => row.values as Record<string, unknown>
+      );
+      expect(forms.map(values => values.slug)).toEqual(["meetup"]);
+      expect(forms[0]).not.toHaveProperty("notifications");
 
       const people = await kit.export({
         kind: "export",
