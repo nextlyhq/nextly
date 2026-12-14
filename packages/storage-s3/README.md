@@ -116,7 +116,7 @@ With `clientUploads`, the browser asks for a pre-signed URL with the file's name
 
 | Tool     | Version                                                                                                          |
 | -------- | ---------------------------------------------------------------------------------------------------------------- |
-| Node.js  | 22.12+ or 24+                                                                                                    |
+| Node.js  | `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0`                                                                           |
 | `nextly` | 0.0.x                                                                                                            |
 | Stores   | Amazon S3 and S3-compatible services (Cloudflare R2, DigitalOcean Spaces, Supabase Storage, self-hosted servers) |
 

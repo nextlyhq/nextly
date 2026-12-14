@@ -308,10 +308,19 @@ describe("scaffold --template plugin (D44/D45 smoke test)", () => {
     // on better-sqlite3 (the dev playground's native dep) with ERR_PNPM_IGNORED_BUILDS.
     expect(pkg.pnpm).toBeUndefined();
 
-    // The Node it promises is the one its build and test tools both run on,
-    // read from the installed tools so a bump that moves either fails here.
+    // The Node it promises is the one its build and test tools and the Nextly
+    // packages it installs all run on. The tools' ranges are read from the
+    // installed tools, so a bump that moves either fails here. The packages'
+    // range is this package's own: every published package declares the same
+    // one (scripts/release/workspace-metadata.test.mjs holds them equal), so
+    // raising it fails here too rather than letting a plugin promise a Node
+    // its own `nextly` install warns about.
     expect(pkg.engines.node).toBe(PLUGIN_NODE_ENGINES);
-    const tools = ["tsdown", "vitest"].map(enginesOf);
+    const tools = [
+      ...["tsdown", "vitest"].map(enginesOf),
+      (requireFromHere("../../package.json") as { engines: { node: string } })
+        .engines.node,
+    ];
     // Every version where a comparator starts, a patch either side of it,
     // and the start of every major in between: where the answer can change.
     const starts = [PLUGIN_NODE_ENGINES, ...tools]
@@ -335,9 +344,10 @@ describe("scaffold --template plugin (D44/D45 smoke test)", () => {
         satisfiesRange(version, PLUGIN_NODE_ENGINES) !==
         tools.every(range => satisfiesRange(version, range))
     );
-    expect(disagreements, `tsdown: ${tools[0]}; vitest: ${tools[1]}`).toEqual(
-      []
-    );
+    expect(
+      disagreements,
+      `tsdown: ${tools[0]}; vitest: ${tools[1]}; Nextly packages: ${tools[2]}`
+    ).toEqual([]);
     // The Vite it needs is Vitest's peer, which Yarn does not install on its
     // own. Read from the installed Vitest, so a Vitest upgrade that moves it
     // fails here rather than in a plugin author's first `yarn test`.
