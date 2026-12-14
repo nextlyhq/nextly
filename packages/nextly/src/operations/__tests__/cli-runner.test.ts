@@ -2,8 +2,8 @@
  * The command line's runner refuses, before it reads anything, a run it can't take: the project's
  * configuration is never loaded and no database is opened.
  *
- * - `--site` on a command whose operation runs through the site's command door: this version
- *   can't reach it, exit 1;
+ * - `--site` on a command whose operation runs through the site's command door: the run goes to
+ *   that saved site, reading no database here; one the project does not save, exit 2;
  * - a database not on this machine, outside a deploy pipeline: refused naming `--site`, exit 2;
  *   in a deploy pipeline, an operation not on the deploy door is refused naming its doors, exit 2,
  *   and one on it can't be reached yet, exit 1;
@@ -229,20 +229,20 @@ function readNothing(): void {
 }
 
 describe("the runner's door", () => {
-  it("can't reach a saved site yet: exit 1, nothing read", async () => {
+  it("goes to the saved site --site names, reading no database: one not saved is exit 2", async () => {
     const { code, document } = await nextly([
       "widgets",
       "list",
       "--site",
       "live",
     ]);
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(document).toMatchObject({
       ok: false,
-      exitCode: 1,
-      target: { door: "site" },
+      exitCode: 2,
+      target: { door: "site", site: { name: "live", role: "live" } },
     });
-    expect(firstError(document).code).toBe("OPERATION_DOOR_NOT_AVAILABLE");
+    expect(firstError(document).code).toBe("SITE_NOT_SAVED");
     readNothing();
   });
 
