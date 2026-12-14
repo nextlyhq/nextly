@@ -28,6 +28,8 @@
   "prune",
   "repair-columns",
   "setup-token",
+  "site",
+  "sites",
   "sync",
   "telemetry",
   "types",
