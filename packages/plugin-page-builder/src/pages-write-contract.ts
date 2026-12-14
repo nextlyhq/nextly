@@ -9,13 +9,18 @@
  * FREE OF SERVER IMPORTS, for the reason `pages-search-contract.ts` gives: the
  * routes reach the Direct API through `nextly/runtime`, which is server-only.
  * Its imports are another contract module's types, the engine's document
- * type, and core's slug rule from `nextly/slugify`, a client-safe leaf, so
+ * type, and core's slug rule through the SDK's routing entry, which
+ * re-exports core's client-safe `nextly/slugify` leaf, so
  * the dialog and the route make an address by one implementation.
  *
  * @module pages-write-contract
  */
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
-import { SLUG_SEGMENT_MAX_BYTES, slugify, slugWithin } from "nextly/slugify";
+import {
+  SLUG_SEGMENT_MAX_BYTES,
+  slugify,
+  slugWithin,
+} from "@nextlyhq/plugin-sdk/routing";
 
 import type { PageItem, PageReference } from "./pages-search-contract";
 

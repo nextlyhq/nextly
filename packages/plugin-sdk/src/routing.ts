@@ -70,3 +70,19 @@ export { LIST_PAGE_SEGMENT, listPageNumber } from "nextly/route-path";
  * @experimental Settles with addresses in every script.
  */
 export { addressSegment, addressSegments } from "nextly/route-path";
+/**
+ * Core's one slug rule, from its client-safe leaf (`nextly/slugify`, which
+ * imports nothing): a plugin making an address from a title, or cutting one
+ * to a tighter bound of its own, makes it exactly as the server does, in a
+ * browser dialog as on the server.
+ *
+ * @experimental Settles with addresses in every script.
+ */
+export {
+  SLUG_SEGMENT_MAX_BYTES,
+  slugify,
+  slugWithin,
+  type SlugifyOptions,
+  type SlugLetters,
+  type SlugLimits,
+} from "nextly/slugify";

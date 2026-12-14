@@ -39,9 +39,9 @@ import {
   respondMutation,
   type PluginRouteContext,
 } from "@nextlyhq/plugin-sdk";
+import { slugWithin } from "@nextlyhq/plugin-sdk/routing";
 import { slugAsStored } from "nextly";
 import { readPublicSiteSettings, requireNextly } from "nextly/runtime";
-import { slugWithin } from "nextly/slugify";
 import { z } from "nextly/zod";
 
 import { readBodyWith } from "./composition-route-kit";

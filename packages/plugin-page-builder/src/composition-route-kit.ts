@@ -19,7 +19,7 @@ import {
   resolvedCollectionView,
   type PluginRouteContext,
 } from "@nextlyhq/plugin-sdk";
-import { slugify } from "nextly";
+import { slugify } from "@nextlyhq/plugin-sdk/routing";
 import { requireNextly } from "nextly/runtime";
 import { z } from "nextly/zod";
 

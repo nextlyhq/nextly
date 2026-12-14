@@ -77,7 +77,8 @@ import type {
   PluginRouteContext,
   PluginRoutePermissionScope,
 } from "@nextlyhq/plugin-sdk";
-import { respondMutation, slugify } from "nextly";
+import { slugify } from "@nextlyhq/plugin-sdk/routing";
+import { respondMutation } from "nextly";
 import { NextlyError } from "nextly/errors";
 
 import { PATTERNS_SLUG, patternsCollection } from "./collections/patterns";
