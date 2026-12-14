@@ -106,7 +106,7 @@ function warningOf({ subscriber, held, overdue, failed }: Stuck): string {
       : []),
     ...(failed ? ["some ran out of attempts"] : []),
   ].join(", and ");
-  return `Durable event deliveries to "${subscriber}" are stuck: ${what}. List them with \`nextly events list\`; give them up with \`nextly events abandon --subscriber ${subscriber}\`.`;
+  return `Durable event deliveries to "${subscriber}" are stuck: ${what}. List them with \`nextly events report\`; give them up with \`nextly events abandon --subscriber ${subscriber}\`.`;
 }
 
 /** A stored (subscriber, status) pair of a stuck delivery. */

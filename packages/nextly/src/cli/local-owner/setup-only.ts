@@ -62,6 +62,9 @@ export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   codemods: "setup",
   "codemods run": "setup",
   "db:sync": "setup",
+  events: "setup",
+  "events abandon": "person",
+  "events report": "person",
   "generate:manifest": "setup",
   "generate:schema": "setup",
   "generate:types": "setup",
@@ -103,6 +106,7 @@ export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   "users create-admin": "setup",
   "users:clear-plaintext-passwords": "super-admin",
   "users:create-admin": "setup",
+  "webhooks:prune": "person",
   // Says who the command line acts as, or why no one, and chooses: it must answer, and replace a
   // choice that can no longer act, so it resolves the person itself.
   whoami: "self",

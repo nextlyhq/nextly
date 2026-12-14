@@ -40,24 +40,6 @@ const PLAIN = {
 
 /** Core's rows, by operation ID. */
 export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
-  // Lists the durable deliveries that need an operator: reads only.
-  "events.list": {
-    level: "read",
-    alwaysAllow: true,
-    raises: [],
-    effects: PLAIN,
-    doors: ["local"],
-    chatExposed: false,
-  },
-  // Gives a delivery up for good: nothing puts it back in line, though its record is kept.
-  "events.abandon": {
-    level: "critical",
-    alwaysAllow: true,
-    raises: [],
-    effects: PLAIN,
-    doors: ["local"],
-    chatExposed: false,
-  },
   // Says whether this machine sends usage data: reads only the environment and its setting.
   "telemetry.status": {
     level: "read",
@@ -91,15 +73,6 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     alwaysAllow: true,
     raises: [],
     effects: { ...PLAIN, destroys: true, idempotent: false },
-    doors: ["local"],
-    chatExposed: false,
-  },
-  // Deletes aged webhook events and finished deliveries for good.
-  "webhooks.prune": {
-    level: "critical",
-    alwaysAllow: true,
-    raises: [],
-    effects: { ...PLAIN, destroys: true },
     doors: ["local"],
     chatExposed: false,
   },

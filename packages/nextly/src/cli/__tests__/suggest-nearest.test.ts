@@ -58,18 +58,7 @@ function misspelt(word: string): string {
 }
 
 const program = createProgram();
-/**
- * Every command shown in help. An old name is hidden from help, so it is never suggested: a
- * misspelling of one is suggested the command it now names, or nothing.
- */
-const paths = commandPaths(program).filter(path => {
-  const command = commandAt(program, path);
-  const parent = command.parent;
-  return (
-    parent === null ||
-    parent.createHelp().visibleCommands(parent).includes(command)
-  );
-});
+const paths = commandPaths(program);
 
 /**
  * What `path` cannot run without: a value for each required argument and

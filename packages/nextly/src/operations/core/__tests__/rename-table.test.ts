@@ -24,17 +24,6 @@ const RENAME_TABLE: readonly {
   becomes: string;
   operation: string;
 }[] = [
-  { today: "events report", becomes: "events list", operation: "events.list" },
-  {
-    today: "events abandon",
-    becomes: "events abandon",
-    operation: "events.abandon",
-  },
-  {
-    today: "webhooks:prune",
-    becomes: "webhooks prune",
-    operation: "webhooks.prune",
-  },
   ...["status", "enable", "disable", "reset"].map(verb => ({
     today: `telemetry ${verb}`,
     becomes: `telemetry ${verb}`,

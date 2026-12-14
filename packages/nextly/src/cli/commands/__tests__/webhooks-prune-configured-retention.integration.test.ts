@@ -1,5 +1,5 @@
 /**
- * `nextly webhooks prune` keeps to the webhook retention the app's
+ * `nextly webhooks:prune` keeps to the webhook retention the app's
  * configuration sets, on every dialect: run as a shell runs it, against a
  * project whose `nextly.config.ts` exports `defineConfig(...)` as every app's
  * does, with nothing about the configuration mocked.
@@ -36,7 +36,7 @@ import { account, makeSuperAdmin } from "../../__tests__/helpers/local-people";
 const DAY = 24 * 60 * 60 * 1000;
 
 describe.each(getConfiguredTestDialects())(
-  "webhooks prune with the configured retention (%s)",
+  "webhooks:prune with the configured retention (%s)",
   (dialect: TestDialect) => {
     let project: string | undefined;
     let instance: TestNextly | undefined;
@@ -150,7 +150,7 @@ describe.each(getConfiguredTestDialects())(
 
     /** A pass that deletes, consented to, as a cron would run it. */
     const prune = (cwd: string) =>
-      runNextly(["webhooks", "prune", "--accept-data-loss"], cwd, {
+      runNextly(["webhooks:prune", "--accept-data-loss"], cwd, {
         NODE_ENV: undefined,
         NEXTLY_ACCEPT_DATA_LOSS: undefined,
         NEXTLY_SECRET: randomBytes(32).toString("hex"),

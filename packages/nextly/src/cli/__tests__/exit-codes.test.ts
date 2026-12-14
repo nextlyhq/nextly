@@ -40,11 +40,14 @@ const OWN: Record<string, string[]> = {
   ],
   ...Object.fromEntries(
     [
+      "events abandon",
+      "events report",
       "i18n:restore",
       "media make-thumbnails",
       "media orphans",
       "media reindex-usage",
       "media remove-sizes",
+      "webhooks:prune",
       "workflow:move-stranded",
       "workflow:stranded",
     ].map(name => [
@@ -123,6 +126,8 @@ const MAY_CONNECT = new Set([
   "add",
   "build",
   "db:sync",
+  "events abandon",
+  "events report",
   "i18n:convert-zoned-dates",
   "i18n:restore",
   "media make-thumbnails",
@@ -148,6 +153,7 @@ const MAY_CONNECT = new Set([
   "users create-admin",
   "users:clear-plaintext-passwords",
   "users:create-admin",
+  "webhooks:prune",
   "whoami",
   "workflow:move-stranded",
   "workflow:stranded",

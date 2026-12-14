@@ -2,11 +2,9 @@
  * A command that may finish without a database starts with a line of its
  * own, and names its database only when it reaches one.
  *
- * `setup-token --generate` touches nothing. (`webhooks prune` was here too: it
- * is now built from the operation list, and like every built command that
- * reaches the site's data it opens the database before it reads the
- * retention setting, so it starts with the database line, as
- * `first-line-before-loading.test.ts` holds.) Each runs here through the
+ * `setup-token --generate` touches nothing, and `webhooks:prune` with
+ * retention switched off ends before connecting. A prune that will delete
+ * still names its database before it asks to. Each runs here through the
  * real program and its real action, in a folder whose `.env` names a SQLite
  * database, and what it wrote is read back. The project's config is handed
  * over resolved as the loader resolves it (`sanitizeConfig`), since the test
@@ -18,6 +16,7 @@
  * - a start line missing, or another line first;
  * - the database line lost from a run that does reach its database,
  *   which the dry runs here are the control for;
+ * - consent to delete asked before the run says which database it deletes from.
  *
  * That the start line comes before the command's code loads is held for every
  * command by `first-line-before-loading.test.ts`.
@@ -197,6 +196,44 @@ describe("a command that may finish without a database starts with its own line"
     const { lines, said } = await run(["setup-token", "--dry-run"]);
 
     expect(lines[0], said).toBe("Setting up the setup token...");
+    expect(
+      lines.filter(line => DATABASE_LINE.test(line)),
+      said
+    ).toHaveLength(1);
+  });
+
+  it("webhooks:prune with retention switched off names no database", async () => {
+    useConfig({ webhooks: { retention: false } });
+    const { lines, said, says } = await run(["webhooks:prune"]);
+
+    expect(lines[0], said).toBe("Pruning webhook deliveries...");
+    // The run reached its answer, so the missing line is one it never printed.
+    expect(says("Webhook retention is disabled"), said).toBe(true);
+    expect(
+      lines.filter(line => line.startsWith("Database:")),
+      said
+    ).toEqual([]);
+  });
+
+  it("webhooks:prune names its database before it asks to delete from it", async () => {
+    useConfig({});
+    const { lines, said } = await run(["webhooks:prune"]);
+
+    expect(lines[0], said).toBe("Pruning webhook deliveries...");
+    expect(consent.asked, `${said}\n(consent never asked)`).toBeDefined();
+    expect(
+      (consent.asked ?? "")
+        .split("\n")
+        .filter(line => DATABASE_LINE.test(line)),
+      said
+    ).toHaveLength(1);
+  });
+
+  it("webhooks:prune --dry-run names its database once it reaches it", async () => {
+    useConfig({});
+    const { lines, said } = await run(["webhooks:prune", "--dry-run"]);
+
+    expect(lines[0], said).toBe("Pruning webhook deliveries...");
     expect(
       lines.filter(line => DATABASE_LINE.test(line)),
       said

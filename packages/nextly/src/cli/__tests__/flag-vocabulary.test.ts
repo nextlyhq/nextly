@@ -178,7 +178,6 @@ const WRITES = [
   "users create",
   "users create-admin",
   "users:create-admin",
-  "webhooks prune",
   "webhooks:prune",
   "workflow:move-stranded",
 ];
@@ -193,7 +192,6 @@ const READS = [
   "codemods",
   "codemods run",
   "events",
-  "events list",
   "events report",
   "generate:schema",
   "media",
@@ -205,7 +203,6 @@ const READS = [
   "telemetry",
   "telemetry status",
   "users",
-  "webhooks",
   "whoami",
   "workflow:stranded",
 ];

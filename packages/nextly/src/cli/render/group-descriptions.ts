@@ -5,7 +5,6 @@
  * registered by hand. A group not named here, a plugin's among them, has no line of its own.
  */
 const CORE_GROUP_DESCRIPTIONS: Readonly<Record<string, string>> = {
-  events: "Inspect and settle plugins' durable event deliveries",
   telemetry: "Manage anonymous CLI telemetry",
 };
 

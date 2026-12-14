@@ -336,7 +336,7 @@ ctx.events.onDurable("acme-billing.charged", "award-points", async event => {
 - Deliveries run on the `events:dispatch` job, and promptly once the emitting work
   commits inside a request. A handler that throws is tried again with backoff,
   across restarts, up to 10 times; a delivery whose subscriber is no longer
-  registered is held for it. `nextly events list` lists the deliveries that need
+  registered is held for it. `nextly events report` lists the deliveries that need
   an operator, and `nextly events abandon` gives them up.
 - Finished events are removed 30 days after their last delivery settles.
 

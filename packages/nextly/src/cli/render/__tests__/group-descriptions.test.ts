@@ -11,7 +11,6 @@ import { createProgram } from "../../program";
 
 const KEPT = {
   telemetry: "Manage anonymous CLI telemetry",
-  events: "Inspect and settle plugins' durable event deliveries",
 };
 
 /** `program`'s child named `word`. */

@@ -33,7 +33,6 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     "db:sync": [],
     events: [],
     "events abandon": [],
-    "events list": [],
     "events report": [],
     "generate:manifest": [],
     "generate:schema": [],
@@ -78,8 +77,6 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     "users create-admin": [],
     "users:clear-plaintext-passwords": [],
     "users:create-admin": [],
-    webhooks: [],
-    "webhooks prune": [],
     "webhooks:prune": [],
     whoami: [],
     "workflow:move-stranded": [

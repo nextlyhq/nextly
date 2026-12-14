@@ -12,12 +12,6 @@
  * `--reveal`) go into the input under their own names, so every command reads them one way. The
  * run's own controls (`--json`, `--dry-run`, `--no-wait`, `--site`) never do.
  *
- * A field the schema marks as an argument (`ARGUMENT_KEYWORD` in its JSON Schema, which Zod's
- * `.meta()` publishes) is typed as a word after the command instead, in the order the schema
- * names its fields: `<id>` where the field is required, `[id]` where it is not. A field whose
- * value is a yes/no or a string (`--accept-data-loss [targets]`) takes its flag alone for yes, or
- * a value.
- *
  * A command whose input schema publishes no fields takes none of this: given anyway, a flag would
  * be refused as unknown rather than taken and ignored. One whose schema publishes nothing to read
  * its fields from takes `--data` alone, its keys left for the schema to judge.
@@ -36,20 +30,8 @@ export const INPUT_FLAG_HELP = Object.freeze({
   field: (name: string): string => `Set "${name}" in the input`,
 });
 
-/**
- * The kinds of value a field flag takes: `switch-or-string` is a flag that may be given alone, for
- * yes, or with a value.
- */
-type FieldKind = "string" | "number" | "boolean" | "switch-or-string";
-
-/**
- * The JSON Schema keyword that marks a field as an argument, typed as a word after the command
- * rather than as a flag: set with Zod's `.meta({ [ARGUMENT_KEYWORD]: true })`. A vendor keyword,
- * which JSON Schema readers that do not know it pass over.
- *
- * @experimental
- */
-export const ARGUMENT_KEYWORD = "x-nextly-argument";
+/** The kinds of value a field flag takes. */
+type FieldKind = "string" | "number" | "boolean";
 
 /** What a command knows of its operation's input, from the schema's JSON Schema. */
 type InputShape =
@@ -62,11 +44,7 @@ type InputShape =
   | {
       readonly kind: "object";
       readonly fields: ReadonlyMap<string, FieldKind | undefined>;
-      /** Each field's own help line, where its schema describes it. */
-      readonly help: ReadonlyMap<string, string>;
       readonly open: boolean;
-      /** The fields typed as words after the command, in order, and whether each is required. */
-      readonly arguments: readonly { name: string; required: boolean }[];
     };
 
 /** The shared flags that are input, by the input field each one sets. */
@@ -96,8 +74,6 @@ interface CommandInput {
   readonly shape: InputShape;
   /** Each field flag's option attribute, by the field it sets. */
   readonly fieldFlags: ReadonlyMap<string, string>;
-  /** The fields its arguments set, in the order they are typed. */
-  readonly argumentFields: readonly string[];
 }
 
 const inputOfCommand = new WeakMap<Command, CommandInput>();
@@ -131,20 +107,9 @@ function inputJsonSchema(schema: unknown): Record<string, unknown> | undefined {
   }
 }
 
-/** Whether a field's JSON Schema `type` is a yes/no or a string, and nothing else. */
-function isSwitchOrString(type: unknown): boolean {
-  return (
-    Array.isArray(type) &&
-    type.length === 2 &&
-    type.includes("boolean") &&
-    type.includes("string")
-  );
-}
-
 /** The kind of value a field flag for `field` takes, or undefined where no flag carries it. */
 function fieldKind(field: unknown): FieldKind | undefined {
   if (!isRecord(field)) return undefined;
-  if (isSwitchOrString(field.type)) return "switch-or-string";
   switch (field.type) {
     case "string":
       return "string";
@@ -164,28 +129,14 @@ function inputShapeOf(input: unknown): InputShape {
   if (json === undefined || json.type !== "object") return { kind: "unknown" };
   const properties = isRecord(json.properties) ? json.properties : {};
   const fields = new Map<string, FieldKind | undefined>();
-  const help = new Map<string, string>();
   for (const [name, field] of Object.entries(properties)) {
     fields.set(name, fieldKind(field));
-    if (isRecord(field) && typeof field.description === "string") {
-      help.set(name, field.description);
-    }
   }
   const extra = json.additionalProperties;
-  const required = Array.isArray(json.required) ? json.required : [];
   return {
     kind: "object",
     fields,
-    help,
     open: extra !== undefined && extra !== false,
-    arguments: Object.entries(properties)
-      .filter(
-        ([, field]) =>
-          isRecord(field) &&
-          field[ARGUMENT_KEYWORD] === true &&
-          fieldKind(field) === "string"
-      )
-      .map(([name]) => ({ name, required: required.includes(name) })),
   };
 }
 
@@ -225,20 +176,10 @@ function numberValue(value: string): number {
   return parsed;
 }
 
-/**
- * The option for the field `name`'s flag, typed as its kind of value, with the field's own help
- * line where its schema describes it.
- */
-function fieldOption(
-  flag: string,
-  name: string,
-  kind: FieldKind,
-  described: string | undefined
-): Option {
-  const help = described ?? INPUT_FLAG_HELP.field(name);
-  if (kind === "boolean") return new Option(flag, help);
-  if (kind === "switch-or-string") return new Option(`${flag} [value]`, help);
-  const option = new Option(`${flag} <value>`, help);
+/** The option for the field `name`'s flag, typed as its kind of value. */
+function fieldOption(flag: string, name: string, kind: FieldKind): Option {
+  if (kind === "boolean") return new Option(flag, INPUT_FLAG_HELP.field(name));
+  const option = new Option(`${flag} <value>`, INPUT_FLAG_HELP.field(name));
   if (kind === "number") option.argParser(numberValue);
   return option;
 }
@@ -253,13 +194,10 @@ function addFieldFlags(
 ): Map<string, string> {
   const fieldFlags = new Map<string, string>();
   const taken = flagsTaken(command);
-  const typedAsWords = new Set(shape.arguments.map(each => each.name));
   for (const [name, kind] of shape.fields) {
-    // An argument is typed as a word, not a flag.
-    if (typedAsWords.has(name)) continue;
     const flag = flagFor(name);
     if (kind === undefined || flag === undefined || taken.has(flag)) continue;
-    const option = fieldOption(flag, name, kind, shape.help.get(name));
+    const option = fieldOption(flag, name, kind);
     command.addOption(option);
     taken.add(flag);
     fieldFlags.set(name, option.attributeName());
@@ -285,19 +223,7 @@ export function addInputFlags(
     shape.kind === "object" && !noFields
       ? addFieldFlags(command, shape)
       : new Map<string, string>();
-  const argumentFields = shape.kind === "object" ? shape.arguments : [];
-  for (const { name, required } of argumentFields) {
-    const word = name.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`);
-    command.argument(
-      required ? `<${word}>` : `[${word}]`,
-      INPUT_FLAG_HELP.field(name)
-    );
-  }
-  inputOfCommand.set(command, {
-    shape,
-    fieldFlags,
-    argumentFields: argumentFields.map(each => each.name),
-  });
+  inputOfCommand.set(command, { shape, fieldFlags });
 }
 
 /** The refusal of input given as it can't be taken: exit 1, nothing read. */
@@ -418,11 +344,6 @@ function flaggedInput(
     const value = typed(command, attribute);
     if (value !== undefined) flagged[field] = value;
   }
-  // Each argument typed, as Commander read it, in the order the fields are typed.
-  recorded?.argumentFields.forEach((field, at) => {
-    const value: unknown = command.processedArgs[at];
-    if (value !== undefined) flagged[field] = value;
-  });
   return flagged;
 }
 

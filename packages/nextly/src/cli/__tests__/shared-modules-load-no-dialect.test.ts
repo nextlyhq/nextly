@@ -49,6 +49,7 @@ describe("a command that needs no dialect before it connects", () => {
     "add",
     "clear-plaintext-passwords",
     "create-admin",
+    "events",
     "generate-manifest",
     "generate-types",
     "generate-widget",
@@ -61,6 +62,7 @@ describe("a command that needs no dialect before it connects", () => {
     "repair-columns",
     "setup-token",
     "upgrade",
+    "webhooks-prune",
     "workflow-stranded",
   ])("loads none: %s", async name => {
     expect(await coresOf(`cli/commands/${name}.ts`)).toEqual({});

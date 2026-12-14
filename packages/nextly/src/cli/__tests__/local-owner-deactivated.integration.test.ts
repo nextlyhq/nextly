@@ -33,12 +33,7 @@ import {
   ownerKey,
   writeOwnerChoice,
 } from "../local-owner/choice-store";
-import {
-  beginLocalOwnerRun,
-  runActingPerson,
-  runGateAnswer,
-} from "../local-owner/setup-only";
-import { localCaller } from "../../operations/run/local-door";
+import { beginLocalOwnerRun, runActingPerson } from "../local-owner/setup-only";
 import { createProgram } from "../program";
 import { createLogger } from "../utils/logger";
 import {
@@ -121,15 +116,6 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
  * `workflow:stranded`'s gate at its first connection: the person it acts as, or the exit code
  * and what it printed.
  */
-/** Who the run path asks as, from the gate's answer, as a built command's run asks it. */
-function caller(n: TestNextly) {
-  const asked = localCaller(adapterOf(n), runGateAnswer(), {});
-  if (asked.kind !== "person") {
-    throw new Error(`the gate settled no person: ${asked.kind}`);
-  }
-  return asked;
-}
-
 async function gate(n: TestNextly, words = ["workflow:stranded"]) {
   const { holdToLocalPerson } = await import("../local-owner/gate");
   // The run reads no `--cwd`: the choice comes from where the connection is made.
@@ -228,27 +214,27 @@ describe.each(getConfiguredTestDialects())(
         await role(n, "event-editor", [["read", "media"]])
       );
 
-      // The administrator may delete media, as every permission.
-      expect(await gate(n, ["media", "remove-sizes"])).toMatchObject({
+      // The administrator manages background work, as every permission.
+      expect(await gate(n, ["events", "report"])).toMatchObject({
         code: 0,
         person: "ada@example.test",
       });
 
       await choose("ed");
-      const refused = await gate(n, ["media", "remove-sizes"]);
+      const refused = await gate(n, ["events", "report"]);
       expect(refused.code).toBe(2);
       expect(refused.printed).toContain("ACTING_PERSON_NOT_PERMITTED");
       expect(refused.printed).toContain(
-        "Ed may not run `nextly media remove-sizes` here: it needs `delete-media`."
+        "Ed may not run `nextly events report` here: it needs `manage-background-jobs`."
       );
       expect(runActingPerson()).toBeUndefined();
 
       await giveRole(
         n,
         "ed",
-        await role(n, "media-remover", [["delete", "media"]])
+        await role(n, "job-runner", [["manage", "background-jobs"]])
       );
-      expect(await gate(n, ["media", "remove-sizes"])).toMatchObject({
+      expect(await gate(n, ["events", "report"])).toMatchObject({
         code: 0,
         person: "ed@example.test",
       });
@@ -262,10 +248,10 @@ describe.each(getConfiguredTestDialects())(
       await choose("ed");
 
       // Ed holds no role: the chosen project's database is never reached as the administrator.
-      const refused = await gate(n, ["media", "remove-sizes"]);
+      const refused = await gate(n, ["events", "report"]);
       expect(refused.code).toBe(2);
       expect(refused.printed).toContain(
-        "Ed may not run `nextly media remove-sizes`"
+        "Ed may not run `nextly events report`"
       );
     });
 
@@ -337,43 +323,32 @@ describe.each(getConfiguredTestDialects())(
       expect(refused.printed).toContain("super-admin role");
     });
 
-    // A command built from the operation list is held to its operation's permission by the run
-    // path, as the person the gate settled: asked of that person here as the run path asks it.
-    it.each([
-      [
-        ["webhooks", "prune"],
-        "update-webhooks",
-        ["delete", "webhooks"],
-        ["update", "webhooks"],
-      ],
-      [
-        ["events", "list"],
-        "manage-background-jobs",
-        ["read", "media"],
-        ["manage", "background-jobs"],
-      ],
-    ] as const)(
-      "holds %j to the permission the admin asks for the same work: %s",
-      async (words, permission, without, granted) => {
-        const n = await boot(dialect);
-        await account(n, "ada", "Ada", minute(1));
-        await makeSuperAdmin(n, "ada");
-        await account(n, "ed", "Ed", minute(2));
-        await giveRole(n, "ed", await role(n, "short", [[...without]]));
-        await choose("ed");
+    it("holds webhooks:prune to the grant the admin's drain asks: update-webhooks", async () => {
+      const n = await boot(dialect);
+      await account(n, "ada", "Ada", minute(1));
+      await makeSuperAdmin(n, "ada");
+      await account(n, "ed", "Ed", minute(2));
+      await giveRole(
+        n,
+        "ed",
+        await role(n, "webhook-remover", [["delete", "webhooks"]])
+      );
+      await choose("ed");
 
-        // The gate lets Ed through: what the work needs is the operation's to ask.
-        expect(await gate(n, [...words])).toMatchObject({
-          code: 0,
-          person: "ed@example.test",
-        });
-        expect(await caller(n).holds(permission)).toBe(false);
+      const refused = await gate(n, ["webhooks:prune"]);
+      expect(refused.code).toBe(2);
+      expect(refused.printed).toContain("it needs `update-webhooks`");
 
-        await giveRole(n, "ed", await role(n, "granted", [[...granted]]));
-        expect(await gate(n, [...words])).toMatchObject({ code: 0 });
-        expect(await caller(n).holds(permission)).toBe(true);
-      }
-    );
+      await giveRole(
+        n,
+        "ed",
+        await role(n, "webhook-keeper", [["update", "webhooks"]])
+      );
+      expect(await gate(n, ["webhooks:prune"])).toMatchObject({
+        code: 0,
+        person: "ed@example.test",
+      });
+    });
 
     it("refuses media reindex-usage at its first connection, before it boots the services, without update-media", async () => {
       const n = await boot(dialect);

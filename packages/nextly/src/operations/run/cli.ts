@@ -54,7 +54,6 @@ import {
 import { reportCliError } from "../../cli/errors/report";
 import {
   isGateRefusal,
-  runConsentRefusal,
   runGateAnswer,
   throwGateRefusals,
 } from "../../cli/local-owner/setup-only";
@@ -366,8 +365,13 @@ async function siteOutcome(
     // changes anything, and the refused run still reaches the run path, which refuses it the
     // same way and records it in the Activity log.
     const planOnly = readOnly || refused !== undefined;
-    const outcome = withConsentRefusal(
-      await bootedFor(operation, loaded, adapter, globals, planOnly, ask)
+    const outcome = await bootedFor(
+      operation,
+      loaded,
+      adapter,
+      globals,
+      planOnly,
+      ask
     );
     if (outcome.plan !== undefined) keepPlan(outcome.plan);
     return renderedOutcome(outcome, runTarget(door), actor);
@@ -415,17 +419,6 @@ async function projectOutcome(
       target,
     };
   }
-}
-
-/**
- * `outcome`, read as a refusal (exit 2) where the run ended on the refusal of a consent to delete
- * data the person may not give (`runConsentRefusal`): what must be allowed first is named, as for
- * a missing permission. A consent declined at the terminal stays a run that could not run (1).
- */
-function withConsentRefusal(outcome: OperationRunOutcome): OperationRunOutcome {
-  const refusal = runConsentRefusal();
-  if (refusal === undefined || outcome.error !== refusal) return outcome;
-  return { ...outcome, status: "refused", exitCode: RUN_EXIT_CODES.refused };
 }
 
 /**
