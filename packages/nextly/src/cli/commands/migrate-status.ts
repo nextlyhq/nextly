@@ -81,6 +81,7 @@ import { marksNoTransaction } from "../../domains/schema/migrate/split-sql";
 import { inReadSnapshot } from "../../domains/schema/pipeline/read-snapshot";
 import {
   describeHolder,
+  observeFieldGroupLock,
   readSchemaLockState,
   type SchemaLockReading,
 } from "../../domains/schema/pipeline/schema-lock";
@@ -327,9 +328,10 @@ function endIfNothingToCheckOfPlugin(
  * The first read of the schema lock, and the migration files and ledger the verdict is judged
  * from, in one read-only snapshot (`inReadSnapshot`), so the lock and the ledger are of one moment:
  * a run that takes the lock and writes part of its record while the check reads is either seen
- * holding the lock or not seen at all, never judged from its part-written record.
+ * holding the lock or not seen at all, never judged from its part-written record. The field-group
+ * lock, which only an earlier version's run holds alone, is read just before the snapshot begins.
  */
-function readInOneSnapshot(args: {
+async function readInOneSnapshot(args: {
   database: DrizzleAdapter;
   dialect: SupportedDialect;
   options: ResolvedMigrateStatusOptions;
@@ -342,9 +344,11 @@ function readInOneSnapshot(args: {
 }) {
   const { database, dialect, options, logger, configResult, migrationsDir } =
     args;
+  // Read before the snapshot begins, on a connection of its own (`readSchemaLockState`).
+  const fieldGroup = await observeFieldGroupLock(database);
   return inReadSnapshot(database, async reads => {
     const heldAtStart = runInProgress(
-      await readSchemaLockState(database, reads),
+      await readSchemaLockState(database, { reads, fieldGroup }),
       options,
       logger,
       args.told

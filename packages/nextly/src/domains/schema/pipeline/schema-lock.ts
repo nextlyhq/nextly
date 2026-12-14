@@ -83,6 +83,7 @@ import {
   observeMigrationLock,
   releaseMigrationClaim,
   withMigrationSession,
+  type LockObservation,
   type MigrationSession,
 } from "../../field-groups/migration/session";
 import { busyTableBounds, type BusyTableBounds } from "../busy-table/bounds";
@@ -2655,16 +2656,22 @@ type LockReads = Pick<SnapshotReads, "queryStatement">;
  * held; otherwise any lock that could not be read makes it unknown. The answer can be stale the
  * moment it is read; a run that acts on it takes the lock instead.
  *
- * `reads`, given, is where the lock rows are read: a read-only snapshot's (`inReadSnapshot`), so
- * that what the lock says and what the ledger says are of the same moment. MySQL's named locks
- * are the server's, not rows, and are read as they are now wherever they are asked.
+ * Read inside a read-only snapshot (`inReadSnapshot`), `reads` is the snapshot's, so that what the
+ * lock says and what the ledger says are of the same moment, and `fieldGroup` is the field-group
+ * lock as `observeFieldGroupLock` read it just before the snapshot began. Only an earlier version's
+ * run holds that lock alone (a run of this one takes it inside the schema lock, whose row the
+ * snapshot reads), so, like MySQL's named locks, which are the server's and not rows, it is read
+ * as it is around the snapshot rather than in it: its own read takes a connection of its own,
+ * which inside the snapshot would be a second connection beside the snapshot's.
  */
 export async function readSchemaLockState(
   adapter: DrizzleAdapter,
-  reads: LockReads = adapter
+  inSnapshot?: { reads: LockReads; fieldGroup: LockObservation }
 ): Promise<SchemaLockReading> {
   const dialect = adapter.getCapabilities().dialect;
-  const observed = await observeMigrationLock(adapter, dialect);
+  const reads = inSnapshot?.reads ?? adapter;
+  const observed =
+    inSnapshot?.fieldGroup ?? (await observeFieldGroupLock(adapter));
   const readings = [
     await readOneLock("the schema lock", () =>
       readSchemaRowHolder(reads, dialect)
@@ -2692,6 +2699,16 @@ export async function readSchemaLockState(
   return unreadable.length === 0
     ? { state: "free" }
     : { state: "unknown", reason: unreadable.join("; ") };
+}
+
+/**
+ * The field-group lock as it is now, read on a connection of its own: the earlier lock
+ * `readSchemaLockState` reports, read by its caller before a snapshot begins.
+ */
+export function observeFieldGroupLock(
+  adapter: DrizzleAdapter
+): Promise<LockObservation> {
+  return observeMigrationLock(adapter, adapter.getCapabilities().dialect);
 }
 
 /** The schema lock's row while a claim on it is live; a table never created holds nothing. */
