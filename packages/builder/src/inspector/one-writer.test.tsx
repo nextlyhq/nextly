@@ -269,8 +269,8 @@ const SHORTCUTS: Readonly<Record<string, readonly string[]>> = {
   ],
   // A Section's Full screen over its Min height (block-shortcuts-field.test.tsx).
   "shortcut:fullScreen": ["min-height"],
-  // A Section's Padding presets over its padding, "Custom" while a side holds
-  // its own (section-padding-fields.test.tsx).
+  // A Section's Padding presets over its padding, read by name on the
+  // Padding rows, where Reset takes the preset off (spacing-box-fields.test.tsx).
   paddingPreset: [
     "padding-block-start",
     "padding-block-end",

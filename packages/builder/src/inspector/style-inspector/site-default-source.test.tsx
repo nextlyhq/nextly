@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 
 /**
- * Where a new Section's padding comes from, in the Style tab: "Site default:
- * Section spacing" under the spacing box, each padding side named by the
- * variable it reads, and nothing of the kind on a new Box, whose padding is
- * 0. The cascade is the one the canvas compiles, from the core blocks.
+ * Where a new Section's padding comes from, in the Style tab: each padding
+ * row reads "Normal · site default", by the step its variable is rather than
+ * its CSS, a stored preset reads as the block's own step, and a new Box,
+ * whose padding is 0, reads "None · default". The cascade is the one the
+ * canvas compiles, from the core blocks.
  *
  * @module site-default-source.test
  */
@@ -116,39 +117,22 @@ function styleTab(page: BlockDocument): HTMLElement {
   const spacing = screen.getByRole("button", { name: /^Spacing/ });
   if (spacing.getAttribute("aria-expanded") !== "true")
     fireEvent.click(spacing);
-  const box = document.querySelector(".nx-spacing-box");
-  if (!(box instanceof HTMLElement)) throw new Error("no spacing box drawn");
-  return box;
+  const rows = document.querySelector('[data-spacing-rows="padding"]');
+  if (!(rows instanceof HTMLElement)) throw new Error("no padding rows drawn");
+  return rows;
 }
 
-/** What a padding side shows, by the name on its label: "Padding top". */
-function sideText(box: HTMLElement, name: string): string {
-  const label = [
-    ...box.querySelectorAll(".nx-style-inspector__field-label-text"),
-  ].find(each => each.textContent === name)?.parentElement;
-  const button = box.querySelector(
-    `[aria-labelledby^="${label?.id ?? "none"} "]`
-  );
-  if (button === null) throw new Error(`no side labelled ${name}`);
-  return button.querySelector(".nx-spacing-side__text")?.textContent ?? "";
+/** What a padding row shows, by its whole name: "Padding top & bottom". */
+function rowText(name: string): string {
+  return screen.getByRole("combobox", { name }).textContent ?? "";
 }
 
 describe("a new Section's padding in the Style tab", () => {
-  it('says it comes from "Site default: Section spacing", once, under the box', () => {
-    const box = styleTab(inserted("core/section"));
-    const line = box.querySelectorAll("[data-site-default]");
-    expect([...line].map(each => each.textContent)).toEqual([
-      "Site default: Section spacing",
-    ]);
-  });
-
-  it("names each side by the variable it reads, rather than by its CSS", () => {
-    const box = styleTab(inserted("core/section"));
-    expect(sideText(box, "Padding top")).toBe(
-      "Section padding (top and bottom)"
-    );
-    expect(sideText(box, "Padding left")).toBe("Section padding (sides)");
-    expect(box.textContent).not.toContain("var(");
+  it('reads "Normal · site default" on each row, by its step rather than its CSS', () => {
+    const rows = styleTab(inserted("core/section"));
+    expect(rowText("Padding top & bottom")).toBe("Normal · site default");
+    expect(rowText("Padding sides")).toBe("Normal · site default");
+    expect(rows.textContent).not.toContain("var(");
   });
 });
 
@@ -164,44 +148,27 @@ describe("a Compact or Roomy Section's padding in the Style tab", () => {
   }
 
   it.each([
-    ["compact", "Section padding, compact"],
-    ["roomy", "Section padding, roomy"],
+    ["compact", "Compact"],
+    ["roomy", "Roomy"],
   ] as const)(
-    "names each %s side by its preset's variable, from the site's section spacing",
+    "reads the %s preset as the block's own step on each row",
     (name, words) => {
-      const box = styleTab(preset(name));
-      expect(sideText(box, "Padding top")).toBe(`${words} (top and bottom)`);
-      expect(sideText(box, "Padding left")).toBe(`${words} (sides)`);
+      const rows = styleTab(preset(name));
+      expect(rowText("Padding top & bottom")).toBe(words);
+      expect(rowText("Padding sides")).toBe(words);
       expect(
-        [...box.querySelectorAll("[data-site-default]")].map(
-          each => each.textContent
-        )
-      ).toEqual(["Site default: Section spacing"]);
-      expect(box.textContent).not.toContain("var(");
+        rows.querySelectorAll('[aria-label="Set on this block"]')
+      ).toHaveLength(2);
+      expect(rows.textContent).not.toContain("var(");
     }
   );
 });
 
-describe("a new Section's padding side", () => {
-  it('names its source "site default" in brief, and in full as its tag\'s name', () => {
-    const box = styleTab(inserted("core/section"));
-    const sides = box.querySelectorAll('[data-property="padding"] [data-side]');
-    expect(sides).toHaveLength(4);
-    for (const side of sides) {
-      const tag = side.querySelector("[data-source-tag]");
-      expect(tag?.textContent).toBe("site default");
-      expect(tag?.getAttribute("aria-label")).toBe(
-        "Comes from Site default: Section spacing"
-      );
-    }
-  });
-});
-
 describe("a new Box's padding in the Style tab", () => {
-  it("is 0, with no site default named", () => {
-    const box = styleTab(inserted("core/box"));
-    expect(box.querySelector("[data-site-default]")).toBeNull();
-    expect(sideText(box, "Padding top")).toBe("–");
+  it("is no space, from the default, with no site default named", () => {
+    const rows = styleTab(inserted("core/box"));
+    expect(rowText("Padding top & bottom")).toBe("None · default");
+    expect(rows.textContent).not.toContain("site default");
   });
 });
 

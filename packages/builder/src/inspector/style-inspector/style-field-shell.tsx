@@ -56,8 +56,7 @@ import {
   type RenderedLengthsValue,
 } from "./rendered-lengths";
 import type { SourceTagWords } from "./source-tag";
-import { CompactSides, fieldDescribedBy, sideKeysFor } from "./spacing-box";
-import { SpacingSide } from "./spacing-side";
+import { CompactSides, sideKeysFor } from "./spacing-box";
 import { commitsFor, partnerColour } from "./style-colour-field";
 import {
   ControlOrFont,
@@ -78,7 +77,6 @@ import {
   ProvenanceDot,
   sourceWords,
 } from "./style-provenance-indicators";
-import { editableText } from "./style-text-field";
 import { labelFocusOnly } from "./style-value-fields";
 import { lineHeightPairFor, TypeSizeLineHint } from "./type-size-pair";
 
@@ -390,26 +388,18 @@ export function StyleControlField({
   );
   const inherited = shownInBox(plain);
 
-  // A spacing-box side resets by key: see `sideKeysFor`.
+  // A side drawn compact resets by key: see `sideKeysFor`.
   const inBox = React.useContext(CompactSides);
-  const { asSide, readOnly } = fieldSurface(
-    inBox && side !== undefined,
-    control,
-    stored,
-    clearOnly
-  );
+  const readOnly = showsNoField(control, stored, clearOnly);
   // A site variable reaching the field, shown by its value, painted, and by
-  // its name on the tag, never as the code that reads it. A spacing-box side
-  // names the variable it shows itself.
-  const variable = asSide
-    ? undefined
-    : inheritedVariable(
-        inherited,
-        control.leaf,
-        tokens,
-        tokenPrefix,
-        activeTokenMode(prefersDark)
-      );
+  // its name on the tag, never as the code that reads it.
+  const variable = inheritedVariable(
+    inherited,
+    control.leaf,
+    tokens,
+    tokenPrefix,
+    activeTokenMode(prefersDark)
+  );
   const inheritedValue = variable?.value ?? inherited;
   // A colour field names the variable itself ("Primary", grayed, its swatch
   // painted), so its tag says only where the value comes from.
@@ -496,13 +486,11 @@ export function StyleControlField({
                         {/* Several paths in one edit, for a control that sets more than its own. */}
                         <InheritedFontVariable.Provider value={variable}>
                           <FieldPathWrites.Provider value={writes.commitPaths}>
-                            <FieldValue
-                              asSide={asSide}
+                            <ControlOrFont
                               id={id}
                               labelledBy={labelId}
                               control={control}
                               stored={stored}
-                              inherited={inheritedValue}
                               actionName={actionName}
                               clearOnly={clearOnly}
                               tokens={tokens}
@@ -511,8 +499,6 @@ export function StyleControlField({
                               obscuredBy={obscuredBy}
                               describedBy={describedBy}
                               onCommit={commit}
-                              onCommitSides={writes.commitSides}
-                              refusal={issue}
                             />
                           </FieldPathWrites.Provider>
                         </InheritedFontVariable.Provider>
@@ -568,71 +554,6 @@ export function StyleControlField({
       </FieldNamesId.Provider>
     </OptionWrites.Provider>
   );
-}
-
-/**
- * A field's value: a spacing-box side's button, or the control its leaf
- * resolves to.
- */
-function FieldValue({
-  asSide,
-  inherited,
-  refusal,
-  onCommitSides,
-  ...control
-}: Parameters<typeof ControlOrFont>[0] & {
-  refusal: string | null;
-  /** Drawn as a side of the spacing box: see {@link drawnAsSide}. */
-  asSide: boolean;
-  inherited: string | undefined;
-  onCommitSides: React.ComponentProps<typeof SpacingSide>["onCommitSides"];
-}): React.JSX.Element {
-  if (!asSide) return <ControlOrFont {...control} />;
-  return (
-    <SpacingSide
-      id={control.id}
-      labelledBy={control.labelledBy}
-      name={control.actionName}
-      control={control.control}
-      stored={control.stored}
-      inherited={inherited}
-      tokens={control.tokens}
-      describedBy={fieldDescribedBy(control.describedBy, true, control.id)}
-      onCommit={control.onCommit}
-      onCommitSides={onCommitSides}
-      refusal={refusal}
-    />
-  );
-}
-
-/**
- * How a field is drawn: in the spacing box, a side whose value it can show is
- * a button that opens the side's popover, which edits a variable it holds as
- * readily as a number; otherwise read-only where no field can show its value.
- */
-function fieldSurface(
-  inSpacingBox: boolean,
-  control: StyleControl,
-  stored: StyleValue | undefined,
-  clearOnly: boolean
-): { asSide: boolean; readOnly: boolean } {
-  if (inSpacingBox && drawnAsSide(control, stored, clearOnly)) {
-    return { asSide: true, readOnly: false };
-  }
-  return { asSide: false, readOnly: showsNoField(control, stored, clearOnly) };
-}
-
-/**
- * Whether a spacing-box side is drawn as its button: a length it can show,
- * a number or a variable. A value it can only remove keeps its own surface.
- */
-function drawnAsSide(
-  control: StyleControl,
-  stored: StyleValue | undefined,
-  clearOnly: boolean
-): boolean {
-  if (clearOnly || control.leaf.kind !== "dimension") return false;
-  return isTokenRef(stored) || editableText(control, stored) !== undefined;
 }
 
 /**

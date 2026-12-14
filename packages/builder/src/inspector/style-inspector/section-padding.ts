@@ -1,114 +1,72 @@
 /**
- * A Section's Padding as Compact, Normal or Roomy: what it reads as, and the
- * one op a choice makes.
+ * A Section's stored padding preset, as the Padding rows read it: the
+ * preset is one of the block's own settings (`paddingPreset`), so a side it
+ * pads is a value set on the block, with a dot and Reset like any other.
  *
- * The preset is one of the block's own settings (`paddingPreset`), and
- * Normal is the setting left out, so a Section that never picks one stores
- * nothing new. "Custom" is never stored: it is read back while any side of
- * the block's padding holds a value of its own, on any device or state,
- * since that value is what the browser shows there. Choosing a preset clears
- * those values in the same op that sets it, so one undo brings both back.
+ * What a stored preset means does not change here: the page compile pads
+ * the block from the preset's pair of the site's spacing variables, as it
+ * always has, and a side the author sets wins over it. Normal is the
+ * setting left out, so a Section that never picked one stores nothing.
  *
  * @module section-padding
  */
 import {
+  BASE_BREAKPOINT,
   PADDING_PRESET_PROP,
+  PADDING_PRESETS,
   type BlockNode,
-  type NodeStyles,
+  type PaddingPreset,
+  type StyleValue,
 } from "@nextlyhq/blocks-engine";
 
+import { chainedStyleOp } from "../../canvas/columns-layout";
 import type { BuilderOp } from "../../op-vocabulary";
 
-/** The choices, in the order they are drawn. */
-export const PADDING_CHOICES = ["compact", "normal", "roomy"] as const;
-
-/** One of {@link PADDING_CHOICES}. */
-export type PaddingChoice = (typeof PADDING_CHOICES)[number];
-
-/** Each choice in the words drawn on it. */
-export const PADDING_LABELS: Readonly<Record<PaddingChoice, string>> = {
-  compact: "Compact",
-  normal: "Normal",
-  roomy: "Roomy",
-};
-
-/** A record a walk may read keys from. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** Whether any device of any state of these styles holds its own padding. */
-function holdsOwnPadding(styles: NodeStyles | undefined): boolean {
-  if (!isRecord(styles)) return false;
-  return Object.values(styles).some(
-    byBreakpoint =>
-      isRecord(byBreakpoint) &&
-      Object.values(byBreakpoint).some(
-        values => isRecord(values) && Object.hasOwn(values, "padding")
-      )
-  );
-}
-
-/** The preset a node stores, read as a choice: Normal for none. */
-function storedChoice(node: BlockNode): PaddingChoice {
+/** The preset a node stores, or `undefined` for none (Normal). */
+export function storedPreset(node: BlockNode): PaddingPreset | undefined {
   const stored = node.props[PADDING_PRESET_PROP];
-  return stored === "compact" || stored === "roomy" ? stored : "normal";
+  return stored === "compact" || stored === "roomy" ? stored : undefined;
 }
 
-/** What a Section's Padding reads as: a choice, or `"custom"`. */
-export function paddingReading(node: BlockNode): PaddingChoice | "custom" {
-  return holdsOwnPadding(node.styles) ? "custom" : storedChoice(node);
-}
-
-/** The styles with every padding taken out, pruning what empties. */
-function withoutPadding(styles: NodeStyles): NodeStyles {
-  const states: Record<string, unknown> = {};
-  for (const [state, byBreakpoint] of Object.entries(styles)) {
-    if (!isRecord(byBreakpoint)) {
-      states[state] = byBreakpoint;
-      continue;
-    }
-    const kept: Record<string, unknown> = {};
-    for (const [breakpoint, values] of Object.entries(byBreakpoint)) {
-      if (!isRecord(values)) {
-        kept[breakpoint] = values;
-        continue;
-      }
-      const { padding: _padding, ...rest } = values;
-      if (Object.keys(rest).length > 0) kept[breakpoint] = rest;
-    }
-    if (Object.keys(kept).length > 0) states[state] = kept;
-  }
-  return states;
-}
-
-/** The props with the preset set, or taken out for Normal. */
-function propsFor(
-  node: BlockNode,
-  choice: PaddingChoice
-): Record<string, unknown> {
-  const { [PADDING_PRESET_PROP]: _old, ...rest } = node.props;
-  return choice === "normal"
-    ? rest
-    : { ...rest, [PADDING_PRESET_PROP]: choice };
+/** The variable a preset pads one side from: above and below, or beside. */
+export function presetToken(
+  preset: PaddingPreset,
+  blockSide: boolean
+): StyleValue {
+  return { $token: PADDING_PRESETS[preset][blockSide ? "blocks" : "sides"] };
 }
 
 /**
- * The one op choosing a preset makes: the preset set (or, for Normal, taken
- * out) and every padding of the block's own cleared, or `null` when the block
- * already reads as that choice.
+ * The one op a Reset of sides the preset pads makes: the preset taken out,
+ * and each side it still pads elsewhere (`kept`, outside the row being
+ * reset) given the preset's variable as its own, so those sides draw as
+ * they did. One op, so one undo brings the preset back whole. `null` for a
+ * node that stores no preset.
  */
-export function planPadding(
+export function planPresetReset(
   node: BlockNode,
-  choice: PaddingChoice
+  kept: readonly (readonly string[])[]
 ): BuilderOp | null {
-  if (paddingReading(node) === choice) return null;
-  const props = propsFor(node, choice);
-  if (!holdsOwnPadding(node.styles)) {
-    return { kind: "update", id: node.id, patch: { props } };
+  const preset = storedPreset(node);
+  if (preset === undefined) return null;
+  const { [PADDING_PRESET_PROP]: _preset, ...props } = node.props;
+  const styled = chainedStyleOp(
+    node,
+    kept.map(path => ({
+      address: {
+        state: "base",
+        breakpoint: BASE_BREAKPOINT,
+        property: "padding",
+        path,
+      },
+      value: presetToken(preset, (path[0] ?? "").startsWith("block")),
+    }))
+  );
+  if (styled?.kind === "update" && styled.patch !== undefined) {
+    return {
+      ...styled,
+      patch: { ...styled.patch, props },
+    };
   }
-  const styles = withoutPadding(node.styles as NodeStyles);
-  return Object.keys(styles).length > 0
-    ? { kind: "update", id: node.id, patch: { props, styles } }
-    : { kind: "update", id: node.id, patch: { props }, unset: ["styles"] };
+  return { kind: "update", id: node.id, patch: { props } };
 }

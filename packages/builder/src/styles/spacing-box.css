@@ -191,167 +191,174 @@
  * one wins on order alone.
  */
 /*
- * The spacing section's box model, as the design draws it: margin the outer
- * ring (dashed), padding the inner (solid, on the raised surface), the element
- * an empty cell in the middle, each ring captioned at its corner.
- *
- * The rings are the side boxes above with a ring named, so they keep the
- * edited element's axes and place each side by which side it is. The margin
- * ring's middle column is wide enough to hold the padding ring, and its own
- * centre marker gives way to it.
+ * Padding and Margin in Style › Spacing, each as its rows: the property's
+ * name with "Set each side" or "Link sides" at its end, then a row per pair
+ * of sides (or per side), each its name and the picker of the site's named
+ * steps, with a dot and Reset beside a value set on the block. Words are
+ * never cut short: a row is as wide as the panel.
  */
-.nx-style-inspector__side-box[data-ring] {
-  position: relative;
+.nx-spacing-rows {
+  display: grid;
   gap: 0.25rem;
-  padding: 1.25rem 0.375rem 0.375rem;
-  border-radius: var(--radius-md);
+  padding-block: 0.5rem 0.25rem;
+  border-block-start: 1px solid var(--nx-builder-border);
 }
 
-/*
- * Both rings' side cells are 3.3rem, which a seven-character value
- * ("0.95rem") fits at 12px: the margin ring's centre is the padding ring at
- * its own width, the padding ring's a small square, so the box's width goes
- * to the sides.
- */
-.nx-style-inspector__side-box[data-ring="margin"] {
-  grid-template-columns: minmax(3.3rem, 1fr) auto minmax(3.3rem, 1fr);
-  border: 1px dashed var(--nx-builder-border);
+.nx-spacing-rows:first-child {
+  border-block-start: 0;
 }
 
-.nx-style-inspector__side-box[data-ring="margin"]::before {
-  display: none;
+.nx-spacing-rows__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-block-size: 2rem;
 }
 
-.nx-style-inspector__side-box[data-ring="padding"] {
-  grid-template-columns: minmax(3.3rem, 1fr) minmax(1rem, auto) minmax(
-      3.3rem,
-      1fr
-    );
-  border: 1px solid var(--nx-builder-border);
-  background: var(--nx-builder-surface-raised);
+.nx-spacing-rows__name {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--nx-foreground);
 }
 
-.nx-spacing-box__centre {
-  grid-area: 2 / 2;
-  min-inline-size: 0;
-}
-
-.nx-spacing-box__caption {
-  position: absolute;
-  inset-block-start: 0.25rem;
-  inset-inline-start: 0.5rem;
+.nx-spacing-rows__link {
+  padding: 0.375rem 0.25rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--nx-primary);
+  font: inherit;
   font-size: var(--text-xs);
-  line-height: 1;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.nx-spacing-rows__link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.nx-spacing-rows__link:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 2px;
+}
+
+.nx-spacing-rows__link:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+/* The line under the rows saying how the top's value grows with the screen. */
+.nx-spacing-rows__grows {
+  margin: 0.25rem 0 0.5rem;
+  font-size: var(--text-xs);
   color: var(--nx-muted-foreground);
 }
 
-/*
- * A side as a value, not a form: the number centred in a small field, no
- * label drawn (each side is named for assistive technology), and its reset or
- * jump action shown only while the side is being edited, over what is below
- * it, so eight sides fit a panel's width.
- */
-.nx-spacing-box .nx-inspector__field {
-  position: relative;
-  /* One width for every side, wherever its column is wide. */
-  justify-self: center;
-  inline-size: 100%;
-  max-inline-size: 3.5rem;
+.nx-spacing-row {
+  display: grid;
+  grid-template-columns: 5.75rem minmax(0, 1fr);
+  align-items: center;
+  column-gap: 0.5rem;
 }
 
-/* As specific as a style row's reset, which is drawn at the row's end. */
-.nx-spacing-box .nx-inspector__field > .nx-style-inspector__breakpoint-action {
-  display: none;
+.nx-spacing-row__label {
+  font-size: var(--text-xs);
+  color: var(--nx-muted-foreground);
 }
 
-/*
- * A side's reset or jump action, and a refusal of what was typed, drawn over
- * the box below the side rather than inside its 3.5rem: inside, a sentence
- * turned into a tall column and pushed the rings apart. Bounded to a width the
- * inspector holds, wrapping within it, and opened toward the inspector's
- * middle from a side at its inline end, so neither runs off the panel.
- */
-.nx-spacing-box
-  .nx-inspector__field:focus-within
-  .nx-style-inspector__breakpoint-action,
-.nx-spacing-box .nx-inspector__error {
+.nx-spacing-row__line {
   display: flex;
-  position: absolute;
-  z-index: 2;
-  inset-block-start: 100%;
-  inset-inline-start: 0;
-  inline-size: max-content;
-  max-inline-size: 12rem;
-  margin: 0.25rem 0 0;
-  padding: 0.25rem 0.5rem;
-  white-space: normal;
-  border: 1px solid var(--nx-builder-border);
-  border-radius: var(--radius-sm);
-  background: var(--nx-popover);
-  color: var(--nx-popover-foreground);
-  box-shadow: var(--shadow-md);
-}
-
-/*
- * A side whose value is stored here and shadowed by another tier offers both
- * a reset and a jump, each in the overlay below the side: the jump drops
- * below the reset rather than painting over it at the same inset.
- */
-.nx-spacing-box
-  .nx-inspector__field:has(> [data-action="reset"])
-  > [data-action="jump"] {
-  inset-block-start: calc(100% + 2.5rem);
-}
-
-.nx-spacing-box [data-side="inlineEnd"] .nx-style-inspector__breakpoint-action,
-.nx-spacing-box [data-side="inlineEnd"] .nx-inspector__error {
-  inset-inline-start: auto;
-  inset-inline-end: 0;
-}
-
-/*
- * A token, or a value no control here edits, as a side of the box: its name
- * cut to the side's width, and its Clear shown over the box while the side is
- * pointed at or focused, as the side's other actions are. Faded rather than
- * hidden, so Clear stays in the tab order and reveals itself when reached.
- */
-.nx-spacing-box .nx-style-inspector__token {
+  align-items: center;
+  gap: 0.25rem;
   min-inline-size: 0;
-  flex-wrap: nowrap;
 }
 
-.nx-spacing-box .nx-style-inspector__token > span {
+/* The picker, with the dot drawn inside it, before its arrow. */
+.nx-spacing-row__pick {
+  position: relative;
+  flex: 1;
   min-inline-size: 0;
+}
+
+.nx-spacing-row__picker {
+  inline-size: 100%;
+  justify-content: space-between;
+  /* Room for the dot before the arrow. */
+  padding-inline-end: 2.25rem;
+}
+
+.nx-spacing-row__value {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.nx-spacing-box .nx-style-inspector__token > button {
+/* The value in force, not the block's own: greyed. */
+.nx-spacing-row__picker[data-inherited] .nx-spacing-row__value {
+  color: var(--nx-muted-foreground);
+}
+
+.nx-spacing-row__dot {
   position: absolute;
-  z-index: 2;
-  /* Flush with the side, no gap: a pointer moving down to Clear stays over
-     the field the whole way, so its hover holds and Clear stays shown. */
-  inset-block-start: 100%;
-  inset-inline-start: 0;
-  margin: 0;
-  opacity: 0;
+  inset-block-start: 50%;
+  inset-inline-end: 1.75rem;
+  inline-size: 0.4375rem;
+  block-size: 0.4375rem;
+  border-radius: 50%;
+  background-color: var(--nx-chart-2);
+  transform: translateY(-50%);
   pointer-events: none;
-  background: var(--nx-popover);
-  box-shadow: var(--shadow-md);
 }
 
-.nx-spacing-box .nx-inspector__field:hover .nx-style-inspector__token > button,
-.nx-spacing-box
-  .nx-inspector__field:focus-within
-  .nx-style-inspector__token
-  > button {
-  opacity: 1;
-  pointer-events: auto;
+.nx-spacing-row__reset {
+  flex: none;
 }
 
-/* Rows only below the width the box needs: the padding ring's sides spill
-   over the margin's under 16.5rem, measured. */
+.nx-spacing-row .nx-css-names {
+  grid-column: 2;
+}
+
+.nx-spacing-row__custom {
+  min-inline-size: 0;
+}
+
+/* A step's size beside its name in the list, in a quieter tone. */
+.nx-spacing-row__step {
+  display: flex;
+  flex: 1;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.nx-spacing-row__range {
+  color: var(--nx-muted-foreground);
+  white-space: nowrap;
+}
+
+/* Named for assistive technology only: the row's label says it to the eye. */
+.nx-spacing-row__hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Under a narrow rail, the name goes above its picker rather than beside. */
+@container nx-inspector-fields (width < 16.5rem) {
+  .nx-spacing-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .nx-spacing-row .nx-css-names {
+    grid-column: 1;
+  }
+}
+
+/* Rows only below the width a side box needs, 16.5rem, measured. */
 @container nx-inspector-fields (width < 16.5rem) {
   .nx-style-inspector__side-box {
     display: flex;
@@ -368,39 +375,6 @@
   .nx-style-inspector__side-box > [data-side] {
     inline-size: auto;
     justify-self: stretch;
-  }
-
-  .nx-spacing-box__caption {
-    position: static;
-  }
-
-  /* Rows again, each with its label: the side takes the row's width, and
-     its action and any refusal sit in the row's flow below it. */
-  .nx-spacing-box .nx-inspector__field {
-    max-inline-size: none;
-  }
-
-  .nx-spacing-box .nx-inspector__field .nx-style-inspector__token > button {
-    position: static;
-    opacity: 1;
-    pointer-events: auto;
-    box-shadow: none;
-  }
-
-  /* A focused side's too, which the overlay rule above otherwise floats. */
-  .nx-spacing-box .nx-inspector__field > .nx-style-inspector__breakpoint-action,
-  .nx-spacing-box
-    .nx-inspector__field:focus-within
-    .nx-style-inspector__breakpoint-action,
-  .nx-spacing-box .nx-inspector__error {
-    display: flex;
-    position: static;
-    inline-size: auto;
-    max-inline-size: none;
-    border: 0;
-    background: none;
-    box-shadow: none;
-    padding: 0;
   }
 
   .nx-style-inspector__side-box .nx-style-inspector__field-label-text {

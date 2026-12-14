@@ -39,8 +39,9 @@
  * - block-styles: the Styles tab's Block styles section, its rows, their ⋯
  *   menus and each type's "+ New" row.
  * - fonts: the Fonts panel, uploads, the catalogue and the font picker.
- * - spacing-box: the per-side box, spacing handles, lock repair, and the
- *   rows of list and relation fields.
+ * - spacing-box: the per-side box, the Padding and Margin rows, spacing
+ *   handles, lock repair, and the rows of list and relation fields.
+ * - spacing-popover: a Spacer's Height presets.
  * - link-picker: the link picker and its options.
  * - variants: variants, the shared head of Show when, and the preview tags
  *   on the canvas.

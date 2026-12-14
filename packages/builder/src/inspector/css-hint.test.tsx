@@ -34,6 +34,7 @@ import {
 } from "vitest";
 
 import { keyboardFocus, withNavigationNoted } from "./css-hint";
+import { CssNamesContext } from "./css-names-context";
 import type { EditorState } from "../store/editor-state";
 import { InspectorPanel } from "./inspector-panel";
 import { StyleInspectorPanel } from "./style-inspector/style-inspector-panel";
@@ -350,21 +351,11 @@ describe("a setting's plain tooltip", () => {
     };
   }
 
-  it("says what Padding does, then the CSS it writes", async () => {
-    mount();
-    openTab("Style");
-    openSection("spacing");
-    // Before the canvas has said which way the block's lines run, Padding's
-    // sides are rows under its name, whose tooltip says it.
-    const heading = screen.getByText("Padding", {
-      selector: ".nx-style-inspector__property-label",
-    });
-    const { plain, code } = await partsOn(heading);
-    expect(plain).toBe("Space inside the block's edges.");
-    expect(code).toMatch(/^padding-block-start/);
-  });
-
-  it("says it on a side of the spacing box too, then what the side writes", async () => {
+  /**
+   * The Style tab of the page's Section, its Spacing section open. The rows
+   * are drawn once the element's axes are known, so they are given here.
+   */
+  function sectionSpacing(cssNames: boolean): void {
     const editor = {
       document: PAGE,
       selectedId: "section",
@@ -380,12 +371,13 @@ describe("a setting's plain tooltip", () => {
       lockRefusalFor: () => undefined,
       composed: () => undefined,
     } as unknown as EditorState;
-    // Lines running across, left to right: the box with its four sides.
     render(
-      <StyleInspectorPanel
-        editor={editor}
-        sideOrientation={{ writingMode: "horizontal-tb", direction: "ltr" }}
-      />
+      <CssNamesContext.Provider value={{ shown: cssNames, set: () => {} }}>
+        <StyleInspectorPanel
+          editor={editor}
+          sideOrientation={{ writingMode: "horizontal-tb", direction: "ltr" }}
+        />
+      </CssNamesContext.Provider>
     );
     const header = document.querySelector<HTMLElement>(
       '[data-section="spacing"] [data-slot="accordion-trigger"]'
@@ -393,13 +385,30 @@ describe("a setting's plain tooltip", () => {
     if (header === null) throw new Error("no Spacing section");
     if (header.getAttribute("aria-expanded") !== "true")
       fireEvent.click(header);
-    const top = document
-      .querySelector('.nx-spacing-box [data-property="padding"]')
-      ?.querySelector(".nx-inspector__field");
-    if (top === null || top === undefined) throw new Error("no padding side");
-    const { plain, code } = await partsOn(top);
+  }
+
+  /** The Padding group's first row's name, "Top & bottom". */
+  function paddingTop(): Element {
+    const top = document.querySelector(
+      '[data-spacing-rows="padding"] .nx-spacing-row__label'
+    );
+    if (top === null) throw new Error("no padding row");
+    expect(top.textContent).toBe("Top & bottom");
+    return top;
+  }
+
+  it("says what Padding does on its rows, with no CSS while CSS names are off", async () => {
+    sectionSpacing(false);
+    const { plain, code } = await partsOn(paddingTop());
     expect(plain).toBe("Space inside the block's edges.");
-    expect(code).toMatch(/^padding-/);
+    expect(code).toBeUndefined();
+  });
+
+  it("says the CSS a padding row writes while CSS names are on", async () => {
+    sectionSpacing(true);
+    const { plain, code } = await partsOn(paddingTop());
+    expect(plain).toBe("Space inside the block's edges.");
+    expect(code).toBe("padding-block-start, padding-block-end");
   });
 
   it("says what Max width does, never the engine's note", async () => {

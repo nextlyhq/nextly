@@ -47,6 +47,8 @@ beforeAll(() => {
     unknown
   >;
   element.scrollIntoView = function scrollIntoView(): void {};
+  element.hasPointerCapture = () => false;
+  element.releasePointerCapture = () => undefined;
   (window as unknown as Record<string, unknown>).ResizeObserver =
     class ResizeObserver {
       observe(): void {}
@@ -750,8 +752,8 @@ describe("a held variable whose name another shares", () => {
 });
 
 describe("a spacing side holding a variable", () => {
-  it("names it in green, marks it among the popover's presets, and changes it there", () => {
-    // Drawn as the box only where the element's axes are known.
+  it("names it by step, marks it in the row's list, and changes it there", () => {
+    // Drawn as rows only where the element's axes are known.
     register({ spacing: true });
     const editor = editorFor({
       formatVersion: 1,
@@ -780,22 +782,19 @@ describe("a spacing side holding a variable", () => {
       />
     );
     const padding = fieldsOf("padding");
-    // A side of the box is named by its place on screen, then its value.
-    const side = padding.getByRole("button", { name: "Padding top Sm" });
-    expect(side.hasAttribute("data-bound")).toBe(true);
-    // No ◇ in the box: the side's popover is the way to choose another.
+    // Its sides differ, so each is drawn on its own row, named by its place.
+    const side = padding.getByRole("combobox", { name: "Padding top" });
+    expect(side.textContent).toContain("Sm");
+    expect(side.hasAttribute("data-inherited")).toBe(false);
+    // No ◇ on the row: its list is the way to choose another.
     expect(padding.queryByRole("button", { name: /^Saved / })).toBeNull();
     fireEvent.click(side);
-    const presets = screen.getByRole("radiogroup", { name: "Presets" });
     expect(
-      within(presets)
-        .getByRole("radio", { name: "Sm 8px" })
-        .getAttribute("aria-checked")
-    ).toBe("true");
-    fireEvent.click(
-      within(presets).getByRole("radio", { name: "Space 4 1rem" })
-    );
-    expect(written(editor)).toContain('{"$token":"space.4"}');
+      screen.getByRole("option", { name: /^Sm/ }).getAttribute("data-state")
+    ).toBe("checked");
+    fireEvent.click(screen.getByRole("option", { name: /^None/ }));
+    expect(written(editor)).toContain('"blockStart":"0"');
+    expect(written(editor)).not.toContain("space.sm");
   });
 });
 

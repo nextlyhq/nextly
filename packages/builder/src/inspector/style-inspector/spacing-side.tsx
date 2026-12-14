@@ -1,405 +1,249 @@
 "use client";
 
 /**
- * A side of the spacing box: a button showing the side's value whole, which
- * opens the side's popover (`spacing-side-popover.tsx`) to choose a preset,
- * type a value or apply it to several sides.
+ * One row of Padding or Margin in Style › Spacing: a name ("Top & bottom",
+ * "Sides", or one side), the picker of the site's named spacing steps
+ * (`spacing-side-popover.tsx`), and beside a value set on the block, a dot
+ * and Reset.
  *
- * Its keys: a click or Enter opens the popover on its presets, a digit opens
- * it typing that digit, and Tab from there commits and moves to the next
- * side, so "4 0 Tab 4 0 Tab" goes round the box. Alt+Backspace and the
- * side's context menu reset it, as its field's reset does.
+ * A row with no value of its own shows the value in force, greyed, with
+ * where it comes from ("Normal · site default"), never a blank or a dash.
+ * Units show only for a custom value ("Custom · 24 px"); a step reads as
+ * its name. The CSS the row writes is printed under it only while "Show CSS
+ * names" is on, and said in its tooltip only then.
  *
  * @module spacing-side
  */
-import {
-  isTokenRef,
-  type SiteTokenSet,
-  type StyleValue,
-} from "@nextlyhq/blocks-engine";
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuTrigger,
-  Popover,
-  PopoverAnchor,
-  TooltipProvider,
-} from "@nextlyhq/ui";
+import type { SiteTokenSet, StyleValue } from "@nextlyhq/blocks-engine";
+import { TooltipProvider } from "@nextlyhq/ui";
+import { RotateCcw } from "lucide-react";
 import * as React from "react";
 
-import { useCanvasTokenMode } from "../../canvas/prefers-dark";
+import { SPACING_ROW_WORDS, spacingInForce } from "../../glossary/editor-words";
 import { ChromeTooltip } from "../../shared/chrome-tooltip";
-import {
-  variableFor,
-  variableLabel,
-  variablesFor,
-  type SiteVariable,
-} from "../../styles/style-colour";
 import type { StyleControl } from "../../styles/style-controls";
-import {
-  sideOf,
-  type LogicalSide,
-  type SideBox,
-} from "../../styles/style-sides";
-import { variableValueText } from "../../styles/style-variables";
-import { FieldHintWords, HintContent, OWN_TOOLTIP } from "../css-hint";
+import { CssNamesLine, HintContent } from "../css-hint";
+import { useCssNames } from "../css-names-context";
 
-import { InheritedSource } from "./inherited-value";
-import { variableRead } from "./site-default-source";
-import { SpacingSidePopover, type SideClose } from "./spacing-side-popover";
+import {
+  stepText,
+  type SpacingStep,
+  type SpacingSteps,
+} from "./spacing-presets";
+import { SpacingStepPicker, type ShownSpacing } from "./spacing-side-popover";
 import {
   TokenPrefixContext,
   type CommitOutcome,
+  type EditedAddress,
+  type ProvenanceAnswer,
 } from "./style-field-surroundings";
-import { storedText } from "./style-text-field";
-
-/** Which sides a value goes to: this one, it and the one across, or all four. */
-export type ApplyTo = "side" | "pair" | "all";
-
-const ApplyToContext = React.createContext<
-  readonly [ApplyTo, (next: ApplyTo) => void] | undefined
->(undefined);
+import { describeProvenance } from "./style-provenance-indicators";
 
 /**
- * "Apply to", remembered while the panel is open: a choice made on one side
- * holds for the next side and the next block, until the panel closes.
+ * The panel's "Apply to" memory, from when a side's popover could write to
+ * several sides. The rows write to the sides they name, so there is nothing
+ * to remember; kept as the provider the panel mounts, holding nothing.
  */
 export function SpacingApplyToProvider({
   children,
 }: {
   children: React.ReactNode;
 }): React.JSX.Element {
-  const [applyTo, setApplyTo] = React.useState<ApplyTo>("side");
-  const value = React.useMemo(() => [applyTo, setApplyTo] as const, [applyTo]);
-  return (
-    <ApplyToContext.Provider value={value}>{children}</ApplyToContext.Provider>
-  );
+  return <>{children}</>;
 }
 
-/** "Apply to" from the panel, or the side's own where no panel holds it. */
-function useApplyTo(): readonly [ApplyTo, (next: ApplyTo) => void] {
-  const shared = React.useContext(ApplyToContext);
-  const local = React.useState<ApplyTo>("side");
-  return shared ?? local;
-}
-
-/** The ring a side is drawn in: its sides, in Tab order, and their axes. */
-export const SpacingRingContext: React.Context<SideBox | undefined> =
-  React.createContext<SideBox | undefined>(undefined);
-
-const ACROSS: Readonly<Record<LogicalSide, LogicalSide>> = {
-  blockStart: "blockEnd",
-  blockEnd: "blockStart",
-  inlineStart: "inlineEnd",
-  inlineEnd: "inlineStart",
-};
-
-/** The paths a value chosen at this side is written to. */
-function appliedPaths(
-  box: SideBox | undefined,
-  control: StyleControl,
-  applyTo: ApplyTo
-): readonly (readonly string[])[] {
-  if (box === undefined || applyTo === "side") return [control.path];
-  if (applyTo === "all") return box.controls.map(each => each.path);
-  const side = sideOf(box, control);
-  const across = box.controls.find(
-    each => side !== undefined && sideOf(box, each) === ACROSS[side]
-  );
-  return across === undefined ? [control.path] : [control.path, across.path];
-}
-
-/**
- * The words for a side and the one across from it, as the box shows them:
- * the block sides are top and bottom where lines run across, and left and
- * right where they run down.
- */
-function pairLabel(
-  box: SideBox | undefined,
-  control: StyleControl
-): "Top & bottom" | "Left & right" {
-  const side = box === undefined ? undefined : sideOf(box, control);
-  const block = side === undefined || side.startsWith("block");
-  const across =
-    (box?.axes?.writingMode ?? "horizontal-tb") === "horizontal-tb";
-  return block === across ? "Top & bottom" : "Left & right";
-}
-
-/** What a side shows: its value, a variable's name, or what reaches it. */
-interface SideText {
-  readonly text: string;
-  /** The whole value, as it is read out. */
-  readonly spoken: string;
-  readonly bound: boolean;
-  readonly unset: boolean;
-}
-
-function useSideText(
-  control: StyleControl,
-  stored: StyleValue | undefined,
-  inherited: string | undefined,
-  tokens: SiteTokenSet | undefined
-): SideText {
-  const mode = useCanvasTokenMode();
-  const tokenPrefix = React.useContext(TokenPrefixContext);
-  if (isTokenRef(stored)) {
-    const variable = variableFor(stored.$token, tokens, mode);
-    const named =
-      variable === undefined
-        ? stored.$token
-        : variableLabel(variable, variablesFor(control.leaf, tokens, mode));
-    const text =
-      stored.times === undefined ? named : `${named} × ${String(stored.times)}`;
-    return { text, spoken: text, bound: true, unset: false };
-  }
-  if (stored === undefined) {
-    if (inherited === undefined) {
-      return { text: "–", spoken: "not set", bound: false, unset: true };
-    }
-    const text = inheritedText(control, inherited, tokens, mode, tokenPrefix);
-    return { text, spoken: text, bound: false, unset: true };
-  }
-  const text = storedText(stored);
-  return { text, spoken: text, bound: false, unset: false };
-}
-
-/**
- * What a side shows of a value reaching it from another tier: a site setting
- * is named as its variable, as a value set from one is, rather than as the
- * CSS that reads it; anything else as it was written.
- */
-function inheritedText(
-  control: StyleControl,
-  inherited: string,
-  tokens: SiteTokenSet | undefined,
-  mode: ReturnType<typeof useCanvasTokenMode>,
-  tokenPrefix: string
-): string {
-  const variable = variableReaching(inherited, tokens, mode, tokenPrefix);
-  return variable === undefined
-    ? inherited
-    : variableLabel(variable, variablesFor(control.leaf, tokens, mode));
-}
-
-/** The site variable a value reaching a side reads whole, if it reads one. */
-function variableReaching(
-  inherited: string,
-  tokens: SiteTokenSet | undefined,
-  mode: ReturnType<typeof useCanvasTokenMode>,
-  tokenPrefix: string
-): SiteVariable | undefined {
-  const read = variableRead(inherited, tokenPrefix);
-  return read === undefined ? undefined : variableFor(read, tokens, mode);
-}
-
-/**
- * The value in force on an unset side as its popover's number shows it: a
- * site variable it reads by that variable's value, in words ("48 → 80 px"
- * for a fluid one), never as the CSS that reads it; anything else as it was
- * written.
- */
-function useValueInForce(
-  inherited: string | undefined,
-  tokens: SiteTokenSet | undefined
-): string | undefined {
-  const mode = useCanvasTokenMode();
-  const tokenPrefix = React.useContext(TokenPrefixContext);
-  if (inherited === undefined) return undefined;
-  const variable = variableReaching(inherited, tokens, mode, tokenPrefix);
-  return variable === undefined ? inherited : variableValueText(variable);
-}
-
-/** A digit, a point or a minus sign: the start of a value typed on a side. */
-function quickKey(event: React.KeyboardEvent): string | undefined {
-  if (event.altKey || event.ctrlKey || event.metaKey) return undefined;
-  return /^[\d.-]$/.test(event.key) ? event.key : undefined;
-}
-
-/** The side a step away in the box's Tab order, if there is one. */
-function sideAfter(from: HTMLElement, step: 1 | -1): HTMLElement | undefined {
-  const sides = Array.from(
-    from
-      .closest(".nx-spacing-box")
-      ?.querySelectorAll<HTMLElement>(".nx-spacing-side") ?? []
-  );
-  return sides[sides.indexOf(from) + step];
-}
-
-/** What a side is given. */
-export interface SpacingSideProps {
-  /** The field's id: the side's label is for it. */
-  readonly id: string;
-  /** The id of the side's label, "Margin top". */
-  readonly labelledBy: string;
-  /** The side's name, which titles its popover. */
-  readonly name: string;
+/** One side as a row reads it. */
+export interface SideReading {
   readonly control: StyleControl;
-  readonly stored: StyleValue | undefined;
-  /** The value reaching the side from another tier, while none is set here. */
-  readonly inherited: string | undefined;
-  readonly tokens: SiteTokenSet | undefined;
-  readonly describedBy: string | undefined;
-  /** Why the side's last write was refused, if it was. */
-  readonly refusal: string | null;
-  readonly onCommit: (value: StyleValue | null) => CommitOutcome;
-  readonly onCommitSides: (
-    paths: readonly (readonly string[])[],
-    value: StyleValue
-  ) => CommitOutcome;
+  /** What the block stores at this side, at the edited address. */
+  readonly own: StyleValue | undefined;
+  /** Where the side's value in force comes from. */
+  readonly answer: ProvenanceAnswer | undefined;
+  /** Whether a Section's stored preset pads this side. */
+  readonly preset: boolean;
 }
 
-/** Whether the popover is open, and the digit it opened typing. */
-type Opened = false | { readonly seed: string | undefined };
+/** Whether a side holds a value set on the block: its own, or the preset's. */
+export function heldOnBlock(side: SideReading): boolean {
+  return side.own !== undefined || side.preset;
+}
 
-export function SpacingSide(props: SpacingSideProps): React.JSX.Element {
-  const { id, labelledBy, name, control, stored, describedBy } = props;
-  const box = React.useContext(SpacingRingContext);
-  const [applyTo, setApplyTo] = useApplyTo();
-  const shown = useSideText(control, stored, props.inherited, props.tokens);
-  const inForce = useValueInForce(props.inherited, props.tokens);
-  const [opened, setOpened] = React.useState<Opened>(false);
-  const button = React.useRef<HTMLButtonElement>(null);
-  const truncated = useTruncated();
-  // The field's own words, so the side's tooltip leads with what the setting
-  // does, and where an inherited value comes from.
-  const hint = React.useContext(FieldHintWords);
-  const inheritedFrom = React.useContext(InheritedSource);
-  const source = shown.unset ? inheritedFrom : undefined;
-  const ownTip = truncated.is || source !== undefined;
-  const valueId = `${id}-value`;
-  const reset = (): void => {
-    props.onCommit(null);
+/** The value a side shows, as CSS or as stored: its own, else the one in force. */
+export function shownValue(side: SideReading): StyleValue | string | undefined {
+  if (side.own !== undefined) return side.own;
+  const provenance = side.answer?.provenance;
+  return provenance?.kind === "inherited" || provenance?.kind === "authored"
+    ? provenance.entry.value
+    : undefined;
+}
+
+/**
+ * What a row shows of its first side: the step or custom value it holds,
+ * or the value in force and where it comes from. Nothing anywhere setting a
+ * side, it is no space, from the default.
+ */
+export function rowReading(
+  side: SideReading,
+  steps: SpacingSteps,
+  editing: EditedAddress,
+  tokenPrefix: string
+): ShownSpacing & { readonly step: SpacingStep | undefined } {
+  const value = shownValue(side);
+  const read =
+    value === undefined ? undefined : stepText(value, steps, tokenPrefix);
+  if (heldOnBlock(side) && read !== undefined) {
+    return { text: read.text, own: true, step: read.step };
+  }
+  if (read === undefined) {
+    return {
+      text: spacingInForce(SPACING_ROW_WORDS.none, SPACING_ROW_WORDS.noSource),
+      own: false,
+      step: undefined,
+    };
+  }
+  const described = describeProvenance(
+    side.answer?.provenance,
+    editing,
+    side.control.leaf.descendant,
+    tokenPrefix
+  );
+  const source = described?.kind === "inherited" ? described.source : undefined;
+  return {
+    text: source === undefined ? read.text : spacingInForce(read.text, source),
+    own: false,
+    step: read.step,
   };
-  const close = (to: SideClose): void => {
-    const side = button.current;
-    // Focus moves first, so a number still being typed commits on its blur.
-    const next =
-      side === null || to === "side"
-        ? side
-        : (sideAfter(side, to === "next" ? 1 : -1) ?? side);
-    next?.focus();
-    setOpened(false);
+}
+
+/** What a row is given. */
+export interface SpacingRowProps {
+  /** The row's name: "Top & bottom", "Sides", "Top". */
+  readonly label: string;
+  /** The property's name, which the row's whole name starts with: "Padding". */
+  readonly propertyLabel: string;
+  /** What the property does, in words, for the row's tooltip. */
+  readonly summary: string | undefined;
+  /** The sides the row sets, as one value: one or two. */
+  readonly sides: readonly SideReading[];
+  readonly steps: SpacingSteps;
+  readonly editing: EditedAddress;
+  readonly tokens: SiteTokenSet | undefined;
+  readonly readOnly: boolean;
+  /** Writes values (or clears, as `null`) to sides of the property, as one edit. */
+  readonly onWrite: (
+    sets: readonly { path: readonly string[]; value: StyleValue | null }[]
+  ) => CommitOutcome;
+  /** Takes the stored preset off the row's sides, keeping the rest as drawn. */
+  readonly onResetPreset: (paths: readonly (readonly string[])[]) => void;
+}
+
+export function SpacingRow(props: SpacingRowProps): React.JSX.Element | null {
+  const { label, sides, steps, editing } = props;
+  const id = React.useId();
+  const tokenPrefix = React.useContext(TokenPrefixContext);
+  const { shown: namesShown } = useCssNames();
+  const [first] = sides;
+  if (first === undefined) return null;
+  const name = `${props.propertyLabel} ${label.toLowerCase()}`;
+  const reading = rowReading(first, steps, editing, tokenPrefix);
+  const paths = sides.map(side => side.control.path);
+  const names = sides.map(side => side.control.leaf.cssProperty);
+  const namesId = `${id}-css`;
+  const described = describeProvenance(
+    first.answer?.provenance,
+    editing,
+    first.control.leaf.descendant,
+    tokenPrefix
+  );
+  const reset = (): void => {
+    const own = sides.filter(side => side.own !== undefined);
+    if (own.length > 0) {
+      props.onWrite(
+        own.map(side => ({ path: side.control.path, value: null }))
+      );
+    }
+    if (sides.some(side => side.preset)) props.onResetPreset(paths);
   };
   return (
-    <Popover
-      open={opened !== false}
-      onOpenChange={open => {
-        if (!open) setOpened(false);
-      }}
-      modal={false}
+    <div
+      className="nx-spacing-row"
+      data-spacing-row=""
+      // The sides it writes, by their stored names: "blockStart blockEnd".
+      data-sides={paths.map(path => path.join(".")).join(" ")}
     >
-      <ContextMenu>
-        <TooltipProvider delayDuration={300}>
-          <ChromeTooltip
-            content={
-              <HintContent
-                summary={hint?.summary}
-                details={sideDetails(shown, truncated.is, source)}
-                writes={hint?.writes}
-              />
+      <TooltipProvider delayDuration={300}>
+        <ChromeTooltip
+          content={
+            <HintContent
+              summary={props.summary}
+              details={
+                !reading.own && described?.kind === "inherited"
+                  ? [described.full]
+                  : []
+              }
+              // The CSS only while CSS names are shown.
+              writes={namesShown ? names.join(", ") : undefined}
+            />
+          }
+        >
+          <label htmlFor={id} className="nx-spacing-row__label">
+            {label}
+          </label>
+        </ChromeTooltip>
+      </TooltipProvider>
+      <div className="nx-spacing-row__line">
+        <div className="nx-spacing-row__pick">
+          <SpacingStepPicker
+            id={id}
+            name={name}
+            steps={steps}
+            shown={reading}
+            chosen={
+              first.own === undefined && !first.preset
+                ? undefined
+                : reading.step?.key
             }
-            disabled={!ownTip}
-          >
-            <PopoverAnchor asChild>
-              <ContextMenuTrigger asChild>
-                <button
-                  ref={button}
-                  id={id}
-                  type="button"
-                  className="nx-spacing-side"
-                  data-bound={shown.bound ? "" : undefined}
-                  data-unset={shown.unset ? "" : undefined}
-                  // Its own tooltip says the field's words, so the field's
-                  // stays closed over it.
-                  {...{ [OWN_TOOLTIP]: ownTip ? "" : undefined }}
-                  data-open={opened === false ? undefined : ""}
-                  aria-labelledby={`${labelledBy} ${valueId}`}
-                  aria-describedby={describedBy}
-                  aria-haspopup="dialog"
-                  aria-expanded={opened !== false}
-                  onPointerEnter={truncated.measure}
-                  onFocus={truncated.measure}
-                  onClick={() =>
-                    setOpened(opened === false ? { seed: undefined } : false)
-                  }
-                  onKeyDown={event => {
-                    const seed = quickKey(event);
-                    if (seed === undefined) return;
-                    event.preventDefault();
-                    setOpened({ seed });
-                  }}
-                >
-                  <span className="nx-spacing-side__text">{shown.text}</span>
-                </button>
-              </ContextMenuTrigger>
-            </PopoverAnchor>
-          </ChromeTooltip>
-        </TooltipProvider>
-        <ContextMenuContent>
-          <ContextMenuItem disabled={stored === undefined} onSelect={reset}>
-            Reset
-          </ContextMenuItem>
-        </ContextMenuContent>
-      </ContextMenu>
-      {/* The whole value, which the side's name ends with. */}
-      <span id={valueId} hidden>
-        {shown.spoken}
-      </span>
-      {opened === false ? null : (
-        <SpacingSidePopover
-          name={name}
-          control={control}
-          stored={stored}
-          tokens={props.tokens}
-          inherited={inForce}
-          seed={opened.seed}
-          applyTo={applyTo}
-          pairLabel={pairLabel(box, control)}
-          pathsFor={to => appliedPaths(box, control, to)}
-          onApplyTo={setApplyTo}
-          onCommit={props.onCommit}
-          onCommitSides={props.onCommitSides}
-          onReset={reset}
-          onClose={close}
-          refusal={props.refusal}
-          side={button}
-        />
-      )}
-    </Popover>
+            control={first.control}
+            stored={typeof first.own === "string" ? first.own : undefined}
+            tokens={props.tokens}
+            inForce={
+              reading.own ? undefined : (reading.step?.range ?? reading.text)
+            }
+            describedBy={namesShown ? namesId : undefined}
+            disabled={props.readOnly}
+            onStep={step =>
+              props.onWrite(paths.map(path => ({ path, value: step.value })))
+            }
+            onNumber={value =>
+              props.onWrite(paths.map(path => ({ path, value })))
+            }
+          />
+          {reading.own ? (
+            <span
+              className="nx-spacing-row__dot"
+              role="img"
+              aria-label={SPACING_ROW_WORDS.setOnBlock}
+              title={SPACING_ROW_WORDS.setOnBlock}
+            />
+          ) : null}
+        </div>
+        {reading.own && !props.readOnly ? (
+          <TooltipProvider delayDuration={300}>
+            <ChromeTooltip content="Reset">
+              <button
+                type="button"
+                className="nx-style-inspector__breakpoint-action nx-spacing-row__reset"
+                data-action="reset"
+                aria-label={`Reset ${name}`}
+                onClick={reset}
+              >
+                <RotateCcw size={14} aria-hidden="true" />
+              </button>
+            </ChromeTooltip>
+          </TooltipProvider>
+        ) : null}
+      </div>
+      <CssNamesLine id={namesId} names={names} />
+    </div>
   );
-}
-
-/**
- * What a side's tooltip says between the setting's words and its CSS: the
- * whole value where the side cuts it short, and where an inherited value
- * comes from ("Comes from Site default: Section spacing").
- */
-function sideDetails(
-  shown: SideText,
-  truncated: boolean,
-  source: string | undefined
-): string[] {
-  return [
-    ...(truncated ? [shown.text] : []),
-    ...(source === undefined ? [] : [source]),
-  ];
-}
-
-/**
- * Whether a side's text is cut short, measured when it is pointed at or
- * focused: only then does its tooltip say the whole value.
- */
-function useTruncated(): {
-  is: boolean;
-  measure: (event: React.SyntheticEvent<HTMLElement>) => void;
-} {
-  const [is, setIs] = React.useState(false);
-  return {
-    is,
-    measure: event => {
-      const text = event.currentTarget.querySelector(".nx-spacing-side__text");
-      setIs(text !== null && text.scrollWidth > text.clientWidth);
-    },
-  };
 }

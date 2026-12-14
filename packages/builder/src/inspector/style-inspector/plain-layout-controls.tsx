@@ -13,6 +13,9 @@
 import {
   BASE_BREAKPOINT,
   findNode,
+  getBlock,
+  isTokenRef,
+  tokenCustomProperty,
   type BreakpointSet,
   type NodeStyles,
   type StyleState,
@@ -77,8 +80,10 @@ import {
   AppliedAtTier,
   BeneathAtTier,
   StyleTargetContext,
+  TokenPrefixContext,
   TypesLiveContext,
   type CascadeAt,
+  type ProvenanceOf,
   type StyleFieldSurroundings,
 } from "./style-field-surroundings";
 import type { InspectedStyleProperty } from "./style-inspector";
@@ -1323,6 +1328,63 @@ function spaceWriters(
 }
 
 /**
+ * The space a block's type puts between its blocks (`childGap`), as the
+ * CSS that reads it: `var(--site-space-stack)` for a site variable.
+ * `undefined` for a block whose type spaces nothing.
+ */
+function childGapValue(
+  type: string | undefined,
+  tokenPrefix: string
+): string | undefined {
+  const gap = type === undefined ? undefined : getBlock(type)?.childGap;
+  if (gap === undefined) return undefined;
+  if (isTokenRef(gap))
+    return `var(${tokenCustomProperty(gap.$token, tokenPrefix)})`;
+  return String(gap);
+}
+
+/**
+ * Where the gap's value comes from, for a gap with none of its own: the
+ * cascade's answer where it gives one, else the space the block's type puts
+ * between its blocks. The page writes that space as a margin on each block
+ * in normal block flow, and as the gap under flex or grid, outside the
+ * cascade the panel reads, so without this an empty gap showed nothing.
+ */
+function gapInForce(
+  provenanceOf: ProvenanceOf,
+  surroundings: StyleFieldSurroundings,
+  tokenPrefix: string
+): ProvenanceOf {
+  const { editor, nodeId, state, breakpoint } = surroundings;
+  const type = findNode(editor.document.nodes, nodeId)?.type;
+  const value = childGapValue(type, tokenPrefix);
+  return leaf => {
+    const answer = provenanceOf(leaf);
+    const kind = answer?.provenance.kind;
+    if (type === undefined || value === undefined) return answer;
+    if (kind !== undefined && kind !== "unset") return answer;
+    if (!SPACE_PROPERTIES.has(cssKey(leaf.cssProperty))) return answer;
+    const origin = { kind: "blockType", type } as const;
+    return {
+      provenance: {
+        kind: "inherited",
+        from: origin,
+        entry: { origin, property: leaf.cssProperty, value, state, breakpoint },
+      },
+      badge: { kind: "none" },
+      beneath: answer?.beneath ?? { kind: "unset" },
+    };
+  };
+}
+
+/** A CSS property as the catalog keys it: `row-gap` as `rowGap`. */
+function cssKey(property: string): string {
+  return property.replace(/-([a-z])/g, (_, letter: string) =>
+    letter.toUpperCase()
+  );
+}
+
+/**
  * Gap: the section's own gap field, so a variable or a token works
  * as on any spacing field, named in plain words. A Grid can set rows and
  * columns apart, which writes `row-gap` and `column-gap`.
@@ -1339,6 +1401,7 @@ function GapFields({
   apartOffered: boolean;
 }): React.JSX.Element | null {
   const target = React.useContext(StyleTargetContext);
+  const tokenPrefix = React.useContext(TokenPrefixContext);
   const space = readSpace(reading.tiers, reading.editing);
   const setApart = space.rowGap !== undefined || space.columnGap !== undefined;
   const [apartAsked, setApartAsked] = React.useState(false);
@@ -1361,6 +1424,12 @@ function GapFields({
             namesSection={false}
             {...surroundings}
             editor={editor}
+            // The value in force where the gap has none of its own.
+            provenanceOf={gapInForce(
+              surroundings.provenanceOf,
+              surroundings,
+              tokenPrefix
+            )}
           />
         ))}
         {apartOffered && !apart ? (

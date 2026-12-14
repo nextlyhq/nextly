@@ -5572,20 +5572,18 @@ describe("a segmented keyword control behaves as a toggle", () => {
 });
 
 /**
- * A per-side property drawn as the box it describes.
+ * Padding and margin drawn as linked rows of named steps.
  *
- * Two things are asserted here that no CSS file can state: that the box is
- * drawn ONLY when the edited element's axes are known, and that each side is
- * marked with WHICH side it is so the stylesheet can place it by identity
- * rather than by counting siblings.
- *
- * The orientation is supplied rather than measured in most of these, because
- * jsdom computes neither `writing-mode` nor `direction` — which is the same
- * reason the panel treats an unreadable orientation as a reason to draw rows.
- * The last test does the measuring, through the wrapper that owns the canvas.
+ * Asserted here: the rows replace the box, a side shown on its own row is
+ * marked with WHICH side it writes, and the sides take their plain names
+ * only from the edited element's axes. The orientation is supplied rather
+ * than measured in most of these, because jsdom computes neither
+ * `writing-mode` nor `direction`; the last test does the measuring, through
+ * the wrapper that owns the canvas.
  */
-describe("a per-side property is drawn as a box", () => {
+describe("padding and margin are drawn as rows", () => {
   const LTR = { writingMode: "horizontal-tb", direction: "ltr" } as const;
+  const RTL = { writingMode: "horizontal-tb", direction: "rtl" } as const;
 
   /** The Style panel with an orientation already resolved, or deliberately not. */
   function mountWithOrientation(
@@ -5599,303 +5597,103 @@ describe("a per-side property is drawn as a box", () => {
         {...(orientation === undefined ? {} : { sideOrientation: orientation })}
       />
     );
-    return document.querySelector(
-      '[data-property="padding"]'
-    ) as HTMLElement | null;
+    return editor;
   }
 
-  /** The element carrying the box arrangement, which is INSIDE the property. */
-  const frameOf = (box: HTMLElement | null) =>
-    box?.querySelector(".nx-style-inspector__side-box") as HTMLElement | null;
-
-  /** The one spacing box, margin around padding, in the element's axes. */
-  function mountSpacingBox(orientation: {
-    writingMode: string;
-    direction: string;
-  }) {
-    register({ spacing: true });
-    const editor = editorFor(documentOf());
-    render(
-      <StyleInspectorPanel editor={editor} sideOrientation={orientation} />
+  /** One property's rows, each side then on its own row. */
+  function eachSide(property: "padding" | "margin"): HTMLElement {
+    const rows = document.querySelector(
+      `[data-spacing-rows="${property}"]`
+    ) as HTMLElement;
+    fireEvent.click(
+      within(rows).getByRole("button", { name: "Set each side" })
     );
-    return {
-      editor,
-      box: document.querySelector(".nx-spacing-box") as HTMLElement | null,
-    };
+    return rows;
   }
 
-  it("draws margin and padding as ONE box, padding inside margin", () => {
-    // The design's box model: margin the outer ring, padding the inner, the
-    // element in the middle, rather than two separate crosses of fields.
-    const { box } = mountSpacingBox(LTR);
-
-    expect(document.querySelectorAll(".nx-spacing-box")).toHaveLength(1);
-    const margin = box?.querySelector('[data-ring="margin"]');
-    const padding = margin?.querySelector('[data-ring="padding"]');
-    expect(padding).toBeTruthy();
-    expect(margin?.querySelectorAll(":scope > [data-side]")).toHaveLength(4);
-    expect(padding?.querySelectorAll(":scope > [data-side]")).toHaveLength(4);
-  });
-
-  it("names each side in plain words for the element's axes", () => {
-    // "Margin top" rather than "Top": the box is drawn because the
-    // element's axes are known, and in them the sides have physical names.
-    const { box } = mountSpacingBox(LTR);
-    const within_ = within(box as HTMLElement);
-
-    expect(within_.getByLabelText("Margin top")).toBeDefined();
-    expect(within_.getByLabelText("Margin left")).toBeDefined();
-    expect(within_.getByLabelText("Padding right")).toBeDefined();
-    expect(within_.getByLabelText("Padding bottom")).toBeDefined();
-  });
-
-  it("mirrors the inline names on a right-to-left element", () => {
-    const { box } = mountSpacingBox({
-      writingMode: "horizontal-tb",
-      direction: "rtl",
-    });
-    const field = within(box as HTMLElement).getByLabelText("Padding right");
-
-    expect(field.closest("[data-side]")?.getAttribute("data-side")).toBe(
-      "inlineStart"
+  /** The rows' names, in order. */
+  const namesOf = (rows: HTMLElement) =>
+    Array.from(
+      rows.querySelectorAll("[data-spacing-row] [role='combobox']"),
+      picker => picker.getAttribute("aria-label")
     );
-  });
 
-  it("marks each side with WHICH side it is, not with its position", () => {
-    /*
-     * The property the stylesheet places on. The heading, a form selector and
-     * the notice for a withdrawn property are all siblings of the four sides,
-     * so a rule counting elements moves every side the moment one appears.
-     */
-    const box = mountWithOrientation(LTR);
+  /** Which sides a row writes, by its whole name. */
+  const sidesOf = (rows: HTMLElement, name: string) =>
+    within(rows)
+      .getByRole("combobox", { name })
+      .closest("[data-spacing-row]")
+      ?.getAttribute("data-sides");
 
-    expect(frameOf(box)?.getAttribute("data-sides")).toBe("logical");
-    // In the document in the order Tab visits them, the shorthand's order:
-    // top, then the inline end (right in a left-to-right page), bottom, and
-    // the inline start. Where each is DRAWN is the stylesheet's, by side.
+  it("draws padding then margin as two linked rows each, with no box", () => {
+    mountWithOrientation(LTR);
+
+    expect(document.querySelector(".nx-spacing-box")).toBeNull();
+    expect(document.querySelector("[data-ring]")).toBeNull();
+    const padding = document.querySelector(
+      '[data-spacing-rows="padding"]'
+    ) as HTMLElement;
+    const margin = document.querySelector(
+      '[data-spacing-rows="margin"]'
+    ) as HTMLElement;
+    expect(namesOf(padding)).toEqual(["Padding top & bottom", "Padding sides"]);
+    expect(namesOf(margin)).toEqual(["Margin top & bottom", "Margin sides"]);
+    // Padding first: the order the prototype reads them in.
     expect(
-      Array.from(box?.querySelectorAll("[data-side]") ?? [], field =>
-        field.getAttribute("data-side")
-      )
-    ).toEqual(["blockStart", "inlineEnd", "blockEnd", "inlineStart"]);
+      padding.compareDocumentPosition(margin) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(sidesOf(padding, "Padding top & bottom")).toBe(
+      "blockStart blockEnd"
+    );
+    expect(sidesOf(padding, "Padding sides")).toBe("inlineStart inlineEnd");
   });
 
-  it("moves Tab through margin then padding, each Top, Right, Bottom, Left, and never onto a reset", () => {
-    /*
-     * Typed as an author types a box: a value, Tab, a value. Every side holds
-     * a value first, so each has a reset beside it; a reset that was a Tab
-     * stop would take the next value instead of the next side.
-     *
-     * The sequence is read as the browser builds it, since jsdom moves no
-     * focus on Tab: every element in the box that takes focus from the
-     * keyboard, in document order (no positive tabindex is used here). The
-     * browser test in e2e presses the real key.
-     */
-    const all = {
-      blockStart: "1px",
-      inlineEnd: "1px",
-      blockEnd: "1px",
-      inlineStart: "1px",
-    };
-    register({ spacing: true });
-    const editor = editorFor(
-      documentOf({
-        base: { [BASE_BREAKPOINT]: { margin: all, padding: all } },
-      } as unknown as NodeStyles)
-    );
-    render(<StyleInspectorPanel editor={editor} sideOrientation={LTR} />);
-    const box = within(
-      document.querySelector(".nx-spacing-box") as HTMLElement
-    );
-    // The control: every side does have a reset to land on.
-    expect(box.getAllByRole("button", { name: /^Reset / })).toHaveLength(8);
+  it("names each side in plain words for the element's axes, round from the top", () => {
+    mountWithOrientation(LTR);
+    const margin = eachSide("margin");
 
-    const order = [
+    expect(namesOf(margin)).toEqual([
       "Margin top",
       "Margin right",
       "Margin bottom",
       "Margin left",
+    ]);
+    expect(sidesOf(margin, "Margin right")).toBe("inlineEnd");
+    expect(sidesOf(margin, "Margin left")).toBe("inlineStart");
+  });
+
+  it("mirrors the inline names on a right-to-left element", () => {
+    mountWithOrientation(RTL);
+    const padding = eachSide("padding");
+
+    // Round from the top as drawn on screen, whichever way the text runs:
+    // the right is the inline start here.
+    expect(namesOf(padding)).toEqual([
       "Padding top",
       "Padding right",
       "Padding bottom",
       "Padding left",
-    ];
-    const stops = Array.from(
-      document
-        .querySelector(".nx-spacing-box")
-        ?.querySelectorAll<HTMLElement>("input, button, [tabindex]") ?? []
-    ).filter(
-      element =>
-        element.tabIndex >= 0 &&
-        !(element as HTMLInputElement | HTMLButtonElement).disabled
-    );
-    const visited = stops.map(
-      element =>
-        element.getAttribute("aria-label") ??
-        (element as HTMLInputElement).labels?.[0]?.textContent?.trim() ??
-        ""
-    );
-
-    expect(visited).toEqual(order);
-  });
-
-  it("resets the focused side with Alt+Backspace, as its reset button does", () => {
-    const styles = {
-      base: { [BASE_BREAKPOINT]: { margin: { blockStart: "8px" } } },
-    } as unknown as NodeStyles;
-    register({ spacing: true });
-    const byButton = editorFor(documentOf(styles));
-    const first = render(
-      <StyleInspectorPanel editor={byButton} sideOrientation={LTR} />
-    );
-    fireEvent.click(
-      within(
-        document.querySelector(".nx-spacing-box") as HTMLElement
-      ).getByRole("button", { name: /^Reset Margin top/ })
-    );
-    first.unmount();
-
-    const byKey = editorFor(documentOf(styles));
-    render(<StyleInspectorPanel editor={byKey} sideOrientation={LTR} />);
-    const top = within(
-      document.querySelector(".nx-spacing-box") as HTMLElement
-    ).getByLabelText("Margin top");
-    fireEvent.keyDown(top, { key: "Backspace", altKey: true });
-
-    // The same write the button makes, so the key is the reset and not a
-    // second, slightly different one.
-    expect(byKey.applyAll).toHaveBeenCalledTimes(1);
-    expect(byKey.applyAll.mock.calls[0]?.[0]).toEqual(
-      byButton.applyAll.mock.calls[0]?.[0]
-    );
-  });
-
-  it("leaves Alt+Backspace alone on a side with nothing to reset", () => {
-    const { editor, box } = mountSpacingBox(LTR);
-    const top = within(box as HTMLElement).getByLabelText("Margin top");
-
-    // `fireEvent` answers whether the default went ahead: the key still
-    // deletes a word in the field when there is nothing to reset.
-    const wentAhead = fireEvent.keyDown(top, {
-      key: "Backspace",
-      altKey: true,
-    });
-
-    expect(wentAhead).toBe(true);
-    expect(editor.applyAll).not.toHaveBeenCalled();
-  });
-
-  it("goes round the box mirrored on a right-to-left element", () => {
-    // The order is the sides' logical one: top, inline end, bottom, inline
-    // start, which on a right-to-left element is top, left, bottom, right.
-    const { box } = mountSpacingBox({
-      writingMode: "horizontal-tb",
-      direction: "rtl",
-    });
-    const names = Array.from(
-      box?.querySelectorAll<HTMLButtonElement>(
-        "[data-ring='margin'] > [data-side] .nx-spacing-side"
-      ) ?? [],
-      side => side.labels?.[0]?.textContent?.trim() ?? ""
-    );
-
-    expect(names).toEqual([
-      "Margin top",
-      "Margin left",
-      "Margin bottom",
-      "Margin right",
     ]);
+    expect(sidesOf(padding, "Padding right")).toBe("inlineStart");
+    expect(sidesOf(padding, "Padding left")).toBe("inlineEnd");
   });
 
-  /** A side's description, read as assistive technology reads it. */
-  function descriptionOf(field: HTMLElement): string {
-    return (field.getAttribute("aria-describedby") ?? "")
-      .split(" ")
-      .map(id => document.getElementById(id)?.textContent ?? "")
-      .join(" ");
-  }
-
-  it("names the reset key in each side's description, as this keyboard spells it", () => {
-    const { box } = mountSpacingBox(LTR);
-    const top = within(box as HTMLElement).getByLabelText("Margin top");
-
-    expect(descriptionOf(top)).toBe("Alt+Backspace resets this side.");
-    // A description, not an error: the side is not marked invalid by it.
-    expect(top.getAttribute("aria-invalid")).toBeNull();
-  });
-
-  it("names the key Option+Delete on a Mac, in words", () => {
-    const original = Object.getOwnPropertyDescriptor(
-      window.navigator,
-      "platform"
-    );
-    Object.defineProperty(window.navigator, "platform", {
-      value: "MacIntel",
-      configurable: true,
-    });
-    try {
-      const { box } = mountSpacingBox(LTR);
-      const top = within(box as HTMLElement).getByLabelText("Margin top");
-
-      // In words, as a Mac keyboard labels the keys: a spoken description
-      // where glyphs like ⌥ would be skipped.
-      expect(descriptionOf(top)).toBe("Option+Delete resets this side.");
-    } finally {
-      if (original !== undefined) {
-        Object.defineProperty(window.navigator, "platform", original);
-      }
-    }
-  });
-
-  it("carries the EDITED ELEMENT's axes, so its grid resolves in them", () => {
+  it("draws each side as its own field, not rows, while the element's axes are unknown", () => {
     /*
-     * Grid columns run along the inline axis, so putting the element's own
-     * writing mode on the box is what makes column one the inline START edge in
-     * a right-to-left page as well as a left-to-right one. Read from the style
-     * attribute because that is the whole mechanism — there is no map from
-     * logical side to physical edge anywhere to assert instead.
+     * "Top & bottom" and "Left" are claims about where a side is drawn, which
+     * an unread orientation cannot support: a right-to-left page's left is
+     * its inline end. Each side is drawn under its logical name until the
+     * canvas reports the axes. `undefined` is the ordinary state, not an
+     * error: the canvas mounts after styles load.
      */
-    const box = mountWithOrientation({
-      writingMode: "vertical-rl",
-      direction: "rtl",
-    });
+    mountWithOrientation(undefined);
 
-    /*
-     * Read as custom properties, which is how they are handed over: applied
-     * inline they would outrank every selector, and the narrow fallback could
-     * only take the axes back by shouting.
-     */
-    expect(frameOf(box)?.style.getPropertyValue("--nx-side-writing-mode")).toBe(
-      "vertical-rl"
-    );
-    expect(frameOf(box)?.style.getPropertyValue("--nx-side-direction")).toBe(
-      "rtl"
-    );
-  });
-
-  it("draws ROWS, not a box, when the element's axes are unknown", () => {
-    /*
-     * The whole reason the reading is allowed to fail. A box is a positional
-     * claim — this control is the leading edge — and an unknown orientation
-     * cannot support one. Four labelled rows name their side in words instead,
-     * which is true whichever way the element runs.
-     *
-     * `undefined` here is the ordinary state, not an error: the canvas mounts
-     * after styles load, and a block whose render returns a promise shows a
-     * fallback first.
-     */
-    const box = mountWithOrientation(undefined);
-
-    expect(frameOf(box)).toBeNull();
-    expect(box?.querySelectorAll("[data-side]").length).toBe(0);
-    // The sides are still all there and still named — the fallback is a layout
-    // change, never a control that goes missing.
-    expect(
-      within(box as HTMLElement).getByLabelText("Block start")
-    ).toBeDefined();
-    expect(
-      within(box as HTMLElement).getByLabelText("Inline start")
-    ).toBeDefined();
+    expect(document.querySelector("[data-spacing-rows]")).toBeNull();
+    const padding = document.querySelector(
+      '[data-property="padding"]'
+    ) as HTMLElement;
+    expect(within(padding).getByLabelText("Block start")).toBeDefined();
+    expect(within(padding).getByLabelText("Inline start")).toBeDefined();
   });
 
   it("resolves the axes from the CANVAS, through the panel that owns it", () => {
@@ -5930,16 +5728,11 @@ describe("a per-side property is drawn as a box", () => {
         canvasRoot={canvasRoot}
       />
     );
-    // The Inspector opens on Content, and the box lives in the Style tab.
+    // The Inspector opens on Content, and the rows live in the Style tab.
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
 
-    const box = document.querySelector(
-      '[data-property="padding"]'
-    ) as HTMLElement | null;
-    expect(frameOf(box)?.getAttribute("data-sides")).toBe("logical");
-    expect(frameOf(box)?.style.getPropertyValue("--nx-side-direction")).toBe(
-      "rtl"
-    );
+    const padding = eachSide("padding");
+    expect(sidesOf(padding, "Padding right")).toBe("inlineStart");
   });
 });
 

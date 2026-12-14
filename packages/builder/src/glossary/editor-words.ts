@@ -318,6 +318,65 @@ export const SIDE_LINK_WORDS = {
 } as const;
 
 /**
+ * Padding and Margin in Style › Spacing: two linked rows, each picking one
+ * of the site's named spacing steps or a custom value, "Set each side" to
+ * show the four sides, and the value in force where none is set here.
+ */
+export const SPACING_ROW_WORDS = {
+  topAndBottom: "Top & bottom",
+  sides: "Sides",
+  top: "Top",
+  right: "Right",
+  bottom: "Bottom",
+  left: "Left",
+  setEachSide: "Set each side",
+  linkSides: "Link sides",
+  none: "None",
+  custom: "Custom…",
+  /** What the dot beside a value set on the block says. */
+  setOnBlock: "Set on this block",
+  /** Where a side's value comes from when nothing anywhere sets it. */
+  noSource: "default",
+  /** A Section's own steps, for a Section's padding. */
+  compact: "Compact",
+  normal: "Normal",
+  roomy: "Roomy",
+} as const;
+
+/** A custom value as a row shows it: "Custom · 24 px". */
+export function customSpacing(amount: string, unit: string): string {
+  return `Custom · ${amount} ${unit}`;
+}
+
+/**
+ * A step scaled by a factor, as a row shows it: "Sm × 0.75". The row names
+ * the step and the factor rather than the step alone, which would claim the
+ * step's own size.
+ */
+export function scaledSpacing(name: string, times: number): string {
+  return `${name} × ${times}`;
+}
+
+/** The value in force on a row, and where it comes from: "Normal · site default". */
+export function spacingInForce(value: string, source: string): string {
+  return `${value} · ${source}`;
+}
+
+/** A step's size beside its name in the list: "48–80 px", or "16 px". */
+export function spacingStepRange(small: string, large: string): string {
+  return small === large ? `${small} px` : `${small}–${large} px`;
+}
+
+/** The line under a value that grows with the screen. */
+export function spacingGrows(
+  name: string,
+  small: string,
+  large: string
+): string {
+  return `${name} grows with the screen: ${small} px on phones to ${large} px on desktop.`;
+}
+
+/**
  * How a size is set in Design: "Fixed", one number and its unit, or
  * "Fluid", two sizes the size grows between across the site's screen sizes,
  * and the Text tab's box for those screen sizes. A fluid value no editor

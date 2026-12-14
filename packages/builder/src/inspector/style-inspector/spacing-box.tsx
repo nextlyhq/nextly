@@ -1,6 +1,7 @@
 /**
- * The spacing box: margin and padding drawn as one box in the Style tab.
- * Which properties form it, and the keyboard half of its sides.
+ * Which properties the Style tab's Spacing section draws as linked rows
+ * (`spacing-box-fields.tsx`), and the keyboard half of a side drawn in a
+ * compact box, which no field is drawn in now.
  *
  * A side resets by key rather than by Tab: its reset is out of the Tab order,
  * so typing round the box goes side to side, and Alt+Backspace in the side
@@ -21,7 +22,7 @@ import { sideBoxFor } from "../../styles/style-sides";
 
 import type { InspectedStyleProperty } from "./style-inspector";
 
-/** Margin and padding drawn as one box, and what the section shows besides. */
+/** Padding and margin drawn as rows, and what the section shows besides. */
 interface SpacingRings {
   readonly margin: InspectedStyleProperty | undefined;
   readonly padding: InspectedStyleProperty;
@@ -29,11 +30,14 @@ interface SpacingRings {
 }
 
 /**
- * Whether the spacing section draws its box model, and from which properties.
+ * Whether the spacing section draws Padding and Margin as linked rows, and
+ * from which properties.
  *
- * Drawn when padding is shown, offered and drawn as a box, which needs the
- * element's axes; margin joins as the outer ring under the same conditions.
- * Anything else the section shows is drawn as before, beneath the box.
+ * Drawn when padding is shown, offered and set side by side, and the
+ * element's axes are known: the rows name the sides "Top" or "Left", which
+ * only the axes can say. Until the canvas reports them each side is drawn
+ * as its own field, under its logical name. Margin joins under the same
+ * conditions. Anything else the section shows is drawn beneath the rows.
  */
 export function spacingRings(
   shown: readonly InspectedStyleProperty[],

@@ -1,39 +1,61 @@
 "use client";
 
 /**
- * The spacing box as the Style tab draws it: margin the outer ring and
- * padding the inner, around the element, with each side's field in a frame.
- * Which properties form the box, and its keyboard order, live in
- * `spacing-box.tsx`.
+ * Padding and Margin as Style › Spacing draws them: each as two linked rows,
+ * "Top & bottom" and "Sides", with "Set each side" to show Top, Right,
+ * Bottom and Left on their own rows and "Link sides" to link them again.
+ * Each row is drawn by `spacing-side.tsx`; which properties are drawn so
+ * lives in `spacing-box.tsx`.
+ *
+ * Drawing only: each side is stored as it always was, one value each, so a
+ * page draws the same whichever way the rows show it.
  *
  * @module spacing-box-fields
  */
-import { isTokenRef } from "@nextlyhq/blocks-engine";
-import { TooltipProvider } from "@nextlyhq/ui";
-import { Info } from "lucide-react";
+import {
+  findNode,
+  PADDING_PRESET_PROP,
+  type StyleValue,
+} from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
-import { ChromeTooltip } from "../../shared/chrome-tooltip";
+import { chainedStyleOp } from "../../canvas/columns-layout";
+import { useCanvasTokenMode } from "../../canvas/prefers-dark";
+import { spacingGrows, SPACING_ROW_WORDS } from "../../glossary/editor-words";
+import { sharedStyleChanges } from "../../styles/shared-style-target";
+import type { SideOrientation } from "../../styles/side-orientation";
 import type { StyleControl } from "../../styles/style-controls";
 import {
+  logicalSideGroup,
   physicalSideName,
-  sideBoxFor,
-  sideOf,
+  sidesAgree,
+  sidesAroundTheBox,
+  type LogicalSide,
   type SideBox,
 } from "../../styles/style-sides";
 import { readStyleValue } from "../../styles/style-values";
-import { fieldLabel } from "../inspector";
+import { fieldLabel, inspectSelection, lockViewOf } from "../inspector";
 
-import { siteDefaultSource } from "./site-default-source";
-import { CompactSides } from "./spacing-box";
-import { SpacingRingContext } from "./spacing-side";
-import { StyleControlField } from "./style-field-shell";
+import { planPresetReset } from "./section-padding";
+import { spacingSteps } from "./spacing-presets";
+import {
+  heldOnBlock,
+  rowReading,
+  shownValue,
+  SpacingRow,
+  type SideReading,
+} from "./spacing-side";
 import {
   StyleTargetContext,
   TokenPrefixContext,
+  type CommitOutcome,
   type StyleFieldSurroundings,
 } from "./style-field-surroundings";
-import { fieldStyles } from "./style-field-target";
+import {
+  fieldStyles,
+  targetReadOnly,
+  useFieldTarget,
+} from "./style-field-target";
 import type { InspectedStyleProperty } from "./style-inspector";
 
 /**
@@ -100,12 +122,10 @@ export function SideBoxFrame({
 }
 
 /**
- * The spacing section as the design draws it: one box, margin the outer ring
- * and padding the inner, around the element.
+ * The Spacing section's Padding, then its Margin, each as its rows.
  *
- * Each side keeps its own field, so it commits on its own, undoes on its own,
- * and shows where its value comes from, exactly as a side drawn in a row does.
- * The box is the drawing alone.
+ * Keyed by the block and the property, so "Set each side" pressed on one
+ * block does not open the next one's sides.
  */
 export function SpacingBox({
   margin,
@@ -116,193 +136,314 @@ export function SpacingBox({
   padding: InspectedStyleProperty;
   surroundings: StyleFieldSurroundings;
 }): React.JSX.Element {
-  const inner = (
-    <SpacingRing
-      property={padding}
-      ring="padding"
-      surroundings={surroundings}
-    />
-  );
-  const bound = useAnySideBound([margin, padding], surroundings);
-  const siteDefault = useSiteDefaultSource(padding, surroundings);
   return (
-    <div className="nx-spacing-box">
-      <CompactSides.Provider value={true}>
-        {margin === undefined ? (
-          inner
-        ) : (
-          <SpacingRing
-            property={margin}
-            ring="margin"
+    <div className="nx-spacing-rows-section">
+      {[padding, margin].map(property =>
+        property === undefined ? null : (
+          <SpacingRows
+            key={`${surroundings.nodeId}:${property.property}`}
+            property={property}
             surroundings={surroundings}
-          >
-            <div className="nx-spacing-box__centre">{inner}</div>
-          </SpacingRing>
-        )}
-      </CompactSides.Provider>
-      {siteDefault === undefined ? null : (
-        <p className="nx-spacing-box__note" data-site-default="">
-          {siteDefault}
-        </p>
+          />
+        )
       )}
-      {bound ? <GreenLegend /> : null}
     </div>
   );
 }
 
-/** What a green value in the box means, said by its mark's tooltip. */
-const GREEN_LEGEND = "Green values come from your spacing variables.";
+/**
+ * How the rows run where the canvas could not say: across, left to right.
+ * The rows are drawn only once the axes are known (`spacingRings`), so this
+ * stands in for a reading that is always there.
+ */
+const ACROSS: SideOrientation = {
+  writingMode: "horizontal-tb",
+  direction: "ltr",
+};
+
+/** A row: its name, and the sides it sets as one value. */
+interface RowPlan {
+  readonly label: string;
+  readonly sides: readonly SideReading[];
+}
 
 /**
- * What green means, in the tooltip of one small mark at the box's corner,
- * which hover, keyboard focus and a tap all open: a standing line under the
- * box said it on every block holding a variable.
+ * The sides going round the box from the top (top, right, bottom, left)
+ * where the element's axes name them, else in the logical order.
  */
-function GreenLegend(): React.JSX.Element {
-  return (
-    <TooltipProvider delayDuration={300}>
-      <ChromeTooltip content={GREEN_LEGEND} opensOnTap>
-        <button
-          type="button"
-          className="nx-spacing-box__legend"
-          aria-label="What green values mean"
-        >
-          <Info size={14} aria-hidden="true" />
-        </button>
-      </ChromeTooltip>
-    </TooltipProvider>
+function roundTheBox(
+  readings: readonly SideReading[],
+  axes: SideOrientation
+): readonly SideReading[] {
+  const order = sidesAroundTheBox(
+    readings.map(reading => reading.control),
+    axes
+  );
+  return order.flatMap(
+    control => readings.find(reading => reading.control === control) ?? []
   );
 }
 
 /**
- * The site setting the padding comes from, once, under the box: "Site
- * default: Section spacing" on a new Section, whose padding reads the site's
- * section spacing variables. `undefined` when no side takes its value from a
- * site setting, or the sides take it from two.
+ * A side's own name: "Top" where the element's axes give one, else (in a
+ * vertical writing mode) its logical name, "Block start".
  */
-function useSiteDefaultSource(
-  padding: InspectedStyleProperty,
-  surroundings: StyleFieldSurroundings
-): string | undefined {
-  const tokenPrefix = React.useContext(TokenPrefixContext);
-  const sources = new Set<string>();
-  for (const control of padding.controls) {
-    const provenance = surroundings.provenanceOf(control.leaf)?.provenance;
-    if (provenance?.kind !== "inherited") continue;
-    const source = siteDefaultSource(
-      provenance.from,
-      provenance.entry,
-      tokenPrefix
-    );
-    if (source !== undefined) sources.add(source);
-  }
-  return sources.size === 1 ? [...sources][0] : undefined;
+function sideName(control: StyleControl, axes: SideOrientation): string {
+  const side = (control.path[0] ?? "") as LogicalSide;
+  const physical = physicalSideName(side, axes);
+  if (physical === undefined) return fieldLabel(side);
+  return SPACING_ROW_WORDS[physical];
 }
 
-/** Whether any side of the box holds a variable, at the tier being edited. */
-function useAnySideBound(
-  properties: readonly (InspectedStyleProperty | undefined)[],
+/**
+ * The two linked rows, "Top & bottom" then "Sides": the pair across the
+ * element's lines is top and bottom where lines run across, and its sides
+ * where they run down.
+ */
+function linkedRows(
+  readings: readonly SideReading[],
+  axes: SideOrientation
+): readonly RowPlan[] {
+  // Start before end, so a row writes and names its sides in that order.
+  const startFirst = (reading: SideReading): number =>
+    (reading.control.path[0] ?? "").endsWith("Start") ? 0 : 1;
+  const pair = (prefix: "block" | "inline") =>
+    readings
+      .filter(reading => (reading.control.path[0] ?? "").startsWith(prefix))
+      .sort((a, b) => startFirst(a) - startFirst(b));
+  const across = axes.writingMode === "horizontal-tb";
+  return [
+    {
+      label: SPACING_ROW_WORDS.topAndBottom,
+      sides: pair(across ? "block" : "inline"),
+    },
+    {
+      label: SPACING_ROW_WORDS.sides,
+      sides: pair(across ? "inline" : "block"),
+    },
+  ];
+}
+
+/** What a side shows, and whether it is set on the block, compared as one. */
+function pairAgrees(sides: readonly SideReading[]): boolean {
+  const values = sides.map(shownValue);
+  return (
+    sidesAgree(values) &&
+    sides.every(side => heldOnBlock(side) === heldOnBlock(sides[0] ?? side))
+  );
+}
+
+/**
+ * Whether a side's value in force is the block's own stored preset: a
+ * default the compile writes for this one block (`padding-preset.ts`).
+ */
+function paddedByPreset(
+  reading: Omit<SideReading, "preset">,
+  nodeId: string,
+  onBlock: boolean
+): boolean {
+  const provenance = reading.answer?.provenance;
+  return (
+    onBlock &&
+    reading.own === undefined &&
+    provenance?.kind === "inherited" &&
+    provenance.from.kind === "blockType" &&
+    provenance.from.node === nodeId
+  );
+}
+
+/** Whether the block offers a Section's padding steps: it declares the preset. */
+function useSectionSteps(
+  property: InspectedStyleProperty,
   surroundings: StyleFieldSurroundings
 ): boolean {
-  const target = React.useContext(StyleTargetContext);
-  const { styles } = fieldStyles(
-    target,
-    surroundings.editor,
-    surroundings.nodeId
+  if (property.property !== "padding") return false;
+  const { editor, nodeId } = surroundings;
+  return (
+    inspectSelection(editor.document, nodeId, lockViewOf(editor))
+      ?.sections.styleProps.find(section => section.key === "spacing")
+      ?.rows.some(row => row.name === PADDING_PRESET_PROP) === true
   );
-  const { state, breakpoint } = surroundings;
-  return properties.some(property =>
-    (property?.controls ?? []).some(control =>
-      isTokenRef(
-        readStyleValue(styles, {
+}
+
+/**
+ * One property's rows: its name, "Set each side" or "Link sides", the rows,
+ * and the line saying how the top's value grows with the screen.
+ */
+function SpacingRows({
+  property,
+  surroundings,
+}: {
+  property: InspectedStyleProperty;
+  surroundings: StyleFieldSurroundings;
+}): React.JSX.Element | null {
+  const target = React.useContext(StyleTargetContext);
+  const tokenPrefix = React.useContext(TokenPrefixContext);
+  const mode = useCanvasTokenMode();
+  const { editor, nodeId, state, breakpoint, policy } = surroundings;
+  const axes = surroundings.orientation ?? ACROSS;
+  const controls = logicalSideGroup(property.controls) ?? [];
+  const [first] = controls;
+  const section = useSectionSteps(property, surroundings);
+  // The one write path every row here uses, at the edited address.
+  const writes = useFieldTarget({
+    editor,
+    nodeId,
+    address: {
+      state,
+      breakpoint,
+      property: property.property,
+      path: first?.path ?? [],
+    },
+    policy,
+  });
+  const [split, setSplit] = React.useState(false);
+  if (first === undefined) return null;
+  const { styles } = fieldStyles(target, editor, nodeId);
+  const readings = roundTheBox(
+    controls.map(control => {
+      const reading = {
+        control,
+        own: readStyleValue(styles, {
           state,
           breakpoint,
           property: control.property,
           path: control.path,
-        })
-      )
-    )
+        }),
+        answer: surroundings.provenanceOf(control.leaf),
+      };
+      return {
+        ...reading,
+        preset: paddedByPreset(reading, nodeId, target.kind === "block"),
+      };
+    }),
+    axes
   );
-}
-
-/** One ring of the spacing box: a property's four sides, and what it holds. */
-function SpacingRing({
-  property,
-  ring,
-  surroundings,
-  children,
-}: {
-  property: InspectedStyleProperty;
-  ring: "margin" | "padding";
-  surroundings: StyleFieldSurroundings;
-  children?: React.ReactNode;
-}): React.JSX.Element {
-  const { orientation, state, breakpoint } = surroundings;
-  const box = sideBoxFor(property.controls, orientation);
+  const rows = linkedRows(readings, axes);
+  const agree = rows.every(row => pairAgrees(row.sides));
+  const linked = agree && !split;
+  const readOnly = targetReadOnly(target, editor, nodeId) !== undefined;
+  const write = (
+    sets: readonly { path: readonly string[]; value: StyleValue | null }[]
+  ): CommitOutcome => {
+    if (sets.length === 0) return "unchanged";
+    const values = sets.flatMap(set =>
+      set.value === null ? [] : [{ path: set.path, value: set.value }]
+    );
+    if (values.length === sets.length) return writes.commitPaths(values);
+    const steps = sets.map(set => ({
+      address: {
+        state,
+        breakpoint,
+        property: property.property,
+        path: set.path,
+      },
+      value: set.value,
+    }));
+    // A clear among the writes: one change for a shared style, one op for
+    // the block, so one undo takes the whole gesture back.
+    if (target.kind === "shared") {
+      void target.write(sharedStyleChanges(steps, policy)).then(refused => {
+        if (refused !== undefined) writes.setIssue(refused);
+      });
+      return "applied";
+    }
+    const node = findNode(editor.document.nodes, nodeId);
+    const op = node === undefined ? null : chainedStyleOp(node, steps);
+    if (op === null) return "unchanged";
+    return editor.applyAll([op]) === null ? "refused" : "applied";
+  };
+  const resetPreset = (paths: readonly (readonly string[])[]): void => {
+    const node = findNode(editor.document.nodes, nodeId);
+    if (node === undefined) return;
+    const reset = new Set(paths.map(path => path.join(".")));
+    const kept = readings
+      .filter(reading => reading.preset)
+      .map(reading => reading.control.path)
+      .filter(path => !reset.has(path.join(".")));
+    const op = planPresetReset(node, kept);
+    if (op !== null) editor.apply(op);
+  };
+  const press = (): void => {
+    if (linked) {
+      setSplit(true);
+      return;
+    }
+    // Linked again, keeping the top and left values: the bottom takes the
+    // top's and the right the left's, as one edit.
+    const [top, right, bottom, left] = readings;
+    const sets =
+      top === undefined ||
+      right === undefined ||
+      bottom === undefined ||
+      left === undefined
+        ? []
+        : [
+            { path: bottom.control.path, value: top.own ?? null },
+            { path: right.control.path, value: left.own ?? null },
+          ];
+    if (write(sets) === "refused") return;
+    setSplit(false);
+  };
+  const plans: readonly RowPlan[] = linked
+    ? rows
+    : readings.map(reading => ({
+        label: sideName(reading.control, axes),
+        sides: [reading],
+      }));
+  const steps = (control: StyleControl) =>
+    spacingSteps(control, surroundings.tokens, mode, section);
+  const [top] = readings;
+  const topStep =
+    top === undefined
+      ? undefined
+      : rowReading(top, steps(top.control), surroundings.editing, tokenPrefix)
+          .step;
   return (
     <div
-      className="nx-style-inspector__property"
+      className="nx-spacing-rows"
+      data-spacing-rows={property.property}
       data-property={property.property}
+      data-linked={linked ? "" : undefined}
+      role="group"
+      aria-label={property.label}
     >
-      <SpacingRingContext.Provider value={box}>
-        <SideBoxFrame box={box} ring={ring}>
-          {/* Seen, not heard: every side's own name already says it. */}
-          <span className="nx-spacing-box__caption" aria-hidden="true">
-            {property.label}
-          </span>
-          {box.controls.map(control => {
-            const name = spacingSideName(property, box, control);
-            return (
-              <StyleControlField
-                key={[
-                  state,
-                  breakpoint,
-                  property.property,
-                  ...control.path,
-                ].join(".")}
-                control={control}
-                side={sideOf(box, control)}
-                label={name}
-                // What the ring does, then what the side writes, on hover.
-                summary={property.summary}
-                // The side's whole name, so its actions say "Reset Margin top"
-                // rather than naming the property twice.
-                propertyLabel={name}
-                clearOnly={control.withheld}
-                nodeId={surroundings.nodeId}
-                state={state}
-                breakpoint={breakpoint}
-                editor={surroundings.editor}
-                policy={surroundings.policy}
-                tokens={surroundings.tokens}
-                prefersDark={surroundings.prefersDark}
-                provenanceOf={surroundings.provenanceOf}
-                editing={surroundings.editing}
-              />
-            );
-          })}
-          {children}
-        </SideBoxFrame>
-      </SpacingRingContext.Provider>
+      <div className="nx-spacing-rows__head">
+        <span className="nx-spacing-rows__name">{property.label}</span>
+        <button
+          type="button"
+          className="nx-spacing-rows__link"
+          disabled={readOnly}
+          onClick={press}
+        >
+          {linked ? SPACING_ROW_WORDS.setEachSide : SPACING_ROW_WORDS.linkSides}
+        </button>
+      </div>
+      {plans.map(plan => (
+        <SpacingRow
+          key={plan.label}
+          label={plan.label}
+          propertyLabel={property.label}
+          summary={property.summary}
+          sides={plan.sides}
+          steps={steps(plan.sides[0]?.control ?? first)}
+          editing={surroundings.editing}
+          tokens={surroundings.tokens}
+          readOnly={readOnly}
+          onWrite={write}
+          onResetPreset={resetPreset}
+        />
+      ))}
+      {topStep?.grows === undefined ? null : (
+        <p className="nx-spacing-rows__grows">
+          {spacingGrows(topStep.name, topStep.grows.small, topStep.grows.large)}
+        </p>
+      )}
+      {writes.issue === null ? null : (
+        <p className="nx-inspector__error" role="alert">
+          {writes.issue}
+        </p>
+      )}
     </div>
   );
-}
-
-/**
- * "Margin top": the property and the side in plain words, where the element's
- * axes give the side a physical name, and the logical one where they do not.
- */
-function spacingSideName(
-  property: InspectedStyleProperty,
-  box: SideBox,
-  control: StyleControl
-): string {
-  const side = sideOf(box, control);
-  const physical =
-    side === undefined || box.axes === undefined
-      ? undefined
-      : physicalSideName(side, box.axes);
-  const sideName =
-    physical ?? fieldLabel(control.path[control.path.length - 1] ?? "");
-  return `${property.label} ${sideName.toLowerCase()}`;
 }

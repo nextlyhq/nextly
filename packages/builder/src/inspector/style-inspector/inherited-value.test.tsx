@@ -186,8 +186,48 @@ function attribute(element: Element | null, name: string): string | null {
   return element === null ? null : element.getAttribute(name);
 }
 
+/**
+ * What one side's spacing row shows ("Padding top"), read as a field is: the
+ * value in force as its placeholder and, while the side holds no value of its
+ * own, the tier it comes from as its tag. The property's sides are first
+ * shown on their own rows.
+ */
+function spacingRow(label: string) {
+  const property = (label.split(" ")[0] ?? "").toLowerCase();
+  const rows = document.querySelector<HTMLElement>(
+    `[data-spacing-rows="${property}"]`
+  );
+  if (rows === null) throw new Error(`no ${property} rows`);
+  const split = [...rows.querySelectorAll("button")].find(
+    button => button.textContent === "Set each side"
+  );
+  if (split !== undefined) fireEvent.click(split);
+  const picker = rows.querySelector<HTMLElement>(
+    `[role="combobox"][aria-label="${label}"]`
+  );
+  if (picker === null) throw new Error(`no row ${label}`);
+  const text =
+    picker.querySelector(".nx-spacing-row__value")?.textContent ?? "";
+  const inherited = picker.hasAttribute("data-inherited");
+  const cut = text.lastIndexOf(" · ");
+  return {
+    tag: inherited && cut >= 0 ? text.slice(cut + 3) : null,
+    placeholder: inherited && cut >= 0 ? text.slice(0, cut) : text,
+    painted: null,
+  };
+}
+
 /** What one field shows, by its label: the nth field of that name. */
 function field(label: string, nth = 0) {
+  if (/^(Padding|Margin) (top|right|bottom|left)$/.test(label)) {
+    return {
+      whole: null,
+      value: null,
+      swatchInherited: false,
+      cssNames: null,
+      ...spacingRow(label),
+    };
+  }
   const shown = fieldElement(label, nth);
   const box = shown.querySelector("input");
   const swatch = shown.querySelector<HTMLElement>(

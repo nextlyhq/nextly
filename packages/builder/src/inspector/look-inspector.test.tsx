@@ -349,10 +349,12 @@ describe("a look's sides, named by the site's direction", () => {
     orderIndex: 0,
     blockType: "acme/panel",
     isDefault: true,
-    // A radius set per corner, so the corners are drawn and named.
+    // A radius set per corner, so the corners are drawn and named, and a
+    // padding whose sides differ, so each side is drawn on its own row.
     styles: {
       base: {
         [BASE_BREAKPOINT]: {
+          padding: { blockStart: "1px", inlineEnd: "2px" },
           borderRadius: {
             startStart: "1px",
             startEnd: "2px",
@@ -430,17 +432,27 @@ describe("a look's sides, named by the site's direction", () => {
     ).map(label => label.textContent);
   }
 
-  /** The spacing box's field for one side, and which logical side it writes. */
+  /**
+   * The spacing row for one side ("Padding right"), and which logical side it
+   * writes; the property's sides are shown on their own rows first.
+   */
   function sideOf(name: string): string | null | undefined {
-    const box = window.document.querySelector(".nx-spacing-box");
-    expect(box).not.toBeNull();
-    return within(box as HTMLElement)
-      .getByLabelText(name)
-      .closest("[data-side]")
-      ?.getAttribute("data-side");
+    const property = (name.split(" ")[0] ?? "").toLowerCase();
+    const rows = window.document.querySelector(
+      `[data-spacing-rows="${property}"]`
+    );
+    expect(rows).not.toBeNull();
+    const split = within(rows as HTMLElement).queryByRole("button", {
+      name: "Set each side",
+    });
+    if (split !== null) fireEvent.click(split);
+    return within(rows as HTMLElement)
+      .getByRole("combobox", { name })
+      .closest("[data-spacing-row]")
+      ?.getAttribute("data-sides");
   }
 
-  it("draws the spacing box with Top, Right, Bottom, Left on a left-to-right site", () => {
+  it("names the spacing rows Top, Right, Bottom, Left on a left-to-right site", () => {
     mountOnSite("ltr");
     expect(sideOf("Padding top")).toBe("blockStart");
     expect(sideOf("Padding right")).toBe("inlineEnd");
@@ -463,7 +475,7 @@ describe("a look's sides, named by the site's direction", () => {
     expect(screen.queryByText("Inline end")).toBeNull();
   });
 
-  it("mirrors the box on a right-to-left site, as a block's box does", () => {
+  it("mirrors the spacing rows on a right-to-left site, as a block's do", () => {
     mountOnSite("rtl");
     // Inline start is the right edge on a right-to-left site.
     expect(sideOf("Padding right")).toBe("inlineStart");
@@ -484,7 +496,7 @@ describe("a look's sides, named by the site's direction", () => {
     ]);
   });
 
-  it("mirrors the box when the site's direction changes while the look is open", async () => {
+  it("mirrors the rows when the site's direction changes while the look is open", async () => {
     // The canvas is watched, as it is for a block: a page drawn again in the
     // other direction re-reads the site's direction.
     let direction: "ltr" | "rtl" = "ltr";
@@ -507,7 +519,7 @@ describe("a look's sides, named by the site's direction", () => {
     });
   });
 
-  it("draws a right-to-left site's box mirrored from the first paint", () => {
+  it("draws a right-to-left site's rows mirrored from the first paint", () => {
     // Read on the first render, before any effect runs: an effect-only read
     // would paint a left-to-right box first and mirror it a frame later.
     const canvas = window.document.createElement("div");
@@ -526,14 +538,16 @@ describe("a look's sides, named by the site's direction", () => {
     function FirstPaint(): null {
       // Runs after React's commit and before passive effects re-render.
       React.useLayoutEffect(() => {
-        const box = window.document.querySelector(".nx-spacing-box");
+        const rows = window.document.querySelector(
+          '[data-spacing-rows="padding"]'
+        );
         seen.push(
-          box === null
+          rows === null
             ? undefined
-            : within(box as HTMLElement)
-                .getByLabelText("Padding right")
-                .closest("[data-side]")
-                ?.getAttribute("data-side")
+            : within(rows as HTMLElement)
+                .getByRole("combobox", { name: "Padding right" })
+                .closest("[data-spacing-row]")
+                ?.getAttribute("data-sides")
         );
       }, []);
       return null;

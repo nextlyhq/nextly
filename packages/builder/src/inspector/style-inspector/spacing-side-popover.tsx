@@ -1,427 +1,216 @@
 "use client";
 
 /**
- * A spacing-box side's popover: the site's spacing variables as presets, a
- * number with its unit, and "Apply to", which writes the value to this side,
- * it and the one across, or all four, as one edit.
+ * A spacing row's picker: the row's value in a list button, which lists the
+ * site's named spacing steps and "Custom…", and a number with its unit in
+ * the button's place once "Custom…" is chosen.
  *
- * Non-modal, and never a trap. Opened by a digit, it is quick entry: Tab or
- * Enter commits, and Tab goes on to the next side. Opened by a click or
- * Enter, Tab walks its controls and, past the last, goes on to the next
- * side. Escape closes it and returns to the side.
+ * The list opens under the button as any list does, and nothing else is
+ * drawn over the rows: no box, and no popup with its own controls. The
+ * number commits as a field does, on Enter or on leaving it; Enter and
+ * Escape put the list button back, focused.
  *
  * @module spacing-side-popover
  */
 import type { SiteTokenSet, StyleValue } from "@nextlyhq/blocks-engine";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectSeparator,
+  SelectTrigger,
 } from "@nextlyhq/ui";
-import { MoreHorizontal, X } from "lucide-react";
 import * as React from "react";
 
-import { isElement, isInput } from "../../canvas/dom-kind";
-import { boxInFrameViewport } from "../../canvas/geometry-dom";
-import { useCanvasTokenMode } from "../../canvas/prefers-dark";
-import { BlockPopoverContent } from "../../popups/block-popover";
+import { isElement } from "../../canvas/dom-kind";
+import { SPACING_ROW_WORDS } from "../../glossary/editor-words";
 import type { StyleControl } from "../../styles/style-controls";
-import { SegmentChoices } from "../segment-choices";
 
 import { InheritedValue } from "./inherited-value";
-import { CompactSides } from "./spacing-box";
-import {
-  identityOfKey,
-  NONE,
-  offeredPreset,
-  presetKey,
-  presetLabels,
-  presetSummaries,
-  spacingPresets,
-} from "./spacing-presets";
-import type { ApplyTo } from "./spacing-side";
+import type { SpacingStep, SpacingSteps } from "./spacing-presets";
 import type { CommitOutcome } from "./style-field-surroundings";
 import { NumericField } from "./style-numeric-field";
 
-/** Where focus goes as the popover closes. */
-export type SideClose = "side" | "next" | "previous";
+/** The list's key for "Custom…", which no step's key can be. */
+const CUSTOM = "custom";
 
-/**
- * What the number's commit comes to as the popover closes.
- *
- * Right after an Enter in the number, the commit that Enter made says, and
- * nothing is committed again: a second commit in the same key press is built
- * before the editor has drawn the first, from the document as it was, and is
- * refused. A number still being typed (Tab in quick entry) is committed by
- * taking focus off it, to no other element, so the popover isn't left.
- * Anywhere else nothing is pending, so an earlier refusal never holds the
- * popover open.
- */
-function commitTyped(
-  root: HTMLElement | null,
-  outcome: React.RefObject<CommitOutcome | undefined>,
-  afterEnter: boolean
-): CommitOutcome | undefined {
-  if (afterEnter) return outcome.current;
-  const active = root?.ownerDocument.activeElement;
-  if (root === null || !isInput(active) || !root.contains(active)) {
-    return undefined;
-  }
-  outcome.current = undefined;
-  active.blur();
-  const result = outcome.current;
-  if (result === "refused") active.focus();
-  return result;
+/** What the button shows: the row's value, and whether it is the row's own. */
+export interface ShownSpacing {
+  /** "Roomy", "Custom · 24 px", "Normal · site default". */
+  readonly text: string;
+  /** Set on the block: the row's own, with a dot beside it. */
+  readonly own: boolean;
 }
 
-/** What the popover is given. */
-export interface SpacingSidePopoverProps {
-  /** The side's name, its title: "Padding top". */
+/** What the picker is given. */
+export interface SpacingStepPickerProps {
+  /** The id of the list button, which the row's label is for. */
+  readonly id: string;
+  /** The row's whole name, the list button's: "Padding top & bottom". */
   readonly name: string;
+  readonly steps: SpacingSteps;
+  readonly shown: ShownSpacing;
+  /** The step the row holds, marked in the list; none for a custom value. */
+  readonly chosen: string | undefined;
+  /** The control of the row's first side, whose unit and bounds a number keeps. */
   readonly control: StyleControl;
+  /** The number the row holds, for "Custom…" to start from. */
   readonly stored: StyleValue | undefined;
   readonly tokens: SiteTokenSet | undefined;
-  /**
-   * The value in force on the side while it holds none of its own, as its
-   * number shows it: a site variable by its value, never its CSS.
-   */
-  readonly inherited: string | undefined;
-  /** The digit it opened typing, for quick entry. */
-  readonly seed: string | undefined;
-  readonly applyTo: ApplyTo;
-  readonly pairLabel: string;
-  readonly pathsFor: (applyTo: ApplyTo) => readonly (readonly string[])[];
-  readonly onApplyTo: (next: ApplyTo) => void;
-  readonly onCommit: (value: StyleValue | null) => CommitOutcome;
-  readonly onCommitSides: (
-    paths: readonly (readonly string[])[],
-    value: StyleValue
-  ) => CommitOutcome;
-  readonly onReset: () => void;
-  readonly onClose: (to: SideClose) => void;
-  /** Why the side's last write was refused, said in the popover. */
-  readonly refusal: string | null;
-  /** The side it opened from, whose own click closes it. */
-  readonly side: React.RefObject<HTMLButtonElement | null>;
+  /** The value in force, the number's hint while the row holds none. */
+  readonly inForce: string | undefined;
+  readonly describedBy: string | undefined;
+  readonly disabled: boolean;
+  readonly onStep: (step: SpacingStep) => CommitOutcome;
+  readonly onNumber: (value: StyleValue | null) => CommitOutcome;
 }
 
-export function SpacingSidePopover(
-  props: SpacingSidePopoverProps
+export function SpacingStepPicker(
+  props: SpacingStepPickerProps
 ): React.JSX.Element {
-  const { name, control, stored, seed, applyTo } = props;
-  const id = React.useId();
-  const content = React.useRef<HTMLDivElement>(null);
-  const mode = useCanvasTokenMode();
-  const presets = spacingPresets(control, props.tokens, mode);
-  // What the number's last commit came to: a refused one keeps the popover
-  // open with the draft, so the author can correct it.
-  const outcome = React.useRef<CommitOutcome | undefined>(undefined);
-  const heldPresets = useHeldPresets(props.refusal);
-  const record = (result: CommitOutcome): CommitOutcome => {
-    outcome.current = result;
-    return heldPresets.after(result);
+  const { id, name, steps, shown } = props;
+  const [custom, setCustom] = React.useState(false);
+  const button = React.useRef<HTMLButtonElement>(null);
+  // Focus goes back to the button once the number gives way to it by key.
+  const refocus = React.useRef(false);
+  React.useEffect(() => {
+    if (custom || !refocus.current) return;
+    refocus.current = false;
+    button.current?.focus();
+  }, [custom]);
+  const leave = (focus: boolean): void => {
+    refocus.current = focus;
+    setCustom(false);
   };
-  /*
-   * The write just made, for the rest of the event that made it. Closing
-   * moves focus off a number committed by Enter, and its blur commits it
-   * again in the same key press, before the editor has drawn the first:
-   * built from the page as it was, that second write is refused. A write the
-   * same as the one just made is therefore not made again in that event;
-   * cleared once the event is done, so the same value chosen again later (an
-   * undo between) writes as it should.
-   */
-  const lastWritten = React.useRef<string | null>(null);
-  const write = (value: StyleValue): CommitOutcome => {
-    const paths = props.pathsFor(applyTo);
-    const key = JSON.stringify([paths, value]);
-    if (key === lastWritten.current) return record("unchanged");
-    const result = props.onCommitSides(paths, value);
-    if (result === "applied") {
-      lastWritten.current = key;
-      queueMicrotask(() => {
-        lastWritten.current = null;
-      });
-    }
-    return record(result);
-  };
-  /*
-   * Every way of closing moves focus itself, before the popover goes, so
-   * nothing is left to put it back afterwards. A number still being typed is
-   * committed first, by moving focus off it within the popover, and a refused
-   * commit keeps the popover open on it.
-   */
-  const close = (to: SideClose, afterEnter = false): void => {
-    if (commitTyped(content.current, outcome, afterEnter) === "refused") {
-      return;
-    }
-    props.onClose(to);
-  };
-  // Escape, ✕ and Reset close whatever the number holds: the author is
-  // leaving it, and its refusal is still said under the side.
-  const leave = (to: SideClose): void => props.onClose(to);
+  if (custom) {
+    return <CustomNumber {...props} onLeave={leave} />;
+  }
+  const listed = [...steps.named, ...steps.more];
+  const valueId = `${id}-value`;
   return (
-    <BlockPopoverContent
-      ref={content}
-      // Drawn at the page's end, outside the builder's element: the class
-      // brings the builder's tokens (its borders, the shared green) with it.
-      className="nx-builder-tokens nx-spacing-popover"
-      side="bottom"
-      align="center"
-      collisionPadding={8}
-      aria-labelledby={`${id}-title`}
-      onOpenAutoFocus={event => {
-        event.preventDefault();
-        focusStart(content.current, seed);
-      }}
-      onEscapeKeyDown={event => {
-        event.preventDefault();
-        leave("side");
-      }}
-      // A click elsewhere leaves focus where it went.
-      onCloseAutoFocus={event => event.preventDefault()}
-      // A press on the side is the side's own toggle, which closes it.
-      onInteractOutside={event => {
-        const at = event.target;
-        if (isElement(at) && props.side.current?.contains(at) === true) {
-          event.preventDefault();
+    <Select
+      // Nothing marked for a custom value or one in force, so "Custom…" and
+      // every step can be chosen from it.
+      value={props.chosen ?? ""}
+      disabled={props.disabled}
+      onValueChange={key => {
+        if (key === CUSTOM) {
+          setCustom(true);
+          return;
         }
+        const step = listed.find(each => each.key === key);
+        if (step !== undefined) props.onStep(step);
       }}
-      // An Enter in the number starts with no outcome, so the one it reads
-      // after is the commit that Enter made, or none where nothing changed.
-      onKeyDownCapture={event => {
-        if (event.key === "Enter" && isInput(event.target)) {
-          outcome.current = undefined;
-        }
-      }}
-      onKeyDown={event =>
-        popoverKeys(event, seed !== undefined, (to, afterEnter) => {
-          event.preventDefault();
-          close(to, afterEnter);
-        })
-      }
     >
-      <div className="nx-spacing-popover__head">
-        <h3 id={`${id}-title`} className="nx-spacing-popover__title">
-          {name}
-        </h3>
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              className="nx-spacing-popover__icon"
-              aria-label={`More for ${name}`}
-            >
-              <MoreHorizontal size={14} aria-hidden="true" />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem
-              disabled={stored === undefined}
-              onSelect={() => {
-                props.onReset();
-                leave("side");
-              }}
-            >
-              Reset
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <button
-          type="button"
-          className="nx-spacing-popover__icon"
-          aria-label="Close"
-          onClick={() => leave("side")}
-        >
-          <X size={14} aria-hidden="true" />
-        </button>
-      </div>
-      <div
-        ref={heldPresets.ref}
-        className="nx-spacing-popover__presets"
-        style={heldPresets.style}
+      <SelectTrigger
+        ref={button}
+        id={id}
+        className="nx-spacing-row__picker"
+        aria-label={name}
+        // The value, said after the row's name.
+        aria-describedby={[valueId, props.describedBy]
+          .filter(each => each !== undefined)
+          .join(" ")}
+        data-inherited={shown.own ? undefined : ""}
       >
-        <span id={`${id}-presets`} className="nx-spacing-popover__label">
-          Presets
+        <span id={valueId} className="nx-spacing-row__value">
+          {shown.text}
         </span>
-        <SegmentChoices
-          options={[NONE, ...presets.map(preset => presetKey(preset.identity))]}
-          on={offeredPreset(stored, presets)}
-          labels={presetLabels(presets)}
-          summaries={presetSummaries(presets)}
-          labelId={`${id}-presets`}
-          onChoose={choice => {
-            const identity = identityOfKey(choice);
-            write(identity === undefined ? "0" : { $token: identity });
-          }}
-        />
-      </div>
-      <label htmlFor={`${id}-number`} className="nx-spacing-popover__hidden">
-        {`Value for ${name}`}
-      </label>
-      {/* With its unit menu, which the box's own sides have no room for. */}
-      <CompactSides.Provider value={false}>
-        <InheritedValue.Provider value={props.inherited}>
-          <NumericField
-            id={`${id}-number`}
-            control={control}
-            stored={stored}
-            tokens={props.tokens}
-            actionName={name}
-            describedBy={props.refusal === null ? undefined : `${id}-refusal`}
-            seed={seed}
-            offerVariables={false}
-            onCommit={value =>
-              value === null ? record(props.onCommit(null)) : write(value)
-            }
-          />
-        </InheritedValue.Provider>
-      </CompactSides.Provider>
-      {props.refusal === null ? null : (
-        <p
-          id={`${id}-refusal`}
-          className="nx-spacing-popover__refusal"
-          role="alert"
-        >
-          {props.refusal}
-        </p>
-      )}
-      <span id={`${id}-apply`} className="nx-spacing-popover__label">
-        Apply to
+      </SelectTrigger>
+      <SelectContent className="nx-spacing-row__list">
+        {steps.named.map(step => (
+          <StepItem key={step.key} step={step} />
+        ))}
+        {steps.more.length === 0 ? null : <SelectSeparator />}
+        {steps.more.map(step => (
+          <StepItem key={step.key} step={step} />
+        ))}
+        <SelectSeparator />
+        <SelectItem value={CUSTOM}>
+          <span data-step-name="">{SPACING_ROW_WORDS.custom}</span>
+        </SelectItem>
+      </SelectContent>
+    </Select>
+  );
+}
+
+/** A step in the list: its name, then its size in a quieter tone. */
+function StepItem({ step }: { step: SpacingStep }): React.JSX.Element {
+  return (
+    <SelectItem value={step.key}>
+      <span className="nx-spacing-row__step">
+        <span data-step-name="">{step.name}</span>
+        {step.range === undefined ? null : (
+          <small className="nx-spacing-row__range">{step.range}</small>
+        )}
       </span>
-      <SegmentChoices
-        options={["side", "pair", "all"] as const}
-        on={applyTo}
-        labels={{
-          side: "This side",
-          pair: props.pairLabel,
-          all: "All sides",
-        }}
-        labelId={`${id}-apply`}
-        onChoose={next => {
-          props.onApplyTo(next);
-          // The side's value goes to the sides now included, at once.
-          if (stored !== undefined && next !== "side") {
-            heldPresets.after(
-              props.onCommitSides(props.pathsFor(next), stored)
-            );
-          }
-        }}
-      />
-    </BlockPopoverContent>
+    </SelectItem>
   );
 }
 
 /**
- * The presets' height, held while a refusal is said under the number.
- *
- * Opened where it has little room, the popover gives its presets' height up
- * first, so its title, number and "Apply to" stay in view (`spacing-popover.css`).
- * Given up again to a refusal appearing under the number, that height would
- * lift the number the author just typed in, and everything below the
- * presets, by the refusal's height: the popup holds its place while its
- * content changes (`popups/builder-popover`), and so must the controls
- * above a change in it. So the presets keep the height they had as the write
- * was refused, measured in that event, before the refusal is drawn, and the
- * popover scrolls as a whole instead, the refusal and "Apply to" below the
- * number. Let go as the refusal goes, when the presets give their height up
- * to the room again.
+ * "Custom…": a number with its unit, written to the row's sides as it
+ * commits. Enter, once its commit is kept, and Escape give the list button
+ * back; leaving for anywhere outside it, its unit list included, does too.
  */
-function useHeldPresets(refusal: string | null): {
-  readonly ref: React.RefObject<HTMLDivElement | null>;
-  readonly style: React.CSSProperties | undefined;
-  /** Notes a write's outcome, measuring the presets when it was refused. */
-  readonly after: (result: CommitOutcome) => CommitOutcome;
-} {
-  const ref = React.useRef<HTMLDivElement>(null);
-  const [held, setHeld] = React.useState<number | undefined>(undefined);
-  // Gone with the refusal, so a later refusal is never held to an old height.
+function CustomNumber({
+  id,
+  name,
+  control,
+  stored,
+  tokens,
+  inForce,
+  describedBy,
+  onNumber,
+  onLeave,
+}: SpacingStepPickerProps & {
+  onLeave: (focus: boolean) => void;
+}): React.JSX.Element {
+  const numberId = `${id}-number`;
+  const last = React.useRef<CommitOutcome | undefined>(undefined);
   React.useEffect(() => {
-    if (refusal === null) setHeld(undefined);
-  }, [refusal]);
-  const after = (result: CommitOutcome): CommitOutcome => {
-    if (result === "refused" && ref.current !== null) {
-      setHeld(boxInFrameViewport(ref.current).height);
-    }
-    return result;
-  };
-  const style =
-    refusal === null || held === undefined
-      ? undefined
-      : { flexShrink: 0, blockSize: `${held}px` };
-  return { ref, style, after };
-}
-
-/**
- * Where focus starts: in the number, after the digit typed, for quick entry;
- * otherwise on the chosen preset, or the first.
- */
-function focusStart(root: HTMLElement | null, seed: string | undefined): void {
-  if (root === null) return;
-  if (seed !== undefined) {
-    const input = root.querySelector<HTMLInputElement>("input");
-    input?.focus();
-    // After the seeded draft has drawn, the caret after it.
-    requestAnimationFrame(() => {
-      const end = input?.value.length ?? 0;
-      input?.setSelectionRange(end, end);
-    });
-    return;
-  }
-  // The marked preset, or the first; the number where there is no preset.
-  (
-    root.querySelector<HTMLElement>(
-      '.nx-spacing-popover__presets [role="radio"][tabindex="0"]'
-    ) ?? root.querySelector<HTMLElement>("input")
-  )?.focus();
-}
-
-/** The popover's own keys: Tab past either end, and Enter in the number. */
-function popoverKeys(
-  event: React.KeyboardEvent<HTMLDivElement>,
-  quick: boolean,
-  close: (to: SideClose, afterEnter?: boolean) => void
-): void {
-  const target = event.target as HTMLElement;
-  const inNumber = isInput(target);
-  // After the number's own Enter has committed it.
-  if (event.key === "Enter" && inNumber) return close("side", true);
-  if (event.key !== "Tab") return;
-  const to =
-    quick && inNumber
-      ? quickTab(event.shiftKey)
-      : tabPastEnd(event.currentTarget, target, event.shiftKey);
-  if (to !== undefined) close(to);
-}
-
-/** Tab in quick entry: on to the next side, or back to the one before. */
-function quickTab(back: boolean): SideClose {
-  return back ? "previous" : "next";
-}
-
-/**
- * Tab past the popover's last control goes on to the next side, and Shift+Tab
- * before its first goes back to its own; anywhere else Tab moves as usual.
- */
-function tabPastEnd(
-  root: HTMLElement,
-  target: HTMLElement,
-  back: boolean
-): SideClose | undefined {
-  const stops = tabStops(root);
-  if (!back && target === stops[stops.length - 1]) return "next";
-  if (back && target === stops[0]) return "side";
-  return undefined;
-}
-
-/** The popover's Tab stops, in order. */
-function tabStops(root: HTMLElement): readonly HTMLElement[] {
-  return Array.from(
-    root.querySelectorAll<HTMLElement>("button, input, [tabindex]")
-  ).filter(
-    element =>
-      element.tabIndex >= 0 &&
-      !(element as HTMLButtonElement).disabled &&
-      !element.hidden
+    document.getElementById(numberId)?.focus();
+  }, [numberId]);
+  return (
+    <div
+      className="nx-spacing-row__custom"
+      onKeyDown={event => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          onLeave(true);
+        } else if (event.key === "Enter" && last.current !== "refused") {
+          onLeave(true);
+        }
+      }}
+      onBlur={event => {
+        const to = event.relatedTarget;
+        // Into the number's own unit list, drawn elsewhere on the page, is
+        // still the number.
+        const stays =
+          isElement(to) &&
+          (event.currentTarget.contains(to) ||
+            to.closest('[role="listbox"], [role="menu"]') !== null);
+        if (!stays && last.current !== "refused") onLeave(false);
+      }}
+    >
+      <label htmlFor={numberId} className="nx-spacing-row__hidden">
+        {name}
+      </label>
+      <InheritedValue.Provider value={inForce}>
+        <NumericField
+          id={numberId}
+          control={control}
+          stored={stored}
+          tokens={tokens}
+          actionName={name}
+          describedBy={describedBy}
+          offerVariables={false}
+          onCommit={value => {
+            last.current = onNumber(value);
+            return last.current;
+          }}
+        />
+      </InheritedValue.Provider>
+    </div>
   );
 }
