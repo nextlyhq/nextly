@@ -260,6 +260,73 @@ export const RICH_TEXT_THEME: {
   tableRowStriping: string;
 } = editorTheme;
 
+/**
+ * The classes the shared inline editor draws a passage being edited with: on
+ * the page builder's canvas, inside a frame that loads none of the admin's
+ * styles, and in its full editor.
+ *
+ * ## Bare elements, so the page's own styles draw them
+ *
+ * The published page draws a paragraph, a heading, a list, a quote and a link
+ * as bare elements and its own sheet styles them. Utility classes here
+ * (`list-disc ml-6`, `italic`) mean nothing in the frame — or, on a site
+ * whose own build happens to hold them, something the published page never
+ * shows — so the canvas would draw a passage differently while it is edited.
+ * So no class for any block or link: the editor's elements are the page's.
+ *
+ * ## Classes only for what one element cannot say
+ *
+ * The page wraps each mark in its own element (`<strong><em>`), while the
+ * editor draws ONE element for a run of text: `<strong>` when it is bold,
+ * `<em>` when only italic, a `<span>` otherwise. Bold and italic together are
+ * a `<strong>`, so its italic has to come from a class, as do underline,
+ * strikethrough and the case transforms, which have no element of their own
+ * here. Each class gets its meaning from {@link INLINE_RICH_TEXT_MARKS_CSS},
+ * which the editor puts in whatever document it edits in, so the meaning
+ * travels with the editor rather than depending on a stylesheet.
+ *
+ * Code blocks, tables and checklists keep the field editor's classes.
+ */
+export const INLINE_RICH_TEXT_THEME = {
+  text: {
+    italic: "nx-inline-italic",
+    underline: "nx-inline-underline",
+    strikethrough: "nx-inline-strikethrough",
+    // Lexical's own key for the pair, as both draw one `text-decoration-line`.
+    underlineStrikethrough: "nx-inline-underline-strikethrough",
+    lowercase: "nx-inline-lowercase",
+    uppercase: "nx-inline-uppercase",
+    capitalize: "nx-inline-capitalize",
+  },
+  list: {
+    listitemChecked: editorTheme.list.listitemChecked,
+    listitemUnchecked: editorTheme.list.listitemUnchecked,
+  },
+  code: editorTheme.code,
+  codeHighlight: editorTheme.codeHighlight,
+  table: editorTheme.table,
+  tableCell: editorTheme.tableCell,
+  tableCellHeader: editorTheme.tableCellHeader,
+  tableRow: editorTheme.tableRow,
+  tableRowStriping: editorTheme.tableRowStriping,
+} as const;
+
+/**
+ * What {@link INLINE_RICH_TEXT_THEME}'s mark classes draw: what the page's
+ * `<em>`, `<u>` and `<s>` draw, and its case transforms. Under the editor's
+ * own root mark, so it reaches only a passage being edited, and outweighs a
+ * site rule on a bare `strong` or `span`.
+ */
+export const INLINE_RICH_TEXT_MARKS_CSS = [
+  "[data-lexical-editor] .nx-inline-italic{font-style:italic}",
+  "[data-lexical-editor] .nx-inline-underline{text-decoration-line:underline}",
+  "[data-lexical-editor] .nx-inline-strikethrough{text-decoration-line:line-through}",
+  "[data-lexical-editor] .nx-inline-underline-strikethrough{text-decoration-line:underline line-through}",
+  "[data-lexical-editor] .nx-inline-lowercase{text-transform:lowercase}",
+  "[data-lexical-editor] .nx-inline-uppercase{text-transform:uppercase}",
+  "[data-lexical-editor] .nx-inline-capitalize{text-transform:capitalize}",
+].join("\n");
+
 /** What a host needs to build an editor that reads this site's rich text. */
 export interface RichTextEditorKit {
   readonly nodes: ReadonlyArray<Klass<LexicalNode>>;

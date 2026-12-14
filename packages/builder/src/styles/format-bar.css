@@ -305,6 +305,61 @@
   cursor: text;
 }
 
+/*
+ * The passage in the page, drawn as a Rich text draws it on the site: the
+ * editor draws its elements bare (no utility classes, so the canvas draws
+ * them with the page's own styles), and the admin's reset takes a list's
+ * markers, a heading's size and a paragraph's spacing away. So the page puts
+ * back what a reader needs to tell them apart: space between blocks, heading
+ * sizes, bullets and numbers, a quote's line, a link's underline.
+ */
+.nx-rich-text-editor__page > * + * {
+  margin-block-start: 0.5em;
+}
+
+.nx-rich-text-editor__page h1,
+.nx-rich-text-editor__page h2,
+.nx-rich-text-editor__page h3,
+.nx-rich-text-editor__page h4,
+.nx-rich-text-editor__page h5,
+.nx-rich-text-editor__page h6 {
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.nx-rich-text-editor__page h1 {
+  font-size: 1.875em;
+}
+
+.nx-rich-text-editor__page h2 {
+  font-size: 1.5em;
+}
+
+.nx-rich-text-editor__page h3 {
+  font-size: 1.25em;
+}
+
+.nx-rich-text-editor__page h4 {
+  font-size: 1.125em;
+}
+
+.nx-rich-text-editor__page :where(ul, ol) {
+  list-style-type: revert;
+  padding-inline-start: 2.5em;
+}
+
+.nx-rich-text-editor__page blockquote {
+  margin-inline: 0;
+  padding-inline-start: 1em;
+  border-inline-start: 0.25em solid var(--nx-border);
+  color: var(--nx-muted-foreground);
+}
+
+.nx-rich-text-editor__page a {
+  color: var(--nx-primary);
+  text-decoration: underline;
+}
+
 .nx-rich-text-editor__note {
   margin: 0;
   color: var(--nx-builder-text-muted);

@@ -127,6 +127,16 @@ export interface InlineRichTextSession {
    * passage held to one paragraph, which holds no blocks but its one.
    */
   block(kind: InlineBlockKind): void;
+  /**
+   * Take every word format off the selection: each mark the editor holds
+   * (bold, italic, underline, strikethrough, code, highlight, subscript,
+   * superscript and the case transforms) and every inline style (a colour, a
+   * highlight colour, a font, a size). Only the selected words change; the
+   * words around them keep theirs. A link is left on, since it is where the
+   * words go rather than how they look. With nothing selected, what is typed
+   * next at the caret starts plain.
+   */
+  clearFormatting(): void;
 }
 
 /** A mark a toolbar turns on and off. */
@@ -470,7 +480,37 @@ async function build(): Promise<InlineRichTextEditor> {
     $getRoot,
   } = lexical;
 
-  const { nodes, theme } = kit.richTextEditorKit();
+  // The field editor's nodes, so a passage reads the same everywhere; the
+  // inline theme, so a passage being edited is drawn as the page draws it
+  // (see `INLINE_RICH_TEXT_THEME`).
+  const { nodes } = kit.richTextEditorKit();
+  const theme = kit.INLINE_RICH_TEXT_THEME;
+
+  /**
+   * Every format bit Lexical holds, each set off: what "Clear formatting"
+   * applies. Read from Lexical's own table, so a format it gains is cleared
+   * too rather than left behind by a list kept here.
+   */
+  const NO_FORMATS = Object.fromEntries(
+    Object.keys(lexical.TEXT_TYPE_TO_FORMAT).map(type => [type, false])
+  );
+
+  /**
+   * Put the meaning of the theme's mark classes in `doc`, the document the
+   * passage is edited in, and answer what takes it out again. A page builder
+   * canvas is a frame of its own that loads none of the admin's styles, so the
+   * classes would otherwise mean nothing there. Nothing is added where the
+   * document already holds it.
+   */
+  const drawMarksIn = (doc: Document): (() => void) => {
+    const marker = "data-nx-inline-marks";
+    if (doc.querySelector(`style[${marker}]`) !== null) return noop;
+    const sheet = doc.createElement("style");
+    sheet.setAttribute(marker, "");
+    sheet.textContent = kit.INLINE_RICH_TEXT_MARKS_CSS;
+    (doc.head ?? doc.documentElement).append(sheet);
+    return () => sheet.remove();
+  };
   /**
    * Whether the editor reported a problem since this was last cleared.
    *
@@ -707,6 +747,29 @@ async function build(): Promise<InlineRichTextEditor> {
   };
 
   /**
+   * Inside an update: every inline style property the selected words (or the
+   * caret's pending style) carry, each mapped to `null`, which is how
+   * `$patchStyleText` takes a property off. Read from the words rather than
+   * named here, so a style a paste brought in goes too.
+   */
+  const $selectedStyleCleared = (
+    selection: ReturnType<typeof lexical.$createRangeSelection>
+  ): Record<string, null> => {
+    const cleared: Record<string, null> = {};
+    const styles = [
+      selection.style,
+      ...selection
+        .getNodes()
+        .filter(node => $isTextNode(node))
+        .map(node => node.getStyle()),
+    ];
+    for (const style of styles)
+      for (const property of Object.keys(lexical.getStyleObjectFromCSS(style)))
+        cleared[property] = null;
+    return cleared;
+  };
+
+  /**
    * Replace the passage with `value`, restricted, keeping the caret where it
    * was. As an update of its own, queued after whatever produced the change,
    * rather than by swapping the editor's state from inside the listener that
@@ -872,6 +935,7 @@ async function build(): Promise<InlineRichTextEditor> {
       editor.setEditorState(parsed);
       editor.setRootElement(element);
       lastRange = null;
+      const stopMarks = drawMarksIn(element.ownerDocument);
       const stopRichText = registerRichText(editor);
       /*
        * A one-paragraph passage takes only what it can hold: no lists, no
@@ -954,6 +1018,7 @@ async function build(): Promise<InlineRichTextEditor> {
         stopRange();
         lastRange = null;
         stopRichText();
+        stopMarks();
         stopList();
         stopCheckList();
         stopTableSelection();
@@ -1029,6 +1094,18 @@ async function build(): Promise<InlineRichTextEditor> {
           editor.update(() => {
             $restoreRange();
             $setBlockKind(kind);
+          }, DISCRETE);
+        },
+        clearFormatting() {
+          if (!owns()) return;
+          editor.update(() => {
+            $restoreRange();
+            const selection = lexical.$getSelection();
+            if (!lexical.$isRangeSelection(selection)) return;
+            // Lexical's own operations, which split the text at the
+            // selection's edges, so the words outside it keep their formats.
+            lexical.$setTextFormat(selection, NO_FORMATS);
+            blocks.$patchStyleText(selection, $selectedStyleCleared(selection));
           }, DISCRETE);
         },
       };

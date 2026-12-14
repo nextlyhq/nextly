@@ -24,7 +24,9 @@
  */
 import {
   type BlockDefinition,
+  blockTypeClassName,
   defineBlock,
+  PAGE_ROOT_CLASS,
   isRichTextValue,
   RICH_TEXT_PROP_TYPE,
   richTextToPlainText,
@@ -65,6 +67,38 @@ const EMPTY_PASSAGE: RichTextValue = {
   },
 };
 
+/** The class every Rich text's root wears, its block type's. */
+const RICH_TEXT_CLASS = blockTypeClassName("core/rich-text");
+
+/**
+ * What a passage's lists and quotes draw, whatever the host's own reset.
+ *
+ * Tailwind's Preflight, which the scaffold imports, sets `list-style: none`
+ * on every list, so a bulleted list in a passage would be lines with no
+ * bullets: a list to a screen reader and not to the eye. The markers come
+ * back with `revert` (discs for one, numerals for the other, circles for a
+ * list inside one, from one rule), with the room a browser itself reserves
+ * for them, as the List block does.
+ *
+ * A quote in a passage is set apart by a line and an indent, in the text's
+ * own colour faded, so it reads on any section. Its inline margin is taken
+ * off, so the indent is this one on every host rather than the browser's
+ * 40px where there is no reset. Only inside a Rich text: the Quote block
+ * draws its quotation its own way and is not reached.
+ *
+ * Under the page root and the block's class, so it outweighs a bare reset
+ * and stays below anything an author sets on the block. The canvas draws the
+ * same block while a passage is edited, so the rule holds there too.
+ * Hoisted and deduped by React, one per page.
+ */
+const RICH_TEXT_CSS = [
+  `.${PAGE_ROOT_CLASS} .${RICH_TEXT_CLASS} :where(ul, ol){list-style-type:revert;padding-inline-start:2.5em}`,
+  `.${PAGE_ROOT_CLASS} .${RICH_TEXT_CLASS} :where(blockquote){margin-inline:0;padding-inline-start:1em;border-inline-start-width:0.25em;border-inline-start-style:solid;border-inline-start-color:color-mix(in srgb, currentColor 35%, transparent)}`,
+].join("");
+
+/** The key the passage's list and quote rule is hoisted under. */
+const RICH_TEXT_STYLE_KEY = "nx-rich-text-lists";
+
 export function renderRichText({
   props,
   className,
@@ -81,6 +115,11 @@ export function renderRichText({
    */
   return (
     <div className={className} {...markProp?.("content")}>
+      {isRichTextValue(props.content) ? (
+        <style href={RICH_TEXT_STYLE_KEY} precedence="default">
+          {RICH_TEXT_CSS}
+        </style>
+      ) : null}
       {/*
        * Every heading carries its anchor from the page outline, unique on
        * the whole page: a heading this passage shares with another, or with
