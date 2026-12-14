@@ -52,6 +52,21 @@ const files = BLOCK_SETTINGS.flatMap(sourcesIn).map(path => ({
   text: readFileSync(join(SRC, path), "utf8"),
 }));
 
+/**
+ * Whether `text` draws its popups on the wrapper itself: no plain popover
+ * tag, and the wrapper's name bound by its own import, so a plain popover
+ * imported under the wrapper's name doesn't pass for it.
+ */
+function drawsOnWrapper(text: string): boolean {
+  if (/<BuilderPopoverContent\b/.test(text)) return false;
+  // Nothing else is imported under the wrapper's name.
+  if (/\bas\s+BlockPopoverContent\b/.test(text)) return false;
+  // And the wrapper itself is imported, from its own module.
+  return /import\s*\{[^}]*\bBlockPopoverContent\b[^}]*\}\s*from\s*["'][./]*(?:popups\/)?block-popover["']/.test(
+    text
+  );
+}
+
 const popups = files.filter(file =>
   /<(Block|Builder)PopoverContent\b/.test(file.text)
 );
@@ -62,11 +77,30 @@ describe("the popups that edit a block", () => {
     expect(popups.length).toBeGreaterThanOrEqual(10);
   });
 
+  it("tells the wrapper from a plain popover, under its own name or the wrapper's", () => {
+    const tag = '<BlockPopoverContent side="bottom">';
+    expect(
+      drawsOnWrapper(
+        `import { BlockPopoverContent } from "../../popups/block-popover";\n${tag}`
+      )
+    ).toBe(true);
+    expect(
+      drawsOnWrapper(
+        `import { BuilderPopoverContent } from "../../popups/builder-popover";\n<BuilderPopoverContent>`
+      )
+    ).toBe(false);
+    expect(
+      drawsOnWrapper(
+        `import { BuilderPopoverContent as BlockPopoverContent } from "../../popups/builder-popover";\n${tag}`
+      )
+    ).toBe(false);
+  });
+
   it.each(popups.map(file => [file.path, file] as const))(
     "%s draws its popups on BlockPopoverContent",
     (path, file) => {
       if (path in NOT_BLOCK_POPUPS) return;
-      expect(file.text).not.toMatch(/<BuilderPopoverContent\b/);
+      expect(drawsOnWrapper(file.text)).toBe(true);
     }
   );
 
