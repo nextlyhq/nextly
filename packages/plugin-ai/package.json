@@ -1,7 +1,7 @@
 {
   "name": "@nextlyhq/plugin-ai",
   "version": "0.0.2-alpha.88",
-  "description": "Experimental AI for Nextly: the site's AI providers, model roles and AI permissions, added as one plugin",
+  "description": "AI for Nextly: the site's AI providers, model roles and AI permissions, added as one plugin",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
