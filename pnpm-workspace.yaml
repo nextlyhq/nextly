@@ -31,8 +31,24 @@ overrides:
   # 7.30.1 is the first 7.x past GHSA-xjj6-f33q-929c, GHSA-4qv8-2p9j-2685
   # and GHSA-f72v-6w45-q472, for every package that pulls undici in.
   "undici": "^7.30.1"
-  "ws": "^8.21.0"
-  "dompurify": "^3.4.17"
+  # 8.23.0 is the first 8.x past GHSA-37g9-w4hg-h9qr, a memory exhaustion
+  # through unbounded automatic pong replies (jsdom; @vercel/functions' peer).
+  "ws": "^8.23.2"
+  # 3.5.0 is the first past GHSA-hrxw-jjj6-2g2j and GHSA-qm7q-q8h9-jg8q, two
+  # SAFE_FOR_TEMPLATES bypasses (isomorphic-dompurify, under nextly's SVG
+  # sanitiser).
+  "dompurify": "^3.5.1"
+  # 7.1.1 is the first 7.x past GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh and
+  # GHSA-w3gc-668g-rf8f, command and argument injection on Windows (execa,
+  # eslint, changesets, the MCP client); 7.1.2 fixes the batch-file regression
+  # 7.1.0 brought. Scoped to 7.x, as the fix is: cross-spawn 8 drops the
+  # private `_parse` export that execa 9 calls.
+  "cross-spawn@7": "^7.1.2"
+  # 4.6.6 is the first past GHSA-mrhx-c7xc-m3w5, a memory exhaustion while
+  # validating oversized constrained collections. Every workspace package asks
+  # for ^4.6.7 already; this reaches the copy `@vercel/cli-config` pins, under
+  # `@vercel/blob`, so the tree keeps one zod.
+  "zod": "^4.6.7"
   # 3.1.9 is the first 3.x past GHSA-w74x-v6f9-j3xg, GHSA-wjr9-j795-jxcr and
   # the other URI-parsing advisories of 2026-10-23 (ajv, under telemetry's conf).
   "fast-uri": "^3.1.9"
@@ -55,15 +71,20 @@ overrides:
   "@next/swc-win32-arm64-msvc": "^16.5.1"
   "@next/swc-win32-x64-msvc": "^16.5.1"
   "eslint-config-next": "^16.5.1"
-  # Vitest 5's bundler, held to 7.x. 7.3.7 is the first 7.x past
-  # GHSA-587h-7wmj-h5pm and the other dev-server advisories of 2026-10-20/21.
-  "vite": "^7.3.7"
+  # Vitest 5's bundler, held to 7.x. 7.3.8 is the first 7.x past
+  # GHSA-p4f5-76q4-ffq7, remote code execution through a dev server reachable
+  # beyond localhost; 7.3.7 was the first past GHSA-587h-7wmj-h5pm and the
+  # other dev-server advisories of 2026-10-20/21. The plugin scaffold's `vite`
+  # range in create-nextly-app keeps the same floor.
+  "vite": "^7.3.8"
   "fast-xml-parser": "^5.5.7"
   "flatted": "^3.4.2"
   # Vitest's optional DOM environment. 21.0.4 is the first release past
   # GHSA-834v-8h66-3h79, an ESM-compiler injection that reaches the host.
   "happy-dom": "^21.0.4"
-  "js-yaml": "^4.3.2"
+  # 4.3.3 is the first 4.x past GHSA-2xrw-5p2q-h55j, a denial of service
+  # through YAML aliases; the root dependency pins the same version.
+  "js-yaml": "^4.3.3"
   "minimatch": "^10.2.6"
   "picomatch@<3": "^2.3.2"
   "picomatch@>=3": "^4.0.4"
@@ -75,7 +96,14 @@ overrides:
   "@lezer/highlight": "1.2.3"
   "rollup": "^4.59.0"
   "yaml": "^2.8.3"
-  "effect": "^3.20.0"
+  # 3.22.1 is the first past GHSA-7589-6fvf-x4pw, a ReDoS in
+  # Schema.TemplateLiteral, for the copy uploadthing pins at 3.17.7. Held to
+  # 3.x, the line uploadthing is written against.
+  "effect": "^3.22.5"
+  # 0.97.1 is the first past GHSA-chp3-j5qr-2vfr, a cookie attribute injection
+  # in makeCookie(), for the copy uploadthing pins at 0.90.3. Each 0.97
+  # release peers on an effect 3.22.x, which the floor above meets.
+  "@effect/platform": "^0.97.1"
   # 5.0.12 is the first past GHSA-qhr7-859c-m2p7, GHSA-6j4f-fj2g-mc7p and
   # GHSA-q2hr-2g5m-vwhr, each a denial of service on crafted patterns.
   "brace-expansion": "^5.0.12"
@@ -119,4 +147,3 @@ allowBuilds:
   msgpackr-extract: false
   sharp: true
   unrs-resolver: true
-

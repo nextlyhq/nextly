@@ -25,6 +25,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { parse as parseYaml } from "yaml";
 
 import type { DatabaseConfig } from "../types";
 import { PLUGIN_NODE_ENGINES } from "../utils/plugin-node";
@@ -349,6 +350,39 @@ describe("scaffold --template plugin (D44/D45 smoke test)", () => {
         .split("||")
         .map(range => range.trim())
     ).toContain(`^${viteMajor}.0.0`);
+    // Nor a Vite below the floor this repository's override holds it to.
+    // That floor is a security fix (pnpm-workspace.yaml names the advisory),
+    // and an override reaches only this repository's lockfile: a scaffolded
+    // range that still admits the release before it hands a plugin author the
+    // advisory the override keeps out of here.
+    const repoOverrides = (
+      parseYaml(
+        await readFile(
+          path.resolve(here, "../../../../pnpm-workspace.yaml"),
+          "utf-8"
+        )
+      ) as { overrides: Record<string, string> }
+    ).overrides;
+    const [floorMajor = 0, floorMinor = 0, floorPatch = 0] = (
+      /^\^(\d+)\.(\d+)\.(\d+)$/.exec(repoOverrides.vite) ?? []
+    )
+      .slice(1)
+      .map(Number);
+    expect(floorMajor, `override: ${repoOverrides.vite}`).toBeGreaterThan(0);
+    const releaseBeforeFloor =
+      floorPatch > 0
+        ? `${floorMajor}.${floorMinor}.${floorPatch - 1}`
+        : `${floorMajor}.${Math.max(floorMinor - 1, 0)}.99`;
+    expect(
+      satisfiesRange(releaseBeforeFloor, pkg.devDependencies.vite),
+      `scaffold: ${pkg.devDependencies.vite}; override: ${repoOverrides.vite}`
+    ).toBe(false);
+    expect(
+      satisfiesRange(
+        `${floorMajor}.${floorMinor}.${floorPatch}`,
+        pkg.devDependencies.vite
+      )
+    ).toBe(true);
 
     /*
      * The scaffolded suite boots a real instance, so its budget is asserted
