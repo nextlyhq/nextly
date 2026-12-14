@@ -237,9 +237,9 @@ plugin passes still ends a request sooner, and the 10 MB limits are unchanged.
 `access.timeoutSeconds`, so an update that raises it reads like one that adds
 a host.
 
-Nextly 0.0.2-alpha.88 and earlier refuse to start on `net.timeoutSeconds`, as
+Nextly 0.0.2-alpha.89 and earlier refuse to start on `net.timeoutSeconds`, as
 an invalid manifest. When you declare it, raise your plugin's `nextly` range,
-and its peer dependency on `nextly`, to `>=0.0.2-alpha.89`.
+and its peer dependency on `nextly`, to `>=0.0.2-alpha.90`.
 
 The limit is the longest `ctx.fetch` waits, not the longest your server lets
 the work run. Your host's own limit still applies whatever the plugin
