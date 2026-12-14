@@ -432,16 +432,16 @@ function orderForExecution(ops: Operation[]): Operation[] {
     ...dropIndexes,
     ...dropColumns,
     ...dropTables,
+    // A collation change restates the column as it stands, by the name every
+    // rename has left it, so it runs before any conversion or type change
+    // (which carries the collation) rather than undoing one.
+    ...ops.filter(op => op.type === "change_column_collation"),
     ...referenceListConversions,
     // Last, like the conversions and for the same reason: a MySQL string narrowing
     // (`isMysqlStringNarrowing`) names its column as every rename has left it.
     ...ops.filter(
       op => op.type === "change_column_type" && !isReferenceConversion(op)
     ),
-    // After every type change, whose MODIFY restates a column without its
-    // collation: a column that must compare exactly is set to compare so
-    // last, by the name every rename has left it.
-    ...ops.filter(op => op.type === "change_column_collation"),
   ];
 }
 

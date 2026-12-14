@@ -311,6 +311,9 @@ function unicodeSlug(value: string, from: "title" | "typed"): string {
     chars
       .map((_, at) => charInAddress(chars, at, from))
       .join("")
+      // Composed again: a dropped invisible character can leave a letter
+      // and its mark side by side, uncomposed.
+      .normalize("NFC")
       .replace(/-{2,}/g, "-")
       // A mark that begins a word has no letter to sit on.
       .replace(/(^|[-_])\p{M}+/gu, "$1")

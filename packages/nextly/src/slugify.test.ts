@@ -125,6 +125,15 @@ describe("core's slug rule", () => {
     expect(slugify("🚀 Launch", { fallback: "page" })).toBe("launch");
   });
 
+  it("composes again once an invisible character between a letter and its mark is gone", () => {
+    // U+034F between `a` and a combining acute: removed, the two compose.
+    expect(slugify("a\u034F\u0301")).toBe("\u00E1");
+    expect(slugPart("a\u034F\u0301")).toBe("\u00E1");
+    expect(slugPart(slugify("Ca\u034F\u0301fe"))).toBe(
+      slugify("Ca\u034F\u0301fe")
+    );
+  });
+
   it("never leaves a joiner its own rule would drop where it cuts", () => {
     // A non-joiner between two Persian letters, the second one past the cut.
     const made = slugify(

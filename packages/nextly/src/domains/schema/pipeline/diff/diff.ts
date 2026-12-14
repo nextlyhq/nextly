@@ -734,7 +734,10 @@ function collationChanged(
       type: "change_column_collation",
       tableName,
       columnName: curC.name,
-      column: curC,
+      // The column as it stands, only its collation moving: the type,
+      // nullability and default each have their own change, which must stay
+      // where the apply puts it (a NOT NULL after its rows are cleaned up).
+      column: { ...prevC, name: curC.name, collation: curC.collation },
       fromCollation: prevC.collation,
       toCollation: curC.collation,
     },
@@ -866,12 +869,15 @@ function diffColumns(
     }
   }
 
+  // A collation change first among a column's changes: it restates the
+  // column as it stands, so a type change after it (which carries the
+  // collation) is not undone by it.
   return [
     ...drops,
     ...adds,
+    ...collationChanges,
     ...typeChanges,
     ...nullableChanges,
     ...defaultChanges,
-    ...collationChanges,
   ];
 }

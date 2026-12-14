@@ -117,6 +117,37 @@ describe("the slug column's collation", () => {
     );
   });
 
+  it("restates the live column, changing only its collation, ahead of every other change to it", () => {
+    const want = desired("mysql");
+    // A slug made nullable and narrower by an earlier release, under the
+    // default collation: the collation must not bring the NOT NULL or the
+    // type ahead of the steps that decide them.
+    const live: TableSpec = {
+      ...want,
+      columns: want.columns.map(column =>
+        column.name === "slug"
+          ? {
+              ...column,
+              type: "varchar(191)",
+              nullable: true,
+              collation: "utf8mb4_0900_ai_ci",
+            }
+          : column
+      ),
+    };
+    const ops = diffSnapshots({ tables: [live] }, { tables: [want] });
+    const kinds = ops.map(op => op.type);
+    expect(kinds).toEqual([
+      "change_column_collation",
+      "change_column_type",
+      "change_column_nullable",
+    ]);
+    const [collation] = ops;
+    expect(generateSQL(collation, "mysql")).toBe(
+      "ALTER TABLE `dc_pages` MODIFY COLUMN `slug` varchar(191) COLLATE utf8mb4_bin"
+    );
+  });
+
   it("is kept when the column's type changes on MySQL", () => {
     const want = desired("mysql");
     const narrower: TableSpec = {
