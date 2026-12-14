@@ -419,7 +419,13 @@ export function resolveTransformedPlugins<
     copyPluginDefinitions(config.plugins ?? []),
     opts
   );
-  assertConsentDeclaredBeforeSetup(opts.declared, plugins);
+  // With the consent, so the owner's private hosts are guarded like the
+  // listings: they stay with the plugin the owner configured under the name.
+  assertConsentDeclaredBeforeSetup(
+    opts.declared,
+    plugins,
+    opts.consent ?? NO_PLUGIN_CONSENT
+  );
   // The name is part of the verdict, so it is recorded with it: `init` runs
   // as a method on the definition, and a plugin could rename itself onto a
   // listed one there — including from a context built after `init`, such as

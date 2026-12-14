@@ -245,7 +245,7 @@ export function describeAIContract(dialect: TestDialect): void {
           });
           const error = await refusal(t.nextly.ai.run(altText(admin)));
           expect(error.code).toBe("SERVICE_UNAVAILABLE");
-          expect(error.publicMessage).toContain("@nextlyhq/ai");
+          expect(error.publicMessage).toContain("@nextlyhq/plugin-ai");
         });
       });
 

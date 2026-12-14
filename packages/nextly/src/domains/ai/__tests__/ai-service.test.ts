@@ -36,7 +36,7 @@ import {
 } from "../ai-usage-events";
 
 const ALT_TEXT: AITaskRef = {
-  owner: "@nextlyhq/ai",
+  owner: "@nextlyhq/plugin-ai",
   name: "alt-text",
   role: "vision",
   writesToTarget: true,
@@ -190,7 +190,7 @@ describe("the AI contract against a stub provider", () => {
     });
 
     const result = await service.run(person("ana"), {
-      task: { owner: "@nextlyhq/ai", name: "alt-text" },
+      task: { owner: "@nextlyhq/plugin-ai", name: "alt-text" },
       input: { image: "media-1" },
       target: { collection: "posts", id: "p1" },
       agent: { id: "agent-7", name: "Claude Desktop" },
@@ -251,7 +251,7 @@ describe("the AI contract against a stub provider", () => {
       permissions: { use: true, bulk: false, manage: false },
       tasks: [
         {
-          owner: "@nextlyhq/ai",
+          owner: "@nextlyhq/plugin-ai",
           name: "alt-text",
           role: "vision",
           available: true,
@@ -292,7 +292,7 @@ describe("with no AI package", () => {
     ]) {
       const error = await refusal(attempt);
       expect(error.code).toBe("SERVICE_UNAVAILABLE");
-      expect(error.publicMessage).toContain("@nextlyhq/ai");
+      expect(error.publicMessage).toContain("@nextlyhq/plugin-ai");
       // No command is named that the CLI does not have.
       expect(error.publicMessage).not.toContain("nextly ai");
     }
@@ -476,7 +476,7 @@ describe("a task not available to the caller", () => {
     });
     const error = await refusal(
       service.run(person(), {
-        task: { owner: "@nextlyhq/ai", name: "alt-text" },
+        task: { owner: "@nextlyhq/plugin-ai", name: "alt-text" },
         input: {},
       })
     );
@@ -496,7 +496,7 @@ describe("a task not available to the caller", () => {
     });
     const error = await refusal(
       service.run(person(), {
-        task: { owner: "@nextlyhq/ai", name: "alt-text" },
+        task: { owner: "@nextlyhq/plugin-ai", name: "alt-text" },
         input: {},
       })
     );
@@ -526,7 +526,7 @@ describe("a task not available to the caller", () => {
 
 describe("the caller's rights on the target", () => {
   const altText = {
-    task: { owner: "@nextlyhq/ai", name: "alt-text" },
+    task: { owner: "@nextlyhq/plugin-ai", name: "alt-text" },
     input: {},
     target: { collection: "posts", id: "p1" },
   };
@@ -655,7 +655,7 @@ describe("a task's availability for one piece of content", () => {
     });
     expect(status.tasks).toEqual([
       {
-        owner: "@nextlyhq/ai",
+        owner: "@nextlyhq/plugin-ai",
         name: "alt-text",
         role: "vision",
         available: false,
@@ -854,7 +854,7 @@ describe("the target a run is admitted for", () => {
   it("is the one the provider is handed, though the caller changes it meanwhile", async () => {
     const provider = stubProvider();
     const args = {
-      task: { owner: "@nextlyhq/ai", name: "alt-text" },
+      task: { owner: "@nextlyhq/plugin-ai", name: "alt-text" },
       input: {},
       target: { collection: "posts", id: "p1" },
     };

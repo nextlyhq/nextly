@@ -27,7 +27,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 A Schema Builder save no longer reads every migration snapshot in the folder again: the running server reads each once while it stays as it was. On a project with a long migration history, each save had grown slower with every migration written.

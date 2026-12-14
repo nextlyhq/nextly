@@ -26,7 +26,6 @@ async function storedRow(): Promise<{ key: string; value: string }> {
         row = { key, value: JSON.stringify(value) };
         return Promise.resolve();
       },
-      delete: () => Promise.resolve(),
     },
     "qa@harborcafe.com"
   );

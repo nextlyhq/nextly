@@ -44,6 +44,9 @@
   // them. Left out, each reports as unused, and an unused file takes whatever
   // it imports down with it.
   "entry": [
+    // The MCP engine's entry: the only part of it the plugin's doors import,
+    // held to that by its entry test, before the first door imports it.
+    "packages/plugin-mcp/src/engine/index.ts",
     // admin-css ships no vitest config, so its suite runs on the default
     // include, which covers .mjs. These execute on every `pnpm test`.
     "**/*.test.mjs",
@@ -68,6 +71,9 @@
     // apps/playground/next.config.ts sets when that setting is off.
     "apps/playground/src/nextly/cached-read.ts",
     "apps/playground/src/nextly/cached-read.cache-components-off.ts",
+    // Loaded by its path by `nextly migrate:create --plugin`, which reads its
+    // default export to write the AI plugin's migrations; nothing imports it.
+    "packages/plugin-ai/src/schema/definition.ts",
   ],
 
   // A lazy import, an `import()` inside a function, loads nothing when the

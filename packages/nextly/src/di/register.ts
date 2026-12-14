@@ -278,11 +278,11 @@ import {
 import { setPluginAuthDepsResolver } from "../plugins/plugin-auth-provider";
 import { withWithheldConfig } from "../plugins/plugin-config-view";
 import {
-  NO_PLUGIN_CONSENT,
+  bootPluginConsent,
   type PluginConsent,
   type PluginGrants,
+  privateHostsNotices,
   setupTransformerInput,
-  snapshotPluginConsent,
   unmatchedConsentWarnings,
 } from "../plugins/plugin-consent";
 import type {
@@ -3988,9 +3988,10 @@ export async function resolveBootPlugins(config: NextlyServiceConfig): Promise<{
   // and held as a frozen copy: the re-resolution below runs against the SAME
   // grants, and a `setup` transformer, which is plugin code, neither receives
   // them nor can reach a list it could add its own name to.
-  const pluginConsent = snapshotPluginConsent(
-    config.pluginConsent ?? NO_PLUGIN_CONSENT
-  );
+  // Its private hosts come from `security.pluginPrivateHosts` when the
+  // consent passed in carries none, and this one copy goes back into the
+  // config below, so the plugin contexts read what the start line says.
+  const pluginConsent = bootPluginConsent(config);
   // Resolved from copies and recorded before any transformer runs: the
   // transformers receive further copies, so nothing they edit in place
   // reaches the record the transformed list is judged against, or the app's
@@ -4079,14 +4080,36 @@ export async function resolveBootPlugins(config: NextlyServiceConfig): Promise<{
     // Masked as every line the services write is (`resolvedLogger`).
     maskingServiceLogger(config.logger ?? consoleLogger).warn(warning);
   }
-  // Who the final list keeps quiet, judged as the notice above judges it,
-  // so the record the boot keeps names the same plugins the notice names.
+  // Said once per start, from the snapshot the plugin contexts read: which
+  // private hosts the owner opened, and which names in that listing open
+  // nothing. Judged against the final list, as the warnings above are.
+  const privateHosts = privateHostsNotices(
+    transformed.config.plugins,
+    pluginConsent
+  );
+  for (const warning of privateHosts.warnings) {
+    maskingServiceLogger(config.logger ?? consoleLogger).warn(warning);
+  }
+  if (privateHosts.line !== undefined) {
+    maskingServiceLogger(config.logger ?? consoleLogger).info(
+      privateHosts.line
+    );
+  }
+  // Who the final list keeps quiet, judged as the AI notice above judges
+  // it, so the record the boot keeps names the same plugins the notice names.
   const aiQuiet = aiQuietPlugins(
     transformed.config.plugins,
     aiLock,
     quietBeforeSetup
   );
-  return { ...transformed, aiLock, aiQuiet };
+  // The boot's own consent, in place of the one it was handed: every plugin
+  // context reads `config.pluginConsent`, and it must be this snapshot.
+  return {
+    ...transformed,
+    config: { ...transformed.config, pluginConsent },
+    aiLock,
+    aiQuiet,
+  };
 }
 
 // eslint-disable-next-line @typescript-eslint/require-await

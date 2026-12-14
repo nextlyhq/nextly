@@ -27,7 +27,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 New uploads on local disk are kept in `.nextly/uploads`, outside `public/`, so Next.js never serves them as static files. Every request for one reaches your app's uploads route (`src/app/uploads/[...path]/route.ts`, which new projects already have), with the same headers and the same read check as `/api/media/<id>/raw`. Addresses don't change: a file is still at `/uploads/...`. **Persist and back up `.nextly/`.** It now holds your uploads as well as private files. In Docker, mount a volume at `.nextly/`.

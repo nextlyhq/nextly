@@ -279,6 +279,15 @@ export function aiTurnedOff(): boolean {
 }
 
 /**
+ * Whether a boot has recorded the lock ({@link recordAILock}): until one has,
+ * {@link aiTurnedOff} knows only the environment, and the config's
+ * `ai: "off"` is not read yet.
+ */
+export function aiLockRecorded(): boolean {
+  return globalForAILock.__nextly_aiLockSource !== undefined;
+}
+
+/**
  * Keep the plugins this boot kept quiet for the lock, as the start judged
  * them ({@link aiQuietPlugins} over its final plugin list): those providing
  * AI, then those needing it. Recorded beside the lock, once per boot, so the
