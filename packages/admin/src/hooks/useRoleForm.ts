@@ -19,6 +19,7 @@ import {
 } from "@admin/lib/permissions/level-rows";
 import { normalizePermissions } from "@admin/lib/permissions/normalize";
 import { assignableRoles } from "@admin/lib/roles/assignable";
+import { shownWhileAIQuiet } from "@admin/lib/roles/quiet-ai-permissions";
 import {
   roleScreenMode,
   screenSaves,
@@ -35,6 +36,7 @@ import type { FetchRolesParams } from "../types/role";
 import type { Permission, RoleWithPermissions } from "../types/ui/form";
 
 import { invalidateCurrentUserAccess } from "./current-user-access";
+import { useAIStatus } from "./queries/useAIStatus";
 
 /**
  * Loading state for async data fetching
@@ -297,9 +299,19 @@ export function useRoleForm(roleId?: string): UseRoleFormReturn {
   // its row, a plugin's rows and its own permissions to its group, and the
   // rest stay in the grid. Derived together, so each permission is shown in
   // exactly one place.
+  //
+  // While AI is turned off, the permissions of the plugins kept quiet for it
+  // are left out first: kept, and still held by the roles that hold them,
+  // but enforced by nothing until AI is on. Only what is drawn changes; the
+  // form's value keeps every grant, so a save sends them back as they were.
+  const { data: aiStatus } = useAIStatus();
   const { appRows, groups, rest } = useMemo(
-    () => roleScreenRows(screenEntities, allPermissions),
-    [screenEntities, allPermissions]
+    () =>
+      roleScreenRows(
+        screenEntities,
+        shownWhileAIQuiet(allPermissions, aiStatus)
+      ),
+    [screenEntities, allPermissions, aiStatus]
   );
   const [error, setError] = useState<string | null>(null);
   const [ignoreFormChanges, setIgnoreFormChanges] = useState(false);
