@@ -274,14 +274,17 @@ export function useDrawnPreferences(): () => MyPreferences | undefined {
 /**
  * Keep the list, Single or View the link `href` opens as the person's last
  * one, unless it is already: what the link opens is read once what sends
- * changes has loaded, so the click is never stopped or delayed.
+ * changes has loaded, so the click is never stopped or delayed. A click whose
+ * person signed out before then is not kept: it is not the next person's.
  */
 export function useKeepLastListOf(): (href: string) => void {
   const queryClient = useQueryClient();
   return useCallback(
     (href: string) => {
+      const session = deviceMemorySession();
       void loadSending().then(
         module => {
+          if (!stillTheirs(session)) return;
           const lastList = module.lastListOfHref(href);
           const drawn =
             queryClient.getQueryData<MyPreferences>(MY_PREFERENCES_KEY);

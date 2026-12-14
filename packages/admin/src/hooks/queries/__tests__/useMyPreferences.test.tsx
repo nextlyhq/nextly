@@ -49,6 +49,7 @@ import {
   preferencesAnsweredOnDevice,
   useChangeMyPreferences,
   useDrawnPreferences,
+  useKeepLastListOf,
   useMyPreferences,
 } from "../useMyPreferences";
 import { lastListOfHref } from "../my-preferences-sending";
@@ -601,6 +602,43 @@ describe("another person confirmed with no sign-out between", () => {
     // The answer asked for the last person is kept for neither.
     expect(keptOnDevice("user-a")).toEqual(SERVER);
     expect(keptOnDevice("user-b")).toBeNull();
+  });
+
+  it("keeps no list the last person clicked while what sends it was loading", async () => {
+    const view = renderHook(
+      () => ({
+        preferences: useMyPreferences(),
+        keepLastListOf: useKeepLastListOf(),
+      }),
+      { wrapper }
+    );
+    await waitFor(() =>
+      expect(view.result.current.preferences.data).toEqual(SERVER)
+    );
+    api.patch.mockResolvedValue({
+      item: { ...SERVER, contentLastList: "collection:posts" },
+    });
+
+    act(() => {
+      view.result.current.keepLastListOf("/admin/collections/posts");
+      // Before what sends it has answered the click, the person signs out
+      // and the next one signs in.
+      forgetPerson();
+      confirmLabels(labelsFor("user-b"));
+    });
+    await settle();
+    // Fails against a click whose session is read only once the sending code
+    // has loaded: the list would be sent with the next person's cookies.
+    expect(api.patch).not.toHaveBeenCalled();
+
+    // Control: the next person's own click is kept.
+    act(() => {
+      view.result.current.keepLastListOf("/admin/collections/posts");
+    });
+    await settle();
+    expect(api.patch).toHaveBeenCalledWith(MY_PREFERENCES_PATH, {
+      contentLastList: "collection:posts",
+    });
   });
 });
 
