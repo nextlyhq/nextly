@@ -256,10 +256,10 @@ describe("an empty page", () => {
     }
   );
 
-  it("offers no saved section where the host offers none", async () => {
+  it("offers no section where the host offers none", async () => {
     mount({ formatVersion: 1, kind: "component", nodes: [] } as never);
     await act(async () => undefined);
-    expect(screen.queryByRole("button", { name: /saved section/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add a section" })).toBeNull();
   });
 
   it("folds starter pages behind one line with their count, and draws none with none", async () => {
