@@ -4,7 +4,10 @@
  * problem; the connection's danger and "Couldn't check"; the version that
  * could not be checked; Details, with the runtime, plugins and the report
  * "Copy diagnostics" copies; and the copy itself: copied, refused by the
- * clipboard (the report then shown selected in Details), and not built.
+ * clipboard (the report then shown selected in Details), and not built; and,
+ * off production, Search: what the site's home page tells search engines,
+ * asked of the site itself, with the warning that its pages can be indexed
+ * where the site's Proxy isn't installed.
  *
  * @module components/features/dashboard/SystemHealthCard.test
  */
@@ -122,6 +125,85 @@ function draw(data: unknown) {
 /** The names of the card's facts, in order, as drawn. */
 const factNames = (card: HTMLElement) =>
   Array.from(card.querySelectorAll("dt")).map(dt => dt.textContent);
+
+/** The site's home page, answering every request with `headers`. */
+function homePageAnswering(headers: Record<string, string>) {
+  const ask = vi.fn(() =>
+    Promise.resolve(new Response(null, { status: 200, headers }))
+  );
+  vi.stubGlobal("fetch", ask);
+  return ask;
+}
+
+/** A staging site's answer: search engines asked to stay away, and no sitemap. */
+const STAGING = {
+  ...HEALTHY,
+  environment: { production: false },
+  search: { environment: "staging", indexing: "noindex-no-sitemap" },
+};
+
+describe("System health's Search line", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("on a staging site without the Proxy, warns that pages can be indexed, with how to add the Proxy", async () => {
+    const ask = homePageAnswering({});
+    const { status, fact } = draw(STAGING);
+
+    await waitFor(() =>
+      expect(fact("search")).toHaveTextContent("Pages can be indexed")
+    );
+    const search = fact("search");
+    expect(within(search).getByTestId("system-health-chip").textContent).toBe(
+      "Warning"
+    );
+    expect(within(search).getByTestId("system-health-detail").textContent).toBe(
+      "The site's Proxy isn't installed, so pages of this staging site don't tell search engines to stay away."
+    );
+    const add = within(search).getByRole("link", { name: "Add the Proxy" });
+    expect(add.getAttribute("href")).toBe(
+      "https://nextlyhq.com/docs/plugins/proxy#wire-the-proxy-once"
+    );
+    expect(add.getAttribute("target")).toBe("_blank");
+    expect(status.textContent).toBe("1 thing to check");
+    expect(status.getAttribute("data-tone")).toBe("warning");
+    // The site's own home page, asked as a browser would, once.
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(ask).toHaveBeenCalledWith(
+      "/",
+      expect.objectContaining({ method: "HEAD", credentials: "same-origin" })
+    );
+  });
+
+  it("on a staging site whose Proxy sends noindex, says it is hidden from search engines", async () => {
+    homePageAnswering({ "x-robots-tag": "noindex" });
+    const { card, status, fact } = draw(STAGING);
+
+    await waitFor(() =>
+      expect(fact("search")).toHaveTextContent("Hidden from search engines")
+    );
+    expect(
+      within(fact("search")).getByTestId("system-health-chip").textContent
+    ).toBe("OK");
+    expect(status.textContent).toBe("Everything is working");
+    expect(factNames(card)).toContain("Search");
+  });
+
+  it("is not drawn on production, and the site is never asked", async () => {
+    const ask = homePageAnswering({});
+    const { card } = draw({
+      ...HEALTHY,
+      search: { environment: "production", indexing: "normal" },
+    });
+
+    expect(factNames(card)).not.toContain("Search");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(ask).not.toHaveBeenCalled();
+  });
+});
 
 describe("the System health card", () => {
   it("shows a held site as a danger item: the Environment fact's red Held chip, why, and one problem", () => {

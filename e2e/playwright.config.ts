@@ -136,6 +136,89 @@ const DEV_SPECS_ONLY =
   SERVER === "dev" && process.env.E2E_DEV_SPECS_ONLY === "1";
 
 /**
+ * The dev specs in three runs, one after another, each on a `next dev` of its
+ * own (`E2E_DEV_SPECS_PART`), so that no one server serves them all.
+ *
+ * A development server keeps memory a production server frees: the
+ * development build of React's server renderer records every async operation
+ * the server performs, and those records stay held. Measured on this suite's
+ * server, a Schema Builder save (a collection made, its fields applied, the
+ * collection deleted) kept about 11 MB of heap, and one server running every
+ * dev spec ended holding 5.5 GB after a full collection. On a 16 GB CI runner
+ * that one server reached 80% of its 8 GB heap, where `next dev` restarts
+ * itself and the specs running at that moment fail, or the runner ran out of
+ * memory when a spec started a second `next dev` beside it.
+ *
+ * - `own-server`: the specs that start a `next dev` of their own beside the
+ *   suite's, on a suite server that has served nothing before them.
+ * - `schema-builder`: the Schema Builder's specs from `g` on by name, its
+ *   whole-builder spec and the other schema-change specs, which together
+ *   keep nearly half of that memory.
+ * - `rest`: every dev spec the two above leave, the Schema Builder's specs
+ *   before `g` included. It is read as what they leave rather than listed, so
+ *   a new dev spec runs here unless its name puts it in one of them, and no
+ *   dev spec is in no part.
+ *
+ * Measured the same way, split like this, the three servers held at most
+ * 4.1, 3.7 and 2.6 GB, and the specs that start a second `next dev` met a
+ * suite server holding 2.6 GB rather than 5.4.
+ *
+ * Unset, a run of the dev specs takes all of them on one server, as a
+ * contributor runs them.
+ */
+const DEV_SPECS_OWN_SERVER = [
+  "**/component-map-dev.spec.ts",
+  "**/setup-*.spec.ts",
+];
+const DEV_SPECS_SCHEMA_BUILDER = [
+  "**/schema-builder-[g-z]*.spec.ts",
+  "**/schema-builder.spec.ts",
+  "**/schema-changes.spec.ts",
+  "**/schema-leaving-translation.spec.ts",
+];
+
+type DevSpecsPart = "all" | "own-server" | "schema-builder" | "rest";
+
+const DEV_SPECS_PART = devSpecsPart(process.env.E2E_DEV_SPECS_PART);
+
+function devSpecsPart(value: string | undefined): DevSpecsPart {
+  if (value === undefined || value === "") return "all";
+  if (
+    value !== "own-server" &&
+    value !== "schema-builder" &&
+    value !== "rest"
+  ) {
+    // A misspelt part would otherwise run every dev spec in each step that
+    // set it, three times over, and report as if the split held.
+    throw new Error(
+      `E2E_DEV_SPECS_PART is "${value}"; expected "own-server", "schema-builder" or "rest"`
+    );
+  }
+  // A part is of the dev specs' run: anywhere else it would select nothing
+  // it names.
+  if (!DEV_SPECS_ONLY) {
+    throw new Error(
+      `E2E_DEV_SPECS_PART is "${value}", but only a run of the dev specs (E2E_DEV_SPECS_ONLY=1, on the dev server) has parts`
+    );
+  }
+  return value;
+}
+
+/** The files the dev specs' run takes, by its part. */
+const DEV_SPECS_MATCH: string[] = {
+  all: DEV_SPECS,
+  "own-server": DEV_SPECS_OWN_SERVER,
+  "schema-builder": DEV_SPECS_SCHEMA_BUILDER,
+  rest: DEV_SPECS,
+}[DEV_SPECS_PART];
+
+/** What the `rest` part leaves to the other two. */
+const DEV_SPECS_LEFT_TO_OTHER_PARTS =
+  DEV_SPECS_PART === "rest"
+    ? [...DEV_SPECS_OWN_SERVER, ...DEV_SPECS_SCHEMA_BUILDER]
+    : [];
+
+/**
  * The specs of a site that draws its header and footer in code
  * (`siteHeaderFooter: "code"`). One server answers a whole run, so they run
  * by themselves, against a playground started in that mode
@@ -236,7 +319,10 @@ if (
  * PostgreSQL or MySQL has its own as well, named by its dialect.
  */
 const RUN_OUTPUT = DEV_SPECS_ONLY
-  ? "dev-specs"
+  ? // Each part of the dev specs its own, as each runs beside the others.
+    DEV_SPECS_PART === "all"
+    ? "dev-specs"
+    : `dev-specs-${DEV_SPECS_PART}`
   : HEADER_FOOTER_IN_CODE_ONLY
     ? "header-footer-in-code"
     : LANGUAGES_UNLOCKED_ONLY
@@ -299,11 +385,12 @@ export default defineConfig({
     ...(FOLDED_BLOCKS_ONLY ? [] : FOLDED_BLOCKS_SPECS),
     ...(FIRST_FILL_ONLY ? [] : FIRST_FILL_SPECS),
     ...(PAGE_BUILDER_SELECTION === "without" ? PAGE_BUILDER_SPECS : []),
+    ...DEV_SPECS_LEFT_TO_OTHER_PARTS,
   ],
   ...(PAGE_BUILDER_SELECTION === "only"
     ? { testMatch: PAGE_BUILDER_SPECS }
     : {}),
-  ...(DEV_SPECS_ONLY ? { testMatch: DEV_SPECS } : {}),
+  ...(DEV_SPECS_ONLY ? { testMatch: DEV_SPECS_MATCH } : {}),
   ...(HEADER_FOOTER_IN_CODE_ONLY
     ? { testMatch: HEADER_FOOTER_IN_CODE_SPECS }
     : {}),

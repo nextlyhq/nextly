@@ -219,6 +219,10 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * features' modules on chains the files already held: the audit log's kinds,
  * the translation pipeline and suggestions, notices and their settings, jobs,
  * releases, health, and media's hash backfill.
+ * The tail mean rose to 1,642 when CI measured 1,607 with the restore write's
+ * modules, which the collection and Single mutation services load: the
+ * registry gained them, the heavy-file set is unchanged, and no new edge
+ * reaches it.
  * Each
  * pin is the higher measurement plus its margin, at
  * most the lower measurement plus it, so it holds on both. A run that
@@ -226,7 +230,7 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * the list is refreshed with them. The pins are edited by hand so that a
  * change to one is a line a reviewer reads; only the list has a command.
  */
-export const BUDGET = { heavyFiles: 128, tailMeanModules: 1_605 };
+export const BUDGET = { heavyFiles: 128, tailMeanModules: 1_642 };
 const MARGIN = { heavyFiles: 3, tailMeanModules: 35 };
 const PINNED_HEAVY_FILES = new URL(
   "./module-budget-heavy-files.json",

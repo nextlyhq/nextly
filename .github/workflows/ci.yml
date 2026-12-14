@@ -350,6 +350,13 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm check:telemetry-docs
 
+      # The archive format's JSON Schemas are published under docs/data/archive-format/ and
+      # made from the zod schemas the code checks every .nextly file against. It reads them
+      # through tsx, so it needs no build and fits this job.
+      - name: Archive format schemas match the code
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm check:archive-schemas
+
       # Agent instructions name commands and files, and those rot silently as
       # scripts are renamed and files move. Measured when this landed: the
       # integration-test skill and rule both told the reader to start the test
@@ -839,11 +846,20 @@ jobs:
           SOURCE_SIZE_BASE: HEAD^1
         run: pnpm lint
 
+      # One package's type check at a time, each with one checker. nextly's program, its tests
+      # included, peaks at about 12.5 GiB with the four checkers `scripts/tsc.mjs` gives a 16 GB
+      # runner, 10 GiB with two and 9.3 GiB with one, and this runner reports about 15.5 GiB. At
+      # turbo's default of ten tasks at once it ran beside other uncached checks, the kernel killed
+      # it (exit 137) and the runner shut down, which the step reports as cancelled; alone with
+      # four checkers it was still killed. `NEXTLY_LOCAL_MAX_WORKERS=1` is the one setting that
+      # gives `tsc.mjs` a single checker here. Most tasks replay from the remote cache on a push,
+      # so running them in turn costs little beyond nextly's own check.
       - name: Typecheck
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.build.outcome == 'success' }}
-        run: pnpm turbo check-types --continue
+        run: pnpm turbo check-types --continue --concurrency=1
         env:
           TURBO_CACHE_DIR: .turbo
+          NEXTLY_LOCAL_MAX_WORKERS: "1"
 
       # The playground's committed component map agrees with what its config declares. The map
       # is written in development and by `generate:types`, and checked here, never at boot: one
@@ -1940,10 +1956,10 @@ jobs:
   # reported on every test. The production run is the suite (`without` the
   # page builder's specs) and the page builder's specs, each sharded by
   # Playwright (`E2E_PAGE_BUILDER_SPECS` in `e2e/playwright.config.ts` says
-  # why the two are sharded apart); the runs of the dev server and of the two
-  # site modes take one part of their own. A part costs about four minutes
-  # before its first test: install and packages come from the caches, and
-  # each part builds and seeds its own playground.
+  # why the two are sharded apart); the dev server's runs take one part of
+  # their own, and the site modes' runs another. A part costs about four
+  # minutes before its first test: install and packages come from the caches,
+  # and each part builds and seeds its own playground.
   #
   # The parts' names share the prefix `Browser tests part (`, which
   # scripts/main-catch-up.mjs reads as this job's every part; no other job
@@ -1971,9 +1987,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # `specs` is `E2E_PAGE_BUILDER_SPECS` for a production part, or
-        # `modes` for the part that runs the dev server's specs and the two
-        # site modes' specs. `id` names the part's report.
+        # `specs` is `E2E_PAGE_BUILDER_SPECS` for a production part, `dev`
+        # for the part that runs the dev server's specs, or `modes` for the
+        # part that runs the site modes' specs. `id` names the part's report.
+        #
+        # The dev server's specs and the site modes' were one part. The dev
+        # server's specs now run on three servers in turn (see
+        # `E2E_DEV_SPECS_PART` in e2e/playwright.config.ts), each server
+        # adding about two and a half minutes of start, and the one part had
+        # taken 58 of its 60 minutes on a passing run, the dev server's specs
+        # 44 of them; so the two are parts of their own.
         include:
           - { part: "suite 1 of 3", id: suite-1, specs: without, shard: 1/3 }
           - { part: "suite 2 of 3", id: suite-2, specs: without, shard: 2/3 }
@@ -1996,12 +2019,8 @@ jobs:
               specs: only,
               shard: 3/3,
             }
-          - {
-              part: "dev server and site modes",
-              id: modes,
-              specs: modes,
-              shard: "",
-            }
+          - { part: "dev server", id: dev-server, specs: dev, shard: "" }
+          - { part: "site modes", id: modes, specs: modes, shard: "" }
 
     # Job-wide, so every turbo here reads the cache the Restore step put in
     # `.turbo`, including the one `pnpm dev:app` runs inside the webServer.
@@ -2087,19 +2106,37 @@ jobs:
       # on, the playground's default; `e2e-cache-components-off` runs it off.
       # This part's half of the suite, and its shard of that half.
       - name: Run browser tests (production server)
-        if: matrix.specs != 'modes'
+        if: matrix.specs != 'dev' && matrix.specs != 'modes'
         run: pnpm --filter @nextlyhq/e2e test:e2e --shard=${{ matrix.shard }}
         env:
           E2E_SERVER: production
           E2E_PAGE_BUILDER_SPECS: ${{ matrix.specs }}
 
       # The specs a production build cannot serve, on the dev server by
-      # themselves (see DEV_SPECS in e2e/playwright.config.ts).
-      - name: Run the dev server's own browser tests
-        if: matrix.specs == 'modes'
+      # themselves (see DEV_SPECS in e2e/playwright.config.ts), in three runs,
+      # each on a server of its own, so no one dev server holds the memory of
+      # them all (see DEV_SPECS_PART there). The two after the first run
+      # whether or not one before them passed, so the part reports each.
+      - name: Run the dev server's own browser tests (all but the two runs below)
+        if: matrix.specs == 'dev'
         run: pnpm --filter @nextlyhq/e2e test:e2e
         env:
           E2E_DEV_SPECS_ONLY: "1"
+          E2E_DEV_SPECS_PART: rest
+
+      - name: Run the dev server's own browser tests (the Schema Builder's second half)
+        if: ${{ !cancelled() && matrix.specs == 'dev' }}
+        run: pnpm --filter @nextlyhq/e2e test:e2e
+        env:
+          E2E_DEV_SPECS_ONLY: "1"
+          E2E_DEV_SPECS_PART: schema-builder
+
+      - name: Run the dev server's own browser tests (those starting a server of their own)
+        if: ${{ !cancelled() && matrix.specs == 'dev' }}
+        run: pnpm --filter @nextlyhq/e2e test:e2e
+        env:
+          E2E_DEV_SPECS_ONLY: "1"
+          E2E_DEV_SPECS_PART: own-server
 
       # The specs of a site that draws its header and footer in code, on a
       # playground started in that mode, by themselves: the runs above leave
@@ -2434,7 +2471,7 @@ jobs:
               specs: only,
               shard: 3/3,
             }
-          - { part: "dev server", id: dev-server, specs: modes, shard: "" }
+          - { part: "dev server", id: dev-server, specs: dev, shard: "" }
     env:
       TURBO_TOKEN: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY != '' && secrets.TURBO_TOKEN || '' }}
       TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
@@ -2501,17 +2538,33 @@ jobs:
         run: pnpm turbo build --filter='./packages/*'
 
       - name: Run browser tests (production server)
-        if: steps.decide.outputs.inert != 'true' && matrix.specs != 'modes'
+        if: steps.decide.outputs.inert != 'true' && matrix.specs != 'dev'
         run: pnpm --filter @nextlyhq/e2e test:e2e --shard=${{ matrix.shard }}
         env:
           E2E_SERVER: production
           E2E_PAGE_BUILDER_SPECS: ${{ matrix.specs }}
 
-      - name: Run the dev server's own browser tests
-        if: steps.decide.outputs.inert != 'true' && matrix.specs == 'modes'
+      # In the three runs `e2e`'s dev server part makes, for the same reason.
+      - name: Run the dev server's own browser tests (all but the two runs below)
+        if: steps.decide.outputs.inert != 'true' && matrix.specs == 'dev'
         run: pnpm --filter @nextlyhq/e2e test:e2e
         env:
           E2E_DEV_SPECS_ONLY: "1"
+          E2E_DEV_SPECS_PART: rest
+
+      - name: Run the dev server's own browser tests (the Schema Builder's second half)
+        if: ${{ !cancelled() && steps.decide.outputs.inert != 'true' && matrix.specs == 'dev' }}
+        run: pnpm --filter @nextlyhq/e2e test:e2e
+        env:
+          E2E_DEV_SPECS_ONLY: "1"
+          E2E_DEV_SPECS_PART: schema-builder
+
+      - name: Run the dev server's own browser tests (those starting a server of their own)
+        if: ${{ !cancelled() && steps.decide.outputs.inert != 'true' && matrix.specs == 'dev' }}
+        run: pnpm --filter @nextlyhq/e2e test:e2e
+        env:
+          E2E_DEV_SPECS_ONLY: "1"
+          E2E_DEV_SPECS_PART: own-server
 
       - name: Upload report
         if: ${{ !cancelled() && steps.decide.outputs.inert != 'true' }}

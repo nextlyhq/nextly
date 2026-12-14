@@ -25,6 +25,11 @@
  * - **Held mode:** whether the site is held and why, from the environment
  *   service and the held gate (`environments/held`): a danger item on the
  *   card and a problem of its own while it is.
+ * - **Search:** the site's environment and its search default, from the
+ *   environment service, so the card can say off production whether the
+ *   site's pages ask search engines to stay away. Whether they do is read by
+ *   the admin from a page of the site: only an answer the site's Proxy gives
+ *   can show that the Proxy is installed.
  * - **The newest version, email, jobs, runtime and plugins:** the health
  *   domain's reads (`domains/health`), each answered on its own, so one that
  *   fails leaves its line "Couldn't check" and the card still drawn.
@@ -257,6 +262,22 @@ async function readHeld(): Promise<HeldFact> {
   return reason === null ? { held: false } : { held: true, reason };
 }
 
+/** What search engines are told on this site, as System health reports it. */
+type SearchFact = Exclude<SystemHealthData["search"], null>;
+
+/**
+ * The site's environment and its search default, from the environment
+ * service's one answer, loaded on the first read as every reader of the
+ * environment loads it.
+ */
+async function readSearch(): Promise<SearchFact> {
+  const { currentSiteEnvironment } = await import(
+    "../../domains/environments/current"
+  );
+  const state = await currentSiteEnvironment();
+  return { environment: state.environment, indexing: state.defaults.search };
+}
+
 /** The facts the attention kind counts: each problem System health reports. */
 type ProblemFacts = Pick<
   SystemHealthData,
@@ -315,8 +336,9 @@ function readScheduledWork(
 
 /**
  * The install's health, as System health draws it: the problem facts, and
- * the version's channel, the environment, email, jobs, scheduled work,
- * runtime and plugins, each read on its own beside them.
+ * the version's channel, the environment, held mode, what search engines are
+ * told, email, jobs, scheduled work, runtime and plugins, each read on its own
+ * beside them.
  */
 async function readSystemHealth(
   context: ProblemReadContext
@@ -325,27 +347,30 @@ async function readSystemHealth(
   const config = container.get<NextlyServiceConfig>("config");
   const version = getCoreVersion();
   const label = environmentLabel();
-  const [facts, latest, email, jobs, scheduledWork, held] = await Promise.all([
-    readProblemFacts(),
-    readLatestVersion(version),
-    orNull(() =>
-      readEmailHealth(
-        adapter.getDrizzle(),
-        adapter.dialect,
-        config.email?.providerConfig?.provider
-      )
-    ),
-    orNull(() =>
-      readJobsHealth(adapter.getDrizzle(), adapter.dialect, new Date())
-    ),
-    orNull(() => readScheduledWork(context)),
-    orNull(readHeld),
-  ]);
+  const [facts, latest, email, jobs, scheduledWork, held, search] =
+    await Promise.all([
+      readProblemFacts(),
+      readLatestVersion(version),
+      orNull(() =>
+        readEmailHealth(
+          adapter.getDrizzle(),
+          adapter.dialect,
+          config.email?.providerConfig?.provider
+        )
+      ),
+      orNull(() =>
+        readJobsHealth(adapter.getDrizzle(), adapter.dialect, new Date())
+      ),
+      orNull(() => readScheduledWork(context)),
+      orNull(readHeld),
+      orNull(readSearch),
+    ]);
   return {
     version,
     latest,
     environment: { production: isProductionRuntime(), ...label },
     held,
+    search,
     ...facts,
     email,
     jobs,

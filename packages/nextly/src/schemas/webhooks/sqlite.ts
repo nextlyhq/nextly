@@ -71,6 +71,14 @@ export const nextlyWebhooks = sqliteTable(
     // row written before addresses were sealed, until `nextly migrate` fills it.
     urlPrefix: text("url_prefix"),
     enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    // "Send from this staging site": whether a person switched this endpoint
+    // on for this staging site, whose webhooks are off one by one until they
+    // are. Off by default, so every row an installation already holds reads
+    // as off; a production site never sets it, so a copy of its database
+    // sends nothing from a staging site.
+    sendFromStaging: integer("send_from_staging", { mode: "boolean" })
+      .notNull()
+      .default(false),
     // JSON columns use `mode: "json"` for parity with the PG/MySQL
     // jsonb/json columns (same TEXT DDL on SQLite).
     eventTypes: text("event_types", { mode: "json" }).notNull(),

@@ -44,9 +44,31 @@ function normalizeFilter(raw: unknown): FilterSpec | null {
 export interface WebhookEndpointReader {
   select<T = unknown>(
     table: string,
-    options?: { where?: ReaderWhere; limit?: number }
+    options?: { where?: ReaderWhere; limit?: number; columns?: string[] }
   ): Promise<T[]>;
 }
+
+/**
+ * The columns an endpoint is read with: the ones {@link toEndpoint} maps,
+ * named, never all. A column a later release adds is read only once the
+ * drain needs it, so fan-out keeps working on a database `nextly migrate`
+ * has not reached yet.
+ */
+const ENDPOINT_COLUMNS = [
+  "id",
+  "name",
+  "url",
+  "enabled",
+  "eventTypes",
+  "filter",
+  "headers",
+  "secretHash",
+  "secretPrefix",
+  "fieldAllowlist",
+  "createdBy",
+  "createdAt",
+  "updatedAt",
+];
 
 /** A condition the registry reads by. */
 interface ReaderCondition {
@@ -205,6 +227,7 @@ export class WebhookEndpointRegistry {
    */
   async hasEndpointsToRecordFor(): Promise<boolean> {
     const rows = await this.reader.select<{ id: unknown }>("nextly_webhooks", {
+      columns: ["id"],
       where: {
         and: [
           { column: "deletedAt", op: "IS NULL", value: null },
@@ -230,6 +253,7 @@ export class WebhookEndpointRegistry {
     const rows = await this.reader.select<Record<string, unknown>>(
       "nextly_webhooks",
       {
+        columns: ENDPOINT_COLUMNS,
         where: {
           and: [
             { column: "enabled", op: "=", value: true },

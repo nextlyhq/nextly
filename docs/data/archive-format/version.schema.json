@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nextlyhq.com/schemas/archive/v1/version.schema.json",
+  "title": "Nextly archive version line",
+  "description": "One line of versions/collections/<slug>/<n>.ndjson or versions/singles/<slug>/<n>.ndjson: one version of an entry or a Single.",
+  "type": "object",
+  "properties": {
+    "entryId": { "type": "string", "minLength": 1, "maxLength": 255 },
+    "versionNo": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "status": { "type": "string", "minLength": 1 },
+    "locale": {
+      "anyOf": [
+        { "type": "string", "minLength": 1, "maxLength": 35 },
+        { "type": "null" }
+      ]
+    },
+    "snapshot": { "$ref": "#/$defs/__schema0" },
+    "label": { "type": ["string", "null"] },
+    "sourceVersionNo": {
+      "anyOf": [
+        { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        { "type": "null" }
+      ]
+    },
+    "createdBy": {
+      "anyOf": [
+        { "type": "string", "minLength": 1, "maxLength": 255 },
+        { "type": "null" }
+      ]
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+      "description": "An instant in ISO 8601, in UTC or with an offset."
+    },
+    "updatedAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+      "description": "An instant in ISO 8601, in UTC or with an offset."
+    },
+    "fieldSources": {
+      "anyOf": [
+        {
+          "type": "object",
+          "propertyNames": { "type": "string" },
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        { "type": "null" }
+      ]
+    },
+    "changedLocales": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 35 }
+        },
+        { "type": "null" }
+      ]
+    },
+    "sharedChanged": { "type": ["boolean", "null"] }
+  },
+  "required": [
+    "entryId",
+    "versionNo",
+    "status",
+    "locale",
+    "snapshot",
+    "label",
+    "sourceVersionNo",
+    "createdBy",
+    "createdAt",
+    "updatedAt",
+    "fieldSources",
+    "changedLocales",
+    "sharedChanged"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "__schema0": {
+      "anyOf": [
+        { "type": "string" },
+        { "type": "number" },
+        { "type": "boolean" },
+        { "type": "null" },
+        { "type": "array", "items": { "$ref": "#/$defs/__schema0" } },
+        {
+          "type": "object",
+          "propertyNames": { "type": "string" },
+          "additionalProperties": { "$ref": "#/$defs/__schema0" }
+        }
+      ]
+    }
+  }
+}
