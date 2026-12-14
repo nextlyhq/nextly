@@ -20,6 +20,7 @@ import {
   retentionPoliciesFrom,
 } from "../../domains/retention/passes";
 import { WebhookFastDrainScheduler } from "../../domains/webhooks/after-drain";
+import { siteWebhookRule } from "../../domains/webhooks/deliver";
 import { WEBHOOK_DELIVERY_FAILED_NOTICE } from "../../domains/webhooks/delivery-failed-notice";
 import type {
   RunWebhookDrainOptions,
@@ -93,7 +94,9 @@ export function registerWebhookServices(ctx: RegistrationContext): void {
         logger,
         // Share the one registry singleton so every CRUD mutation invalidates
         // the cache the drain reads.
-        container.get<WebhookEndpointRegistry>("webhookEndpointRegistry")
+        container.get<WebhookEndpointRegistry>("webhookEndpointRegistry"),
+        // Whether the site has the staging switch, by its environment.
+        siteWebhookRule
       )
   );
 
