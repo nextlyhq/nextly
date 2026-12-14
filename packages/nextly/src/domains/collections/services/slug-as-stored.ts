@@ -5,7 +5,11 @@
  * @module domains/collections/services/slug-as-stored
  */
 import { collectionDbOptions } from "./collection-id";
-import { generateSlug, normalizeSlugPath } from "./collection-utils";
+import {
+  generateSlug,
+  normalizeSlugPath,
+  slugLengthProblem,
+} from "./collection-utils";
 
 /**
  * `value` as `collection` stores a slug: one segment, normalised by
@@ -22,7 +26,9 @@ export function slugAsStored(
   const options = collectionDbOptions(collection);
   const letters = options.slugLetters === "latin" ? "latin" : "any";
   if (options.slugPaths !== true) {
-    return { slug: generateSlug(value, letters) };
+    // Refused past the column, as a path is, rather than cut.
+    const slug = generateSlug(value, letters);
+    return slugLengthProblem(slug) ?? { slug };
   }
   return normalizeSlugPath(value, letters);
 }

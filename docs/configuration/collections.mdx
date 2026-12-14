@@ -174,11 +174,11 @@ Links, canonical tags, the sitemap and redirects all write an address the same w
 
 ### Saved addresses never change by themselves
 
-Only new addresses follow the rule. A saved address changes only when someone edits it: renaming the title leaves the address alone (the admin's form stops following the title once the entry is first saved), a save of something else keeps it exactly as stored, and upgrading Nextly rewrites none. The pre-built `auto-slug` hook with `overwriteExisting: true` is the one exception you can opt into: it remakes the slug on every save, so leave it off for an address people link to.
+Only new addresses follow the rule. A saved address changes only when someone edits it: renaming the title leaves the address alone (the admin's form stops following the title once the entry is first saved), a save of something else keeps it exactly as stored, and upgrading Nextly rewrites none. The pre-built `auto-slug` hook makes a slug only where an entry has none (on create, or when an update clears it); with `overwriteExisting: true`, the one exception you can opt into, it remakes the slug on every save, so leave it off for an address people link to.
 
 ### How addresses are compared
 
-Two addresses are the same only when they are identical. `café` and `cafe`, or `about` and `About`, are two addresses on PostgreSQL, SQLite and MySQL alike, so a `slug` declared `unique` holds both, each opening its own entry. On MySQL the `slug` column compares byte for byte (`utf8mb4_bin`): new tables are created that way, and on an existing database the next schema apply (or the next `nextly migrate:create`) changes the column's collation without touching its values.
+Two addresses are the same only when they are identical. `café` and `cafe`, or `about` and `About`, are two addresses on PostgreSQL, SQLite and MySQL alike, so a `slug` declared `unique` holds both, each opening its own entry. On MySQL the `slug` column compares byte for byte (`utf8mb4_bin`): new tables are created that way. On an existing database the column's collation changes, its values untouched, either at the next schema apply (a development start or `nextly db:sync`) or, where you deploy with migration files, through the next `nextly migrate:create`, which writes the change into a migration that `nextly migrate` then applies.
 
 A translated `slug` (one declared `localized`) lives in the collection's translations table, which keeps the table's own collation on MySQL for now.
 

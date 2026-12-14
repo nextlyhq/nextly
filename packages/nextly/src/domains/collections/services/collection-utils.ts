@@ -348,12 +348,21 @@ export function normalizeSlugPath(
       problem: `The address "/${slug}" is reserved for the site itself (its admin, API or framework files). Choose another.`,
     };
   }
-  if (slug.length > SLUG_PATH_MAX) {
-    return {
-      problem: `The address is ${String(slug.length)} characters long. Keep it to ${String(SLUG_PATH_MAX)}.`,
-    };
-  }
-  return { slug };
+  return slugLengthProblem(slug) ?? { slug };
+}
+
+/**
+ * Why `slug` is longer than the slug column holds, or undefined where it
+ * fits: refused, never cut, since a cut address is not the one typed.
+ */
+export function slugLengthProblem(
+  slug: string
+): { readonly problem: string } | undefined {
+  return slug.length > SLUG_PATH_MAX
+    ? {
+        problem: `The address is ${String(slug.length)} characters long. Keep it to ${String(SLUG_PATH_MAX)}.`,
+      }
+    : undefined;
 }
 
 /** A path of several segments, each normalised, or why it is no path. */

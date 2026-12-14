@@ -26,9 +26,8 @@ import {
   ne,
   and,
   getColumns,
-  like,
-  ilike,
   inArray,
+  sql,
   type SQLWrapper,
 } from "drizzle-orm";
 
@@ -4623,6 +4622,34 @@ export class CollectionMutationService extends BaseService {
    * row, read on the write's connection. `undefined` where the fields hold
    * neither a password nor a repeater, so such an update reads nothing more.
    */
+  /**
+   * The address an entry is saved at, in the language being written: the
+   * main row's `slug`, or, where the slug is translated (the main row has no
+   * column for it), the value stored for that language. Read only where a
+   * slug was sent, so a save that leaves it out reads nothing more.
+   */
+  private async savedSlugOf(args: {
+    row: Record<string, unknown>;
+    sent: unknown;
+    collectionName: string;
+    entryId: string;
+    locale?: string;
+  }): Promise<unknown> {
+    if (args.row.slug !== undefined || typeof args.sent !== "string") {
+      return args.row.slug;
+    }
+    if (!this.localization) return undefined;
+    await this.warmCompanionReadiness(args.collectionName);
+    const translated = await this.readCompanionLocalizedValues(
+      { getDrizzle: <T = unknown>() => this.db as T },
+      args.collectionName,
+      args.entryId,
+      resolveRequestedLocale(this.localization, args.locale),
+      args.row
+    );
+    return translated.slug;
+  }
+
   private async storedContainersForWrite(args: {
     row: Record<string, unknown>;
     fields: FieldDefinition[];
@@ -9380,13 +9407,11 @@ export class CollectionMutationService extends BaseService {
 
       // Add field value condition (case-sensitive or case-insensitive)
       if (caseInsensitive && typeof value === "string") {
-        // Use ILIKE for PostgreSQL, LIKE for others (MySQL/SQLite are case-insensitive by default)
-        const dialect = this.adapter?.dialect || "postgresql";
-        if (dialect === "postgresql") {
-          conditions.push(ilike(schema[field], value));
-        } else {
-          conditions.push(like(schema[field], value));
-        }
+        // Lowercased on both sides, on every database, rather than through
+        // the column's collation: a MySQL slug compares exactly
+        // (`utf8mb4_bin`), and LIKE would read `_` and `%` in the value as
+        // wildcards.
+        conditions.push(sql`lower(${schema[field]}) = lower(${value})`);
       } else {
         // Case-sensitive comparison
         conditions.push(eq(schema[field], value));
@@ -19375,7 +19400,17 @@ export class CollectionMutationService extends BaseService {
         fields,
         manyToManyFields,
         collection,
-        { stored: storedContainers, reach, savedSlug: storedRow.slug }
+        {
+          stored: storedContainers,
+          reach,
+          savedSlug: await this.savedSlugOf({
+            row: storedRow,
+            sent: finalData.slug,
+            collectionName: params.collectionName,
+            entryId: String(existingEntry.id),
+            locale: params.locale,
+          }),
+        }
       );
 
       // Update main entry

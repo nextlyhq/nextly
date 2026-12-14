@@ -205,6 +205,60 @@ describe.each(getConfiguredTestDialects())(
       expect(await opens("addr_posts", "CONTACT")).toBe(lower.id);
     });
 
+    it("still refuses a case twin where a uniqueness hook asks for case-blind comparison", async () => {
+      await t.adapter.update(
+        "dynamic_collections",
+        {
+          hooks: [
+            {
+              hookId: "unique-validation",
+              hookType: "beforeChange",
+              enabled: true,
+              config: {
+                field: "slug",
+                caseInsensitive: true,
+                errorMessage: "That address is taken.",
+              },
+            },
+          ],
+        },
+        { and: [{ column: "slug", op: "=", value: "addr_latin" }] }
+      );
+      try {
+        const saved = await create("addr_latin", {
+          title: "Contact",
+          slug: "x-1",
+        });
+        await t.adapter.update(
+          "dc_addr_latin",
+          { slug: "Contact-Us" },
+          { and: [{ column: "id", op: "=", value: saved.id }] }
+        );
+        const twin = await t.nextly
+          .create({
+            collection: "addr_latin",
+            data: { title: "Contact", slug: "contact-us" },
+          })
+          .then(
+            () => "stored",
+            (error: unknown) => JSON.stringify(error)
+          );
+        expect(twin).toContain("That address is taken.");
+        // Not a wildcard: `_` in the value checked matches only `_`.
+        await create("addr_latin", { title: "Contact", slug: "contactxus" });
+        expect(
+          (await create("addr_latin", { title: "Contact", slug: "contact_us" }))
+            .slug
+        ).toBe("contact_us");
+      } finally {
+        await t.adapter.update(
+          "dynamic_collections",
+          { hooks: [] },
+          { and: [{ column: "slug", op: "=", value: "addr_latin" }] }
+        );
+      }
+    });
+
     it("keeps the earlier rule for a collection set to Latin-only addresses", async () => {
       const accented = await create("addr_latin", { title: "Café & menu" });
       expect(accented.slug).toBe("cafe-menu");
@@ -222,6 +276,81 @@ describe.each(getConfiguredTestDialects())(
       ).data as { slugLetters?: unknown } | null;
       expect(latin?.slugLetters).toBe("latin");
       expect(posts?.slugLetters).toBe("any");
+    });
+  }
+);
+
+describe.each(getConfiguredTestDialects())(
+  "a translated address saved under the earlier rules (%s)",
+  (dialect: TestDialect) => {
+    let t: TestNextly;
+
+    beforeAll(async () => {
+      t = await createTestNextly({
+        dialect,
+        localization: { locales: ["en", "de"], defaultLocale: "en" },
+        collections: [
+          defineCollection({
+            slug: "addr_translated",
+            localized: true,
+            fields: [
+              text({ name: "title", localized: true }),
+              text({ name: "slug", localized: true }),
+              text({ name: "body" }),
+            ],
+          }),
+        ],
+      });
+    }, 120_000);
+
+    afterAll(async () => {
+      await t?.destroy();
+    });
+
+    it("is kept exactly as stored after a save of something else in its language", async () => {
+      const created = await t.nextly.create({
+        collection: "addr_translated",
+        locale: "en",
+        data: { title: "About us", slug: "about" },
+      });
+      const id = String(created.item.id);
+      await t.nextly.update({
+        collection: "addr_translated",
+        id,
+        locale: "de",
+        data: { title: "Über uns", slug: "ueber", _overwrite: true },
+      });
+      // Written straight to the translations table, as an earlier release
+      // or an import left it: capitals, which today's rule would lowercase.
+      await t.adapter.update(
+        "dc_addr_translated_locales",
+        { slug: "Ueber-Uns" },
+        {
+          and: [
+            { column: "_parent", op: "=", value: id },
+            { column: "_locale", op: "=", value: "de" },
+          ],
+        }
+      );
+      const before = (await t.nextly.findByID({
+        collection: "addr_translated",
+        id,
+        locale: "de",
+      })) as Record<string, unknown>;
+      expect(before.slug).toBe("Ueber-Uns");
+      // The entry form sends the whole entry back in its language.
+      await t.nextly.update({
+        collection: "addr_translated",
+        id,
+        locale: "de",
+        data: { ...before, body: "edited" },
+      });
+      const after = (await t.nextly.findByID({
+        collection: "addr_translated",
+        id,
+        locale: "de",
+      })) as Record<string, unknown>;
+      expect(after.slug).toBe("Ueber-Uns");
     });
   }
 );

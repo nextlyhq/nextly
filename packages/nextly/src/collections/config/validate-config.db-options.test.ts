@@ -62,6 +62,21 @@ describe("validateCollectionConfig: the address rule's options", () => {
     expect(errorsFor({ slugFallback: "" })).toEqual([
       expect.objectContaining({ code: "DB_SLUG_FALLBACK_INVALID" }),
     ]);
+    // One the write would refuse: a path the site keeps, or past the column.
+    expect(errorsFor({ slugPaths: true, slugFallback: "admin" })).toEqual([
+      expect.objectContaining({
+        code: "DB_SLUG_FALLBACK_INVALID",
+        message: expect.stringContaining("reserved"),
+      }),
+    ]);
+    expect(
+      errorsFor({ slugLetters: "latin", slugFallback: "a".repeat(256) })
+    ).toEqual([
+      expect.objectContaining({
+        code: "DB_SLUG_FALLBACK_INVALID",
+        message: expect.stringContaining("255"),
+      }),
+    ]);
   });
 });
 

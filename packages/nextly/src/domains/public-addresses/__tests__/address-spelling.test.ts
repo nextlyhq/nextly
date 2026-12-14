@@ -74,6 +74,18 @@ describe("every writer of an address spells it by the one serialiser", () => {
     });
   });
 
+  it("only where it is an address: a query value keeps its own bytes", () => {
+    expect(
+      previewUrlFromTemplate("/preview?ref={ref}")({ ref: DECOMPOSED })
+    ).toBe("/preview?ref=cafe%CC%81");
+    expect(
+      previewUrlFromTemplate("/blog/{slug}?ref={ref}")({
+        slug: DECOMPOSED,
+        ref: DECOMPOSED,
+      })
+    ).toBe("/blog/caf%C3%A9?ref=cafe%CC%81");
+  });
+
   it("a preview link", () => {
     expect(
       previewUrlFromTemplate("/preview/{slug}")({ slug: DECOMPOSED })

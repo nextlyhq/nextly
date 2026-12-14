@@ -218,16 +218,18 @@ export function pageSlugOfTitle(title: string): string {
  * collection's own rule, which may drop the `/`.
  */
 export function pageSlugOfTyped(typed: string): string {
-  const path = typed
-    .split("/")
-    .map(part => slugify(part))
-    .filter(part => part !== "")
-    .join("/");
-  return slugWithin(path, {
+  // Each part bounded only by the address column, never by a title's cut.
+  const column = {
     graphemes: PAGE_SLUG_MAX,
     bytes: Number.POSITIVE_INFINITY,
     length: PAGE_SLUG_MAX,
-  }).replace(/[-/]+$/, "");
+  };
+  const path = typed
+    .split("/")
+    .map(part => slugify(part, { limits: column }))
+    .filter(part => part !== "")
+    .join("/");
+  return slugWithin(path, column).replace(/[-/]+$/, "");
 }
 
 /**

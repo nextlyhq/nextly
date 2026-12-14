@@ -52,6 +52,15 @@ describe("a slug as its collection stores it", () => {
     }
   });
 
+  it("refuses a typed address the column cannot hold, rather than cutting it", () => {
+    publishCollectionDbOptions([{ slug: "articles", db: {} }]);
+    const read = slugAsStored("articles", "\u5B57".repeat(256));
+    expect("problem" in read && read.problem).toContain("Keep it to 255");
+    expect(slugAsStored("articles", "\u5B57".repeat(255))).toEqual({
+      slug: "\u5B57".repeat(255),
+    });
+  });
+
   it("keeps the old reading where the collection is set to Latin-only addresses", () => {
     publishCollectionDbOptions([
       { slug: "articles", db: { slugLetters: "latin" } },

@@ -53,3 +53,33 @@ export function withUnrecordedCollations(
     }),
   };
 }
+
+/**
+ * `written`, as a record-only run (`--record-snapshot`) writes it: each
+ * collation `previous` never recorded left out again, since a record changes
+ * nothing in the database. The next ordinary file then reads those columns
+ * as holding the table's default (`withUnrecordedCollations`) and moves them.
+ */
+export function withoutUnrecordedCollations(
+  written: NextlySchemaSnapshot,
+  previous: NextlySchemaSnapshot
+): NextlySchemaSnapshot {
+  const before = new Map(previous.tables.map(t => [t.name, t]));
+  return {
+    ...written,
+    tables: written.tables.map((table): TableSpec => {
+      const was = before.get(table.name);
+      if (was === undefined) return table;
+      const wasColumns = new Map(was.columns.map(c => [c.name, c]));
+      return {
+        ...table,
+        columns: table.columns.map(column => {
+          const old = wasColumns.get(column.name);
+          if (old === undefined || old.collation !== undefined) return column;
+          const { collation: _unrecorded, ...rest } = column;
+          return rest;
+        }),
+      };
+    }),
+  };
+}

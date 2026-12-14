@@ -125,6 +125,28 @@ describe("core's slug rule", () => {
     expect(slugify("🚀 Launch", { fallback: "page" })).toBe("launch");
   });
 
+  it("reads a joiner's context with what nobody sees already gone", () => {
+    // A direction mark between a joiner and a dependent vowel: once the mark
+    // goes, the joiner stands before the vowel, where it is not kept.
+    const made = slugify("\u0915\u094D\u200D\u200E\u093F");
+    expect(made).toBe("\u0915\u094D\u093F");
+    expect(slugPart(made)).toBe(made);
+    // A zero-width space in the same place.
+    const spaced = slugify("\u0915\u094D\u200D\u200B\u093F");
+    expect(spaced).toBe("\u0915\u094D\u093F");
+    expect(slugPart(spaced)).toBe(spaced);
+    // The joiner a half form needs stays.
+    expect(slugify("\u0915\u094D\u200D\u0937")).toBe(
+      "\u0915\u094D\u200D\u0937"
+    );
+  });
+
+  it("cuts to wider limits a caller asks for", () => {
+    expect(slugify("a".repeat(240), { limits: { graphemes: 255 } })).toBe(
+      "a".repeat(240)
+    );
+  });
+
   it("joins words with one hyphen once a mark with no letter is gone", () => {
     expect(slugify("a-\u0301-b")).toBe("a-b");
     expect(slugify("a \u0301 b")).toBe("a-b");

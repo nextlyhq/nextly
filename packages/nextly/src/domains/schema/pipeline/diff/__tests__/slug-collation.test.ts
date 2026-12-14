@@ -15,7 +15,10 @@
 import { describe, expect, it } from "vitest";
 
 import { buildInverseOperations } from "../../../migrate-create/down-generator";
-import { withUnrecordedCollations } from "../../../migrate-create/snapshot-collations";
+import {
+  withoutUnrecordedCollations,
+  withUnrecordedCollations,
+} from "../../../migrate-create/snapshot-collations";
 import { renderSystemColumnSql } from "../../../services/field-column-descriptor";
 import { getSystemColumnDescriptors } from "../../../services/field-column-descriptor";
 import { generateSQL } from "../../sql-templates";
@@ -194,6 +197,27 @@ describe("the slug column's collation", () => {
     expect(slug && renderSystemColumnSql(slug, name => `\`${name}\``)).toBe(
       "`slug` varchar(255) COLLATE utf8mb4_bin NOT NULL"
     );
+  });
+
+  it("leaves a record-only snapshot as it found the collations, so the next file still moves the slug", () => {
+    const want = desired("mysql");
+    const old: TableSpec = {
+      ...want,
+      columns: want.columns.map(({ collation: _dropped, ...column }) => column),
+    };
+    // What a record run writes: the desired schema, minus collations the
+    // snapshot it starts from never recorded.
+    const recorded = withoutUnrecordedCollations(
+      { tables: [want] },
+      { tables: [old] }
+    );
+    expect(diffSnapshots({ tables: [old] }, recorded)).toEqual([]);
+    // The next ordinary file, from that record, plans the change.
+    const next = diffSnapshots(
+      withUnrecordedCollations(recorded, { tables: [want] }),
+      { tables: [want] }
+    );
+    expect(next.map(op => op.type)).toEqual(["change_column_collation"]);
   });
 
   it("reaches an installation whose snapshot predates collations, with a DOWN back to the table's default", () => {

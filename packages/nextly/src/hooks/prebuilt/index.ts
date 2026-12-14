@@ -262,13 +262,16 @@ export const autoSlug: PrebuiltHookConfig<AutoSlugConfig> = {
       return data;
     }
 
-    // Check if we should generate (either overwrite is true or target is empty)
+    // Check if we should generate (either overwrite is true or target is empty).
+    // An update's data holds only what changed, so an ABSENT slug there is
+    // the saved one kept: it is made again only where the developer asked
+    // for that (`overwriteExisting`). One an author cleared is made anew.
     const currentTargetValue = data[targetField];
     const shouldGenerate =
       overwriteExisting ||
-      currentTargetValue === undefined ||
       currentTargetValue === null ||
-      currentTargetValue === "";
+      currentTargetValue === "" ||
+      (currentTargetValue === undefined && context.operation !== "update");
 
     if (shouldGenerate) {
       // By the letters the collection's addresses keep (`db.slugLetters`), as

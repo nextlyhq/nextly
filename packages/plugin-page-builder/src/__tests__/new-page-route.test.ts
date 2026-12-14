@@ -171,6 +171,9 @@ describe("the address rule the dialog shares with the route", () => {
     const long = pageSlugOfTitle("a".repeat(120));
     expect(long.length).toBeLessThanOrEqual(80);
     expect(pageSlugOfTyped("Docs / Install")).toBe("docs/install");
+    // A typed part is never cut at a title's 200 characters: only the
+    // address column bounds it.
+    expect(pageSlugOfTyped("a".repeat(201))).toBe("a".repeat(201));
     expect(pageSlugOfTyped("x".repeat(300)).length).toBeLessThanOrEqual(
       PAGE_SLUG_MAX
     );

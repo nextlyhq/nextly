@@ -37,21 +37,27 @@ export function usableCanonical(
  * A path from the root as every address is written: each segment by core's
  * one serialiser (composed and percent-encoded), whether it was typed plainly
  * or already escaped, so a canonical names a page exactly as its links and
- * the sitemap do. A query or fragment is kept as typed.
+ * the sitemap do. A query or fragment is kept as typed. Nothing where the
+ * text holds what no URL can (a lone surrogate).
  */
-function spelledPath(path: string): string {
+function spelledPath(path: string): string | undefined {
   const end = path.search(/[?#]/);
   const pathname = end === -1 ? path : path.slice(0, end);
   const rest = end === -1 ? "" : path.slice(end);
-  const segments = pathname.split("/").map(segment => {
-    try {
-      return addressSegment(decodeURIComponent(segment));
-    } catch {
-      // A stray `%` that is no escape: written as the text it is.
-      return addressSegment(segment);
-    }
-  });
-  return `${segments.join("/")}${rest}`;
+  try {
+    const segments = pathname.split("/").map(segment => {
+      let plain = segment;
+      try {
+        plain = decodeURIComponent(segment);
+      } catch {
+        // A stray `%` that is no escape: written as the text it is.
+      }
+      return addressSegment(plain);
+    });
+    return `${segments.join("/")}${rest}`;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

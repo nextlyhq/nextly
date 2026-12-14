@@ -33,6 +33,12 @@ export interface SlugifyOptions {
   readonly letters?: SlugLetters;
   /** What to give where nothing is left, such as `"page"`; `""` by default. */
   readonly fallback?: string;
+  /**
+   * Bounds other than one segment's (200 characters, 512 bytes, 255 code
+   * units), for a caller whose text is several segments or an address typed
+   * whole, such as a path a person typed. The Unicode rule only.
+   */
+  readonly limits?: SlugLimits;
 }
 
 /** The most characters, as people see them, in one segment an address makes. */
@@ -306,7 +312,11 @@ function charInAddress(
  * other character dropped, so `docs/install` stays `docsinstall`.
  */
 function unicodeSlug(value: string, from: "title" | "typed"): string {
-  const chars = Array.from(foldAddress(value));
+  // What nobody sees is gone before any joiner's context is read, so a
+  // joiner is judged by the letters it ends up between.
+  const chars = Array.from(foldAddress(value)).filter(
+    char => char === ZWNJ || char === ZWJ || !UNSEEN.test(char)
+  );
   return (
     chars
       .map((_, at) => charInAddress(chars, at, from))
@@ -436,7 +446,7 @@ export function slugify(value: string, options: SlugifyOptions = {}): string {
   const made =
     options.letters === "latin"
       ? latinSlug(value)
-      : bounded(unicodeSlug(value, "title"));
+      : bounded(unicodeSlug(value, "title"), "", options.limits);
   return made === "" ? (options.fallback ?? "") : made;
 }
 

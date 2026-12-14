@@ -25,6 +25,8 @@ describe("a usable canonical", () => {
     // Already escaped, or decomposed: the same one spelling.
     expect(usableCanonical("/caf%C3%A9")).toBe("/caf%C3%A9");
     expect(usableCanonical("/cafe\u0301")).toBe("/caf%C3%A9");
+    // Text no URL can hold (a lone surrogate) is no canonical, not a crash.
+    expect(usableCanonical("/\uD800")).toBeUndefined();
     // A query or fragment a person typed stays as typed.
     expect(usableCanonical("/caf\u00e9?ref=a#top")).toBe(
       "/caf%C3%A9?ref=a#top"

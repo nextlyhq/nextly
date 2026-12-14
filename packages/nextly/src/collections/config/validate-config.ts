@@ -56,6 +56,7 @@ import {
   isOwnableSystemColumn,
   isReservedSystemColumn,
 } from "../../lib/system-columns";
+import { isReservedPath } from "../../runtime/routing/reserved-paths";
 import {
   type BaseValidationError,
   validateComponentFieldRefShared,
@@ -850,18 +851,44 @@ function validateSlugRuleOptions(
     });
   }
   if (db.slugFallback === undefined) return;
-  const rule = db.slugLetters === "latin" ? "latin" : "any";
-  if (
-    typeof db.slugFallback !== "string" ||
-    db.slugFallback === "" ||
-    slugify(db.slugFallback, { letters: rule }) !== db.slugFallback
-  ) {
+  const problem = slugFallbackProblem(
+    db.slugFallback,
+    db.slugLetters === "latin" ? "latin" : "any"
+  );
+  if (problem !== undefined) {
     errors.push({
       path: "db.slugFallback",
       code: "DB_SLUG_FALLBACK_INVALID",
-      message: `db.slugFallback must be an address made by the collection's rule, such as "page" or "post"${typeof db.slugFallback === "string" && slugify(db.slugFallback, { letters: rule }) !== "" ? `: use "${slugify(db.slugFallback, { letters: rule })}"` : ""}.`,
+      message: problem,
     });
   }
+}
+
+/** The longest address the slug column holds. */
+const SLUG_COLUMN_MAX = 255;
+
+/**
+ * Why `fallback` cannot be the word a collection's entries fall back to, or
+ * undefined where it can: it must already be an address by the collection's
+ * rule, and one the write would store, so not a path the site keeps for
+ * itself nor longer than the column.
+ */
+function slugFallbackProblem(
+  fallback: unknown,
+  letters: "any" | "latin"
+): string | undefined {
+  const made =
+    typeof fallback === "string" ? slugify(fallback, { letters }) : "";
+  if (typeof fallback !== "string" || fallback === "" || made !== fallback) {
+    return `db.slugFallback must be an address made by the collection's rule, such as "page" or "post"${made !== "" ? `: use "${made}"` : ""}.`;
+  }
+  if (isReservedPath(`/${fallback}`)) {
+    return `db.slugFallback "${fallback}" is reserved for the site itself (its admin, API or framework files). Choose another word.`;
+  }
+  if (fallback.length > SLUG_COLUMN_MAX) {
+    return `db.slugFallback is ${String(fallback.length)} characters long. Keep it to ${String(SLUG_COLUMN_MAX)}.`;
+  }
+  return undefined;
 }
 
 /** A refusal for each name in `db` that is not an option. */
