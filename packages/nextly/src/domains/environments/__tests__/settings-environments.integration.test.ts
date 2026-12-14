@@ -253,7 +253,10 @@ describe.each(getConfiguredTestDialects())(
       };
     }
 
-    /** This site's activity rows about Settings › Environments, oldest first. */
+    /**
+     * This site's activity rows about Settings › Environments, in whatever
+     * order the database returns them: nothing here orders them.
+     */
     async function environmentRows(t: TestNextly) {
       const rows = await t.adapter.select<{
         userId: string | null;
@@ -322,16 +325,19 @@ describe.each(getConfiguredTestDialects())(
       expect(
         (await call("GET", "settings", admin.cookie)).json.heldSends
       ).toEqual([]);
-      expect(
-        (await environmentRows(t)).map(row => [
-          row.userId,
-          row.title,
-          row.metadata.operation ?? row.metadata.changedFields,
-        ])
-      ).toEqual([
-        [admin.id, "Environments", ["testInbox"]],
-        [admin.id, "December newsletter", "held-send-released"],
+      // Both rows and no other, in any order: the database's order is its own.
+      const recorded = (await environmentRows(t)).map(row => [
+        row.userId,
+        row.title,
+        row.metadata.operation ?? row.metadata.changedFields,
       ]);
+      expect(recorded).toHaveLength(2);
+      expect(recorded).toEqual(
+        expect.arrayContaining([
+          [admin.id, "Environments", ["testInbox"]],
+          [admin.id, "December newsletter", "held-send-released"],
+        ])
+      );
     });
 
     it("discards a held newsletter: nothing is sent, the plugin is told, and the discard is recorded", async () => {
@@ -472,6 +478,14 @@ describe.each(getConfiguredTestDialects())(
         { defaults: { staging: { email: "normal" } } }
       );
       const admin = await owner(t);
+      await call("PATCH", "test-inbox", admin.cookie, {
+        address: "old@example.com",
+      });
+      // Removing it changes no delivery here, so nothing promises the log.
+      expect(
+        (await call("PATCH", "test-inbox", admin.cookie, { address: null }))
+          .json.message
+      ).toBe("Test inbox removed.");
       await call("PATCH", "test-inbox", admin.cookie, { address: TEST_INBOX });
 
       await t.nextly.email.send({

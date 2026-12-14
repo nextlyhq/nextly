@@ -42,6 +42,17 @@ function decisions(): WeakMap<object, Promise<SiteEnvironmentState>> {
 }
 
 /**
+ * Forget every decision kept, so the next ask decides afresh: for a test
+ * harness's simulated start, which may boot again on an adapter an earlier
+ * start decided for, with another config.
+ *
+ * @internal
+ */
+export function forgetSiteEnvironmentDecisions(): void {
+  globalForSiteEnvironment.__nextly_siteEnvironment_v1 = new WeakMap();
+}
+
+/**
  * The site ID to stamp beside: the stored one, or the one the usage-data
  * start makes now, which keeps its own order (its notice baseline before the
  * ID). Null where none can be made.

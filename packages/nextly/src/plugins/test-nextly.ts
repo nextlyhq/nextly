@@ -36,6 +36,7 @@ import {
 import { getService } from "../di/service-access";
 import { Nextly, resetNextlyInstance } from "../direct-api/nextly";
 import { resetEmailProviderRegistry } from "../domains/email/services/email-provider-registry";
+import { forgetSiteEnvironmentDecisions } from "../domains/environments/current";
 import { normalizeLocalization } from "../domains/i18n/config/normalize";
 import type {
   LanguageAddressRule,
@@ -815,6 +816,10 @@ export async function createTestNextly(
   resetWebhookActivation();
   resetPluginRouteRegistry();
   resetNextlyInstance();
+  // The site's environment is decided once per adapter for the process; a
+  // boot is a start of its own, so an adapter the caller boots again is
+  // decided afresh, with this boot's config.
+  forgetSiteEnvironmentDecisions();
   // The REST dispatcher is cached for the process and keeps the adapter it was
   // built on. A previous instance's adapter is disconnected by now, so its
   // dispatcher would answer this instance's REST requests from a closed

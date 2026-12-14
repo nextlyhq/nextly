@@ -784,8 +784,8 @@ follows the site's email rule and held mode without the plugin asking.
 #### Holding a plugin's side effects
 
 What a plugin sends itself (a search ping, a call to another service) is the plugin's to hold, in
-its own storage: core holds no plugin logic. Declare the kind, so the held banner and Settings ›
-Environments count it with everything else that waits:
+its own storage: core holds no plugin logic. Declare the kind, so that while the site is held the
+held banner and Settings › Environments count it with everything else that waits:
 
 ```ts
 async init(ctx) {
@@ -795,6 +795,9 @@ async init(ctx) {
   });
 }
 ```
+
+A count that fails, or doesn't answer within two seconds, is left out and logged, so one plugin never
+hides or holds up what waits elsewhere.
 
 #### Declaring a bulk send
 

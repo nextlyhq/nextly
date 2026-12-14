@@ -66,6 +66,7 @@ after changing them.
 A send to many people, or one scheduled for later (a newsletter, a campaign), is declared by the
 feature that makes it. Outside production, and on a held site, it waits unsent in Settings ›
 Environments under "Held newsletters and scheduled sends", until a person releases it or discards it.
-Releasing sends it under the site's email rule: to the test inbox on staging, to the log on a local
-site. Nothing can be released while the site is held. A plugin declares its sends with
-[`ctx.site.bulkSends`](/docs/plugins/api-reference#declaring-a-bulk-send).
+Releasing sends it under the site's email rule: to the test inbox on staging, or to the log while no
+test inbox is set; to the log on a local site; and to the people it is addressed to where the site's
+config changed its email default to `"normal"`. Nothing can be released while the site is held. A
+plugin declares its sends with [`ctx.site.bulkSends`](/docs/plugins/api-reference#declaring-a-bulk-send).

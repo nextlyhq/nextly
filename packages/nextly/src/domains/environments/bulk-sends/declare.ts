@@ -24,7 +24,7 @@ import {
   heldSendIdFor,
   holdSend,
   storedOf,
-  type HeldSendMeta,
+  type DeclaringMeta,
 } from "./store";
 
 /** A bulk or scheduled send, as its declarer describes it. @experimental */
@@ -60,7 +60,7 @@ const declarationSchema = z.object({
 
 /** What a declaration reads: whether the site sends normally now, and where it holds. */
 export interface DeclareDeps {
-  meta: HeldSendMeta;
+  meta: DeclaringMeta;
   /**
    * Whether the site sends such a send now: production, and not held.
    * Asked of the environment service and the held gate, never of the process.

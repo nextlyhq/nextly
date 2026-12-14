@@ -12,7 +12,10 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { fakeMeta } from "../../usage-data/__tests__/fake-meta";
-import { changeTestInbox } from "../settings/test-inbox";
+import {
+  changeTestInbox,
+  testInboxChangeMessage,
+} from "../settings/test-inbox";
 
 const ACTOR = { type: "user" as const, id: "user-sara" };
 
@@ -99,5 +102,32 @@ describe("changing the test inbox", () => {
       })
     ).toEqual({ changed: false, address: "qa@harborcafe.com" });
     expect(recorded).toHaveLength(1);
+  });
+});
+
+describe("what a change says", () => {
+  it("promises the log only where the site's email rule falls back to it", () => {
+    expect(
+      testInboxChangeMessage({ changed: true, address: null }, "catch-all")
+    ).toBe("Test inbox removed: email is written to the log.");
+    // A config that sends email normally, or a site that writes it to the
+    // log anyway, never reads the inbox: its removal changes no delivery.
+    for (const email of ["normal", "log"] as const) {
+      expect(
+        testInboxChangeMessage({ changed: true, address: null }, email)
+      ).toBe("Test inbox removed.");
+    }
+    expect(
+      testInboxChangeMessage(
+        { changed: true, address: "qa@example.com" },
+        "catch-all"
+      )
+    ).toBe("Test inbox saved.");
+    expect(
+      testInboxChangeMessage(
+        { changed: false, address: "qa@example.com" },
+        "normal"
+      )
+    ).toBe("The test inbox is already set to that.");
   });
 });

@@ -90,6 +90,15 @@ export type HeldSendMeta = Pick<
   | "entriesWithPrefix"
 >;
 
+/**
+ * What declaring a send reads and writes: the row's presence, and the row
+ * made where none is. Narrower than {@link HeldSendMeta}, so the store a plugin
+ * context already holds for its digests serves.
+ *
+ * @experimental
+ */
+export type DeclaringMeta = Pick<HeldSendMeta, "getEntry" | "insertIfAbsent">;
+
 /** How long a release's claim holds before it lapses and the send is held again. */
 const RELEASE_LEASE_MS = 10 * 60_000;
 
@@ -102,11 +111,13 @@ function claimedAt(stored: StoredHeldSend, now: Date): boolean {
 
 /**
  * The id of the send `owner` declared as `kind` and `ref`: a digest, so the
- * key is short and holds nothing the declarer wrote.
+ * key is short and holds nothing the declarer wrote. The three are digested
+ * as one JSON array, never joined by a separator, since any separator could
+ * be part of a kind or a reference, and two sends would then share an id.
  */
 function heldSendId(owner: string, kind: string, ref: string): string {
   return createHash("sha256")
-    .update(`${owner}\u0000${kind}\u0000${ref}`)
+    .update(JSON.stringify([owner, kind, ref]))
     .digest("hex")
     .slice(0, 32);
 }
@@ -157,7 +168,7 @@ function sendOfStored(id: string, stored: StoredHeldSend): HeldSend {
  * @experimental
  */
 export async function holdSend(
-  meta: HeldSendMeta,
+  meta: DeclaringMeta,
   stored: StoredHeldSend
 ): Promise<HeldSend> {
   const id = heldSendId(stored.owner, stored.kind, stored.ref);
@@ -176,7 +187,7 @@ export async function holdSend(
  * @experimental
  */
 export async function heldSendIdFor(
-  meta: HeldSendMeta,
+  meta: DeclaringMeta,
   owner: string,
   kind: string,
   ref: string

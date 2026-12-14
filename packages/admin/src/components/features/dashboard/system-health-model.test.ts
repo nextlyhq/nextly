@@ -460,6 +460,26 @@ describe("System health's facts", () => {
       });
     });
 
+    it("says the change where no provider is set up, never that email is sent", () => {
+      const data = {
+        ...changedOn("staging", ["email"]),
+        environment: { production: false },
+        email: { provider: null },
+      };
+      expect(factOf(data, "email")).toEqual({
+        id: "email",
+        label: "Email",
+        value: "Not set up",
+        note: "Written to the server log",
+        chip: { label: "Changed", tone: "info" },
+        detail:
+          "A staging site sends all email, staff email included, to the test inbox unless its config says otherwise.",
+        actions: [],
+        problems: 0,
+        warnings: 0,
+      });
+    });
+
     it("draws a Webhooks fact after Email only where webhooks were changed, in the same form", () => {
       const facts = systemHealthFacts(changedOn("staging", ["webhooks"]), NOW);
       expect(facts.map(item => item.id)).toEqual([

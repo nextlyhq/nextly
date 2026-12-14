@@ -42,9 +42,35 @@ async function heldSendsWaiting(
 }
 
 /**
+ * How long a plugin's count may take: the held banner and Settings ›
+ * Environments wait on every count, so one that never answers must not hold
+ * them.
+ */
+const PLUGIN_COUNT_DEADLINE_MS = 2_000;
+
+/** `count`, or a refusal once the deadline passes without an answer. */
+async function countWithin(count: () => Promise<number>): Promise<number> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () =>
+        reject(
+          new Error(`no answer within ${PLUGIN_COUNT_DEADLINE_MS / 1000}s`)
+        ),
+      PLUGIN_COUNT_DEADLINE_MS
+    );
+  });
+  try {
+    return await Promise.race([count(), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * Each kind of side effect plugins hold that has any waiting. A plugin whose
- * count fails is left out and logged: one plugin's failure does not hide
- * what waits elsewhere.
+ * count fails, or doesn't answer in time, is left out and logged: one
+ * plugin's failure does not hide what waits elsewhere, nor hold it.
  */
 async function pluginHeldWaiting(
   logger: Pick<Logger, "warn">
@@ -52,7 +78,7 @@ async function pluginHeldWaiting(
   const counted = await Promise.all(
     declaredHeldKinds().map(async ({ owner, kind, declaration }) => {
       try {
-        const count = await declaration.count();
+        const count = await countWithin(() => declaration.count());
         return Number.isSafeInteger(count) && count > 0
           ? [{ kind: "plugin" as const, count, words: declaration.words }]
           : [];

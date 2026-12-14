@@ -1501,6 +1501,15 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 const CHANGEABLE_ENVIRONMENTS: readonly string[] = ["local", "staging"];
 
 /**
+ * A record's entries, less those whose value is undefined: a conditional
+ * config (`email: enabled ? "normal" : undefined`) leaves one unset, as
+ * leaving the key out does, and the defaults are read that way.
+ */
+function definedEntries(record: Record<string, unknown>): [string, unknown][] {
+  return Object.entries(record).filter(([, value]) => value !== undefined);
+}
+
+/**
  * Each fault in `admin.environment.defaults`: an environment other than
  * `local` and `staging` (production sends normally already), a default other
  * than `email` and `webhooks` (search follows the deploy alone), and a value
@@ -1517,7 +1526,7 @@ function defaultOverrideProblems(
       fault(at, 'Must be an object, such as { staging: { email: "normal" } }.'),
     ];
   }
-  return Object.entries(defaults).flatMap(([environment, changes]) => {
+  return definedEntries(defaults).flatMap(([environment, changes]) => {
     const path = `${at}.${environment}`;
     if (environment === "production") {
       return [
@@ -1538,7 +1547,7 @@ function defaultOverrideProblems(
     if (!isPlainRecord(changes)) {
       return [fault(path, 'Must be an object, such as { email: "normal" }.')];
     }
-    return Object.entries(changes).flatMap(([kind, value]) => {
+    return definedEntries(changes).flatMap(([kind, value]) => {
       if (kind === "search") {
         return [
           fault(

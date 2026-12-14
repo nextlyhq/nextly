@@ -17,6 +17,7 @@
 import type { RequestActor } from "../../../auth/request-actor";
 import type { MetaService } from "../../meta/services/meta-service";
 import { readCatchAllAddress, setCatchAllAddress } from "../catch-all/store";
+import type { EmailDefault } from "../defaults";
 
 import { recordTestInboxChange } from "./activity";
 
@@ -58,4 +59,24 @@ export async function changeTestInbox(
     await record(input.actor, tx);
     return { changed: true, address: after };
   });
+}
+
+/**
+ * What a test-inbox change says to the person who made it, under the site's
+ * email default `email`: a removal promises the log only where the site sends
+ * to the test inbox by default, the one rule that falls back to the log
+ * without it. A site whose config sends email normally, or that writes it to
+ * the log anyway, never reads the inbox.
+ *
+ * @experimental
+ */
+export function testInboxChangeMessage(
+  { changed, address }: { changed: boolean; address: string | null },
+  email: EmailDefault
+): string {
+  if (!changed) return "The test inbox is already set to that.";
+  if (address !== null) return "Test inbox saved.";
+  return email === "catch-all"
+    ? "Test inbox removed: email is written to the log."
+    : "Test inbox removed.";
 }

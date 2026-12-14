@@ -20,7 +20,9 @@ import {
   type UseQueryResult,
 } from "@tanstack/react-query";
 
+import { toast } from "@admin/components/ui";
 import { fetcher } from "@admin/lib/api/fetcher";
+import { apiErrorMessage } from "@admin/lib/api/parseApiError";
 
 import {
   parseEnvironmentSettings,
@@ -85,7 +87,18 @@ export function useChangeTestInbox(): UseMutationResult<
         },
         true
       ),
-    onSuccess: refresh,
+    // Said here, and before the page is read again: that read redraws the
+    // field from what is stored, and a word left to the field's own call is
+    // never said once the field is gone.
+    onSuccess: async answer => {
+      toast.success(answer.message);
+      await refresh();
+    },
+    onError: error => {
+      toast.error("The test inbox could not be saved", {
+        description: apiErrorMessage(error, "Try again in a moment."),
+      });
+    },
   });
 }
 
@@ -109,6 +122,19 @@ export function useDecideHeldSend(): UseMutationResult<
         { method: "POST" },
         true
       ),
+    // Said here, before the page is read again: releasing or discarding the
+    // last one can take the whole list away, and its word with it.
+    onSuccess: answer => {
+      toast.success(answer.message);
+    },
+    onError: (error, { action }) => {
+      toast.error(
+        action === "release"
+          ? "It could not be released"
+          : "It could not be discarded",
+        { description: apiErrorMessage(error, "Try again in a moment.") }
+      );
+    },
     onSettled: refresh,
   });
 }

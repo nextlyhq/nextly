@@ -8,9 +8,21 @@
  * a site that has neither, a changed default shown as the environment's own,
  * Release offered while the site is held, controls offered to a reader who
  * may not change settings, and a held reason worded apart from the banner's.
+ * And a change said to the person even where reading the page again redraws
+ * the section it was made in: a word said by the section alone is lost then.
  */
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+} from "@tanstack/react-query";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const held = vi.hoisted(() => ({
@@ -19,6 +31,17 @@ const held = vi.hoisted(() => ({
   webhooks: [] as Array<Record<string, unknown>>,
   webhooksFailed: false,
   refetched: 0,
+  fetch: vi.fn(),
+  said: vi.fn(),
+}));
+
+// The server, for the cases that change something; the others never ask.
+vi.mock("@admin/lib/api/fetcher", () => ({
+  fetcher: (path: string, init?: RequestInit) => held.fetch(path, init),
+}));
+vi.mock("@admin/components/ui", async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  toast: { success: held.said, error: held.said },
 }));
 
 vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
@@ -44,7 +67,10 @@ vi.mock("@admin/hooks/queries/useWebhooks", () => ({
   useUpdateWebhook: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
-import { EnvironmentsSettingsView } from "../EnvironmentsSettings";
+import {
+  EnvironmentsSettings,
+  EnvironmentsSettingsView,
+} from "../EnvironmentsSettings";
 import { parseEnvironmentSettings } from "../environments-settings-model";
 
 const ADMIN = [
@@ -178,6 +204,8 @@ beforeEach(() => {
   held.search = "noindex";
   held.webhooksFailed = false;
   held.refetched = 0;
+  held.fetch.mockReset();
+  held.said.mockReset();
   held.webhooks = [
     {
       id: "wh-1",
@@ -478,5 +506,86 @@ describe("Settings › Environments", () => {
   it("draws nothing it can't read: an answer from another version is no page", () => {
     expect(parseEnvironmentSettings({ environment: "preview" })).toBeNull();
     expect(parseEnvironmentSettings(null)).toBeNull();
+  });
+
+  /**
+   * The page as it is mounted, on a server that stores what it is sent: each
+   * change is read back, as the page reads it after every change.
+   */
+  function serve(stored: Record<string, unknown>) {
+    held.permissions = new Set(ADMIN);
+    held.fetch.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/environment/test-inbox") {
+        const { address } = JSON.parse(String(init?.body)) as {
+          address: string | null;
+        };
+        stored.testInbox = { address };
+        return { message: "Test inbox saved." };
+      }
+      if (path.startsWith("/environment/held-sends/")) {
+        stored.heldSends = null;
+        return { message: "December newsletter released." };
+      }
+      if (path === "/environment/settings") return answer("staging", stored);
+      // The held banner's answer, slower than the page's own.
+      if (path === "/environment/held") {
+        await new Promise(resolve => setTimeout(resolve, 50));
+        return { held: false };
+      }
+      throw new Error(`nothing serves ${path}`);
+    });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <HeldBannerAnswer />
+        <EnvironmentsSettings />
+      </QueryClientProvider>
+    );
+  }
+
+  /** The held banner's read, as the layout keeps it mounted above the page. */
+  function HeldBannerAnswer(): null {
+    useQuery({
+      queryKey: ["environment", "held"],
+      queryFn: () => held.fetch("/environment/held") as Promise<unknown>,
+    });
+    return null;
+  }
+
+  it("says a test inbox was saved, though the page read again draws the field afresh", async () => {
+    serve({});
+    const field = await screen.findByLabelText("Send every email to");
+    fireEvent.change(field, { target: { value: "inbox@harborcafe.com" } });
+    fireEvent.click(
+      within(section("Test inbox")).getByRole("button", { name: "Save" })
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText("Send every email to")).toHaveValue(
+        "inbox@harborcafe.com"
+      )
+    );
+    // Drawn afresh from what is stored: the field the change was typed in is gone.
+    await waitFor(() => expect(field.isConnected).toBe(false));
+    await waitFor(() =>
+      expect(held.said).toHaveBeenCalledWith("Test inbox saved.")
+    );
+  });
+
+  it("says a held send was released, though the page read again has no held sends to show", async () => {
+    serve({
+      defaults: { email: "normal", webhooks: "normal", search: "normal" },
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Release December newsletter" })
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("region", {
+          name: "Held newsletters and scheduled sends",
+        })
+      ).toBeNull()
+    );
+    await waitFor(() =>
+      expect(held.said).toHaveBeenCalledWith("December newsletter released.")
+    );
   });
 });

@@ -444,29 +444,40 @@ function webhooksFact(data: Record<string, unknown>): HealthFact | undefined {
 }
 
 /**
+ * The chip and the replaced default of an email default the site's config
+ * changed; undefined where it changed none.
+ */
+function changedEmailDefault(
+  data: Record<string, unknown>
+): Pick<HealthFact, "chip" | "detail"> | undefined {
+  const changed = changedIn(data, "email");
+  return changed === undefined
+    ? undefined
+    : { chip: CHANGED_CHIP, detail: REPLACED_DEFAULT.email[changed] };
+}
+
+/**
  * The email line: the provider by its label, or none set up, which is a
  * warning in production; in development, where mail is written to the
  * server's log, it is only said. Where the site's config changed the email
  * default, a provider's line says email is sent normally, changed in config,
- * and the default it replaced.
+ * and the default it replaced; with no provider, the change and the default
+ * it replaced are said beside "Not set up", since nothing is sent yet.
  */
 function emailFact(data: Record<string, unknown>): HealthFact {
   const email = data.email;
   if (!isRecord(email) || !("provider" in email))
     return unread("email", "Email");
   if (isText(email.provider)) {
-    // Sent normally where the config changed the default; with no provider
-    // set up, the line below says that instead, a warning in production.
-    const changed = changedIn(data, "email");
-    if (changed !== undefined) {
-      return fact(
-        "email",
-        "Email",
-        `${email.provider} · sent normally (changed in config)`,
-        { chip: CHANGED_CHIP, detail: REPLACED_DEFAULT.email[changed] }
-      );
-    }
-    return fact("email", "Email", email.provider, { chip: OK_CHIP });
+    const changed = changedEmailDefault(data);
+    return changed === undefined
+      ? fact("email", "Email", email.provider, { chip: OK_CHIP })
+      : fact(
+          "email",
+          "Email",
+          `${email.provider} · sent normally (changed in config)`,
+          changed
+        );
   }
   if (email.provider !== null) return unread("email", "Email");
   return production(data)
@@ -477,6 +488,7 @@ function emailFact(data: Record<string, unknown>): HealthFact {
       })
     : fact("email", "Email", "Not set up", {
         note: "Written to the server log",
+        ...changedEmailDefault(data),
       });
 }
 

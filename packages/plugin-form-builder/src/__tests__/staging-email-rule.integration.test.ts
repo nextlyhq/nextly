@@ -194,7 +194,7 @@ describe.each(getConfiguredTestDialects())(
       await submit();
 
       expect(received).toEqual([]);
-    }, 60_000);
+    });
 
     it("go to the test inbox alone once one is set, never to the address they name", async () => {
       const { t, submit } = await stagingSite(dialect);
@@ -203,6 +203,6 @@ describe.each(getConfiguredTestDialects())(
       await submit();
 
       expect(received).toEqual([[TEST_INBOX]]);
-    }, 60_000);
+    });
   }
 );

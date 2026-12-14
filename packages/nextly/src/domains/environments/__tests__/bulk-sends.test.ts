@@ -197,6 +197,28 @@ describe("declaring a bulk or scheduled send", () => {
     ).toEqual({ held: false });
   });
 
+  it("holds two sends apart whatever their kind and reference hold, a separator included", async () => {
+    // Two kinds of one plugin, and two references that would read alike were
+    // the three only joined by a separator either may hold.
+    undo.push(registerBulkSendKind(OWNER, "a", newsletterKind()));
+    undo.push(registerBulkSendKind(OWNER, "a\u0000b", newsletterKind()));
+    const meta = heldMeta();
+
+    const first = await declareOn(meta, false, {
+      ...DECEMBER,
+      kind: "a",
+      ref: "b\u0000c",
+    });
+    const second = await declareOn(meta, false, {
+      ...DECEMBER,
+      kind: "a\u0000b",
+      ref: "c",
+    });
+
+    expect(second).not.toEqual(first);
+    expect(await listHeldSends(meta)).toHaveLength(2);
+  });
+
   it("is refused where its kind has no release declared, and where it is malformed", async () => {
     const meta = heldMeta();
     await expect(declareOn(meta, false)).rejects.toThrow(
@@ -369,6 +391,52 @@ describe("releasing and discarding a held send", () => {
     }
   });
 
+  it("answers a send that was sent as released, though its row could not be removed at first", async () => {
+    const meta = heldMeta();
+    const kind = newsletterKind();
+    undo.push(registerBulkSendKind(OWNER, "newsletter", kind));
+    const held = await declareOn(meta, false);
+    if (!held.held) throw new Error("expected it held");
+    const { deleteIfEquals } = meta;
+    let refusals = 1;
+    meta.deleteIfEquals = vi.fn(
+      async (...args: Parameters<typeof deleteIfEquals>) => {
+        if (refusals > 0) {
+          refusals -= 1;
+          throw new Error("the database dropped the connection");
+        }
+        return deleteIfEquals(...args);
+      }
+    );
+
+    await expect(
+      releaseHeldSend(decideDeps(meta, false), held.id, ACTOR)
+    ).resolves.toMatchObject({ id: held.id });
+    expect(kind.released).toHaveLength(1);
+    expect(meta.rows.size).toBe(0);
+  });
+
+  it("never answers a send that was sent as failed, though its row can't be removed: it says so in the log", async () => {
+    const meta = heldMeta();
+    const kind = newsletterKind();
+    undo.push(registerBulkSendKind(OWNER, "newsletter", kind));
+    const held = await declareOn(meta, false);
+    if (!held.held) throw new Error("expected it held");
+    meta.deleteIfEquals = vi.fn(async () => {
+      throw new Error("the database is gone");
+    });
+    const deps = decideDeps(meta, false);
+
+    await expect(releaseHeldSend(deps, held.id, ACTOR)).resolves.toMatchObject({
+      id: held.id,
+    });
+    expect(kind.released).toHaveLength(1);
+    expect(deps.logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("could not be removed"),
+      expect.objectContaining({ heldSend: held.id })
+    );
+  });
+
   it("puts a send back, held, when its release fails", async () => {
     undo.push(
       registerBulkSendKind(OWNER, "newsletter", {
@@ -448,5 +516,42 @@ describe("what waits beside core's own sends", () => {
       },
     ]);
     expect(logger.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("never waits on a count that never answers: what else waits is still counted, and the silence logged", async () => {
+    vi.useFakeTimers();
+    try {
+      undo.push(
+        registerHeldKind("seo", "search-ping", {
+          words: { one: "search ping", other: "search pings" },
+          count: async () => 2,
+        }),
+        registerHeldKind("stalled", "thing", {
+          words: { one: "thing", other: "things" },
+          count: () => new Promise<number>(() => undefined),
+        })
+      );
+      const logger = { warn: vi.fn() };
+      let answered: unknown;
+      void declaredWaiting({ meta: heldMeta(), logger }).then(waiting => {
+        answered = waiting;
+      });
+
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      expect(answered).toEqual([
+        {
+          kind: "plugin",
+          count: 2,
+          words: { one: "search ping", other: "search pings" },
+        },
+      ]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ plugin: "stalled", kind: "thing" })
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -31,6 +31,7 @@ import {
   takeHeldSend,
   type HeldSend,
   type HeldSendMeta,
+  type ReleaseClaim,
 } from "./store";
 
 /** What releasing and discarding read and write through. */
@@ -62,6 +63,39 @@ function forDeclarer(send: HeldSend): HeldSendForDeclarer {
     recipients: send.recipients,
     dueAt: send.dueAt,
   });
+}
+
+/** How often a sent send's row is tried for removal before it is left. */
+const SENT_CLEANUP_ATTEMPTS = 3;
+
+/**
+ * End the claim of a send that was sent: its row goes. The send happened, so
+ * a row that can't be removed never turns into a failed release, which would
+ * invite the person to send it again: the removal is tried again, a moment
+ * apart, then logged, and the row is left claimed until its lease lapses.
+ */
+async function endSentClaim(
+  deps: HeldSendDecisionDeps,
+  claim: ReleaseClaim
+): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await endReleaseClaim(deps.meta, claim, true);
+      return;
+    } catch (error) {
+      if (attempt >= SENT_CLEANUP_ATTEMPTS) {
+        deps.logger.warn(
+          "A sent send's row could not be removed: it shows as held again once its claim lapses, and was sent already.",
+          {
+            heldSend: claim.send.id,
+            error: error instanceof Error ? error.message : String(error),
+          }
+        );
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 100 * attempt));
+    }
+  }
 }
 
 /**
@@ -120,7 +154,7 @@ export async function releaseHeldSend(
     });
   }
   await stopRenewing();
-  await endReleaseClaim(deps.meta, claim, true);
+  await endSentClaim(deps, claim);
   // The send happened outside the database, so its row is written after it:
   // a row that cannot be written now is logged, never turned into a refusal
   // of a send already made.

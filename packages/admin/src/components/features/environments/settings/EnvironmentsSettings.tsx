@@ -320,13 +320,8 @@ function TestInbox({
   const change = useChangeTestInbox();
   const save = (event: React.FormEvent) => {
     event.preventDefault();
-    change.mutate(value, {
-      onSuccess: answer => toast.success(answer.message),
-      onError: error =>
-        toast.error("The test inbox could not be saved", {
-          description: apiErrorMessage(error, "Try again in a moment."),
-        }),
-    });
+    // The hook says how it went: this field is drawn afresh once it is saved.
+    change.mutate(value);
   };
   return (
     <Section title="Test inbox">
@@ -514,19 +509,8 @@ function HeldSends({
   const rows = heldSendRows(settings, new Date());
   const held = settings.held !== null;
   const act = (id: string, action: "release" | "discard") => {
-    decide.mutate(
-      { id, action },
-      {
-        onSuccess: answer => toast.success(answer.message),
-        onError: error =>
-          toast.error(
-            action === "release"
-              ? "It could not be released"
-              : "It could not be discarded",
-            { description: apiErrorMessage(error, "Try again in a moment.") }
-          ),
-      }
-    );
+    // The hook says how it went: the list can go once its last send does.
+    decide.mutate({ id, action });
   };
   return (
     <Section title="Held newsletters and scheduled sends">

@@ -48,6 +48,26 @@ describe("admin.environment.defaults at start-up", () => {
     ).toEqual({ defaults: { staging: { email: "normal" } } });
   });
 
+  it("reads a default or an environment left undefined as not set, as a conditional config leaves it", () => {
+    const enabled = false;
+    expect(
+      refusals({
+        defaults: {
+          staging: { email: enabled ? "normal" : undefined },
+          local: undefined,
+        },
+      })
+    ).toEqual([]);
+    // Anything else is still refused.
+    expect(refusals({ defaults: { staging: { email: null } } })).toEqual([
+      {
+        path: "admin.environment.defaults.staging.email",
+        message:
+          'Must be "normal": a default can only be changed to send normally.',
+      },
+    ]);
+  });
+
   it("refuses an environment that isn't local or staging", () => {
     expect(refusals({ defaults: { preview: { email: "normal" } } })).toEqual([
       {

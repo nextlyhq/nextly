@@ -46,7 +46,10 @@ import { currentSiteEnvironment } from "../domains/environments/current";
 import { readHeldAnswer } from "../domains/environments/held/answer";
 import { siteHeldGate } from "../domains/environments/held/gate";
 import { readEnvironmentSettings } from "../domains/environments/settings/read-model";
-import { changeTestInbox } from "../domains/environments/settings/test-inbox";
+import {
+  changeTestInbox,
+  testInboxChangeMessage,
+} from "../domains/environments/settings/test-inbox";
 import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly } from "../init";
 import { isProductionStart } from "../init/production-start";
@@ -150,16 +153,16 @@ export const updateTestInbox = withErrorHandler(async (req: Request) => {
   if (!parsed.success) throw nextlyValidationFromZod(parsed.error);
 
   await getCachedNextly();
-  const { changed, address } = await changeTestInbox(
+  const result = await changeTestInbox(
     { meta: getService("metaService"), transaction: siteTransaction },
     { address: parsed.data.address, actor: actorFromAuthContext(auth) }
   );
-  const message = !changed
-    ? "The test inbox is already set to that."
-    : address === null
-      ? "Test inbox removed: email is written to the log."
-      : "Test inbox saved.";
-  return respondMutation(message, { address });
+  // Said under the email rule in effect, so a removal never promises the log
+  // on a site whose config sends email normally.
+  const { defaults } = await currentSiteEnvironment();
+  return respondMutation(testInboxChangeMessage(result, defaults.email), {
+    address: result.address,
+  });
 });
 
 /** What a held send's release and discard read and write through. */

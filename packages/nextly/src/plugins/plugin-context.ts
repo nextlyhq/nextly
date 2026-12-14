@@ -55,6 +55,7 @@ import {
   type BulkSendHandlers,
   type HeldKindDeclaration,
 } from "../domains/environments/bulk-sends/registry";
+import type { DeclaringMeta } from "../domains/environments/bulk-sends/store";
 import type { SiteEnvironment } from "../domains/environments/environments";
 import type { FieldGroupRegistryService } from "../domains/field-groups/services/field-group-registry-service";
 import type { JobRegistry } from "../domains/jobs/job-registry";
@@ -2592,7 +2593,14 @@ function heldKindOf(kind: unknown, what: string): string {
  * What the plugin declares about the sends it holds is kept under its name
  * (`owner`), and taken back before the plugin starts again, as its hooks are.
  */
-function pluginSiteView(pluginName: string | undefined): PluginSiteView {
+function pluginSiteView(
+  pluginName: string | undefined,
+  /**
+   * The registration's own `nextly_meta`, where held sends are kept: an older
+   * registration's callback, run after a reload, keeps to its own database.
+   */
+  heldSendStore: () => DeclaringMeta
+): PluginSiteView {
   const owner = pluginName ?? CORE_SENDS_OWNER;
   /** Take a registration back when the plugin starts again. */
   const tracked = (undo: () => void): void => {
@@ -2628,14 +2636,13 @@ function pluginSiteView(pluginName: string | undefined): PluginSiteView {
       },
       async declare(send: BulkSendDeclaration): Promise<BulkSendDecision> {
         // Loaded on the first declaration, as the environment service is.
-        const [{ declareBulkSend, siteSendsNow }, { getService }] =
-          await Promise.all([
-            import("../domains/environments/bulk-sends/declare"),
-            import("../di/service-access"),
-          ]);
+        const { declareBulkSend, siteSendsNow } = await import(
+          "../domains/environments/bulk-sends/declare"
+        );
         return declareBulkSend(
           {
-            meta: getService("metaService"),
+            meta: heldSendStore(),
+            // Whether the site sends now, as `read()` answers its environment.
             sendsNow: siteSendsNow,
             now: () => new Date(),
           },
@@ -3513,7 +3520,7 @@ export function createPluginContext(
     // The site's environment and held state, read-only. A plain frozen object,
     // as it holds no per-request state; the environment service keeps the one
     // answer.
-    site: pluginSiteView(pluginName),
+    site: pluginSiteView(pluginName, () => getServiceFn("metaService")),
     webhooks: createPluginWebhooks(
       owner,
       () => asSecretsAdapter(getServiceFn("adapter")),
