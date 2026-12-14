@@ -52,7 +52,8 @@ import type {
 import {
   mappedReference,
   MEDIA_COLLECTION,
-  movesAddress,
+  movesFileAddress,
+  type AddressReference,
   type ContentReference,
   type ReferenceMap,
 } from "./reference-map";
@@ -102,9 +103,9 @@ interface Walk {
   fields: ReadonlyMap<string, PreparedReferenceShape>;
   answer: Answer;
   /**
-   * Whether the map moves this exact address, which makes a rich-text link
-   * holding it a file's link though no route says so. A listing has no map,
-   * so it says no.
+   * Whether the map moves this address as a file's (`movesFileAddress`),
+   * which makes a rich-text link holding it a file's link though no route on
+   * this site says so. A listing has no map, so it says no.
    */
   movesAddress: (url: string) => boolean;
   overlay: boolean;
@@ -180,9 +181,10 @@ function withKey(
 /**
  * The collections a relationship or upload field points at: `relationTo`, or
  * the Schema Builder's `options.target`. An upload naming none points at
- * media.
+ * media. Exported so every reader of a field's targets (the schema check a
+ * copy runs among them) reads them by this one policy.
  */
-function linkTargets(declared: FieldConfig): string[] {
+export function linkTargets(declared: FieldConfig): string[] {
   // A many-to-many names its target in `options.target`, which it prefers to
   // any `relationTo` beside it; read as the row-backed field it is, the target
   // is the one in `relationTo`.
@@ -288,25 +290,35 @@ function walkLinkValue(
     : value;
 }
 
+/**
+ * A stored address as a reference, as the walk reads every one: naming the
+ * media item its route names when it is a path. Only a path names one of
+ * this site's media items: a full address may be on any host, and the same
+ * route on another site names that site's item. Exported so a check of what
+ * a rewrite stores asks the question the walk asks.
+ */
+export function addressReferenceOf(
+  url: string,
+  fieldPath: string
+): AddressReference {
+  const mediaId = mediaIdOfCopySource({ url });
+  return {
+    kind: "address",
+    fieldPath,
+    url,
+    ...(mediaId === undefined ? {} : { mediaId }),
+  };
+}
+
 function visitAddress(url: string, fieldPath: string, walk: Walk): string {
   if (url === "") return url;
-  // Only a path names one of this site's media items: a full address may be
-  // on any host, and the same route on another site names that site's item.
-  const mediaId = mediaIdOfCopySource({ url });
-  return (
-    walk.answer({
-      kind: "address",
-      fieldPath,
-      url,
-      ...(mediaId === undefined ? {} : { mediaId }),
-    }) ?? url
-  );
+  return walk.answer(addressReferenceOf(url, fieldPath)) ?? url;
 }
 
 /**
  * Every `src` in a rich-text tree, at any depth (image and gallery nodes),
  * and every link `url` that names a media item by its route or that the map
- * moves by its exact address; any other link names a page, not a file.
+ * moves as a file's address; any other link names a page, not a file.
  */
 function isFileLink(url: string, walk: Walk): boolean {
   return mediaIdOfCopySource({ url }) !== undefined || walk.movesAddress(url);
@@ -997,7 +1009,7 @@ export function rewriteContentReferences(
     walkOf(
       context,
       reference => mappedReference(map, reference),
-      url => movesAddress(map, url)
+      url => movesFileAddress(map, url)
     )
   );
 }

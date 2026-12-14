@@ -251,10 +251,14 @@ const ReviewedPages = defineCollection({
   }),
 });
 
-/** A kind of listing page hidden from search as a whole, as tag pages often are. */
+/**
+ * A kind of listing page hidden from search as a whole, as tag pages often are.
+ * Labelled apart from the blog's own Tags, so the menu and tables never list
+ * two collections of one name.
+ */
 const SeoTags = defineCollection({
   slug: "seo-tags",
-  labels: { singular: "Tag", plural: "Tags" },
+  labels: { singular: "SEO tag", plural: "SEO tags" },
   fields: [
     text({ name: "title", label: "Title", required: true }),
     text({ name: "slug", label: "Slug" }),

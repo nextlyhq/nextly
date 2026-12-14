@@ -154,6 +154,26 @@ describe("PrivateRoute", () => {
     expect(screen.queryByText("protected")).not.toBeInTheDocument();
   });
 
+  it("sends a returning visitor to sign in, asked to come back to this page", () => {
+    signedInHereBefore();
+    const page =
+      "/admin/cli-sign-in?request=ncr_0123456789abcdef0123456789abcdef";
+    window.history.replaceState(null, "", page);
+    mockUseAuthSession.mockReturnValue({
+      status: "success",
+      data: { isSetup: true, isAuthenticated: false },
+    });
+
+    try {
+      renderGuard();
+      expect(mockNavigateTo).toHaveBeenCalledWith(
+        `${ROUTES.LOGIN}?next=${encodeURIComponent(page)}`
+      );
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
   it("sends an unconfigured installation to setup, not to login", () => {
     // Setup is checked FIRST: an installation with no admin account yet has no
     // session either, so deciding on authentication would send the very first

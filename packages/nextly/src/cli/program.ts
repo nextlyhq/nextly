@@ -34,6 +34,7 @@ import { registerGenerateWidgetCommand } from "./commands/generate-widget.comman
 import { registerI18nConvertZonedDatesCommand } from "./commands/i18n-convert-zoned-dates.command";
 import { registerI18nRestoreCommand } from "./commands/i18n-restore.command";
 import { registerInitCommand } from "./commands/init.command";
+import { registerLoginCommands } from "./commands/login.command";
 import { createMediaCommand } from "./commands/media.command";
 import { registerMigrateBaselineCommand } from "./commands/migrate-baseline.command";
 import { registerMigrateCheckCommand } from "./commands/migrate-check.command";
@@ -325,6 +326,9 @@ function registerCommands(program: Command): void {
 
   // Who the command line acts as on this project's database, and choosing them (experimental).
   registerWhoamiCommand(program);
+
+  // Signing this command line in to a live site, and out (experimental).
+  registerLoginCommands(program);
 }
 
 /**
