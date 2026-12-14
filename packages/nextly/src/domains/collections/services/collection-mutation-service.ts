@@ -366,6 +366,7 @@ import {
   ownRevisionOf,
   recordUnrecordedBehind,
   recordWrittenValues,
+  settleAfterCommit,
   translationProvenancePresent,
 } from "../../i18n/provenance/record-provenance";
 import {
@@ -12930,6 +12931,24 @@ export class CollectionMutationService extends BaseService {
                 status: direction.nextStatus,
                 locale,
                 savedBy: actorForWrite(params.actor, params.user),
+              });
+            }
+          }
+          // Each language put live may leave others behind, even where no text
+          // moved with it (a document published only now): its translators
+          // hear of it once this commits, as a save that writes text does.
+          if (publishes) {
+            for (const locale of params.parts === undefined
+              ? (this.localization?.locales.map(l => l.code) ?? [])
+              : [...params.parts.locales]) {
+              await settleAfterCommit({
+                document: {
+                  scopeKind: "collection",
+                  scopeSlug: params.collectionName,
+                  entryId: params.entryId,
+                },
+                locale,
+                changedBy: actorForWrite(params.actor, params.user),
               });
             }
           }

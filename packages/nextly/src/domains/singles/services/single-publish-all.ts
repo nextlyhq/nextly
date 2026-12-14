@@ -123,6 +123,7 @@ import {
   publishesPerLanguage,
   storesPerLanguage,
 } from "../../i18n/per-language-storage";
+import { settleAfterCommit } from "../../i18n/provenance/record-provenance";
 import {
   buildCompanionSchema,
   type CompanionSchema,
@@ -2597,6 +2598,11 @@ export class SinglePublishAllService extends BaseService {
       );
     }
 
+    // Each language put live may leave others behind, even where no text
+    // moved with it (a Single published only now): its translators hear of it
+    // once this commits, as a save that writes text does.
+    await this.settleLanguagesPutLive(plan);
+
     // The row as this publish left it, read back on the lock it holds: the
     // promotion wrote the pending changes' shared values to it, so the locked
     // row with the status laid over it would still carry the old ones, in the
@@ -2614,6 +2620,26 @@ export class SinglePublishAllService extends BaseService {
       ...(firstPublishedAt ? { first_published_at: firstPublishedAt } : {}),
     };
     return { publishedRow, mainRowTransitioned };
+  }
+
+  /**
+   * Settle the translation items of each language this publish puts live, once
+   * it commits: a language put live may leave others made from it behind.
+   */
+  private async settleLanguagesPutLive(plan: PublishPlan): Promise<void> {
+    for (const locale of plan.parts === undefined
+      ? (this.localization?.locales.map(l => l.code) ?? [])
+      : [...plan.parts.locales]) {
+      await settleAfterCommit({
+        document: {
+          scopeKind: "single",
+          scopeSlug: plan.slug,
+          entryId: String(plan.existingDoc.id),
+        },
+        locale,
+        changedBy: plan.actor,
+      });
+    }
   }
 
   /**

@@ -45,7 +45,7 @@ import {
 } from "../translation-out-of-date-notice";
 
 import { outOfDateRecordsOf, type OutOfDateRecord } from "./field-status";
-import { fieldOfPath, type SourceDocument } from "./source-text";
+import type { SourceDocument } from "./source-text";
 
 /** What changed: one language of one document, and who changed it, where a person or key did. */
 export interface TranslationChange {
@@ -101,8 +101,6 @@ async function settleTranslationNotices(
     return;
   }
   if (notices === null) return;
-  // Before any state is read: an item reported after this was reported about a later state.
-  const asOf = new Date();
   const overview = memoized(() => translationOverviewOf(change));
   if (change.reviewOnly !== true) {
     try {
@@ -116,7 +114,7 @@ async function settleTranslationNotices(
     }
   }
   try {
-    await markCaughtUp(notices, change.document, overview, asOf);
+    await markCaughtUp(notices, change);
   } catch (error) {
     logFailure("mark-read", error);
   }
@@ -175,6 +173,11 @@ function changeIsPublished(
   return status === undefined || status === "published";
 }
 
+/** The codes of the languages the site has now. */
+function siteLanguages(): string[] {
+  return (appLocalization()?.locales ?? []).map(locale => locale.code);
+}
+
 /** The values each person wrote that one language's change left behind, by language. */
 type BehindByLanguage = Map<string, Map<string, Set<string>>>;
 
@@ -182,16 +185,20 @@ type BehindByLanguage = Map<string, Map<string, Set<string>>>;
  * Each language the change left behind, with each person who wrote a value of it the change left
  * out of date, and which values: out-of-date records made from the changed language. A value
  * written by no known person (before origins were recorded, by an import, a key or a plugin's
- * person) tells nobody.
+ * person) tells nobody, and neither does a language the site no longer has: Settings keeps a
+ * removed language's content and records, but nobody edits it, and its item could never be
+ * opened in it or marked read.
  */
 function translatorsByLanguage(
   change: TranslationChange,
   records: readonly OutOfDateRecord[]
 ): BehindByLanguage {
+  const languages = new Set(siteLanguages());
   const behind: BehindByLanguage = new Map();
   for (const record of records) {
     if (record.sourceLocale !== change.locale) continue;
     if (record.locale === change.locale) continue;
+    if (!languages.has(record.locale)) continue;
     if (record.actorKind !== "user" || record.actorId === null) continue;
     const people = behind.get(record.locale) ?? new Map<string, Set<string>>();
     const paths = people.get(record.actorId) ?? new Set<string>();
@@ -294,17 +301,17 @@ async function mayStillTranslate(
 }
 
 /**
- * Whether the change wrote anew any of `paths`, or the field a text among them sits in: a value of
- * the source the person's text is behind.
+ * Whether the change wrote anew any of `paths`, exactly: a value of the source the person's text is
+ * behind. A text inside a group or repeater is named by its own path whenever its own value
+ * changed, so a change to its container alone (its rows reordered, another text in it written)
+ * is not a change to it.
  */
 function changedAny(
   change: TranslationChange,
   paths: ReadonlySet<string>
 ): boolean {
   const changed = new Set(change.changedPaths ?? []);
-  return [...paths].some(
-    path => changed.has(path) || changed.has(fieldOfPath(path))
-  );
+  return [...paths].some(path => changed.has(path));
 }
 
 /**
@@ -418,24 +425,27 @@ async function tellOne(
 
 /**
  * Mark read, for everyone, the item of each of the site's languages the translation overview no
- * longer calls out of date. The overview is read only where such an item is still unread, and an
- * item reported after `asOf`, when this began reading, is left as it is: it was recorded about a
- * later state than the one read.
+ * longer calls out of date. The overview is read only where such an item is still unread, and read
+ * afresh, after `asOf`: every item recorded by then, this settlement's own and one a concurrent
+ * change recorded, is judged against a state at least as new as it, so neither a language caught up
+ * meanwhile keeps an unread item nor a language left behind meanwhile loses one. An item recorded
+ * after `asOf` is left to the settlement of the change that recorded it.
  */
 async function markCaughtUp(
   notices: NoticesService,
-  document: SourceDocument,
-  overview: () => Promise<TranslationOverview>,
-  asOf: Date
+  change: TranslationChange
 ): Promise<void> {
-  const locales = (appLocalization()?.locales ?? []).map(locale => locale.code);
+  const asOf = new Date();
+  const locales = siteLanguages();
   await notices.markReadForSubjects({
     kind: TRANSLATION_OUT_OF_DATE_NOTICE,
-    subjectIds: locales.map(locale => translationSubjectId(document, locale)),
+    subjectIds: locales.map(locale =>
+      translationSubjectId(change.document, locale)
+    ),
     occurrence: TRANSLATION_OUT_OF_DATE_OCCURRENCE,
     recordedBy: asOf,
     over: async unread => {
-      const languages = await overview();
+      const languages = await translationOverviewOf(change);
       return new Set(
         unread.filter(subjectId => {
           const locale = translationSubjectOf(subjectId)?.locale;

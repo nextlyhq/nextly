@@ -19,7 +19,13 @@ process.env.NEXTLY_SECRET =
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { runAsPrincipal } from "../../../../auth/principal-scope";
-import { defineCollection, defineSingle, text } from "../../../../config";
+import {
+  defineCollection,
+  defineSingle,
+  number,
+  repeater,
+  text,
+} from "../../../../config";
 import { container } from "../../../../di/container";
 import {
   createTestNextly,
@@ -29,6 +35,10 @@ import {
 } from "../../../../plugins/test-nextly";
 import type { Principal } from "../../../../plugins/principals/types";
 import { NOTICES_TABLE } from "../../../../schemas/notices/table-name";
+import {
+  SOURCE_FINGERPRINT_MOVED,
+  TRANSLATION_PROVENANCE_TABLE,
+} from "../../../../schemas/translation-provenance";
 import type { CollectionsHandler } from "../../../../services/collections-handler";
 import type { SingleEntryService } from "../../../../services/singles/single-entry-service";
 import { invalidatePermissionCache } from "../../../../services/lib/permissions";
@@ -59,6 +69,10 @@ const EDITS: ReadonlyArray<[string, string]> = [
   ["update", "articles"],
   ["read", "masthead"],
   ["update", "masthead"],
+  ["read", "notice"],
+  ["update", "notice"],
+  ["read", "guides"],
+  ["update", "guides"],
 ];
 
 async function boot(dialect: TestDialect): Promise<TestNextly> {
@@ -93,11 +107,31 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
           text({ name: "body", localized: true }),
         ],
       }),
+      // Texts inside rows kept in one order in every language.
+      defineCollection({
+        slug: "guides",
+        localized: true,
+        admin: { useAsTitle: "title" },
+        fields: [
+          text({ name: "title", localized: true }),
+          repeater({
+            name: "steps",
+            fields: [text({ name: "caption" }), number({ name: "rank" })],
+          }),
+        ],
+      }),
     ],
     singles: [
       defineSingle({
         slug: "masthead",
         localized: true,
+        fields: [text({ name: "tagline", localized: true })],
+      }),
+      // A Single with draft and published states, published only when asked.
+      defineSingle({
+        slug: "notice",
+        localized: true,
+        status: true,
         fields: [text({ name: "tagline", localized: true })],
       }),
     ],
@@ -149,6 +183,16 @@ async function itemsOf(userId: string) {
   );
 }
 
+/**
+ * The person's one translation item, which must be there: an item gone or never recorded fails
+ * here rather than passing an assertion about its state.
+ */
+async function onlyItemOf(userId: string) {
+  const items = await itemsOf(userId);
+  expect(items, `${userId}'s translation items`).toHaveLength(1);
+  return items[0];
+}
+
 /** Every translation item stored, for anyone: who has it, about what, and whether it is read. */
 async function stored(): Promise<
   Array<{ userId: string; subjectId: string; readAt: unknown }>
@@ -166,19 +210,38 @@ async function stored(): Promise<
   );
 }
 
+/** A guide's rows as one language holds them. */
+async function stepsIn(
+  id: string,
+  locale: string
+): Promise<
+  Array<{ id: string; caption?: string | null; rank?: number | null }>
+> {
+  const read = await handler().getEntry({
+    collectionName: "guides",
+    entryId: id,
+    locale,
+    overrideAccess: true,
+    fallbackLocale: false,
+    status: "all",
+  });
+  return (read.data as { steps: Array<{ id: string }> }).steps;
+}
+
 const title = (language: string) =>
   `“About us” needs ${language} updated after the English change`;
 
-/** A save of the masthead Single in `locale` by the person `userId`. */
+/** A save of the masthead Single, or another, in `locale` by the person `userId`. */
 async function saveMasthead(
   locale: string,
   data: Record<string, unknown>,
-  userId: string
+  userId: string,
+  slug = "masthead"
 ): Promise<void> {
   const result = await container
     .get<SingleEntryService>("singleEntryService")
     .update(
-      "masthead",
+      slug,
       { ...data, _overwrite: true },
       { overrideAccess: true, locale, user: { id: userId } }
     );
@@ -353,6 +416,160 @@ describe.each(getConfiguredTestDialects())(
       ]);
     });
 
+    it("leaves a translator's item as it was when the source's rows are reordered and another text in them changes", async () => {
+      await boot(dialect);
+      await person(app(), "tara", EDITS);
+      await person(app(), "pat", EDITS);
+      const created = (await app().nextly.create({
+        collection: "guides",
+        locale: "en",
+        data: {
+          title: "About us",
+          steps: [
+            { caption: "one", rank: 1 },
+            { caption: "two", rank: 2 },
+            { caption: "three", rank: 3 },
+          ],
+        },
+      })) as unknown as { item: { id: string } };
+      const id = created.item.id;
+      const [one, two, three] = await stepsIn(id, "en");
+      await save(
+        id,
+        "ur",
+        {
+          // Tara translates the first two captions, not the third.
+          steps: [
+            { id: one.id, caption: "ek", rank: 1 },
+            { id: two.id, caption: "do", rank: 2 },
+            { id: three.id, rank: 3 },
+          ],
+        },
+        "tara",
+        "guides"
+      );
+      await save(
+        id,
+        "en",
+        {
+          steps: [
+            { ...one, caption: "ONE" },
+            { ...two, caption: "TWO" },
+            three,
+          ],
+        },
+        "pat",
+        "guides"
+      );
+      const [told] = await itemsOf("tara");
+      await notices().markRead({ userId: "tara", ids: [told.id] });
+
+      // Tara brings the first caption up to date; the second is still behind.
+      const urdu = await stepsIn(id, "ur");
+      await save(
+        id,
+        "ur",
+        {
+          steps: urdu.map(row =>
+            row.id === one.id ? { ...row, caption: "EK" } : row
+          ),
+        },
+        "tara",
+        "guides"
+      );
+      // The English rows reordered, and the third caption, which Tara never translated, changed:
+      // neither text she is behind on.
+      const english = await stepsIn(id, "en");
+      await save(
+        id,
+        "en",
+        {
+          steps: [english[1], english[0], { ...english[2], caption: "THREE" }],
+        },
+        "pat",
+        "guides"
+      );
+
+      const [still, ...more] = await itemsOf("tara");
+      expect(more).toEqual([]);
+      expect(still.readAt).not.toBeNull();
+    });
+
+    it("tells again when the source text a translation was copied from is cleared", async () => {
+      await boot(dialect);
+      await person(app(), "tara", EDITS);
+      await person(app(), "finn", EDITS);
+      const id = await aboutUs();
+      await save(id, "fr", { title: "À propos" }, "finn");
+      const french = await handler().getEntry({
+        collectionName: "pages",
+        entryId: id,
+        locale: "fr",
+        overrideAccess: true,
+      });
+      const copiedAt = (french.data as Record<string, unknown>)._rev;
+      // The French moves on before Tara saves her copy of it, so her Urdu title is made from a
+      // French title that no longer stands.
+      await save(id, "fr", { title: "Qui sommes-nous" }, "finn");
+      await save(
+        id,
+        "ur",
+        {
+          title: "À propos",
+          _provenance: {
+            title: {
+              origin: "copy",
+              sourceLocale: "fr",
+              sourceRevision: copiedAt,
+            },
+          },
+        },
+        "tara"
+      );
+      await save(id, "fr", { title: "Qui sommes-nous ?" }, "finn");
+      const told = await onlyItemOf("tara");
+      expect(told.title).toContain(
+        "needs Urdu updated after the French change"
+      );
+      await notices().markRead({ userId: "tara", ids: [told.id] });
+
+      // The French title cleared: a change of the source her title is behind, which it still is.
+      await save(id, "fr", { title: "" }, "finn");
+
+      const again = await onlyItemOf("tara");
+      expect(again.id).toBe(told.id);
+      expect(again.readAt).toBeNull();
+    });
+
+    it("tells nobody of a language the site no longer has", async () => {
+      await boot(dialect);
+      await person(app(), "tara", EDITS);
+      await person(app(), "pat", EDITS);
+      const id = await aboutUs();
+      // German, which the site has since removed: Settings keeps its content and records, and Tara
+      // wrote it, made from English as it no longer stands.
+      await app().adapter.insert(TRANSLATION_PROVENANCE_TABLE, {
+        id: crypto.randomUUID(),
+        scopeKind: "collection",
+        scopeSlug: "pages",
+        entryId: id,
+        locale: "de",
+        partState: "live",
+        fieldPath: "body",
+        valueFingerprint: "kept-german-body",
+        origin: "person",
+        actorKind: "user",
+        actorId: "tara",
+        sourceLocale: "en",
+        sourceFingerprint: SOURCE_FINGERPRINT_MOVED,
+        writtenAt: new Date(),
+      });
+
+      await save(id, "en", { body: "We make better things." }, "pat");
+
+      expect(await stored()).toEqual([]);
+    });
+
     it("tells again when a change undone is made again", async () => {
       await boot(dialect);
       await person(app(), "tara", EDITS);
@@ -367,7 +584,7 @@ describe.each(getConfiguredTestDialects())(
       // Undone: the Urdu matches its source again, so its item is read.
       vi.setSystemTime(new Date("2026-12-14T10:01:00.000Z"));
       await save(id, "en", { body: "We make things." }, "pat");
-      expect((await itemsOf("tara"))[0]?.readAt).not.toBeNull();
+      expect((await onlyItemOf("tara")).readAt).not.toBeNull();
 
       // The same change made again leaves the Urdu behind again: back unread.
       vi.setSystemTime(new Date("2026-12-14T10:02:00.000Z"));
@@ -406,6 +623,72 @@ describe.each(getConfiguredTestDialects())(
         title: title("Urdu"),
         subject: { link: `/admin/collections/articles/${id}?locale=ur` },
       });
+    });
+
+    it("tells a draft's translators once every language of it is published at once", async () => {
+      await boot(dialect);
+      await person(app(), "tara", EDITS);
+      await person(app(), "pat", EDITS);
+      const created = (await app().nextly.create({
+        collection: "articles",
+        locale: "en",
+        data: { title: "About us", body: "We make things.", status: "draft" },
+      })) as unknown as { item: { id: string } };
+      const id = created.item.id;
+      await save(id, "ur", { body: "Hum" }, "tara", "articles");
+      await save(
+        id,
+        "en",
+        { body: "We make better things." },
+        "pat",
+        "articles"
+      );
+      expect(await stored()).toEqual([]);
+
+      // "Publish all languages": every status moves, and no text is written with it.
+      const published = await handler().publishAllLocales({
+        collectionName: "articles",
+        entryId: id,
+        overrideAccess: true,
+        data: { _overwrite: true },
+      });
+      expect(published.success).toBe(true);
+
+      expect(await itemsOf("tara")).toEqual([
+        expect.objectContaining({
+          title: title("Urdu"),
+          subject: expect.objectContaining({
+            link: `/admin/collections/articles/${id}?locale=ur`,
+          }),
+        }),
+      ]);
+    });
+
+    it("tells a draft Single's translators once every language of it is published at once", async () => {
+      await boot(dialect);
+      await person(app(), "tara", EDITS);
+      await person(app(), "pat", EDITS);
+      await saveMasthead("en", { tagline: "Hello" }, "pat", "notice");
+      await saveMasthead("ur", { tagline: "Salam" }, "tara", "notice");
+      await saveMasthead("en", { tagline: "Hello there" }, "pat", "notice");
+      expect(await stored()).toEqual([]);
+
+      const published = await container
+        .get<SingleEntryService>("singleEntryService")
+        .publishAllLocales("notice", {
+          overrideAccess: true,
+          data: { _overwrite: true },
+        });
+      expect(published.success, JSON.stringify(published)).toBe(true);
+
+      expect(await itemsOf("tara")).toEqual([
+        expect.objectContaining({
+          title: "“Notice” needs Urdu updated after the English change",
+          subject: expect.objectContaining({
+            link: "/admin/singles/notice?locale=ur",
+          }),
+        }),
+      ]);
     });
 
     it("tells a Single's translator, linked to the Single in their language", async () => {
@@ -449,8 +732,8 @@ describe.each(getConfiguredTestDialects())(
       expect((await itemsOf("uma")).map(item => item.readAt)).toEqual([null]);
 
       await save(id, "ur", { body: "Hum behtar" }, "uma");
-      expect((await itemsOf("tara"))[0]?.readAt).not.toBeNull();
-      expect((await itemsOf("uma"))[0]?.readAt).not.toBeNull();
+      expect((await onlyItemOf("tara")).readAt).not.toBeNull();
+      expect((await onlyItemOf("uma")).readAt).not.toBeNull();
     });
 
     it("marks the item read once the translation is kept as it is, against the source as it is now", async () => {
@@ -477,7 +760,7 @@ describe.each(getConfiguredTestDialects())(
         sourceFingerprint: shown.sourceFingerprint ?? "",
       });
 
-      expect((await itemsOf("tara"))[0]?.readAt).not.toBeNull();
+      expect((await onlyItemOf("tara")).readAt).not.toBeNull();
     });
 
     it("withholds the document's title from a translator who may no longer read it", async () => {
@@ -487,7 +770,7 @@ describe.each(getConfiguredTestDialects())(
       const id = await aboutUs();
       await save(id, "ur", { body: "Hum" }, "tara");
       await save(id, "en", { body: "We make better things." }, "pat");
-      expect((await itemsOf("tara"))[0]?.title).toBe(title("Urdu"));
+      expect((await onlyItemOf("tara")).title).toBe(title("Urdu"));
 
       // Her access to pages taken away after she was told.
       await app().adapter.delete("user_roles", {

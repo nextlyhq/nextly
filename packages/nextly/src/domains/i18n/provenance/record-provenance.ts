@@ -536,7 +536,7 @@ function clearedContainerInside(
  *
  * The source text of each translation recorded is kept beside it, and a version of it no record
  * names any more goes (`source-text`). Answers the paths whose value the write changed: those given a
- * record of their own anew.
+ * record of their own anew, and those it cleared.
  *
  * @experimental
  */
@@ -560,7 +560,7 @@ async function recordTranslationProvenance(
   const stood = await recordStanding(db, write, standing, existing);
   const made = await recordChanged(db, write, changed, existing);
   if (write.locale === write.defaultLocale || write.sources?.kept !== true) {
-    return changed;
+    return [...changed, ...forgotten];
   }
   await keepSources(
     write.sources,
@@ -573,7 +573,7 @@ async function recordTranslationProvenance(
     ...forgotten,
     ...changed,
   ]);
-  return changed;
+  return [...changed, ...forgotten];
 }
 
 /**
@@ -1346,12 +1346,14 @@ export async function recordWrittenValues(
 ): Promise<void> {
   const write = withTexts(written);
   let values = write.values;
-  // The paths whose value this write changed: the draft's going live, and those recorded anew.
+  // The paths whose value this write changed: the draft's going live, those it cleared, and those
+  // recorded anew.
   const changedPaths: string[] = [];
   if (write.promotesDraft === true) {
     const promoted = await promoteDraftProvenance(db, write);
     changedPaths.push(...promoted);
     const cleared = await forgetCleared(db, write);
+    changedPaths.push(...cleared);
     // The live records that went, cleared or with the draft's in their place, may have been the
     // last to name their source.
     if (write.sources?.kept === true) {
