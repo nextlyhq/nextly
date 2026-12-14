@@ -42,7 +42,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { COMPONENTS_SLUG } from "../collections/components";
 import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PATTERNS_SLUG } from "../collections/patterns";
-import { TEMPLATES_SLUG } from "../collections/templates";
+import { entryDesignKey, TEMPLATES_SLUG } from "../collections/templates";
 import type {
   DefinitionActionResult,
   PageActionResult,
@@ -519,18 +519,24 @@ describe.each(getConfiguredTestDialects())(
         collection: NOTICES,
         content: { formatVersion: 1, kind: "template", nodes: [] },
       });
-      // The second story's own design, given the way a client gives one, so
-      // there is one to remove.
-      const given = await call("POST", cookie, ["templates", "actions"], {
-        body: {
-          action: {
-            kind: "give-entry-design",
-            collection: STORIES,
-            entry: second,
-          },
-        },
+      // The second story's own design, as a site made before alternates
+      // keeps it, so there is one to remove or make a template; and an
+      // alternate of the stories' template, for a story to pick.
+      await created(t, TEMPLATES_SLUG, {
+        title: "Second story",
+        entry: entryDesignKey(STORIES, second),
+        entryCollection: STORIES,
+        entryId: second,
+        forkedFrom: stories,
+        status: "published",
+        content: { formatVersion: 1, kind: "template", nodes: [] },
       });
-      expect(given.status, JSON.stringify(given.body)).toBe(200);
+      const featured = await created(t, TEMPLATES_SLUG, {
+        title: "Story page · Featured",
+        alternateOf: STORIES,
+        status: "published",
+        content: { formatVersion: 1, kind: "template", nodes: [] },
+      });
       const panel = await created(t, COMPONENTS_SLUG, {
         title: "Panel",
         slug: unique("panel"),
@@ -757,9 +763,19 @@ describe.each(getConfiguredTestDialects())(
         {
           route: "templateAction",
           action: {
-            kind: "give-entry-design",
+            kind: "pick-entry-template",
             collection: STORIES,
             entry: first,
+            template: featured,
+          },
+        },
+        {
+          route: "templateAction",
+          action: {
+            kind: "make-entry-design-a-template",
+            collection: STORIES,
+            entry: second,
+            title: "Story page · Second",
           },
         },
         {

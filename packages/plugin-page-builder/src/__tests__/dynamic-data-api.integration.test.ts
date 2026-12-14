@@ -43,7 +43,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { PAGES_SLUG } from "../collections/pages";
 import { PATTERNS_SLUG } from "../collections/patterns";
-import { TEMPLATES_SLUG } from "../collections/templates";
+import { entryDesignKey, TEMPLATES_SLUG } from "../collections/templates";
 import type { PageActionResult } from "../composition-actions-contract";
 import {
   compositionManifestSchema,
@@ -506,25 +506,37 @@ describe.each(getConfiguredTestDialects())(
       }
     }, 60_000);
 
-    it("gives one entry its own design, keeps what a visitor sees on unbinding there, and removes it", async () => {
+    it("keeps what a visitor sees on unbinding in one entry's own design, and removes it", async () => {
       const { t, cookie, spring, autumn } = await boot();
       const { manifest, ids } = await buildTemplate(t, cookie);
+      const templates = templatesCollectionOf(manifest);
 
-      const given = await templateAction(cookie, {
-        kind: "give-entry-design",
-        collection: STORIES,
-        entry: spring,
-        title: "Spring sale design",
+      // The entry's own design as a site made before alternates keeps it: a
+      // draft copy of the published template, naming the entry.
+      const base = await t.nextly.find({
+        collection: templates,
+        where: { collection: { equals: STORIES } },
+        status: "published",
+        overrideAccess: true,
+        depth: 0,
+        limit: 1,
       });
-      expect(given.status, JSON.stringify(given.body)).toBe(200);
-      expect(templateOf(given.body)).toMatchObject({
-        collection: STORIES,
-        entry: spring,
-        status: "draft",
+      const source = (base.items as Record<string, unknown>[])[0];
+      const made = await t.nextly.create({
+        collection: templates,
+        data: {
+          title: "Spring sale design",
+          entry: entryDesignKey(STORIES, spring),
+          entryCollection: STORIES,
+          entryId: spring,
+          forkedFrom: String(source?.id),
+          content: source?.content,
+        },
+        overrideAccess: true,
       });
       const own = {
-        collection: templatesCollectionOf(manifest),
-        id: templateOf(given.body)?.id ?? "",
+        collection: templates,
+        id: String((made as { item: { id: unknown } }).item.id),
       };
 
       // A binding of the own design's own: the banner shows the tier.

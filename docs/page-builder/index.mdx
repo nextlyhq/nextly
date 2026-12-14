@@ -702,7 +702,9 @@ build: against a database without the plugin's tables, the build stops and names
 command.
 
 A page is served as `createBlocksPage` serves it. An entry is drawn with its
-collection's published template, reading the entry as a visitor would, and takes
+collection's published template (the alternate it picked, while that is published, else
+the default; see [Alternate templates](/docs/page-builder/compose-through-the-api#alternate-templates)),
+reading the entry as a visitor would, and takes
 its title, description and image from the template's SEO settings. A path nobody
 holds is not found, and so is an entry with neither a published template nor a
 published own design (below).
@@ -726,12 +728,14 @@ kept, so a miss there is answered by `notFound()` and the handler is not called.
 An entry with its own design ([An entry's own design](/docs/page-builder/compose-through-the-api#an-entrys-own-design))
 is drawn with that design instead, and takes its SEO settings from it, once the design
 is published. Until then, and after it is removed, the entry keeps its collection's
-template. A draft own design is never drawn by this route, in preview mode too:
+template. Nothing offers an entry a new own design: an entry that should look different
+picks an alternate template instead. A draft own design is never drawn by this route, in preview mode too:
 preview it in the editor. Publishing, unpublishing or
 removing an own design refreshes the entry's cached page, as a change to the template
-does. The design is read with the template in one query, through
+does. The design is read with the templates in one query, after the entry's pick, through
 `pageBuilderContent()`'s `templates.readFor`; a provider written by hand without it
-draws every entry with its collection's template.
+draws every entry with its collection's default template. A host that renames the
+plugin's collections passes `templatePicksCollection` beside `templatesCollection`.
 
 #### An entry's list split into pages
 
