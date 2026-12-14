@@ -50,6 +50,11 @@ export interface AIServiceDeps {
   provider(): AIProvider | undefined;
   /** Whether the site's environment turns AI off. */
   turnedOff(): boolean;
+  /**
+   * The plugins the boot kept quiet while AI is turned off, by name, as it
+   * recorded them: read, never judged again here.
+   */
+  quietPlugins(): readonly string[];
   /** The registered tasks. */
   tasks(): readonly AITaskRef[];
   /** Whether the caller holds one permission, judged on the grant alone. */
@@ -808,6 +813,12 @@ export function createAIService(deps: AIServiceDeps): AIService {
       return {
         configured: reason === undefined,
         ...(reason === undefined ? {} : { reason }),
+        // Only while AI is turned off: the plugins kept quiet for it, so the
+        // admin can leave their kept but unenforced permissions off the
+        // roles screen. Absent otherwise, as no plugin is quiet for AI then.
+        ...(reason === "turned-off"
+          ? { quietPlugins: [...deps.quietPlugins()] }
+          : {}),
         roles,
         permissions,
         tasks,

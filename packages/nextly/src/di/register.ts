@@ -69,7 +69,9 @@ import {
   aiPluginsForStart,
   aiQuietNotice,
   aiQuietPlugins,
+  recordAIQuietPlugins,
   type AILockSources,
+  type AIQuiet,
 } from "../domains/ai/ai-switch";
 import { resealPrincipalDigestKeyAtBoot } from "../domains/audit/erase-principal";
 import type { ResolvedAuditRetentionConfig } from "../domains/audit/retention-config";
@@ -1090,6 +1092,7 @@ async function registerServicesOnce(
     pluginGrants,
     leftAlone,
     aiLock,
+    aiQuiet,
   } = await resolveBootConfig(config);
   const {
     unresolvedRelations,
@@ -1739,6 +1742,9 @@ async function registerServicesOnce(
     globalForReg.__nextly_pluginTeardown.map(entry => entry.plugin),
     { ai: transformedConfig.ai, aiLock }
   );
+  // Beside the lock, the plugins this start kept quiet for it, so the AI
+  // status names them for the rest of the boot without judging them again.
+  recordAIQuietPlugins(aiQuiet);
   // The AI tasks the same started plugins declare, recorded for the AI
   // contract from what the start checked before any database work: a plugin
   // that did not start declares none, and nothing its `init` changed since is
@@ -1849,6 +1855,8 @@ interface ResolvedBootConfig {
   leftAlone: LeftAloneExtend[];
   /** The AI lock's sources, copied before any plugin's `setup` ran. */
   aiLock: AILockSources;
+  /** The plugins the lock keeps quiet, as `resolveBootPlugins` judged them. */
+  aiQuiet: AIQuiet;
 }
 
 /**
@@ -1868,6 +1876,7 @@ async function resolveBootConfig(
     config: transformedSetupConfig,
     grants: pluginGrants,
     aiLock,
+    aiQuiet,
   } = await resolveBootPlugins(config);
   const transformedPlugins = transformedSetupConfig.plugins ?? [];
 
@@ -1907,6 +1916,7 @@ async function resolveBootConfig(
     pluginGrants,
     leftAlone,
     aiLock,
+    aiQuiet,
   };
 }
 
@@ -3950,6 +3960,11 @@ export async function resolveBootPlugins(config: NextlyServiceConfig): Promise<{
    * was judged by.
    */
   aiLock: AILockSources;
+  /**
+   * The plugins the final list keeps quiet for the lock, judged once here
+   * and recorded beside the lock, so the AI status names them as they were.
+   */
+  aiQuiet: AIQuiet;
 }> {
   // ----------------------------------------
   // Layer 0a: Resolve Plugins (validate + order)
@@ -4064,7 +4079,14 @@ export async function resolveBootPlugins(config: NextlyServiceConfig): Promise<{
     // Masked as every line the services write is (`resolvedLogger`).
     maskingServiceLogger(config.logger ?? consoleLogger).warn(warning);
   }
-  return { ...transformed, aiLock };
+  // Who the final list keeps quiet, judged as the notice above judges it,
+  // so the record the boot keeps names the same plugins the notice names.
+  const aiQuiet = aiQuietPlugins(
+    transformed.config.plugins,
+    aiLock,
+    quietBeforeSetup
+  );
+  return { ...transformed, aiLock, aiQuiet };
 }
 
 // eslint-disable-next-line @typescript-eslint/require-await

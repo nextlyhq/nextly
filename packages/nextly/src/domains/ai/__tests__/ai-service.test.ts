@@ -113,6 +113,8 @@ interface Setup {
   tasks?: readonly AITaskRef[];
   /** The shapes each task declares, keyed `owner/name`. */
   shapes?: Readonly<Record<string, AITaskShapes>>;
+  /** The plugins the boot recorded as kept quiet for the lock. */
+  quiet?: readonly string[];
 }
 
 function setup(options: Setup = {}) {
@@ -135,6 +137,7 @@ function setup(options: Setup = {}) {
   const deps: AIServiceDeps = {
     provider: resolveProvider,
     turnedOff: () => env.off,
+    quietPlugins: () => options.quiet ?? [],
     tasks: () => options.tasks ?? [ALT_TEXT, SUMMARY],
     holds: async (_caller, permission) => held(permission),
     // Names the permission it refused, so a test sees which one was asked.
@@ -356,6 +359,40 @@ describe("the environment switch", () => {
   });
 });
 
+describe("the plugins kept quiet while AI is turned off", () => {
+  const QUIET = ["@test/ai", "@acme/writer"];
+
+  it("names them, the providers and those needing AI, as the boot recorded them", async () => {
+    const { service, env } = setup({ provider: stubProvider(), quiet: QUIET });
+    env.off = true;
+    const status = await service.status(person());
+    expect(status).toMatchObject({ reason: "turned-off" });
+    expect(status.quietPlugins).toEqual(QUIET);
+  });
+
+  it("names none when the boot kept none quiet", async () => {
+    const { service, env } = setup();
+    env.off = true;
+    expect((await service.status(person())).quietPlugins).toEqual([]);
+  });
+
+  it("says nothing of them with AI on", async () => {
+    // A record that could only be stale here, so nothing on the roles screen
+    // is hidden while AI is on.
+    const { service } = setup({ provider: stubProvider(), quiet: QUIET });
+    const status = await service.status(person());
+    expect(status.configured).toBe(true);
+    expect(status).not.toHaveProperty("quietPlugins");
+  });
+
+  it("says nothing of them with no AI package, as before", async () => {
+    const { service } = setup({ quiet: QUIET });
+    const status = await service.status(person());
+    expect(status.reason).toBe("no-ai-package");
+    expect(status).not.toHaveProperty("quietPlugins");
+  });
+});
+
 describe("the lock, as a boot records it", () => {
   const saved = process.env.NEXTLY_AI;
   afterEach(() => {
@@ -402,6 +439,7 @@ describe("the permissions asked", () => {
     const status = await createAIService({
       provider: () => provider,
       turnedOff: () => false,
+      quietPlugins: () => [],
       tasks: () => [SUMMARY],
       holds: async (_caller, permission) => {
         asked.push(`${permission.action}-${permission.resource}`);
@@ -848,6 +886,7 @@ describe("an admission that breaks rather than refuses", () => {
     const service = createAIService({
       provider: () => stubProvider(),
       turnedOff: () => false,
+      quietPlugins: () => [],
       tasks: () => [SUMMARY],
       holds: async () => true,
       requirePermission: async () => {
@@ -1315,6 +1354,7 @@ describe("the usage-event hook", () => {
     const service = createAIService({
       provider: () => provider,
       turnedOff: () => false,
+      quietPlugins: () => [],
       tasks: () => [SUMMARY],
       holds: async () => true,
       requirePermission: async () => undefined,

@@ -265,7 +265,19 @@ export function describeAIContract(dialect: TestDialect): void {
           try {
             expect(
               await quiet.nextly.ai.status({ user: { id: ownerOf(quiet) } })
-            ).toMatchObject({ configured: false, reason: "turned-off" });
+            ).toMatchObject({
+              configured: false,
+              reason: "turned-off",
+              quietPlugins: ["@test/ai"],
+            });
+            // The boot's record, not the environment now: lifting the
+            // variable while the site runs names the same plugin.
+            delete process.env[AI_LOCK_VARIABLE];
+            expect(
+              (await quiet.nextly.ai.status({ user: { id: ownerOf(quiet) } }))
+                .quietPlugins
+            ).toEqual(["@test/ai"]);
+            process.env[AI_LOCK_VARIABLE] = "off";
             expect(ai.asked).toEqual([]);
             // The provider did not start: nothing provides AI on this site,
             // where the start with AI on below has it.
@@ -306,6 +318,9 @@ export function describeAIContract(dialect: TestDialect): void {
             expect(
               await open.nextly.ai.status({ user: { id: ownerOf(open) } })
             ).toMatchObject({ configured: true });
+            expect(
+              await open.nextly.ai.status({ user: { id: ownerOf(open) } })
+            ).not.toHaveProperty("quietPlugins");
             expect(capabilityProvider("ai")).toBe("@test/ai");
           } finally {
             await open.destroy();

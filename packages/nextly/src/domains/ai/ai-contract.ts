@@ -225,6 +225,13 @@ export interface AIStatus {
   configured: boolean;
   /** Present when AI is not configured. */
   reason?: AINotConfiguredReason;
+  /**
+   * Present when `reason` is `turned-off`: the plugins the start kept quiet
+   * for it, by package name, those providing AI and those needing it. Their
+   * permissions are kept but not enforced while AI is off, so the admin
+   * leaves them out of the roles screen; empty when no plugin was kept quiet.
+   */
+  quietPlugins?: string[];
   /** For each role, whether it has a model; all false when not configured. */
   roles: Record<AIModelRole, boolean>;
   /** Which of the three permissions the caller holds. */
