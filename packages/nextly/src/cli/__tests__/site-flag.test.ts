@@ -1,0 +1,373 @@
+/**
+ * A command built from the operation list runs on a saved site, through its command door, only
+ * when it names one: `--site <name>`, or `NEXTLY_SITE` in the process environment. Run through the
+ * real program, in a project of the test's own, against a site on this machine
+ * (`fixture-site`), with the system keychain made unreachable so sign-ins are kept in a file of
+ * the test's own settings folder.
+ *
+ * - With neither, the run works on the local project, and the site hears nothing.
+ * - With either, before the operation is sent: the site's discovery document; whether its door
+ *   offers the operation ("needs Nextly … or later on …", nothing sent); the sign-in kept for it
+ *   ("not signed in", naming `nextly login <name>`); who the door takes it to be; and then the
+ *   target line on standard error, `● LIVE <host> · as <person>` (or `· <agent>, for <person>`),
+ *   so `--json` stays one document. Every call names the protocol version, and no token is ever
+ *   printed.
+ * - AI access Off on the site ends the run with "AI access is off on <site>: …", even with a live
+ *   `DATABASE_URL` set, which is never named or reached instead.
+ * - `NEXTLY_SITE` set only in `.env` is never read: `site-flag-env-file.test.ts` runs the real
+ *   process for it.
+ *
+ * What separates a correct run from a plausible broken one: a run that falls back to the database
+ * when the door is shut; a target line printed on standard output, or after the operation was
+ * sent; a call sent before the operation is known to be offered, or before a sign-in is found; a
+ * site's text printed as it came.
+ */
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+
+import { readOperation } from "../../operations/__tests__/fixtures";
+import { runProgram } from "../../operations/core/__tests__/run-program";
+import { openSignInStore, type StoredSignIn } from "../keychain";
+import { settingsFolder } from "../local-settings";
+
+import {
+  fixtureDocument,
+  startFixtureSite,
+  type FixtureSite,
+} from "./helpers/fixture-site";
+
+// No system keychain here: every sign-in is kept in the file of the test's own settings folder.
+vi.mock("@napi-rs/keyring", () => ({
+  AsyncEntry: class {
+    getPassword(): Promise<string | null> {
+      return Promise.reject(new Error("no keychain on this machine"));
+    }
+    setPassword(): Promise<void> {
+      return Promise.reject(new Error("no keychain on this machine"));
+    }
+    deletePassword(): Promise<boolean> {
+      return Promise.reject(new Error("no keychain on this machine"));
+    }
+  },
+}));
+
+/** An operation the site door offers, and one only this machine's door does. */
+const POSTS_LIST = readOperation({
+  input: z.object({ limit: z.number().int().optional() }),
+});
+const LOCAL_ONLY = readOperation({
+  id: "posts.tidy",
+  command: ["posts", "tidy"],
+  summary: "Tidy posts",
+  input: z.object({}),
+  examples: [{ summary: "Tidy", input: {} }],
+  doors: ["local"],
+});
+const OPERATIONS = [POSTS_LIST, LOCAL_ONLY];
+
+/** The access token kept for the site: never to be printed. */
+const TOKEN = "eyJfixture.access-token-d41d8cd98f00.signature";
+
+let project: string;
+let home: string;
+let startedIn: string;
+let site: FixtureSite;
+
+/** The site's document, offering `posts.list` unless `offered` says otherwise. */
+function documentOffering(offered: boolean) {
+  return {
+    ...fixtureDocument(site.url),
+    operations: offered
+      ? [
+          {
+            id: "posts.list",
+            version: 1,
+            command: ["posts", "list"],
+            level: "read",
+            long: false,
+          },
+        ]
+      : [],
+  };
+}
+
+/** Keeps a sign-in to the site, its access token good for an hour unless `expired`. */
+async function signIn(expired = false): Promise<void> {
+  const { store } = await openSignInStore({
+    settingsFolder: settingsFolder(),
+    projectFolder: project,
+  });
+  const kept: StoredSignIn = {
+    site: site.url,
+    issuer: site.url,
+    credentialId: "ncc_fixture",
+    accessToken: TOKEN,
+    accessTokenExpiresAt: new Date(
+      Date.now() + (expired ? -60_000 : 3_600_000)
+    ).toISOString(),
+    refreshToken: "refresh-fixture-token-7e4b",
+    signInEndsAt: new Date(Date.now() + 86_400_000).toISOString(),
+  };
+  await store.replace(kept);
+}
+
+/** The door's answer naming who the token acts for. */
+function answersCaller(name: string, agent: string | null = null): void {
+  site.routes.set("GET /command/caller", () => ({
+    status: 200,
+    body: {
+      person: { id: "u1", name },
+      credential: agent === null ? "cli-sign-in" : "agent-pass",
+      agent,
+    },
+  }));
+}
+
+/** The door's answer to a run: done, with one post. */
+function runsPostsList(): void {
+  site.routes.set("POST /command", () => ({
+    status: 200,
+    body: {
+      message: "Ran `nextly posts list`.",
+      operation: "posts.list",
+      status: "done",
+      exitCode: 0,
+      result: { items: [{ id: "p1" }] },
+    },
+  }));
+}
+
+/** `nextly <args>` with the fixture operations, in the test's project. */
+const nextly = (...args: string[]) => runProgram(args, OPERATIONS);
+
+/** The one JSON document a `--json` run wrote. */
+function documentOf(stdout: string): Record<string, unknown> {
+  const lines = stdout.split("\n").filter(line => line !== "");
+  expect(lines).toHaveLength(1);
+  return JSON.parse(lines[0] ?? "") as Record<string, unknown>;
+}
+
+/** The paths the site was sent, in order. */
+const sent = () =>
+  site.requests.map(request => `${request.method} ${request.path}`);
+
+beforeEach(async () => {
+  project = realpathSync(mkdtempSync(join(tmpdir(), "nextly-site-flag-")));
+  home = realpathSync(mkdtempSync(join(tmpdir(), "nextly-site-flag-home-")));
+  for (const [name, value] of Object.entries({
+    HOME: home,
+    USERPROFILE: home,
+    XDG_CONFIG_HOME: join(home, ".config"),
+    APPDATA: join(home, "AppData", "Roaming"),
+    NEXTLY_SITE: undefined,
+    NEXTLY_OUTPUT: undefined,
+    DATABASE_URL: undefined,
+    DB_DIALECT: undefined,
+  })) {
+    vi.stubEnv(name, value);
+  }
+  site = await startFixtureSite();
+  site.answer = { kind: "document", document: documentOffering(true) };
+  writeFileSync(
+    join(project, "nextly.sites.json"),
+    JSON.stringify({ sites: { live: { url: site.url, issuer: site.url } } })
+  );
+  startedIn = process.cwd();
+  process.chdir(project);
+});
+afterEach(async () => {
+  process.chdir(startedIn);
+  await site.close();
+  vi.unstubAllEnvs();
+  rmSync(project, { recursive: true, force: true });
+  rmSync(home, { recursive: true, force: true });
+});
+
+describe("a command with no site named", () => {
+  it("works on the local project, and the site hears nothing", async () => {
+    await signIn();
+    const run = await nextly("posts", "list", "--json");
+    expect(documentOf(run.stdout).target).toEqual({ door: "local" });
+    expect(run.stderr).not.toContain("● LIVE");
+    expect(site.requests).toEqual([]);
+  });
+});
+
+describe("a command run on a saved site", () => {
+  it("runs through its door, with the target line on standard error before the run is sent", async () => {
+    await signIn();
+    answersCaller("Sara Malik");
+    runsPostsList();
+    const run = await nextly("posts", "list", "--site", "live", "--json");
+    expect(run.code).toBe(0);
+    const host = new URL(site.url).host;
+    expect(run.stderr.split("\n")).toContain(`● LIVE ${host} · as Sara Malik`);
+    expect(documentOf(run.stdout)).toMatchObject({
+      ok: true,
+      target: { door: "site", site: { name: "live", role: "live" } },
+      actor: { person: "Sara Malik" },
+      result: { items: [{ id: "p1" }] },
+    });
+    expect(sent()).toEqual([
+      "GET /admin/api/command/discovery",
+      "GET /admin/api/command/caller",
+      "POST /admin/api/command",
+    ]);
+    // Each call names the protocol version; the token goes only to the door, as a bearer.
+    for (const request of site.requests) {
+      expect(request.headers["nextly-protocol-version"]).toBe("1");
+    }
+    expect(site.requests[1]?.headers.authorization).toBe(`Bearer ${TOKEN}`);
+    expect(site.requests[2]?.body).toEqual({
+      operation: "posts.list",
+      input: {},
+    });
+    expect(run.stdout + run.stderr).not.toContain(TOKEN);
+
+    // As text too, the line goes to standard error, and standard output holds the result alone.
+    const text = await nextly("posts", "list", "--site", "live");
+    expect(text.code).toBe(0);
+    expect(text.stderr.split("\n")).toContain(`● LIVE ${host} · as Sara Malik`);
+    expect(text.stdout).not.toContain("● LIVE");
+  });
+
+  it("is named by NEXTLY_SITE set in the process environment", async () => {
+    await signIn();
+    answersCaller("Sara Malik");
+    runsPostsList();
+    vi.stubEnv("NEXTLY_SITE", "live");
+    const run = await nextly("posts", "list", "--json");
+    expect(run.code).toBe(0);
+    expect(documentOf(run.stdout).target).toMatchObject({ door: "site" });
+    expect(sent()).toContain("POST /admin/api/command");
+  });
+
+  it("names the agent and the person it acts for with an agent pass", async () => {
+    await signIn();
+    answersCaller("Sara Malik", "an agent");
+    runsPostsList();
+    const run = await nextly("posts", "list", "--site", "live");
+    expect(run.code).toBe(0);
+    expect(run.stderr.split("\n")).toContain(
+      `● LIVE ${new URL(site.url).host} · an agent, for Sara Malik`
+    );
+  });
+
+  it("prints what the site sent with every control character made a space", async () => {
+    await signIn();
+    answersCaller("Sara\u001b]52;c;aGk=\u0007 Malik");
+    runsPostsList();
+    const run = await nextly("posts", "list", "--site", "live");
+    expect(run.code).toBe(0);
+    expect(run.stderr).toContain("as Sara ]52;c;aGk=  Malik");
+    expect(run.stderr).not.toMatch(/\u001b|\u0007/);
+  });
+
+  it("stops before anything is sent where it is not signed in, naming nextly login <name>", async () => {
+    answersCaller("Sara Malik");
+    runsPostsList();
+    const run = await nextly("posts", "list", "--site", "live");
+    expect(run.code).toBe(2);
+    expect(run.stderr).toContain("SITE_NOT_SIGNED_IN");
+    expect(run.stderr).toContain("nextly login live");
+    expect(run.stderr).not.toContain("● LIVE");
+    expect(sent()).toEqual(["GET /admin/api/command/discovery"]);
+  });
+
+  it("says a sign-in the site no longer renews has ended, sending nothing", async () => {
+    await signIn(true);
+    site.routes.set("POST /cli-sign-in/renew", () => ({
+      status: 401,
+      body: {
+        error: { code: "AUTH_REQUIRED", message: "Authentication required." },
+      },
+    }));
+    const run = await nextly("posts", "list", "--site", "live");
+    expect(run.code).toBe(2);
+    expect(run.stderr).toContain("has ended");
+    expect(sent()).not.toContain("POST /admin/api/command");
+  });
+
+  it("says AI access is off, and never reaches the database DATABASE_URL names", async () => {
+    await signIn();
+    site.answer = { kind: "status", status: 404 };
+    vi.stubEnv(
+      "DATABASE_URL",
+      "postgres://app:secret@db.example.com:5432/shop"
+    );
+    const run = await nextly("posts", "list", "--site", "live");
+    expect(run.code).toBe(2);
+    expect(run.stderr).toContain(
+      `AI access is off on ${new URL(site.url).host}: an owner turns it on in Settings › AI › Access.`
+    );
+    // No database was named, as the first line of a run that reaches one does.
+    expect(run.stderr).not.toContain("db.example.com");
+    expect(run.stderr).not.toContain("LIVE database");
+    expect(sent()).toEqual(["GET /admin/api/command/discovery"]);
+  });
+
+  it("refuses an operation the site's door does not offer, before anything else is sent", async () => {
+    await signIn();
+    site.answer = { kind: "document", document: documentOffering(false) };
+    const run = await nextly("posts", "list", "--site", "live");
+    expect(run.code).toBe(2);
+    expect(run.stderr).toMatch(
+      new RegExp(
+        `\`nextly posts list\` needs Nextly \\S+ or later on ${new URL(site.url).host.replace(".", "\\.")}`
+      )
+    );
+    expect(sent()).toEqual(["GET /admin/api/command/discovery"]);
+  });
+
+  it("refuses a name the project does not save, sending nothing", async () => {
+    const run = await nextly("posts", "list", "--site", "staging");
+    expect(run.code).toBe(2);
+    expect(run.stderr).toContain("SITE_NOT_SAVED");
+    expect(site.requests).toEqual([]);
+  });
+
+  it("reads the door's refusal as the command line's own code", async () => {
+    await signIn();
+    answersCaller("Sara Malik", "an agent");
+    site.routes.set("POST /command", () => ({
+      status: 403,
+      body: {
+        error: {
+          code: "AI_ACCESS_LEVEL_EXCEEDED",
+          message:
+            "This site's AI access is Read only, which lets agents run reads, and this run of `nextly posts list` is a change.",
+        },
+      },
+    }));
+    const run = await nextly("posts", "list", "--site", "live");
+    expect(run.code).toBe(2);
+    expect(run.stderr).toContain("AI_ACCESS_LEVEL_EXCEEDED");
+    expect(run.stderr).toContain("This site's AI access is Read only");
+  });
+
+  it("refuses, under NEXTLY_SITE, a command its door does not run, sending nothing", async () => {
+    vi.stubEnv("NEXTLY_SITE", "live");
+    const run = await nextly("posts", "tidy");
+    expect(run.code).toBe(2);
+    expect(run.stderr).toContain("OPERATION_DOOR_REFUSED");
+    expect(site.requests).toEqual([]);
+  });
+});
+
+describe("nextly whoami --site", () => {
+  it("names the person signed in to the saved site", async () => {
+    await signIn();
+    answersCaller("Sara Malik");
+    const run = await runProgram(["whoami", "--site", "live"]);
+    expect(run.code).toBe(0);
+    expect(run.stdout).toBe(`LIVE ${new URL(site.url).host} · as Sara Malik\n`);
+    expect(sent()).toEqual([
+      "GET /admin/api/command/discovery",
+      "GET /admin/api/command/caller",
+    ]);
+  });
+});

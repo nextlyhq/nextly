@@ -8,9 +8,12 @@
 import { protocolVersionRefusal } from "../../../api/command-door/discovery/protocol";
 import {
   aiAccessOff,
+  siteCallFailed,
   siteDiscoveryUnreadable,
   siteNameTaken,
   siteNotSaved,
+  siteNotSignedIn,
+  siteOperationNotOffered,
   sitesFileDamaged,
   siteUnreachable,
 } from "../../errors/areas/sites";
@@ -26,6 +29,14 @@ export const SITE_CASES = {
   SITE_UNREACHABLE: () => siteUnreachable(SITE),
   AI_ACCESS_OFF: () => aiAccessOff(SITE),
   SITE_DISCOVERY_UNREADABLE: () => siteDiscoveryUnreadable(SITE, 200),
+  SITE_NOT_SIGNED_IN: () => siteNotSignedIn("live", SITE, false),
+  SITE_OPERATION_NOT_OFFERED: () =>
+    siteOperationNotOffered(["sites", "list"], SITE, "0.0.2-alpha.95"),
+  SITE_CALL_FAILED: () =>
+    siteCallFailed(SITE, 500, {
+      code: "INTERNAL_ERROR",
+      message: "An unexpected error occurred.",
+    }),
   // A command line that speaks protocol 2, reaching a site that serves only 1.
   PROTOCOL_VERSION_UNSUPPORTED: () => protocolVersionRefusal("2", [1]),
 } satisfies ErrorCases;
