@@ -59,6 +59,14 @@ export interface TranslationHistoryInput<T extends FieldValues> {
   /** Every field the form holds; the same list for as long as it is the same schema. */
   fields: FieldConfig[];
   /**
+   * The type's fields as declared, with the unnamed rows and groups the form's
+   * flat list leaves out. The document-restore gates read them: a container's
+   * `admin.readOnly`, `admin.disabled` or `admin.hidden` holds its fields,
+   * and the flat list cannot say so. Where it is not given, the fields as
+   * the form holds them are read instead.
+   */
+  layout?: FieldConfig[];
+  /**
    * The fields the page writes, each with the unnamed groups around it; the
    * same list for as long as they are the same.
    */
@@ -174,6 +182,7 @@ export function useTranslationHistory<T extends FieldValues>({
   form,
   restore,
   fields,
+  layout,
   rows,
   units = NO_UNITS,
   readOnly,
@@ -220,9 +229,11 @@ export function useTranslationHistory<T extends FieldValues>({
   // answer depends on values is not this page's to answer — judged here, it
   // hid the way where the restore would have worked, and offered it where it
   // would have been refused. The fold is the form's own implementation, with
-  // the condition left out.
+  // the condition left out. The unnamed rows and groups are read from the
+  // declared layout: the form's flat list does not carry them, and a
+  // container's gate holds its fields.
   const heldInDocument = useMemo(() => {
-    const { named, around } = namedLayoutOf(fields);
+    const { named, around } = namedLayoutOf(layout ?? fields);
     return (name: string) => {
       const field = named.get(name);
       if (!field) return true;
@@ -232,7 +243,7 @@ export function useTranslationHistory<T extends FieldValues>({
       );
       return !gate.shown || gate.readOnly || gate.disabled;
     };
-  }, [fields]);
+  }, [fields, layout]);
   return {
     scope,
     offered,

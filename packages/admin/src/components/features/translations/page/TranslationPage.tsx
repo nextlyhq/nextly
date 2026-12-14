@@ -656,6 +656,9 @@ function usePageHistory(
     form: editing.form,
     restore: editing.restore,
     fields: editing.fields,
+    // The declared layout, with the unnamed rows and groups the form's flat
+    // list leaves out: the document-restore gates read a container's own.
+    layout: schema.fields,
     rows: set.rows,
     units,
     readOnly: writesHeld,
