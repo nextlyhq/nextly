@@ -41,6 +41,8 @@
  * - fonts: the Fonts panel, uploads, the catalogue and the font picker.
  * - spacing-box: the per-side box, spacing handles, lock repair, and the
  *   rows of list and relation fields.
+ * - spacing-rows: Padding and Margin's rows of named steps, and a Spacer's
+ *   Height presets.
  * - link-picker: the link picker and its options.
  * - variants: variants, the shared head of Show when, and the preview tags
  *   on the canvas.
@@ -118,7 +120,7 @@
 @import "./fonts.css";
 
 @import "./spacing-box.css";
-@import "./spacing-popover.css";
+@import "./spacing-rows.css";
 
 @import "./link-picker.css";
 
