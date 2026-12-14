@@ -24,7 +24,7 @@ export {
   DESIGN_ACTION_WORDS,
   EDITOR_WORDS,
   type EditorWord,
-} from "../editor-words";
+} from "./editor-words";
 export {
   ADD_PANEL_WORDS,
   BOX_DESCRIPTION,

@@ -10,7 +10,12 @@ import { describe, expect, it } from "vitest";
 
 import type { FieldDiff, VersionDiff } from "@admin/services/versionApi";
 
-import { changeOrder, diffForPair, versionChangesOf } from "../version-changes";
+import {
+  changeOrder,
+  changesStateOf,
+  diffForPair,
+  versionChangesOf,
+} from "../version-changes";
 
 const text = (name: string, status: FieldDiff["status"]): FieldDiff => ({
   kind: "text",
@@ -148,5 +153,35 @@ describe("diffForPair", () => {
     expect(diffForPair(previous, 2, 4)).toBeUndefined();
     expect(diffForPair(previous, 3, 5)).toBeUndefined();
     expect(diffForPair(undefined, 3, 4)).toBeUndefined();
+  });
+});
+
+describe("changesStateOf, a chosen baseline", () => {
+  const retry = () => {};
+
+  it("says the server's reason where the chosen baseline has nothing to compare with", () => {
+    expect(
+      changesStateOf({
+        comparedWith: { kind: "unknown" },
+        failed: false,
+        retry,
+        changes: null,
+        refusal: "This part of the document has no current draft.",
+      })
+    ).toEqual({
+      kind: "refused",
+      reason: "This part of the document has no current draft.",
+    });
+  });
+
+  it("reads while the server is still naming the baseline's version", () => {
+    expect(
+      changesStateOf({
+        comparedWith: { kind: "unknown" },
+        failed: false,
+        retry,
+        changes: null,
+      })
+    ).toEqual({ kind: "reading" });
   });
 });

@@ -9,15 +9,25 @@
  * write may not keep. So a dry run makes its writes, as the caller, inside a
  * transaction it then rolls back, and reports whatever refused them.
  *
+ * An update is judged by the site's own update made as a dry run
+ * ({@link judgeUpdate}), so a publish is judged on the working draft it
+ * promotes and in the language it writes, as the publish is made.
+ *
  * Hooks run for those writes too. Each judging write carries
- * {@link JUDGEMENT_CONTEXT} in its hook context, so a hook with an effect a
- * rollback cannot undo can wait for the write that commits.
+ * {@link JUDGEMENT_CONTEXT} in its hook context, and an update's dry run the
+ * site's own `DRY_RUN_CONTEXT` too, so a hook with an effect a rollback cannot
+ * undo can wait for the write that commits.
  *
  * @module judged-writes
  */
 import { createHash } from "node:crypto";
 
-import { NextlyError } from "@nextlyhq/plugin-sdk";
+import {
+  NextlyError,
+  type PluginCollectionService,
+  type PluginCollectionTransaction,
+  type ServiceOpts,
+} from "@nextlyhq/plugin-sdk";
 
 import { TRANSFER_JUDGEMENT_CONTEXT } from "./transfer/transfer-contract";
 
@@ -72,6 +82,60 @@ export async function judgeInTransaction<Tx, R>(
   throw NextlyError.internal({
     logContext: { reason: "judging-transaction-committed" },
   });
+}
+
+/** An update judged by {@link judgeUpdate}. */
+export interface JudgedUpdate<J> {
+  /** The update's collection, entry and data, as the real update sends them. */
+  readonly collection: string;
+  readonly id: string;
+  readonly data: Record<string, unknown>;
+  /** Who it is made as, and in which language, as the real update. */
+  readonly opts: ServiceOpts;
+  /**
+   * What else to read inside the update's transaction, after its writes and
+   * before the rollback, through the token it is handed: what the update
+   * would leave, as the update that commits would leave it.
+   */
+  readonly within?: (tx: PluginCollectionTransaction) => Promise<J>;
+}
+
+/**
+ * Judge an update by making it as a dry run of the site's own update: every
+ * step the real update takes, a held working draft's promotion and the
+ * language written included, then rolled back. Answers what it would store,
+ * with what `within` read inside it, or the site's refusal; any other failure
+ * is thrown, as {@link judgeInTransaction} does.
+ *
+ * It is the real update rather than its in-transaction counterpart, which
+ * skips the draft's promotion and the language, so a publish is judged on
+ * what it publishes.
+ */
+export async function judgeUpdate<J = undefined>(
+  collections: Pick<PluginCollectionService, "updateEntry">,
+  update: JudgedUpdate<J>
+): Promise<Judgement<{ item: unknown; judged: J }>> {
+  try {
+    const answered = await collections.updateEntry(
+      update.collection,
+      update.id,
+      update.data,
+      {
+        ...update.opts,
+        context: { ...update.opts.context, [JUDGEMENT_CONTEXT]: true },
+        dryRun: update.within === undefined ? true : { within: update.within },
+      }
+    );
+    return {
+      refusal: null,
+      written: { item: answered.item, judged: answered.judged as J },
+    };
+  } catch (error) {
+    const verdict = verdictOf(error);
+    // Nothing here throws the rollback sentinel, so a verdict is a refusal.
+    if (verdict.refusal === null) throw error;
+    return verdict;
+  }
 }
 
 /**

@@ -99,7 +99,8 @@ function Panel({
   );
 }
 
-const nameInput = () => screen.getByRole("textbox", { name: "Name" });
+const nameInput = () =>
+  screen.getByRole("textbox", { name: /^Name in the database and API/ });
 const labelInput = () => screen.getByRole("textbox", { name: "Label" });
 const problem = () => screen.queryByRole("alert");
 

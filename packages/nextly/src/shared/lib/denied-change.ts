@@ -279,6 +279,15 @@ export async function keepDeniedAtStored(input: {
 export interface UnreadValues {
   /** The document as it stands, with the pending change its editors are shown. */
   stored: Record<string, unknown>;
+  /**
+   * `stored` as an ordinary read serves it: built by the caller, which knows
+   * the schema and opens every value the schema stores as JSON, at the level
+   * its field declares — the entry's own columns and, through a field group's
+   * schema, what one of its instances holds. The rules below judge this
+   * document, so a rule reads each value the way a read serves it: a text
+   * field as the string it holds, whatever the text is.
+   */
+  openStored: (document: Record<string, unknown>) => Record<string, unknown>;
   /** Applies the writer's field READ rules to the document it is given, in place. */
   applyRules: (document: Record<string, unknown>) => Promise<void>;
 }
@@ -294,10 +303,9 @@ async function withUnread(
   update: Record<string, unknown>,
   unread: UnreadValues
 ): Promise<Record<string, unknown>> {
-  const stored: Record<string, unknown> = {};
-  for (const key of Object.keys(unread.stored)) {
-    assign(stored, key, opened(unread.stored[key]));
-  }
+  // The document as a read serves it, so a rule judges each stored value the
+  // way a read serves it: the schema decides what opens, at every level.
+  const stored = unread.openStored(unread.stored);
   // Copies, since what is put back must reach neither the row nor the caller's own values.
   const kept = detachData(update);
   const views = [stored, overlayRecord(stored, kept)].map(detachData);
@@ -310,17 +318,6 @@ async function withUnread(
     }
   }
   return kept;
-}
-
-/** A container kept as JSON text, opened; any other value as it is. */
-function opened(value: unknown): unknown {
-  if (typeof value !== "string") return value;
-  try {
-    const parsed: unknown = JSON.parse(value);
-    return isRecord(parsed) || Array.isArray(parsed) ? parsed : value;
-  } catch {
-    return value;
-  }
 }
 
 /** The value at `key` where a record holds it, and nothing where it was taken out. */
@@ -933,9 +930,15 @@ function keepDeniedLiveOnlyRows(
  */
 export function rowPairing(
   from: readonly unknown[],
-  to: readonly unknown[]
+  to: readonly unknown[],
+  /**
+   * A row's identity: its own `id` ({@link rowId}) unless the caller pairs
+   * rows by another rule, as a restore pairs a list's rows by the key their
+   * translations are stored under.
+   */
+  keyOf: (row: unknown) => string | undefined = rowId
 ): (index: number) => number | undefined {
-  const byId = idIndex(to);
+  const byId = idIndex(to, keyOf);
   const byPosition = (index: number) => (index < to.length ? index : undefined);
   if (byId === undefined) return byPosition;
   // The rows another row names by id are that row's, in order: the first
@@ -948,7 +951,7 @@ export function rowPairing(
   const named = new Set<number>();
   const repeats = new Map<string, number>();
   const pairs = from.map(row => {
-    const id = rowId(row);
+    const id = keyOf(row);
     if (id === undefined) return undefined;
     const nth = repeats.get(id) ?? 0;
     repeats.set(id, nth + 1);
@@ -957,7 +960,7 @@ export function rowPairing(
     return at;
   });
   return index => {
-    if (rowId(from[index]) !== undefined) return pairs[index];
+    if (keyOf(from[index]) !== undefined) return pairs[index];
     const at = byPosition(index);
     return at === undefined || named.has(at) ? undefined : at;
   };
@@ -984,10 +987,13 @@ export function rowId(row: unknown): string | undefined {
  * rest, so an id-less row inserted among identified ones leaves them paired
  * by id.
  */
-function idIndex(rows: readonly unknown[]): Map<string, number[]> | undefined {
+function idIndex(
+  rows: readonly unknown[],
+  keyOf: (row: unknown) => string | undefined
+): Map<string, number[]> | undefined {
   const map = new Map<string, number[]>();
   for (const [index, row] of rows.entries()) {
-    const id = rowId(row);
+    const id = keyOf(row);
     if (id === undefined) continue;
     // Appended in place: a list repeating one id many times is copied once.
     const indices = map.get(id);
@@ -1313,7 +1319,7 @@ function hasOwn(record: object, key: string): boolean {
  * them. Only an object made from `{}` or from a null prototype carries
  * children worth descending into.
  */
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return false;
   }

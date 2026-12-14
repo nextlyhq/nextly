@@ -15,7 +15,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { describe, expect, it, vi } from "vitest";
 
-import { DESIGN_ACTION_WORDS } from "../../editor-words";
+import { DESIGN_ACTION_WORDS } from "../../glossary/editor-words";
 import {
   applyImport,
   exportDtcgWithTheme,

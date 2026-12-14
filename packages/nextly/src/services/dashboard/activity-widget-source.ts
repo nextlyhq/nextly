@@ -64,7 +64,7 @@ const ACTIVITY_FIELDS = [
   { name: "count", type: "number" as const, label: "Saves" },
   { name: "countAtLeast", type: "boolean" as const, label: "At least" },
   // Who stood behind the actor, as the card says it: "Claude Code, for Sara
-  // Malik", "from the command line", "approved on phone" or "refused on
+  // Malik", "on their own machine", "approved on phone" or "refused on
   // phone", "Deployment
   // (Vercel build, commit 3f2a1c9)". The trail's ids (session, credential,
   // approval request, approver, grant) stay off the list: no card draws them.

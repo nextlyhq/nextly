@@ -59,6 +59,7 @@ import {
   linkLanguageOf,
   entryPathResolver,
 } from "./next-entry-paths";
+import { withFontVersions } from "./next-font-versions";
 import { ownPlugins, routedFormsFor } from "./next-forms";
 import { checkedLayoutsProvider } from "./next-layouts";
 import {
@@ -521,6 +522,13 @@ export function blocksRouteConfig(
     tags: [
       ...(routeConfig.tags ?? []),
       ...nextlyTags(config.mediaCollection ?? MEDIA_TAG_COLLECTION),
+      // The media library's, where a site style may draw fonts from it: a
+      // font's address names its file's version, so replacing the file
+      // expires the page even on a route drawing images from a collection of
+      // its own.
+      ...(config.siteStyles === undefined
+        ? []
+        : nextlyTags(MEDIA_TAG_COLLECTION)),
       ...routeConfig.collections.flatMap(collection => nextlyTags(collection)),
       // The singles a `siteStyles` provider reads, for the same reason the
       // media collection is above: that read goes through the Direct API and
@@ -747,10 +755,13 @@ export function blocksRouteConfig(
         forms: forms?.page,
       });
 
-      const configuredSiteStyles = await configuredSiteStylesFor(
+      // Each self-hosted font drawn at its file's current version, read
+      // outside the site style's own cached read, under the media tags.
+      const configuredSiteStyles = await withFontVersions(
+        await configuredSiteStylesFor(config, isPublic, listWindow),
         config,
-        isPublic,
-        listWindow
+        readerFor(config),
+        mediaCache
       );
       // The host's custom CSS checker and the site's CSS, read for this
       // render; none without a source.

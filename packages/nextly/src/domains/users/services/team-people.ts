@@ -43,6 +43,7 @@ import {
 } from "drizzle-orm";
 
 import { roleAssignmentInForce } from "../../../services/lib/role-assignments";
+import type { SecurityKind } from "../../audit/security-kinds";
 
 /** One person on the Team card. */
 export interface TeamPerson {
@@ -94,8 +95,11 @@ interface QueryChain {
   ) => QueryChain & PromiseLike<Record<string, unknown>[]>;
 }
 
-/** The audit kind a successful sign-in is recorded under. */
-const SIGN_IN_KIND = "login-succeeded";
+/**
+ * The audit kind a successful sign-in is recorded under, checked against the
+ * declared security kinds so a renamed kind fails to compile here.
+ */
+const SIGN_IN_KIND = "login-succeeded" satisfies SecurityKind;
 
 /** `value` as a Date, when it is a valid one. */
 function asDate(value: unknown): Date | undefined {

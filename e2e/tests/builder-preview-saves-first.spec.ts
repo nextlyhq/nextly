@@ -42,6 +42,9 @@ async function publishedPage(
       title: `Preview saves ${stamp}`,
       slug,
       status: "published",
+      // Without the site's header and footer, whose links arrive after the
+      // page's blocks and move them down under a double-click aimed at one.
+      noHeaderFooter: true,
       content: {
         formatVersion: 1,
         kind: "page",

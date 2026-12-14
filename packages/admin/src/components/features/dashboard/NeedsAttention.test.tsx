@@ -304,9 +304,9 @@ describe("NeedsAttention", () => {
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
-  it("draws every one of seven items, with no control to show more or fewer", () => {
-    // Laid out as a body two 52 px rows tall, so a card that folded what its body does not hold
-    // would draw fewer than seven and a "Show N more".
+  it("draws every one of seven items where it shares no row, with nothing in its footer", () => {
+    // Laid out as a body two 52 px rows tall, so a card that folded what its body does not hold,
+    // rather than what its row does not, would draw fewer than seven and a "View all".
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
       function (this: Element) {
         const height =
@@ -412,5 +412,126 @@ describe("NeedsAttention", () => {
       expect(fix.getAttribute("target")).toBe("_blank");
       expect(fix.getAttribute("rel")).toContain("noopener");
     }
+  });
+});
+
+describe("NeedsAttention held to its row", () => {
+  const ITEM_PX = 60;
+  const ROOM_PX = 150;
+
+  /**
+   * Lays the card out as a dashboard row does: each item 60 px tall, one under the other, the
+   * held list 150 px of room, and the cells in the row side by side at one top.
+   */
+  function layOut() {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: Element) {
+        const cell = (this.getAttribute("data-testid") ?? "").startsWith(
+          "widget-cell-"
+        );
+        return DOMRect.fromRect({ y: 0, width: 600, height: cell ? 300 : 0 });
+      }
+    );
+    const isItem = (element: HTMLElement) =>
+      element.getAttribute("data-testid") === "needs-attention-item";
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(
+      function (this: HTMLElement) {
+        return isItem(this) ? ITEM_PX : 0;
+      }
+    );
+    vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(
+      function (this: HTMLElement) {
+        if (!isItem(this) || this.parentElement === null) return 0;
+        return Array.from(this.parentElement.children).indexOf(this) * ITEM_PX;
+      }
+    );
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(
+      function (this: HTMLElement) {
+        return this.getAttribute("data-testid") === "needs-attention-frame"
+          ? ROOM_PX
+          : 0;
+      }
+    );
+  }
+
+  /** The card in a dashboard cell, with another card's cell beside it or not. */
+  function drawInRow(items: readonly object[], beside: boolean) {
+    return render(
+      <div>
+        {beside && <div data-testid="widget-cell-core/setup" />}
+        <div data-testid="widget-cell-core/needs-attention">
+          {inFrame(
+            <NeedsAttention
+              widgetId="core/needs-attention"
+              placementId="attention"
+              settings={{}}
+              size={{ w: 6, h: 3, tier: "medium" }}
+              data={{ items }}
+              refreshing={false}
+              retry={() => undefined}
+            />,
+            "Needs your attention"
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const FIVE = [STOPPED, OVERDUE, plugin(3), plugin(2), plugin(1)];
+
+  /** The titles of the items a reader is shown, in order. */
+  function shownTitles(scope: HTMLElement = document.body) {
+    return within(scope)
+      .getAllByTestId("needs-attention-item")
+      .filter(row => row.getAttribute("aria-hidden") !== "true")
+      .map(row => within(row).getByTestId("entity-row-title").textContent);
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("shows the items that fit beside the card in its row, most urgent first, and offers the rest", () => {
+    layOut();
+    drawInRow(FIVE, true);
+    // 150 px holds two 60 px items whole.
+    expect(shownTitles()).toEqual([
+      "Releases that stopped · 1",
+      "Overdue releases · 2",
+    ]);
+    const hidden = screen
+      .getAllByTestId("needs-attention-item")
+      .filter(row => row.getAttribute("aria-hidden") === "true");
+    expect(hidden).toHaveLength(3);
+    for (const row of hidden) expect(row).toHaveAttribute("inert");
+    const viewAll = within(screen.getByTestId("widget-card-footer")).getByRole(
+      "button",
+      { name: "View all, 5 items need your attention" }
+    );
+    expect(viewAll).toHaveTextContent("View all (5)");
+
+    fireEvent.click(viewAll);
+    const dialog = screen.getByRole("dialog", { name: "Needs your attention" });
+    expect(shownTitles(dialog)).toEqual([
+      "Releases that stopped · 1",
+      "Overdue releases · 2",
+      "Item 3 · 3+",
+      "Item 2 · 2+",
+      "Item 1 · 1+",
+    ]);
+  });
+
+  it("shows its most urgent item however little room its row leaves", () => {
+    layOut();
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(10);
+    drawInRow(FIVE, true);
+    expect(shownTitles()).toEqual(["Releases that stopped · 1"]);
+  });
+
+  it("shows every item, with nothing in its footer, where it stands alone in its row", () => {
+    layOut();
+    drawInRow(FIVE, false);
+    expect(shownTitles()).toHaveLength(5);
+    expect(screen.queryByTestId("needs-attention-view-all")).toBeNull();
   });
 });

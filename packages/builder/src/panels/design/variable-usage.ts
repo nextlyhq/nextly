@@ -24,6 +24,7 @@ import {
   type NamedClass,
 } from "@nextlyhq/blocks-engine";
 
+import { USAGE_COUNT_WORDS } from "../../glossary/words";
 import { storedContexts } from "../../styles/class-library";
 import {
   listedWords,
@@ -59,6 +60,12 @@ export interface VariableReach {
   readonly siteText?: readonly string[];
   /** False makes `documents`, and so the places, a floor: "at least". */
   readonly complete: boolean;
+  /**
+   * Whether a floor may still become whole: false where nothing is counting
+   * and some pages no count can cover keep it a floor for good. Absent where
+   * the host does not say, read as still counting.
+   */
+  readonly counting?: boolean;
 }
 
 /**
@@ -146,6 +153,17 @@ export interface VariableUsesPage extends Omit<SharedStyleUsesPage, "items"> {
  *
  * @experimental Settles with the Variables tab's usage.
  */
+/**
+ * What the pages no count can cover say of some variables: the ones used
+ * there, by identity; or `checked` false where they could not all be read in
+ * time, so none can be called unused.
+ *
+ * @experimental Settles with the Colours tab's clean-up.
+ */
+export type VariablesUncounted =
+  | { readonly checked: true; readonly used: readonly string[] }
+  | { readonly checked: false };
+
 export interface VariablesAccess {
   /** How widely each of these variables is used: at most fifty per read. */
   readonly usage: (
@@ -174,6 +192,17 @@ export interface VariablesAccess {
    * count them.
    */
   readonly count?: () => Promise<SharedStylesCount>;
+  /**
+   * Which of these variables the pages no count can cover use, read from
+   * those pages for a bounded time: on a site whose counts stay floors with
+   * nothing counting. Optional: without it, nothing is called unused there.
+   *
+   * @experimental Settles with the Colours tab's clean-up.
+   */
+  readonly uncounted?: (
+    identities: readonly string[],
+    signal: AbortSignal
+  ) => Promise<VariablesUncounted>;
   /**
    * Open a shared style in the Design panel's Shared styles tab. Optional:
    * without it a shared style using a variable is named, not opened.
@@ -219,7 +248,24 @@ export function combinedReach(
     sharedStyles: [...new Set(read.flatMap(reach => reach.sharedStyles))],
     blockDefaults: [...new Set(read.flatMap(reach => reach.blockDefaults))],
     complete: read.every(reach => reach.complete),
+    ...countingOfFloors(read),
   };
+}
+
+/**
+ * Whether the floors among some reaches may still grow: still counting where
+ * any of them is, for good only where every one says so; unsaid where one
+ * does not say and none is counting.
+ */
+function countingOfFloors(
+  reaches: readonly VariableReach[]
+): Pick<VariableReach, "counting"> {
+  const floors = reaches.filter(reach => !reach.complete);
+  if (floors.length === 0) return {};
+  if (floors.some(reach => reach.counting === true)) return { counting: true };
+  return floors.every(reach => reach.counting === false)
+    ? { counting: false }
+    : {};
 }
 
 /**
@@ -256,8 +302,27 @@ function placesWords(count: number): string {
   return `${String(count)} ${count === 1 ? "place" : "places"}`;
 }
 
+/**
+ * Whether a reach is a floor for good: not whole, and nothing counting that
+ * could make it whole.
+ */
+export function countedForGood(reach: VariableReach | undefined): boolean {
+  return reach !== undefined && !reach.complete && reach.counting === false;
+}
+
 /** What a floor adds: why the number is a minimum. */
-const NOT_COUNTED_YET = "Some pages aren't counted yet.";
+function floorWords(reach: VariableReach): string {
+  return countedForGood(reach)
+    ? USAGE_COUNT_WORDS.someCannotBeCounted
+    : USAGE_COUNT_WORDS.someNotCountedYet;
+}
+
+/** What a floor of no places says: nothing found, or not counted yet. */
+function noPlacesWords(reach: VariableReach): string {
+  return countedForGood(reach)
+    ? USAGE_COUNT_WORDS.noUseFound
+    : USAGE_COUNT_WORDS.notCountedYet;
+}
 
 /**
  * How widely a variable is used, in the words its row's tooltip says and
@@ -269,8 +334,8 @@ export function variableCountWords(reach: VariableReach): string {
   const places = variablePlaces(reach);
   if (!reach.complete) {
     return places === 0
-      ? "Not counted yet"
-      : `Used in at least ${placesWords(places)}. ${NOT_COUNTED_YET}`;
+      ? noPlacesWords(reach)
+      : `Used in at least ${placesWords(places)}. ${floorWords(reach)}`;
   }
   return places === 0 ? "Not used" : `Used in ${placesWords(places)}`;
 }
@@ -327,7 +392,7 @@ export function variableStatus(reach: VariableReach | undefined): string {
     return `Used in ${reach.complete ? "" : "at least "}${placesWords(places)}`;
   }
   // Not "counting": nothing may be counting, and the row says the same.
-  return reach.complete ? NOT_USED : "Not counted yet";
+  return reach.complete ? NOT_USED : noPlacesWords(reach);
 }
 
 /** "It's used in 14 places, and they would lose this colour:". */

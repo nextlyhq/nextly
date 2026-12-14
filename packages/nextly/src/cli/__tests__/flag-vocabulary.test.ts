@@ -23,11 +23,13 @@ import { createProgram } from "../program";
 
 import { commandAt, commandPaths } from "./helpers/answer-only-invocations";
 
-// A run reaches the program's telemetry hook; nothing here is reported.
+// A run reaches the program's telemetry hook; nothing here is reported. The run's defaults read
+// agent detection from the same module; every run here is a person's.
 vi.mock("@nextlyhq/telemetry", () => ({
   init: async () => {},
   capture: () => {},
   shutdown: async () => {},
+  detectAgent: () => ({ run_by: "person" }),
 }));
 
 afterEach(() => {
@@ -154,6 +156,8 @@ const WRITES = [
   "i18n:convert-zoned-dates",
   "i18n:restore",
   "init",
+  "media make-thumbnails",
+  "media move-uploads",
   "media reindex-usage",
   "migrate",
   "migrate:baseline",
@@ -171,6 +175,8 @@ const WRITES = [
   "telemetry enable",
   "telemetry reset",
   "upgrade",
+  "users create",
+  "users create-admin",
   "users:create-admin",
   "webhooks:prune",
   "workflow:move-stranded",
@@ -183,6 +189,8 @@ const PREVIEWS = [
   "users:clear-plaintext-passwords",
 ];
 const READS = [
+  "codemods",
+  "codemods run",
   "events",
   "events report",
   "generate:schema",
@@ -194,6 +202,8 @@ const READS = [
   "plugins list",
   "telemetry",
   "telemetry status",
+  "users",
+  "whoami",
   "workflow:stranded",
 ];
 
@@ -347,7 +357,8 @@ describe("every global option reaches every command", () => {
       const required = [
         ...command.registeredArguments
           .filter(argument => argument.required)
-          .map(() => "x"),
+          // One it accepts, where it names the values it takes.
+          .map(argument => argument.argChoices?.[0] ?? "x"),
         ...command.options.flatMap(option =>
           option.mandatory && option.long !== undefined
             ? [option.long, "x"]

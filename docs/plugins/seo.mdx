@@ -399,6 +399,11 @@ Every published page of each content type that declares a public address, Single
 included, at that address. The homepage is listed like any other page: a Single or an entry
 whose address is `/`.
 
+[Page Builder](/docs/page-builder) pages are listed too, in each language they are published
+in, at the address the Page Builder serves them at. The page set as the homepage is listed at
+its language's home root (`/`, or `/de` for a language served under a prefix), never at its own
+address.
+
 Whether a page is listed is decided from the same answer its head is built from, so the two
 never disagree. A page is listed when all of these hold:
 
@@ -2160,6 +2165,7 @@ A published page whose address changes leaves a permanent redirect from its old 
 - **One hop.** A redirect is stored to the end of its chain: move a page from `/a` to `/b` and then to `/c`, and `/a` and `/b` both go straight to `/c`.
 - **No loops.** A redirect that would come back to where it started is refused. Moving a page back to an old address takes that address from its redirect, since the page is meant to live there.
 - **None where another page lives.** No redirect is made from an address another page holds after the change, so two pages swapping addresses make none, and a page taken off the site leaves none.
+- **None from the home root.** A page leaving a language's home root, such as a homepage that's no longer chosen, leaves no redirect there. The root stays your site's own.
 - **Kept, or refused.** If a save's redirect cannot be stored, the save is refused with the reason and the page keeps its old address. After a deploy the route has already moved, so the old address is listed among the addresses not found instead.
 
 A redirect's From address is held like a page's address, so a published page and a redirect never share one. A From address may also be a pattern, `/old/*`, sending `/old/anything` to the same place under a new address with a To address of `/new/*`. Where several redirects match, an exact one answers first, then the pattern with the longest fixed part. A page at an address inside a pattern is served, and the pattern still redirects every other address below it.

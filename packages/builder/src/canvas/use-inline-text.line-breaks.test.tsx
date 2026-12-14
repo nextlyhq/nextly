@@ -17,7 +17,7 @@ import { act, cleanup, render, renderHook } from "@testing-library/react";
 import * as React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { useEditorState, type EditorState } from "../editor-state";
+import { useEditorState, type EditorState } from "../store/editor-state";
 
 import { CanvasFrameProvider } from "./canvas-frame-context";
 

@@ -141,10 +141,11 @@ vi.mock("@admin/lib/api/protectedApi", () => {
   };
 });
 
-vi.mock("@admin/components/ui", async () => {
-  const actual = await vi.importActual<typeof import("@admin/components/ui")>(
-    "@admin/components/ui"
-  );
+// The Inbox takes toast from its own module, so that is the one watched.
+vi.mock("@admin/components/ui/toaster", async () => {
+  const actual = await vi.importActual<
+    typeof import("@admin/components/ui/toaster")
+  >("@admin/components/ui/toaster");
   return { ...actual, toast: { ...actual.toast, error: vi.fn() } };
 });
 vi.mock("@admin/lib/navigation", () => ({ navigateTo: vi.fn() }));
@@ -155,7 +156,7 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
   useCurrentUserPermissions: () => ({ isSuperAdmin: true, isLoading: false }),
 }));
 
-import { toast } from "@admin/components/ui";
+import { toast } from "@admin/components/ui/toaster";
 import { protectedApi } from "@admin/lib/api/protectedApi";
 import {
   getGlobalDateTimeConfig,
@@ -178,6 +179,7 @@ function item(
     critical?: boolean;
     fixed?: boolean;
     grouped?: number;
+    source?: Notice["source"];
   } = {}
 ): Notice {
   const link =
@@ -202,6 +204,7 @@ function item(
       options.grouped === undefined
         ? null
         : { key: "orders.example.com", count: options.grouped },
+    source: options.source ?? null,
   };
 }
 
@@ -451,6 +454,21 @@ describe("the Inbox popover", () => {
     expect(within(read).queryByTestId("inbox-unread-dot")).toBeNull();
   });
 
+  it("names a plugin's item by the plugin, as the admin labels it, not by its kind's key", async () => {
+    fill("for-you", [
+      item("n1", "Invoice 1001 was paid", {
+        kind: "acme-billing.invoice-paid",
+        hoursAgo: 3,
+        source: { plugin: "@acme/billing", label: "Billing" },
+      }),
+    ]);
+    renderInbox();
+    await openInbox();
+    const row = await screen.findByRole("link", { name: /Invoice 1001/ });
+    expect(row).toHaveTextContent("3h ago · Billing");
+    expect(row).not.toHaveTextContent("Acme billing");
+  });
+
   it.each([
     { tab: "For you", says: "Nothing for you right now." },
     { tab: "Alerts", says: "No alerts. Everything on the site is working." },
@@ -692,6 +710,46 @@ describe("the Inbox popover", () => {
       server.items["for-you"].find(entry => entry.id === "n2")?.readAt
     ).not.toBeNull();
   });
+
+  it.each([
+    ["followed", (link: HTMLElement) => fireEvent.click(link)],
+    [
+      "opened in a new browser tab with a middle click",
+      (link: HTMLElement) =>
+        fireEvent(
+          link,
+          new MouseEvent("auxclick", { bubbles: true, button: 1 })
+        ),
+    ],
+  ])(
+    "marks a webhook alert read when its endpoint action is %s, as its title would",
+    async (_how, follow) => {
+      fill("alerts", [
+        item("a1", "Webhook failing: Orders", {
+          kind: "webhooks.disabled",
+          link: "/admin/settings/webhooks/edit/ep-1",
+        }),
+        item("a2", "Email isn't sending."),
+      ]);
+      renderInbox();
+      const tabs = await openInbox();
+      fireEvent.mouseDown(within(tabs).getByRole("tab", { name: /Alerts/ }));
+      const action = await screen.findByRole("link", {
+        name: "Open the endpoint Orders",
+      });
+      // The control: shown, and listing it read nothing.
+      expect(unreadOnServer()).toBe(2);
+      follow(action);
+      await waitFor(() =>
+        expect(
+          server.items.alerts.find(entry => entry.id === "a1")?.readAt
+        ).not.toBeNull()
+      );
+      expect(
+        server.items.alerts.find(entry => entry.id === "a2")?.readAt
+      ).toBeNull();
+    }
+  );
 
   it("says so when a mark does not reach the server, and leaves the item as it was", async () => {
     fill("for-you", [item("n1", "One")]);
@@ -959,5 +1017,53 @@ describe("Inbox alerts", () => {
     renderInbox();
     await button("Inbox");
     expect(screen.queryByTestId("inbox-critical-mark")).toBeNull();
+  });
+
+  it("leads to the Inbox page from 'Open Inbox' at the popover's foot, closing it", async () => {
+    fill("for-you", [item("f1", "Spring launch was assigned to you")]);
+    renderInbox();
+    await openInbox();
+    const open = screen.getByRole("link", { name: "Open Inbox" });
+    expect(open).toHaveAttribute("href", "/admin/inbox");
+    fireEvent.click(open);
+    expect(vi.mocked(navigateTo)).toHaveBeenCalledWith("/admin/inbox");
+    await waitFor(() =>
+      expect(screen.queryByRole("tablist", { name: "Inbox" })).toBeNull()
+    );
+    // Following it read nothing.
+    expect(unreadOnServer()).toBe(1);
+  });
+
+  it("is a link to the Inbox page on a phone, where the Inbox is in the menu drawer", async () => {
+    const original = window.matchMedia;
+    window.matchMedia = (query: string) =>
+      ({
+        ...original(query),
+        // Only the phone's width matches, so the button knows it is one.
+        matches: query === "(max-width: 767px)",
+      }) as MediaQueryList;
+    try {
+      fill("for-you", [item("f1", "Spring launch was assigned to you")]);
+      renderInbox();
+      const link = await screen.findByRole("link", {
+        name: "Inbox, 1 unread",
+      });
+      expect(link).toHaveAttribute("href", "/admin/inbox");
+      expect(screen.queryByRole("button", { name: /^Inbox/ })).toBeNull();
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+
+  it("leads to the person's notification settings from 'Settings' at the popover's foot, closing it", async () => {
+    fill("for-you", [item("f1", "Spring launch was assigned to you")]);
+    renderInbox();
+    await openInbox();
+    const settings = screen.getByRole("link", { name: "Settings" });
+    expect(settings).toHaveAttribute("href", "/admin/account#notifications");
+    fireEvent.click(settings);
+    await waitFor(() =>
+      expect(screen.queryByRole("tablist", { name: "Inbox" })).toBeNull()
+    );
   });
 });

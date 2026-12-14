@@ -284,7 +284,7 @@ function endWithError(
   error: unknown
 ): never {
   if (!options.json) exitWithError(logger, error);
-  exitWithJsonError({ error: jsonError });
+  exitWithJsonError({ error: jsonError }, error);
 }
 
 /**

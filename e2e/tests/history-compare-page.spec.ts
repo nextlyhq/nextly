@@ -13,6 +13,7 @@ import { expect, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
+import { saveFromBar } from "./support/document-bar";
 import { test } from "./support/test";
 
 const ENTRIES = "/admin/api/collections/history-notes/entries";
@@ -60,7 +61,7 @@ test.describe("the comparison page", () => {
 
     // Compared with what is published instead: the address says so.
     await page
-      .getByRole("combobox", { name: "Compare with" })
+      .getByRole("combobox", { name: "Compare", exact: true })
       .selectOption("published");
     await expect(page).toHaveURL(/from=published/);
     await expect(
@@ -68,13 +69,16 @@ test.describe("the comparison page", () => {
     ).toBeVisible({ timeout: 30_000 });
 
     // Side by side, written to the address so a link opens it that way.
-    await comparison.getByRole("button", { name: "Side by side" }).click();
+    await comparison.getByRole("radio", { name: "Side by side" }).click();
     await expect(page).toHaveURL(/view=side/);
 
     await expectNoAxeViolations(page);
 
     // Restored in the editor, from its restore list, then saved.
-    await page.getByRole("button", { name: "Restore…" }).click();
+    // Named for the version it restores, as the page offers it.
+    await page
+      .getByRole("button", { name: `Restore version ${second}…` })
+      .click();
     const dialog = page.getByRole("alertdialog");
     await expect(
       dialog.getByText(`Restore from version ${second}`)
@@ -88,10 +92,9 @@ test.describe("the comparison page", () => {
         response.url().includes(`/entries/${id}`) &&
         response.request().method() === "PATCH"
     );
-    await page
-      .getByRole("banner")
-      .getByRole("button", { name: "Save changes", exact: true })
-      .click();
+    // Saved as an author saves, from the bar: the restored summary is kept
+    // as the note's draft, over the live note.
+    await saveFromBar(page);
     expect((await saved).ok()).toBe(true);
 
     // The save records where the summary came from.
@@ -100,15 +103,76 @@ test.describe("the comparison page", () => {
       items: { fieldSources?: Record<string, number> }[];
     };
     expect(items[0]?.fieldSources).toMatchObject({ summary: second });
-    // A note holds no draft: it embeds the localized SEO field group, and a
-    // document with a localized field group keeps no pending changes, so its
-    // leading action is "Save changes" and the write goes to the live note. It
-    // stays published, now holding the restored summary.
+
+    // Then published, which the bar's main button now leads with.
+    const published = page.waitForResponse(
+      response =>
+        response.url().includes(`/entries/${id}`) &&
+        ["PATCH", "POST"].includes(response.request().method())
+    );
+    await page
+      .getByRole("banner")
+      .getByRole("button", { name: "Publish changes", exact: true })
+      .click();
+    expect((await published).ok()).toBe(true);
+    // The note stays published, now holding the restored summary.
+    await expect
+      .poll(
+        async () =>
+          (
+            (await (await page.request.get(`${ENTRIES}/${id}`)).json()) as {
+              summary?: string;
+            }
+          ).summary
+      )
+      .toBe("published again");
     const live = await page.request.get(`${ENTRIES}/${id}`);
     // A read answers with the document itself.
     expect(await live.json()).toMatchObject({
       status: "published",
       summary: "published again",
     });
+  });
+
+  test("opened with no versions named, compares what is published with the current draft", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // A post: posts keep pending changes, so a save that names no status is
+    // held as a draft over the live post. Version 1 created, version 2
+    // published, versions 3 and 4 drafts over it.
+    const posts = "/admin/api/collections/posts/entries";
+    const stamp = Date.now();
+    const created = await page.request.post(posts, {
+      data: {
+        title: `Opening post ${stamp}`,
+        slug: `opening-post-${stamp}`,
+        excerpt: "first words",
+      },
+    });
+    expect(created.ok(), await created.text()).toBe(true);
+    const { item } = (await created.json()) as { item: { id: string } };
+    for (const data of [
+      { excerpt: "published words", status: "published" },
+      { excerpt: "a draft over it" },
+      { excerpt: "a second draft over it" },
+    ]) {
+      const saved = await page.request.patch(`${posts}/${item.id}`, {
+        data: { ...data, _overwrite: true },
+      });
+      expect(saved.ok(), await saved.text()).toBe(true);
+    }
+
+    await gotoAdmin(page, `/collections/posts/${item.id}/versions`);
+    const comparison = page.getByRole("region", { name: "Comparison" });
+    await expect(comparison).toBeVisible({ timeout: 30_000 });
+    // What is live against the current draft, not the last two drafts.
+    await expect(
+      comparison.getByText(/Compared with what is published \(version 2\)/)
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(
+      comparison.getByText("Changes from Version 2 to Version 4.")
+    ).toBeVisible();
+    await expectNoAxeViolations(page);
   });
 });

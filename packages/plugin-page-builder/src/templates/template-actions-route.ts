@@ -73,7 +73,11 @@ import { documentVersionOf, withVersionFrom } from "../document-version";
 import { titleFieldIn } from "../entries-route";
 import { emptyBlockDocument } from "../fields/blocks-document";
 import { listFieldsFrom } from "../fields/list-query-judgement";
-import { JUDGEMENT_CONTEXT, judgeInTransaction } from "../judged-writes";
+import {
+  JUDGEMENT_CONTEXT,
+  judgeInTransaction,
+  judgeUpdate,
+} from "../judged-writes";
 import { readingAsUser } from "../library-route";
 
 import {
@@ -901,21 +905,16 @@ async function publishTemplate(
     const drawn = stringOf(row[TEMPLATE_COLLECTION_FIELD]);
     const first =
       drawn === null ? false : !(await everPublished(templates, action.id));
-    const judged = await judgeInTransaction(
-      run => collections.withTransaction(run),
-      async (tx: PluginCollectionTransaction) => {
-        const written = await collections.updateEntryInTransaction(
-          tx,
-          templates,
-          action.id,
-          data,
-          { ...asCaller(ctx), context: { [JUDGEMENT_CONTEXT]: true } }
-        );
-        const reached =
-          drawn === null ? null : await reachedEntries(setup, drawn, first, tx);
-        return { written, reached };
-      }
-    );
+    // The real publish as a dry run, so it promotes the working draft as the
+    // publish does, with what it reaches read inside it.
+    const judged = await judgeUpdate(collections, {
+      collection: templates,
+      id: action.id,
+      data,
+      opts: asCaller(ctx),
+      within: async tx =>
+        drawn === null ? null : reachedEntries(setup, drawn, first, tx),
+    });
     if (judged.refusal !== null) {
       return dryRunAnswer(
         "publish-template",
@@ -924,27 +923,26 @@ async function publishTemplate(
         by
       );
     }
+    const written = recordOf(judged.written.item);
     const answer = dryRunAnswer(
       "publish-template",
-      summaryOf(judged.written.written.item, asked),
+      summaryOf(judged.written.item, asked),
       [],
       by
     );
-    if (drawn === null || judged.written.reached === null) return answer;
+    if (drawn === null || judged.written.judged === null) return answer;
     const publishing = await publishReachOf(ctx, {
       collection: drawn,
       first,
-      reached: judged.written.reached,
+      reached: judged.written.judged,
       // As the write left the template: a publish promotes its working
       // draft, whose address may differ from the live one.
       address: servedAddressOf(
         guard.declaredAddresses,
         drawn,
-        recordOf(judged.written.written.item)?.[TEMPLATE_ADDRESS_FIELD]
+        written?.[TEMPLATE_ADDRESS_FIELD]
       ),
-      storedAddress: storedAddressOf(
-        recordOf(judged.written.written.item)?.[TEMPLATE_ADDRESS_FIELD]
-      ),
+      storedAddress: storedAddressOf(written?.[TEMPLATE_ADDRESS_FIELD]),
     });
     return { ...answer, item: { ...answer.item, publishing } };
   }
@@ -1135,6 +1133,10 @@ async function dryRunAddress(
   by: TemplateActionResult["by"]
 ): Promise<ActionAnswer<TemplateActionResult>> {
   const collections = ctx.services.collections;
+  // The in-transaction update is exact here, unlike a publish's: a template
+  // holding unpublished changes is refused before this (`addressRefusals`),
+  // so there is no working draft for the real update to promote, and the
+  // address is no translated field. A publish is judged by `judgeUpdate`.
   const judged = await judgeInTransaction(
     run => collections.withTransaction(run),
     (tx: PluginCollectionTransaction) =>

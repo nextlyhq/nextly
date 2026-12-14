@@ -7,49 +7,22 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
+import { fakeInitContext } from "./__tests__/plugin-init-context";
 import { SITE_STYLE_ROUTE_PATH } from "./library-contract";
 import { pageBuilder } from "./plugin";
 
 /** The path the owner's spacing choice was saved through, before it went. */
 const REMOVED_ROUTE_PATH = "/site/style/spacing-mode";
 
-/** The parts of a plugin context `init` reaches for, with a logger to read. */
+/** The shared fake context, with a logger to read. */
 function initContext() {
   const warn = vi.fn();
+  const base = fakeInitContext();
   return {
     warn,
-    context: {
-      self: {
-        collections: {},
-        singles: {},
-        name: "@nextlyhq/plugin-page-builder",
-      },
-      hooks: {
-        on: vi.fn(),
-        off: vi.fn(),
-        onBeforeOperation: vi.fn(),
-        offBeforeOperation: vi.fn(),
-        onInTransaction: vi.fn(),
-        offInTransaction: vi.fn(),
-        onCollectionDelete: vi.fn(),
-      },
-      services: {
-        collections: { getCollection: vi.fn(async () => ({})) },
-        plugins: {},
-      },
-      config: {},
-      logger: { error: vi.fn(), warn, info: vi.fn(), debug: vi.fn() },
-      dialect: "sqlite",
-      db: { select: () => emptyRead, table: () => ({}) },
-    },
+    context: { ...base, logger: { ...base.logger, warn } },
   };
 }
-
-/** A read of the plugin's table, however it is narrowed: no rows. */
-const emptyRead = {
-  all: async () => [],
-  where: () => emptyRead,
-};
 
 /** The warnings `init` logged that name the removed option. */
 async function spacingWarnings(siteStyle: unknown): Promise<unknown[]> {

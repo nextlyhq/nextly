@@ -34,7 +34,11 @@ declare const cli: ToolsUsageSession<"cli">;
 declare const site: SiteUsageSession;
 
 // The CLI's own session takes its event, and not the installer's.
-cli.capture("command_run", { command: "migrate", alias: false, role: "none" });
+cli.capture("command_run", {
+  command: "migrate",
+  alias: false,
+  environment: "none",
+});
 // @ts-expect-error TS2345
 cli.capture("install_started", { from: "home", terminal: true });
 
@@ -63,7 +67,7 @@ holds<Same<Exclude<ErrorCode, (typeof INSTALL_ERROR_CODES)[number]>, never>>();
 tools.capture("command_run", {
   command: "schema pull",
   alias: false,
-  role: "local",
+  environment: "local",
   exit_code: 0,
   duration_ms: 1200,
 });
@@ -94,14 +98,14 @@ tools.capture("first_page_published", {});
 site.capture("command_run", {
   command: "schema pull",
   alias: false,
-  role: "none",
+  environment: "none",
 });
 
 // A property the event does not list: the old flag count.
 tools.capture("command_run", {
   command: "dev",
   alias: false,
-  role: "none",
+  environment: "none",
   // @ts-expect-error TS2353
   flags_count: 2,
 });
@@ -110,7 +114,7 @@ tools.capture("command_run", {
 tools.capture("command_run", {
   command: "dev",
   alias: false,
-  role: "none",
+  environment: "none",
   // @ts-expect-error TS2353
   project_id: "abc",
 });
@@ -119,24 +123,28 @@ tools.capture("command_run", {
 tools.capture("command_run", {
   command: "dev",
   alias: false,
-  role: "none",
+  environment: "none",
   // @ts-expect-error TS2353
   source: "site",
 });
 
 // A required property left out.
 // @ts-expect-error TS2345
-tools.capture("command_run", { command: "dev", role: "none" });
+tools.capture("command_run", { command: "dev", environment: "none" });
 
-// A role that is not on the list.
-// @ts-expect-error TS2322
-tools.capture("command_run", { command: "dev", alias: false, role: "prod" });
+// An environment that is not on the list, the old preview role among them.
+tools.capture("command_run", {
+  command: "dev",
+  alias: false,
+  // @ts-expect-error TS2322
+  environment: "preview",
+});
 
 // An exit code that is not on the list.
 tools.capture("command_run", {
   command: "dev",
   alias: false,
-  role: "none",
+  environment: "none",
   // @ts-expect-error TS2322
   exit_code: 7,
 });

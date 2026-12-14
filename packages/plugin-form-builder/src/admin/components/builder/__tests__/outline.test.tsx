@@ -176,6 +176,19 @@ describe("the outline of fields", () => {
     );
   });
 
+  // On a phone the row hides its text's last span, meant to be the badges.
+  // If the shared row put another part last, a phone would lose that part
+  // (the label, or the type and name) instead, so the order is held here.
+  it("keeps the badges as the last span of a row's text", async () => {
+    view();
+    await screen.findByRole("list", { name: "Form fields" });
+    const last = row("Topic")!.lastElementChild;
+    expect(last?.tagName).toBe("SPAN");
+    expect(last).toHaveTextContent("Required");
+    expect(last).not.toHaveTextContent("Topic");
+    expect(last).not.toHaveTextContent("Dropdown");
+  });
+
   it("adds a field below a row with /", async () => {
     const { user, savedNames } = view();
     await screen.findByRole("list", { name: "Form fields" });
@@ -227,14 +240,18 @@ describe("the outline of fields", () => {
     await user.click(row("Email")!);
     expect(screen.getByText(SAVED_NAME_REASON)).toBeInTheDocument();
     // Fixed, not merely explained: the input takes no edit.
-    expect(screen.getByRole("textbox", { name: "Name" })).toBeDisabled();
+    expect(
+      screen.getByRole("textbox", { name: /^Name in the database and API/ })
+    ).toBeDisabled();
 
     await user.click(screen.getByRole("button", { name: "Add field" }));
     await pickPhone(user, "Mobile");
     // The new field's settings are open, with no reason given, and its name
     // can still be changed.
     expect(screen.queryByText(SAVED_NAME_REASON)).toBeNull();
-    expect(screen.getByRole("textbox", { name: "Name" })).toBeEnabled();
+    expect(
+      screen.getByRole("textbox", { name: /^Name in the database and API/ })
+    ).toBeEnabled();
   });
 });
 
@@ -285,7 +302,9 @@ describe("a rename across a trip away from the Builder", () => {
     });
     const user = userEvent.setup();
     await user.click(row("Email")!);
-    await user.clear(screen.getByRole("textbox", { name: "Name" }));
+    await user.clear(
+      screen.getByRole("textbox", { name: /^Name in the database and API/ })
+    );
 
     // Another page of the editor, then back: the list is drawn again.
     act(() => show(false));
@@ -293,11 +312,15 @@ describe("a rename across a trip away from the Builder", () => {
 
     // The selection is the provider's, so the field's settings may still be
     // open; open them if not.
-    if (screen.queryByRole("textbox", { name: "Name" }) === null) {
+    if (
+      screen.queryByRole("textbox", {
+        name: /^Name in the database and API/,
+      }) === null
+    ) {
       await user.click(row("Email")!);
     }
     await user.type(
-      screen.getByRole("textbox", { name: "Name" }),
+      screen.getByRole("textbox", { name: /^Name in the database and API/ }),
       "work_email"
     );
 

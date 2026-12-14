@@ -32,11 +32,11 @@ import { commandText } from "./workflow-context.mjs";
  * workflow file and to the job's `needs`.
  */
 export const ADVISORY = {
-  e2e: "Browser tests",
+  e2e: "Browser tests part",
   "e2e-production": "Production browser tests",
   "dev-reload": "Dev reload applies a saved schema edit",
   "cache-components": "Playground builds and serves under Cache Components",
-  "e2e-cache-components-off": "Browser tests (Cache Components off)",
+  "e2e-cache-components-off": "Browser tests, Cache Components off",
   "scaffold-smoke": "Scaffold smoke",
   "dev-script-smoke": "Dev script starts every watcher",
   "scaffold-build-scope": "Decide whether this commit can affect a scaffold",

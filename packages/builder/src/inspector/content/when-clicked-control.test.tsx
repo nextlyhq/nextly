@@ -22,7 +22,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { image } from "@nextlyhq/blocks-react/blocks";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { InspectorPanel } from "../inspector-panel";
 
 beforeAll(() => {

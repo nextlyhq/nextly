@@ -37,8 +37,10 @@ import type { CompanionSchema } from "../../i18n/runtime/companion-io";
 import type {
   PreparedCollectionSave,
   BuilderSaveSetup,
+  CollectionSave,
   CollectionSaveDeps,
 } from "../../schema/builder-save/collection-save";
+import type { PendingCreateJournal } from "../../schema/builder-save/file-road-journal";
 import { partWayPush } from "../../schema/builder-save/landing-push";
 import { renamedFieldsOf } from "../../schema/builder-save/schema-change-save";
 import {
@@ -83,6 +85,8 @@ interface DeletedCollectionRow {
  */
 const loadCollectionSave = () =>
   import("../../schema/builder-save/collection-save");
+const loadFileRoadJournal = () =>
+  import("../../schema/builder-save/file-road-journal");
 
 /**
  * The schema pipeline that applies a collection's change (the push, its
@@ -460,6 +464,8 @@ export class CollectionMetadataService extends BaseService {
      */
     hooks?: StoredHookConfig[];
     createdBy?: string;
+    /** The review workflow the collection names, by slug; absent means none. */
+    workflow?: string;
   }): Promise<MetadataServiceResult> {
     // Every collection create reaches this point (the Builder, the root-exported
     // CollectionService and plugins' ctx.services), so the address is judged here, before any
@@ -472,7 +478,7 @@ export class CollectionMetadataService extends BaseService {
     // rename the tables this create is checked against and built beside. Refused at once, and
     // thrown rather than returned as a result, so every caller answers it as the same
     // SERVICE_UNAVAILABLE with the editor's message.
-    return withSchemaChangeExcluded(
+    const result = await withSchemaChangeExcluded(
       {
         adapter: this.adapter,
         logger: this.logger,
@@ -482,8 +488,20 @@ export class CollectionMetadataService extends BaseService {
         // registry row, and must not create the lock table on a role without DDL rights.
         issuesDdl: this.isDevelopment(),
       },
-      () => this.createCollectionExcluded(data)
+      // The create's journal row, once its file has run, is recorded on every way out of it.
+      // The workflow it names takes effect in this process, for every caller of this service, in
+      // the same critical section as the write: refreshes serialize with saves, so an older one
+      // never publishes over a newer save's.
+      async () => {
+        const { withCreateJournal } = await loadFileRoadJournal();
+        const created = await withCreateJournal(journal =>
+          this.createCollectionExcluded(data, journal)
+        );
+        await workflowsFollowSave(created, data, data.name.toLowerCase());
+        return created;
+      }
     );
+    return result;
   }
 
   /**
@@ -492,7 +510,10 @@ export class CollectionMetadataService extends BaseService {
    * DDL in development and keep its file, as before the writer. A refusal or
    * failure comes back as the result the caller returns.
    */
-  private async writeCreate(artifacts: CollectionArtifacts): Promise<{
+  private async writeCreate(
+    artifacts: CollectionArtifacts,
+    journal: PendingCreateJournal
+  ): Promise<{
     refused?: MetadataServiceResult;
     /** Whether the migration that ran wrote the registry row already. */
     rowWritten: boolean;
@@ -507,14 +528,25 @@ export class CollectionMetadataService extends BaseService {
           artifacts.metadata.fields
         );
         const { writeCollectionSave } = await loadCollectionSave();
-        await writeCollectionSave(deps, {
+        const save: CollectionSave = {
           slug: artifacts.metadata.slug,
           previous: null,
           entity: artifacts.manifestEntity,
           change: "create",
           junctions: relations.junctions,
           keys: relations.keys,
+        };
+        // The create's journal row is this service's to write, once its check of the table has
+        // decided how the create went.
+        const written = await writeCollectionSave(deps, save, {
+          journal: "caller",
         });
+        // Held from here: the file has run and committed, so every way out records the row.
+        journal.hold(
+          written.journalEvent === undefined
+            ? undefined
+            : { adapter: deps.adapter, save, event: written.journalEvent }
+        );
         return { rowWritten: this.isDevelopment() };
       } catch (error: unknown) {
         const refused = errorToMetadataResult(
@@ -885,7 +917,8 @@ export class CollectionMetadataService extends BaseService {
   }
 
   private async createCollectionExcluded(
-    data: Parameters<CollectionMetadataService["createCollection"]>[0]
+    data: Parameters<CollectionMetadataService["createCollection"]>[0],
+    journal: PendingCreateJournal
   ): Promise<MetadataServiceResult> {
     // Against the addresses as they stand now that the lock is held, so a collection or Single
     // registered while this request waited is not built over.
@@ -938,9 +971,11 @@ export class CollectionMetadataService extends BaseService {
       // The definition, then the migration `migrate:create` would write for
       // this collection and, in development, that file run as `nextly migrate`
       // runs it (`writeCollectionSave`).
-      const write = await this.writeCreate(artifacts);
+      const write = await this.writeCreate(artifacts, journal);
       if (write.refused !== undefined) return write.refused;
 
+      // Why the create failed after its file ran, where it did: its journal row's reason.
+      let problem: string | undefined;
       if (this.isDevelopment()) {
         try {
           // Applied only when the table holds every requested column as the type asked for: a
@@ -970,15 +1005,13 @@ export class CollectionMetadataService extends BaseService {
             );
           } else {
             artifacts.metadata.migrationStatus = "failed";
-            this.logger.error(
-              `Table "${artifacts.tableName}" was not created as requested: ${leftOut}`
-            );
+            problem = `Table "${artifacts.tableName}" was not created as requested: ${leftOut}`;
+            this.logger.error(problem);
           }
         } catch (migrationError: unknown) {
           artifacts.metadata.migrationStatus = "failed";
-          this.logger.error(
-            `Migration execution failed: ${migrationError instanceof Error ? migrationError.message : String(migrationError)}`
-          );
+          problem = `Migration execution failed: ${migrationError instanceof Error ? migrationError.message : String(migrationError)}`;
+          this.logger.error(problem);
         }
       }
 
@@ -1003,6 +1036,8 @@ export class CollectionMetadataService extends BaseService {
             : this.collectionService.registerCollection(artifacts.metadata)
         );
       } catch (dbError: unknown) {
+        // Answered as a result, not thrown: the row is recorded failed here.
+        await journal.recordThrown(dbError);
         return errorToMetadataResult(
           dbError,
           {
@@ -1012,6 +1047,10 @@ export class CollectionMetadataService extends BaseService {
           this.dialect
         );
       }
+
+      // The journal's row of a create whose file ran here, now that its status is recorded: one
+      // row, done or failed with the reason, never "done" for a create recorded as failed.
+      await journal.record(artifacts.metadata.migrationStatus, problem);
 
       // Auto-seed CRUD permissions for the new collection
       await this.seedPermissionsForCollection(artifacts.metadata.slug);
@@ -1025,6 +1064,8 @@ export class CollectionMetadataService extends BaseService {
         data: collection,
       };
     } catch (error: unknown) {
+      // A failure after the create's file ran, answered as a result: its row is recorded failed.
+      await journal.recordThrown(error);
       // Validation or file-system errors keep the legacy 400 status. DB errors
       // bubbling up here (rare — most are caught at the inner try/catch) are
       // routed through fromDatabaseError so we never echo driver text.
@@ -1298,11 +1339,13 @@ export class CollectionMetadataService extends BaseService {
        * off every entry.
        */
       hooks?: StoredHookConfig[];
+      /** The review workflow it names, by slug; null removes it, undefined leaves it. */
+      workflow?: string | null;
     }
   ): Promise<MetadataServiceResult> {
     // The whole update holds the schema lock, from the registry read the update is generated from
     // to the registry write, so a storage migration cannot move the table between them.
-    return withSchemaChangeExcluded(
+    const result = await withSchemaChangeExcluded(
       {
         adapter: this.adapter,
         logger: this.logger,
@@ -1312,8 +1355,16 @@ export class CollectionMetadataService extends BaseService {
         // option change writes the registry row alone.
         issuesDdl: collectionSaveIssuesDdl(body, this.isDevelopment()),
       },
-      () => this.updateCollectionExcluded(params, body)
+      // A change to its workflow, or to what the workflow needs, takes effect in this process, for
+      // every caller of this service, in the same critical section as the write: refreshes
+      // serialize with saves, so an older one never publishes over a newer save's.
+      async () => {
+        const updated = await this.updateCollectionExcluded(params, body);
+        await workflowsFollowSave(updated, body, params.collectionName);
+        return updated;
+      }
     );
+    return result;
   }
 
   /** The save, once the schema lock is held. */
@@ -2449,5 +2500,30 @@ function noticingDdl<A extends object>(adapter: A, onDdl: () => void): A {
         return Reflect.apply(value, target, [statement, ...rest]);
       };
     },
+  });
+}
+
+/**
+ * After a collection save this service made, its workflow takes effect in this process
+ * (`refreshAfterBuilderSave`): the one place every collection create and update reaches, the
+ * Builder's, the exported services' and plugins' alike, so none has to ask for it and none asks
+ * twice. Called holding the save's schema lock. Nothing where the save was refused.
+ */
+async function workflowsFollowSave(
+  result: MetadataServiceResult,
+  body: { workflow?: string | null },
+  slug: string
+): Promise<void> {
+  if (!result.success) return;
+  const saved = result.data;
+  await (
+    await import("../../dynamic-collections/services/builder-workflow-refresh")
+  ).refreshAfterBuilderSave(body, {
+    kind: "collection",
+    slug,
+    workflow:
+      saved !== null && !Array.isArray(saved)
+        ? (saved as { workflow?: unknown }).workflow
+        : undefined,
   });
 }

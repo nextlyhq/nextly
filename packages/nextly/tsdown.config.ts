@@ -177,6 +177,7 @@ const clientEntries = [
   // uses them from builds SQL — so a client reaching the list through it would
   // reach the ORM, and one writing its own copy would drift from the server.
   "src/domains/i18n/translation-filter-states.ts",
+  "src/domains/i18n/translation-queue-states.ts",
   // The keys a filter may carry only at its top level, as their own entry. The
   // admin keeps exactly these at the top level beside its own filters, and the
   // module the server judges them in imports the shape check's graph -- so a

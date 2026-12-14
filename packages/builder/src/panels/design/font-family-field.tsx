@@ -43,7 +43,7 @@ import {
   FONT_PICK_WORDS,
   FONT_ROLE_WORDS,
   fontRoleNamed,
-} from "../../editor-words";
+} from "../../glossary/editor-words";
 import { InheritedValue } from "../../inspector/style-inspector/inherited-value";
 import { BuilderPopoverContent } from "../../popups/builder-popover";
 import { variableFor, type SiteVariable } from "../../styles/style-colour";

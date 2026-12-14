@@ -35,8 +35,11 @@ A type made in the Visual Schema Builder has no `publicAddress` of its own. A pl
 
 For a type with neither, `publicAddressOf` answers that it has no address.
 
-A Page Builder page set as the site's homepage is served at `/` by the Page Builder's
-own address store, not by `publicAddress`: see [Homepage](/docs/page-builder/home-page).
+### A plugin's collection of pages
+
+A plugin's own collections are not pages of the site, so they have no address. The exception is a collection the plugin marks as holding the site's content (`siteContent: true`) and gives a `publicAddress` in its declaration. Nextly then treats it like a collection you declared yourself. Its entries have addresses, saves keep them unique, and the SEO plugin lists them in the sitemap and names them as canonical. The [Page Builder](/docs/page-builder)'s `pages` collection is one: its address is the plugin's `pagePreviewPath`, or `/{slug}` when you set none. A `pagePreviewPath` that can't be a public address, such as `/{slug}.html` (a placeholder must be a whole segment), still serves your pages, but they're left out of the sitemap and get no canonical link. The start warns once, and a template like `/{slug}` lists them.
+
+Such a plugin can also choose one of its entries as the site's homepage, served at each language's home root: `/` for a site in one language, and otherwise `/<locale>`, or `/` for a language your [language addresses](/docs/localization#each-languages-address) serve without a prefix. Then `publicAddressOf` answers the root for that entry rather than its own address, and the sitemap and its canonical link name the root too. The Page Builder's chosen [homepage](/docs/page-builder/home-page) is served this way. See [Choosing the home root](/docs/plugins/public-addresses#choosing-the-home-root).
 
 ## Reading an address (`@experimental`)
 
@@ -54,11 +57,13 @@ const address = await publicAddressOf(
 // { status: "resolved", path: "/blog/hello" }
 ```
 
-| `status` | Meaning |
-|---|---|
-| `"resolved"` | The entry is served at `path`. |
-| `"none"` | The type has no public address. |
+| `status`        | Meaning                                                                                   |
+| --------------- | ----------------------------------------------------------------------------------------- |
+| `"resolved"`    | The entry is served at `path`.                                                            |
+| `"none"`        | The type has no public address.                                                           |
 | `"unavailable"` | The type has one, but this entry has no value yet to fill it with, such as an empty slug. |
+
+To read many entries of one type, as a sitemap does, ask `publicAddressesOf(type, entries, locale)` (`@experimental`). It answers each entry as `publicAddressOf` would, in order, and reads what they share once rather than once per entry.
 
 `typesWithoutAddress()` lists the site's collections and Singles that have no address yet. A plugin's own types and Nextly's system types are never listed.
 

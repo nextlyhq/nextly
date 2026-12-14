@@ -1,4 +1,4 @@
-import type { JSX } from "react";
+import { lazy, Suspense, type JSX } from "react";
 
 import { DynamicPluginNav } from "@admin/components/features/dashboard/DynamicPluginNav";
 import { DynamicPluginSectionItems } from "@admin/components/features/dashboard/DynamicPluginSectionItems";
@@ -14,7 +14,7 @@ import { CHANGE_SETTINGS } from "@admin/lib/permissions/system-policy";
 import { cn } from "@admin/lib/utils";
 import type { ApiCollection } from "@admin/types/entities";
 
-import { BuildersPanel } from "./BuildersPanel";
+import { BuildersPanelLoading } from "./BuildersPanelLoading";
 import { ContentPanel } from "./ContentPanel";
 import { isContentSection } from "./lib/content-rail";
 import {
@@ -27,6 +27,15 @@ import { SidebarSearch } from "./SidebarSearch";
 import { StandalonePanelItems } from "./StandalonePanelItems";
 
 import { SidebarMenu, SidebarMenuItem, SidebarMenuButton } from "./index";
+
+/**
+ * The Builders panel, loaded when the Builders rail is first opened: only
+ * the Schema Builder's people use it, so the shell every page loads does not
+ * carry it. Its placeholder is the panel's own frame, so nothing moves.
+ */
+const BuildersPanel = lazy(() =>
+  import("./BuildersPanel").then(module => ({ default: module.BuildersPanel }))
+);
 
 interface SubSidebarContentProps {
   selectedMain: MainMenuCategory;
@@ -262,11 +271,13 @@ export function SubSidebarContent({
   // The Builders panel: every entity the Builder can open, by kind.
   if (selectedMain === "builders") {
     return (
-      <BuildersPanel
-        isActive={isActive}
-        hasPermission={hasPermission}
-        showBuilder={showBuilder}
-      />
+      <Suspense fallback={<BuildersPanelLoading />}>
+        <BuildersPanel
+          isActive={isActive}
+          hasPermission={hasPermission}
+          showBuilder={showBuilder}
+        />
+      </Suspense>
     );
   }
 

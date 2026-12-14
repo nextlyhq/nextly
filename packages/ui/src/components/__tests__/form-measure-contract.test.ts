@@ -310,14 +310,13 @@ describe("converted form pages do not set their own measure", () => {
   });
 
   it("finds the form bodies, including the ones this change converted", () => {
-    // Two named explicitly because they were the derivation's own evidence:
-    // both lost their `FormLayout` here and neither appeared in the fixed list
-    // this replaced, so a competing wrapper in either would have gone unseen.
+    // The settings page is named explicitly because it was the derivation's
+    // own evidence: it lost its `FormLayout` and appeared in no fixed list, so
+    // a competing wrapper in it would have gone unseen.
     const population = formBodies();
 
     expect(population.length).toBeGreaterThan(8);
     for (const path of [
-      "packages/admin/src/components/features/settings/UserFieldForm/UserFieldForm.tsx",
       "packages/admin/src/pages/dashboard/settings/index.tsx",
       "packages/admin/src/components/features/webhooks/WebhookForm.tsx",
       // The form editor's Settings page: its sections, each a `FormSection`,

@@ -391,7 +391,8 @@ test.describe("where a clicked block lands", () => {
     await select(page, HERO);
     await openAdd(page);
     await combobox.fill(title);
-    await tile(page, title).click();
+    // A component's tile is named with the Linked mark it draws.
+    await tile(page, `${title}, Linked`).click();
     await announced(page, `${title} added inside Hero, at the end`);
     await expect.poll(() => heroChildren(page)).toBe(2);
 

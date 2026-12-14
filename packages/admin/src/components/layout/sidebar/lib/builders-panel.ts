@@ -7,11 +7,11 @@
  * @module components/layout/sidebar/lib/builders-panel
  */
 import { ROUTES, buildRoute } from "@admin/constants/routes";
-import { matchesSearch } from "@admin/pages/dashboard/collection/components/entity-list/entity-list-columns";
 import {
   groupByPlugin,
+  matchesSearch,
   type PluginEntityKind,
-} from "@admin/pages/dashboard/collection/components/entity-list/PluginEntitySections";
+} from "@admin/lib/entity-lists";
 import type { PluginMetadata } from "@admin/types/branding";
 
 /** One entity the panel lists, and the editor it opens. */

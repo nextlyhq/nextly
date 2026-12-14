@@ -8,6 +8,8 @@
  * hidden, for a CSS `:target` rule to show. A provider's form is drawn the
  * same way (`form.provider.test.tsx`).
  */
+import { readFileSync } from "node:fs";
+
 import type { BlockDocument, BlockNode } from "@nextlyhq/blocks-engine";
 import {
   blockPartClassName,
@@ -39,7 +41,7 @@ import {
   FORM_SENT_MESSAGE,
   type FormProps,
 } from "./form";
-import { FORM_RESULT_CSS } from "./form-draw";
+import { FORM_RESULT_CSS, FORM_WHOLE_ROW_TYPES, formRows } from "./form-draw";
 
 /** A receiver to post to, as a published page's route gives one. */
 const FORMS: PageForms = {
@@ -813,6 +815,45 @@ describe("what a stored form can hold", () => {
   it("labels a field that has no label with the name it sends under", async () => {
     expect(await html({ fields: [{ name: "phone" }] })).toContain(
       '<label for="n1-field-0">phone</label>'
+    );
+  });
+});
+
+/** The shared table of width cases, read by path as every surface's test reads it. */
+interface WidthCases {
+  wholeRowTypes: string[];
+  cases: Array<{
+    name: string;
+    fields: Array<{ type: string; width?: string }>;
+    rows: number[][];
+  }>;
+}
+const widthCases = JSON.parse(
+  readFileSync(
+    new URL(
+      "../../../admin/src/lib/forms/field-width-cases.json",
+      import.meta.url
+    ),
+    "utf8"
+  )
+) as WidthCases;
+
+describe("the shared table of width cases, in the Form block", () => {
+  it("has cases to run", () => {
+    expect(widthCases.cases.length).toBeGreaterThan(10);
+  });
+
+  it.each(widthCases.cases.map(c => [c.name, c] as const))("%s", (_name, c) => {
+    const rows = formRows(
+      c.fields.map((field, index) => ({ ...field, index })),
+      field => field
+    ).map(row => row.map(field => field.index));
+    expect(rows).toEqual(c.rows);
+  });
+
+  it("names the same whole-row types the rule keeps", () => {
+    expect([...FORM_WHOLE_ROW_TYPES].sort()).toEqual(
+      [...widthCases.wholeRowTypes].sort()
     );
   });
 });

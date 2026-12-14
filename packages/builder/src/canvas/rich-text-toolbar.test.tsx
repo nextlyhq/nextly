@@ -38,7 +38,7 @@ import {
   BlockActionsContext,
   type BlockActions,
 } from "../shell/block-actions-context";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { CANVAS_ROOT_CLASS } from "../shell-state";
 
 import { FORMAT_BAR_WORDS, FormatBar } from "./format-bar";

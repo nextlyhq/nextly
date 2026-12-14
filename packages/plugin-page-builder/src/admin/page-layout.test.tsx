@@ -10,6 +10,7 @@ import {
   render,
   renderHook,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -109,12 +110,13 @@ import {
   usePageLayoutAsk,
   usePageLayoutRegions,
   usePageLayoutSettings,
+  useSavedPageLayoutAsk,
   useUnsavedPageChoice,
 } from "./page-layout";
 import { useComponentFacts } from "./component-facts-client";
-import { DocumentSettingsPanel } from "./editor/document-settings-panel";
-import { withBuilderSets } from "./editor/editor-inspector";
-import { ManageSetsContext } from "./editor/manage-sets";
+import { DocumentSettingsPanel } from "./editor/page-settings/document-settings-panel";
+import { withBuilderSets } from "./editor/inspector/editor-inspector";
+import { ManageSetsContext } from "./editor/header-footer/manage-sets";
 
 const read = vi.mocked(usePluginRoute);
 const identity = vi.mocked(useDocumentIdentity);
@@ -1163,6 +1165,62 @@ describe("what a publish asks about the page's Layout", () => {
   });
 });
 
+describe("what a publish of the stored parts asks about the page's Layout", () => {
+  it("asks about the Layout stored, not one chosen since and unsaved", async () => {
+    const { result } = renderHook(() => {
+      const form = useForm({
+        defaultValues: { layout: "landing", noHeaderFooter: false },
+      });
+      return { form, ask: useSavedPageLayoutAsk(form.control) };
+    });
+    act(() => {
+      result.current.form.setValue("layout", "main", { shouldDirty: true });
+    });
+
+    await waitFor(() =>
+      expect(result.current.form.getValues("layout")).toBe("main")
+    );
+    expect(result.current.ask).toEqual({
+      layout: "landing",
+      siteDefault: false,
+    });
+  });
+
+  it("asks about a page's Layout drawn outside its editor, from the page it is told of", async () => {
+    // A dialog beside the editor, where no document is in context.
+    identity.mockImplementation(() => null);
+    const { result } = renderHook(() => {
+      const form = useForm({
+        defaultValues: { layout: "landing", noHeaderFooter: false },
+      });
+      return useSavedPageLayoutAsk(form.control, {
+        kind: "collection",
+        slug: "pages",
+      });
+    });
+
+    await waitFor(() =>
+      expect(result.current).toEqual({ layout: "landing", siteDefault: false })
+    );
+  });
+
+  it("asks about the Layout as saved once the form is reset to what was stored", async () => {
+    const { result } = renderHook(() => {
+      const form = useForm({
+        defaultValues: { layout: "landing", noHeaderFooter: false },
+      });
+      return { form, ask: useSavedPageLayoutAsk(form.control) };
+    });
+    act(() => {
+      result.current.form.reset({ layout: "main", noHeaderFooter: false });
+    });
+
+    await waitFor(() =>
+      expect(result.current.ask).toEqual({ layout: "main", siteDefault: false })
+    );
+  });
+});
+
 describe("the default's empty areas, where the canvas draws its band", () => {
   function emptyFor(defaults: FieldValues) {
     return renderHook(() => {
@@ -1206,6 +1264,85 @@ describe("the default's empty areas, where the canvas draws its band", () => {
       meta: { ...choices.meta, defaultLayout: null },
     });
     expect(emptyFor({ layout: null, noHeaderFooter: false })).toEqual([]);
+  });
+});
+
+describe("a Single in the builder", () => {
+  /** The Single's form, its own fields named as a page's picker and switch. */
+  const own = { layout: "landing", noHeaderFooter: true };
+
+  beforeEach(() => {
+    answering(choices);
+    identity.mockImplementation(() => ({
+      kind: "single",
+      slug: "landing-page",
+    }));
+  });
+  afterEach(() => {
+    clientConfig = undefined;
+  });
+
+  function drawn(defaults: FieldValues = own) {
+    return renderHook(() => {
+      const form = useForm({ defaultValues: defaults });
+      return usePageLayoutRegions(form.control, null);
+    }).result.current;
+  }
+
+  it("draws the site default around it, whatever its own fields hold", () => {
+    const { canvas, cards, followsDefault } = drawn();
+    expect(canvas.map(region => region.label)).toEqual([
+      "Site header, from the site default",
+    ]);
+    expect(cards.map(card => [card.setId, card.isDefault])).toEqual([
+      ["main", true],
+    ]);
+    expect(followsDefault).toBe(true);
+    // Asked for the default alone: nothing the Single holds is selected.
+    expect(choicePaths().every(path => !path.includes("selected="))).toBe(true);
+  });
+
+  it("names the area the default leaves empty, as a page that follows it does", () => {
+    // Main fills the header only, so the footer gets the band a page that
+    // follows the default gets: the site has no footer, and this is where
+    // an author learns it.
+    expect(drawn().empty).toEqual([
+      { area: "footer", setId: "main", setTitle: "Main" },
+    ]);
+  });
+
+  it("marks its cards as a Single's, which a page's are not", () => {
+    expect(drawn().cards.map(card => card.single)).toEqual([true]);
+    identity.mockImplementation(() => ({ kind: "collection", slug: "pages" }));
+    expect(
+      drawn({ layout: null, noHeaderFooter: false }).cards.map(
+        card => card.single
+      )
+    ).toEqual([undefined]);
+  });
+
+  it("offers no header & footer menu and no Settings section", () => {
+    renderPicker(own);
+    expect(
+      screen.queryByRole("combobox", { name: "Header & footer" })
+    ).toBeNull();
+    function Section() {
+      const form = useForm({ defaultValues: own });
+      return <>{usePageLayoutSettings(form.control)}</>;
+    }
+    const { container } = render(<Section />);
+    expect(container.textContent).toBe("");
+  });
+
+  it("draws nothing where the site draws its header and footer in code", () => {
+    clientConfig = { siteHeaderFooter: "code" };
+    expect(drawn().canvas).toEqual([]);
+  });
+
+  it("draws nothing for a collection's entry that is not a page", () => {
+    formCollection = "campaigns";
+    answering(choices);
+    expect(drawn().canvas).toEqual([]);
   });
 });
 
@@ -1280,7 +1417,7 @@ describe("the menu on a site with one header & footer", () => {
 
   it("makes the page its own header named after it, chooses it and starts editing its header in place", async () => {
     answering(oneSet(true));
-    const asks = await import("./editor/region-edit-asks");
+    const asks = await import("./editor/header-footer/region-edit-asks");
     renderInBuilder();
     await choose("Use a different header on this page");
     await vi.waitFor(() =>
@@ -1289,7 +1426,9 @@ describe("the menu on a site with one header & footer", () => {
     expect(ownHeaderWrites.makeOwnHeader).toHaveBeenCalledWith("Pricing");
     // The edit waits for the canvas to draw the new header & footer.
     const edited = vi.fn();
-    const { useRegionAsks } = await import("./editor/region-editing");
+    const { useRegionAsks } = await import(
+      "./editor/header-footer/region-editing"
+    );
     renderHook(() =>
       useRegionAsks({
         cards: [
@@ -1443,7 +1582,7 @@ describe("the menu on a site with one header & footer", () => {
     const options = toasts.success.mock.calls[0]?.[1] as {
       action: { onClick: (event: { preventDefault: () => void }) => void };
     };
-    const asks = await import("./editor/region-edit-asks");
+    const asks = await import("./editor/header-footer/region-edit-asks");
     asks.setEditedRegionSet("own");
     const preventDefault = vi.fn();
     await act(async () => {

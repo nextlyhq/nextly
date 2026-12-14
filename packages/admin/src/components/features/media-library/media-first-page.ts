@@ -12,6 +12,8 @@
 import { mediaActiveFolderId } from "@admin/context/providers/media-active-folder";
 import { mediaListKey } from "@admin/hooks/queries/useMedia";
 import { adminQueryClient } from "@admin/lib/api/admin-query-client";
+import { isApiError } from "@admin/lib/api/parseApiError";
+import { shouldRetryQuery } from "@admin/lib/api/query-retry";
 import { fetchMedia, fetchMediaOnce } from "@admin/services/mediaApi";
 import type { MediaListResponse, MediaParams } from "@admin/types/media";
 
@@ -49,11 +51,15 @@ export function mediaFirstPageParams(): MediaParams {
  *
  * It is sent as is (`fetchMediaOnce`): the admin may not yet know whether the
  * browser is signed in, and a refusal must not move the visitor to the sign-in
- * page ahead of the route's guard. Refused once the screen is reading the
- * entry, it is asked again as the screen asks (`fetchMedia`, which refreshes
- * an expired session or signs in), so the screen never shows that refusal.
- * Refused with no screen reading it, the entry is dropped, so no failure is
- * left for a screen mounted later to draw.
+ * page ahead of the route's guard. Refused for a reason asking again could
+ * change (`mayAnswerOtherwise`: a session, or a passing failure) once the
+ * screen is reading the entry, it is asked again as the screen asks
+ * (`fetchMedia`, which refreshes an expired session or signs in), so the
+ * screen never shows that refusal. Any other refusal, a reader who may not
+ * read Media above all, is the answer: asked again, it would only be refused
+ * again. Refused with no screen reading it for such a reason, the entry is
+ * dropped, so no failure is left for a screen mounted later to draw; refused
+ * for good, it is kept, and starting it again asks nothing.
  */
 export function startMediaFirstPage(): void {
   const client = adminQueryClient();
@@ -65,6 +71,11 @@ export function startMediaFirstPage(): void {
       .getQueryCache()
       .find({ queryKey, exact: true })
       ?.getObserversCount() ?? 0;
+  // Refused for good already (a reader who may not read Media): the route
+  // is preloaded again by each way into it, and asked again the read is only
+  // refused again. Kept until the cache is, which a sign-out clears.
+  const before = client.getQueryState(queryKey);
+  if (before?.status === "error" && !mayAnswerOtherwise(before.error)) return;
   void client
     .prefetchQuery<MediaListResponse>({
       queryKey,
@@ -75,17 +86,35 @@ export function startMediaFirstPage(): void {
         try {
           return await fetchMediaOnce(params);
         } catch (refused) {
-          if (readers() > 0) return fetchMedia(params);
+          if (readers() > 0 && mayAnswerOtherwise(refused)) {
+            return fetchMedia(params);
+          }
           throw refused;
         }
       },
     })
     .then(() => {
+      const after = client.getQueryState(queryKey);
+      // A refusal a session could change leaves nothing behind; a refusal
+      // for good is kept, so the next start asks nothing.
       if (
-        client.getQueryState(queryKey)?.status === "error" &&
-        readers() === 0
+        after?.status === "error" &&
+        readers() === 0 &&
+        mayAnswerOtherwise(after.error)
       ) {
         client.removeQueries({ queryKey, exact: true });
       }
     });
+}
+
+/**
+ * Whether asking again could answer what refused the early read otherwise:
+ * a session the screen's own read can refresh or sign in to (401), or a
+ * failure the admin's reads retry by their own rule (no answer at all, 408,
+ * 429, a server error). Any other refusal is the answer, a reader who may not
+ * read Media above all, and asked again would only be refused again.
+ */
+function mayAnswerOtherwise(refused: unknown): boolean {
+  if (isApiError(refused) && refused.status === 401) return true;
+  return shouldRetryQuery(0, refused);
 }

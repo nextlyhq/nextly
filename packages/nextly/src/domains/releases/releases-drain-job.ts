@@ -52,6 +52,7 @@
 import { getNextlyLogger } from "../../observability/logger";
 import type { RunAsDeps } from "../../shared/lib/resolve-run-as";
 import { rowLockServer } from "../audit/audit-log-writer";
+import { systemRunTargetFor } from "../audit/system-run";
 import type { JobContentSource } from "../jobs/job-content-api";
 import { defineJob } from "../jobs/job-registry";
 import type { JobDefinition } from "../jobs/job-registry";
@@ -141,6 +142,9 @@ export function createReleasesDrainJob(deps: {
           lockServer: rowLockServer(deps.db, deps.db.dialect),
         }),
         runAs: deps.runAs,
+        // Each due release's one activity row, on the drain's database. The
+        // drain itself is a sweep and records none of its own.
+        runTarget: systemRunTargetFor(deps.db),
       });
       await deps.onOutcome(result);
     },

@@ -34,6 +34,9 @@ import {
   scheduleAsItStands,
 } from "../../releases/__tests__/helpers/release-writes";
 import { ReleasesRepository } from "../../releases/releases-repository";
+import { consoleLogger } from "../../../shared/types";
+import { JOBS_LAST_PASS_STARTED_AT_KEY } from "../../health/scheduled-work-times";
+import { MetaService } from "../../meta/services/meta-service";
 import type { NoticesService } from "../notices-service";
 
 const SLUG = "posts";
@@ -105,6 +108,13 @@ describe.each(getConfiguredTestDialects())(
       const late = await scheduledRelease(t, owner, "Sale", PAST);
       const repo = new ReleasesRepository(t.adapter);
       expect(await repo.recordOverdueReleases(new Date())).toBe(2);
+      // A jobs pass just started, as one does when it records overdue
+      // releases: scheduled work is running, so the only alerts here are
+      // the releases' own, not the one a stopped queue raises.
+      await new MetaService(t.adapter, consoleLogger).set(
+        JOBS_LAST_PASS_STARTED_AT_KEY,
+        new Date().toISOString()
+      );
       const notices = t.getService("noticesService") as NoticesService;
 
       // Read twice while both are overdue: the check keeps both open.

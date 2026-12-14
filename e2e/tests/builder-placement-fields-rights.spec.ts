@@ -148,9 +148,14 @@ async function seed(
   return { pageId, componentId };
 }
 
-/** Whether a response is the builder's answer about what this author may do. */
-const isCapabilityAnswer = (response: { url(): string }) =>
-  new URL(response.url()).pathname.endsWith("/capability");
+/**
+ * Whether a response is the builder's answer about what this author may do:
+ * its own read, or the start-up read the builder opens on, which carries it.
+ */
+const isCapabilityAnswer = (response: { url(): string }) => {
+  const path = new URL(response.url()).pathname;
+  return path.endsWith("/capability") || path.endsWith("/builder/startup");
+};
 
 /**
  * Open the page's builder and wait for the placement to draw and for the
@@ -190,8 +195,10 @@ async function strap(page: Page): Promise<Locator> {
 /** Select the placement by clicking its headline, and wait for its panel. */
 async function selectPlacement(page: Page): Promise<void> {
   await (await headline(page)).click();
+  // The block's card, by its exact name: the panel's own heading below it
+  // names the component too, with its property count.
   await expect(
-    page.getByRole("heading", { name: new RegExp(COMPONENT_TITLE) })
+    page.getByRole("heading", { name: COMPONENT_TITLE, exact: true })
   ).toBeVisible();
 }
 
@@ -314,7 +321,7 @@ test.describe("exit test 2: only a placed header's exposed fields, with page-edi
 
     // The panel offers the exposed fields and nothing of the strap.
     await expect(
-      page.getByRole("heading", { name: new RegExp(COMPONENT_TITLE) })
+      page.getByRole("heading", { name: COMPONENT_TITLE, exact: true })
     ).toBeVisible();
     const labels = page
       .getByTestId("inspector")

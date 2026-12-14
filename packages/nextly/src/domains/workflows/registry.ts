@@ -10,28 +10,31 @@
  * registry's.
  *
  * @module domains/workflows/registry
- * @experimental
  */
 
 import type { FieldConfig } from "../../collections/fields/types";
 import { NextlyError } from "../../errors";
+import type { UiSchemaEntity } from "../../schemas/_zod/ui-schema";
 import { processGlobal } from "../../shared/process-global";
-import {
-  evaluateDraftSplitEligibility,
-  type DraftSplitDisabledReason,
-  type DraftSplitEligibility,
+import { resolveBuilderVersions } from "../versions/builder-versions";
+import type {
+  DraftSplitDisabledReason,
+  DraftSplitEligibility,
 } from "../versions/draft-split-eligibility";
 import { resolveVersionsConfig } from "../versions/resolve-config";
-import { resolveComponentSchemas } from "../versions/restore-version";
 
-import { workflowAttachmentsOf, type WorkflowTarget } from "./attachments";
+import {
+  definedWorkflowsOf,
+  workflowAttachmentProblems,
+  type WorkflowAttachments,
+  type WorkflowTarget,
+} from "./attachments";
 import { workflowDefinitionHash } from "./hash";
+import { BUILT_IN_REVIEW_SLUG, reviewWorkflow } from "./preset";
 import type { Workflow, WorkflowStepKind } from "./types";
 
 /**
  * A workflow as the install registered it.
- *
- * @experimental
  */
 export interface RegisteredWorkflow {
   workflow: Workflow;
@@ -41,6 +44,75 @@ export interface RegisteredWorkflow {
   configPath: string | null;
   collections: readonly string[];
   singles: readonly string[];
+  /**
+   * Those of `collections` and `singles` whose workflow is named in the Schema Builder's
+   * definition file rather than in code. Absent where none is.
+   */
+  setInBuilder?: {
+    collections: readonly string[];
+    singles: readonly string[];
+  };
+  /**
+   * Whether it is core's built-in "Review" (`reviewWorkflow()`), registered because a Builder
+   * collection or Single names it and the site defines no workflow of that slug in code.
+   */
+  builtIn?: boolean;
+}
+
+/**
+ * A collection or Single made in the Schema Builder, as the registry judges its workflow: the
+ * parts an attachment is judged by, and the slug its definition file names, absent where it
+ * names none.
+ */
+export interface BuilderWorkflowTarget
+  extends Omit<WorkflowTarget, "workflow"> {
+  workflow?: string;
+}
+
+/**
+ * A workflow a Builder collection or Single may name: every workflow the site's code attaches,
+ * and the built-in "Review" unless the code defines its own under that slug.
+ */
+export interface WorkflowCandidate {
+  workflow: Workflow;
+  builtIn: boolean;
+}
+
+/**
+ * A Builder collection or Single whose workflow could not be used at this start, so it has
+ * none: the workflow is not defined (`missing`), or the attachment is refused by the rules a
+ * code attachment is refused by (`cannot-attach`), most often because it no longer keeps
+ * drafts. Its review state is removed as a detachment removes it.
+ */
+export interface WorkflowFallback {
+  kind: "collection" | "single";
+  slug: string;
+  /** The slug the definition file names. */
+  workflow: string;
+  reason: "missing" | "cannot-attach";
+  /** Why, in words, as a refused code attachment would say it. */
+  why: string;
+}
+
+/**
+ * What the registry made of a configuration and the Builder's entities: the workflows it
+ * registered, and the Builder entities that fell back to no workflow.
+ */
+export interface WorkflowJudgement {
+  registered: ReadonlyMap<string, RegisteredWorkflow>;
+  fallbacks: readonly WorkflowFallback[];
+  /** What a Builder collection or Single may name under this configuration. */
+  candidates: readonly WorkflowCandidate[];
+  /**
+   * The Builder registries that could not be read for this judgement, where any could not: their
+   * entities are unknown, so nothing may be removed for their not being named.
+   */
+  builderRowsUnread?: readonly string[];
+  /**
+   * The configuration file the judged configuration came from, where known: a workflow it defines
+   * is registered from it, attached or only listed.
+   */
+  configPath?: string | null;
 }
 
 /** What each draft-split refusal means for an attachment. */
@@ -65,8 +137,6 @@ const NOT_ELIGIBLE: Record<
 /**
  * A component as the configuration defines it: what the draft split reads of
  * one before, or instead of, the registry.
- *
- * @experimental
  */
 export interface ConfiguredComponent {
   slug: string;
@@ -76,8 +146,6 @@ export interface ConfiguredComponent {
 
 /**
  * Where an attachment's components are read from.
- *
- * @experimental
  */
 export interface WorkflowComponentSource {
   /**
@@ -114,6 +182,13 @@ async function draftSplitOf(
   // The predicate stops at those first, so a target they already refuse
   // reads no components.
   const asks = input.collectionHasStatus && input.draftsVersioningEnabled;
+  // Loaded where an attachment is judged, not with the registry: the registry is read on every
+  // request (a collection's read names its fallback), and these reach the version-restore graph.
+  const [{ evaluateDraftSplitEligibility }, { resolveComponentSchemas }] =
+    await Promise.all([
+      import("../versions/draft-split-eligibility"),
+      import("../versions/restore-version"),
+    ]);
   return evaluateDraftSplitEligibility({
     ...input,
     componentSchemas: asks
@@ -140,11 +215,27 @@ async function draftSplitOf(
 async function eligibilityProblem(
   target: WorkflowTarget,
   kind: "collection" | "single",
-  source: WorkflowComponentSource
+  source: WorkflowComponentSource,
+  words: typeof NOT_ELIGIBLE = NOT_ELIGIBLE
 ): Promise<string | null> {
   const result = await draftSplitOf(target, kind, source);
   if (result.eligible) return null;
-  return NOT_ELIGIBLE[result.reason ?? "drafts-off"](result.componentSlug);
+  return words[result.reason ?? "drafts-off"](result.componentSlug);
+}
+
+/**
+ * What each refusal means for a Builder attachment: the drafts a workflow needs are switched on in
+ * the Schema Builder, not in code, so those two are said in its words; the rest as for code.
+ */
+function builderWords(kind: "collection" | "single"): typeof NOT_ELIGIBLE {
+  const entity = kind === "collection" ? "collection" : "Single";
+  const turnOn = () =>
+    `it does not keep drafts: turn on Status and Version history for this ${entity} in the Schema Builder.`;
+  return {
+    ...NOT_ELIGIBLE,
+    "drafts-off": turnOn,
+    "lifecycle-disabled": turnOn,
+  };
 }
 
 /** Every attachment the server refuses, each at its place. */
@@ -177,66 +268,715 @@ async function serverProblems(
 }
 
 /**
+ * The workflows a Builder collection or Single may name, in the order the code attaches them,
+ * with the built-in "Review" last unless one of them takes its slug.
+ */
+export function workflowCandidatesOf(
+  codeWorkflows: readonly Workflow[]
+): WorkflowCandidate[] {
+  const candidates = codeWorkflows.map(workflow => ({
+    workflow,
+    builtIn: false,
+  }));
+  return candidates.some(c => c.workflow.slug === BUILT_IN_REVIEW_SLUG)
+    ? candidates
+    : [...candidates, { workflow: reviewWorkflow(), builtIn: true }];
+}
+
+/** The Builder targets of one kind, with the list a problem's path names them under. */
+const BUILDER_LISTS = [
+  ["collections", "collection"],
+  ["singles", "single"],
+] as const;
+
+/**
+ * One Builder target's workflow resolved among the candidates and judged by the draft split's
+ * predicate (`eligibilityProblem`): the target with its workflow, or why it falls back. A target
+ * naming no workflow is answered as it is.
+ */
+async function resolveBuilderTarget(
+  { workflow: named, ...entity }: BuilderWorkflowTarget,
+  kind: "collection" | "single",
+  candidates: ReadonlyMap<string, WorkflowCandidate>,
+  source: WorkflowComponentSource
+): Promise<{ target: WorkflowTarget; fallback?: WorkflowFallback }> {
+  if (named === undefined) return { target: entity };
+  const candidate = candidates.get(named);
+  if (candidate === undefined) {
+    return {
+      target: entity,
+      fallback: {
+        kind,
+        slug: entity.slug,
+        workflow: named,
+        reason: "missing",
+        why: `the site defines no workflow named \`${named}\`: define it in code, or name another.`,
+      },
+    };
+  }
+  const target = { ...entity, workflow: candidate.workflow };
+  const why = await eligibilityProblem(
+    target,
+    kind,
+    source,
+    builderWords(kind)
+  );
+  return why === null
+    ? { target }
+    : {
+        target: entity,
+        fallback: {
+          kind,
+          slug: entity.slug,
+          workflow: named,
+          reason: "cannot-attach",
+          why,
+        },
+      };
+}
+
+/**
+ * The first problem the attachment rules (`workflowAttachmentProblems`) find with each Builder
+ * attachment, by its place, judged over code and Builder entities together so every entity's
+ * seeded permissions are owners. The code's own problems are not read here: they were judged
+ * without the Builder's entities, as a code attachment always is.
+ */
+function builderAttachmentProblems(
+  code: {
+    collections?: readonly WorkflowTarget[];
+    singles?: readonly WorkflowTarget[];
+  },
+  builder: { collections: WorkflowTarget[]; singles: WorkflowTarget[] }
+): Map<string, string> {
+  const problems = new Map<string, string>();
+  for (const problem of workflowAttachmentProblems({
+    collections: [...(code.collections ?? []), ...builder.collections],
+    singles: [...(code.singles ?? []), ...builder.singles],
+  })) {
+    if (!problems.has(problem.path))
+      problems.set(problem.path, problem.message);
+  }
+  return problems;
+}
+
+/**
+ * The Builder targets of one kind whose workflow the attachment rules accept; each the rules
+ * refuse is added to `fallbacks`.
+ */
+function acceptedOf(
+  targets: readonly WorkflowTarget[],
+  kind: "collection" | "single",
+  problems: ReadonlyMap<string, string>,
+  fallbacks: WorkflowFallback[]
+): WorkflowTarget[] {
+  const list = kind === "collection" ? "collections" : "singles";
+  return targets.filter(target => {
+    if (target.workflow === undefined) return false;
+    const why = problems.get(`${list}.${target.slug}.workflow`);
+    if (why === undefined) return true;
+    fallbacks.push({
+      kind,
+      slug: target.slug,
+      workflow: target.workflow.slug,
+      reason: "cannot-attach",
+      why,
+    });
+    return false;
+  });
+}
+
+/**
+ * Each Builder target's workflow, judged by the rules a code attachment is: the slug resolved
+ * among the candidates and the draft split's predicate (`resolveBuilderTarget`), then the
+ * attachment rules (`builderAttachmentProblems`). A target any of them refuses falls back to no
+ * workflow instead of refusing the start.
+ */
+async function judgeBuilderTargets(
+  code: {
+    collections?: readonly WorkflowTarget[];
+    singles?: readonly WorkflowTarget[];
+  },
+  builder: {
+    collections?: readonly BuilderWorkflowTarget[];
+    singles?: readonly BuilderWorkflowTarget[];
+  },
+  candidates: ReadonlyMap<string, WorkflowCandidate>,
+  source: WorkflowComponentSource
+): Promise<{
+  accepted: { collections: WorkflowTarget[]; singles: WorkflowTarget[] };
+  fallbacks: WorkflowFallback[];
+  codeConflicts: WorkflowFallback[];
+}> {
+  const fallbacks: WorkflowFallback[] = [];
+  // Every Builder entity, each with its workflow where it names a usable one: an entity without
+  // one still owns its built-in permissions.
+  const resolved = {
+    collections: [] as WorkflowTarget[],
+    singles: [] as WorkflowTarget[],
+  };
+  for (const [list, kind] of BUILDER_LISTS) {
+    for (const each of builder[list] ?? []) {
+      const { target, fallback } = await resolveBuilderTarget(
+        each,
+        kind,
+        candidates,
+        source
+      );
+      resolved[list].push(target);
+      if (fallback !== undefined) fallbacks.push(fallback);
+    }
+  }
+  const problems = builderAttachmentProblems(code, resolved);
+  const accepted = {
+    collections: acceptedOf(
+      resolved.collections,
+      "collection",
+      problems,
+      fallbacks
+    ),
+    singles: acceptedOf(resolved.singles, "single", problems, fallbacks),
+  };
+  return {
+    accepted,
+    fallbacks,
+    codeConflicts: codeConflictsOf(code, problems),
+  };
+}
+
+/**
+ * The code's attachments the rules refuse only beside the Builder's entities (a permission a
+ * Builder entity's slug also seeds): the code's own problems refuse the configuration where it
+ * loads, so any found here is one a Builder entity brought. A start keeps such an attachment, as
+ * the code declares it; a save that would bring one is refused (`assertBuilderWorkflowNamed`).
+ */
+function codeConflictsOf(
+  code: {
+    collections?: readonly WorkflowTarget[];
+    singles?: readonly WorkflowTarget[];
+  },
+  problems: ReadonlyMap<string, string>
+): WorkflowFallback[] {
+  const conflicts: WorkflowFallback[] = [];
+  for (const [list, kind] of BUILDER_LISTS) {
+    for (const target of code[list] ?? []) {
+      if (target.workflow === undefined) continue;
+      const why = problems.get(`${list}.${target.slug}.workflow`);
+      if (why === undefined) continue;
+      conflicts.push({
+        kind,
+        slug: target.slug,
+        workflow: target.workflow.slug,
+        reason: "cannot-attach",
+        why,
+      });
+    }
+  }
+  return conflicts;
+}
+
+/** The registry's entries for the code's attachments and the Builder's accepted ones. */
+function registeredFrom(
+  attached: readonly WorkflowAttachments[],
+  builder: { collections: WorkflowTarget[]; singles: WorkflowTarget[] },
+  candidates: ReadonlyMap<string, WorkflowCandidate>,
+  configPath: string | null
+): Map<string, RegisteredWorkflow> {
+  const entries = new Map<
+    string,
+    {
+      workflow: Workflow;
+      collections: string[];
+      singles: string[];
+      setInBuilder: { collections: string[]; singles: string[] };
+    }
+  >();
+  const entryOf = (workflow: Workflow) => {
+    const found = entries.get(workflow.slug);
+    if (found !== undefined) return found;
+    const created = {
+      workflow,
+      collections: [] as string[],
+      singles: [] as string[],
+      setInBuilder: { collections: [] as string[], singles: [] as string[] },
+    };
+    entries.set(workflow.slug, created);
+    return created;
+  };
+  for (const entry of attached) {
+    const into = entryOf(entry.workflow);
+    into.collections.push(...entry.collections);
+    into.singles.push(...entry.singles);
+  }
+  for (const [list] of BUILDER_LISTS) {
+    for (const target of builder[list]) {
+      if (target.workflow === undefined) continue;
+      const into = entryOf(target.workflow);
+      into[list].push(target.slug);
+      into.setInBuilder[list].push(target.slug);
+    }
+  }
+  return new Map(
+    [...entries.values()].map(entry => {
+      const fromBuilder =
+        entry.setInBuilder.collections.length +
+          entry.setInBuilder.singles.length >
+        0;
+      const registered: RegisteredWorkflow = {
+        workflow: entry.workflow,
+        definitionHash: workflowDefinitionHash(entry.workflow),
+        // The built-in workflow is core's, registered by no configuration file.
+        configPath:
+          candidates.get(entry.workflow.slug)?.builtIn === true
+            ? null
+            : configPath,
+        collections: entry.collections,
+        singles: entry.singles,
+        ...(fromBuilder ? { setInBuilder: entry.setInBuilder } : {}),
+        ...(candidates.get(entry.workflow.slug)?.builtIn === true
+          ? { builtIn: true }
+          : {}),
+      };
+      return [entry.workflow.slug, registered];
+    })
+  );
+}
+
+/**
+ * The registry for `config` and the Schema Builder's entities: each attached workflow with its
+ * hash, path and attachments, and each Builder entity that fell back to no workflow.
+ *
+ * One judge for both. A code attachment the rules refuse refuses the configuration, every problem
+ * listed, as does two definitions sharing a slug. A Builder entity names its workflow by slug:
+ * every workflow the code attaches, or the built-in "Review" where the code defines none of that
+ * slug. One whose workflow is not defined, or which the same rules refuse, falls back to no
+ * workflow and is answered in `fallbacks`, so the start goes on. Reads nothing but the registry,
+ * so a caller can judge a configuration before it writes any of it.
+ */
+export async function judgeWorkflowAttachments(
+  config: {
+    collections?: readonly WorkflowTarget[];
+    singles?: readonly WorkflowTarget[];
+    workflows?: readonly Workflow[];
+  },
+  configPath: string | null,
+  source: WorkflowComponentSource = {},
+  builder: {
+    collections?: readonly BuilderWorkflowTarget[];
+    singles?: readonly BuilderWorkflowTarget[];
+  } = {}
+): Promise<WorkflowJudgement> {
+  const { attached, offered, candidates, accepted, fallbacks } =
+    await judgedAttachments(config, source, builder);
+  return {
+    registered: registeredFrom(attached, accepted, candidates, configPath),
+    fallbacks,
+    candidates: offered,
+    configPath,
+  };
+}
+
+/**
+ * The judgement's steps, shared by a start's registry (`judgeWorkflowAttachments`) and a save's
+ * refusal (`assertBuilderWorkflowNamed`): the configuration's own checks, the candidates, and each
+ * Builder target judged beside the code's, with the code attachments it would refuse.
+ */
+async function judgedAttachments(
+  config: Parameters<typeof judgeWorkflowAttachments>[0],
+  source: WorkflowComponentSource,
+  builder: NonNullable<Parameters<typeof judgeWorkflowAttachments>[3]>
+) {
+  // The configuration's own checks first: plugins' collections never passed
+  // through `defineConfig`.
+  const { attached, defined } = definedWorkflowsOf(config);
+  const problems = await serverProblems(config, source);
+  if (problems.length > 0) {
+    throw NextlyError.validation({ errors: problems });
+  }
+  const offered = workflowCandidatesOf(defined);
+  const candidates = new Map(
+    offered.map(candidate => [candidate.workflow.slug, candidate])
+  );
+  return {
+    attached,
+    offered,
+    candidates,
+    ...(await judgeBuilderTargets(config, builder, candidates, source)),
+  };
+}
+
+/**
  * The registry for `config`: each attached workflow with its hash, path and
  * attachments. Refuses the configuration, every problem listed, when an
- * attachment cannot keep drafts or two definitions share a slug. Reads
- * nothing but the registry, so a caller can judge a configuration before it
- * writes any of it.
- *
- * @experimental
+ * attachment cannot keep drafts or two definitions share a slug
+ * (`judgeWorkflowAttachments`, with no Builder entity). Reads nothing but the
+ * registry, so a caller can judge a configuration before it writes any of it.
  */
 export async function buildWorkflowRegistry(
   config: {
     collections?: readonly WorkflowTarget[];
     singles?: readonly WorkflowTarget[];
+    workflows?: readonly Workflow[];
   },
   configPath: string | null,
   source: WorkflowComponentSource = {}
 ): Promise<ReadonlyMap<string, RegisteredWorkflow>> {
-  // The configuration's own checks first: plugins' collections never passed
-  // through `defineConfig`.
-  const attached = workflowAttachmentsOf(config);
-  const problems = await serverProblems(config, source);
-  if (problems.length > 0) {
-    throw NextlyError.validation({ errors: problems });
-  }
-  return new Map(
-    attached.map(entry => [
-      entry.workflow.slug,
-      {
-        workflow: entry.workflow,
-        definitionHash: workflowDefinitionHash(entry.workflow),
-        configPath,
-        collections: entry.collections,
-        singles: entry.singles,
-      },
-    ])
+  return (await judgeWorkflowAttachments(config, configPath, source))
+    .registered;
+}
+
+/**
+ * The warning a Builder entity that fell back is reported with, in the start-up log, `nextly
+ * build` and `nextly migrate:check`: the entity, the definition file that names the workflow, and
+ * what this means for its content.
+ */
+export function workflowFallbackWarning(
+  fallback: WorkflowFallback,
+  definitionFile: string
+): string {
+  const entity = fallback.kind === "collection" ? "Collection" : "Single";
+  return (
+    `${entity} \`${fallback.slug}\` names the workflow \`${fallback.workflow}\` in ${definitionFile}, ` +
+    `which cannot be used: ${fallback.why} Until this is fixed it has no workflow: ` +
+    `its publishing is no longer held by \`${fallback.workflow}\`, so its drafts can be published without review. ` +
+    "Choose another workflow in the Schema Builder, or restore the one it names."
   );
 }
 
 /** One per process: see {@link processGlobal}. The boot fills it and every route reads it. */
+/** No fallbacks: one value, so a reset leaves the process global as it started. */
+const NO_FALLBACKS: readonly WorkflowFallback[] = Object.freeze([]);
+
 const published = processGlobal("workflows", () => ({
   registered: new Map() as ReadonlyMap<string, RegisteredWorkflow>,
+  fallbacks: NO_FALLBACKS,
+  /** What a Builder entity may name, as the last judgement found; null before one is published. */
+  candidates: null as readonly WorkflowCandidate[] | null,
+  /** The Builder registries the last judgement could not read; null where it read them all. */
+  builderRowsUnread: null as readonly string[] | null,
+  /** The configuration file the last judgement came from; null where none was published. */
+  configPath: null as string | null,
 }));
 
 /**
  * Make `next` the install's registry, and answer the one it replaces, so a
  * hot reload that is rolled back can put it back.
- *
- * @experimental
  */
 export function publishWorkflows(
   next: ReadonlyMap<string, RegisteredWorkflow>
 ): ReadonlyMap<string, RegisteredWorkflow> {
   const previous = published.registered;
   published.registered = next;
+  // A registry published on its own carries no list and no fallbacks of its own: what may be named
+  // is read from it, and nothing has fallen back from it.
+  published.candidates = null;
+  published.fallbacks = NO_FALLBACKS;
+  // Nor a read of the Builder's registries, nor a configuration file: each entry carries its own.
+  published.builderRowsUnread = null;
+  published.configPath = null;
   return previous;
 }
 
 /**
+ * Make `next` the Builder entities that fell back to no workflow, the record the admin reads,
+ * and answer the record it replaces, so a hot reload that is rolled back can put it back.
+ */
+export function publishWorkflowFallbacks(
+  next: readonly WorkflowFallback[]
+): readonly WorkflowFallback[] {
+  const previous = published.fallbacks;
+  published.fallbacks = next;
+  return previous;
+}
+
+/**
+ * The Builder entities that fell back to no workflow at this start.
+ */
+export function workflowFallbacks(): readonly WorkflowFallback[] {
+  return published.fallbacks;
+}
+
+/**
+ * The fallback recorded for one Builder collection or Single at this start, or `null` where its
+ * workflow, if it names one, is in use: what the Schema Builder warns of on that entity.
+ */
+export function workflowFallbackOf(
+  kind: "collection" | "single",
+  slug: string
+): WorkflowFallback | null {
+  return (
+    published.fallbacks.find(
+      fallback => fallback.kind === kind && fallback.slug === slug
+    ) ?? null
+  );
+}
+
+/**
+ * The workflows a Builder collection or Single may name now: every workflow the code attaches,
+ * as registered, and the built-in "Review" unless the code defines its own under that slug.
+ */
+export function workflowCandidates(): WorkflowCandidate[] {
+  // The judgement's own list where one was published, which holds the workflows the
+  // configuration lists and attaches nowhere; else those the registered ones show.
+  return published.candidates !== null
+    ? [...published.candidates]
+    : workflowCandidatesOf(
+        registeredWorkflows()
+          .filter(entry => entry.builtIn !== true)
+          .map(entry => entry.workflow)
+      );
+}
+
+/**
+ * Every workflow a Builder collection or Single may name (`workflowCandidates`), each as registered
+ * where something attaches it, else unused: attached to no collection or Single. The one list
+ * Settings shows and the Schema Builder offers, so a workflow nothing uses yet can be named, and
+ * its stages labelled, before anything attaches it. A workflow defined in code is registered from
+ * the configuration file the others are; the built-in "Review" from none.
+ */
+export function listedWorkflows(): RegisteredWorkflow[] {
+  const registered = registeredWorkflows();
+  // The judgement's own file, which a workflow only listed is registered from too; else the file
+  // the attached ones show.
+  const configPath =
+    published.configPath ??
+    registered.find(entry => entry.builtIn !== true)?.configPath ??
+    null;
+  const listed = workflowCandidates().map(
+    candidate =>
+      registered.find(
+        entry => entry.workflow.slug === candidate.workflow.slug
+      ) ?? {
+        workflow: candidate.workflow,
+        definitionHash: workflowDefinitionHash(candidate.workflow),
+        configPath: candidate.builtIn ? null : configPath,
+        collections: [],
+        singles: [],
+        ...(candidate.builtIn ? { builtIn: true } : {}),
+      }
+  );
+  // A registered workflow is always one a Builder entity may name; kept all the same, so none
+  // attached is ever left out of the list.
+  return [...listed, ...registered.filter(entry => !listed.includes(entry))];
+}
+
+/** The judgement in force: the registry, the fallbacks and what a Builder entity may name. */
+export function currentWorkflowJudgement(): WorkflowJudgement {
+  return {
+    registered: published.registered,
+    fallbacks: published.fallbacks,
+    candidates: published.candidates ?? workflowCandidates(),
+    ...(published.builderRowsUnread === null
+      ? {}
+      : { builderRowsUnread: published.builderRowsUnread }),
+    ...(published.configPath === null
+      ? {}
+      : { configPath: published.configPath }),
+  };
+}
+
+/**
+ * Make `judgement` the install's: its registry, the fallbacks the admin reads and what a Builder
+ * entity may name. Answers the judgement it replaces, so a hot reload that is rolled back can put
+ * it back.
+ */
+export function publishWorkflowJudgement(
+  judgement: WorkflowJudgement
+): WorkflowJudgement {
+  const previous = currentWorkflowJudgement();
+  published.registered = judgement.registered;
+  published.fallbacks = judgement.fallbacks;
+  published.candidates = judgement.candidates;
+  published.builderRowsUnread = judgement.builderRowsUnread ?? null;
+  published.configPath = judgement.configPath ?? null;
+  return previous;
+}
+
+/**
+ * A Builder collection or Single as the registry judges its workflow, from what its registry row
+ * stores (or a save is about to store): its history as the resolved config, whose drafts a named
+ * workflow turns on (`resolveBuilderVersions`), and the workflow it names, if any.
+ */
+export function builderWorkflowTarget(entity: {
+  slug: string;
+  status?: boolean;
+  versions?: { drafts?: { enabled?: boolean } } | null;
+  localized?: boolean;
+  fields: readonly FieldConfig[];
+  workflow?: string | null;
+}): BuilderWorkflowTarget {
+  const versions =
+    entity.versions === null || entity.versions === undefined
+      ? false
+      : { drafts: entity.versions.drafts?.enabled === true };
+  return {
+    slug: entity.slug,
+    status: entity.status === true,
+    versions,
+    localized: entity.localized === true,
+    fields: entity.fields,
+    ...(typeof entity.workflow === "string" && entity.workflow !== ""
+      ? { workflow: entity.workflow }
+      : {}),
+  };
+}
+
+/**
+ * The Schema Builder's collections and Singles as its definition file (`ui-schema.json`) records
+ * them, as the registry judges their workflow: what a command that reads no database judges (`nextly
+ * build`, `migrate:check`), from the file the deploy's `nextly migrate` writes the rows from. An
+ * entry the configuration also declares is left out: the code owns that slug.
+ */
+export function builderWorkflowTargetsOfDefinition(
+  manifest: {
+    collections?: readonly UiSchemaEntity[];
+    singles?: readonly UiSchemaEntity[];
+  },
+  config: {
+    collections?: ReadonlyArray<{ slug: string }>;
+    singles?: ReadonlyArray<{ slug: string }>;
+  }
+): { collections: BuilderWorkflowTarget[]; singles: BuilderWorkflowTarget[] } {
+  const targets = (
+    entries: readonly UiSchemaEntity[],
+    declared: ReadonlyArray<{ slug: string }>
+  ) =>
+    entries
+      .filter(entry => !declared.some(each => each.slug === entry.slug))
+      .map(entry =>
+        builderWorkflowTarget({
+          slug: entry.slug,
+          status: entry.status === true,
+          // As the replay resolves it, so a named workflow keeps its drafts here as on the row.
+          versions: resolveBuilderVersions(
+            entry.versions,
+            entry.versionsMaxPerDoc,
+            entry.workflow,
+            entry.drafts
+          ),
+          localized: entry.localized === true,
+          fields: entry.fields as unknown as FieldConfig[],
+          workflow: entry.workflow,
+        })
+      );
+  return {
+    collections: targets(manifest.collections ?? [], config.collections ?? []),
+    singles: targets(manifest.singles ?? [], config.singles ?? []),
+  };
+}
+
+/**
+ * Refuse a save of a Builder collection or Single that a start would answer with an attachment it
+ * cannot make, by the judgement a start makes (`judgeWorkflowAttachments`), before the save stores
+ * anything. Two things are refused:
+ * - the workflow the entity names after the save (`workflow`), where it cannot be used: a
+ *   workflow that is not a slug is refused as malformed, since the dispatcher forwards the body
+ *   unvalidated, and one the judgement falls back from is refused with its reason;
+ * - an attachment of ANY other entity, code's or the Builder's, that the judgement accepts as the
+ *   entities stand and refuses once the save lands, such as a collection whose slug seeds a
+ *   permission another's workflow also names.
+ * An entity already refused before the save does not stop it: only what the save brings is.
+ */
+export async function assertBuilderWorkflowNamed(
+  entity: Omit<
+    Parameters<typeof builderWorkflowTarget>[0],
+    "workflow" | "fields"
+  > & {
+    fields: readonly unknown[];
+    workflow: unknown;
+  },
+  kind: "collection" | "single",
+  /**
+   * Everything a start judges the entity with: the configuration and every Schema Builder
+   * collection and Single as stored, the entity's stored self among them unless the save creates
+   * it. The entity is judged as the save would leave it, in place of its stored self.
+   */
+  context: {
+    config: Parameters<typeof judgeWorkflowAttachments>[0];
+    builder: {
+      collections?: readonly BuilderWorkflowTarget[];
+      singles?: readonly BuilderWorkflowTarget[];
+    };
+    source?: WorkflowComponentSource;
+  }
+): Promise<void> {
+  if (
+    entity.workflow !== undefined &&
+    entity.workflow !== null &&
+    (typeof entity.workflow !== "string" || entity.workflow === "")
+  ) {
+    throw NextlyError.validation({
+      errors: [
+        {
+          path: "workflow",
+          code: "workflow_not_named",
+          message: "Name a workflow by its slug, or send null for none.",
+        },
+      ],
+    });
+  }
+  const target = builderWorkflowTarget({
+    ...entity,
+    fields: entity.fields as readonly FieldConfig[],
+    workflow: typeof entity.workflow === "string" ? entity.workflow : null,
+  });
+  // The whole judgement, as a start makes it, with the entities as stored and as the save leaves
+  // them: the candidates, the drafts, and the attachment rules over every entity.
+  const list = kind === "collection" ? "collections" : "singles";
+  const others = (context.builder[list] ?? []).filter(
+    each => each.slug !== target.slug
+  );
+  const source = context.source ?? {};
+  const after = refusedAttachments(
+    await judgedAttachments(context.config, source, {
+      ...context.builder,
+      [list]: [...others, target],
+    })
+  );
+  const own = after.get(`${kind}:${target.slug}`);
+  if (own !== undefined && target.workflow !== undefined) {
+    throw NextlyError.validation({
+      errors: [
+        {
+          path: "workflow",
+          code: "workflow_cannot_attach",
+          message: `\`${own.workflow}\` cannot be chosen for \`${target.slug}\`: ${own.why}`,
+        },
+      ],
+    });
+  }
+  const before = refusedAttachments(
+    await judgedAttachments(context.config, source, context.builder)
+  );
+  const brought = [...after].find(
+    ([key]) => key !== `${kind}:${target.slug}` && !before.has(key)
+  )?.[1];
+  if (brought === undefined) return;
+  throw NextlyError.validation({
+    errors: [
+      {
+        path: "slug",
+        code: "workflow_cannot_attach",
+        message: `Saving \`${target.slug}\` would leave \`${brought.slug}\` without its workflow \`${brought.workflow}\`: ${brought.why}`,
+      },
+    ],
+  });
+}
+
+/** Every attachment a judgement refuses, the Builder's and the code's, by `kind:slug`. */
+function refusedAttachments(judged: {
+  fallbacks: readonly WorkflowFallback[];
+  codeConflicts: readonly WorkflowFallback[];
+}): Map<string, WorkflowFallback> {
+  return new Map(
+    [...judged.fallbacks, ...judged.codeConflicts].map(each => [
+      `${each.kind}:${each.slug}`,
+      each,
+    ])
+  );
+}
+
+/**
  * The registry in force, so a hot reload can put it back if it does not land.
- *
- * @experimental
  */
 export function publishedWorkflows(): ReadonlyMap<string, RegisteredWorkflow> {
   return published.registered;
@@ -244,8 +984,6 @@ export function publishedWorkflows(): ReadonlyMap<string, RegisteredWorkflow> {
 
 /**
  * Every registered workflow.
- *
- * @experimental
  */
 export function registeredWorkflows(): RegisteredWorkflow[] {
   return [...published.registered.values()];
@@ -253,8 +991,6 @@ export function registeredWorkflows(): RegisteredWorkflow[] {
 
 /**
  * The workflow a collection or Single is attached to, or `undefined`.
- *
- * @experimental
  */
 export function workflowAttachedTo(
   kind: "collection" | "single",
@@ -271,8 +1007,6 @@ export function workflowAttachedTo(
  * and kind, or `null` where none is attached. A list filters by its stages. The editor reads it to know, before a document exists, that it
  * cannot be created as published; a list reads its steps to take the
  * workflow's one step of a kind over several documents (never an approval).
- *
- * @experimental
  */
 export function attachedWorkflowSummary(
   kind: "collection" | "single",

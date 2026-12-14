@@ -63,7 +63,7 @@ describe("the media edit dialog's focus point", () => {
 
     expect(
       screen.getByRole("img", { name: "Coastline at dusk" })
-    ).toHaveAttribute("src", "/uploads/coast.jpg");
+    ).toHaveAttribute("src", "/admin/api/media/file/uploads/coast.jpg");
     expect(screen.queryByText(/1:1|16:9|4:3/)).toBeNull();
     expect(screen.queryByText(/\(\s*30\s*,\s*40\s*\)/)).toBeNull();
 

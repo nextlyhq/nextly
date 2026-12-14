@@ -238,7 +238,7 @@ const MAX_NAME_CHARACTERS = 200;
  * harmless, cut to {@link MAX_NAME_CHARACTERS}: a caller can send a name of any
  * length, and the answer's text repeats it.
  */
-function code(name: string): string {
+export function code(name: string): string {
   const shown =
     name.length > MAX_NAME_CHARACTERS
       ? `${name.slice(0, MAX_NAME_CHARACTERS)}…`

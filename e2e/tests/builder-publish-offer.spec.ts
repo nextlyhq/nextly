@@ -369,7 +369,7 @@ test("makes a set the site default from the Header & footer list, asking first a
     const row = page.locator("tr", {
       has: page.getByRole("link", { name: `Site ${s}` }),
     });
-    await row.getByRole("button", { name: "Row actions" }).click();
+    await row.getByRole("button", { name: /^Actions for / }).click();
     await page.getByRole("menuitem", { name: "Make site default" }).click();
 
     await expect(offer(page)).toContainText(
@@ -388,7 +388,7 @@ test("makes a set the site default from the Header & footer list, asking first a
     expect(after.meta.defaultLayout).toBe(site);
 
     // The default's own row no longer offers to become it.
-    await row.getByRole("button", { name: "Row actions" }).click();
+    await row.getByRole("button", { name: /^Actions for / }).click();
     await expect(page.getByRole("menuitem", { name: "Export" })).toBeVisible();
     await expect(
       page.getByRole("menuitem", { name: "Make site default" })
@@ -410,7 +410,11 @@ test("makes a set the site default from the Header & footer list, asking first a
       name: "Site default header & footer",
     });
     await expect(line).toContainText(`Site default header & footer: Site ${s}`);
-    await expect(settings.getByRole("combobox")).toHaveCount(0);
+    // No header & footer choice of its own (its Homepage choice is the
+    // site's home page, not this).
+    await expect(
+      settings.getByRole("combobox", { name: /header|footer/i })
+    ).toHaveCount(0);
     // In the editor, the way to change it is the Pages panel, in this
     // window: Settings closes and the panel shows its Header & footer sets.
     await line

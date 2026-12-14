@@ -39,6 +39,11 @@ export type {
   FormFieldKind,
   FormReference,
   FormUnavailableDrawing,
+  FormWordsDrawing,
+  FormRefusedAnswer,
+  FormSendAction,
+  FormSendState,
+  PageFormSend,
   ListBaseReader,
   NamedQueryFailure,
   NamedQueryFailureCode,
@@ -376,7 +381,12 @@ export {
   SITE_PAGE_DATA_LIMIT_SERVICE,
   siteCopyOf,
 } from "./resolver";
-export type { BlockResolver, SiteCopyMark, SiteFormsService } from "./resolver";
+export type {
+  BlockResolver,
+  FormPostTaken,
+  SiteCopyMark,
+  SiteFormsService,
+} from "./resolver";
 // What `offeredSiteBlocks` answers, a site's blocks read-only, and the views
 // it hands out.
 export type {

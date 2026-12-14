@@ -35,7 +35,7 @@ import {
   vi,
 } from "vitest";
 
-import { useEditorState, type EditorState } from "../../editor-state";
+import { useEditorState, type EditorState } from "../../store/editor-state";
 import { POSITION_WORDS } from "../../glossary/words";
 import type { SideOrientation } from "../../styles/side-orientation";
 import { styleWriteOp } from "../../styles/style-values";

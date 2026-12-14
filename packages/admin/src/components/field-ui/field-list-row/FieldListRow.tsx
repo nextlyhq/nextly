@@ -84,6 +84,23 @@ const ITEM_CLASS =
   "flex min-h-10 min-w-0 flex-1 items-center gap-2.5 rounded-md px-1.5 outline-none";
 
 /**
+ * A field's type box: its type's short mark in a small square, as the board
+ * draws it on a row and at the head of the field's settings. Decorative: the
+ * plain type name is always written beside it.
+ */
+export function FieldTypeMark({ type }: { type: string }): JSX.Element {
+  return (
+    <span
+      aria-hidden="true"
+      data-testid="field-type-mark"
+      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-[10px] font-semibold tracking-[.02em] text-foreground"
+    >
+      {fieldTypeMark(type)}
+    </span>
+  );
+}
+
+/**
  * One badge as a pill: a row draws its badges with it, and anything that
  * shows a row's badge apart from the row (a breadcrumb's crumb) draws it the
  * same way.
@@ -130,13 +147,7 @@ function FieldListRowContent({
 }: FieldListRowContentProps): JSX.Element {
   return (
     <>
-      <span
-        aria-hidden="true"
-        data-testid="field-type-mark"
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-[10px] font-semibold tracking-[.02em] text-foreground"
-      >
-        {fieldTypeMark(type)}
-      </span>
+      <FieldTypeMark type={type} />
       <span className="flex min-w-24 flex-1 flex-col">
         <span
           className={cn(
@@ -214,9 +225,11 @@ export function FieldListRow({
       }}
       className={cn(
         "group mx-2 my-0.5 flex items-center gap-1 rounded-lg py-0.5 pr-1.5",
-        // Selected is the tinted box and its border together, so it is told
-        // by an outline as well as by its color.
-        selected && "bg-info-surface ring-1 ring-inset ring-info-border",
+        // Selected is the tinted box and its outline together, so it is told
+        // by an outline as well as by its color. The outline is drawn inset,
+        // over the row's tinted fill, in the info family's solid ink: the
+        // pale border it replaces was too faint against the page to see.
+        selected && "bg-info-surface ring-1 ring-inset ring-info-solid",
         frameClassName
       )}
     >

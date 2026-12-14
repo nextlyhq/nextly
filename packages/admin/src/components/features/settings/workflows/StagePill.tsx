@@ -17,6 +17,12 @@ export interface StagePillProps {
   label: string;
   /** The stored colour, or none. */
   colour: string | null | undefined;
+  /**
+   * A mark drawn in place of the colour dot, in the label's colour: where the
+   * pill names a document's stage, the shape of the stage's kind, so the
+   * stage never rests on colour alone. The dot where none is given.
+   */
+  mark?: React.ReactNode;
   className?: string;
 }
 
@@ -25,7 +31,7 @@ export interface StagePillProps {
  * palette as itself, or a hollow ring for a stage with none. The one drawing of
  * a stage's colour, used in its pill and beside its name in a line of text.
  */
-export function StageDot({
+function StageDot({
   colour,
 }: {
   colour: string | null | undefined;
@@ -52,6 +58,7 @@ export function StageDot({
 export function StagePill({
   label,
   colour,
+  mark,
   className,
 }: StagePillProps): React.JSX.Element {
   const drawn = stageColourOf(colour ?? undefined);
@@ -65,7 +72,7 @@ export function StagePill({
         className
       )}
     >
-      <StageDot colour={colour} />
+      {mark ?? <StageDot colour={colour} />}
       <span>{label}</span>
     </span>
   );

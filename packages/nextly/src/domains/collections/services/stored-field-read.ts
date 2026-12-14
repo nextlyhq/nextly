@@ -272,6 +272,13 @@ export interface FieldScope {
    * the field's top-level name; `undefined` where nothing stops it.
    */
   refusal?(entity: StoredEntityFacts, topLevel: string): string | undefined;
+  /**
+   * Whether a path may lead through a repeater's rows, each named by its index
+   * (`sections.2.body`). Only a read sets it: it judges no write, so a row a
+   * write moves cannot misplace what it judges. A repeater kept per language
+   * is refused as a group kept per language is.
+   */
+  readonly throughRows?: boolean;
 }
 
 /** What a {@link FieldScope} is told about the entity a field belongs to. */
@@ -572,6 +579,20 @@ function placedFields(
   return fields.map(field => {
     const path = storedFieldPath(entity, { ...target, field }, scope);
     const kept = companionFieldOf(entity, path.column);
+    // A translated value inside a repeater's rows is filed by the row's id,
+    // not its index, so a path through rows reaches only the structure.
+    const shape = kept?.field.sharedStructure;
+    if (
+      shape !== undefined &&
+      path.within.some(isRowIndex) &&
+      translatedWithin(shape, path.within)
+    ) {
+      throw refused(
+        { ...target, field },
+        scope.only,
+        "is translated inside a repeater's rows"
+      );
+    }
     return {
       field,
       path,
@@ -693,17 +714,33 @@ function valueInSharedStructure(at: {
   readonly shape: SharedStructureShape;
   readonly within: readonly string[];
 }): { value: unknown } | undefined {
-  let level: SharedStructureShape | undefined = at.shape;
-  for (const name of at.within.slice(0, -1)) level = level?.inner[name];
-  const last = at.within.at(-1);
-  const translated =
-    level !== undefined && last !== undefined && level.texts.includes(last);
-  if (!translated) return valueWithin(at.structure, at.within);
+  if (!translatedWithin(at.shape, at.within)) {
+    return valueWithin(at.structure, at.within);
+  }
   for (const overlay of at.overlays) {
     const reached = valueWithin(overlay, at.within);
     if (reached !== undefined && reached.value !== null) return reached;
   }
   return undefined;
+}
+
+/**
+ * Whether the field `within` leads to is translated inside a structure of
+ * `shape`. A row's index is no level of the shape: every row holds the
+ * repeater's own fields.
+ */
+function translatedWithin(
+  shape: SharedStructureShape,
+  within: readonly string[]
+): boolean {
+  let level: SharedStructureShape | undefined = shape;
+  for (const name of within.slice(0, -1)) {
+    if (!isRowIndex(name)) level = level?.inner[name];
+  }
+  const last = within.at(-1);
+  return (
+    level !== undefined && last !== undefined && level.texts.includes(last)
+  );
 }
 
 /**
@@ -795,7 +832,12 @@ function storedFieldPath(
   const refuse = (why: string) => refused(target, scope.only, why);
   const names = target.field.split(".");
   const column = names[0] ?? target.field;
-  const fields = innermostGroupFields(entity, names.slice(0, -1), refuse);
+  const fields = innermostGroupFields(
+    entity,
+    names.slice(0, -1),
+    refuse,
+    scope.throughRows === true
+  );
   const field = fields.find(entry => entry.name === names.at(-1));
   if (field === undefined || !scope.admits(field)) {
     throw refuse("is not a field of that type");
@@ -818,18 +860,64 @@ type NamedGroup = FieldDefinition & { fields: FieldDefinition[] };
 function innermostGroupFields(
   entity: StoredEntity,
   groups: readonly string[],
-  refuse: (why: string) => NextlyError
+  refuse: (why: string) => NextlyError,
+  throughRows = false
 ): readonly FieldDefinition[] {
   let fields = storedAtLevel(entity.fields);
-  for (const [depth, name] of groups.entries()) {
-    const group = namedGroupIn(fields, name);
-    if (group === undefined) throw refuse("is not inside named groups alone");
-    if (groupKeptPerLanguage(entity, group, depth)) {
-      throw refuse("is inside a group kept per language");
+  let depth = 0;
+  for (let at = 0; at < groups.length; at += 1) {
+    const container = containerAt(fields, groups, at, throughRows);
+    if (container === undefined) throw refuse(notContainedWhy(throughRows));
+    if (groupKeptPerLanguage(entity, container, depth)) {
+      throw refuse(`is inside a ${container.type} kept per language`);
     }
-    fields = storedAtLevel(group.fields);
+    // A repeater's rows each hold its fields: the index steps past one.
+    if (container.type === "repeater") at += 1;
+    depth += 1;
+    fields = storedAtLevel(container.fields);
   }
   return fields;
+}
+
+/**
+ * The container `groups[at]` names among `fields`: a named group, or where
+ * rows are walked, a repeater the next step names a row of.
+ */
+function containerAt(
+  fields: readonly FieldDefinition[],
+  groups: readonly string[],
+  at: number,
+  throughRows: boolean
+): NamedGroup | undefined {
+  const name = groups[at] ?? "";
+  const group = namedGroupIn(fields, name);
+  if (group !== undefined || !throughRows) return group;
+  return isRowIndex(groups[at + 1]) ? namedRepeaterIn(fields, name) : undefined;
+}
+
+/** Why a path through anything else is refused. */
+function notContainedWhy(throughRows: boolean): string {
+  return throughRows
+    ? "is not inside named groups and repeater rows alone"
+    : "is not inside named groups alone";
+}
+
+/** Whether `step` names a row by its index: digits alone. */
+function isRowIndex(step: string | undefined): boolean {
+  return step !== undefined && /^\d+$/.test(step);
+}
+
+/** The repeater `name` among `fields`, or `undefined` where it is none. */
+function namedRepeaterIn(
+  fields: readonly FieldDefinition[],
+  name: string
+): NamedGroup | undefined {
+  return fields.find(
+    (entry): entry is NamedGroup =>
+      entry.name === name &&
+      entry.type === "repeater" &&
+      Array.isArray(entry.fields)
+  );
 }
 
 /**
@@ -886,10 +974,15 @@ function valueWithin(
   let at = value;
   for (const name of names) {
     const holder = typeof at === "string" ? parsedJson(at) : at;
+    // A repeater's rows, reached by index where the path rule walks them.
+    if (Array.isArray(holder)) {
+      if (!isRowIndex(name) || Number(name) >= holder.length) return undefined;
+      at = holder[Number(name)] as unknown;
+      continue;
+    }
     if (
       typeof holder !== "object" ||
       holder === null ||
-      Array.isArray(holder) ||
       !Object.hasOwn(holder, name)
     ) {
       return undefined;

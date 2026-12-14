@@ -14,14 +14,25 @@ import sharp from "sharp";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { PUBLIC_ROLE_SLUG } from "../../domains/auth/services/public-role";
-import { copyVersionOf } from "../../domains/media/copies/copy-rules";
+import { container } from "../../di/container";
+import {
+  copyVersionOf,
+  mediaRawAddress,
+} from "../../domains/media/copies/copy-rules";
 import {
   createTestNextly,
   getConfiguredTestDialects,
   type TestDialect,
   type TestNextly,
 } from "../../plugins/test-nextly";
-import { pdfDocument } from "../../services/upload-validation/__tests__/format-fixtures";
+import type {
+  CacheRevalidator,
+  RevalidationIntent,
+} from "../../revalidation/types";
+import {
+  pdfDocument,
+  WOFF2_HEADER,
+} from "../../services/upload-validation/__tests__/format-fixtures";
 import { Bucket } from "../../storage/__tests__/stand-in-bucket";
 import { getMediaStorage } from "../../storage/storage";
 import type { IStorageAdapter, StorageType } from "../../storage/types";
@@ -242,6 +253,85 @@ describe.each(getConfiguredTestDialects())(
         );
         const stale = await getRaw(item.id, { query: "?v=000000000000" });
         expect(stale.headers.get("cache-control")).toBe("public, no-cache");
+      });
+    });
+
+    describe("a replaced font", () => {
+      /** A font's bytes, told apart by what follows the header. */
+      const fontBytes = (mark: string) =>
+        Buffer.concat([WOFF2_HEADER, Buffer.from(mark, "ascii")]);
+
+      it("gets a new address and validator, even under the same name, and expires the media tags", async () => {
+        const first = fontBytes("first");
+        const uploaded = await t.nextly.media.upload({
+          file: {
+            data: first,
+            name: "acme.woff2",
+            mimetype: "font/woff2",
+            size: first.length,
+          },
+        });
+        const media = t.getService("mediaService");
+        const before = await media.findById(uploaded.id, {});
+        const oldAddress = mediaRawAddress(before);
+        const oldQuery = oldAddress.slice(oldAddress.indexOf("?"));
+        const kept = await getRaw(uploaded.id, { query: oldQuery });
+        expect(kept.headers.get("cache-control")).toBe(
+          "public, max-age=31536000, immutable"
+        );
+        const oldTag = kept.headers.get("etag") ?? "";
+
+        // What the replace expires, recorded as the Next adapter would be.
+        const flushed: RevalidationIntent[] = [];
+        const recording: CacheRevalidator = {
+          flush: intents => void flushed.push(...intents),
+        };
+        container.register<CacheRevalidator>(
+          "cacheRevalidator",
+          () => recording
+        );
+        const second = fontBytes("second");
+        await media.replaceFile(
+          uploaded.id,
+          {
+            buffer: second,
+            filename: "acme.woff2",
+            mimeType: "font/woff2",
+            size: second.length,
+          },
+          {}
+        );
+
+        const after = await media.findById(uploaded.id, {});
+        // The same name, stored under a new key: a new version.
+        expect(after.filename).not.toBe(before.filename);
+        const newAddress = mediaRawAddress(after);
+        expect(newAddress).not.toBe(oldAddress);
+        // A page keeping the font's address is kept under these, so the
+        // replace draws it again with the new address.
+        expect(flushed.flatMap(intent => intent.tags)).toEqual(
+          expect.arrayContaining([
+            "nextly:media",
+            `nextly:media:id:${uploaded.id}`,
+          ])
+        );
+
+        // The old version's address is no longer kept; the new one is.
+        const stale = await getRaw(uploaded.id, { query: oldQuery });
+        expect(stale.headers.get("cache-control")).toBe("public, no-cache");
+        const fresh = await getRaw(uploaded.id, {
+          query: newAddress.slice(newAddress.indexOf("?")),
+        });
+        expect(fresh.headers.get("cache-control")).toBe(
+          "public, max-age=31536000, immutable"
+        );
+        // A browser revalidating the old file is sent the new one.
+        const revalidated = await getRaw(uploaded.id, {
+          headers: { "if-none-match": oldTag },
+        });
+        expect(revalidated.status).toBe(200);
+        expect(revalidated.headers.get("etag")).not.toBe(oldTag);
+        expect(Buffer.from(await revalidated.arrayBuffer())).toEqual(second);
       });
     });
 

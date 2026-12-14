@@ -121,6 +121,7 @@ async function findUserByEmail(
   const target = email.toLowerCase();
 
   const result = await nextly.users.find({
+    overrideAccess: true,
     search: email,
     limit: EMAIL_MATCH_LIMIT,
   });
@@ -188,7 +189,10 @@ export async function pickPermissionIdsForRoles(
 ): Promise<Record<string, string[]>> {
   const out: Record<string, string[]> = { admin: [], editor: [], author: [] };
   try {
-    const all = await nextly.permissions.find({ limit: 500 });
+    const all = await nextly.permissions.find({
+      overrideAccess: true,
+      limit: 500,
+    });
     const perms = all.items;
     out.admin = perms.map(p => (p as { id: string }).id);
     out.editor = perms
@@ -243,7 +247,11 @@ async function seedRoles(
 
   // First pass: find any existing roles by listing.
   try {
-    const existing = await nextly.roles.find({ limit: 100, page: 1 });
+    const existing = await nextly.roles.find({
+      overrideAccess: true,
+      limit: 100,
+      page: 1,
+    });
     for (const role of TEMPLATE_ROLES) {
       const match = existing.items.find(
         r => (r as { slug?: string }).slug === role.slug
@@ -275,6 +283,7 @@ async function seedRoles(
     }
     try {
       const createdRole = await nextly.roles.create({
+        overrideAccess: true,
         data: {
           name: role.name,
           slug: role.slug,
@@ -559,6 +568,7 @@ async function uploadMediaFile(
 
   try {
     const media = await nextly.media.upload({
+      overrideAccess: true,
       file: {
         data: resolved.buffer,
         name,
@@ -607,6 +617,7 @@ export async function patchSeededPost(
     existing.byline !== null &&
     existing.byline !== "";
   await nextly.update({
+    overrideAccess: true,
     collection: "posts",
     id: String(existing.id),
     data: {
@@ -635,6 +646,7 @@ export async function seedSingles(
     console.log(`  Updating ${slug}...`);
     try {
       await nextly.updateSingle({
+        overrideAccess: true,
         slug,
         data: { ...data, _overwrite: true },
       });
@@ -786,6 +798,7 @@ export async function seed({
         // block the rest of the seed.
         try {
           await nextly.users.update({
+            overrideAccess: true,
             id: userId,
             data: { roles: roleIds },
           });
@@ -797,6 +810,7 @@ export async function seed({
       }
     } else {
       const createdUser = await nextly.users.create({
+        overrideAccess: true,
         email: user.email,
         password: user.password,
         data: {
@@ -828,6 +842,7 @@ export async function seed({
         where: { account: { equals: string } } | { slug: { equals: string } }
       ) => {
         const result = await nextly.find({
+          overrideAccess: true,
           collection: "authors",
           where,
           limit: 1,
@@ -866,6 +881,7 @@ export async function seed({
         if (avatarId) {
           const rev = found._rev;
           await nextly.update({
+            overrideAccess: true,
             collection: "authors",
             id: String(found.id),
             data: {
@@ -881,6 +897,7 @@ export async function seed({
         continue;
       }
       const createdAuthor = await nextly.create({
+        overrideAccess: true,
         collection: "authors",
         data: {
           title: user.name,
@@ -903,6 +920,7 @@ export async function seed({
   for (const category of seedData.categories) {
     try {
       const existing = await nextly.find({
+        overrideAccess: true,
         collection: "categories",
         where: { slug: { equals: category.slug } },
         limit: 1,
@@ -912,6 +930,7 @@ export async function seed({
         continue;
       }
       const createdCategory = await nextly.create({
+        overrideAccess: true,
         collection: "categories",
         data: {
           title: category.name,
@@ -934,6 +953,7 @@ export async function seed({
   for (const tag of seedData.tags ?? []) {
     try {
       const existing = await nextly.find({
+        overrideAccess: true,
         collection: "tags",
         where: { slug: { equals: tag.slug } },
         limit: 1,
@@ -943,6 +963,7 @@ export async function seed({
         continue;
       }
       const createdTag = await nextly.create({
+        overrideAccess: true,
         collection: "tags",
         data: {
           title: tag.name,
@@ -963,6 +984,7 @@ export async function seed({
   for (const post of seedData.posts) {
     try {
       const existing = await nextly.find({
+        overrideAccess: true,
         collection: "posts",
         where: { slug: { equals: post.slug } },
         limit: 1,
@@ -1000,6 +1022,7 @@ export async function seed({
       }
 
       await nextly.create({
+        overrideAccess: true,
         collection: "posts",
         data: {
           title: post.title,
@@ -1033,6 +1056,7 @@ export async function seed({
   console.log("  Seeding Newsletter form...");
   try {
     const existing = await nextly.find({
+      overrideAccess: true,
       collection: "forms",
       where: { slug: { equals: "newsletter" } },
       limit: 1,
@@ -1049,6 +1073,7 @@ export async function seed({
       // `name` with the opaque error "Missing required field: 'name'
       // cannot be empty".
       await nextly.create({
+        overrideAccess: true,
         collection: "forms",
         data: {
           // `title` is auto-injected as a NOT NULL column by Nextly's

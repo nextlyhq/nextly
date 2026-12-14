@@ -15,6 +15,11 @@ A workflow runs on drafts, and on targets whose fields and components it can mov
 - Or attach the workflow to a different collection or Single, or remove it from this one.
 - Then run the command again.
 
+A collection or Single made in the Schema Builder that names a workflow it cannot use does not
+stop a command or a start: it has no workflow until fixed, and a warning says so (see
+[Collections made in the Schema Builder](/docs/workflows#when-the-workflow-can-no-longer-be-used)).
+This error is for a workflow attached in `nextly.config.ts`.
+
 ## Example
 
 ```text

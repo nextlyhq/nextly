@@ -18,7 +18,7 @@ import { Popover } from "@nextlyhq/ui";
 import { ClipboardPaste, Plus } from "lucide-react";
 import * as React from "react";
 
-import { PASTE_COLOR_WORDS } from "../../editor-words";
+import { PASTE_COLOR_WORDS } from "../../glossary/editor-words";
 
 import { ColourGroupHostContext, NewGroupButton } from "./colour-group-ui";
 import { colourGroups } from "./colour-groups";

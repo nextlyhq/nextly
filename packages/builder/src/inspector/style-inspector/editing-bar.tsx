@@ -25,7 +25,7 @@ import { TooltipProvider } from "@nextlyhq/ui";
 import { Monitor } from "lucide-react";
 import * as React from "react";
 
-import { ChromeTooltip } from "../../chrome-tooltip";
+import { ChromeTooltip } from "../../shared/chrome-tooltip";
 
 import {
   type ApplyOffer,

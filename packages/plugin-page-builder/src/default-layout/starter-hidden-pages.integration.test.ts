@@ -29,7 +29,6 @@ import { layoutRemovalStore } from "../layout-removal/store";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
 import { startupSettled } from "../__tests__/entry-page-claims-harness";
-import { settleDefaultLayout } from "../__tests__/settle-default-layout";
 import {
   adapterOn,
   siteDatabase,
@@ -172,10 +171,9 @@ describe.each(getConfiguredTestDialects())(
         },
         overrideAccess: true,
       });
-      // The boot's own run waited out, then the default the site starts from.
-      expect(
-        await settleDefaultLayout(() => ensureDefaultLayout(deps(t)))
-      ).toMatch(/^(seeded|kept)$/);
+      // The boot waited for its own run; then the default the site starts
+      // from.
+      expect(await ensureDefaultLayout(deps(t))).toMatch(/^(seeded|kept)$/);
 
       const made = await components(t);
       const footer = made.find(row => row.title === "Starter footer");

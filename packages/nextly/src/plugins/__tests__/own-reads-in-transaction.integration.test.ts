@@ -125,7 +125,7 @@ describeEachDialect("a plugin's own reads on its transaction", dialect => {
         tx,
         OWNED,
         { title: "uncommitted", meta: { n: 2 } },
-        {}
+        { as: "system" }
       );
       const listed = await ownCollections.listEntriesInTransaction(tx, OWNED, {
         sort: { field: "title", direction: "asc" },

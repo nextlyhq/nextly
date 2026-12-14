@@ -14,6 +14,7 @@ import type React from "react";
 
 import { GreetingActionProvider } from "@admin/components/features/dashboard/GreetingAction";
 import { WelcomeHeader } from "@admin/components/features/dashboard/WelcomeHeader";
+import { UsageDataNotice } from "@admin/components/features/usage-data/UsageDataNotice";
 import { WidgetGrid } from "@admin/components/features/widgets/WidgetGrid";
 import { AlertCircle } from "@admin/components/icons";
 import { PageContainer } from "@admin/components/layout/page-container";
@@ -79,7 +80,14 @@ function DashboardPlace(): React.ReactNode {
       place="dashboard"
       context={placeContext}
       builtIns={{
-        welcome: <WelcomeHeader />,
+        // The usage data notice sits straight under the greeting, above the
+        // cards, inside the built-in so no plugin's block lands between them.
+        welcome: (
+          <>
+            <WelcomeHeader />
+            <UsageDataNotice />
+          </>
+        ),
         widgets: <WidgetGrid />,
       }}
     />

@@ -34,7 +34,7 @@ import {
   withoutArea,
 } from "../layout-area-rows";
 
-import { SetAreaPicker } from "./editor/set-area-picker";
+import { SetAreaPicker } from "./editor/header-footer/set-area-picker";
 
 export interface LayoutAreasFieldProps<
   TFieldValues extends FieldValues = FieldValues,

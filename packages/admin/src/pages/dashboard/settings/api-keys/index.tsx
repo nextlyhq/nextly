@@ -2,8 +2,12 @@
 
 import { Button, TableSkeleton } from "@nextlyhq/ui";
 import type React from "react";
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
+import {
+  apiKeyFilters,
+  useActivityLogHrefs,
+} from "@admin/components/features/activity-log/activity-log-shortcuts";
 import { ApiKeyTable } from "@admin/components/features/api-keys/ApiKeyTable";
 import { RevokeApiKeyDialog } from "@admin/components/features/api-keys/RevokeApiKeyDialog";
 import { SettingsLayout } from "@admin/components/features/settings/SettingsLayout";
@@ -25,6 +29,15 @@ import type { ApiKeyMeta } from "@admin/services/apiKeyApi";
 
 const ApiKeysContent: React.FC = () => {
   const { hasPermission } = useCurrentUserPermissions();
+  // Each key's own activity, for a reader who may open the Activity log.
+  const activityHref = useActivityLogHrefs();
+  const activityHrefOf = useMemo(
+    () =>
+      activityHref
+        ? (key: ApiKeyMeta) => activityHref(apiKeyFilters(key.id))
+        : undefined,
+    [activityHref]
+  );
   // Fetch keys
   const { data, isLoading, isError, error } = useApiKeys();
 
@@ -86,6 +99,7 @@ const ApiKeysContent: React.FC = () => {
         canEdit={mayPerformApiKeyAction("update", hasPermission)}
         canRevoke={mayPerformApiKeyAction("delete", hasPermission)}
         ownersVisible={hasPermission("read-users")}
+        {...(activityHrefOf ? { activityHrefOf } : {})}
       />
 
       {/* Revoke dialog */}

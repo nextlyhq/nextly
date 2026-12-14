@@ -18,7 +18,7 @@ import type { Release, ReleaseCalendarDay } from "@admin/types/releases";
 
 import {
   CALENDAR_CHIP_LIMIT,
-  calendarDayLabel,
+  calendarDayName,
   calendarWindow,
   compareByPlacement,
   dayChips,
@@ -268,14 +268,19 @@ describe("what each release on the calendar says", () => {
 });
 
 describe("what a day says out loud", () => {
-  it("names today as today", () => {
-    expect(calendarDayLabel(day(0, []), { isToday: true })).toBe(
-      "Wednesday, October 21, 2026, today, no releases"
-    );
+  it("names today as today, after the date around its day of the month", () => {
+    expect(
+      calendarDayName("2026-10-21", day(0, []), { isToday: true })
+    ).toEqual({
+      beforeDay: "Wednesday, October ",
+      dayOfMonth: "21",
+      afterDay: ", 2026, today",
+      afterCount: ", no releases",
+    });
     // The control: the same day, not today, does not say so.
-    expect(calendarDayLabel(day(0, []), { isToday: false })).toBe(
-      "Wednesday, October 21, 2026, no releases"
-    );
+    expect(
+      calendarDayName("2026-10-21", day(0, []), { isToday: false }).afterDay
+    ).toBe(", 2026");
   });
 
   it("gives the day's complete count, and how many of them stopped", () => {
@@ -289,12 +294,26 @@ describe("what a day says out loud", () => {
         blocked: 2,
       },
     };
-    expect(calendarDayLabel(busy, { isToday: false })).toBe(
-      "Wednesday, October 21, 2026, 12 releases, 2 stopped"
-    );
-    expect(calendarDayLabel(day(1, [release("a")]), { isToday: false })).toBe(
-      "Wednesday, October 21, 2026, 1 release"
-    );
+    expect(calendarDayName("2026-10-21", busy, { isToday: false })).toEqual({
+      beforeDay: "Wednesday, October ",
+      dayOfMonth: "21",
+      afterDay: ", 2026",
+      total: 12,
+      afterCount: " releases, 2 stopped",
+    });
+    const one = calendarDayName("2026-10-21", day(1, [release("a")]), {
+      isToday: false,
+    });
+    expect([one.total, one.afterCount]).toEqual([1, " release"]);
+  });
+
+  it("says nothing about releases on a day not yet read", () => {
+    expect(calendarDayName("2026-10-21", null, { isToday: false })).toEqual({
+      beforeDay: "Wednesday, October ",
+      dayOfMonth: "21",
+      afterDay: ", 2026",
+      afterCount: "",
+    });
   });
 });
 

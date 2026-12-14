@@ -1,0 +1,63 @@
+---
+title: nextly users create
+description: Make the first administrator from the terminal, for an agent or a CI job, with the password from the environment or a one-time sign-in link.
+---
+
+<Callout type="warn">
+  Experimental. The command, its flags and its output may change in a later release.
+</Callout>
+
+`nextly users create --role admin` makes the site's first administrator on a database on your machine, with no browser. It is the terminal's path beside the admin's setup page, for an agent, a script or a CI job that can't click through `/admin/setup`.
+
+Run unattended, with `--non-interactive` and `--email`, it asks nothing. It never prompts with standard input closed, in CI, or under a coding agent either. In a terminal it asks for what is missing: the email, the name (leave it empty for the email's part before the `@`), and, without `NEXTLY_ADMIN_PASSWORD`, the password, twice (leave it empty for a one-time sign-in link).
+
+```bash
+NEXTLY_ADMIN_PASSWORD='A-long-test-password-1' npx nextly users create --role admin --email sara@example.com --non-interactive
+```
+
+`nextly users create-admin --email <email>` does the same, and `nextly users:create-admin` keeps working.
+
+## Flags
+
+| Flag              | What it does                                                                                             |
+| ----------------- | -------------------------------------------------------------------------------------------------------- |
+| `--role admin`    | Required by `users create`. `admin` is the one role it makes; other accounts are added in the admin.      |
+| `--email <email>` | The administrator's email. Asked at a terminal; required anywhere else.                                  |
+| `--name <name>`   | The administrator's name. Asked at a terminal; without one it is the part of the email before the `@`. The Users screen changes it. |
+| `--dry-run`       | Run the checks and say what would be made, making nothing and printing no link.                          |
+
+There is no password flag: a flag stays in your shell's history and in the process list.
+
+## With a password
+
+The password comes from `NEXTLY_ADMIN_PASSWORD`, or from a prompt that does not echo it when the command runs in a terminal. It is held to the site's password rules and is never printed.
+
+Set the variable for the one command, as above, rather than in a `.env` file, where it would stay on disk.
+
+## Without a password: a one-time sign-in link
+
+With no password to be had, the command makes the account with none and prints a link:
+
+```text
+✓ Created the first administrator, sara@example.com, with no password yet.
+ℹ Start the site, then open this link before 2026-12-08T13:00:00.000Z to set the password, then sign in with it. It works once.
+http://localhost:3000/admin/reset-password?for=first-admin&token=…
+```
+
+The link is the last line on standard output, so a script can hand it on. Opening it shows the admin's set-password screen; set the password there, then sign in with it, as anyone signs in, with any sign-in rule or second step the site has. The link works once, and for an hour. It points at `NEXT_PUBLIC_APP_URL` when the project sets it, and at `http://localhost:3000` otherwise.
+
+Standard output is kept in CI logs: a link printed there can be opened by anyone who reads the log within the hour, so prefer the password in CI.
+
+Lost the link? Run the same command with the same email while that account still has no password. It prints a new link, and the one before stops working.
+
+## On a live database
+
+On a database that isn't on your machine, the command makes nothing and stops with [`ADMIN_LIVE_DATABASE`](/docs/cli/errors/admin-live-database) and exit code 2, before it connects. A live site's first administrator is made on the site's setup page, `/admin/setup`, with its setup token; `nextly setup-token` replaces a lost one.
+
+## Exit codes
+
+| Code | Meaning                                                                                                     |
+| ---- | ----------------------------------------------------------------------------------------------------------- |
+| 0    | The administrator was made, a link was printed, or a dry run finished.                                       |
+| 1    | Refused: an administrator exists, the email is taken, the password is too weak, or another setup is running. |
+| 2    | Refused: a live database, or a role other than `admin` ([`USER_ROLE_UNSUPPORTED`](/docs/cli/errors/user-role-unsupported)). |

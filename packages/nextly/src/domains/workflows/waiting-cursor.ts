@@ -21,8 +21,6 @@ import { z } from "zod";
  * lowercase hex digest unique per part), or at a part no step has moved yet (its document's
  * creation, the collection, the document's id and the part). Together they order every part
  * exactly once.
- *
- * @experimental
  */
 export type WaitingPosition =
   | { source: "state"; enteredAt: Date; partKey: string }
@@ -81,8 +79,6 @@ function decodedBody(token: string): unknown {
 
 /**
  * The cursor for `position`: opaque to clients, who pass it back as `before`.
- *
- * @experimental
  */
 export function encodeWaitingCursor(position: WaitingPosition): string {
   const at = position.enteredAt.getTime();
@@ -104,8 +100,6 @@ export function encodeWaitingCursor(position: WaitingPosition): string {
  * not a well-formed position, or names a time no part can hold, is refused as invalid input, never
  * read as the list's start. The token is not signed: a hand-made position only moves where the
  * caller's own read starts, and every part it reaches is still checked for their access.
- *
- * @experimental
  */
 export const WaitingCursor = z
   .string()

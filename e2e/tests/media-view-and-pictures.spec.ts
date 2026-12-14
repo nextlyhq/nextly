@@ -326,7 +326,9 @@ test("a picture still downloading holds its tile's place, fades in briefly, and 
     await page.emulateMedia({ reducedMotion });
     await watchTileShifts(page);
     const pictures = await holdPictures(page, stem);
-    await page.reload();
+    // Not to "load": the list is read as the route opens, so the held picture
+    // is on the page before its load event, which then waits for it.
+    await page.reload({ waitUntil: "commit" });
 
     const tile = page.getByRole("button", { name: new RegExp(`^${stem}`) });
     const picture = tile.locator("img");

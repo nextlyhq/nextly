@@ -1417,11 +1417,12 @@ export async function readSiteSettings(
     (await caller.can("publish", slugs.layouts));
   const { defaultLayout } = await readLayoutSettings(nextly, slugs);
   const layouts = await defaultNamed(nextly, slugs.layouts, defaultLayout);
-  // The breakpoints as the canvas resolves them, read past Design's read:
-  // the site permission admits their write, so it admits seeing them. The
-  // stored record is kept apart too, so the prefix can say which tier set it.
+  // The breakpoints as the canvas resolves them, read as the server past
+  // Design's read: the site permission admits their write, so it admits seeing
+  // them. The stored record is kept apart, so the prefix says which tier set it.
   const { stored } = await readStoredSiteStyleVersioned({
     nextly,
+    overrideAccess: true,
     // The Single the route writes, renamed or not.
     slug: ctx.self.singles[SITE_STYLE_SLUG] ?? SITE_STYLE_SLUG,
   });

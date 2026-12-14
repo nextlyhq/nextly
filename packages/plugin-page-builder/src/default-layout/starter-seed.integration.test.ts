@@ -61,7 +61,6 @@ import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilderLayouts } from "../page-layouts";
 import { pageBuilder } from "../plugin";
 import { siteOptions } from "../schema/tables";
-import { settleDefaultLayout } from "../__tests__/settle-default-layout";
 import { headerBeforeTheMenu } from "../__tests__/starter-header-before-menu";
 
 import { ensureDefaultLayout, type EnsureDefaultDeps } from "./ensure-default";
@@ -227,16 +226,12 @@ describe.each(getConfiguredTestDialects())(
             }
           : {}),
       });
-      // The boot's own run, which `onReady` starts without awaiting, waited
-      // out (`settleDefaultLayout`), and the default then settled with what
-      // the installed plugin seeds with: a starter only where the plugin
-      // draws the header and footer from its own store (which
+      // The boot waited for its own run, so the default is settled here
+      // with what the installed plugin seeds with: a starter only where the
+      // plugin draws the header and footer from its own store (which
       // `install.test.ts` pins).
-      const t = current;
-      await settleDefaultLayout(() =>
-        ensureDefaultLayout(
-          deps(t, mode === "page-builder" ? {} : { starter: undefined })
-        )
+      await ensureDefaultLayout(
+        deps(current, mode === "page-builder" ? {} : { starter: undefined })
       );
       return current;
     }

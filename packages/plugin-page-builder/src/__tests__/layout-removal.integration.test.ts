@@ -69,7 +69,6 @@ import {
 } from "../layout-removal/words";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
-import { settleDefaultLayout } from "./settle-default-layout";
 
 const SLUGS = {
   layouts: LAYOUTS_SLUG,
@@ -243,10 +242,8 @@ describe.each(getConfiguredTestDialects())(
         plugins: [pageBuilder(), probePlugin(probe), ...extra],
         seedPublic: true,
       });
-      // The boot's own seed waited out, and the default then settled
-      // (`settleDefaultLayout`).
-      const t = current;
-      await settleDefaultLayout(() => ensure(t));
+      // The boot waited for its own seed, so the default is settled here.
+      await ensure(current);
       return current;
     }
 

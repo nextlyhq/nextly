@@ -27,6 +27,7 @@
 "@nextlyhq/module-specifiers": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
+"@nextlyhq/mcp": patch
 ---
 
 Releases: the List and the Board now carry the Calendar's time-zone control. Each starts in the reader's own zone and names it ("Times in Asia/Karachi"); every time in the view is read in the chosen zone, with the release's own zone beside it where its clock reads differently. One choice holds across List, Calendar and Board.

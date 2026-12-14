@@ -33,7 +33,18 @@ export function registerGenerateTypesCommand(program: Command): void {
         "-o, --output <path>",
         `Output file path for TypeScript types (default: typescript.outputFile, or ${DEFAULT_TYPESCRIPT_CONFIG.outputFile})`
       )
+      // Each pair declared positive first, so commander leaves the option
+      // undefined when neither is given and the config's `typescript.declare`
+      // and `typescript.zod` decide; a flag given wins for this run.
+      .option(
+        "--declare",
+        "Write the module declaration (default: typescript.declare, on unless set false)"
+      )
       .option("--no-declare", "Skip module declaration/augmentation")
+      .option(
+        "--zod",
+        "Write a Zod schema per collection (default: typescript.zod, off unless set true)"
+      )
       .option("--no-zod", "Skip Zod schema generation")
       .option(
         "--check",

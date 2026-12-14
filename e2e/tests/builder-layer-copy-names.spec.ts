@@ -118,6 +118,9 @@ async function drawn(page: Page, id: string) {
       };
       return {
         label: box(label),
+        // The name as read: whole, from its own copy where the row draws it
+        // in two parts.
+        name: (label.querySelector(".nx-sr-only") ?? label).textContent ?? "",
         end: box(label.querySelector(".nx-layer-row__label-end")),
       };
     });
@@ -169,7 +172,7 @@ test.describe("a component's copies in Layers", () => {
     // A short name an author gave is not cut at all.
     const named = await drawn(page, "c5");
     if (named.label === null) throw new Error("the renamed copy has no name");
-    expect(named.label.text).toBe("Featured chip");
+    expect(named.name).toBe("Featured chip");
     expect(named.end?.cut ?? false).toBe(false);
   });
 });

@@ -35,6 +35,7 @@
 import { createPublicBlocksPage } from "@nextlyhq/blocks-react/next";
 
 import { blockPagesRoute } from "../../../lib/block-pages-route";
+import { publicPageSegment } from "../../../lib/public-page-segment";
 import { pathsOrRoot } from "../../../lib/static-params";
 
 const route = createPublicBlocksPage(blockPagesRoute);
@@ -47,4 +48,8 @@ export async function generateStaticParams(): Promise<
 }
 
 export const { generateMetadata } = route;
+// `instant = false`: the route may wait for its page (`lib/public-page-segment`).
+export const { instant } = publicPageSegment(
+  process.env.__NEXT_CACHE_COMPONENTS
+);
 export default route.ContentPage;

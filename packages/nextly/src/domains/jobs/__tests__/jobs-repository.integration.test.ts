@@ -350,6 +350,148 @@ describe.each(getConfiguredTestDialects())("JobsRepository (%s)", dialect => {
     ).toEqual(["b"]);
   });
 
+  it("marks a running job's cancel only for the runner holding its live lease, and once", async () => {
+    const app = await boot(dialect);
+    const repo = new JobsRepository(app.adapter);
+    const { id } = await repo.enqueue({
+      slug: "m",
+      input: {},
+      runAt: null,
+      runAsUserId: null,
+      dedupeKey: null,
+      now: NOW,
+    });
+    await repo.claim(id, "holder", NOW, 30_000);
+    const mark = (
+      runnerId: string,
+      now: Date,
+      readPersonActions: string | null = null
+    ) =>
+      repo.requestCancel({
+        id,
+        runnerId,
+        personActions: "[]",
+        readPersonActions,
+        now,
+      });
+
+    // Another runner's name, or a lease that lapsed, marks nothing.
+    expect(await mark("someone-else", NOW)).toBe(false);
+    expect(await mark("holder", new Date(NOW.getTime() + 60_000))).toBe(false);
+    expect((await repo.findById(id))?.cancelRequestedAt).toBeNull();
+    // The holder's live lease: marked, and only once.
+    expect(await mark("holder", NOW)).toBe(true);
+    const marked = (await repo.findById(id))?.cancelRequestedAt;
+    expect(marked).not.toBeNull();
+    // A repeat against the history as it now stands, later but inside the
+    // lease: only the mark already set can refuse it, and the mark keeps
+    // its first time.
+    expect(await mark("holder", new Date(NOW.getTime() + 1_000), "[]")).toBe(
+      false
+    );
+    expect((await repo.findById(id))?.cancelRequestedAt).toEqual(marked);
+  });
+
+  it("keeps a failed job retried between the batch's read and its delete", async () => {
+    // The batch is read, then a person retries one of its jobs, then the
+    // delete runs: the retried job is outstanding work again and must stay.
+    const app = await boot(dialect);
+    const plain = new JobsRepository(app.adapter);
+    const old = new Date(NOW.getTime() - 30 * 24 * 3_600_000);
+    const { id } = await plain.enqueue({
+      slug: "r",
+      input: {},
+      runAt: null,
+      runAsUserId: null,
+      dedupeKey: null,
+      now: old,
+    });
+    await plain.claim(id, "r", old, 1_000);
+    await plain.finalize({
+      id,
+      runnerId: "r",
+      outcome: "failed",
+      nextAttemptAt: null,
+      lastError: "down",
+      now: old,
+    });
+    // The retry's own write stamps `updated_at` with its instant, so the
+    // window below is set past it: only the state can keep the job.
+    const retriedAt = new Date(NOW.getTime() - 24 * 3_600_000);
+    let retried = false;
+    const db = new Proxy(app.adapter, {
+      get(target, prop, receiver) {
+        if (prop === "delete") {
+          return async (...args: Parameters<typeof target.delete>) => {
+            if (!retried) {
+              retried = true;
+              expect(
+                await plain.requeueFailed({
+                  id,
+                  dedupeKey: null,
+                  personActions: "[]",
+                  readPersonActions: null,
+                  now: retriedAt,
+                })
+              ).toBe("requeued");
+            }
+            return target.delete(...args);
+          };
+        }
+        const value: unknown = Reflect.get(target, prop, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+
+    const removed = await new JobsRepository(db).pruneTerminal(NOW, 100);
+    // The control: the delete ran, after the retry, over a batch that held
+    // the job.
+    expect(retried).toBe(true);
+    expect(removed).toBe(0);
+    expect((await plain.findById(id))?.state).toBe("pending");
+  });
+
+  it("removes a cancelled row on the same window as a finished one, and keeps a recent one", async () => {
+    // A cancelled job is kept as a record, not forever: pruned like a finished
+    // one. The recent one is the control: a prune removing every cancelled row
+    // would satisfy the first half while deleting one cancelled a minute ago.
+    const app = await boot(dialect);
+    const repo = new JobsRepository(app.adapter);
+    const old = new Date(NOW.getTime() - 30 * 24 * 3_600_000);
+    // Both queued long ago, so only when each was cancelled tells them
+    // apart: retention starts at the cancel, not at the queueing.
+    const cancelAt = async (at: Date) => {
+      const { id } = await repo.enqueue({
+        slug: "c",
+        input: {},
+        runAt: null,
+        runAsUserId: null,
+        dedupeKey: null,
+        now: old,
+      });
+      expect(
+        await repo.cancelNotRunning({
+          id,
+          from: "pending",
+          personActions: "[]",
+          readPersonActions: null,
+          now: at,
+        })
+      ).toBe(true);
+      return id;
+    };
+    const stale = await cancelAt(old);
+    const fresh = await cancelAt(NOW);
+
+    const removed = await repo.pruneTerminal(
+      new Date(NOW.getTime() - 7 * 24 * 3_600_000),
+      100
+    );
+    expect(removed).toBe(1);
+    expect(await repo.findById(stale)).toBeNull();
+    expect((await repo.findById(fresh))?.state).toBe("cancelled");
+  });
+
   it("keeps a finished row that is still inside the window", async () => {
     // The control: a prune that removed everything terminal would satisfy the
     // case above while deleting a job that finished a minute ago.

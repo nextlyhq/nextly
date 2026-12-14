@@ -15,6 +15,7 @@ import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
 import {
   createRuntimeCollection,
+  removeMigrationsOf,
   removeRuntimeCollection,
 } from "./support/runtime-collection";
 import { test } from "./support/test";
@@ -37,11 +38,23 @@ test.beforeAll(async ({ request }) => {
       unique: false,
       index: false,
     },
+    {
+      // A long label, so the condition picker has to cut it to fit its card.
+      name: "first_draft_author",
+      type: "text",
+      label:
+        "The name of the person who wrote the very first draft of this article",
+      required: false,
+      unique: false,
+      index: false,
+    },
   ]);
 });
 
 test.afterAll(async ({ request }) => {
   await removeRuntimeCollection(request, slug);
+  // The migrations its apply wrote go when the run ends.
+  await removeMigrationsOf(slug);
 });
 
 /** The docked drawer, and the drawer drawn over the list or as a sheet. */
@@ -50,8 +63,13 @@ const docked = (page: Page) =>
 const overlaid = (page: Page) =>
   page.getByRole("dialog", { name: "Field settings" });
 
-/** The outline the drawer sits beside or over. */
-const outline = (page: Page) => page.getByRole("tree").first();
+/**
+ * The outline the drawer sits beside or over. By the element, not its role:
+ * opened over the list, the drawer is a modal dialog, which takes the page
+ * behind it out of the accessibility tree while it is open, though the list
+ * is still drawn there and keeps its width.
+ */
+const outline = (page: Page) => page.locator('[role="tree"]').first();
 
 async function openBuilder(page: Page, width: number, height = 900) {
   await page.setViewportSize({ width, height });
@@ -183,6 +201,164 @@ test.describe("the field drawer", () => {
         )
       ).toBe(true);
 
+      await sheet.getByRole("button", { name: "Back to fields" }).click();
+      await expect(sheet).toHaveCount(0);
+    });
+  }
+
+  test("offers the six widths on one line at the docked width", async ({
+    page,
+  }) => {
+    await openBuilder(page, 1440);
+    await openHeadline(page);
+    const drawer = docked(page);
+    const widths = drawer
+      .getByRole("radiogroup", { name: "Width in the form" })
+      .getByRole("radio");
+    await expect(widths).toHaveText([
+      "25%",
+      "33%",
+      "50%",
+      "66%",
+      "75%",
+      "100%",
+    ]);
+    const tops = await widths.evaluateAll(each =>
+      each.map(radio => Math.round(radio.getBoundingClientRect().top))
+    );
+    expect(new Set(tops).size).toBe(1);
+  });
+
+  test("keeps a chosen condition source inside its card", async ({ page }) => {
+    await openBuilder(page, 1440);
+    await openHeadline(page);
+    const drawer = docked(page);
+    await drawer.getByRole("tab", { name: "Conditions" }).click();
+    await drawer.getByRole("button", { name: "Add condition" }).click();
+    // Add condition starts on the first field beside this one (the built-in
+    // Title); choose the long-label one, which is the case under test.
+    await drawer.getByRole("combobox", { name: /^Condition field/ }).click();
+    await page
+      .getByRole("option", { name: /very first draft of this article/ })
+      .click();
+    const card = drawer
+      .getByText("Show this field when:")
+      .locator("xpath=ancestor::div[contains(@class,'rounded-md')][1]");
+    const picker = drawer.getByRole("combobox", { name: /^Condition field: / });
+    await expect(picker).toBeVisible();
+    const [cardBox, pickerBox] = await Promise.all([
+      card.boundingBox(),
+      picker.boundingBox(),
+    ]);
+    if (!cardBox || !pickerBox)
+      throw new Error("the card or picker has no box");
+    expect(pickerBox.x).toBeGreaterThanOrEqual(cardBox.x);
+    expect(pickerBox.x + pickerBox.width).toBeLessThanOrEqual(
+      cardBox.x + cardBox.width + 0.5
+    );
+    // One line: no taller than the picker is drawn for a short label.
+    expect(pickerBox.height).toBeLessThanOrEqual(40);
+    await expect(picker).toHaveAttribute("title", /very first draft/);
+  });
+});
+
+// The same drawer on the user fields page: the tabs a user field has, docked
+// beside the list from 1280px, over it below that, and a sheet on a phone.
+test.describe("the user fields page's field drawer", () => {
+  test.describe.configure({ lock: [LOCK.usersRoles] });
+
+  const USER_TABS = ["General", "Validation", "Display"];
+  const userField = `drawer_${Date.now()}`;
+  let userFieldId = "";
+
+  test.beforeAll(async ({ request }) => {
+    const created = await request.post("/admin/api/user-fields", {
+      data: {
+        name: userField,
+        label: "Drawer probe",
+        type: "text",
+        required: false,
+        isActive: true,
+      },
+    });
+    expect(created.status()).toBe(201);
+    const body = (await created.json()) as { item?: { id: string } };
+    userFieldId = body.item?.id ?? "";
+  });
+
+  test.afterAll(async ({ request }) => {
+    if (userFieldId)
+      await request.delete(`/admin/api/user-fields/${userFieldId}`);
+  });
+
+  const list = (page: Page) => page.getByRole("list", { name: "User fields" });
+
+  async function openUserFields(page: Page, width: number, height = 900) {
+    await page.setViewportSize({ width, height });
+    await gotoAdmin(page, "/builder/user-fields");
+    await expect(list(page)).toBeVisible();
+  }
+
+  async function openProbe(page: Page) {
+    await page
+      .getByTestId(`user-field-row-${userField}`)
+      .getByRole("button", { name: /Drawer probe/ })
+      .first()
+      .click();
+  }
+
+  for (const width of [1440, 1920]) {
+    test(`docks at the right edge, 480px wide, with its tabs in sight at ${width}px`, async ({
+      page,
+    }) => {
+      await openUserFields(page, width);
+      await openProbe(page);
+      const drawer = docked(page);
+      await expect(drawer).toBeVisible();
+      const { box, viewport } = await boxes(page, drawer);
+      expect(Math.round(box.width)).toBe(480);
+      expect(Math.round(box.x + box.width)).toBe(viewport.width);
+      // No Conditions or Advanced tab: a user field has neither.
+      await expect(drawer.getByRole("tab")).toHaveText(USER_TABS);
+    });
+  }
+
+  test("runs the full height of the window", async ({ page }) => {
+    await openUserFields(page, 1440, 900);
+    await openProbe(page);
+    const { box, viewport } = await boxes(page, docked(page));
+    expect(Math.round(box.y + box.height)).toBe(viewport.height);
+  });
+
+  for (const width of [1024, 768]) {
+    test(`opens over the list at ${width}px, closed by ✕ and by Escape`, async ({
+      page,
+    }) => {
+      await openUserFields(page, width);
+      await openProbe(page);
+      await expect(overlaid(page)).toBeVisible();
+      await expect(docked(page)).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await expect(overlaid(page)).toHaveCount(0);
+
+      await openProbe(page);
+      await overlaid(page)
+        .getByRole("button", { name: "Close field settings" })
+        .click();
+      await expect(overlaid(page)).toHaveCount(0);
+    });
+  }
+
+  for (const width of [390, 320]) {
+    test(`is a full-screen sheet with a back control at ${width}px`, async ({
+      page,
+    }) => {
+      await openUserFields(page, width, 844);
+      await openProbe(page);
+      const sheet = overlaid(page);
+      await expect(sheet).toBeVisible();
+      const { box, viewport } = await boxes(page, sheet);
+      expect(Math.round(box.width)).toBe(viewport.width);
       await sheet.getByRole("button", { name: "Back to fields" }).click();
       await expect(sheet).toHaveCount(0);
     });

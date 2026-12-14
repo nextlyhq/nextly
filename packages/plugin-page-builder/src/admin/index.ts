@@ -21,7 +21,10 @@
  * @module @nextlyhq/plugin-page-builder/admin
  */
 
-import { registerComponents } from "@nextlyhq/plugin-sdk/admin";
+import {
+  registerComponents,
+  registerFieldTypeCompanion,
+} from "@nextlyhq/plugin-sdk/admin";
 
 import {
   BINDINGS_TO_FIX_CARD_COMPONENT,
@@ -46,6 +49,7 @@ import {
   TEMPLATE_DESIGN_DETAILS_COMPONENT,
   TEMPLATE_OWN_DESIGNS_COMPONENT,
 } from "../builder-view";
+import { BLOCKS_TYPE } from "../fields/blocks-type";
 import { TRANSFER_IMPORT_COMPONENT } from "../transfer/transfer-contract";
 
 import type { BindingsToFixCard as BindingsToFixCardPart } from "./bindings-report/BindingsToFixCard";
@@ -57,8 +61,8 @@ import type {
   ComponentStoreDeleteHost as ComponentStoreDeleteHostPart,
   DeleteComponentReplacement as DeleteComponentReplacementPart,
 } from "./DeleteComponentAction";
+import type { SetBuilderView as SetBuilderViewPart } from "./editor/header-footer/set-builder-view";
 import type { PageBuilderView as PageBuilderViewPart } from "./editor/PageBuilderView";
-import type { SetBuilderView as SetBuilderViewPart } from "./editor/set-builder-view";
 import { registerEntryDesignColumn } from "./entry-design-column";
 import type { EntryDesignSection as EntryDesignSectionPart } from "./EntryDesignSection";
 import type { FontsPage as FontsPagePart } from "./fonts/FontsPage";
@@ -71,6 +75,7 @@ import { lazyPart, preloadPart, withEditorStylesheet } from "./lazy-part";
 import type { LayoutListTools as LayoutListToolsPart } from "./make-default-action";
 import type { NewPageCreateDialog as NewPageCreateDialogPart } from "./new-page/new-page-dialog";
 import type { PageBuilderOverview as PageBuilderOverviewPart } from "./overview/PageBuilderOverview";
+import { PublishOfferCompanion } from "./publish-offer-companion";
 import { PUBLISHING_ACTIONS } from "./publishing-actions";
 import type { RemoveLayoutToolbarSlot as RemoveLayoutToolbarSlotPart } from "./RemoveLayoutAction";
 import { registerReuseColumnPlace } from "./reuse-column-place";
@@ -153,7 +158,7 @@ const PageBuilderView: typeof PageBuilderViewPart = lazyPart(() =>
   )
 );
 const SetBuilderView: typeof SetBuilderViewPart = lazyPart(() =>
-  withEditorStylesheet(import("./editor/set-builder-view")).then(
+  withEditorStylesheet(import("./editor/header-footer/set-builder-view")).then(
     m => m.SetBuilderView
   )
 );
@@ -301,6 +306,11 @@ const COMPONENTS = {
 
 // Eager registration on module load.
 registerComponents(COMPONENTS);
+
+// The publish question in "Choose what to publish…", asked once for each
+// document with a blocks field, drawn or not. Light: its section is fetched
+// when first drawn.
+registerFieldTypeCompanion(BLOCKS_TYPE, PublishOfferCompanion);
 // "Export" on the Components, Patterns and Layouts lists.
 registerExportActions();
 // "Delete component…" on the component store's list is registered by the
@@ -318,7 +328,7 @@ startBuilderOpen(typeof window === "undefined" ? undefined : window.location, {
   preload: () => preloadPart(PageBuilderView),
   startReads: async ({ locale, onCollection }) => {
     const { startEarlyBuilderOpeningReads } = await import(
-      "./editor/builder-startup"
+      "./editor/mount/builder-startup"
     );
     startEarlyBuilderOpeningReads(locale, onCollection);
   },
@@ -364,3 +374,10 @@ export { registerBlockEditorModules } from "./block-editor-modules";
 export type { BindingsToFixCardData } from "./bindings-report/BindingsToFixCard";
 export type { BlockEditorModules } from "./block-editor-modules";
 export type { BlocksFieldProps } from "./BlocksField";
+// The Pages list's homepage cell and row action props, named so an app's
+// generated component map, which holds both registered parts, can name them
+// when the app emits declarations.
+export type {
+  HomepageBadgeCellProps,
+  SetHomepageRowActionProps,
+} from "./home-page-list";

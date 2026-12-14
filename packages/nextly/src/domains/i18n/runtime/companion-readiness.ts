@@ -60,8 +60,9 @@ import {
   isMissingTable,
   type MigrationDialect,
 } from "../../field-groups/migration/session";
+import { COMPANION_UPDATED_AT_COLUMN } from "../companion-columns";
 
-import type { CompanionIntrospectAdapter } from "./companion-io";
+import type { CompanionIntrospectAdapter } from "./companion-probes";
 
 export type CompanionReadiness = "ready" | "pre-migration" | "broken";
 
@@ -175,7 +176,7 @@ export async function resolveCompanionReadiness(
   if (await isCompanionReady(adapter, args.companionTableName)) return "ready";
   // Deliberately not remembered. The companion may be created by another process at any moment,
   // and remembering this would keep serving the pre-migration answer until the next reload.
-  const { mainTableHasColumns } = await import("./companion-io");
+  const { mainTableHasColumns } = await import("./companion-probes");
   return (await mainTableHasColumns(
     adapter,
     args.mainTableName,
@@ -183,6 +184,38 @@ export async function resolveCompanionReadiness(
   ))
     ? "pre-migration"
     : "broken";
+}
+
+/**
+ * {@link resolveCompanionReadiness} for a write of one language, which settles one verdict more
+ * beside it: whether the table carries the stamp column.
+ *
+ * Before such a write moves its language's stamp, it asks the stamp where the language is behind
+ * its source, and it asks only of a table known to carry the column. A table made before the
+ * column has no stamp to ask for, and a question naming it would fail the write. Inside the
+ * transaction only a remembered verdict can be read, so every place that resolves a write's
+ * readiness resolves this beside it, before the transaction opens. A table already known to carry
+ * the column costs nothing more; any other costs one read of the catalogue.
+ *
+ * MUST NOT be called inside an open transaction, like {@link resolveCompanionReadiness}.
+ */
+export async function resolveCompanionWriteReadiness(
+  adapter: CompanionIntrospectAdapter,
+  args: {
+    companionTableName: string;
+    mainTableName: string;
+    localizedColumns: readonly string[];
+  }
+): Promise<CompanionReadiness> {
+  const readiness = await resolveCompanionReadiness(adapter, args);
+  if (readiness === "ready") {
+    await resolveCompanionColumn(
+      adapter,
+      args.companionTableName,
+      COMPANION_UPDATED_AT_COLUMN
+    );
+  }
+  return readiness;
 }
 
 /**
@@ -227,7 +260,7 @@ async function probeCompanion(
   companionTableName: string,
   tables: Map<string, number>
 ): Promise<boolean> {
-  const { companionTableExists } = await import("./companion-io");
+  const { companionTableExists } = await import("./companion-probes");
   if (!(await companionTableExists(adapter, companionTableName))) {
     // Checked and gone. Dropping it here is what stops an expired verdict lingering as a
     // half-truth for a caller that can only read.
@@ -524,8 +557,16 @@ export async function resolveCompanionColumn(
   companionTableName: string,
   column: string
 ): Promise<boolean> {
-  if (cachedCompanionColumn(adapter, companionTableName, column)) return true;
-  const { companionHasColumn } = await import("./companion-io");
+  if (cachedCompanionColumn(adapter, companionTableName, column)) {
+    // A write resolves its readiness before its transaction and then reads the verdict
+    // inside it (`cachedCompanionColumn`). Re-pinning the time here keeps that in-write read
+    // fresh for a write whose preflight reused a verdict close to expiry: without it, the
+    // remembered answer can expire between the two, and the recovery that asks the stamp
+    // would silently skip while the write still moves the stamp.
+    columnVerdicts(adapter).get(companionTableName)!.set(column, Date.now());
+    return true;
+  }
+  const { companionHasColumn } = await import("./companion-probes");
   // Deliberately not caught. `companionHasColumn` answers from the table's own column list, so
   // absent is absent and anything that stops the list being read is a failure rather than a claim
   // about the schema — see its own comment. Swallowing here would rebuild exactly the collapse it

@@ -49,7 +49,7 @@ async function hostGiven(with_: SmartPublishEditor): Promise<SmartPublishHost> {
     given.push(host);
     return Promise.resolve({ ok: true });
   }, with_);
-  await onPublish?.();
+  await onPublish?.(() => Promise.resolve(null));
   expect(given).toHaveLength(1);
   return given[0];
 }

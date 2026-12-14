@@ -37,7 +37,7 @@ import {
 } from "vitest";
 
 import type { BindingFieldSource } from "../bindings/binding-services";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import type { ContentServices } from "../inspector/content/content-controls";
 import { CANVAS_ROOT_CLASS, type PreferenceStore } from "../shell-state";
 

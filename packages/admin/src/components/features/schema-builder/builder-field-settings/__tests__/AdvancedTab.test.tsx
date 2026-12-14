@@ -67,7 +67,7 @@ describe("FieldEditorSheet — AdvancedTab", () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     render(<Controlled initial={f} onChange={onChange} />);
-    const sw = screen.getByRole("switch", { name: /^localized$/i });
+    const sw = screen.getByRole("switch", { name: /^translatable$/i });
     expect(sw).not.toBeDisabled();
     expect(sw).toBeChecked();
     await user.click(sw);
@@ -83,7 +83,7 @@ describe("FieldEditorSheet — AdvancedTab", () => {
     render(
       <Controlled initial={{ ...f, type: "number" }} onChange={onChange} />
     );
-    const sw = screen.getByRole("switch", { name: /^localized$/i });
+    const sw = screen.getByRole("switch", { name: /^translatable$/i });
     expect(sw).not.toBeChecked();
     await user.click(sw);
     const last = onChange.mock.lastCall?.[0] as BuilderField;
@@ -93,7 +93,9 @@ describe("FieldEditorSheet — AdvancedTab", () => {
   it("disables every editable switch in readOnly mode", () => {
     render(<Controlled initial={f} readOnly />);
     expect(screen.getByRole("switch", { name: /^unique$/i })).toBeDisabled();
-    expect(screen.getByRole("switch", { name: /^localized$/i })).toBeDisabled();
+    expect(
+      screen.getByRole("switch", { name: /^translatable$/i })
+    ).toBeDisabled();
   });
 });
 
@@ -144,7 +146,7 @@ describe("AdvancedTab -- unique disabled when nested (PR E3)", () => {
     for (const type of ["component", "fieldGroup"] as const) {
       const { unmount } = render(<Controlled initial={{ ...f, type }} />);
       expect(
-        screen.getByRole("switch", { name: /^localized$/i })
+        screen.getByRole("switch", { name: /^translatable$/i })
       ).toBeDisabled();
       expect(
         screen.getByText(/localization is set by the fields inside it/i)
@@ -167,7 +169,7 @@ describe("AdvancedTab -- unique disabled when nested (PR E3)", () => {
         initial={{ ...f, type: "password", advanced: { localized: true } }}
       />
     );
-    const localized = screen.getByRole("switch", { name: /^localized$/i });
+    const localized = screen.getByRole("switch", { name: /^translatable$/i });
     expect(localized).toBeDisabled();
     expect(localized).not.toBeChecked();
     expect(screen.getByText(/the same in every language/i)).toBeInTheDocument();
@@ -200,7 +202,7 @@ describe("AdvancedTab -- unique disabled when nested (PR E3)", () => {
       />
     );
     expect(
-      screen.getByRole("switch", { name: /^localized$/i })
+      screen.getByRole("switch", { name: /^translatable$/i })
     ).not.toBeChecked();
   });
 });

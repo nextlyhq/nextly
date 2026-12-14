@@ -14,7 +14,7 @@ import { ShortcutProvider, useShortcuts } from "@nextlyhq/ui";
 import * as React from "react";
 import { describe, expect, it } from "vitest";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { PAGE_BUILDER_DOCS } from "./docs-links";
 import { BlockKeyboardActions } from "./keyboard-actions";
 import { HelpDialog, type PanelKeysSetting } from "./help-dialog";

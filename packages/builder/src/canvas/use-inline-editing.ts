@@ -27,7 +27,7 @@ import { getBlock, findNode } from "@nextlyhq/blocks-engine";
 import { INSTANCE_ATTRIBUTE } from "@nextlyhq/blocks-react";
 import { useCallback, useSyncExternalStore } from "react";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 
 import { composedTextAt } from "./exposed-inline";
 import {

@@ -69,7 +69,7 @@ describe("DisplayTab", () => {
       screen.getByText(/displayed but cannot be edited/i)
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/not shown in the record editor/i)
+      screen.getByText(/not shown where the field is filled in/i)
     ).toBeInTheDocument();
   });
 

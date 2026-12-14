@@ -9,7 +9,6 @@
  * over JSON.
  *
  * @module types/workflows
- * @experimental
  */
 
 /** What a step does, which decides where the editor draws it. */
@@ -66,6 +65,8 @@ export interface PartReview {
   stageColour: string | null;
   /** Whether its stage allows publishing. */
   publishable: boolean;
+  /** Whether its stage is a review stage: one an approval leaves. */
+  reviewStage: boolean;
   enteredAt: string | null;
   enteredBy: string | null;
   assignee: ReviewAssignee | null;
@@ -82,11 +83,23 @@ export interface PartReview {
   steps: ReviewStep[];
   waitingFor: ReviewWaitingFor | null;
   lastMove: ReviewLastMove | null;
+  /**
+   * The stage its review state holds where the workflow no longer has it: its stored name and its
+   * last known label. The part still reads as being in the first stage (`stage`); null otherwise.
+   */
+  removedStage: RemovedStage | null;
+}
+
+/** A stage a part was left in that its workflow no longer has. */
+export interface RemovedStage {
+  name: string;
+  label: string;
 }
 
 /**
  * One part of a listed document, where it stands, as a list read gives it under each row's
- * `_review` (`reviewState`): what the Review column shows and a bulk move names as seen.
+ * `_review` (`reviewState`): what the Review column shows and a bulk move names as seen. Its last
+ * move is the review read's, narrowed to its kind, time and the stage it moved into.
  */
 export type RowPartReview = Pick<
   PartReview,
@@ -95,13 +108,15 @@ export type RowPartReview = Pick<
   | "stageLabel"
   | "stageColour"
   | "publishable"
+  | "reviewStage"
   | "enteredAt"
   | "assignee"
   | "dueAt"
   | "waitingFor"
   | "revision"
   | "version"
->;
+  | "removedStage"
+> & { lastMove: Pick<ReviewLastMove, "kind" | "at" | "to"> | null };
 
 /** A document's review state, part by part. */
 export interface DocumentReview {
@@ -148,7 +163,7 @@ export interface AssignmentPayload {
   dueAt?: string | null;
 }
 
-/** A part waiting for the caller, as `GET /api/workflows/waiting` names it. @experimental */
+/** A part waiting for the caller, as `GET /api/workflows/waiting` names it. */
 export interface WaitingItem {
   document: {
     scopeKind: "collection" | "single";
@@ -160,6 +175,10 @@ export interface WaitingItem {
   stageLabel: string;
   /** The stage's colour as saved in Settings, a hex value; null where none is. */
   stageColour: string | null;
+  /** Whether its stage allows publishing. */
+  publishable: boolean;
+  /** Whether its stage is a review stage: one an approval leaves. */
+  reviewStage: boolean;
   /** Who it is assigned to; null for unassigned work, which waits for every holder. */
   assignee: ReviewAssignee | null;
   /** Whom it waits for, named as the document's own review read names it. */
@@ -168,6 +187,8 @@ export interface WaitingItem {
   title: string | null;
   enteredAt: string;
   dueAt: string | null;
+  /** Its last move, narrowed as a list row's is: its kind, when, and the stage it moved into. */
+  lastMove: Pick<ReviewLastMove, "kind" | "at" | "to"> | null;
 }
 
 /** One document of `POST /api/workflows/steps/bulk`, with the parts it moves as the caller saw them. */
@@ -246,6 +267,40 @@ export interface WorkflowSummary {
   stageCounts: Record<string, number>;
   collections: string[];
   singles: string[];
+  /**
+   * Those of `collections` and `singles` whose workflow is chosen in the Schema Builder, so
+   * Settings tells them from the ones the code attaches.
+   */
+  setInBuilder: { collections: string[]; singles: string[] };
+  /** Whether it is the built-in "Review" rather than a workflow the site defines in code. */
+  builtIn: boolean;
+}
+
+/**
+ * A workflow a Schema Builder collection or Single may name, as `GET /workflows/candidates`
+ * lists it: every workflow the site's code defines, and the built-in "Review" unless the code
+ * defines its own under that slug. Its stages as every surface shows them.
+ */
+export interface WorkflowCandidate {
+  slug: string;
+  label: string;
+  builtIn: boolean;
+  stages: { name: string; shownLabel: string; colour: string | null }[];
+}
+
+/**
+ * A Schema Builder collection or Single whose workflow could not be used at this start, so it
+ * has none, as `GET /workflows/fallbacks` and its schema read (`workflowFallback`) name it: the
+ * workflow is not defined (`missing`), or the attachment is refused (`cannot-attach`), most often
+ * because it no longer keeps drafts. `why` says it in the server's words.
+ */
+export interface WorkflowFallback {
+  kind: "collection" | "single";
+  slug: string;
+  /** The slug its definition names. */
+  workflow: string;
+  reason: "missing" | "cannot-attach";
+  why: string;
 }
 
 /** Whether a person or role holds a step: `holds`, or why not. */

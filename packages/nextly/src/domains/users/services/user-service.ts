@@ -62,6 +62,7 @@ import type {
 import { consoleLogger } from "../../../services/shared";
 import type { UserFieldConfig } from "../../../users/config/types";
 import { auditReason } from "../../audit/audit-reasons";
+import type { SecurityActor } from "../../auth/services/api-key-service";
 
 import type { TeamPeopleOptions, TeamPeoplePage } from "./team-people";
 import type { UserAccountService } from "./user-account-service";
@@ -440,13 +441,16 @@ export class UserService {
    * @param userId - User ID to update
    * @param input - Update data
    * @param context - Request context
+   * @param by - Who is making the update, for the security rows of the
+   *   roles it gives or takes; when omitted, the context's user
    * @returns Updated user
    * @throws NextlyError if update fails
    */
   async update(
     userId: string,
     input: UpdateUserInput,
-    _context: RequestContext
+    context: RequestContext,
+    by?: SecurityActor
   ): Promise<User> {
     this.logger.debug("Updating user", { userId, input });
 
@@ -464,7 +468,17 @@ export class UserService {
           isActive,
           ...customFields,
         },
-        this.caller
+        this.caller,
+        // Who is making the update, named by the security rows of any role
+        // it gives or takes: as given, else the context's user; none for
+        // trusted server code.
+        by ??
+          (context.user?.id
+            ? {
+                userId: context.user.id,
+                actor: actorForWrite(undefined, context.user),
+              }
+            : undefined)
       );
 
       this.logger.info("User updated", { userId });
@@ -483,9 +497,15 @@ export class UserService {
    *
    * @param userId - User ID to delete
    * @param context - Request context
+   * @param by - Who the deletion's security row names; omitted, the
+   *   context's user
    * @throws NextlyError if deletion fails
    */
-  async delete(userId: string, context: RequestContext): Promise<void> {
+  async delete(
+    userId: string,
+    context: RequestContext,
+    by?: SecurityActor
+  ): Promise<void> {
     this.logger.debug("Deleting user", { userId });
 
     // mutationService.deleteUser now returns void and throws NextlyError on
@@ -494,7 +514,8 @@ export class UserService {
     await this.mutationService.deleteUser(
       userId,
       actorForWrite(undefined, context.user),
-      this.caller
+      this.caller,
+      by
     );
     this.logger.info("User deleted", { userId });
   }

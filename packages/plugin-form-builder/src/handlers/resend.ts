@@ -80,6 +80,8 @@ export interface ResendDeps {
     emails: FormEmailNotification[];
     key: string;
     tx: InTransactionContext["db"];
+    /** The same transaction, for reading the plugin's records in it. */
+    transaction: InTransactionContext["transaction"];
     excludeRecipients: readonly string[];
     record: (sent: RecordedSend, email: FormEmailNotification) => Promise<void>;
   }) => Promise<void>;
@@ -299,7 +301,8 @@ export async function resendRoute(
       requestedBy: ctx.user?.id ?? null,
       ticked: parsed.data.tick,
       ...plan,
-    }
+    },
+    { as: "system" }
   );
   return respondMutation(
     "Sent again to the recipients who had not received it.",
@@ -358,7 +361,8 @@ async function retireFailed(
       write.transaction,
       sendsSlugOf(ctx),
       send.id,
-      { retiredBy: String(write.id), _overwrite: true }
+      { retiredBy: String(write.id), _overwrite: true },
+      { as: "system" }
     );
   }
   await ctx.services.email.forgetSends(
@@ -436,6 +440,7 @@ async function resendInTransaction(
     emails: await deps.filter([email], form, submission),
     key: `${request.submission}:resend:${String(write.id)}`,
     tx: write.db,
+    transaction: write.transaction,
     excludeRecipients: exclude,
     record: async (sent, queued) => {
       recorded += 1;

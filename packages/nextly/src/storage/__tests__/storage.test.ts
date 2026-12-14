@@ -579,3 +579,63 @@ describe("MediaStorage", () => {
     });
   });
 });
+
+describe("two storage plugins of the same kind", () => {
+  it("are both kept, so each answers for its own collections", async () => {
+    // The documented private-files setup: one storage for public media with
+    // client uploads, a second of the same kind (so the same name) for
+    // private files.
+    const media = createMockPlugin(
+      "s3-storage",
+      "s3",
+      { media: { clientUploads: true } },
+      { supportsClientUploads: true }
+    );
+    const privateStore = createMockPlugin("s3-storage", "s3", {
+      contracts: true,
+    });
+    const storage = new MediaStorage({ plugins: [media, privateStore] });
+
+    expect(storage.getPlugins()).toHaveLength(2);
+    expect(storage.supportsClientUploads("media")).toBe(true);
+    const upload = await storage.getClientUploadUrl(
+      "photo.jpg",
+      "image/jpeg",
+      "media",
+      { size: 10 }
+    );
+    expect(upload?.uploadUrl).toBe("https://s3.test/presigned");
+    expect(media.getClientUploadUrl).toHaveBeenCalledTimes(1);
+  });
+
+  it("sign uploads and downloads with the storage that holds the collection", async () => {
+    // Two storages listing one collection: the last listing holds its files,
+    // so the links it signs must point there too, not at the first bucket.
+    const options = { supportsClientUploads: true, supportsSignedUrls: true };
+    const listing = { clientUploads: true, signedDownloads: true };
+    const first = createMockPlugin(
+      "s3-storage",
+      "s3",
+      { media: listing },
+      options
+    );
+    const second = createMockPlugin(
+      "s3-storage",
+      "s3",
+      { media: listing },
+      options
+    );
+    const storage = new MediaStorage({ plugins: [first, second] });
+
+    expect(storage.getAdapterForCollection("media")).toBe(second.adapter);
+    await storage.getClientUploadUrl("photo.jpg", "image/jpeg", "media", {
+      size: 10,
+    });
+    await storage.getSignedDownloadUrl("uploads/file.jpg", "media");
+
+    expect(second.getClientUploadUrl).toHaveBeenCalledTimes(1);
+    expect(second.getSignedDownloadUrl).toHaveBeenCalledTimes(1);
+    expect(first.getClientUploadUrl).not.toHaveBeenCalled();
+    expect(first.getSignedDownloadUrl).not.toHaveBeenCalled();
+  });
+});

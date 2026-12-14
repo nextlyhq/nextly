@@ -14,6 +14,8 @@ import type { EmailPayloadFilterValue } from "../../../filters";
 import type { EmailRecipient } from "../../../filters/seams";
 import { mailboxOf } from "../delivery-record";
 
+import { escapeHtml } from "./template-engine";
+
 /**
  * Every `to` address a caller gave, as a list.
  *
@@ -214,6 +216,121 @@ export function recipientsOf(envelope: {
     ...list(envelope.cc).map(address => ({ address, kind: "cc" as const })),
     ...list(envelope.bcc).map(address => ({ address, kind: "bcc" as const })),
   ];
+}
+
+/** Where an email went in place of its recipients, as `toCatchAll` is told. */
+export interface CatchAllDestination {
+  /** The one address it goes to. */
+  address: string;
+  /** The environment of the site that sent it, as the message names it. */
+  environment: string;
+}
+
+/** The line that opens a redirected message, before the recipients it names. */
+function catchAllOpening(environment: string): string {
+  return `Sent from a ${environment} site to its test inbox. It was meant for:`;
+}
+
+/** The recipients a message was meant for, one line per kind: "To: a, b". */
+function intendedLines(envelope: SendEnvelope): string[] {
+  const lines: string[] = [];
+  const line = (label: string, list: readonly string[] | undefined) => {
+    if (list !== undefined && list.length > 0) {
+      lines.push(`${label}: ${list.join(", ")}`);
+    }
+  };
+  line("To", envelope.to);
+  line("Cc", envelope.cc);
+  line("Bcc", envelope.bcc);
+  return lines;
+}
+
+/** Whether `html` holds an opening `<body` tag at `at`, matched as a tag name. */
+function bodyTagAt(html: string, at: number): boolean {
+  if (html.slice(at, at + 5).toLowerCase() !== "<body") return false;
+  const next = html.charAt(at + 5);
+  return next === "" || !/[a-z0-9-]/i.test(next);
+}
+
+/**
+ * Where the content of `html`'s `<body>` starts, just past its opening tag,
+ * or -1 where it has no complete one. One pass, so no input can make it
+ * slow: a `<body` inside a comment is skipped, and a `>` inside a quoted
+ * attribute value does not end the tag.
+ */
+function bodyContentStart(html: string): number {
+  let at = 0;
+  while (at < html.length) {
+    if (html.startsWith("<!--", at)) {
+      const end = html.indexOf("-->", at + 4);
+      if (end === -1) return -1;
+      at = end + 3;
+    } else if (bodyTagAt(html, at)) {
+      return tagEnd(html, at + 5);
+    } else {
+      at += 1;
+    }
+  }
+  return -1;
+}
+
+/** Just past the `>` that ends the tag whose attributes start at `from`, or -1. */
+function tagEnd(html: string, from: number): number {
+  let quote: string | null = null;
+  for (let at = from; at < html.length; at += 1) {
+    const char = html[at];
+    if (quote !== null) {
+      if (char === quote) quote = null;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === ">") {
+      return at + 1;
+    }
+  }
+  return -1;
+}
+
+/**
+ * `html` with `block` first in what a reader sees: just inside its `<body>`
+ * when it has one, so a whole document stays one, else at its start.
+ */
+function htmlOpenedWith(html: string, block: string): string {
+  const at = bodyContentStart(html);
+  if (at === -1) return `${block}${html}`;
+  return `${html.slice(0, at)}${block}${html.slice(at)}`;
+}
+
+/**
+ * The message for a site's catch-all address in place of its recipients:
+ * addressed to that one address with no copies, the recipients it was meant
+ * for named at the top of its HTML and its text, everything else as it was.
+ *
+ * Named in the body rather than in a header: a person reading the test inbox
+ * sees the body in any mail client, and a provider is handed no headers of
+ * the caller's. The addresses are written as the sender gave them, escaped
+ * for the HTML.
+ */
+export function toCatchAll(
+  envelope: SendEnvelope,
+  destination: CatchAllDestination
+): SendEnvelope {
+  const opening = catchAllOpening(destination.environment);
+  const lines = intendedLines(envelope);
+  const htmlBlock =
+    `<p>${escapeHtml(opening)}<br>` +
+    `${lines.map(line => escapeHtml(line)).join("<br>")}</p><hr>`;
+  const textBlock = `${opening}\n${lines.join("\n")}\n\n`;
+  return {
+    ...envelope,
+    to: [destination.address],
+    // No copies: every recipient it was meant for is named, none is sent to.
+    cc: undefined,
+    bcc: undefined,
+    html: htmlOpenedWith(envelope.html, htmlBlock),
+    ...(envelope.text !== undefined
+      ? { text: `${textBlock}${envelope.text}` }
+      : {}),
+  };
 }
 
 /**
