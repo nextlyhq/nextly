@@ -1,0 +1,92 @@
+/**
+ * Codes for an AI task's run that ended without a result: the provider
+ * refused it, took too long, couldn't be reached or failed, the model's
+ * answer wasn't in the task's shape, or the task keeps its result somewhere
+ * the site can't write yet.
+ *
+ * The AI package's run pipeline throws each as a `NextlyError` under the
+ * same code, so a run started from the admin, an agent or the command line
+ * names the same code and docs page. Its message names the provider and the
+ * model role at most: never what was sent, what came back, or a key.
+ *
+ * @module cli/errors/areas/ai
+ * @experimental
+ */
+
+import type { NextlyError } from "../../../errors/nextly-error";
+import type { CliErrorParts } from "../cli-error";
+import { defineCodes } from "../define";
+
+/**
+ * The pipeline's error under `code`, as the terminal reads it: its own
+ * message (which names the provider and the role), then why and what next.
+ */
+function from(code: string, why: string, next: string) {
+  return [
+    {
+      code,
+      describe: (error: NextlyError): CliErrorParts => ({
+        what: error.publicMessage,
+        why,
+        next,
+      }),
+    },
+  ];
+}
+
+export const AI_CODES = defineCodes({
+  AI_RESULT_TARGET_UNAVAILABLE: {
+    cause:
+      "An AI task keeps its result as a suggestion or a draft, which this version of the AI package can't write yet, so nothing was sent to a model and nothing was written.",
+    from: from(
+      "AI_RESULT_TARGET_UNAVAILABLE",
+      "A task's result is kept only where the AI package can write it, as the person the run is for, and never published. This version can hand a result back to the caller only.",
+      "Upgrade @nextlyhq/plugin-ai and Nextly together, then run the task again."
+    ),
+  },
+  AI_PROVIDER_REFUSED: {
+    cause:
+      "The AI provider refused an AI task's request: its key (a 401 or 403 answer) or the request itself (another 4xx answer), so nothing was written.",
+    from: from(
+      "AI_PROVIDER_REFUSED",
+      "The provider answered that it won't take the request. A refused key has been revoked, mistyped or has no access to the model; a refused request is one the same provider would refuse again, so it isn't retried.",
+      "Enter a working key in Settings › AI, or check the model the role names, then run the task again."
+    ),
+  },
+  AI_PROVIDER_TIMED_OUT: {
+    cause:
+      "The AI provider didn't answer an AI task's request within the time limit on any of its tries, so nothing was written.",
+    from: from(
+      "AI_PROVIDER_TIMED_OUT",
+      "Each try at the model has a time limit, and a try that runs past it is stopped and retried, at most twice. The provider may be overloaded, or the model slow for this request.",
+      "Run the task again later, or map the role to a faster model or give it a fallback in Settings › AI."
+    ),
+  },
+  AI_PROVIDER_UNREACHABLE: {
+    cause:
+      "The AI provider couldn't be reached for an AI task's request: no connection, or an address the site won't send requests to, so nothing was written.",
+    from: from(
+      "AI_PROVIDER_UNREACHABLE",
+      "No answer came back at all. The provider may be down, the address in the AI settings or config may be wrong, or it is an address inside your network that the site isn't allowed to reach.",
+      "Check the provider's address, and that the site can reach it, then run the task again."
+    ),
+  },
+  AI_PROVIDER_FAILED: {
+    cause:
+      "The AI provider answered an AI task's request with a failure of its own (busy, or failing) on every try, or with an answer that couldn't be read, so nothing was written.",
+    from: from(
+      "AI_PROVIDER_FAILED",
+      "The provider took the request and failed it: a busy (429) or failing (5xx) answer is retried at most twice before the run gives up.",
+      "Run the task again later, or give the role a fallback on another provider in Settings › AI."
+    ),
+  },
+  AI_ANSWER_UNUSABLE: {
+    cause:
+      "The model's answer to an AI task wasn't in the shape the task asks for, so it couldn't be used and nothing was written.",
+    from: from(
+      "AI_ANSWER_UNUSABLE",
+      "Every answer is checked against the task's output shape before anything is done with it. An answer of another shape is never used, whatever it says, so content that tries to give the model other instructions can't make a task do anything else.",
+      "Run the task again. If it keeps failing, map the task's role to a model that follows structured output well."
+    ),
+  },
+});

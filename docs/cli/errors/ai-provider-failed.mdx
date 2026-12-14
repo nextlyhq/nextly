@@ -1,0 +1,24 @@
+---
+title: AI_PROVIDER_FAILED
+description: "The AI provider answered an AI task's request with a failure of its own (busy, or failing) on every try, or with an answer that couldn't be read, so nothing was written."
+---
+
+## Cause
+
+The AI provider answered an AI task's request with a failure of its own (busy, or failing) on every try, or with an answer that couldn't be read, so nothing was written.
+
+The provider took the request and answered with a failure of its own: busy (`429`) or failing (`5xx`), which is tried again at most twice, or an answer the AI package couldn't read, which isn't. A role with a fallback on another provider asks the fallback first.
+
+## Fix
+
+- Run the task again later.
+- Give the role a fallback on another provider in **Settings › AI**, so a failing provider hands the run on.
+
+## Example
+
+```text
+✗ The AI provider "openai" failed to answer the "writer" role's request (status 503), after 3 tries. Nothing was written.
+  Why:  The provider took the request and failed it: a busy (429) or failing (5xx) answer is retried at most twice before the run gives up.
+  Next: Run the task again later, or give the role a fallback on another provider in Settings › AI.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-provider-failed  (AI_PROVIDER_FAILED)
+```

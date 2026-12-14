@@ -5,6 +5,7 @@
  */
 import type { CliErrorCode } from "../../errors";
 
+import { AI_CASES } from "./ai";
 import { COMMAND_CASES } from "./commands";
 import { CONFIG_CASES } from "./config";
 import { DATABASE_CASES } from "./database";
@@ -37,6 +38,7 @@ export const ERROR_CASES = {
   ...OPERATION_CASES,
   ...SIGN_IN_CASES,
   ...SITE_CASES,
+  ...AI_CASES,
   ...GENERAL_CASES,
 } satisfies Record<CliErrorCode, ErrorCase>;
 

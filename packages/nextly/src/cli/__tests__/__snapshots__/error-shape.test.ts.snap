@@ -531,6 +531,48 @@ exports[`each code, as a command ends with it > AI_ACCESS_OFF 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/ai-access-off  (AI_ACCESS_OFF)"
 `;
 
+exports[`each code, as a command ends with it > AI_ANSWER_UNUSABLE 1`] = `
+"✗ The model's answer for the AI task "@acme/seo/meta-description" couldn't be used: it isn't in the shape the task asks for. Nothing was written.
+  Why:  Every answer is checked against the task's output shape before anything is done with it. An answer of another shape is never used, whatever it says, so content that tries to give the model other instructions can't make a task do anything else.
+  Next: Run the task again. If it keeps failing, map the task's role to a model that follows structured output well.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-answer-unusable  (AI_ANSWER_UNUSABLE)"
+`;
+
+exports[`each code, as a command ends with it > AI_PROVIDER_FAILED 1`] = `
+"✗ The AI provider "openai" failed to answer the "writer" role's request (status 503), after 3 tries. Nothing was written.
+  Why:  The provider took the request and failed it: a busy (429) or failing (5xx) answer is retried at most twice before the run gives up.
+  Next: Run the task again later, or give the role a fallback on another provider in Settings › AI.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-provider-failed  (AI_PROVIDER_FAILED)"
+`;
+
+exports[`each code, as a command ends with it > AI_PROVIDER_REFUSED 1`] = `
+"✗ The AI provider "openai" refused its key for the "writer" role: it may have been revoked or mistyped. Nothing was written.
+  Why:  The provider answered that it won't take the request. A refused key has been revoked, mistyped or has no access to the model; a refused request is one the same provider would refuse again, so it isn't retried.
+  Next: Enter a working key in Settings › AI, or check the model the role names, then run the task again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-provider-refused  (AI_PROVIDER_REFUSED)"
+`;
+
+exports[`each code, as a command ends with it > AI_PROVIDER_TIMED_OUT 1`] = `
+"✗ The AI provider "openai" didn't answer the "writer" role's request within 60 seconds, after 3 tries. Nothing was written.
+  Why:  Each try at the model has a time limit, and a try that runs past it is stopped and retried, at most twice. The provider may be overloaded, or the model slow for this request.
+  Next: Run the task again later, or map the role to a faster model or give it a fallback in Settings › AI.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-provider-timed-out  (AI_PROVIDER_TIMED_OUT)"
+`;
+
+exports[`each code, as a command ends with it > AI_PROVIDER_UNREACHABLE 1`] = `
+"✗ The AI provider "openai" couldn't be reached for the "writer" role, after 3 tries. Nothing was written.
+  Why:  No answer came back at all. The provider may be down, the address in the AI settings or config may be wrong, or it is an address inside your network that the site isn't allowed to reach.
+  Next: Check the provider's address, and that the site can reach it, then run the task again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-provider-unreachable  (AI_PROVIDER_UNREACHABLE)"
+`;
+
+exports[`each code, as a command ends with it > AI_RESULT_TARGET_UNAVAILABLE 1`] = `
+"✗ The AI task "@acme/seo/meta-description" saves its result as a suggestion, which this version of @nextlyhq/plugin-ai can't do yet. Nothing was sent to a model, and nothing was written.
+  Why:  A task's result is kept only where the AI package can write it, as the person the run is for, and never published. This version can hand a result back to the caller only.
+  Next: Upgrade @nextlyhq/plugin-ai and Nextly together, then run the task again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-result-target-unavailable  (AI_RESULT_TARGET_UNAVAILABLE)"
+`;
+
 exports[`each code, as a command ends with it > APPROVALS_NOT_AVAILABLE 1`] = `
 "✗ \`nextly media orphans\` can't run through a saved site's command door yet: whether a critical run there may go ahead is for approval rules this version of Nextly does not have. Nothing was changed.
   Why:  Whether a run goes ahead, waits for a person's approval or is refused is decided by the approval rules, never by the operation; until they exist for this door, only what they already settle runs there.
