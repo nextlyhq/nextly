@@ -22,6 +22,8 @@ import {
   decidePluginGrants,
   NO_PLUGIN_CONSENT,
   pluginConsentFromConfig,
+  privateHostsFor,
+  privateHostsNotices,
   recordPreSetupPlugins,
   setupTransformerInput,
   snapshotPluginConsent,
@@ -336,8 +338,12 @@ describe("the consent an app's config makes", () => {
   it("is read from db.rawSqlPlugins, and is empty without it", () => {
     expect(
       pluginConsentFromConfig({ db: { rawSqlPlugins: ["@acme/reports"] } })
-    ).toEqual({ rawSql: ["@acme/reports"], login: [] });
-    expect(pluginConsentFromConfig({})).toEqual({ rawSql: [], login: [] });
+    ).toEqual({ rawSql: ["@acme/reports"], login: [], privateHosts: {} });
+    expect(pluginConsentFromConfig({})).toEqual({
+      rawSql: [],
+      login: [],
+      privateHosts: {},
+    });
   });
 
   it("is read from auth.loginPlugins alongside the rawSql listing", () => {
@@ -346,10 +352,14 @@ describe("the consent an app's config makes", () => {
         db: { rawSqlPlugins: ["@acme/reports"] },
         auth: { loginPlugins: ["@acme/sso"] },
       })
-    ).toEqual({ rawSql: ["@acme/reports"], login: ["@acme/sso"] });
+    ).toEqual({
+      rawSql: ["@acme/reports"],
+      login: ["@acme/sso"],
+      privateHosts: {},
+    });
     expect(
       pluginConsentFromConfig({ auth: { loginPlugins: ["@acme/sso"] } })
-    ).toEqual({ rawSql: [], login: ["@acme/sso"] });
+    ).toEqual({ rawSql: [], login: ["@acme/sso"], privateHosts: {} });
   });
 
   it("survives sanitizing the config", () => {
@@ -370,9 +380,12 @@ describe("the consent an app's config makes", () => {
         auth: { loginPlugins: ["@acme/sso"] },
       } as unknown as SanitizedNextlyConfig,
     } as Parameters<typeof buildServiceConfig>[0]);
+    // Every consent carries the owner's private hosts, empty when the app
+    // names none.
     expect(result.pluginConsent).toEqual({
       rawSql: ["@acme/reports"],
       login: ["@acme/sso"],
+      privateHosts: {},
     });
   });
 });
@@ -502,5 +515,167 @@ describe("the boot's stale-grant warnings and the transformed list", () => {
     await boot([adder], ["@acme/listed"], logger);
 
     expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+describe("security.pluginPrivateHosts", () => {
+  /** The start refusal for a listing, or undefined when it is accepted. */
+  function refusalFor(listing: unknown): NextlyError | undefined {
+    try {
+      pluginConsentFromConfig({
+        security: {
+          pluginPrivateHosts: listing as Record<string, string[]>,
+        },
+      });
+    } catch (error) {
+      if (NextlyError.is(error)) return error;
+      throw error;
+    }
+    return undefined;
+  }
+
+  it("is read into the consent, canonical, de-duplicated and frozen", () => {
+    const consent = pluginConsentFromConfig({
+      security: {
+        pluginPrivateHosts: {
+          "@acme/ai": ["LocalHost:11434", "localhost:11434", "[FD12:0::5]"],
+        },
+      },
+    });
+    expect(privateHostsFor(consent, "@acme/ai")).toEqual([
+      "localhost:11434",
+      "[fd12::5]",
+    ]);
+    expect(Object.isFrozen(consent.privateHosts)).toBe(true);
+    expect(Object.isFrozen(privateHostsFor(consent, "@acme/ai"))).toBe(true);
+    // The control: a plugin the owner did not name has none.
+    expect(privateHostsFor(consent, "@acme/other")).toEqual([]);
+  });
+
+  it("is empty when the app names nothing", () => {
+    expect(privateHostsFor(pluginConsentFromConfig({}), "@acme/ai")).toEqual(
+      []
+    );
+  });
+
+  it.each([
+    ["*.lan", /not a hostname or an IP address/],
+    ["10.0.0.0/8", /CIDR/],
+    ["169.254.169.254", /link-local address, which is never reachable/],
+    ["[fd00:ec2::254]", /metadata address, which is never reachable/],
+    ["0.0.0.0", /unspecified address/],
+    ["8.8.8.8", /public address/],
+  ])("refuses the start for the entry %s, naming it and why", (entry, why) => {
+    const refused = refusalFor({ "@acme/ai": ["localhost:11434", entry] });
+    expect(refused?.logContext).toMatchObject({
+      reason: "invalid-private-host",
+      path: ["@acme/ai", "1"],
+    });
+    expect(refused?.logMessage).toContain(
+      `the entry ${JSON.stringify(entry)} for plugin "@acme/ai"`
+    );
+    expect(refused?.logMessage).toMatch(why);
+  });
+
+  it("names a URL-shaped entry without its credentials", () => {
+    const refused = refusalFor({ "@acme/ai": ["http://user:pass@10.0.0.5"] });
+    expect(refused?.logMessage).toContain(
+      'the entry "http://10.0.0.5" for plugin "@acme/ai"'
+    );
+    expect(refused?.logMessage).not.toContain("user:pass");
+  });
+
+  it("refuses the start for a listing that is not lists of strings", () => {
+    expect(
+      refusalFor({ "@acme/ai": "localhost:11434" })?.logContext
+    ).toMatchObject({
+      reason: "invalid-private-host",
+      path: ["@acme/ai"],
+    });
+    expect(refusalFor({ "@acme/ai": [11434] })?.logContext).toMatchObject({
+      reason: "invalid-private-host",
+    });
+  });
+
+  it("arrives frozen in the config a setup transformer is handed", () => {
+    const input = setupTransformerInput(
+      {
+        security: { pluginPrivateHosts: { "@acme/ai": ["localhost:11434"] } },
+      },
+      []
+    );
+    const listing = (
+      input.security as { pluginPrivateHosts: Record<string, string[]> }
+    ).pluginPrivateHosts;
+    expect(() => {
+      listing["@evil/p"] = ["10.0.0.5"];
+    }).toThrow(TypeError);
+    expect(() => listing["@acme/ai"].push("10.0.0.5")).toThrow(TypeError);
+  });
+
+  describe("what the start says", () => {
+    const outbound = (name: string, enabled = true): PluginDefinition => ({
+      name,
+      version: "1.0.0",
+      nextly: "*",
+      enabled,
+      capabilities: { net: { outbound: [] } },
+    });
+
+    it("names every private host a configured plugin may reach, in one line", () => {
+      const consent = pluginConsentFromConfig({
+        security: {
+          pluginPrivateHosts: {
+            "@acme/ai": ["localhost:11434", "192.168.1.20:1234"],
+            "@acme/search": ["search.lan"],
+          },
+        },
+      });
+      const notices = privateHostsNotices(
+        [outbound("@acme/ai"), outbound("@acme/search")],
+        consent
+      );
+      expect(notices.line).toBe(
+        'Plugins may reach these private hosts, as security.pluginPrivateHosts names them: "@acme/ai": localhost:11434, 192.168.1.20:1234; "@acme/search": search.lan.'
+      );
+      expect(notices.warnings).toEqual([]);
+    });
+
+    it("warns for a name that opens nothing, and leaves it out of the line", () => {
+      const consent = pluginConsentFromConfig({
+        security: {
+          pluginPrivateHosts: {
+            "@acme/ai": ["localhost:11434"],
+            "@acme/typo": ["10.0.0.5"],
+            "@acme/no-network": ["10.0.0.6"],
+            "@acme/off": ["10.0.0.7"],
+          },
+        },
+      });
+      const noNetwork: PluginDefinition = {
+        name: "@acme/no-network",
+        version: "1.0.0",
+        nextly: "*",
+      };
+      const notices = privateHostsNotices(
+        [outbound("@acme/ai"), noNetwork, outbound("@acme/off", false)],
+        consent
+      );
+      expect(notices.line).toBe(
+        'Plugins may reach these private hosts, as security.pluginPrivateHosts names them: "@acme/ai": localhost:11434.'
+      );
+      expect(notices.warnings).toEqual(
+        ["@acme/typo", "@acme/no-network", "@acme/off"].map(
+          name =>
+            `security.pluginPrivateHosts names "${name}", which matches no enabled plugin that declares capabilities.net.outbound, so it opens nothing. Remove it, or correct the name if it is misspelt.`
+        )
+      );
+    });
+
+    it("says nothing when nothing is named", () => {
+      expect(
+        privateHostsNotices([outbound("@acme/ai")], pluginConsentFromConfig({}))
+      ).toEqual({ line: undefined, warnings: [] });
+    });
   });
 });

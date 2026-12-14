@@ -41,12 +41,17 @@ export function matchesSubscribedTypes(
  * one of them is an entry of a listed collection: an endpoint limited to
  * collections hears of a release that changes something it watches, and of no
  * other. A Single in a release never matches, as a Single's own event never
- * does.
+ * does. A data run's own event is about every collection it wrote, so it is
+ * when one of them is listed: such an endpoint heard of each entry the run
+ * would otherwise have announced, and hears of the run in their place.
  */
 function inCollections(
   envelope: WebhookEvent,
   collections: readonly string[]
 ): boolean {
+  if (envelope.resource.kind === "run") {
+    return runWroteOneOf(envelope.data, collections);
+  }
   if (envelope.resource.kind === "release") {
     // Read off a stored envelope, which may not be the shape written: data
     // that is not an object names no documents rather than throwing, which
@@ -70,6 +75,19 @@ function inCollections(
   }
   const collection = envelope.resource.collection;
   return collection !== undefined && collections.includes(collection);
+}
+
+/**
+ * Whether a data run's event names one of `collections` among those it
+ * wrote. Read off a stored envelope, which may not be the shape written: data
+ * whose `collections` is not an object names none rather than throwing,
+ * which would leave the event waiting for fan-out for good.
+ */
+function runWroteOneOf(data: unknown, collections: readonly string[]): boolean {
+  if (typeof data !== "object" || data === null) return false;
+  const written: unknown = (data as { collections?: unknown }).collections;
+  if (typeof written !== "object" || written === null) return false;
+  return collections.some(slug => Object.hasOwn(written, slug));
 }
 
 /**

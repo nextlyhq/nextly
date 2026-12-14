@@ -5,7 +5,7 @@
  *
  * ```tsx
  * <AIGate
- *   task={{ owner: "@nextlyhq/ai", name: "alt-text" }}
+ *   task={{ owner: "@nextlyhq/plugin-ai", name: "alt-text" }}
  *   target={{ collection: "media", id: image.id }}
  * >
  *   <Button>Write alt text</Button>
