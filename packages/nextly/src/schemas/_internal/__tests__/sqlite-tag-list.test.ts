@@ -18,6 +18,14 @@ describe("the SQLite media tags column", () => {
     expect(tags.mapToDriverValue([])).toBe("[]");
   });
 
+  it("writes one tag handed as a bare string as a list of that tag", () => {
+    // A caller without types, which the column's type (a list) cannot stop.
+    const written: unknown = Reflect.apply(tags.mapToDriverValue, tags, [
+      "hero",
+    ]);
+    expect(written).toBe('["hero"]');
+  });
+
   it("reads JSON text back as the list it holds", () => {
     expect(tags.mapFromDriverValue('["hero","brand"]')).toEqual([
       "hero",

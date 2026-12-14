@@ -66,6 +66,13 @@ describe.each(getConfiguredTestDialects())(
       return items.find(item => item.id === id)?.tags;
     }
 
+    it("reads a new upload, given no tags, as having none", async () => {
+      const { id } = await nextly.media.upload({ file: file("untagged.pdf") });
+
+      expect((await nextly.media.findByID({ id }))?.tags ?? null).toBeNull();
+      expect((await listedTags(id)) ?? null).toBeNull();
+    });
+
     it.each([
       ["two tags", ["hero", "brand"]],
       ["one tag", ["hero"]],

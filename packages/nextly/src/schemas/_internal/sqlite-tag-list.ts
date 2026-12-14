@@ -37,8 +37,11 @@ const sqliteTagListColumn = customType<{ data: string[]; driverData: string }>({
   dataType() {
     return "text";
   },
-  toDriver(tags) {
-    return JSON.stringify(tags);
+  // The type asks for a list, but a caller without types may hand one tag as
+  // a bare string: it is written as a list of that one tag, as a bare tag
+  // already stored reads, never as JSON text of a string.
+  toDriver(tags: readonly string[] | string) {
+    return JSON.stringify(typeof tags === "string" ? [tags] : tags);
   },
   fromDriver(stored) {
     return tagsFromStored(stored);
