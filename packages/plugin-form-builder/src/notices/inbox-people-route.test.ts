@@ -67,9 +67,24 @@ function routeContext(
 ) {
   const refuse = () =>
     NextlyError.forbidden({ logContext: { reason: "no-read-users" } });
-  const listUsers = vi.fn(async (_params: unknown, _opts: unknown) => {
+  // Pages through `listed` as the users service pages, saying whether more
+  // follow.
+  const listUsers = vi.fn(async (params: unknown, _opts: unknown) => {
     if (options.refused) throw refuse();
-    return { data: options.listed ?? [] };
+    const all = options.listed ?? [];
+    const { page = 1, limit = 10 } =
+      (params as { pagination?: { page?: number; limit?: number } })
+        .pagination ?? {};
+    const offset = (page - 1) * limit;
+    return {
+      data: all.slice(offset, offset + limit),
+      pagination: {
+        total: all.length,
+        limit,
+        offset,
+        hasMore: offset + limit < all.length,
+      },
+    };
   });
   const listUsersByIds = vi.fn(async (_ids: string[], _opts: unknown) => {
     if (options.refused) throw refuse();
@@ -178,6 +193,36 @@ describe("searching for people", () => {
       active.slice(0, INBOX_PEOPLE_PAGE).map(row => row.id)
     );
     expect(body).toHaveProperty("meta");
+  });
+
+  it("reads on past a page of inactive accounts until it has active people", async () => {
+    // More inactive accounts than one read holds come first, as a search
+    // sorted by email can put them.
+    const inactive = Array.from({ length: 120 }, (_, n) =>
+      account(`off${n}`, { isActive: false })
+    );
+    const { ctx, listUsers } = routeContext({
+      listed: [...inactive, account("u1"), account("u2")],
+    });
+    const body = await ask(ctx, "q=an");
+    expect(body.items.map(person => person.id)).toEqual(["u1", "u2"]);
+    expect(listUsers.mock.calls.length).toBeGreaterThan(1);
+    // Each read the next page of the same search.
+    const pages = listUsers.mock.calls.map(
+      ([params]) => (params as { pagination: { page: number } }).pagination.page
+    );
+    expect(pages).toEqual(pages.map((_, index) => index + 1));
+  });
+
+  it("stops after a bounded number of reads, answering who it found", async () => {
+    const inactive = Array.from({ length: 2000 }, (_, n) =>
+      account(`off${n}`, { isActive: false })
+    );
+    const { ctx, listUsers } = routeContext({
+      listed: [...inactive, account("late")],
+    });
+    expect((await ask(ctx, "q=an")).items).toEqual([]);
+    expect(listUsers.mock.calls.length).toBeLessThanOrEqual(5);
   });
 
   it("keeps an account that says nothing of being active", async () => {

@@ -110,9 +110,10 @@ describe.each(getConfiguredTestDialects())(
     async function boot(
       seedPublic = false,
       withPageBuilder = false,
-      rename?: Record<string, string>
+      rename?: Record<string, string>,
+      options?: Parameters<typeof formBuilder>[0]
     ) {
-      const fb = formBuilder();
+      const fb = formBuilder(options);
       const renamed = rename ? fb.plugin.rename?.(rename) : fb.plugin;
       if (renamed === undefined) throw new Error("the plugin can't be renamed");
       current = await createTestNextly({
@@ -147,6 +148,26 @@ describe.each(getConfiguredTestDialects())(
         seedSystemPermissions: () => Promise<unknown>;
       };
       await seeder.seedSystemPermissions();
+    }
+
+    /**
+     * Give the site owner's super-admin role every permission the site has
+     * seeded, the plugin's collections' included, as production does: the
+     * onboarding seed (`seedSuperAdmin`) creates the role holding every
+     * permission, and each one seeded later is added to it
+     * (`assignNewPermissionsToSuperAdmin`). The harness makes the first
+     * account a super-admin whose role holds none, and the form's field rules
+     * decide by permission, never by a role's name.
+     */
+    async function ownerHoldsEveryPermission(t: TestNextly): Promise<void> {
+      await seedSystemPermissions(t);
+      const seeder = t.getService("permissionSeedService") as unknown as {
+        assignNewPermissionsToSuperAdmin: (ids: string[]) => Promise<void>;
+      };
+      const rows = await t.adapter.select<{ id: unknown }>("permissions");
+      await seeder.assignNewPermissionsToSuperAdmin(
+        rows.map(row => String(row.id))
+      );
     }
 
     /** How many roles `grant` has made, numbering the next. */
@@ -184,10 +205,11 @@ describe.each(getConfiguredTestDialects())(
       t: TestNextly,
       slug: string,
       name: string,
-      tell: string[]
+      tell: string[],
+      collection = "forms"
     ): Promise<string> {
       const created = await t.nextly.create({
-        collection: "forms",
+        collection,
         data: {
           name,
           slug,
@@ -336,7 +358,7 @@ describe.each(getConfiguredTestDialects())(
         expect(rows[0]?.subject).toMatchObject({
           type: "form",
           id: contact,
-          link: `/admin/collections/forms/${encodeURIComponent(contact)}/submissions`,
+          link: `/admin/collections/${SUBMISSIONS}?form=${encodeURIComponent(contact)}`,
         });
         expect(rows[0]?.source?.plugin).toBe("@nextlyhq/plugin-form-builder");
       }
@@ -429,6 +451,7 @@ describe.each(getConfiguredTestDialects())(
     it("never shows a visitor who a form tells", async () => {
       const t = await boot(true);
       const { owner, ann } = await people(t);
+      await ownerHoldsEveryPermission(t);
       const contact = await form(t, "contact", "Contact form", [ann]);
 
       const asVisitor = await call(
@@ -668,6 +691,176 @@ describe.each(getConfiguredTestDialects())(
 
       await save(eve, [ben], "Contact us");
       expect((await stored()).settings.inboxRecipients).toEqual([ben]);
+    });
+
+    it("tells only the named people the host's read rule lets read submissions, now as well as then", async () => {
+      // The host narrows who reads submissions with a rule of its own: Ben
+      // holds the permission, but the rule refuses him once it is switched on.
+      // By his id, since that is all of the user a collection rule is given
+      // (core's rule context names the user as `{ id }`, without an email).
+      let refused: string | undefined;
+      const t = await boot(false, false, undefined, {
+        formSubmissionOverrides: {
+          access: {
+            read: ({ permissions, user }) =>
+              permissions.includes(`read-${SUBMISSIONS}`) &&
+              (refused === undefined || user?.id !== refused),
+          },
+        },
+      });
+      const { ann, ben } = await people(t);
+      const contact = await form(t, "contact", "Contact form", [ann, ben]);
+      await submit(t, contact);
+      expect(await inboxOf(t, ben)).toHaveLength(1);
+
+      // Refused now: the item he already has is no longer shown to him, and a
+      // new submission tells him nothing, while Ann still hears of both.
+      refused = ben;
+      await submit(t, contact);
+      expect(await inboxOf(t, ben)).toEqual([]);
+      expect((await inboxOf(t, ann)).map(row => row.title)).toEqual([
+        "2 new submissions on Contact form",
+      ]);
+    });
+
+    it("keeps who a renamed forms collection tells when its editors read and save it", async () => {
+      const t = await boot(false, false, { forms: "contact-forms" });
+      await seedSystemPermissions(t);
+      const ann = await person(t, "ann");
+      const eve = await person(t, "eve");
+      await grant(t, eve, [
+        "read-contact-forms",
+        "update-contact-forms",
+        "read-users",
+      ]);
+      const contact = await form(
+        t,
+        "contact",
+        "Contact form",
+        [ann],
+        "contact-forms"
+      );
+      const entry = ["collections", "contact-forms", "entries", contact];
+      const cookie = await sessionOf(t, eve);
+
+      // The renamed collection's editor reads the list, as the form editor
+      // does before saving it.
+      const read = await call("GET", entry, cookie);
+      expect(read.status, await read.clone().text()).toBe(200);
+      const shown = (await read.json()) as {
+        _rev?: unknown;
+        settings?: { inboxRecipients?: string[] };
+      };
+      expect(shown.settings?.inboxRecipients).toEqual([ann]);
+
+      // Saving the rest of the form sends back what was read, and keeps it.
+      const saved = await call("PATCH", entry, cookie, {
+        name: "Contact us",
+        settings: {
+          ...shown.settings,
+          inboxRecipients: shown.settings?.inboxRecipients ?? [],
+        },
+        _rev: shown._rev,
+      });
+      expect(saved.status, await saved.clone().text()).toBe(200);
+      const after = await t.nextly.findByID({
+        collection: "contact-forms",
+        id: contact,
+      });
+      expect(
+        (after?.settings as { inboxRecipients?: string[] } | undefined)
+          ?.inboxRecipients
+      ).toEqual([ann]);
+    });
+
+    it("lets a super-admin read and change who a renamed forms collection tells", async () => {
+      const t = await boot(false, false, { forms: "contact-forms" });
+      // The first account is the site's owner, a super-admin holding no role
+      // of the test's own: only what the super-admin role was given.
+      const owner = await person(t, "owner");
+      const ann = await person(t, "ann");
+      await ownerHoldsEveryPermission(t);
+      // Among them the renamed collection's own, not the declared one's.
+      const held = await t.nextly.permissions.find({
+        action: "update",
+        resource: "contact-forms",
+        limit: 10,
+      });
+      expect(held.items.map(item => item.slug)).toContain(
+        "update-contact-forms"
+      );
+      const contact = await form(
+        t,
+        "contact",
+        "Contact form",
+        [ann],
+        "contact-forms"
+      );
+      const entry = ["collections", "contact-forms", "entries", contact];
+      const cookie = await sessionOf(t, owner);
+
+      const read = await call("GET", entry, cookie);
+      expect(read.status, await read.clone().text()).toBe(200);
+      const shown = (await read.json()) as {
+        _rev?: unknown;
+        settings?: { inboxRecipients?: string[] };
+      };
+      expect(shown.settings?.inboxRecipients).toEqual([ann]);
+
+      const saved = await call("PATCH", entry, cookie, {
+        settings: { ...shown.settings, inboxRecipients: [owner, ann] },
+        _rev: shown._rev,
+      });
+      expect(saved.status, await saved.clone().text()).toBe(200);
+      const after = await t.nextly.findByID({
+        collection: "contact-forms",
+        id: contact,
+      });
+      expect(
+        (after?.settings as { inboxRecipients?: string[] } | undefined)
+          ?.inboxRecipients
+      ).toEqual([owner, ann]);
+    });
+
+    it("keeps who a form tells when someone who may not see users saves no settings", async () => {
+      const t = await boot();
+      const { ann } = await people(t);
+      await seedSystemPermissions(t);
+      const dee = await person(t, "dee");
+      const eve = await person(t, "eve");
+      await grant(t, dee, ["read-forms", "update-forms"]);
+      await grant(t, eve, ["read-forms", "update-forms", "read-users"]);
+      const contact = await form(t, "contact", "Contact form", [ann]);
+      const entry = ["collections", "forms", "entries", contact];
+
+      /** Save the form as `who` with no settings at all. */
+      async function saveNoSettings(who: string) {
+        const cookie = await sessionOf(t, who);
+        const read = await call("GET", entry, cookie);
+        const stored = (await read.json()) as { _rev?: unknown };
+        const saved = await call("PATCH", entry, cookie, {
+          settings: null,
+          _rev: stored._rev,
+        });
+        expect(saved.status, await saved.clone().text()).toBe(200);
+      }
+      /** Who the stored form tells. */
+      async function told(): Promise<unknown> {
+        const stored = await t.nextly.findByID({
+          collection: "forms",
+          id: contact,
+        });
+        return (stored?.settings as { inboxRecipients?: unknown } | null)
+          ?.inboxRecipients;
+      }
+
+      // Dee may not see users, so her empty settings leave the list as stored.
+      await saveNoSettings(dee);
+      expect(await told()).toEqual([ann]);
+
+      // Eve may, so the same save clears it, as she chose.
+      await saveNoSettings(eve);
+      expect(await told()).toBeUndefined();
     });
   }
 );

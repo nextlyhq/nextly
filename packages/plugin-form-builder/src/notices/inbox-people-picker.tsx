@@ -127,7 +127,7 @@ interface InboxPeopleState {
    * known is a removed user.
    */
   answered: ReadonlySet<string>;
-  /** The lookup of the chosen ids failed. */
+  /** The lookup of the chosen ids still waiting for one failed. */
   lookupFailed: boolean;
   /** The search text typed. */
   query: string;
@@ -147,7 +147,10 @@ function useInboxPeople(value: readonly string[]): InboxPeopleState {
     () => new Set()
   );
   const [forbidden, setForbidden] = useState(false);
-  const [lookupFailed, setLookupFailed] = useState(false);
+  // The chosen ids a lookup failed for, as `pendingKey` spelled them. The
+  // failure is said only while those are still the ids waiting: once a chosen
+  // person is removed, or a search names them, it no longer stands.
+  const [failedKey, setFailedKey] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [applied, setApplied] = useState("");
   // Bumped by "Try again", which repeats whichever request failed.
@@ -183,10 +186,10 @@ function useInboxPeople(value: readonly string[]): InboxPeopleState {
           return;
         }
         if (answer.kind === "failed") {
-          setLookupFailed(true);
+          setFailedKey(JSON.stringify(ids));
           return;
         }
-        setLookupFailed(false);
+        setFailedKey(null);
         setKnown(current => withPeople(current, answer.people));
         setAnswered(current => new Set([...current, ...ids]));
       }
@@ -224,8 +227,9 @@ function useInboxPeople(value: readonly string[]): InboxPeopleState {
     searchAnswer !== null && searchAnswer.key === searchKey
       ? searchAnswer.answer
       : null;
+  const lookupFailed = failedKey !== null && failedKey === pendingKey;
   const retry = () => {
-    setLookupFailed(false);
+    setFailedKey(null);
     setAttempt(current => current + 1);
   };
 

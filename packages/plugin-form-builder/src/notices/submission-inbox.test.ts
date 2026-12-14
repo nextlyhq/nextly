@@ -92,6 +92,11 @@ function inboxContext(
     record?: (...args: unknown[]) => Promise<unknown>;
     withoutNotices?: boolean;
     listingFails?: boolean;
+    /**
+     * How the submissions collection's rules answer a reader, by user id: a
+     * user found and let read, refused, no longer found, or a read that fails.
+     */
+    reader?: (userId: string) => "reads" | "refused" | "missing" | "fails";
   } = {}
 ) {
   const findEntryById = vi.fn(
@@ -112,18 +117,57 @@ function inboxContext(
   const record = vi.fn(
     options.record ?? (async (..._args: unknown[]) => ({ recorded: 2 }))
   );
+  const answerFor = (userId: string) => options.reader?.(userId) ?? "reads";
+  // The system's read of an account, which refuses one no longer found as
+  // core does.
+  const findById = vi.fn(async (userId: string) => {
+    if (answerFor(userId) === "missing") {
+      throw Object.assign(new Error("User not found"), { code: "NOT_FOUND" });
+    }
+    return { id: userId, email: `${userId}@example.com`, name: userId };
+  });
+  // A checked read as the user named, answered by the collection's rules.
+  const checkedList = vi.fn(
+    async (
+      _slug: string,
+      _query: unknown,
+      opts: { as?: string; user?: { id: string } }
+    ) => {
+      const answer = answerFor(opts.user?.id ?? "");
+      if (answer === "refused") {
+        throw Object.assign(new Error("Forbidden"), { code: "FORBIDDEN" });
+      }
+      if (answer === "fails") throw new Error("database is down");
+      return { data: [] };
+    }
+  );
   const error = vi.fn();
+  const warn = vi.fn();
   const on = vi.fn(
     (_event: string, _slug: string, _handler: (context: unknown) => unknown) =>
       undefined
   );
   const ctx = {
-    services: { ownCollections: { findEntryById, listEntries } },
-    logger: { error, warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
+    services: {
+      ownCollections: { findEntryById, listEntries },
+      collections: { listEntries: checkedList },
+      users: { findById },
+    },
+    logger: { error, warn, info: vi.fn(), debug: vi.fn() },
     hooks: { on },
     ...(options.withoutNotices ? {} : { notices: { record } }),
   } as unknown as InboxContext;
-  return { ctx, record, error, on, findEntryById, listEntries };
+  return {
+    ctx,
+    record,
+    error,
+    warn,
+    on,
+    findEntryById,
+    listEntries,
+    findById,
+    checkedList,
+  };
 }
 
 /** The input of the one `record` call, checked to be the one. */
@@ -297,33 +341,35 @@ describe("an item's words", () => {
 });
 
 describe("an item's link", () => {
-  it("leads to the form's Submissions page, each id encoded", async () => {
+  it("leads to the form's submissions in the submissions list, each id encoded", async () => {
     const link = present(newSubmissionsKind(config()).link, "link");
     const links = await link(["f1", "a b"]);
-    expect(links.get("f1")).toBe("/admin/collections/forms/f1/submissions");
-    expect(links.get("a b")).toBe("/admin/collections/forms/a%20b/submissions");
+    expect(links.get("f1")).toBe("/admin/collections/form-submissions?form=f1");
+    expect(links.get("a b")).toBe(
+      "/admin/collections/form-submissions?form=a%20b"
+    );
   });
 
-  it("follows the forms collection's configured name", async () => {
+  it("follows the submissions collection's configured name", async () => {
     const link = present(
-      newSubmissionsKind(config({ forms: "intake" })).link,
+      newSubmissionsKind(config({ submissions: "intake" })).link,
       "link"
     );
     expect((await link(["f1"])).get("f1")).toBe(
-      "/admin/collections/intake/f1/submissions"
+      "/admin/collections/intake?form=f1"
     );
   });
 
-  it("follows the name the forms collection was installed under", async () => {
+  it("follows the name the submissions collection was installed under", async () => {
     const installed = config();
     const { ctx } = inboxContext({ "renamed-forms": { f1: { id: "f1" } } });
     registerSubmissionInbox(ctx, installed, {
       forms: "renamed-forms",
-      submissions: "s",
+      submissions: "leads",
     });
-    const link = present(newSubmissionsKind(installed, "s").link, "link");
+    const link = present(newSubmissionsKind(installed, "leads").link, "link");
     expect((await link(["f1"])).get("f1")).toBe(
-      "/admin/collections/renamed-forms/f1/submissions"
+      "/admin/collections/leads?form=f1"
     );
   });
 
@@ -359,6 +405,97 @@ describe("an item's link", () => {
         kind: "form-submission-inbox-forms-not-read",
         error: "database is down",
       })
+    );
+  });
+});
+
+describe("who may be shown an item now", () => {
+  const notices = [
+    { id: "n1", subjectId: "f1", data: { formId: "f1", formName: "Contact" } },
+    { id: "n2", subjectId: "f2", data: { formId: "f2", formName: "Survey" } },
+  ];
+
+  function judged(
+    reader: NonNullable<Parameters<typeof inboxContext>[1]>["reader"]
+  ) {
+    const installed = config();
+    const parts = inboxContext(storedRows(), { reader });
+    registerSubmissionInbox(parts.ctx, installed, SLUGS);
+    const kind = newSubmissionsKind(installed, SLUGS.submissions);
+    return {
+      ...parts,
+      readable: present(kind.readable, "readable"),
+      visible: present(kind.visible, "visible"),
+    };
+  }
+
+  it("shows a reader the submissions collection's rules let read every item, as stored", async () => {
+    const { readable, visible, checkedList } = judged(() => "reads");
+    const shown = await readable("u1", notices);
+    expect([...shown.entries()]).toEqual([
+      ["n1", notices[0]?.data],
+      ["n2", notices[1]?.data],
+    ]);
+    expect(await visible("u1")).toBe(true);
+    // Asked through the checked read, as that person, of the installed name.
+    expect(checkedList).toHaveBeenCalledWith(
+      SLUGS.submissions,
+      expect.anything(),
+      expect.objectContaining({
+        as: "user",
+        user: expect.objectContaining({ id: "u1" }),
+      })
+    );
+  });
+
+  it("asks once for a whole page of items, never once per item", async () => {
+    const { readable, checkedList, findById } = judged(() => "reads");
+    const page = Array.from({ length: 6 }, (_, n) => ({
+      id: `n${n}`,
+      subjectId: `f${n}`,
+      data: { formId: `f${n}`, formName: `Form ${n}` },
+    }));
+    expect((await readable("u1", page)).size).toBe(6);
+    expect(checkedList).toHaveBeenCalledTimes(1);
+    expect(findById).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows nothing to a reader the rules refuse, and logs nothing", async () => {
+    const { readable, visible, warn } = judged(id =>
+      id === "u2" ? "refused" : "reads"
+    );
+    expect((await readable("u2", notices)).size).toBe(0);
+    expect(await visible("u2")).toBe(false);
+    // The same rules still let someone else read.
+    expect(await visible("u1")).toBe(true);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("shows nothing to an account no longer found", async () => {
+    const { readable, visible, checkedList } = judged(() => "missing");
+    expect((await readable("gone", notices)).size).toBe(0);
+    expect(await visible("gone")).toBe(false);
+    expect(checkedList).not.toHaveBeenCalled();
+  });
+
+  it("shows nothing, and logs it, when the rules can't be asked", async () => {
+    const { readable, visible, warn } = judged(() => "fails");
+    expect((await readable("u1", notices)).size).toBe(0);
+    expect(await visible("u1")).toBe(false);
+    expect(warn).toHaveBeenCalledWith(
+      "Could not tell whether a person may read submissions for the Inbox",
+      expect.objectContaining({
+        kind: "form-submission-inbox-reader-not-judged",
+        error: "database is down",
+      })
+    );
+  });
+
+  it("shows nothing before the plugin has started", async () => {
+    const kind = newSubmissionsKind(config(), "never-installed");
+    expect(await present(kind.visible, "visible")("u1")).toBe(false);
+    expect((await present(kind.readable, "readable")("u1", notices)).size).toBe(
+      0
     );
   });
 });

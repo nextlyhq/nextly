@@ -185,15 +185,29 @@ async function readOneForm(
   return [formOptionOf(json.item ?? json)];
 }
 
-/** The collections' installed names, or the defaults when they cannot be read. */
-async function readSlugs(): Promise<Slugs> {
+/**
+ * The names the list falls back to when the installed ones cannot be read: the
+ * submissions collection is the one this view is drawn for, whatever the host
+ * named it, and only the forms collection falls back to its default.
+ */
+function fallbackSlugs(collectionSlug: string | undefined): Slugs {
+  return collectionSlug === undefined
+    ? DEFAULT_SLUGS
+    : { ...DEFAULT_SLUGS, submissions: collectionSlug };
+}
+
+/**
+ * The collections' installed names. Someone who may read submissions but not
+ * forms is refused them, and still reads this view's own collection.
+ */
+async function readSlugs(collectionSlug: string | undefined): Promise<Slugs> {
   const response = await fetch(
     "/admin/api/plugins/@nextlyhq/plugin-form-builder/builder-config",
     { credentials: "include" }
   );
-  if (!response.ok) return DEFAULT_SLUGS;
+  if (!response.ok) return fallbackSlugs(collectionSlug);
   const config = (await response.json()) as { slugs?: Slugs };
-  return config.slugs ?? DEFAULT_SLUGS;
+  return config.slugs ?? fallbackSlugs(collectionSlug);
 }
 
 /** What the person may do with `submissions`; nothing while unknown. */
@@ -214,7 +228,10 @@ async function readRights(submissions: string): Promise<Rights> {
  * or known to be unreadable: until then the list cannot tell which columns
  * and tick boxes to draw.
  */
-function useBootstrap(formId: string | undefined) {
+function useBootstrap(
+  formId: string | undefined,
+  collectionSlug: string | undefined
+) {
   const [slugs, setSlugs] = useState<Slugs>();
   const [forms, setForms] = useState<FormOption[]>([]);
   const [rights, setRights] = useState<Rights>(NO_RIGHTS);
@@ -224,7 +241,7 @@ function useBootstrap(formId: string | undefined) {
     setReady(false);
     void (async () => {
       try {
-        const resolved = await readSlugs();
+        const resolved = await readSlugs(collectionSlug);
         if (cancelled) return;
         setSlugs(resolved);
         // Read together, since the list waits for both.
@@ -240,7 +257,9 @@ function useBootstrap(formId: string | undefined) {
       } catch {
         // Bootstrap failures degrade to the default slugs — without them
         // the list fetch would wait forever and the loading state never end.
-        if (!cancelled) setSlugs(current => current ?? DEFAULT_SLUGS);
+        if (!cancelled) {
+          setSlugs(current => current ?? fallbackSlugs(collectionSlug));
+        }
       } finally {
         if (!cancelled) setReady(true);
       }
@@ -248,7 +267,7 @@ function useBootstrap(formId: string | undefined) {
     return () => {
       cancelled = true;
     };
-  }, [formId]);
+  }, [formId, collectionSlug]);
   return { slugs, forms, rights, ready };
 }
 
@@ -526,7 +545,7 @@ export function SubmissionsView({
   collectionSlug,
   formId,
 }: SubmissionsViewProps): JSX.Element {
-  const { slugs, forms, rights, ready } = useBootstrap(formId);
+  const { slugs, forms, rights, ready } = useBootstrap(formId, collectionSlug);
   const [chosenFormId, setChosenFormId] = useState<string>(() => {
     // Deep links (?form=<id>) preselect the form filter.
     if (typeof window === "undefined") return "";

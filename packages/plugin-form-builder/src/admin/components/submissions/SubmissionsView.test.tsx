@@ -253,6 +253,42 @@ describe("SubmissionsView reads past the server's default page", () => {
     ).toBeInTheDocument();
   });
 
+  it("reads its own renamed collection for someone refused the installed names", async () => {
+    // A reader of submissions alone, on a site that renamed them `leads`: the
+    // plugin's configuration and the forms are refused, the leads are not.
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/admin/api/collections/leads/entries") {
+        return entriesPage(SUBMISSIONS, url);
+      }
+      if (url.pathname === "/admin/api/me/permissions") {
+        return Response.json({ permissions: ["read-leads"] });
+      }
+      return Response.json(
+        { error: { code: "FORBIDDEN", message: "No" } },
+        { status: 403 }
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    window.history.replaceState(null, "", "/?form=form-1");
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SubmissionsView collectionSlug="leads" />
+      </QueryClientProvider>
+    );
+
+    const paths = () =>
+      fetchMock.mock.calls.map(
+        ([input]) => new URL(String(input), "http://localhost").pathname
+      );
+    await waitFor(() =>
+      expect(paths()).toContain("/admin/api/collections/leads/entries")
+    );
+    expect(paths()).not.toContain(
+      "/admin/api/collections/form-submissions/entries"
+    );
+  });
+
   it("knows a form beyond the first ten, so its own columns show", async () => {
     // The deep link selects the twelfth form. Its per-field columns come from
     // the forms the view loaded, so a list that stopped at ten leaves it

@@ -10,6 +10,7 @@
  * @module notices/submission-inbox
  */
 import {
+  type AuthUser,
   defineNoticeKind,
   type NoticeKind,
   type PluginContext,
@@ -17,7 +18,6 @@ import {
 } from "@nextlyhq/plugin-sdk";
 import { z } from "zod";
 
-import { FORM_PAGES } from "../form-pages";
 import { formIdOf } from "../handlers/form-closing-hold";
 import type { ResolvedFormBuilderConfig } from "../types";
 import { normalizeFormSettings } from "../utils/form-settings";
@@ -42,11 +42,6 @@ const newSubmissionData: z.ZodType<NewSubmissionData> = z.object({
   formId: z.string().min(1),
   formName: z.string(),
 });
-
-/** The page of a form that lists its submissions, as the form editor names it. */
-const SUBMISSIONS_PAGE = FORM_PAGES.find(
-  page => page.label === "Submissions"
-)?.path;
 
 /** The words of one item, or of a person's unread items of one form together. */
 export function newSubmissionWords(
@@ -79,11 +74,16 @@ type FormsThatExist = (
   ids: readonly string[]
 ) => Promise<ReadonlySet<string> | null>;
 
+/**
+ * Whether the person with this id may read the submissions collection now, as
+ * its access rules judge them, a host's own read rule included.
+ */
+type MayReadSubmissions = (userId: string) => Promise<boolean>;
+
 function buildKind(
-  config: ResolvedFormBuilderConfig,
   submissionsSlug: string,
-  formsSlugNow: () => string,
-  formsThatExist: FormsThatExist
+  formsThatExist: FormsThatExist,
+  mayRead: MayReadSubmissions
 ): NewSubmissionsKind {
   return defineNoticeKind({
     key: NEW_SUBMISSIONS_KIND_KEY,
@@ -94,20 +94,34 @@ function buildKind(
     render: (data, { grouped }) => newSubmissionWords(data, grouped),
     // Collapsed per form: "8 new submissions on Contact form".
     group: data => data.formId,
-    // The form's own Submissions page. An item's subject is its form, and
-    // core reads a subject left out of this answer as gone, so only forms that
-    // still exist are linked. When that can't be read, every form is linked:
-    // a read that failed must not show every item as gone.
+    // The submissions list, showing the form's own: the page everyone told
+    // may open, since being told needs only the right to read submissions,
+    // where the form editor's Submissions tab also needs the forms. An item's
+    // subject is its form, and core reads a subject left out of this answer
+    // as gone, so only forms that still exist are linked. When that can't be
+    // read, every form is linked: a read that failed must not show every item
+    // as gone.
     link: async ids => {
       const found = await formsThatExist(ids);
       const linked = found === null ? ids : ids.filter(id => found.has(id));
       return new Map(
         linked.map(id => [
           id,
-          `/admin/collections/${encodeURIComponent(formsSlugNow())}/${encodeURIComponent(id)}/${SUBMISSIONS_PAGE ?? "submissions"}`,
+          `/admin/collections/${encodeURIComponent(submissionsSlug)}?form=${encodeURIComponent(id)}`,
         ])
       );
     },
+    // The audience below is a permission, which core checks itself; the
+    // collection's access rules can narrow it further, a host's own read rule
+    // among them. So an item is shown, and emailed, only to someone those
+    // rules let read submissions now: anyone they refuse sees none of this
+    // kind, including items recorded before the rules changed.
+    visible: mayRead,
+    readable: async (userId, notices) =>
+      (await mayRead(userId))
+        ? new Map(notices.map(notice => [notice.id, notice.data]))
+        : new Map(),
+    goneText: "The form has since been deleted.",
     // Only people who may read this site's submissions are ever told, however
     // a form names them; core checks it when recording and again when reading.
     // Named by the submissions collection as this site installed it, renamed
@@ -119,14 +133,17 @@ function buildKind(
   });
 }
 
-/**
- * The forms collection as this site installed it, once `init` knows it: the
- * kind is declared before then, and its links follow a renamed collection.
- */
-const installedFormsSlug = new WeakMap<NewSubmissionsKind, string>();
-
 /** How the kind reads which forms exist, once `init` has the plugin's reads. */
 const installedFormReader = new WeakMap<NewSubmissionsKind, FormsThatExist>();
+
+/**
+ * How the kind asks whether a person may read submissions, once `init` has the
+ * plugin's services. Until then no one may: an item is never shown on a guess.
+ */
+const installedReaderCheck = new WeakMap<
+  NewSubmissionsKind,
+  MayReadSubmissions
+>();
 
 /**
  * One kind per configuration and submissions collection, so the kind a site
@@ -151,10 +168,9 @@ export function newSubmissionsKind(
   const held = bySlug.get(submissionsSlug);
   if (held !== undefined) return held;
   const kind: NewSubmissionsKind = buildKind(
-    config,
     submissionsSlug,
-    () => installedFormsSlug.get(kind) ?? config.formOverrides.slug,
-    ids => installedFormReader.get(kind)?.(ids) ?? Promise.resolve(null)
+    ids => installedFormReader.get(kind)?.(ids) ?? Promise.resolve(null),
+    userId => installedReaderCheck.get(kind)?.(userId) ?? Promise.resolve(false)
   );
   bySlug.set(submissionsSlug, kind);
   return kind;
@@ -268,7 +284,7 @@ function submitterOf(user: CreatedSubmission["user"]): string | null {
   return null;
 }
 
-/** What recording needs from the plugin's server context. */
+/** What recording, and judging who may be shown an item, need from the plugin's context. */
 type InboxContext = Pick<PluginContext, "hooks" | "logger" | "services"> & {
   notices?: PluginContext["notices"];
 };
@@ -360,6 +376,61 @@ async function formsThatExist(
 }
 
 /**
+ * Whether an account, as the users service reads it, is a signed-in person the
+ * access gate can judge: an id and an email, as a session's user carries.
+ */
+function isAuthUser(user: unknown): user is AuthUser {
+  if (!user || typeof user !== "object") return false;
+  const { id, email } = user as Record<string, unknown>;
+  return typeof id === "string" && typeof email === "string";
+}
+
+/** The codes core refuses a read with when the answer is simply "no". */
+const REFUSED = new Set(["FORBIDDEN", "NOT_FOUND"]);
+
+/**
+ * Whether `userId` may read the submissions collection now: one checked read
+ * of a single row, made as that person, so the collection's access rules
+ * answer exactly as they answer the person's own request. Their account is
+ * read as the plugin, since a rule may read who they are. A refusal, or an
+ * account no longer found, is a no; a read that fails is a no too, logged, so
+ * an item is never shown that the rules were not asked about.
+ *
+ * Asked for someone else's Inbox only from that person's own request or from
+ * work that serves no request, so the caller the read is judged as is theirs.
+ */
+async function mayReadSubmissions(
+  ctx: InboxContext,
+  submissionsSlug: string,
+  userId: string
+): Promise<boolean> {
+  try {
+    const user: unknown = await ctx.services.users.findById(userId, {
+      as: "system",
+    });
+    if (!isAuthUser(user)) return false;
+    await ctx.services.collections.listEntries(
+      submissionsSlug,
+      { pagination: { limit: 1 }, depth: 0 },
+      { as: "user", user }
+    );
+    return true;
+  } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    if (typeof code !== "string" || !REFUSED.has(code)) {
+      ctx.logger.warn(
+        "Could not tell whether a person may read submissions for the Inbox",
+        {
+          kind: "form-submission-inbox-reader-not-judged",
+          error: error instanceof Error ? error.message : String(error),
+        }
+      );
+    }
+    return false;
+  }
+}
+
+/**
  * Record each new submission in the Inbox of the people its form names, once
  * the write that stored it has committed. An after-create hook covers every
  * way a submission arrives (the public route, `nextly.forms.submit`, the page
@@ -373,8 +444,10 @@ export function registerSubmissionInbox(
   slugs: { forms: string; submissions: string }
 ): void {
   const kind = newSubmissionsKind(config, slugs.submissions);
-  installedFormsSlug.set(kind, slugs.forms);
   installedFormReader.set(kind, ids => formsThatExist(ctx, slugs.forms, ids));
+  installedReaderCheck.set(kind, userId =>
+    mayReadSubmissions(ctx, slugs.submissions, userId)
+  );
   ctx.hooks.on("afterCreate", slugs.submissions, (context: unknown) => {
     const hook = context as CreatedSubmission;
     // `formIdOf` reads any stored id, a number or a string, as text.
