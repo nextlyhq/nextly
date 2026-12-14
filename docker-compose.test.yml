@@ -130,7 +130,18 @@ services:
     healthcheck:
       # With the root password: a ping without it is refused, and every refusal
       # is logged as "Access denied" every ten seconds.
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot"]
+      #
+      # Over TCP (127.0.0.1), not the socket ("localhost"), as CI's MySQL
+      # services check. The suites log in from the host as root@'%' with
+      # mysql2, without TLS, and mysql2 3.26 no longer fetches the server's RSA
+      # key over a plain connection, which caching_sha2_password needs for a
+      # login its cache does not hold yet, as after every start of this tmpfs
+      # container. This ping logs in as root@'%' over TLS, so that account is
+      # cached before the container reports healthy. It also keeps a healthy
+      # report from the image's first-run server, which listens on no port.
+      # `pnpm worktree provision` logs in the same way, for a container
+      # created before this check changed.
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-proot"]
       interval: 10s
       timeout: 5s
       retries: 5

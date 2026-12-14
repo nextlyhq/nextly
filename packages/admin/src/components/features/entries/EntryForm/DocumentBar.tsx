@@ -677,10 +677,14 @@ function HistoryButton({
       title="History"
     >
       <History className="h-4 w-4" aria-hidden="true" />
-      {/* A supporting action, so its word gives way on a narrow bar: with
-          history open beside the editor the bar is narrow, and the version's
-          own actions need the room. */}
-      {iconOnly ? (
+      {/* While history is open the word stays at every desktop width (1024px
+          and more), however narrow the bar the panel leaves: the pressed,
+          labeled button is what says which state the document is in. Below
+          that it keeps its icon and still speaks its name. Closed, it is a
+          supporting action whose word gives way on a narrow bar. */}
+      {open ? (
+        <span className="max-lg:sr-only">History</span>
+      ) : iconOnly ? (
         <span className="sr-only">History</span>
       ) : (
         <ToolbarLabel

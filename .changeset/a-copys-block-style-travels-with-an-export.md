@@ -10,7 +10,6 @@
 "@nextlyhq/builder": patch
 "@nextlyhq/eslint-config": patch
 "@nextlyhq/eslint-plugin": patch
-"@nextlyhq/mcp": patch
 "@nextlyhq/module-specifiers": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
