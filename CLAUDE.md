@@ -1,4 +1,4 @@
-<!-- Generated from AGENTS.md by `pnpm instructions:sync` (aee3c3a70714f10c). Edit that file, never this one. -->
+<!-- Generated from AGENTS.md by `pnpm instructions:sync` (b70ecbb74acfd41f). Edit that file, never this one. -->
 
 # Nextly Monorepo: Agent Guide
 
@@ -96,7 +96,7 @@ Before editing a package, read its README.md and check for a nested AGENTS.md.
 
 ## Setup and dev loop
 
-- Requirements: Node `^22.22.2 || ^24.15.0 || >=26.0.0`, pnpm 12.5.1
+- Requirements: Node `^22.22.2 || ^24.15.0 || >=26.0.0`, pnpm 12.29.0
   (`packageManager` is pinned in `package.json`; Corepack enforces the exact
   version). The ranges are disjoint deliberately, mirroring what the test
   environment supports: the 23.x and 25.x lines are excluded, not merely
