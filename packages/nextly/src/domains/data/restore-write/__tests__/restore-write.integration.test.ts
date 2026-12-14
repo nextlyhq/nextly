@@ -45,9 +45,11 @@ import type {
   RevalidationIntent,
 } from "../../../../revalidation/types";
 import { CONTENT_EVENTS_TABLE } from "../../../../schemas/content-events/types";
+import { HELD_WRITES_TABLE } from "../../../../schemas/held-writes/table-name";
 import { registerFieldFunctions } from "../../../../shared/lib/field-level-registry";
 import { VERSIONS_TABLE } from "../../../../schemas/versions/types";
 import { collectionTableName } from "../../../collections/services/collection-utils";
+import { heldExpiries } from "../../held-effects/held-writes";
 import { prepareRestore, restoreEntry } from "../restore-entry";
 import type { RestoredEntry, RestoreRun, RestoreWriteAnswer } from "../types";
 
@@ -352,6 +354,34 @@ async function restore(
 ): Promise<RestoreWriteAnswer> {
   await prepareRestore([entry]);
   return t.adapter.transaction(tx => restoreEntry(tx, entry, asRun));
+}
+
+/** The webhook event types recorded for document `id`. */
+async function outboxTypesOf(t: TestNextly, id: string): Promise<string[]> {
+  return (
+    await t.adapter.select<{ type: string; resourceId: unknown }>(
+      "nextly_events"
+    )
+  )
+    .filter(event => event.resourceId === id)
+    .map(event => event.type);
+}
+
+/** How run `runId` holds document `id`: the action of each of its rows. */
+async function heldActionsOf(
+  t: TestNextly,
+  id: string,
+  runId = runOf().runId
+): Promise<string[]> {
+  return (
+    await t.adapter.select<{
+      entryId: unknown;
+      runId: unknown;
+      action: string;
+    }>(HELD_WRITES_TABLE)
+  )
+    .filter(row => row.entryId === id && row.runId === runId)
+    .map(row => row.action);
 }
 
 /** The table a collection's entries are stored in. */
@@ -1067,7 +1097,7 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     ).toEqual([]);
   });
 
-  it("runs no hook for an entry, before, after or in the transaction, and still records a create's events", async () => {
+  it("runs no hook for an entry, before, after or in the transaction, records a create's history, and holds its webhook events", async () => {
     const t = await boot(dialect);
     const ran: string[] = [];
     for (const phase of [
@@ -1095,13 +1125,9 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       fieldHooks: [],
       declared: [],
     });
-    const events = await t.adapter.select<{
-      type: string;
-      resourceId: unknown;
-    }>("nextly_events");
-    expect(
-      events.filter(event => event.resourceId === id).map(event => event.type)
-    ).toContain("entry.created");
+    // Held for the run: no event of its own, and a held row for its end.
+    expect(await outboxTypesOf(t, id)).toEqual([]);
+    expect(await heldActionsOf(t, id)).toEqual(["created"]);
     const history = await t.adapter.select<{
       kind: string;
       subjectId: unknown;
@@ -1127,7 +1153,7 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     );
   });
 
-  it("records the default language's status in a create's events, where it is not the entry's own", async () => {
+  it("records the default language's status in a create's history, where it is not the entry's own", async () => {
     const t = await boot(dialect);
     const id = "2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d";
     const entry = postInTwoLanguages(id);
@@ -1136,16 +1162,17 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       await restore(t, { ...entry, status: "draft", firstPublishedAt: null })
     ).toEqual({ restored: true, id });
 
-    const events = await t.adapter.select<{
-      type: string;
-      resourceId: unknown;
-    }>("nextly_events");
+    const history = await t.adapter.select<{
+      kind: string;
+      subjectId: unknown;
+    }>(CONTENT_EVENTS_TABLE);
     expect(
-      events.filter(event => event.resourceId === id).map(event => event.type)
-    ).toContain("entry.published");
+      history.filter(event => event.subjectId === id).map(event => event.kind)
+    ).toContain("published");
+    expect(await outboxTypesOf(t, id)).toEqual([]);
   });
 
-  it("runs no hook for a Single, and still records a save's events", async () => {
+  it("runs no hook for a Single, records its history, and holds its webhook events", async () => {
     const t = await boot(dialect);
     const ran: string[] = [];
     for (const phase of [
@@ -1182,13 +1209,15 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       ran: [],
       fieldHooks: [],
     });
-    const events = await t.adapter.select<{
-      type: string;
-      resourceId: unknown;
-    }>("nextly_events");
+    const history = await t.adapter.select<{
+      kind: string;
+      subjectId: unknown;
+    }>(CONTENT_EVENTS_TABLE);
     expect(
-      events.filter(event => event.resourceId === id).map(event => event.type)
-    ).toContain("single.updated");
+      history.filter(event => event.subjectId === id).map(event => event.kind)
+    ).toContain("created");
+    expect(await outboxTypesOf(t, id)).toEqual([]);
+    expect(await heldActionsOf(t, id)).toEqual(["created"]);
     // The control: a person's save of the Single runs them.
     await t.nextly.updateSingle({
       slug: SITE,
@@ -1338,13 +1367,9 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(
       rows.find(row => Number(row.versionNo) === 1)?.importRunId ?? null
     ).toBeNull();
-    const events = await t.adapter.select<{
-      type: string;
-      resourceId: unknown;
-    }>("nextly_events");
-    expect(
-      events.filter(event => event.resourceId === id).map(event => event.type)
-    ).toContain("entry.updated");
+    // Held for the run that wrote over it, as a document it updated.
+    expect(await outboxTypesOf(t, id)).toEqual([]);
+    expect(await heldActionsOf(t, id, "run-2")).toEqual(["updated"]);
     // Handed to the early stop once committed, as a save of it is.
     await vi.waitFor(() =>
       expect(releaseStops).toContainEqual({
@@ -1684,7 +1709,7 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     ).toMatchObject({ items: [{ id: row, size: 3, locked: 2 }] });
   });
 
-  it("records each language's status move with that language's field groups", async () => {
+  it("records each language's status move in its history, naming that language's version", async () => {
     const t = await boot(dialect);
     const id = "4e5f6a7b-8c9d-4e0f-9a1b-2c3d4e5f6a7b";
     const entry = postInTwoLanguages(id);
@@ -1701,20 +1726,8 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       })
     ).toEqual({ restored: true, id });
 
-    const events = await t.adapter.select<{
-      type: string;
-      resourceId: unknown;
-      payload: unknown;
-    }>("nextly_events");
-    const german = events.filter(
-      event =>
-        event.resourceId === id &&
-        event.type === "entry.published" &&
-        JSON.stringify(event.payload).includes('"locale":"de"')
-    );
-    expect(german).toHaveLength(1);
-    expect(JSON.stringify(german[0]?.payload)).toContain("Hallo SEO");
-    expect(JSON.stringify(german[0]?.payload)).not.toContain("Hello SEO");
+    // No status event of its own: the run's end sends one for every entry.
+    expect(await outboxTypesOf(t, id)).toEqual([]);
     // The German move in the history names the German version the restore
     // recorded, not the English one.
     const germanVersion = Math.max(
@@ -1740,7 +1753,7 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     ).toEqual([germanVersion]);
   });
 
-  it("records each language's status move of a Single it writes over, in its history and as its publish events", async () => {
+  it("records each language's status move of a Single it writes over in its history, holding its publish events", async () => {
     const t = await boot(dialect);
     const id = "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8c";
     const base = postInTwoLanguages(id);
@@ -1757,12 +1770,6 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       },
     };
     expect(await restore(t, single)).toEqual({ restored: true, id });
-    // What the first restore recorded, a create's, is not this one's.
-    const eventsBefore = new Set(
-      (await t.adapter.select<{ id: unknown }>("nextly_events")).map(
-        event => event.id
-      )
-    );
 
     // English is put back a draft, and German published.
     expect(
@@ -1775,27 +1782,7 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       })
     ).toEqual({ restored: true, id });
 
-    const events = (
-      await t.adapter.select<{
-        id: unknown;
-        type: string;
-        resourceId: unknown;
-        payload: unknown;
-      }>("nextly_events")
-    ).filter(event => !eventsBefore.has(event.id));
-    const moved = (type: string, locale: string) =>
-      events.filter(
-        event =>
-          event.resourceId === id &&
-          event.type === type &&
-          JSON.stringify(event.payload).includes(`"locale":"${locale}"`)
-      );
-    expect(moved("single.published", "de")).toHaveLength(1);
-    expect(
-      JSON.stringify(moved("single.published", "de")[0]?.payload)
-    ).toContain("Willkommen");
-    expect(moved("single.unpublished", "en")).toHaveLength(1);
-    expect(moved("single.published", "en")).toEqual([]);
+    expect(await outboxTypesOf(t, id)).toEqual([]);
     // Each move in the history names the version the restore recorded in
     // that language.
     const latest = async (locale: string) =>
@@ -1823,7 +1810,7 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(inHistory("unpublished", "published")).toEqual([await latest("en")]);
   });
 
-  it("records the publication of a Single restored as a new document, into an empty Single or in place of another, in its default language", async () => {
+  it("records the publication of a Single restored as a new document, into an empty Single or in place of another, in its history", async () => {
     const t = await boot(dialect);
     const published = (id: string): RestoredEntry => {
       const base = postInTwoLanguages(id);
@@ -1843,15 +1830,6 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     const first = "6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9e";
     const second = "7b8c9d0e-1f2a-4b3c-9d4e-5f6a7b8c9d0f";
     const recorded = async (id: string) => {
-      const events = (
-        await t.adapter.select<{
-          type: string;
-          resourceId: unknown;
-          payload: unknown;
-        }>("nextly_events")
-      ).filter(
-        event => event.resourceId === id && event.type === "single.published"
-      );
       const moves = (
         await t.adapter.select<{
           kind: string;
@@ -1860,11 +1838,7 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
         }>(CONTENT_EVENTS_TABLE)
       ).filter(event => event.subjectId === id && event.kind === "published");
       return {
-        events: events.map(event =>
-          JSON.stringify(event.payload).includes('"locale":"en"')
-            ? "en"
-            : "other"
-        ),
+        events: await outboxTypesOf(t, id),
         moves: moves.map(move => move.fromState ?? null),
       };
     };
@@ -1874,14 +1848,14 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       restored: true,
       id: first,
     });
-    expect(await recorded(first)).toEqual({ events: ["en"], moves: [null] });
+    expect(await recorded(first)).toEqual({ events: [], moves: [null] });
 
     // In place of the document the Single holds under another id.
     expect(await restore(t, published(second))).toEqual({
       restored: true,
       id: second,
     });
-    expect(await recorded(second)).toEqual({ events: ["en"], moves: [null] });
+    expect(await recorded(second)).toEqual({ events: [], moves: [null] });
   });
 
   it("moves an entry's edit token past any a form could hold when it writes over it", async () => {
@@ -2441,7 +2415,7 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     });
   });
 
-  it("expires the cached reads of what it wrote once its transaction commits, and not before", async () => {
+  it("holds the cached reads of what it wrote for the run's end, and expires none at its commit", async () => {
     const spy = new RecordingRevalidator();
     // Registered before boot, so the services flush to it.
     container.registerSingleton<CacheRevalidator>(
@@ -2451,24 +2425,25 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     const t = await boot(dialect);
     const id = "7f8a9b0c-1d2e-4f3a-8b4c-6d7e8f9a0b19";
     const entry = postInTwoLanguages(id);
-    // The tags flushed while the transaction was still open.
+    // What a restore in a transaction of its own holds for its run, read
+    // once it has committed; nothing is flushed meanwhile.
     const restoredInTransaction = async (
       restored: RestoredEntry
     ): Promise<string[]> => {
       await prepareRestore([restored]);
-      let during: string[] = [];
       await t.adapter.transaction(async tx => {
         expect(await restoreEntry(tx, restored, runOf())).toMatchObject({
           restored: true,
         });
-        during = [...spy.tags];
       });
-      return during;
+      return [...spy.tags];
     };
+    const held = async () =>
+      (await heldExpiries(t.adapter, runOf().runId))?.tags ?? [];
 
     spy.flushed.length = 0;
     expect(await restoredInTransaction(entry)).toEqual([]);
-    expect(spy.tags).toEqual(
+    expect(await held()).toEqual(
       expect.arrayContaining([
         `nextly:${POSTS}`,
         `nextly:${POSTS}:id:${id}`,
@@ -2478,15 +2453,14 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       ])
     );
 
-    // Written over under another slug: reads cached under the old one expire too.
-    spy.flushed.length = 0;
+    // Written over under another slug: reads cached under the old one are held too.
     expect(
       await restoredInTransaction({
         ...entry,
         values: { ...entry.values, slug: "hello-again" },
       })
     ).toEqual([]);
-    expect(spy.tags).toEqual(
+    expect(await held()).toEqual(
       expect.arrayContaining([
         `nextly:${POSTS}:slug:hello`,
         `nextly:${POSTS}:slug:hello-again`,
@@ -2505,9 +2479,8 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
         de: { ...entry.languages.de, values: { headline: "Willkommen" } },
       },
     };
-    spy.flushed.length = 0;
     expect(await restoredInTransaction(single)).toEqual([]);
-    expect(spy.tags).toContain(`nextly:single:${SITE}`);
+    expect(await held()).toContain(`nextly:single:${SITE}`);
   });
 
   it("refuses a working draft where the target keeps none, for an entry and a Single", async () => {
@@ -4107,7 +4080,7 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(await restore(t, withNotes({}))).toEqual({ restored: true, id });
   });
 
-  it("names the document a Single replaced in its event, and hands the replaced document to the early stop", async () => {
+  it("holds the event of a Single it replaced, and hands the replaced document to the early stop", async () => {
     const t = await boot(dialect);
     const first = "9a0b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d";
     const base = postInTwoLanguages(first);
@@ -4129,17 +4102,9 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       restored: true,
     });
 
-    const events = await t.adapter.select<{
-      type: string;
-      resourceId: unknown;
-      payload: unknown;
-    }>("nextly_events");
-    const updated = events.find(
-      event => event.resourceId === second && event.type === "single.updated"
-    );
-    // The replaced document's headline is in the event, beside the new one.
-    expect(JSON.stringify(updated?.payload)).toContain("First");
-    expect(JSON.stringify(updated?.payload)).toContain("Second");
+    // No event of its own; held for the run's end as a Single it updated.
+    expect(await outboxTypesOf(t, second)).toEqual([]);
+    expect(await heldActionsOf(t, second)).toEqual(["updated"]);
     // A scheduled release holding the replaced document is checked once the
     // restore commits, as one holding a saved Single is.
     await vi.waitFor(() =>
