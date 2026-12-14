@@ -323,6 +323,52 @@ describe("releasing and discarding a held send", () => {
     ).toEqual([held.id]);
   });
 
+  it("renews a long release's claim while it runs, so the send never becomes claimable mid-send", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-14T11:00:00.000Z") });
+    try {
+      const meta = heldMeta();
+      let finish: () => void = () => undefined;
+      const kind = newsletterKind();
+      undo.push(
+        registerBulkSendKind(OWNER, "newsletter", {
+          ...kind,
+          // A send to many people that takes longer than a claim lasts.
+          release: send =>
+            new Promise<void>(resolve => {
+              finish = () => {
+                kind.released.push(send);
+                resolve();
+              };
+            }),
+        })
+      );
+      const held = await declareOn(meta, false);
+      if (!held.held) throw new Error("expected it held");
+
+      const releasing = releaseHeldSend(
+        { ...decideDeps(meta, false), now: () => new Date() },
+        held.id,
+        ACTOR
+      );
+      await vi.advanceTimersByTimeAsync(25 * 60_000);
+
+      // Twenty-five minutes in, still claimed: not listed, not claimable,
+      // not discardable.
+      expect(await listHeldSends(meta, new Date())).toEqual([]);
+      expect(await claimHeldSend(meta, held.id, new Date())).toBeNull();
+      expect(
+        await takeHeldSend(meta, held.id, undefined, new Date())
+      ).toBeNull();
+
+      finish();
+      await releasing;
+      expect(kind.released).toHaveLength(1);
+      expect(meta.rows.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("puts a send back, held, when its release fails", async () => {
     undo.push(
       registerBulkSendKind(OWNER, "newsletter", {

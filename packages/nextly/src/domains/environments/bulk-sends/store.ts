@@ -236,7 +236,10 @@ export async function takeHeldSend(
 /** A release's claim on a held send: the send, and its row as the claim left it. */
 export interface ReleaseClaim {
   send: HeldSend;
-  /** The claimed row, which the claim's end compares against. */
+  /**
+   * The claimed row, which the claim's end compares against: replaced each
+   * time a running release renews it.
+   */
   claimed: StoredHeldSend;
 }
 
@@ -261,6 +264,52 @@ export async function claimHeldSend(
   return (await meta.compareAndSet(keyOf(id), entry.value, claimed))
     ? { send: sendOfStored(id, stored), claimed }
     : null;
+}
+
+/** How often a running release renews its claim: three times a lease. */
+const RELEASE_RENEW_MS = RELEASE_LEASE_MS / 3;
+
+/**
+ * Keep `claim` standing while its release runs: its lease is renewed from
+ * `now` every few minutes, so a send to many people that outlasts one lease
+ * is never listed, claimed again or discarded part-way. A renewal that fails
+ * is handed to `failed` and leaves the claim as the last one left it; one
+ * that finds the row changed leaves it alone.
+ *
+ * The answer stops the renewals, and resolves once none is in flight, so the
+ * claim's end compares against the row as the last renewal wrote it.
+ *
+ * @experimental
+ */
+export function keepReleaseClaimed(
+  meta: HeldSendMeta,
+  claim: ReleaseClaim,
+  now: () => Date,
+  failed: (error: unknown) => void
+): () => Promise<void> {
+  const key = keyOf(claim.send.id);
+  let renewing: Promise<void> = Promise.resolve();
+  const timer = setInterval(() => {
+    renewing = renewing.then(async () => {
+      const renewed: StoredHeldSend = {
+        ...claim.claimed,
+        releasing: now().toISOString(),
+      };
+      try {
+        if (await meta.compareAndSet(key, claim.claimed, renewed)) {
+          claim.claimed = renewed;
+        }
+      } catch (error) {
+        failed(error);
+      }
+    });
+  }, RELEASE_RENEW_MS);
+  // A release still sending never keeps the process alive on its own account.
+  timer.unref?.();
+  return async () => {
+    clearInterval(timer);
+    await renewing;
+  };
 }
 
 /**

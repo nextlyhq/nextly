@@ -27,6 +27,7 @@ import { bulkSendKind, type HeldSendForDeclarer } from "./registry";
 import {
   claimHeldSend,
   endReleaseClaim,
+  keepReleaseClaimed,
   takeHeldSend,
   type HeldSend,
   type HeldSendMeta,
@@ -82,11 +83,8 @@ export async function releaseHeldSend(
       logContext: { heldSend: id },
     });
   }
-  const claim = await claimHeldSend(
-    deps.meta,
-    id,
-    (deps.now ?? (() => new Date()))()
-  );
+  const now = deps.now ?? (() => new Date());
+  const claim = await claimHeldSend(deps.meta, id, now());
   if (claim === null) throw notHeld(id);
   const { send } = claim;
   const kind = bulkSendKind(send.owner, send.kind);
@@ -98,9 +96,17 @@ export async function releaseHeldSend(
       logContext: { heldSend: id, owner: send.owner, kind: send.kind },
     });
   }
+  // Renewed while it sends, however long that takes, so it is sent once.
+  const stopRenewing = keepReleaseClaimed(deps.meta, claim, now, error => {
+    deps.logger.warn("A running release's claim could not be renewed.", {
+      heldSend: id,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  });
   try {
     await kind.release(forDeclarer(send));
   } catch (error) {
+    await stopRenewing();
     // Held again, as it was: a send that failed is not lost.
     await endReleaseClaim(deps.meta, claim, false);
     throw NextlyError.internal({
@@ -113,6 +119,7 @@ export async function releaseHeldSend(
       },
     });
   }
+  await stopRenewing();
   await endReleaseClaim(deps.meta, claim, true);
   // The send happened outside the database, so its row is written after it:
   // a row that cannot be written now is logged, never turned into a refusal
