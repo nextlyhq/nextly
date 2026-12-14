@@ -312,7 +312,7 @@ describe("a new project's pnpm-workspace.yaml", () => {
     const work = await app("sites");
     ui.reset();
     captureConsole();
-    await installFakeManagers(join(repo, ".fakes"));
+    const fakes = await installFakeManagers(join(repo, ".fakes"));
     vi.stubEnv("npm_config_user_agent", USER_AGENTS.pnpm);
     try {
       const code = await runCli(
@@ -337,6 +337,13 @@ describe("a new project's pnpm-workspace.yaml", () => {
       expect(said).toContain(join(repo, "pnpm-workspace.yaml"));
       expect(said).toContain("sites/new-site");
       expect(said).toContain("better-sqlite3");
+      // The folder's own install is skipped: it would run without the
+      // workspace's settings. The workspace's install from its root is next.
+      const installs = (await fakes.calls()).filter(
+        call => call.args[0] === "install"
+      );
+      expect(installs).toEqual([]);
+      expect(said).toContain("install from the workspace root");
     } finally {
       vi.restoreAllMocks();
       vi.unstubAllEnvs();

@@ -59,14 +59,17 @@ const ADDRESS_BLOCK = `# The site's addresses. Leave both unset while you develo
 `;
 
 /**
- * The site role, for the example file of a site that runs on its own server
- * or in Docker, the file its deploy is set up from. Nothing else there tells
- * Nextly which copy of the site is the live one; on Vercel the platform says
- * so itself. Never in `.env`, which a development machine runs from.
+ * The site's environment, for the example file of a site that runs on its own
+ * server or in Docker, the file its deploy is set up from. Nothing else there
+ * tells Nextly which copy of the site is the live one; on Vercel the platform
+ * says so itself. Commented, because the example is also what a teammate
+ * copies to start developing, and a copied live setting would make their
+ * machine production. Never in `.env`, which a development machine runs from.
  */
-const SITE_ROLE_BLOCK = `# Marks this deploy as production, so Nextly's production-only safety rules
-# apply. Set it on the server that runs the live site, not in a development .env.
-NEXTLY_SITE_ROLE=production
+const SITE_ROLE_BLOCK = `# Which environment this deploy is. Uncomment it on the server that runs the
+# live site, so Nextly treats it as production (it sends email and webhooks,
+# and its safety rules apply). Leave it commented in a development .env.
+# NEXTLY_ENV=production
 `;
 
 /** Whether a file gets the site role: only the example, only for its own server. */
@@ -659,8 +662,8 @@ function notesFor(
             name: "the NEXTLY_DEV_DIAGNOSTICS note",
           },
         ]),
-    ...(getsSiteRole(kind, host) && !mentioned.has("NEXTLY_SITE_ROLE")
-      ? [{ text: SITE_ROLE_BLOCK, name: "NEXTLY_SITE_ROLE" }]
+    ...(getsSiteRole(kind, host) && !mentioned.has("NEXTLY_ENV")
+      ? [{ text: SITE_ROLE_BLOCK, name: "NEXTLY_ENV" }]
       : []),
   ];
 }

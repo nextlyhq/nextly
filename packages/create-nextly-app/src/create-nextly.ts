@@ -232,6 +232,11 @@ export async function createNextly(
   // answers with "." or "./", so it has to be mutable.
   let installInCwd = options.installInCwd ?? false;
   let { cwd = process.cwd() } = options;
+  // Set when a new pnpm project lands inside another pnpm or package-manager
+  // workspace. Its own install is then skipped: it would run without the
+  // workspace's settings (its allowed native builds among them), and the
+  // workspace's own install from its root is what the person runs instead.
+  let joinsWorkspace = false;
 
   let isFreshProject = false;
   let projectName: string | undefined;
@@ -895,6 +900,7 @@ export async function createNextly(
           () => undefined
         );
         if (enclosing) {
+          joinsWorkspace = true;
           p.log.info(
             workspaceJoinMessage(
               targetDir,
@@ -1017,8 +1023,12 @@ export async function createNextly(
 
   // --- Install dependencies ---
 
-  if (skipInstall) {
-    p.log.warn("Skipping dependency installation (--skip-install)");
+  if (skipInstall || joinsWorkspace) {
+    p.log.warn(
+      skipInstall
+        ? "Skipping dependency installation (--skip-install)"
+        : "Skipping dependency installation: install from the workspace root, as above."
+    );
     // The person installs by hand next, so the version that launched this
     // is recorded for that install, as the installer records it otherwise.
     if (!isFreshProject) {

@@ -2,7 +2,7 @@
  * The site role in a new project's example env file. A site on its own server
  * or in Docker has nothing that tells Nextly which copy is the live one, so
  * its example file, the one a deploy is set up from, carries
- * `NEXTLY_SITE_ROLE=production` under a line saying what it does. Vercel says
+ * a commented `NEXTLY_ENV=production` under a line saying what it does. Vercel says
  * so itself, and "Not sure yet" has no deploy to describe, so neither gets it,
  * and the real `.env`, which a laptop runs from, never does.
  *
@@ -50,8 +50,8 @@ vi.mock("../connection-test", async importOriginal => ({
   testConnection: connected,
 }));
 
-const ROLE_LINE = /^NEXTLY_SITE_ROLE=production$/m;
-const ROLE_NOTE = /^# .*marks this deploy as production/im;
+const ROLE_LINE = /^# NEXTLY_ENV=production$/m;
+const ROLE_NOTE = /^# .*uncomment it on the server that runs the/im;
 
 let dir: string;
 let work: string;
@@ -100,15 +100,15 @@ async function scaffold(host: string) {
 }
 
 describe("a new project's example env file, by where the site will run", () => {
-  it("--host server gets NEXTLY_SITE_ROLE=production, saying what it does", async () => {
+  it("--host server gets NEXTLY_ENV=production, saying what it does", async () => {
     const made = await scaffold("server");
 
     expect(made.code).toBe(0);
     expect(made.example).toMatch(ROLE_LINE);
     expect(made.example).toMatch(ROLE_NOTE);
     // Once, even though the template's example was there before the generator ran.
-    expect(made.example.match(/NEXTLY_SITE_ROLE/g)).toHaveLength(1);
-    expect(readEnvKeys(made.env).mentioned.has("NEXTLY_SITE_ROLE")).toBe(false);
+    expect(made.example.match(/NEXTLY_ENV/g)).toHaveLength(1);
+    expect(readEnvKeys(made.env).mentioned.has("NEXTLY_ENV")).toBe(false);
   });
 
   it.each(["vercel", "unsure"])("--host %s gets no site role", async host => {
@@ -117,8 +117,8 @@ describe("a new project's example env file, by where the site will run", () => {
     expect(made.code).toBe(0);
     // The project was written, with its example file.
     expect(readEnvKeys(made.example).defined.has("DB_DIALECT")).toBe(true);
-    expect(made.example).not.toContain("NEXTLY_SITE_ROLE");
-    expect(made.env).not.toContain("NEXTLY_SITE_ROLE");
+    expect(made.example).not.toContain("NEXTLY_ENV");
+    expect(made.env).not.toContain("NEXTLY_ENV");
   });
 });
 
@@ -138,7 +138,7 @@ describe("the env generator's site role", () => {
     expect(example).toMatch(ROLE_LINE);
     expect(example).toMatch(ROLE_NOTE);
     expect(await readFile(path.join(work, ".env"), "utf-8")).not.toContain(
-      "NEXTLY_SITE_ROLE"
+      "NEXTLY_ENV"
     );
   });
 
@@ -152,10 +152,10 @@ describe("the env generator's site role", () => {
     await generateEnv(work, sqlite, undefined, "server");
 
     const example = await readFile(path.join(work, ".env.example"), "utf-8");
-    expect(example.match(/^NEXTLY_SITE_ROLE=/gm)).toHaveLength(1);
+    expect(example.match(/^# NEXTLY_ENV=/gm)).toHaveLength(1);
     expect(files.changed).toContainEqual({
       path: ".env.example",
-      added: ["NEXTLY_SITE_ROLE"],
+      added: ["NEXTLY_ENV"],
     });
   });
 
@@ -166,7 +166,7 @@ describe("the env generator's site role", () => {
 
       expect(
         await readFile(path.join(work, ".env.example"), "utf-8")
-      ).not.toContain("NEXTLY_SITE_ROLE");
+      ).not.toContain("NEXTLY_ENV");
     }
   );
 });
