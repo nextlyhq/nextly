@@ -78,15 +78,12 @@ const NO_EXTERNAL_DEPS = [
   "react-hook-form",
   "zod",
   // UI utilities
-  "tailwind-variants",
   "tailwindcss-animate",
   "cmdk",
   "lucide-react",
   "sonner",
   "next-themes",
   "react-dropzone",
-  // Table
-  "@tanstack/react-table",
   // shadcn
   "@shadcn/ui",
 ];

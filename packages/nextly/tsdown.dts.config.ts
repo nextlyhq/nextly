@@ -70,8 +70,9 @@ export default defineConfig({
       NEVER_BUNDLE.some(name => id === name || id.startsWith(`${name}/`)),
   },
   dts: {
-    dtsInput: true,
-    emitDtsOnly: true,
+    // Each entry is an existing declaration file, and only declarations are
+    // written: the one option tsdown 0.23.5 and later name for both.
+    dtsOnly: true,
     sourcemap: false,
     tsconfig: DTS_TSCONFIG,
   },
