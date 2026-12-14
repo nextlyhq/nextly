@@ -21,7 +21,6 @@ import { permissionSlug } from "../schemas/_zod/rbac";
 
 import type { PluginDefinition } from "./plugin-context";
 import { pluginEntitySlugs } from "./plugin-entity-slugs";
-import { parsePermissionSlug } from "./routes/permission-slug";
 import { renamedSlug } from "./served-collection-slug";
 
 /**
@@ -71,13 +70,39 @@ function declaredPermissions(plugin: PluginDefinition): string[] {
   );
 }
 
-/** The slugs `plugin` declares its collections and Singles under, before any rename. */
-function declaredEntitySlugs(plugin: PluginDefinition): string[] {
-  return [
+/**
+ * Each permission core creates for a collection or Single `plugin` defines,
+ * spelled with the slug it is declared under (`publish-without-review-pages`),
+ * mapped to its spelling under the slug the site serves it under
+ * (`publish-without-review-articles`). Both come from the seeder's own
+ * helper, so an action of several words is never split.
+ */
+function servedEntityPermissions(
+  plugin: PluginDefinition
+): Map<string, string> {
+  const renameMap = plugin.renameMap ?? {};
+  const served = new Map<string, string>();
+  const add = (
+    kind: "collection" | "single",
+    entity: { slug: string; workflow?: Workflow }
+  ) => {
+    const declared = { slug: entity.slug, workflow: entity.workflow };
+    const renamed = renamedSlug(renameMap, entity.slug);
+    for (const each of configuredEntityPermissions(kind, declared)) {
+      served.set(
+        permissionSlug(each.action, each.resource),
+        permissionSlug(each.action, renamed)
+      );
+    }
+  };
+  for (const entity of [
     ...(plugin.contributes?.collections ?? []),
     ...(plugin.collections ?? []),
-    ...(plugin.contributes?.singles ?? []),
-  ].map(entity => entity.slug);
+  ]) {
+    add("collection", entity);
+  }
+  for (const entity of plugin.contributes?.singles ?? []) add("single", entity);
+  return served;
 }
 
 /**
@@ -116,9 +141,7 @@ function ownershipOf(plugin: PluginDefinition): PluginOwnership {
  */
 function servedPermission(plugin: PluginDefinition, name: string): string {
   if (declaredPermissions(plugin).includes(name)) return name;
-  const { action, resource } = parsePermissionSlug(name);
-  if (!declaredEntitySlugs(plugin).includes(resource)) return name;
-  return permissionSlug(action, renamedSlug(plugin.renameMap ?? {}, resource));
+  return servedEntityPermissions(plugin).get(name) ?? name;
 }
 
 /**

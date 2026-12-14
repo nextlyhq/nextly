@@ -339,6 +339,47 @@ describe("a plugin whose collection the site renames", () => {
     });
   });
 
+  it("serves a workflow's permissions of several words under the served slug too", async () => {
+    // An action like `publish-without-review` holds hyphens of its own, so
+    // the permission is never read by splitting its slug.
+    const reviewed = defineWorkflow({
+      slug: "reviewed",
+      label: "Reviewed",
+      stages: [
+        { name: "draft", label: "Draft" },
+        { name: "approved", label: "Approved", allowsPublish: true },
+      ],
+      steps: [
+        {
+          name: "approve",
+          label: "Approve",
+          kind: "approve",
+          from: "draft",
+          to: "approved",
+          permission: "sign-off",
+        },
+      ],
+    });
+    for (const [declared, served] of [
+      ["sign-off-pages", "sign-off-articles"],
+      ["publish-without-review-pages", "publish-without-review-articles"],
+    ]) {
+      const plugin = pagesPlugin([
+        exportWith({ permission: { kind: "permission", name: declared } }),
+      ]);
+      const [pages] = plugin.contributes?.collections ?? [];
+      plugin.contributes = {
+        ...plugin.contributes,
+        collections: [{ ...pages!, workflow: reviewed }],
+      };
+      const list = await listOf([asArticles(plugin)]);
+      expect(list.byId("pages.export")?.permission).toEqual({
+        kind: "permission",
+        name: served,
+      });
+    }
+  });
+
   it("keeps a permission the plugin declares itself as declared (control)", async () => {
     const plugin = pagesPlugin([
       exportWith({ permission: { kind: "permission", name: "export-pages" } }),
