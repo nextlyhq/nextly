@@ -88,6 +88,7 @@ describe("a command the operation list builds", () => {
   ): BuiltOperation {
     return {
       id: command.join("."),
+      version: 1,
       command,
       summary: "Run it",
       doors: ["local"],

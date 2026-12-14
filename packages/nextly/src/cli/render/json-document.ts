@@ -23,6 +23,8 @@ import { toCliError } from "../errors/from-thrown";
 import { cliErrorDocsUrl } from "../errors/registry";
 import { recordRunErrorCode } from "../usage-data/run-error";
 
+import { documentSchemaOf } from "./document-schema";
+
 /** An error or a warning, in the CLI's error shape. */
 export interface DocumentProblem {
   code: string;
@@ -156,12 +158,8 @@ export interface JsonDocument<Result> {
   warnings: DocumentProblem[];
 }
 
-/** The name and version of an operation's result shape. */
-export function documentSchemaOf(
-  operation: Pick<OperationDefinition, "id" | "version">
-): string {
-  return `nextly.${operation.id}/${operation.version}`;
-}
+// One home for the result shape's name, which the program also reads before any code loads.
+export { documentSchemaOf };
 
 /**
  * Anything thrown, in the CLI's error shape: read as the CLI reads it for the terminal

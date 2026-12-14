@@ -74,6 +74,11 @@ describe("the sidebar's lists", () => {
     fetchContentMenu.mockResolvedValue({
       collections: [collection("posts")],
       singles: [{ id: "homepage", slug: "homepage", label: "Homepage" }],
+      // The headings the server arranges over them, which decide what is listed.
+      groups: [
+        { kind: "collections", items: [{ kind: "collection", slug: "posts" }] },
+        { kind: "singles", items: [{ kind: "single", slug: "homepage" }] },
+      ],
     });
 
     const { result } = renderHook(

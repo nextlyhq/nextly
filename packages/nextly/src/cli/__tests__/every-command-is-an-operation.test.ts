@@ -44,6 +44,8 @@ const REGISTERED_BY_HAND: readonly string[] = [
   "i18n:convert-zoned-dates",
   "i18n:restore",
   "init",
+  "login",
+  "logout",
   "media make-thumbnails",
   "media move-uploads",
   "media orphans",
@@ -68,10 +70,6 @@ const REGISTERED_BY_HAND: readonly string[] = [
   "repair-columns",
   "setup-token",
   "sync",
-  "telemetry disable",
-  "telemetry enable",
-  "telemetry reset",
-  "telemetry status",
   "upgrade",
   "users create",
   "users create-admin",
@@ -160,6 +158,7 @@ describe("the walk", () => {
       [
         {
           id: "widgets.new",
+          version: 1,
           command: ["widgets", "new"],
           summary: "New widget",
           doors: ["local"],

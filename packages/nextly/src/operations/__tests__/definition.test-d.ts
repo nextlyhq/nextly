@@ -56,6 +56,7 @@ expectTypeOf<OptionalKeys<OperationDefinition>>().toEqualTypeOf<
   | "printsSecret"
   | "content"
   | "plan"
+  | "text"
 >();
 
 // Each effect is required too.
