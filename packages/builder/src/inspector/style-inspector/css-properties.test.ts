@@ -322,3 +322,105 @@ describe("what Find a setting offers to add", () => {
     expect(opacity?.addable).toBeUndefined();
   });
 });
+
+describe("Cursor", () => {
+  /** The keywords CSS's cursor takes that the catalog offers. */
+  const CURSOR_KEYWORDS = [
+    "auto",
+    "default",
+    "none",
+    "context-menu",
+    "help",
+    "pointer",
+    "progress",
+    "wait",
+    "cell",
+    "crosshair",
+    "text",
+    "vertical-text",
+    "alias",
+    "copy",
+    "move",
+    "no-drop",
+    "not-allowed",
+    "grab",
+    "grabbing",
+    "all-scroll",
+    "col-resize",
+    "row-resize",
+    "zoom-in",
+    "zoom-out",
+  ];
+
+  it("is offered in Add CSS property, under Effects, by its CSS and plain names", () => {
+    const offered = addableRows(arranged().extras, new Set());
+    const cursor = offered.find(each => each.id === "cursor");
+    expect(cursor).toMatchObject({
+      cssName: "cursor",
+      plainName: "Cursor",
+      section: { key: "effects", label: "Effects" },
+      path: [],
+    });
+  });
+
+  it("is offered on every block that offers Effects, whatever its layout", () => {
+    // A pointer shape works on any element, in flow, in a flex or a grid,
+    // positioned or not.
+    for (const [inner, outer] of [
+      [at({ display: "block" }), at({ display: "block" })],
+      [at({ display: "grid" }), at({ display: "flex" })],
+      [at({ position: { type: "absolute" } }), at({ display: "block" })],
+    ] as const) {
+      expect(
+        addableRows(arranged(inner, outer).extras, new Set()).map(
+          each => each.id
+        )
+      ).toContain("cursor");
+    }
+  });
+
+  it("is not offered on a block that doesn't offer Effects", () => {
+    registerBlocks(
+      [
+        {
+          name: "acme/plain",
+          version: 1,
+          description: "A block offering spacing alone.",
+          example: { props: {} },
+          supports: { spacing: true },
+          render: () => null,
+        },
+      ] as never,
+      { source: "css-properties-test-plain" }
+    );
+    const document = {
+      formatVersion: 1,
+      kind: "page",
+      nodes: [{ id: "plain", type: "acme/plain", version: 1, props: {} }],
+    } as BlockDocument;
+    const inspection = inspectStyle(document, "plain");
+    const ids = addableRows(
+      arrangeCssProperties(inspection?.sections ?? [], {
+        blockType: "acme/plain",
+      }).extras,
+      new Set()
+    ).map(each => each.id);
+    expect(ids).not.toContain("cursor");
+    // The control: the block was inspected, and draws its Spacing.
+    expect(inspection?.sections.map(section => section.key)).toContain(
+      "spacing"
+    );
+  });
+
+  it("takes CSS's cursor keywords only: no image, no direction", () => {
+    const row = addableRows(arranged().extras, new Set()).find(
+      each => each.id === "cursor"
+    );
+    const leaf = row?.row.controls[0]?.leaf;
+    expect(row?.row.controls).toHaveLength(1);
+    expect(leaf).toMatchObject({ kind: "keyword", cssProperty: "cursor" });
+    expect(leaf?.kind === "keyword" ? leaf.values : []).toEqual(
+      CURSOR_KEYWORDS
+    );
+  });
+});

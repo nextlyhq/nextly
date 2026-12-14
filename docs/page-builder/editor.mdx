@@ -558,7 +558,9 @@ Each section shows the settings people reach for first. Everything else the bloc
 is in **CSS properties**, the last section, by its CSS name. **+ Add CSS property** opens a
 list you can search, of only the properties that work on this block as it is now: a block
 laid out as a plain stack isn't offered the flex or grid ones, and **z-index** is offered
-once the block is positioned or sits in a row or grid. Each entry shows its CSS name, its
+once the block is positioned or sits in a row or grid. **cursor** (Cursor, in Effects) sets
+the pointer's shape over the block, such as **Pointing hand** or **Arrow**, from CSS's own
+cursor keywords. Each entry shows its CSS name, its
 plain name and the section it belongs to. Pick one and its row appears with its value
 ready to type. A row stays while it holds a value, and its **✕** (**Remove z-index**, for
 example) clears the value and removes the row in one step that **Undo** brings back. When
@@ -573,7 +575,15 @@ image on one of nine points (hover a point to see the CSS it writes); a position
 other way reads **Custom** with its value. **Size** is **Cover** (fills the block, cropping
 the edges), **Fit** (the whole image, once) or **Tile** (the image at its own size,
 repeated). Each choice sets the repeat with the size, so Fit never tiles, and one undo takes
-both back; any other size can be written as CSS from **…** and reads **Custom**.
+both back. A choice reads back only while its size and repeat are both its own: change
+**Repeat** on its own and Size reads **Custom**. Any other size can be written as CSS from
+**…** and reads **Custom** too.
+
+**Position**'s **Top**, **Right**, **Bottom** and **Left** show while the position in force
+moves the block (**Relative**, **Absolute**, **Fixed** or **Sticky**), whether it's set on
+the block, by a shared style or on a wider screen size, two by two under the type. An
+offset that holds a value stays while the type is **Not set** or **Default**, so you can
+clear it. An offset left empty is not set; **Auto** and **0** are values you chose.
 
 **Animation when it appears**, in Effects, gives a block an entrance: **None** (the
 default), **Fade in**, **Rise**, **Slide in from the left**, **Slide in from the right** or

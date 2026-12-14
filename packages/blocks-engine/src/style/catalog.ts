@@ -1128,6 +1128,43 @@ export const STYLE_CATALOG: readonly StyleProperty[] = [
     summary: "Geometric transforms such as translate, scale, or rotate.",
   },
   {
+    property: "cursor",
+    group: "effects",
+    // The pointer's shape over the element, which any element can set.
+    appliesWhen: ["always"],
+    // CSS's keywords, with no image (`url()`) and none naming a physical
+    // edge or corner (`e-resize`, `nwse-resize` and the rest), which the
+    // catalog keeps out so one document serves both writing directions:
+    // `col-resize` and `row-resize` name the two axes instead.
+    shape: keyword("cursor", [
+      "auto",
+      "default",
+      "none",
+      "context-menu",
+      "help",
+      "pointer",
+      "progress",
+      "wait",
+      "cell",
+      "crosshair",
+      "text",
+      "vertical-text",
+      "alias",
+      "copy",
+      "move",
+      "no-drop",
+      "not-allowed",
+      "grab",
+      "grabbing",
+      "all-scroll",
+      "col-resize",
+      "row-resize",
+      "zoom-in",
+      "zoom-out",
+    ]),
+    summary: "The pointer's shape over the element, such as a hand or a cross.",
+  },
+  {
     property: "transition",
     group: "effects",
     appliesWhen: ["always"],
