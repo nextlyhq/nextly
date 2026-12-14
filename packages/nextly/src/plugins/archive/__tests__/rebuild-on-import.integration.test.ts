@@ -8,9 +8,12 @@
  * - The fixture plugin's derived table is made again from its notes, after a
  *   finished run and after a cancelled one.
  * - Each running plugin is told once per run, with the run's id and kind; a
- *   turned-off plugin never is; a second start does not tell anyone twice.
+ *   turned-off plugin never is.
  * - A plugin whose rebuild fails is named in its own log, and the others
  *   still rebuild.
+ *
+ * A second start, and a reload that evaluates the subscribing module afresh,
+ * are `rebuild-on-import.test.ts`.
  */
 import { randomUUID } from "node:crypto";
 
@@ -33,7 +36,6 @@ import {
   type PluginDefinition,
 } from "../../plugin-context";
 import { createTestNextly, type TestNextly } from "../../test-nextly";
-import { subscribeArchiveRebuilds } from "../rebuild-on-import";
 
 let current: TestNextly | undefined;
 
@@ -119,7 +121,7 @@ describeEachDialect("a plugin's rebuild when a data run ends", dialect => {
     expect(await usage(ctx)).toEqual(expected([...written, more]));
   });
 
-  it("tells each running plugin once per run, a turned-off one never, however often the plugins start", async () => {
+  it("tells each running plugin once per run, finished or cancelled, and a turned-off one never", async () => {
     told.length = 0;
     const plugins = [
       counting("@test/rebuild-fails", { fails: true }),
@@ -141,15 +143,6 @@ describeEachDialect("a plugin's rebuild when a data run ends", dialect => {
       expect.objectContaining({ runId: first, reason: "the index is locked" })
     );
 
-    // The plugins start again, as a reload starts them: still once each. The
-    // turned-off plugin is handed a context this time, so only its being
-    // turned off keeps it from being told.
-    subscribeArchiveRebuilds(
-      plugins,
-      name =>
-        getInitializedPluginContext(name) ??
-        getInitializedPluginContext("@test/rebuild-counts")
-    );
     const second = await endRun(current, "cancelled");
     expect(told).toEqual([
       { plugin: "@test/rebuild-counts", runId: first, kind: "import" },

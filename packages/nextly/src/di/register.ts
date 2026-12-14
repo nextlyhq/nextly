@@ -6499,9 +6499,10 @@ async function initializePlugins(
   }
 
   // Every started plugin's archive `rebuild`, subscribed to the event a data
-  // run's end announces, in place of what an earlier start subscribed: an
-  // import or restore writes entries without the hooks a plugin keeps its
-  // own bookkeeping in, finished or cancelled part-way alike.
+  // run's end announces, as the plugin's own subscription, which the next
+  // start drops with the rest (`clearPluginSubscriptions` above): an import
+  // or restore writes entries without the hooks a plugin keeps its own
+  // bookkeeping in, finished or cancelled part-way alike.
   subscribeArchiveRebuilds(plugins, name => contexts.get(name));
 
   // Register contributed routes into the global registry (D25). Rebuilt every

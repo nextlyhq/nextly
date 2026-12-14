@@ -12,9 +12,13 @@
  * job retried after a restart, still reaches every plugin running here, and
  * the job waits for the rebuilds it set off.
  *
- * One subscription per plugin however often the app starts: each start drops
- * the previous ones first, so a reload neither runs a rebuild twice nor keeps
- * one for a plugin that is gone or turned off.
+ * One subscription per plugin however often the app starts. Each is recorded
+ * with the plugin's other subscriptions (`subscription-tracker`), which a
+ * start drops before the plugins start again. That record is kept on
+ * `globalThis` beside the bus, so a reload that evaluates this module afresh,
+ * as Next.js does in development, still takes the earlier handlers off the
+ * bus that survived it: a rebuild never runs twice, nor for a plugin that is
+ * gone or turned off.
  *
  * @module plugins/archive/rebuild-on-import
  */
@@ -27,12 +31,7 @@ import {
   type EventEnvelope,
 } from "../../events/event-bus";
 import type { PluginContext, PluginDefinition } from "../plugin-context";
-
-/** The handlers the last start subscribed, with the bus each is on. */
-const subscribed: Array<{
-  bus: EventBus;
-  handler: (event: EventEnvelope<DataImported>) => Promise<void>;
-}> = [];
+import { recordPluginSubscription } from "../subscription-tracker";
 
 /** What a failed rebuild threw, in words for the log. */
 function reasonOf(error: unknown): string {
@@ -41,9 +40,9 @@ function reasonOf(error: unknown): string {
 
 /**
  * Subscribe the `rebuild` of every running plugin that declares one to
- * `data.imported`, in place of whatever an earlier start subscribed. A
- * plugin turned off, or one with no context here, is not subscribed: its
- * code is never called.
+ * `data.imported`, each recorded as that plugin's subscription, so the next
+ * start's `clearPluginSubscriptions` takes it back. A plugin turned off, or
+ * one with no context here, is not subscribed: its code is never called.
  *
  * A rebuild that fails is logged by the plugin's own logger, naming the run,
  * and does not keep another plugin from rebuilding.
@@ -53,9 +52,6 @@ export function subscribeArchiveRebuilds(
   contextOf: (plugin: string) => PluginContext | undefined,
   bus: EventBus = getEventBus()
 ): void {
-  for (const earlier of subscribed.splice(0)) {
-    earlier.bus.off(DATA_IMPORTED_EVENT, earlier.handler);
-  }
   for (const plugin of plugins) {
     const archive = plugin.contributes?.archive;
     if (plugin.enabled === false || typeof archive?.rebuild !== "function") {
@@ -84,6 +80,10 @@ export function subscribeArchiveRebuilds(
       }
     };
     bus.on(DATA_IMPORTED_EVENT, handler);
-    subscribed.push({ bus, handler });
+    // Not a list in this module: a reload evaluates it afresh and would
+    // forget handlers the surviving bus still holds.
+    recordPluginSubscription(plugin.name, () =>
+      bus.off(DATA_IMPORTED_EVENT, handler)
+    );
   }
 }
