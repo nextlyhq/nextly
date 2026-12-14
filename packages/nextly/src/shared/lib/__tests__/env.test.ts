@@ -10,7 +10,7 @@
 // the minimum required env so a regression here surfaces clearly.
 import { describe, expect, it } from "vitest";
 
-import { validateEnvObject } from "../env";
+import { environmentProblems, validateEnvObject } from "../env";
 
 const OAUTH_KEYS = [
   "AUTH_GOOGLE_ID",
@@ -91,5 +91,39 @@ describe("the production app address", () => {
     expect(() =>
       validateEnvObject({ ...production, NEXT_PUBLIC_APP_URL: "not a url" })
     ).toThrow();
+  });
+});
+
+// What keeps an environment from starting Nextly, by variable name, answered
+// without throwing, so the site's Proxy can stand aside where the start
+// cannot succeed rather than send a request into a Nextly that never starts.
+describe("the variables keeping Nextly from starting", () => {
+  it("names the missing database where none is configured", () => {
+    // A preview built without a database: PostgreSQL by default, no URL.
+    expect(environmentProblems({ NODE_ENV: "development" })).toEqual([
+      "DATABASE_URL",
+    ]);
+  });
+
+  it("names the variable alone, never its value", () => {
+    const problems = environmentProblems({
+      NODE_ENV: "production",
+      DB_DIALECT: "sqlite",
+      SQLITE_PATH: "./tmp.db",
+      NEXTLY_SECRET: "too-short-a-secret",
+    });
+    expect(problems).toEqual(["NEXTLY_SECRET"]);
+    expect(problems.join(" ")).not.toContain("too-short-a-secret");
+  });
+
+  it("names nothing where the environment starts Nextly", () => {
+    // The control: the same validation accepts it, so the cases above are
+    // refusals of what they name and not of every environment.
+    const startable = {
+      NODE_ENV: "development",
+      DATABASE_URL: "postgres://user:pass@localhost:5432/site",
+    };
+    expect(environmentProblems(startable)).toEqual([]);
+    expect(() => validateEnvObject(startable)).not.toThrow();
   });
 });
