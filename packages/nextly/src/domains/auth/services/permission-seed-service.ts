@@ -22,7 +22,7 @@ import type { Logger } from "../../../services/shared";
 import { isUniqueViolation } from "../../../shared/lib/unique-violation";
 import { isMissingTable } from "../../field-groups/migration/session";
 import { resolveRegistryTableName } from "../../field-groups/storage/resolve-storage-names";
-import { TRASH_ACTIONS } from "../../trash/trash-actions";
+import { isTrashSeededRow, TRASH_ACTIONS } from "../../trash/trash-actions";
 
 import {
   builtInEntityPermissions,
@@ -910,17 +910,20 @@ export class PermissionSeedService extends BaseService {
     const held = new Set(
       stored.map(row => permissionKey(String(row.action), String(row.resource)))
     );
-    // A trash permission's name a review workflow's step took first: its row
-    // stays the workflow's, with its grants, and the trash refuses to act on
-    // that collection until the step is renamed (`trash-service`).
-    const { isWorkflowSeededRow } = await import("../../workflows/permissions");
-    const heldByWorkflow = new Set(
+    // A trash permission's name a row the trash did not make holds already
+    // (one made by hand in Roles, or by a review workflow's step before the
+    // trash existed): that row is not adopted, so it keeps its grants, and
+    // the trash refuses to act on that collection until it is renamed or
+    // deleted (`trash-service`).
+    const heldByAnother = new Set(
       stored
-        .filter(row =>
-          isWorkflowSeededRow({
-            owner: (row.owner ?? null) as string | null,
-            group: (row.permissionGroup ?? null) as string | null,
-          })
+        .filter(
+          row =>
+            TRASH_ACTIONS.has(String(row.action).toLowerCase()) &&
+            !isTrashSeededRow({
+              owner: (row.owner ?? null) as string | null,
+              group: (row.permissionGroup ?? null) as string | null,
+            })
         )
         .map(row => permissionKey(String(row.action), String(row.resource)))
     );
@@ -944,7 +947,7 @@ export class PermissionSeedService extends BaseService {
       for (const permission of builtInEntityPermissions(kind, entitySlug)) {
         if (
           TRASH_ACTIONS.has(permission.action) &&
-          heldByWorkflow.has(permissionKey(permission.action, entitySlug))
+          heldByAnother.has(permissionKey(permission.action, entitySlug))
         ) {
           result.total++;
           result.skipped++;

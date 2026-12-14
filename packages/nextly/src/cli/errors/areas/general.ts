@@ -116,14 +116,14 @@ export const GENERAL_CODES = defineCodes({
       },
     ],
   },
-  TRASH_PERMISSION_HELD_BY_WORKFLOW: {
+  TRASH_PERMISSION_HELD_BY_ANOTHER: {
     cause:
-      "A trash command was asked to restore or remove deleted entries of a collection whose trash permission a review workflow's step made first, so nothing was changed.",
+      "A trash command was asked to restore or remove deleted entries of a collection whose trash permission's name another permission holds, one the trash did not make, so nothing was changed.",
     from: [
       {
         // The trash service's refusal, naming the permission and its
         // collection in `publicData`.
-        code: "TRASH_PERMISSION_HELD_BY_WORKFLOW",
+        code: "TRASH_PERMISSION_HELD_BY_ANOTHER",
         describe: error => {
           const data = error.publicData as
             | { permission?: unknown; collection?: unknown }
@@ -133,9 +133,9 @@ export const GENERAL_CODES = defineCodes({
           const collection =
             typeof data?.collection === "string" ? data.collection : "";
           return {
-            what: `The permission \`${permission}\` belongs to a review workflow's step, so deleted entries of "${collection}" cannot be restored or removed for good. Nothing was changed.`,
-            why: "The trash asks for `restore-<collection>` and `empty-<collection>`. A workflow step made a permission of the same name first, and its grants stay the workflow's, so the trash does not take it for its own.",
-            next: "Rename that workflow step's permission (its `permission` in the workflow's definition), then run the command again.",
+            what: `The permission \`${permission}\` was not made by the trash, so deleted entries of "${collection}" cannot be restored or removed for good. Nothing was changed.`,
+            why: "The trash asks for `restore-<collection>` and `empty-<collection>`, and uses only the ones it made. A permission of the same name was made another way (by hand in Roles, or by a review workflow's step before the trash existed), and its grants stay its own.",
+            next: "Rename that permission in Roles, or delete it there once no role holds it. The next start makes the trash's own, which no role holds until it is granted.",
           };
         },
       },

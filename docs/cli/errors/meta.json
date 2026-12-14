@@ -284,7 +284,7 @@
     "sync-confirmation-required",
     "table-busy",
     "translations-unrecorded",
-    "trash-permission-held-by-workflow",
+    "trash-permission-held-by-another",
     "ui-schema-invalid",
     "ui-schema-not-json",
     "ui-schema-unreadable",

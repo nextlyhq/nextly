@@ -23999,7 +23999,12 @@ export class CollectionMutationService extends BaseService {
           // delete so only one of them records the event. The adapter no-ops the
           // lock where row locking is unavailable (e.g. SQLite, itself serialized).
           await tx.lockRow(tableName, params.entryId);
-          const [currentRow] = await tx
+          // Read as the rows stand now, through the view the trash's capture
+          // reads: on MySQL a plain read answers from the transaction's first
+          // snapshot, so the document the trash and the deleted event keep
+          // could be older than the rows the capture copies.
+          const current = lockingReads(tx, this.dialect);
+          const [currentRow] = await current
             .getDrizzle<typeof this.db>()
             .select()
             .from(schema)
@@ -24025,7 +24030,7 @@ export class CollectionMutationService extends BaseService {
           // collection keeps translatable values in the companion, so overlay the
           // default locale's.
           const { document: deletedDocument, locale: deletedLocale } =
-            await this.buildDeletedDocument(tx, {
+            await this.buildDeletedDocument(current, {
               collectionName: params.collectionName,
               entryId: params.entryId,
               tableName,
@@ -28969,7 +28974,12 @@ export class CollectionMutationService extends BaseService {
       // The adapter no-ops the lock where row locking is unavailable (SQLite,
       // itself serialized).
       await tx.lockRow(tableName, entryId);
-      const freshEntry = await tx.selectOne<Record<string, unknown>>(
+      // Read as the rows stand now: in a transaction the caller owns, an
+      // earlier plain read on MySQL took the snapshot every later one answers
+      // from, and the document the trash and the deleted event keep would be
+      // older than the row deleted.
+      const current = lockingReads(tx, this.dialect);
+      const freshEntry = await current.selectOne<Record<string, unknown>>(
         tableName,
         {
           where: this.whereEq("id", entryId),
@@ -28987,7 +28997,7 @@ export class CollectionMutationService extends BaseService {
       // Assemble the removed document before the cascade removes its relations,
       // in the read shape create/update events use.
       const { document: deletedDocument, locale: deletedLocale } =
-        await this.buildDeletedDocument(tx, {
+        await this.buildDeletedDocument(current, {
           collectionName: params.collectionName,
           entryId,
           tableName,

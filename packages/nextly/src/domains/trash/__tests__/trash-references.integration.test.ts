@@ -46,11 +46,13 @@ import {
 import { getDialectTables } from "../../../database/index";
 import { NextlyError } from "../../../errors/nextly-error";
 import { DASHBOARD_PINS_TABLE } from "../../../schemas/dashboard-pins/table-name";
+import { STORAGE_FORMAT } from "../../../schemas/storage-format";
 import { TRASH_TABLE, type TrashedEntry } from "../../../schemas/trash";
 import { VERSION_VIEWS_TABLE } from "../../../schemas/version-views";
 import { VERSIONS_TABLE } from "../../../schemas/versions/types";
 import { container } from "../../../di/container";
 import type { CacheRevalidator } from "../../../revalidation/types";
+import { readFieldGroupType } from "../../field-groups/storage/field-group-type-key";
 import { languageRevisionTable } from "../../schema/services/runtime-schema-generator";
 import { runWebhookDrain } from "../../webhooks/drain-runner";
 import type { WebhookEndpointRegistry } from "../../webhooks/endpoint-registry";
@@ -1970,6 +1972,79 @@ describe.each(getConfiguredTestDialects())(
 
       expect(await restoreOf(t, { id })).toMatchObject({ restored: true });
       expect(idOf((await read(t, SELFREQ, id)).parent)).toBe(id);
+    });
+  }
+);
+
+describe.each(getConfiguredTestDialects())(
+  "a restored entry's field groups of several types, on %s",
+  dialect => {
+    const ZTAGS = "trashref_ztags";
+    const ZONED = "trashref_zoned";
+    const LINKED = "trashref_zlinked";
+    const PLAIN = "trashref_zplain";
+
+    async function bootZone(): Promise<TestNextly> {
+      current = await createTestNextly({
+        dialect,
+        fieldGroups: [
+          // Two types of one zone, each with a `badge`: a relation in one,
+          // text in the other.
+          defineFieldGroup({
+            slug: LINKED,
+            fields: [relationship({ name: "badge", relationTo: ZTAGS })],
+          }),
+          defineFieldGroup({
+            slug: PLAIN,
+            fields: [text({ name: "badge" })],
+          }),
+        ],
+        collections: [
+          defineCollection({ slug: ZTAGS, fields: [text({ name: "title" })] }),
+          defineCollection({
+            slug: ZONED,
+            fields: [
+              text({ name: "title" }),
+              fieldGroup({
+                name: "zone",
+                components: [LINKED, PLAIN],
+                repeatable: true,
+              }),
+            ],
+          }),
+        ],
+      });
+      return current;
+    }
+
+    it("empties in its created event only the relation of the instance whose type holds one", async () => {
+      const t = await bootZone();
+      await endpoint(t);
+      const tag = await make(t, ZTAGS, { title: "Gone" });
+      const type = STORAGE_FORMAT.wireTypeKey;
+      const id = await make(t, ZONED, {
+        title: "Zoned",
+        zone: [
+          { [type]: LINKED, badge: tag },
+          // Text that happens to read as the deleted tag's id.
+          { [type]: PLAIN, badge: tag },
+        ],
+      });
+      await t.nextly.delete({ collection: ZONED, id });
+      await t.nextly.delete({ collection: ZTAGS, id: tag });
+      await emptyOf(t, { collection: ZTAGS });
+
+      await restoreOf(t, { id });
+
+      const [event] = (await recorded(t, "entry.created", id)).filter(
+        e => e.restoredFrom === "trash"
+      );
+      const zone = (event.data as { zone?: Record<string, unknown>[] }).zone;
+      const byType = Object.fromEntries(
+        (zone ?? []).map(each => [String(readFieldGroupType(each)), each])
+      );
+      expect(byType[LINKED]?.badge ?? null).toBeNull();
+      expect(byType[PLAIN]?.badge).toBe(tag);
     });
   }
 );

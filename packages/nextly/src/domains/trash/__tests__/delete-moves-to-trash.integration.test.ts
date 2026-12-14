@@ -244,6 +244,63 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     }
   });
 
+  it("keeps the document and label of a save committed after the deleting transaction first read", async () => {
+    const t = await boot(dialect);
+    const made = await t.nextly.create({
+      collection: POSTS,
+      data: { title: "Before", seo: { metaTitle: "Before SEO" } },
+    });
+    const id = String(made.item.id);
+    const save = () =>
+      t.nextly.update({
+        collection: POSTS,
+        id,
+        data: {
+          title: "Saved",
+          seo: { metaTitle: "Saved SEO" },
+          _overwrite: true,
+        },
+      } as never);
+
+    // SQLite runs one transaction at a time on its one connection, so no
+    // save can commit inside another's: there it comes before it.
+    const between = dialect !== "sqlite";
+    if (!between) await save();
+    let firstReadDone = () => {};
+    const firstRead = new Promise<void>(resolve => {
+      firstReadDone = resolve;
+    });
+    let savedNow = () => {};
+    const saved = new Promise<void>(resolve => {
+      savedNow = resolve;
+    });
+    const deleting = t.adapter.transaction(async tx => {
+      // The transaction's first read: on MySQL its snapshot.
+      await tx.select(`dc_${POSTS}`, {
+        where: { and: [{ column: "id", op: "=", value: id }] },
+      });
+      firstReadDone();
+      if (between) await saved;
+      return entriesOf(t).deleteEntryInTransaction(tx, {
+        collectionName: POSTS,
+        entryId: id,
+        overrideAccess: true,
+      });
+    });
+    await firstRead;
+    if (between) await save();
+    savedNow();
+
+    expect((await deleting).success).toBe(true);
+    const [record] = await trashOf(t, id);
+    expect(record.label).toBe("Saved");
+    expect(record.stored.document).toMatchObject({
+      id,
+      title: "Saved",
+      seo: { metaTitle: "Saved SEO" },
+    });
+  });
+
   it("an entry of a plugin's own collection goes to the trash too", async () => {
     const t = await boot(dialect);
     const made = await t.nextly.create({

@@ -275,7 +275,7 @@ function exitStatusOf(error: unknown): 1 | 2 {
   // first: fixed by renaming that step, so a refusal.
   if (
     NextlyError.is(error) &&
-    error.code === "TRASH_PERMISSION_HELD_BY_WORKFLOW"
+    error.code === "TRASH_PERMISSION_HELD_BY_ANOTHER"
   ) {
     return 2;
   }

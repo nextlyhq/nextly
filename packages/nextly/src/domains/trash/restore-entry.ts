@@ -37,6 +37,7 @@ import { VERSION_VIEWS_TABLE } from "../../schemas/version-views";
 import { VERSIONS_TABLE } from "../../schemas/versions/types";
 import { reopenEndedLife } from "../content-events/reopen-life";
 import { recordWriteEvent } from "../content-events/write-event";
+import { readFieldGroupType } from "../field-groups/storage/field-group-type-key";
 import { COMPANION_PARENT_COLUMN } from "../i18n/companion-columns";
 import { isTextKind } from "../i18n/migration/companion-unique-indexes";
 import { fieldToLocalizedColumnSpec } from "../i18n/migration/field-to-column-spec";
@@ -1235,17 +1236,23 @@ function documentAsRestored(
       ? document
       : clearedCopy(document, ownTargets, restored.gone);
   for (const [name, slot] of groupsHeldIn(restored.collection.fields)) {
-    for (const slug of slot.slugs) {
-      const table = restored.groups.find(
-        group => group.slug === slug
-      )?.tableName;
-      const targets =
-        table === undefined ? undefined : restored.columns.get(table);
-      const value = clearedOwn[name];
-      clearedOwn[name] = Array.isArray(value)
-        ? value.map(each => withGoneCleared(each, targets, restored.gone))
-        : withGoneCleared(value, targets, restored.gone);
-    }
+    if (slot.slugs.size === 0) continue;
+    // Each instance by its own group's relations: the slot's one group, or,
+    // where it holds several, the type the instance names, as the field-group
+    // reads decide it. Another type's field of the same name is not touched.
+    const only = slot.slugs.size === 1 ? [...slot.slugs][0] : undefined;
+    const targetsOf = (instance: unknown) => {
+      const slug = only ?? readFieldGroupType(instance);
+      const table =
+        slug === undefined
+          ? undefined
+          : restored.groups.find(group => group.slug === slug)?.tableName;
+      return table === undefined ? undefined : restored.columns.get(table);
+    };
+    const value = clearedOwn[name];
+    clearedOwn[name] = Array.isArray(value)
+      ? value.map(each => withGoneCleared(each, targetsOf(each), restored.gone))
+      : withGoneCleared(value, targetsOf(value), restored.gone);
   }
   return clearedOwn;
 }

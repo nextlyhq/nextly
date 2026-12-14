@@ -14,7 +14,9 @@
 
 import { permissionSlug } from "../../../schemas/_zod/rbac";
 import {
+  TRASH_ACTIONS,
   TRASH_EMPTY_ACTION,
+  TRASH_PERMISSION_GROUP,
   TRASH_RESTORE_ACTION,
 } from "../../trash/trash-actions";
 import {
@@ -62,7 +64,10 @@ export const SINGLE_SEEDED_ACTIONS = [
 export interface EntityPermission extends EntityPermissionSpelling {
   action: string;
   resource: string;
-  /** Null for a built-in one; the workflow group for one a workflow adds. */
+  /**
+   * Null for a built-in one, the trash's group for the trash's two, and the
+   * workflow group for one a workflow adds.
+   */
   group: string | null;
 }
 
@@ -76,7 +81,9 @@ export function builtInEntityPermissions(
   return actions.map(action => ({
     action,
     resource: slug,
-    group: null,
+    // The trash's own two carry its mark, which is what tells them from a
+    // row of the same name made any other way (`isTrashSeededRow`).
+    group: TRASH_ACTIONS.has(action) ? TRASH_PERMISSION_GROUP : null,
     ...entityPermissionSpelling(action, slug),
   }));
 }

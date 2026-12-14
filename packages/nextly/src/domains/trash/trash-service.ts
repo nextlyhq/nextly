@@ -53,7 +53,6 @@ import {
 import { ReleasesRepository } from "../releases/releases-repository";
 import { expandComponentFields } from "../webhooks/expand-component-fields";
 import { sensitiveFieldPaths } from "../webhooks/sensitive-fields";
-import { isWorkflowSeededRow } from "../workflows/permissions";
 
 import { keptValueAnswerable } from "./field-read-rule";
 import { TRASH_LABEL_FIELDS } from "./move-to-trash";
@@ -63,7 +62,11 @@ import {
   type RestoreCollection,
   type RestoreEntryResult,
 } from "./restore-entry";
-import { TRASH_EMPTY_ACTION, TRASH_RESTORE_ACTION } from "./trash-actions";
+import {
+  isTrashSeededRow,
+  TRASH_EMPTY_ACTION,
+  TRASH_RESTORE_ACTION,
+} from "./trash-actions";
 import {
   collectionsHoldingItem,
   labelFieldsOf,
@@ -228,10 +231,10 @@ async function holds(
   slug: string
 ): Promise<boolean> {
   if (caller.overrideAccess === true) return true;
-  // A permission of that name a review workflow's step made first is the
-  // workflow's: the trash fails closed on the collection, naming why.
-  if (await heldByWorkflow(action, slug)) {
-    throw NextlyError.trashPermissionHeldByWorkflow({
+  // A permission of that name the trash's own seeding did not make is
+  // another's: the trash fails closed on the collection, naming why.
+  if (await heldByAnother(action, slug)) {
+    throw NextlyError.trashPermissionHeldByAnother({
       permission: permissionSlug(action, slug),
       collection: slug,
     });
@@ -240,12 +243,14 @@ async function holds(
 }
 
 /**
- * Whether the trash's permission `action` on `slug` is a row a review
- * workflow's step made (`isWorkflowSeededRow`): the seeder leaves such a row
- * the workflow's, with its grants, and the trash does not take it for its
- * own.
+ * Whether the trash's permission `action` on `slug` is a row the trash's own
+ * seeding did not make (`isTrashSeededRow`), such as one made by hand in
+ * Roles or by a review workflow's step: the seeder leaves such a row as it
+ * is, with its grants, and the trash does not take it for its own. No row
+ * at all is not another's: the trash's own is then simply not seeded yet,
+ * and nobody holds it.
  */
-async function heldByWorkflow(action: string, slug: string): Promise<boolean> {
+async function heldByAnother(action: string, slug: string): Promise<boolean> {
   const [row] = await adapter().select<{
     owner: unknown;
     permissionGroup: unknown;
@@ -261,7 +266,7 @@ async function heldByWorkflow(action: string, slug: string): Promise<boolean> {
   });
   return (
     row !== undefined &&
-    isWorkflowSeededRow({
+    !isTrashSeededRow({
       owner: typeof row.owner === "string" ? row.owner : null,
       group:
         typeof row.permissionGroup === "string" ? row.permissionGroup : null,
@@ -1170,9 +1175,9 @@ async function collectionsToEmpty(
   const allowed: string[] = [];
   for (const slug of visible) {
     // With no collection named, one the trash does not act on (its
-    // permission a workflow's) is left alone, as one the caller may not
-    // empty is; named, it is refused, naming why (`holds`).
-    if (named === undefined && (await heldByWorkflow(EMPTY_ACTION, slug))) {
+    // permission another's) is left alone, as one the caller may not empty
+    // is; named, it is refused, naming why (`holds`).
+    if (named === undefined && (await heldByAnother(EMPTY_ACTION, slug))) {
       continue;
     }
     if (await holds(caller, EMPTY_ACTION, slug)) allowed.push(slug);

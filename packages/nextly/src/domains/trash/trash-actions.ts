@@ -8,6 +8,12 @@
  * a permission under the same name, and the trash service that asks them.
  * Light on purpose: it imports nothing, so a workflow definition can read it.
  *
+ * The seeder files each one it creates under the trash's own group
+ * (`TRASH_PERMISSION_GROUP`), and only a row so filed is the trash's: a row
+ * of the same name made any other way (by hand in Roles, or by a review
+ * workflow's step before the trash existed) keeps its grants, and the trash
+ * refuses that collection until it is renamed or deleted.
+ *
  * @module domains/trash/trash-actions
  */
 
@@ -22,3 +28,19 @@ export const TRASH_ACTIONS: ReadonlySet<string> = new Set([
   TRASH_RESTORE_ACTION,
   TRASH_EMPTY_ACTION,
 ]);
+
+/**
+ * The group the seeder files the trash's own permissions under: the mark that
+ * tells one it made from a row of the same name made any other way.
+ */
+export const TRASH_PERMISSION_GROUP = "trash";
+
+/** Whether a stored permission row is one the trash's own seeding made. */
+export function isTrashSeededRow(permission: {
+  owner: string | null;
+  group: string | null;
+}): boolean {
+  return (
+    permission.owner === null && permission.group === TRASH_PERMISSION_GROUP
+  );
+}

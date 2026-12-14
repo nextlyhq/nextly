@@ -130,11 +130,11 @@ export type RemovedFromCodePublicData = {
 };
 
 /**
- * Which permission a `TRASH_PERMISSION_HELD_BY_WORKFLOW` refusal names, as
+ * Which permission a `TRASH_PERMISSION_HELD_BY_ANOTHER` refusal names, as
  * stored (`restore-posts`), and the collection it is the trash's on: both
  * follow from what the caller asked of the trash.
  */
-export type TrashPermissionHeldByWorkflowPublicData = {
+export type TrashPermissionHeldByAnotherPublicData = {
   permission: string;
   collection: string;
 };
@@ -316,7 +316,7 @@ export type PublicData =
   | VersionRequiredPublicData
   | SampleContentPublicData
   | RemovedFromCodePublicData
-  | TrashPermissionHeldByWorkflowPublicData
+  | TrashPermissionHeldByAnotherPublicData
   | NotMigratedPublicData
   | ReleaseNotDeletablePublicData
   | RateLimitPublicData

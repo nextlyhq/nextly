@@ -283,7 +283,7 @@
   "SYNC_CONFIRMATION_REQUIRED": "`db:sync --promote` or `--demote` has a confirmation to ask, no terminal is attached to ask it, and `--yes` was not given, so nothing was changed.",
   "TABLE_BUSY": "A schema change waited for a table another database session was using, past its bounds, and stopped.",
   "TRANSLATIONS_UNRECORDED": "`nextly migrate:create` was run in a project with translations whose latest snapshot predates the record of translated fields.",
-  "TRASH_PERMISSION_HELD_BY_WORKFLOW": "A trash command was asked to restore or remove deleted entries of a collection whose trash permission a review workflow's step made first, so nothing was changed.",
+  "TRASH_PERMISSION_HELD_BY_ANOTHER": "A trash command was asked to restore or remove deleted entries of a collection whose trash permission's name another permission holds, one the trash did not make, so nothing was changed.",
   "UI_SCHEMA_INVALID": "The Schema Builder's `ui-schema.json` holds an entry the manifest's schema rejects.",
   "UI_SCHEMA_NOT_JSON": "The Schema Builder's `ui-schema.json` is not valid JSON.",
   "UI_SCHEMA_UNREADABLE": "The Schema Builder's `ui-schema.json` exists but could not be read.",

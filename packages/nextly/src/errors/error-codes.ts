@@ -60,7 +60,7 @@ export const NEXTLY_ERROR_STATUS = {
   // workflow's, with its grants, so the trash will not take it for its own.
   // 409 for the reason ENTITY_REMOVED_FROM_CODE gives: retrying cannot change
   // it, and renaming the step's permission does.
-  TRASH_PERMISSION_HELD_BY_WORKFLOW: 409,
+  TRASH_PERMISSION_HELD_BY_ANOTHER: 409,
   // The path exists and this verb is not one it serves. Distinct from NOT_FOUND, which would
   // tell the caller the address is wrong when only the method is; the response carries `Allow`.
   METHOD_NOT_ALLOWED: 405,

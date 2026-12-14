@@ -43,6 +43,7 @@ import {
 import { CONTENT_EVENTS_TABLE } from "../../../schemas/content-events";
 import { TRASH_TABLE } from "../../../schemas/trash";
 import { VERSIONS_TABLE } from "../../../schemas/versions/types";
+import { ServiceContainer } from "../../../services/index";
 import { pruneContentEventsSafely } from "../../content-events/prune";
 import { scheduleAsItStands } from "../../releases/__tests__/helpers/release-writes";
 import { ReleasesRepository } from "../../releases/releases-repository";
@@ -220,6 +221,65 @@ async function outcome(call: () => Promise<unknown>): Promise<number | string> {
     throw error;
   }
   return "done";
+}
+
+/** The row of `restore-<POSTS>`, matched as the unique index matches it. */
+const restoreOfPosts = {
+  and: [
+    { column: "action", op: "=" as const, value: "restore" },
+    { column: "resource", op: "=" as const, value: POSTS },
+  ],
+};
+
+/** The stored `restore-<POSTS>` rows: one, or none. */
+function permissionRows(t: TestNextly) {
+  return t.adapter.select<{ id: string; permissionGroup: string | null }>(
+    "permissions",
+    { columns: ["id", "permissionGroup"], where: restoreOfPosts }
+  );
+}
+
+/** The roles that hold the permission `permissionId`, by id. */
+async function rolesHolding(
+  t: TestNextly,
+  permissionId: string
+): Promise<string[]> {
+  const rows = await t.adapter.select<{ roleId: string }>("role_permissions", {
+    columns: ["roleId"],
+    where: {
+      and: [{ column: "permissionId", op: "=", value: permissionId }],
+    },
+  });
+  return rows.map(row => row.roleId);
+}
+
+/** The roles the user `userId` has, by id. */
+async function rolesOfUser(t: TestNextly, userId: string): Promise<string[]> {
+  const rows = await t.adapter.select<{ roleId: string }>("user_roles", {
+    columns: ["roleId"],
+    where: { and: [{ column: "userId", op: "=", value: userId }] },
+  });
+  return rows.map(row => row.roleId);
+}
+
+/** What a start's seeding does for POSTS's permissions. */
+async function seedPosts(t: TestNextly): Promise<void> {
+  await (
+    t.getService("permissionSeedService" as never) as {
+      seedCollectionPermissions(slug: string): Promise<unknown>;
+    }
+  ).seedCollectionPermissions(POSTS);
+}
+
+/** The code and status a call was refused with. */
+function refusal(call: Promise<unknown>) {
+  return call.then(
+    () => undefined,
+    (error: unknown) =>
+      NextlyError.is(error)
+        ? { code: error.code, status: error.statusCode }
+        : error
+  );
 }
 
 describe.each(getConfiguredTestDialects())("on %s", dialect => {
@@ -791,60 +851,97 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(all.items.map(item => item.itemId)).toEqual([id]);
   });
 
-  it("leaves a workflow's own restore permission its own, and refuses the trash's restore on that collection until it is renamed", async () => {
-    const t = await boot(dialect);
-    const reviewer = await userWhoMay(t, "trashback-reviewer", "read", [POSTS]);
-    await grantTo(t, reviewer, "restore", [POSTS]);
-    const asReviewer = { user: { id: reviewer }, overrideAccess: false };
+  // A `restore-<collection>` the trash's own seeding did not make, there
+  // before the trash: one made by hand in Roles (no owner, no group), or one
+  // a review workflow's step made (the workflow group). Each is resolved the
+  // way the refusal says: renamed in Roles, keeping its grants, or deleted
+  // there once no role holds it.
+  it.each([
+    { made: "by hand in Roles", group: null, resolve: "rename" },
+    { made: "by a workflow's step", group: "workflow", resolve: "delete" },
+  ] as const)(
+    "a restore permission made $made before the trash keeps its grants, the trash refusing until it is resolved ($resolve)",
+    async ({ group, resolve }) => {
+      const t = await boot(dialect);
+      // The row as it stood before the trash: the boot's own row, made the
+      // other kind, and granted to a reviewer for whatever it was made for.
+      await t.adapter.update(
+        "permissions",
+        { permissionGroup: group },
+        restoreOfPosts
+      );
+      const [before] = await permissionRows(t);
+      const reviewer = await userWhoMay(t, "trashback-reviewer", "read", [
+        POSTS,
+      ]);
+      await grantTo(t, reviewer, "restore", [POSTS]);
+      const asReviewer = { user: { id: reviewer }, overrideAccess: false };
+      const holders = await rolesHolding(t, before.id);
 
-    // Before any collision, the grant restores as the trash's permission.
-    const first = await post(t, "before");
-    await t.nextly.delete({ collection: POSTS, id: first });
-    expect(await restoreOf(t, { id: first, ...asReviewer })).toMatchObject({
-      restored: true,
-    });
+      // The upgrade's seeding meets it: it is not adopted, and keeps its
+      // grants.
+      await seedPosts(t);
+      const [kept, ...others] = await permissionRows(t);
+      expect(others).toEqual([]);
+      expect(kept).toMatchObject({ id: before.id, permissionGroup: group });
+      expect(await rolesHolding(t, before.id)).toEqual(holders);
 
-    // `restore-<collection>` as a review workflow's step made it, with its
-    // grant: a row under the workflow group, which the seeder then meets.
-    const whereRestore = {
-      and: [
-        { column: "action", op: "=" as const, value: "restore" },
-        { column: "resource", op: "=" as const, value: POSTS },
-      ],
-    };
-    await t.adapter.update(
-      "permissions",
-      { permissionGroup: "workflow" },
-      whereRestore
-    );
-    await (
-      t.getService("permissionSeedService" as never) as {
-        seedCollectionPermissions(slug: string): Promise<unknown>;
+      // Its grantee is refused the trash's restore, naming the collision,
+      // and the entry stays in the trash.
+      const id = await post(t, "collided");
+      await t.nextly.delete({ collection: POSTS, id });
+      expect(await refusal(restoreOf(t, { id, ...asReviewer }))).toEqual({
+        code: "TRASH_PERMISSION_HELD_BY_ANOTHER",
+        status: 409,
+      });
+      expect(await trashed(t, id)).toBe(1);
+
+      // Resolved in Roles as the refusal says, then the next seeding.
+      const permissions = new ServiceContainer(t.adapter).permissions;
+      if (resolve === "rename") {
+        await permissions.updatePermission(before.id, {
+          action: "approve",
+          slug: `approve-${POSTS}`,
+        });
+      } else {
+        // No role may hold it as it is deleted: each lets it go.
+        for (const roleId of holders) {
+          const held = await t.nextly.roles.getPermissions({ id: roleId });
+          await t.nextly.roles.setPermissions({
+            roleId,
+            permissionIds: held
+              .map(permission => String(permission.id))
+              .filter(each => each !== before.id),
+          });
+        }
+        await permissions.deletePermissionById(before.id);
       }
-    ).seedCollectionPermissions(POSTS);
-    const [row] = await t.adapter.select<{ permissionGroup: unknown }>(
-      "permissions",
-      { where: whereRestore }
-    );
-    expect(row.permissionGroup).toBe("workflow");
+      await seedPosts(t);
 
-    // Its grantee is refused the trash's restore, naming the collision, and
-    // the entry stays in the trash.
-    const second = await post(t, "after");
-    await t.nextly.delete({ collection: POSTS, id: second });
-    const refused = await restoreOf(t, { id: second, ...asReviewer }).then(
-      () => undefined,
-      (error: unknown) =>
-        NextlyError.is(error)
-          ? { code: error.code, status: error.statusCode }
-          : error
-    );
-    expect(refused).toEqual({
-      code: "TRASH_PERMISSION_HELD_BY_WORKFLOW",
-      status: 409,
-    });
-    expect(await stored(t, second)).toBeUndefined();
-  });
+      // The trash's own row is made, and the reviewer does not hold it: their
+      // grant was for the other permission.
+      const [own] = await permissionRows(t);
+      expect(own.id).not.toBe(before.id);
+      expect(own.permissionGroup).toBe("trash");
+      expect(await outcome(() => restoreOf(t, { id, ...asReviewer }))).toBe(
+        403
+      );
+
+      // A fresh grant of the trash's own, to the reviewer's role, restores.
+      const [role] = (await rolesOfUser(t, reviewer)).filter(each =>
+        holders.includes(each)
+      );
+      const held = await t.nextly.roles.getPermissions({ id: role });
+      await t.nextly.roles.setPermissions({
+        roleId: role,
+        permissionIds: [...held.map(each => String(each.id)), own.id],
+      });
+      expect(await restoreOf(t, { id, ...asReviewer })).toMatchObject({
+        restored: true,
+        id,
+      });
+    }
+  );
 
   it("the preset Editor restores and empties; the preset Author is refused both", async () => {
     const t = await boot(dialect);

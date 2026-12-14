@@ -469,24 +469,25 @@ export class NextlyError extends Error {
   }
 
   /**
-   * A restore or an emptying of a collection whose trash permission
-   * (`restore-<collection>` or `empty-<collection>`) a review workflow's step
-   * made first. That row is the workflow's, with its grants, and the trash
-   * does not take it for its own, so it refuses that collection until the
-   * step's permission is renamed. The message names the permission and the
-   * fix; `publicData` carries both names.
+   * A restore or an emptying of a collection whose trash permission's name
+   * (`restore-<collection>` or `empty-<collection>`) another permission holds:
+   * one the trash's own seeding did not make, such as one made by hand in
+   * Roles or by a review workflow's step. That row keeps its grants, and the
+   * trash does not take it for its own, so it refuses that collection until
+   * the permission is renamed or deleted. The message names the permission
+   * and the fix; `publicData` carries both names.
    */
-  static trashPermissionHeldByWorkflow(opts: {
+  static trashPermissionHeldByAnother(opts: {
     permission: string;
     collection: string;
   }): NextlyError {
     return new NextlyError({
-      code: "TRASH_PERMISSION_HELD_BY_WORKFLOW",
+      code: "TRASH_PERMISSION_HELD_BY_ANOTHER",
       publicMessage:
-        `The permission \`${opts.permission}\` belongs to a review workflow's step, ` +
-        `so the trash does not use it, and deleted entries of "${opts.collection}" ` +
-        `cannot be restored or removed for good. Rename that workflow step's ` +
-        `permission, then try again.`,
+        `The permission \`${opts.permission}\` was not made by the trash, so the ` +
+        `trash does not use it, and deleted entries of "${opts.collection}" cannot ` +
+        `be restored or removed for good. Rename that permission in Roles, or ` +
+        `delete it there once no role holds it: the next start makes the trash's own.`,
       publicData: {
         permission: opts.permission,
         collection: opts.collection,
@@ -494,7 +495,7 @@ export class NextlyError extends Error {
       logContext: {
         permission: opts.permission,
         collection: opts.collection,
-        reason: "trash-permission-held-by-workflow",
+        reason: "trash-permission-held-by-another",
       },
     });
   }
