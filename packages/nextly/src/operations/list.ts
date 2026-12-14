@@ -47,12 +47,10 @@ const HANDLERS = ["plan", "run"] as const;
  */
 export type ListedOperation = Omit<
   OperationDefinition,
-  "chatExposed" | "alwaysAllow" | (typeof HANDLERS)[number]
+  "chatExposed" | (typeof HANDLERS)[number]
 > & {
   /** Whether chat apps may see it. */
   readonly chatExposed: boolean;
-  /** Whether "Always allow" may cover a run at the declared level. */
-  readonly alwaysAllow: boolean;
 };
 
 /** The assembled list, read-only. */
@@ -311,7 +309,6 @@ function listed(op: OperationDefinition): ListedOperation {
   return Object.freeze({
     ...facts,
     chatExposed: op.chatExposed === true,
-    alwaysAllow: op.alwaysAllow !== false,
   });
 }
 

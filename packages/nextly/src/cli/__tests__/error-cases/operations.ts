@@ -18,6 +18,8 @@ import {
   operationStoppedAtChangedTarget,
 } from "../../errors/areas/operations";
 
+import { doorLevelRefusal } from "../../../domains/command-door/door-level";
+
 import type { ErrorCases } from "./types";
 
 export const OPERATION_CASES = {
@@ -25,7 +27,13 @@ export const OPERATION_CASES = {
     operationDoorRefused(["migrate"], "site", ["local", "deploy"]),
   OPERATION_NEEDS_PERSON: () => operationNeedsPerson(["media", "orphans"]),
   APPROVALS_NOT_AVAILABLE: () =>
-    approvalsNotAvailable(["media", "orphans"], "change", "site"),
+    approvalsNotAvailable(["media", "orphans"], "critical", "site"),
+  // As the command door's approval rules refuse an agent pass's change at Read only.
+  AI_ACCESS_LEVEL_EXCEEDED: () =>
+    doorLevelRefusal("agent-pass", "read-only", {
+      command: ["media", "orphans"],
+      level: "change",
+    }),
   OPERATION_NOT_TRUSTED: () =>
     operationNotTrusted(["media", "orphans"], "maintenance"),
   OPERATION_PLAN_CHANGED: () => operationPlanChanged(["events", "abandon"]),

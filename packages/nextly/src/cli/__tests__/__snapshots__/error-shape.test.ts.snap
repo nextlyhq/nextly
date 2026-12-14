@@ -517,8 +517,15 @@ exports[`each code, as a command ends with it > ADMIN_PASSWORDS_DIFFER 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/admin-passwords-differ  (ADMIN_PASSWORDS_DIFFER)"
 `;
 
+exports[`each code, as a command ends with it > AI_ACCESS_LEVEL_EXCEEDED 1`] = `
+"✗ This site's AI access is Read only, which lets agents run reads, and this run of \`nextly media orphans\` is a change. Nothing was changed. Someone who manages AI access can change the level in Settings › AI › Access.
+  Why:  The site's AI access level caps what agents may run through its command door, whatever the person they act for may do; the run's level counts what its input and target raise it to.
+  Next: Ask someone who manages AI access to raise the level in Settings › AI › Access, or run it with your own sign-in rather than an agent pass.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-access-level-exceeded  (AI_ACCESS_LEVEL_EXCEEDED)"
+`;
+
 exports[`each code, as a command ends with it > APPROVALS_NOT_AVAILABLE 1`] = `
-"✗ \`nextly media orphans\` can't run through a saved site's command door yet: whether a change run there may go ahead is for approval rules this version of Nextly does not have. Nothing was changed.
+"✗ \`nextly media orphans\` can't run through a saved site's command door yet: whether a critical run there may go ahead is for approval rules this version of Nextly does not have. Nothing was changed.
   Why:  Whether a run goes ahead, waits for a person's approval or is refused is decided by the approval rules, never by the operation; until they exist for this door, only what they already settle runs there.
   Next: Run it where the approval rules already let it go ahead, such as on the machine the database is on, or wait for a version of Nextly that has them.
   Docs: https://nextlyhq.com/docs/cli/errors/approvals-not-available  (APPROVALS_NOT_AVAILABLE)"
@@ -1632,6 +1639,13 @@ exports[`each code, as a command ends with it > PASSWORD_CLEAR_UNCONFIRMED 1`] =
   Docs: https://nextlyhq.com/docs/cli/errors/password-clear-unconfirmed  (PASSWORD_CLEAR_UNCONFIRMED)"
 `;
 
+exports[`each code, as a command ends with it > PHONE_SIGN_IN_OFF 1`] = `
+"✗ https://example.com does not allow phone sign-in.
+  Why:  The site's configuration turns phone sign-in off.
+  Next: Sign in through the browser instead: run \`nextly login\` without \`--device\` on a machine with a browser.
+  Docs: https://nextlyhq.com/docs/cli/errors/phone-sign-in-off  (PHONE_SIGN_IN_OFF)"
+`;
+
 exports[`each code, as a command ends with it > PLAN_CHANGED_AFTER_CONSENT 1`] = `
 "✗ What you agreed to changed before \`nextly prune\` could act on it, so nothing was changed.
   Why:  You agreed to: dc_tags.
@@ -2355,6 +2369,90 @@ exports[`each code, as a command ends with it > SETUP_TOKEN_SET_BY_ENV 1`] = `
   Why:  A token set by NEXTLY_SETUP_TOKEN is read from the environment, not stored in the install's database.
   Next: Change the variable where it is set.
   Docs: https://nextlyhq.com/docs/cli/errors/setup-token-set-by-env  (SETUP_TOKEN_SET_BY_ENV)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_IN_ACCOUNT_REFUSED 1`] = `
+"✗ The account that approved the sign-in can no longer sign in to https://example.com.
+  Why:  It was deactivated, or its sessions were ended since the sign-in started.
+  Next: Ask an administrator of the site, then run \`nextly login\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-account-refused  (SIGN_IN_ACCOUNT_REFUSED)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_IN_DENIED 1`] = `
+"✗ The sign-in to https://example.com was denied.
+  Why:  Deny was chosen on the site's sign-in page.
+  Next: Run \`nextly login\` again and approve it, if you started it.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-denied  (SIGN_IN_DENIED)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_IN_FILE_DAMAGED 1`] = `
+"✗ The sign-in file /home/you/.config/nextly/cli-sign-ins.json is damaged and cannot be read.
+  Why:  It is not as the command line wrote it: it was edited, or a write to it was cut short.
+  Next: Remove the file, then run \`nextly login\` again for each site.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-file-damaged  (SIGN_IN_FILE_DAMAGED)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_IN_KEYCHAIN_DAMAGED 1`] = `
+"✗ The sign-in kept in the system keychain for https://example.com is damaged and cannot be read.
+  Why:  It is not as the command line wrote it: it was edited, or kept by another version of the command line.
+  Next: Remove the system keychain entry named "nextly" for https://example.com, then run \`nextly login\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-keychain-damaged  (SIGN_IN_KEYCHAIN_DAMAGED)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_IN_NOT_FINISHED 1`] = `
+"✗ https://example.com did not finish the sign-in.
+  Why:  The site's answer was not a sign-in the command line could keep.
+  Next: Run \`nextly login\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-not-finished  (SIGN_IN_NOT_FINISHED)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_IN_NOT_STARTED 1`] = `
+"✗ https://example.com would not start a sign-in.
+  Why:  The site's answer was not one the command line could read.
+  Next: Check the site runs a version of Nextly with \`nextly login\`, then try again.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-not-started  (SIGN_IN_NOT_STARTED)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_IN_PAGE_NOT_ON_SITE 1`] = `
+"✗ The site sent a sign-in address the command line will not open.
+  Why:  It is not on https://example.com, the only place a sign-in page may be.
+  Next: Check the site's address, and that nothing between you and the site changes its answers.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-page-not-on-site  (SIGN_IN_PAGE_NOT_ON_SITE)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_IN_SITE_NOT_HTTPS 1`] = `
+"✗ That is not a site's https address.
+  Why:  The command line signs in only over https, or over http to a site on this machine (localhost, 127.0.0.1 or [::1]).
+  Next: Run \`nextly login https://example.com\` with your site's address.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-site-not-https  (SIGN_IN_SITE_NOT_HTTPS)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_IN_SITE_REDIRECTED 1`] = `
+"✗ https://example.com answered with a redirect (308) to https://www.example.com, so the command line stopped.
+  Why:  The command line never follows a redirect: each of its calls carries a sign-in's secret, which would be sent on to wherever the redirect points.
+  Next: If your site has moved, run the command again with its new https address. Otherwise, check what between you and the site redirects its /admin/api routes.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-site-redirected  (SIGN_IN_SITE_REDIRECTED)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_IN_SITE_UNREACHABLE 1`] = `
+"✗ Could not reach https://example.com to sign in.
+  Why:  The site did not answer: it may be down, or the address may be wrong.
+  Next: Check the address opens in a browser, then run \`nextly login\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-site-unreachable  (SIGN_IN_SITE_UNREACHABLE)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_IN_TIMED_OUT 1`] = `
+"✗ The sign-in to https://example.com was not approved in time.
+  Why:  A sign-in waits ten minutes for its approval.
+  Next: Run \`nextly login\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-timed-out  (SIGN_IN_TIMED_OUT)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_OUT_SITE_UNREACHABLE 1`] = `
+"✗ Could not reach https://example.com, so the sign-in is removed from this machine only.
+  Why:  The site did not answer, so it could not revoke the sign-in.
+  Next: It ends on its own 90 days after it was made, or after 30 days unused, whichever comes first.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-out-site-unreachable  (SIGN_OUT_SITE_UNREACHABLE)"
 `;
 
 exports[`each code, as a command ends with it > SNAPSHOT_WITHOUT_ENTITIES 1`] = `

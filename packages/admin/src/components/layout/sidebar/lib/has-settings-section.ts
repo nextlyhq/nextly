@@ -31,7 +31,9 @@ export function canAccessWebhooks(
  * answering to its own grant. A reader whose only access is `read-users` or
  * an email grant must still see the icon, or the destination they can open
  * has no route to it. `canViewSettings` covers every destination outside
- * People, Email included, since it is read off the panel's own table.
+ * People, Email included, since it is read off the panel's own table. A
+ * plugin's menu item placed inside Settings or Users counts too, for a reader
+ * who may open it: its place puts it nowhere else.
  *
  * Shown while the grants are still resolving, matching the rest of the rail.
  * The alternative flashes: an entry appearing a moment after the page settles
@@ -48,10 +50,17 @@ export function hasSettingsSection(
     /** True while permissions are still resolving. */
     isPending: boolean;
     hasPermission: (slug: string) => boolean;
+    /**
+     * Whether the reader may open a plugin menu item placed inside Settings
+     * or Users (`resolveVisibleMenuItems`, which applies the item's own
+     * permission; the place grants nothing).
+     */
+    hasPluginItem?: boolean;
   }
 ): boolean {
   if (inputs.isPending) return true;
   return (
+    inputs.hasPluginItem === true ||
     capabilities.canViewSettings ||
     capabilities.canViewUsers ||
     capabilities.canViewRoles ||

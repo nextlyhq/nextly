@@ -248,6 +248,57 @@ describeEachDialect("CLI credentials", dialect => {
     });
   });
 
+  describe("a person's list, a page at a time", () => {
+    it("leaves ended credentials out in the database, newest first, and counts what stands", async () => {
+      const store = cliCredentialStore(current.adapter);
+      const pause = () => new Promise(resolve => setTimeout(resolve, 5));
+      const live: string[] = [];
+      for (let i = 0; i < 3; i++) {
+        live.push(
+          (await signedIn(service, { userId: PERSON.id, machine: `m${i}` }))
+            .credentialId
+        );
+        await pause();
+      }
+      const ended = async (data: Record<string, unknown>) => {
+        const made = await signedIn(service, {
+          userId: PERSON.id,
+          machine: "ended",
+        });
+        await current.adapter.update(CLI_CREDENTIALS_TABLE, data, {
+          and: [{ column: "id", op: "=", value: made.credentialId }],
+        });
+        await pause();
+      };
+      const now = Date.now();
+      await ended({ revokedAt: now, revokedReason: "revoked" });
+      await ended({ endsAt: now - 1 });
+      await ended({ idleEndsAt: now - 1 });
+      await ended({ sessionEpoch: 99 });
+      const standing = await store.standingOf(PERSON.id);
+      if (!standing) throw new Error("no such person");
+      const query = {
+        sessionEpoch: standing.sessionEpoch,
+        now: Date.now(),
+      };
+
+      const first = await store.findStandingFor(PERSON.id, {
+        ...query,
+        limit: 2,
+        offset: 0,
+      });
+      const second = await store.findStandingFor(PERSON.id, {
+        ...query,
+        limit: 2,
+        offset: 2,
+      });
+
+      expect(first.total).toBe(3);
+      expect(first.rows.map(row => row.id)).toEqual([live[2], live[1]]);
+      expect(second.rows.map(row => row.id)).toEqual([live[0]]);
+    });
+  });
+
   describe("a person whose sessions are ended", () => {
     /**
      * The write core makes for a new password or a deactivation, in a

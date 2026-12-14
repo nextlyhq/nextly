@@ -152,7 +152,7 @@ export default defineConfig({
 | ------------------- | -------- | ------------------------- | ---------------------------------- |
 | `providerConfig`    | object   | required                  | Provider-specific configuration.   |
 | `from`              | `string` | required                  | Default sender address.            |
-| `baseUrl`           | `string` | `NEXT_PUBLIC_APP_URL` env | Base URL for links in emails.      |
+| `baseUrl`           | `string` | `NEXT_PUBLIC_APP_URL` env | Base URL for links in emails. Neither set, the request's address when your site has said it is its own; otherwise the send is refused. |
 | `resetPasswordPath` | `string` | `'/admin/reset-password'` | Path for password-reset links.     |
 | `verifyEmailPath`   | `string` | `'/admin/verify-email'`   | Path for email-verification links. |
 
