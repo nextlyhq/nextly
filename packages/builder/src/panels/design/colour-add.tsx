@@ -1,14 +1,17 @@
 /**
  * "+ Add color" and the one form it opens beside the panel, wherever it is
  * pressed: the Colours tab's pinned one at its foot, and each named group's
- * own at the end of its list, which starts the form on that group. Nothing
+ * own at the end of its list, which files the colour in that group. Nothing
  * is written until the form's own "Add color"; Cancel, Escape or a click
  * outside leave the colours as they were, so no "New colour" is left behind
  * by an author who changed their mind.
  *
- * Once a colour is added, focus goes to its row, its group opened for it;
- * where a search or a filter hides the row, focus stays on the button
- * pressed. A line read out says what was added either way.
+ * Once a colour is added, its group is opened for it. Where the panel then
+ * opens the new colour's own editor (the pinned add, which knows no group,
+ * shows it selected so its ⋯ and Move to group… are beside it), that editor
+ * keeps the focus; otherwise focus goes to its row, or, where a search or a
+ * filter hides the row, stays on the button pressed. A line read out says
+ * what was added either way.
  *
  * @module colour-add
  */
@@ -21,7 +24,6 @@ import { Popover } from "@nextlyhq/ui";
 import { Plus } from "lucide-react";
 import * as React from "react";
 
-import { ColourGroupHostContext } from "./colour-group-ui";
 import { colourGroups } from "./colour-groups";
 import { ColourAddEditor } from "./variable-adds";
 import { BesidePanelAnchor, BesidePanelContent } from "./variable-popup-parts";
@@ -51,7 +53,8 @@ export const ColourAddContext: React.Context<ColourAddHost | undefined> =
 
 /**
  * A group's own "+ Add color", at the end of its list: the same form as the
- * tab's pinned one, started on this group. Nothing outside a view that adds.
+ * tab's pinned one, filing the colour in this group. Nothing outside a view
+ * that adds.
  */
 export function GroupColourAdd({
   group,
@@ -62,40 +65,33 @@ export function GroupColourAdd({
   if (host === undefined) return null;
   return (
     <div className="nx-vars__add-rows">
-      <ColourAdd {...host} startGroup={group} into={group} />
+      <ColourAdd {...host} into={group} />
     </div>
   );
 }
 
 /**
- * "+ Add color" and the form it opens. `into` names the button for the
- * group whose list it ends ("Add color to Brand"), so buttons reading the
- * same are told apart by assistive technology.
+ * "+ Add color" and the form it opens. `into` is the group the colour is
+ * filed in, and names the button for the group whose list it ends ("Add
+ * color to Brand"), so buttons reading the same are told apart by assistive
+ * technology.
  */
 export function ColourAdd({
   tokens,
   current,
   suppliedOf,
-  startGroup,
   into,
   onAdd,
 }: ColourAddHost & {
-  /** The group the form's menu starts on. */
-  startGroup: string | undefined;
   /** The group whose list this button ends; absent for the pinned one. */
   into?: string | undefined;
 }): React.JSX.Element {
-  const host = React.useContext(ColourGroupHostContext);
   const [open, setOpen] = React.useState(false);
   const [said, setSaid] = React.useState("");
   const line = React.useRef<HTMLDivElement>(null);
   const button = React.useRef<HTMLButtonElement>(null);
   // The row key of the colour just added, which focus goes to.
   const added = React.useRef<string | null>(null);
-  const names = [
-    ...colourGroups(tokens).map(group => group.name),
-    ...(host?.pending ?? []),
-  ];
   return (
     <Popover open={open} onOpenChange={setOpen} modal>
       <BesidePanelAnchor row={line} />
@@ -140,12 +136,15 @@ export function ColourAdd({
             button.current?.focus();
             return;
           }
-          // Once the panel has drawn the new row in its opened group.
+          // Once the panel has drawn the new row in its opened group. Where
+          // the panel opened the row's own editor, the editor has the focus
+          // and keeps it.
           window.setTimeout(() => {
             const row =
               button.current?.ownerDocument.querySelector<HTMLElement>(
                 `[data-variable-key="${CSS.escape(key)}"]`
               );
+            if (row?.hasAttribute("data-open") === true) return;
             (row ?? button.current)?.focus();
           }, 0);
         }}
@@ -155,8 +154,7 @@ export function ColourAdd({
             tokens={tokens}
             current={current}
             suppliedOf={suppliedOf}
-            groups={names}
-            startGroup={startGroup}
+            group={into}
             onCancel={() => setOpen(false)}
             onAdd={made => {
               const token = made.tokens.tokens[made.at];

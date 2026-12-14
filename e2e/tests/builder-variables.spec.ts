@@ -128,7 +128,8 @@ test("a new variable with a dark value is kept, and the sheet applies it on a da
 
     // A group's "+ Add color" opens the one Add color form with focus on
     // its name; nothing is written until the form's own "Add color", which
-    // makes the colour, named, with both values, in one write.
+    // makes the colour, named, in one write. Its dark value is given after,
+    // in the colour's own editor.
     await page
       .getByRole("button", { name: /^Add color to / })
       .last()
@@ -139,14 +140,20 @@ test("a new variable with a dark value is kept, and the sheet applies it on a da
     await expect(name).toBeFocused();
     await name.fill("Sea");
     await form.getByLabel("Color", { exact: true }).fill(LIGHT);
-    await form
-      .getByRole("switch", { name: "Different color in dark mode" })
-      .click();
-    await form.getByLabel("Dark", { exact: true }).fill(DARK);
     const added = styleWrite(page);
     await form.getByRole("button", { name: "Add color", exact: true }).click();
     await added;
     await expect(form).toBeHidden();
+    await page.getByRole("button", { name: /^Sea, light / }).click();
+    const own = page.getByRole("dialog", { name: "Edit Sea" });
+    await own.getByRole("button", { name: "Add dark value" }).click();
+    const dark = own.getByLabel("Dark", { exact: true });
+    await dark.fill(DARK);
+    const darkened = styleWrite(page);
+    await dark.press("Enter");
+    await page.keyboard.press("Escape");
+    await expect(own).toBeHidden();
+    await darkened;
 
     const row = () =>
       page.getByRole("button", {

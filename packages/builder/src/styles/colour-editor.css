@@ -96,14 +96,6 @@
   white-space: nowrap;
 }
 
-.nx-colour-add__switch {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-height: 24px;
-  font-size: var(--text-xs);
-}
-
 .nx-colour-add__actions {
   display: flex;
   justify-content: flex-end;

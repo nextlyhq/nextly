@@ -3,8 +3,12 @@
 /**
  * Every "Add color" in the Colours tab opens one form: the tab's pinned one
  * at its foot, and each named group's own at the end of its list. The form
- * holds a name, the colour and its contrast as one badge; nothing is added
- * until its "Add color", and Cancel, Escape or a click outside add nothing.
+ * holds a name and the colour with its contrast as one badge, then Cancel
+ * and Add color: no group menu and no dark-mode switch. A group's own add
+ * files the colour in that group; the pinned one writes no group, and shows
+ * the new colour selected, its editor open, so its ⋯ (Move to group…) is
+ * beside it. Nothing is added until "Add color", and Cancel, Escape or a
+ * click outside add nothing.
  */
 import type { SiteTokenSet } from "@nextlyhq/blocks-engine";
 import {
@@ -91,13 +95,18 @@ const listed = (): string[] =>
     name => name.textContent ?? ""
   );
 
-/** Each entry point: the button's name, and the group its form starts on. */
-const ENTRY_POINTS: readonly [string, string, string][] = [
-  ["the tab's pinned Add color", "Add color", "Brand"],
-  ["a group's own Add color", "Add color to Text", "Text"],
+/**
+ * Each entry point: the button's name, the group the colour is filed in
+ * (none for the pinned one), and the group it is listed in. Brand's own add
+ * rather than Text's: a colour with no group of its own is listed in the
+ * last group, Text, so only Brand tells a filed colour from an unfiled one.
+ */
+const ENTRY_POINTS: readonly [string, string, string | undefined, string][] = [
+  ["the tab's pinned Add color", "Add color", undefined, "Text"],
+  ["a group's own Add color", "Add color to Brand", "Brand", "Brand"],
 ];
 
-describe.each(ENTRY_POINTS)("%s", (_where, button, group) => {
+describe.each(ENTRY_POINTS)("%s", (_where, button, filed, listedIn) => {
   const open = async (): Promise<HTMLElement> => {
     fireEvent.click(screen.getByRole("button", { name: button }));
     return screen.findByRole("dialog", { name: "Add a color" });
@@ -107,16 +116,19 @@ describe.each(ENTRY_POINTS)("%s", (_where, button, group) => {
     render(<Host onChange={vi.fn()} />);
     const form = await open();
     expect(within(form).getByLabelText("Name")).toBeDefined();
-    // One colour, labelled as such while it has no dark value of its own;
-    // its swatch says what it picks once, not "the color color".
+    // One colour, always labelled "Color": its swatch says what it picks
+    // once, not "the color color".
     const colour = within(form).getByLabelText("Color");
     expect(within(form).queryByLabelText("Light")).toBeNull();
     expect(
       within(form).getByRole("button", { name: "Pick the color" })
     ).toBeDefined();
-    expect(
-      within(form).getByRole("combobox", { name: `Group, ${group}` })
-    ).toBeDefined();
+    // No group menu and no dark-mode switch: a dark value is set in the
+    // colour's own editor once it is added.
+    expect(within(form).queryByRole("combobox")).toBeNull();
+    expect(within(form).queryByText("Group")).toBeNull();
+    expect(within(form).queryByRole("switch")).toBeNull();
+    expect(within(form).queryByLabelText("Dark")).toBeNull();
     // The contrast is one badge, with no table beside it, inside the
     // colour's own box, after its value.
     const badges = within(form).getAllByRole("button", { name: /^Contrast/ });
@@ -128,13 +140,17 @@ describe.each(ENTRY_POINTS)("%s", (_where, button, group) => {
         Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
     expect(within(form).queryByRole("table")).toBeNull();
-    expect(within(form).getByRole("button", { name: "Cancel" })).toBeDefined();
+    // Name, Color, Cancel and Add color, in that order, and nothing else
+    // to press but the colour's own swatch and badge.
     expect(
-      within(form).getByRole("button", { name: "Add color" })
-    ).toBeDefined();
+      within(form)
+        .getAllByRole("button")
+        .map(each => each.textContent)
+        .filter(text => text === "Cancel" || text === "Add color")
+    ).toEqual(["Cancel", "Add color"]);
   });
 
-  it("adds nothing until Add color, then the colour, named, in its group", async () => {
+  it("adds nothing until Add color, then the colour, named, where this add files it", async () => {
     const onChange = vi.fn();
     render(<Host onChange={onChange} />);
     const form = await open();
@@ -154,10 +170,16 @@ describe.each(ENTRY_POINTS)("%s", (_where, button, group) => {
     const saved = onChange.mock.calls[0]?.[0] as SiteTokenSet;
     const added = saved.tokens.find(token => token.label === "Accent");
     expect(added?.values.light).toBe("#1d4ed8");
+    expect(added?.values.dark).toBeUndefined();
+    // Filed in the group whose add was pressed; the pinned add files it in
+    // none, and the panel lists it as a colour with no group of its own.
+    expect(added?.group).toBe(filed);
     expect(
-      colourGroups(saved).find(each => each.name === group)?.identities
+      colourGroups(saved).find(each => each.name === listedIn)?.identities
     ).toContain("color.accent");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Add a color" })).toBeNull()
+    );
     expect(listed()).toContain("Accent");
     expect(listed()).not.toContain("New colour");
   });
@@ -196,29 +218,55 @@ describe.each(ENTRY_POINTS)("%s", (_where, button, group) => {
   });
 });
 
-describe("the form's colour field beside a colour's own editor", () => {
-  it("reads Light and Dark once the colour has a dark value of its own", async () => {
-    render(<Host onChange={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Add color" }));
+describe("after an add", () => {
+  /** Adds "Accent" from the button named, and waits for the form to go. */
+  const addFrom = async (button: string): Promise<void> => {
+    fireEvent.click(screen.getByRole("button", { name: button }));
     const form = await screen.findByRole("dialog", { name: "Add a color" });
-    fireEvent.click(
-      within(form).getByRole("switch", {
-        name: "Different color in dark mode",
-      })
+    fireEvent.change(within(form).getByLabelText("Name"), {
+      target: { value: "Accent" },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: "Add color" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Add a color" })).toBeNull()
     );
-    expect(within(form).getByLabelText("Light")).toBeDefined();
-    expect(within(form).getByLabelText("Dark")).toBeDefined();
-    expect(within(form).queryByLabelText("Color")).toBeNull();
-    // The badge stays in the first field, the colour's light value.
-    const light = within(form).getByLabelText("Light");
+  };
+  /** The new colour's row button. */
+  const row = (): HTMLElement | null =>
+    document.querySelector<HTMLElement>('[data-variable-key="color.accent"]');
+
+  it("shows the pinned add's colour selected, its editor open beside its row and its Move to group… with it", async () => {
+    render(<Host onChange={vi.fn()} />);
+    await addFrom("Add color");
+    // Selected as a clicked row is: its editor open, the row drawn open.
+    const editor = await screen.findByRole("dialog", { name: "Edit Accent" });
+    expect(row()?.hasAttribute("data-open")).toBe(true);
+    // The colour's own editor, as ever: Light, and its contrast table.
+    expect(within(editor).getByLabelText("Light")).toBeDefined();
+    // Focus is in its editor, not pulled back to the row behind it.
+    await waitFor(() =>
+      expect(editor.contains(document.activeElement)).toBe(true)
+    );
+    // The row keeps its ⋯, where Move to group… is.
     expect(
-      within(form)
-        .getByRole("button", { name: /^Contrast/ })
-        .closest(".nx-vars-editor__colour")
-        ?.contains(light)
-    ).toBe(true);
+      row()
+        ?.closest(".nx-vars__line")
+        ?.querySelector("button[aria-haspopup='menu']")
+    ).not.toBeNull();
   });
 
+  it("files a group's own add in that group, and only puts focus on its row there", async () => {
+    render(<Host onChange={vi.fn()} />);
+    await addFrom("Add color to Brand");
+    await waitFor(() => expect(document.activeElement).toBe(row()));
+    expect(screen.queryByRole("dialog", { name: "Edit Accent" })).toBeNull();
+    expect(
+      row()?.closest("[data-colour-group]")?.getAttribute("data-colour-group")
+    ).toBe("Brand");
+  });
+});
+
+describe("the form's colour field beside a colour's own editor", () => {
   it("leaves a colour's own editor as it was: Light, its swatch named for it, no badge", async () => {
     render(<Host onChange={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: /^Brand/ }));

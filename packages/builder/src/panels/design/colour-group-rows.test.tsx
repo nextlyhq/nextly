@@ -388,57 +388,11 @@ describe("a group's fold, kept by its name", () => {
     expect(expanded("Neutrals")).toBe("false");
   });
 
-  it("starts the foot's Add color on the first open group once the group last added to is renamed while folded", async () => {
+  it("opens the group the foot's new colour is listed in, folded, for it", async () => {
     render(<OpenListHost />);
-    // A third group, so the first open one isn't simply the first.
-    fireEvent.click(screen.getByRole("button", { name: "New group" }));
-    const made = await screen.findByRole("textbox", { name: "Group name" });
-    fireEvent.change(made, { target: { value: "Accents" } });
-    fireEvent.keyDown(made, { key: "Enter" });
-    fireEvent.click(
-      screen.getByRole("button", { name: /^Text and surfaces, \d+$/ })
-    );
-    // Added to last: the group the foot would start on.
-    fireEvent.click(
-      screen.getByRole("button", { name: "Add color to Accents" })
-    );
-    const added = await screen.findByRole("dialog", { name: "Add a color" });
-    fireEvent.click(within(added).getByRole("button", { name: "Add color" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: /^Accents, \d+$/ }));
-    fireEvent.click(screen.getByRole("button", { name: /^Brand, \d+$/ }));
-    // Renamed while folded: nothing reopens it under its new name.
-    fireEvent.click(
-      within(await openGroupMenu("Accents")).getByRole("menuitem", {
-        name: "Rename group",
-      })
-    );
-    const field = await screen.findByRole("textbox", { name: "Group name" });
-    fireEvent.change(field, { target: { value: "Highlights" } });
-    fireEvent.keyDown(field, { key: "Enter" });
-    fireEvent.click(screen.getByRole("button", { name: "Add color" }));
-    const editor = await screen.findByRole("dialog", { name: "Add a color" });
-    // Not the old name's fallback, the first group, but the open one.
-    expect(
-      within(editor).getByRole("combobox", { name: /^Group, / }).textContent
-    ).toBe("Text and surfaces");
-  });
-
-  it("starts the foot's Add color on the group last opened, and opens it, folded, for the new colour", async () => {
-    render(<OpenListHost />);
-    // Opened, then folded again: still the group last opened.
-    fireEvent.click(
-      screen.getByRole("button", { name: /^Text and surfaces, \d+$/ })
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: /^Text and surfaces, \d+$/ })
-    );
     expect(expanded("Text and surfaces")).toBe("false");
     fireEvent.click(screen.getByRole("button", { name: "Add color" }));
     const editor = await screen.findByRole("dialog", { name: "Add a color" });
-    expect(
-      within(editor).getByRole("combobox", { name: /^Group, / }).textContent
-    ).toBe("Text and surfaces");
     fireEvent.click(within(editor).getByRole("button", { name: "Add color" }));
     // Read by its element: focus moved to the new row.
     await waitFor(() =>
@@ -450,6 +404,7 @@ describe("a group's fold, kept by its name", () => {
           ?.getAttribute("aria-expanded")
       ).toBe("true")
     );
+    // Filed in no group, it is listed after the last colour, in the last.
     expect(
       colourGroups(saved).find(group => group.name === "Text and surfaces")
         ?.identities.length
@@ -758,11 +713,8 @@ describe("a new group's Add color", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Add color to Accents" })
     );
-    // The Add color form, started on that group.
+    // The Add color form, which files the colour in that group.
     const form = await screen.findByRole("dialog", { name: "Add a color" });
-    expect(
-      within(form).getByRole("combobox", { name: /^Group, / }).textContent
-    ).toBe("Accents");
     fireEvent.change(within(form).getByLabelText("Name"), {
       target: { value: "Sea" },
     });

@@ -332,7 +332,7 @@ describe("pressing an add row", () => {
 });
 
 describe("the Colours tab's pinned Add color", () => {
-  /** Two named groups, so the Group menu has a choice. */
+  /** Two named groups: a colour with none of its own is listed in Text. */
   const GROUPED: SiteTokenSet = {
     tokens: [
       {
@@ -385,21 +385,20 @@ describe("the Colours tab's pinned Add color", () => {
     return screen.findByRole("dialog", { name: "Add a color" });
   };
 
-  it("opens the add editor: Name, Group, Color with its contrast badge, the dark-mode switch, Cancel and Add color", async () => {
+  it("opens the add editor: Name, Color with its contrast badge, Cancel and Add color, with no Group menu or dark-mode switch", async () => {
     render(<Spied onChange={vi.fn()} />);
     const editor = await openAdd();
     // Focus starts on the name, so a keyboard author types it at once.
     await waitFor(() =>
       expect(document.activeElement).toBe(within(editor).getByLabelText("Name"))
     );
-    expect(
-      within(editor).getByRole("combobox", { name: /^Group, / })
-    ).toBeDefined();
     expect(within(editor).getByLabelText("Color")).toBeDefined();
-    const dark = within(editor).getByRole("switch", {
-      name: "Different color in dark mode",
-    });
-    expect(dark.getAttribute("aria-checked")).toBe("false");
+    expect(within(editor).queryByRole("combobox")).toBeNull();
+    expect(within(editor).queryByText("Group")).toBeNull();
+    expect(within(editor).queryByRole("switch")).toBeNull();
+    expect(
+      within(editor).queryByText("Different color in dark mode")
+    ).toBeNull();
     expect(within(editor).queryByLabelText("Dark")).toBeNull();
     // The contrast is one badge; the table is a colour's own editor's.
     expect(
@@ -414,19 +413,13 @@ describe("the Colours tab's pinned Add color", () => {
     ).toBeDefined();
   });
 
-  it("writes nothing until Add color, then the colour as one change, named, in its group", async () => {
+  it("writes nothing until Add color, then the colour as one change, named, in no group of its own", async () => {
     const onChange = vi.fn();
     render(<Spied onChange={onChange} />);
     const editor = await openAdd();
     fireEvent.change(within(editor).getByLabelText("Name"), {
       target: { value: "Accent" },
     });
-    fireEvent.click(
-      within(editor).getByRole("switch", {
-        name: "Different color in dark mode",
-      })
-    );
-    expect(within(editor).getByLabelText("Dark")).toBeDefined();
     expect(onChange).not.toHaveBeenCalled();
     fireEvent.click(within(editor).getByRole("button", { name: "Add color" }));
     // One write, so one undo takes it back.
@@ -434,10 +427,12 @@ describe("the Colours tab's pinned Add color", () => {
     const saved = onChange.mock.calls[0]?.[0] as SiteTokenSet;
     const added = saved.tokens.find(token => token.label === "Accent");
     expect(added?.name).toBe("color.accent");
-    expect(added?.values.dark).toBe(added?.values.light);
-    // The group the menu started on: the first open one.
+    expect(added?.values.dark).toBeUndefined();
+    // No group is known here, so none is written: the panel lists it as a
+    // colour with no group of its own, after the last.
+    expect(added?.group).toBeUndefined();
     expect(
-      colourGroups(saved).find(group => group.name === "Brand")?.identities
+      colourGroups(saved).find(group => group.name === "Text")?.identities
     ).toContain("color.accent");
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "Add a color" })).toBeNull()
@@ -467,26 +462,28 @@ describe("the Colours tab's pinned Add color", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it("puts focus on the new colour's row once added", async () => {
+  it("shows the new colour selected once added: its editor open beside its row", async () => {
     render(<Spied onChange={vi.fn()} />);
     const editor = await openAdd();
     fireEvent.change(within(editor).getByLabelText("Name"), {
       target: { value: "Accent" },
     });
     fireEvent.click(within(editor).getByRole("button", { name: "Add color" }));
+    const own = await screen.findByRole("dialog", { name: "Edit Accent" });
+    expect(
+      document
+        .querySelector('[data-variable-key="color.accent"]')
+        ?.hasAttribute("data-open")
+    ).toBe(true);
     await waitFor(() =>
-      expect(
-        document.activeElement
-          ?.closest("[data-variable-key]")
-          ?.getAttribute("data-variable-key")
-      ).toBe("color.accent")
+      expect(own.contains(document.activeElement)).toBe(true)
     );
     expect(
       document.querySelector(".nx-colours-foot [role='status']")?.textContent
-    ).toBe("Accent added to Brand");
+    ).toBe("Accent added to Text");
   });
 
-  it("keeps focus on Add color, and says so, where a search hides the new colour", async () => {
+  it("keeps the new colour shown, marked New and selected, where a search would hide it", async () => {
     function Searched(): React.JSX.Element {
       const latest = React.useRef(GROUPED);
       const [set, setSet] = React.useState(GROUPED);
@@ -509,14 +506,16 @@ describe("the Colours tab's pinned Add color", () => {
       target: { value: "Red" },
     });
     fireEvent.click(within(editor).getByRole("button", { name: "Add color" }));
-    await waitFor(() =>
-      expect(document.activeElement).toBe(
-        screen.getByRole("button", { name: "Add color" })
-      )
-    );
+    // Added where the author is, it is not lost: drawn, its editor open.
+    await screen.findByRole("dialog", { name: "Edit Red" });
+    const row = document.querySelector('[data-variable-key="color.red"]');
+    expect(row?.hasAttribute("data-open")).toBe(true);
+    expect(
+      row?.closest("li")?.querySelector(".nx-vars__new")?.textContent
+    ).toBe("New");
     expect(
       document.querySelector(".nx-colours-foot [role='status']")?.textContent
-    ).toBe("Red added to Brand");
+    ).toBe("Red added to Text");
   });
 
   it("says a value that isn't a colour on the Color field, and clears it once changed", async () => {
@@ -559,26 +558,6 @@ describe("the Colours tab's pinned Add color", () => {
       token => !GROUPED.tokens.some(each => each.name === token.name)
     );
     expect(added?.values.light).toBe("#ff0000");
-  });
-
-  it("starts the dark value from the light value shown, though not yet committed", async () => {
-    const onChange = vi.fn();
-    render(<Spied onChange={onChange} />);
-    const editor = await openAdd();
-    fireEvent.change(within(editor).getByLabelText("Color"), {
-      target: { value: "#ff0000" },
-    });
-    fireEvent.click(
-      within(editor).getByRole("switch", {
-        name: "Different color in dark mode",
-      })
-    );
-    fireEvent.click(within(editor).getByRole("button", { name: "Add color" }));
-    const saved = onChange.mock.calls[0]?.[0] as SiteTokenSet;
-    const added = saved.tokens.find(
-      token => !GROUPED.tokens.some(each => each.name === token.name)
-    );
-    expect(added?.values).toEqual({ light: "#ff0000", dark: "#ff0000" });
   });
 
   it("previews the colour shown, in its swatch and its contrast, before it is committed", async () => {

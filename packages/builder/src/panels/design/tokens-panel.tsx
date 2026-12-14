@@ -355,6 +355,7 @@ function VariablesView({
     fresh,
     toggle,
     add,
+    openAdded,
     duplicate,
     forget,
     commitFrom,
@@ -364,12 +365,13 @@ function VariablesView({
   // Where focus goes once a variable is removed: the host's search where it
   // keeps one, else the view's own.
   const search = hosted.searchRef ?? ownSearch;
-  // The pinned "Add color", starting on the group last opened or added to.
+  // What the Add colors do: a group's files in it; the pinned one opens the
+  // new colour selected.
   const pinned = usePinnedAdd(
     hosted.folds,
-    tokens,
     add,
     commitFrom,
+    openAdded,
     header.colours
   );
 
@@ -515,10 +517,9 @@ function VariablesView({
                     readOnly={readOnly}
                     searching={searching}
                     suppliedOf={identity => suppliedFor(supplied, identity)}
-                    startGroup={pinned.startGroup}
                     colours={header.colours}
                     onSetting={commitFrom(BUILT_IN_COLOURS_KEY)}
-                    onAdd={pinned.onAdd}
+                    onAdd={pinned.onPinnedAdd}
                   />
                 </ColourSelectionFoot>
               }
