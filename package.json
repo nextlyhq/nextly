@@ -3,7 +3,8 @@
   "private": true,
   "workspaces": [
     "apps/*",
-    "packages/*"
+    "packages/*",
+    "e2e"
   ],
   "scripts": {
     "_comment_build": "=== Build & Development ===",
@@ -158,7 +159,7 @@
     "vitest": "^5.0.5"
   },
   "prettier": "@nextlyhq/prettier-config",
-  "packageManager": "pnpm@12.5.1",
+  "packageManager": "pnpm@12.29.0",
   "engines": {
     "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
