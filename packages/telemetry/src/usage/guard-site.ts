@@ -48,6 +48,18 @@ function isTestRun(env: Env): boolean {
 }
 
 /**
+ * Whether the server runs under a test runner or with `CI` set, the two rules
+ * that say the process itself is a test run rather than a site anyone uses:
+ * the reason, or null. A site asks it before doing any usage-data work at all,
+ * since a test run's database is not a site's.
+ */
+export function siteTestRun(env: Env): "test-runner" | "ci" | null {
+  if (isTestRun(env)) return "test-runner";
+  if (isMarkerSet(env.CI)) return "ci";
+  return null;
+}
+
+/**
  * Decides whether a site may send. A server variable is named first, since
  * it locks the switch in the admin and the admin names the variable.
  */
@@ -56,7 +68,7 @@ export function resolveSiteUsage(input: SiteGuardInput): SiteDecision {
   const variable = personOffVariable(env);
   if (variable) return { on: false, reason: variable };
   if (!switchOn) return { on: false, reason: "switch-off" };
-  if (isTestRun(env)) return { on: false, reason: "test-runner" };
-  if (isMarkerSet(env.CI)) return { on: false, reason: "ci" };
+  const testRun = siteTestRun(env);
+  if (testRun) return { on: false, reason: testRun };
   return { on: true, reason: null };
 }

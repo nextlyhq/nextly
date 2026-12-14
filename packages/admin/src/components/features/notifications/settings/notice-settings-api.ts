@@ -49,6 +49,17 @@ export interface NoticeSetting {
   source?: { plugin: string; label: string } | null;
 }
 
+/** The person's settings, and whether the site can send email at all. */
+export interface NoticeSettings {
+  rows: NoticeSetting[];
+  /**
+   * Whether the site has email sending set up; where it has not, no Email
+   * switch sends anything. Absent from a server from before it was sent,
+   * which reads as set up, as the section always assumed.
+   */
+  emailSetUp: boolean;
+}
+
 /** A change to one kind's switches. */
 export interface NoticeSettingChange {
   kind: string;
@@ -57,10 +68,14 @@ export interface NoticeSettingChange {
 }
 
 export const noticeSettingsApi = {
-  /** One row per kind the person may receive. */
-  list: async (): Promise<NoticeSetting[]> =>
-    (await protectedApi.get<{ items: NoticeSetting[] }>("/notices/settings"))
-      .items,
+  /** One row per kind the person may receive, and the site's email. */
+  list: async (): Promise<NoticeSettings> => {
+    const { items, meta } = await protectedApi.get<{
+      items: NoticeSetting[];
+      meta?: { emailSetUp?: boolean };
+    }>("/notices/settings");
+    return { rows: items, emailSetUp: meta?.emailSetUp ?? true };
+  },
   /** Save one kind's change at once; answers with the row as it now stands. */
   update: async (change: NoticeSettingChange): Promise<NoticeSetting> =>
     (

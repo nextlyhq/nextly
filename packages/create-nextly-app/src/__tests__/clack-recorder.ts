@@ -84,11 +84,16 @@ export const usage = {
 };
 
 /** The line debug mode prints for an event, read back into the event. */
-const DEBUG_LINE = /^nextly usage data \(debug, not sent\): (\S+) (.*)$/;
+const DEBUG_LINE =
+  /^nextly usage data \(debug, not sent, project (?:test|production)\): (\S+) (.*)$/;
 
 /**
  * `@nextlyhq/telemetry` with the machine's store and the network taken out:
  * use as `vi.mock("@nextlyhq/telemetry", async () => (await import("./clack-recorder")).telemetry())`.
+ * Whether the machine's id is read at all is decided before this session
+ * opens, from the run's own `UsageDeps` (its environment and settings
+ * folder): a test that reads `usage.events` passes both (`usageDeps`), or
+ * under CI with no setting saved the run has no id and every event is dropped.
  */
 export async function telemetry(): Promise<
   typeof import("@nextlyhq/telemetry")

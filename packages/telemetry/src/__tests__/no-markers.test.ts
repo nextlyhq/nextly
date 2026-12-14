@@ -109,7 +109,7 @@ describe("no marker leaves in any payload", () => {
     const running = openSiteUsage({
       nextlyVersion: "1.2.3",
       siteId: SITE_ID,
-      role: "production",
+      environment: "production",
       switchOn: true,
       env,
       fetch: site.fetch,

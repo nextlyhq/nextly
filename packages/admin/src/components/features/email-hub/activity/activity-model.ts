@@ -19,6 +19,9 @@ import type {
   QueuedEmailState,
   RecipientKind,
 } from "@admin/services/emailActivityApi";
+import type { EmailRule } from "@admin/services/emailProviderApi";
+
+import { LOG_PROVIDER_TYPE } from "../sending/setup-copy";
 
 /** One row of the list: a delivery of a send that was not queued, or a queued email. */
 export interface ActivityRow {
@@ -219,9 +222,31 @@ export function dueText(due: Date | null, now: Date, attempt: string): string {
     : `${attempt} overdue by ${spanText(-ms)}`;
 }
 
-/** The row's "what happened" line. */
-export function whatHappened(row: ActivityRow, now: Date): WhatHappened {
+/** The environments a site can be in, as the email rule names them. */
+type SiteEnvironment = EmailRule["environment"];
+
+/**
+ * What a row the log took says: written to the log, not sent, naming the
+ * site whose environment writes every email there ("(local site)"). A
+ * production site's log took it only for want of a provider, so it names no
+ * site.
+ */
+function writtenToLog(environment: SiteEnvironment | undefined): string {
+  return environment === undefined || environment === "production"
+    ? "Written to the log"
+    : `Written to the log (${environment} site)`;
+}
+
+/** The row's "what happened" line, on a site in `environment` where known. */
+export function whatHappened(
+  row: ActivityRow,
+  now: Date,
+  environment?: SiteEnvironment
+): WhatHappened {
   const failure = row.failureReason ?? undefined;
+  if (row.status === "sent" && row.provider?.type === LOG_PROVIDER_TYPE) {
+    return { title: writtenToLog(environment) };
+  }
   if (row.source === "delivery") {
     return row.status === "sent"
       ? { title: "Sent" }

@@ -119,6 +119,9 @@ function assertPluginKind(plugin: string, kind: AnyPluginNoticeKind): void {
   // Before the rules every kind is held to, which would answer an email that
   // always goes with "say why" and a check on an alert with nothing at all.
   assertNoCoreOnlyPower(plugin, kind);
+  // Before them too: the rules would refuse "at once" for any kind that is
+  // not critical, where a plugin's author needs the plugin's own reason.
+  assertPluginEmailTiming(plugin, kind);
   // The rules every kind is held to, core's included: the key's shape, an
   // intent that exists, a label, and `resolve` on alerts alone.
   const problem = noticeKindProblem(kind);
@@ -201,6 +204,30 @@ function assertNoCoreOnlyPower(
 }
 
 /**
+ * Refuse an email timing other than "if unread after 1 hour" on a plugin's
+ * kind.
+ */
+function assertPluginEmailTiming(
+  plugin: string,
+  kind: AnyPluginNoticeKind
+): void {
+  // Core sends a plugin's item an hour after it if it is still unread, as it
+  // waits for the reader of its own "if unread" kinds. It sends nothing at
+  // once: that is for critical alerts and emails nobody can turn off, which a
+  // plugin's kind never is. Hourly and daily summaries stay a choice for
+  // core's own kinds, so a plugin cannot make core batch a person's email.
+  const timing: unknown = kind.channels?.emailTiming;
+  if (timing !== undefined && timing !== "ifUnread") {
+    throw refused(
+      plugin,
+      kind,
+      "plugin-notice-kind-email-timing",
+      `sets its email timing to ${JSON.stringify(timing)}, where a plugin's kind is emailed only if unread after an hour ("ifUnread")`
+    );
+  }
+}
+
+/**
  * How a plugin's kind reaches people, for `assertPluginKind`: an email timing
  * core keeps for a plugin's item, and an audience always.
  */
@@ -214,19 +241,6 @@ function assertReachesPeople(plugin: string, kind: AnyPluginNoticeKind): void {
       kind,
       "plugin-notice-kind-site-email",
       "declares a site email switch, which only core's kinds report: a plugin's item is sent by core, by the person's own Email setting"
-    );
-  }
-  // Core sends a plugin's item an hour after it if it is still unread; it
-  // sends nothing at once, which is for critical alerts, and no hourly or
-  // daily summaries yet. A kind saying otherwise would be shown to people
-  // with an email timing nothing keeps.
-  const timing: unknown = kind.channels?.emailTiming;
-  if (timing !== undefined && timing !== "ifUnread") {
-    throw refused(
-      plugin,
-      kind,
-      "plugin-notice-kind-email-timing",
-      `sets its email timing to ${JSON.stringify(timing)}, where a plugin's kind is emailed only if unread after an hour ("ifUnread")`
     );
   }
   const audience: unknown = kind.audience;

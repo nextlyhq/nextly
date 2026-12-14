@@ -51,7 +51,9 @@ const PRELOAD = pathToFileURL(
   )
 ).href;
 
-const DEBUG_PREFIX = "nextly usage data (debug, not sent): ";
+/** The start of each line debug mode prints, whichever project it names. */
+const DEBUG_PREFIX =
+  /^nextly usage data \(debug, not sent, project (?:test|production)\): /;
 
 /** The base properties every CLI event carries, beside its own. */
 const BASE = [
@@ -177,10 +179,12 @@ function run(
 function printedEvents(stderr: string): Record<string, unknown>[] {
   return stderr
     .split("\n")
-    .filter(line => line.startsWith(`${DEBUG_PREFIX}command_run `))
+    .filter(line => DEBUG_PREFIX.test(line))
+    .map(line => line.replace(DEBUG_PREFIX, ""))
+    .filter(event => event.startsWith("command_run "))
     .map(
-      line =>
-        JSON.parse(line.slice(`${DEBUG_PREFIX}command_run `.length)) as Record<
+      event =>
+        JSON.parse(event.slice("command_run ".length)) as Record<
           string,
           unknown
         >
@@ -276,6 +280,12 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+// A test can only send Ctrl+C where the platform has POSIX signals. On
+// Windows, Node's `child.kill("SIGINT")` ends the child at once with no exit
+// code, and a real Ctrl+C comes from the console, which a test cannot
+// produce; those cases run on Linux and macOS.
+const CAN_SEND_CTRL_C = process.platform !== "win32";
+
 describe("the event's name, and what it never carries", () => {
   it(
     "names a command as registered, carries only the catalog's properties, and no flag",
@@ -351,7 +361,7 @@ describe("the event's name, and what it never carries", () => {
       for (const { result } of runs) {
         const line = result.stderr
           .split("\n")
-          .find(each => each.startsWith(DEBUG_PREFIX));
+          .find(each => DEBUG_PREFIX.test(each));
         expect(line).not.toContain(MARKER);
       }
     },
@@ -426,7 +436,7 @@ describe("the exit code", () => {
     NEXTLY_RUN_TIMEOUT
   );
 
-  it(
+  it.skipIf(!CAN_SEND_CTRL_C)(
     "130 for Ctrl+C",
     async () => {
       const { event, result } = await debugRun(
@@ -554,7 +564,7 @@ describe("a run that prints only its errors", () => {
 });
 
 describe("a command that runs until it is stopped", () => {
-  it(
+  it.skipIf(!CAN_SEND_CTRL_C)(
     "sends its event when it starts, without an exit code, and nothing when stopped",
     async () => {
       const { event, result } = await debugRun(
@@ -577,14 +587,18 @@ describe("every ending sends before the process is gone", () => {
     await receiver.close();
   });
 
-  it.each([
-    ["a command's own process.exit", ["exit-with", "1"], {}, 1],
-    ["ending on its own", ["end-with", "0"], {}, 0],
-    ["a thrown failure", ["throw"], {}, 1],
-    ["a refusal of the words typed", ["migrat"], { entry: NEXTLY }, 1],
-    ["a stopped command's exit", ["stopped"], {}, 130],
-    ["Ctrl+C", ["wait"], { interruptOn: "fixture: running" }, 130],
-  ] as const)(
+  it.each(
+    (
+      [
+        ["a command's own process.exit", ["exit-with", "1"], {}, 1],
+        ["ending on its own", ["end-with", "0"], {}, 0],
+        ["a thrown failure", ["throw"], {}, 1],
+        ["a refusal of the words typed", ["migrat"], { entry: NEXTLY }, 1],
+        ["a stopped command's exit", ["stopped"], {}, 130],
+        ["Ctrl+C", ["wait"], { interruptOn: "fixture: running" }, 130],
+      ] as const
+    ).filter(([name]) => CAN_SEND_CTRL_C || name !== "Ctrl+C")
+  )(
     "%s",
     async (_name, args, options, code) => {
       receiver = await startReceiver();
@@ -644,7 +658,7 @@ describe("a command that runs until it is stopped, sending", () => {
     await receiver.close();
   });
 
-  it(
+  it.skipIf(!CAN_SEND_CTRL_C)(
     "has sent its event before it runs, so stopping it leaves no send half done",
     async () => {
       receiver = await startReceiver();
@@ -664,7 +678,7 @@ describe("a command that runs until it is stopped, sending", () => {
     NEXTLY_RUN_TIMEOUT
   );
 
-  it(
+  it.skipIf(!CAN_SEND_CTRL_C)(
     "still runs when its event cannot get through, and never sends it twice",
     async () => {
       receiver = await startReceiver(false, true);
@@ -806,7 +820,7 @@ describe("the notice", () => {
       expect(first.stdout).not.toContain("Anonymous usage data");
       const lines = first.stderr.split("\n");
       const notice = lines.indexOf("Anonymous usage data");
-      const event = lines.findIndex(line => line.startsWith(DEBUG_PREFIX));
+      const event = lines.findIndex(line => DEBUG_PREFIX.test(line));
       expect(notice, first.stderr).toBeGreaterThanOrEqual(0);
       expect(event).toBeGreaterThan(notice);
       expect(

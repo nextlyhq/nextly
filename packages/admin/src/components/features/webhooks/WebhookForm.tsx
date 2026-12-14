@@ -24,7 +24,13 @@ import {
 } from "@nextlyhq/ui";
 import type React from "react";
 import { useEffect, useRef } from "react";
-import { Controller, useFieldArray, useForm } from "react-hook-form";
+import {
+  Controller,
+  useFieldArray,
+  useForm,
+  type Control,
+  type UseFormReturn,
+} from "react-hook-form";
 
 import {
   SettingsRowGroup,
@@ -66,14 +72,20 @@ function unavailableToChange(
     .map(choice => choice.type);
 }
 
+/** What "Send from this staging site" says first, to everyone. */
+const STAGING_SWITCH_LEAD =
+  "This is a staging site: it sends this webhook's deliveries only while this is on.";
+
 const EMPTY_VALUES: WebhookFormValues = {
   name: "",
   url: "",
+  hasSavedUrl: false,
   allEvents: false,
   eventTypes: [],
   headers: [],
   clearExistingHeaders: false,
   enabled: true,
+  sendFromStaging: null,
 };
 
 export interface WebhookFormProps {
@@ -89,6 +101,20 @@ export interface WebhookFormProps {
   /** Names of headers already configured (values are hidden), shown read-only. */
   existingHeaderNames?: string[];
   /**
+   * On edit: the saved address's start (scheme, host, start of path). The
+   * address itself is never sent back, so the field starts empty and a typed
+   * address replaces it.
+   */
+  savedUrlPrefix?: string;
+  /**
+   * Whether the person may change "Send from this staging site", which the
+   * form shows only where its values carry the switch (`sendFromStaging` not
+   * `null`: on edit, on a staging site). Changing it asks the settings
+   * permission as well as the webhook's, so without both it is shown, off
+   * to the touch, saying who can.
+   */
+  canChangeStagingSwitch?: boolean;
+  /**
    * Save the values. It may answer with a promise of the values the endpoint
    * holds once saved, or `null` when nothing was saved: the form then resets
    * to them, so a save that keeps the page open leaves nothing unsaved.
@@ -101,11 +127,89 @@ export interface WebhookFormProps {
   pendingLabel: string;
 }
 
+/**
+ * "Send from this staging site", where the endpoint as read carries the
+ * switch (`stored` not `null`): only a staging site's read does, so a new
+ * endpoint and a local or production site's show none. Off to the touch for
+ * a person who may not change settings, and saying who can.
+ */
+function StagingSwitchField({
+  control,
+  stored,
+  canChange,
+  isPending,
+}: {
+  control: Control<WebhookFormValues>;
+  stored: boolean | null | undefined;
+  canChange: boolean;
+  isPending: boolean;
+}): React.ReactElement | null {
+  if (stored === undefined || stored === null) return null;
+  const who = canChange
+    ? "While off, each one is recorded as not sent."
+    : "Only people who may change settings can switch it.";
+  return (
+    <FormField
+      control={control}
+      name="sendFromStaging"
+      render={({ field, fieldState }) => (
+        <FieldShell
+          label="Send from this staging site"
+          description={`${STAGING_SWITCH_LEAD} ${who}`}
+          error={fieldState.error?.message}
+        >
+          <Switch
+            checked={field.value === true}
+            onCheckedChange={field.onChange}
+            disabled={isPending || !canChange}
+          />
+        </FieldShell>
+      )}
+    />
+  );
+}
+
+/**
+ * A switch's stored value, as the page last read it, followed, value and
+ * default alike, when something else on the page changes it, so every other
+ * unsaved edit stays and a save sends the switch only where the person moved
+ * it from what the page last read:
+ *
+ * - Enabled, when Enable in the endpoint's notice turns the endpoint on;
+ * - "Send from this staging site", when that read-back brings another
+ *   person's change, which a rename must not undo. A person who had switched
+ *   it here loses nothing: a switch has two values, so a read that moved it
+ *   moved it to theirs.
+ *
+ * Answers the value as last read.
+ */
+function useSwitchFollowsStored(
+  form: UseFormReturn<WebhookFormValues>,
+  defaultValues: WebhookFormValues | undefined,
+  name: "enabled" | "sendFromStaging"
+): boolean | null | undefined {
+  const stored = defaultValues?.[name];
+  const seen = useRef(stored);
+  useEffect(() => {
+    if (stored === undefined || stored === seen.current) return;
+    seen.current = stored;
+    // Each field by its own name, so its value keeps its own type.
+    if (name === "sendFromStaging") {
+      form.resetField("sendFromStaging", { defaultValue: stored });
+    } else if (stored !== null) {
+      form.resetField("enabled", { defaultValue: stored });
+    }
+  }, [form, name, stored]);
+  return stored;
+}
+
 export const WebhookForm: React.FC<WebhookFormProps> = ({
   defaultValues,
   eventTypes,
   eventTypesFailed = false,
   existingHeaderNames,
+  savedUrlPrefix,
+  canChangeStagingSwitch = false,
   onSubmit,
   isPending,
   submitLabel,
@@ -116,18 +220,13 @@ export const WebhookForm: React.FC<WebhookFormProps> = ({
     defaultValues: defaultValues ?? EMPTY_VALUES,
   });
 
-  // The endpoint's stored Enabled, as the page last read it. When something
-  // else on the page changes it (Enable in the endpoint's notice), only this
-  // field follows, value and default alike, so every other unsaved edit stays.
-  const storedEnabled = defaultValues?.enabled;
-  const seenEnabled = useRef(storedEnabled);
-  useEffect(() => {
-    if (storedEnabled === undefined || storedEnabled === seenEnabled.current) {
-      return;
-    }
-    seenEnabled.current = storedEnabled;
-    form.resetField("enabled", { defaultValue: storedEnabled });
-  }, [form, storedEnabled]);
+  // Each switch follows its stored value when the page reads it again.
+  useSwitchFollowsStored(form, defaultValues, "enabled");
+  const storedStagingSwitch = useSwitchFollowsStored(
+    form,
+    defaultValues,
+    "sendFromStaging"
+  );
 
   const headers = useFieldArray({ control: form.control, name: "headers" });
   const allEvents = form.watch("allEvents");
@@ -205,11 +304,22 @@ export const WebhookForm: React.FC<WebhookFormProps> = ({
             render={({ field, fieldState }) => (
               <FieldShell
                 label="Payload URL"
-                description="The HTTPS endpoint that receives signed events."
+                description={
+                  // On edit the saved address is named by its start only: it
+                  // is stored encrypted and never sent back, as a credential
+                  // field here never shows its value.
+                  savedUrlPrefix === undefined
+                    ? "The HTTPS endpoint that receives signed events."
+                    : `Saved address: ${savedUrlPrefix}… It is stored encrypted, so only its start is shown. Enter a new address to replace it.`
+                }
                 error={fieldState.error?.message}
               >
                 <Input
-                  placeholder="https://example.com/webhooks"
+                  placeholder={
+                    savedUrlPrefix === undefined
+                      ? "https://example.com/webhooks"
+                      : "Leave empty to keep the saved address"
+                  }
                   inputMode="url"
                   disabled={isPending}
                   {...field}
@@ -234,6 +344,13 @@ export const WebhookForm: React.FC<WebhookFormProps> = ({
                 />
               </FieldShell>
             )}
+          />
+
+          <StagingSwitchField
+            control={form.control}
+            stored={storedStagingSwitch}
+            canChange={canChangeStagingSwitch}
+            isPending={isPending}
           />
         </SettingsSection>
 

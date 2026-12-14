@@ -246,7 +246,13 @@ async function rowsOf(
         r.scopeKind === scope.kind &&
         r.scopeSlug === scope.slug
     )
-    .sort((a, b) => a.partState.localeCompare(b.partState) * -1);
+    // A whole order, by part state and then by path: a select names no
+    // order, and MySQL hands rows of one part state back in any order.
+    .sort(
+      (a, b) =>
+        b.partState.localeCompare(a.partState) ||
+        a.fieldPath.localeCompare(b.fieldPath)
+    );
   for (const row of mine) {
     (out[row.locale] ??= []).push({
       locale: row.locale,

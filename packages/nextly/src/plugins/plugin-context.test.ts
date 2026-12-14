@@ -7,6 +7,7 @@ import { clearActiveExtensionSchema } from "../domains/schema/extension/build-ex
 import { col, defineTable } from "../domains/schema/extension/dsl";
 import { compileAndPublishExtensionSchema } from "../domains/schema/extension/publish";
 import { clearNoticeKindsForTests } from "../domains/notices/notice-kinds";
+import { publishRegistrationMode } from "../di/registration-mode";
 import { NextlyError } from "../errors/nextly-error";
 import { EventBus } from "../events/event-bus";
 
@@ -122,6 +123,20 @@ function makeCtx(
   );
   return { ctx, db, logger, collections, email, built, adapter };
 }
+
+describe("ctx.startMode", () => {
+  afterEach(() => publishRegistrationMode("full"));
+
+  it("says a plan-only start is one, so a plugin's init can skip its writes", () => {
+    publishRegistrationMode("plan-only");
+    expect(makeCtx().ctx.startMode).toBe("plan-only");
+  });
+
+  it("is full for any other start (the control)", () => {
+    publishRegistrationMode("full");
+    expect(makeCtx().ctx.startMode).toBe("full");
+  });
+});
 
 describe("ctx.security.webhooks", () => {
   it("verifies an inbound webhook on the plugin's context", async () => {

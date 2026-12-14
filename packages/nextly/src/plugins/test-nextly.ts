@@ -469,6 +469,7 @@ function snapshotEnv(): () => void {
   const previousUrl = process.env.DATABASE_URL;
   const previousDialect = process.env.DB_DIALECT;
   const previousSecret = process.env.NEXTLY_SECRET;
+  const previousEnvironment = process.env.NEXTLY_ENV;
   // One-shot. `destroy()` may be called more than once, and a repeat must not
   // reapply a snapshot that has already been honoured — by then the values it
   // holds are stale, and whatever set the environment since (the next test's
@@ -484,6 +485,8 @@ function snapshotEnv(): () => void {
     else process.env.DB_DIALECT = previousDialect;
     if (previousSecret === undefined) delete process.env.NEXTLY_SECRET;
     else process.env.NEXTLY_SECRET = previousSecret;
+    if (previousEnvironment === undefined) delete process.env.NEXTLY_ENV;
+    else process.env.NEXTLY_ENV = previousEnvironment;
     _resetEnvCache();
   };
 }
@@ -495,6 +498,18 @@ function snapshotEnv(): () => void {
  */
 function giveTestSecret(): void {
   process.env.NEXTLY_SECRET ??= randomBytes(32).toString("hex");
+}
+
+/**
+ * The environment of a booted instance's site: production, unless the test
+ * names another in `NEXTLY_ENV` before the boot. The environment decides what
+ * a site sends (a local site writes its email to the log), and where the
+ * database is would otherwise decide it per dialect: a database on this
+ * machine makes a site local, and in-memory SQLite, which has no address,
+ * production. Put back by the instance's environment snapshot.
+ */
+function giveTestEnvironment(): void {
+  process.env.NEXTLY_ENV ??= "production";
 }
 
 /**
@@ -654,6 +669,7 @@ async function provisionDatabase(
     process.env.DATABASE_URL = serverUrl;
     process.env.DB_DIALECT = dialect;
     giveTestSecret();
+    giveTestEnvironment();
     // Everything that reads the dialect through the `env` proxy — the boolean
     // conversion in `toDialectBool`, the schema services' fallback — would
     // otherwise answer for whichever dialect booted first in this process.
@@ -917,6 +933,7 @@ async function defaultSqliteAdapter(
   // needs no DATABASE_URL, and production-only checks are skipped under test.
   process.env.DB_DIALECT = "sqlite";
   giveTestSecret();
+  giveTestEnvironment();
   // Same reason as the provisioned path: a previous boot on another dialect
   // would otherwise still be the one this process's `env` reports.
   _resetEnvCache();

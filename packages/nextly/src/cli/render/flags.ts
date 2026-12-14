@@ -4,7 +4,9 @@
  * the run goes on in the background, `--fields` on every list and get, `--limit`, `--after` and
  * `--all` on every list, `--locale` where the operation reads or writes content, and `--reveal`
  * where it can print a secret. A command whose operation declares none of these takes none of
- * them but `--json`, so an unknown flag is refused rather than ignored.
+ * them but `--json`, so an unknown flag is refused rather than ignored. The flags that carry the
+ * operation's own input, `--data` and a flag per field, come from its input schema
+ * (`input-flags.ts`).
  *
  * `--sudo`, `--accept <plan>` and `--force` are never among them: a run needing more rights asks
  * for them, a plan is accepted by its approval, and a destructive run takes its own consent.
@@ -17,11 +19,17 @@ import { InvalidArgumentError, type Command } from "commander";
 import type { OperationDefinition } from "../../operations/definition";
 import { withDryRun } from "../dry-run";
 
-/** What an operation declares that decides its command's flags. */
+import { addInputFlags } from "./input-flags";
+
+/**
+ * What an operation declares that decides its command's flags: its input schema, where given,
+ * decides the flags that carry its own input (`input-flags.ts`).
+ */
 export type FlaggedOperation = Pick<
   OperationDefinition,
   "command" | "dryRun" | "long" | "printsSecret" | "content"
->;
+> &
+  Partial<Pick<OperationDefinition, "input">>;
 
 /** The help line each flag carries on every command that takes it. */
 export const FLAG_HELP = Object.freeze({
@@ -70,4 +78,6 @@ export function addOperationFlags(
   if (operation.printsSecret === true) {
     command.option("--reveal", FLAG_HELP.reveal);
   }
+  // Last, so a field of the input never takes a flag declared above.
+  addInputFlags(command, operation);
 }

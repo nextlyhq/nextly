@@ -63,14 +63,17 @@ vi.mock("@admin/lib/navigation", async importOriginal => ({
   navigateTo,
 }));
 
-const OLD_URL = "https://pos.example.com/hooks";
+/** The saved address's start, as the server names it; never the address. */
+const OLD_PREFIX = "https://pos.example.com/";
 const FIXED_URL = "https://pos.example.com/hooks/v2";
+/** The server's name for FIXED_URL once saved: scheme, host, start of path. */
+const FIXED_PREFIX = "https://pos.example.com/hooks/";
 
 /** Disabled by the site a day into a run of failures, 14 events missed. */
 const DISABLED: WebhookEndpointSummary = {
   id: "wh_1",
   name: "Stock sync",
-  url: OLD_URL,
+  urlPrefix: OLD_PREFIX,
   enabled: false,
   eventTypes: ["entry.created"],
   headers: null,
@@ -98,7 +101,7 @@ function current(): WebhookEndpointSummary {
 /** The Payload URL field. */
 function urlField(): HTMLInputElement {
   return screen.getByPlaceholderText(
-    "https://example.com/webhooks"
+    "Leave empty to keep the saved address"
   ) as HTMLInputElement;
 }
 
@@ -122,7 +125,7 @@ beforeEach(() => {
       const enabling = input.enabled === true && !before.enabled;
       server.endpoint = {
         ...before,
-        ...(input.url !== undefined ? { url: input.url } : {}),
+        ...(input.url !== undefined ? { urlPrefix: FIXED_PREFIX } : {}),
         enabled: input.enabled ?? before.enabled,
         switchedOff:
           enabling && before.switchedOff
@@ -181,11 +184,22 @@ describe("a save that keeps the page open", () => {
     await screen.findByRole("status", {
       name: "Enabled. Resend the 14 missed events?",
     });
+    // What Save sent: the typed address itself, which the server seals; the
+    // prefix the page then shows is the server's answer, not the request.
+    expect(api.updateWebhook).toHaveBeenCalledWith(
+      "wh_1",
+      expect.objectContaining({ url: FIXED_URL, enabled: true })
+    );
     expect(navigateTo).not.toHaveBeenCalled();
     await waitFor(() =>
       expect(screen.queryByText("You have unsaved changes")).toBeNull()
     );
-    expect(urlField().value).toBe(FIXED_URL);
+    // Saved: the field empties again, and the new address is named by its
+    // start, as the server answers with it.
+    expect(urlField().value).toBe("");
+    expect(
+      screen.getByText(new RegExp(`Saved address: ${FIXED_PREFIX}…`))
+    ).toBeTruthy();
     expect(enabledSwitch().getAttribute("aria-checked")).toBe("true");
   });
 });

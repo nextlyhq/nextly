@@ -11,7 +11,7 @@ import { MACHINE_ID, SITE_ID, recordingFetch } from "./usage-helpers.js";
 
 // Every event carries its source, the catalog's version and the Nextly
 // version; an installer or CLI event also says who ran it and on what; a site
-// event says the site's role. All of them are the session's to add: a caller
+// event says the site's environment. All of them are the session's to add: a caller
 // cannot set or change them.
 
 interface Sent {
@@ -100,7 +100,7 @@ describe("base properties", () => {
     const session = openSiteUsage({
       nextlyVersion: "0.0.2-alpha.81",
       siteId: SITE_ID,
-      role: "staging",
+      environment: "staging",
       switchOn: true,
       env: {},
       fetch: recorder.fetch,
@@ -122,7 +122,7 @@ describe("base properties", () => {
       source: "site",
       catalog_version: CATALOG_VERSION,
       nextly_version: "0.0.2-alpha.81",
-      role: "staging",
+      environment: "staging",
       distinct_id: SITE_ID,
       $process_person_profile: false,
       $geoip_disable: true,
@@ -134,5 +134,45 @@ describe("base properties", () => {
       agent: "codex",
       heard_from: "not_asked",
     });
+  });
+
+  // Version 3 named a site's role, a preview among them; a preview is now a
+  // staging site, and an environment off the list, from plain JavaScript or
+  // an older caller, sends nothing rather than a value the ingest refuses.
+  it.each(["preview", "development", ""])(
+    "a site event with the environment %j is dropped",
+    async environment => {
+      const recorder = recordingFetch();
+      const session = openSiteUsage({
+        nextlyVersion: "0.0.2-alpha.81",
+        siteId: SITE_ID,
+        environment: environment as unknown as "staging",
+        switchOn: true,
+        env: {},
+        fetch: recorder.fetch,
+      });
+      session.capture("first_page_published", {});
+      await session.flush();
+      expect(recorder.calls).toHaveLength(0);
+    }
+  );
+
+  it("a site event names its environment, never a role", async () => {
+    const recorder = recordingFetch();
+    const session = openSiteUsage({
+      nextlyVersion: "0.0.2-alpha.81",
+      siteId: SITE_ID,
+      environment: "production",
+      switchOn: true,
+      env: {},
+      fetch: recorder.fetch,
+    });
+    session.capture("first_collection_created", {
+      role: "production",
+    } as unknown as Record<string, never>);
+    await session.flush();
+    const [sent] = (recorder.calls[0]?.body as { batch: Sent[] }).batch;
+    expect(sent?.properties).toMatchObject({ environment: "production" });
+    expect(sent?.properties).not.toHaveProperty("role");
   });
 });

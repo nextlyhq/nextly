@@ -28,6 +28,7 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
+import { SITE_NOTICE_VERSION } from "@nextlyhq/telemetry";
 import {
   afterAll,
   afterEach,
@@ -285,8 +286,14 @@ for (const dialect of getConfiguredTestDialects()) {
       _resetEnvCache();
     });
 
-    it("owes no one anything on this release, which sends nothing from a site", async () => {
+    it("owes each person this release's version, as this release sends a site's usage data", async () => {
       inForce.version = "release";
+      expect(await owed(a.headers)).toBe(SITE_NOTICE_VERSION);
+      expect(await owed(b.headers)).toBe(SITE_NOTICE_VERSION);
+    });
+
+    it("owes no one anything while no version is in force", async () => {
+      inForce.version = 0;
       expect(await owed(a.headers)).toBeNull();
       expect(await owed(b.headers)).toBeNull();
       // A dismissal of a version not in force is refused and stores nothing.

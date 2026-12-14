@@ -7,6 +7,7 @@
  * Which version is in force is set per case by mocking the one module that
  * answers it; the case for this release's own gate runs it unmocked.
  */
+import { SITE_NOTICE_VERSION } from "@nextlyhq/telemetry";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { recordUsageIdentity } from "../at-start";
@@ -61,21 +62,34 @@ describe("the notice baseline at a site's first start", () => {
   });
 
   it("keeps none, and asks nothing of the administrators, once the site ID exists", async () => {
-    const meta = fakeMeta({ [USAGE_META_KEYS.siteId]: "a".repeat(32) });
+    // The milestones' record started too, which would ask on its own.
+    const meta = fakeMeta({
+      [USAGE_META_KEYS.siteId]: "a".repeat(32),
+      [USAGE_META_KEYS.milestones]: {},
+    });
     const hasAdministrator = vi.fn(async () => false);
     await recordUsageIdentity(meta, {}, hasAdministrator);
     expect(baselineOf(meta)).toBeUndefined();
     expect(hasAdministrator).not.toHaveBeenCalled();
   });
 
-  it("keeps none, and asks nothing of the administrators, on this release, which sends nothing", async () => {
+  it("keeps this release's version on a first start with no administrator, as this release sends", async () => {
     inForce.version = "release";
     const meta = fakeMeta();
-    const hasAdministrator = vi.fn(async () => false);
-    await recordUsageIdentity(meta, {}, hasAdministrator);
-    expect(baselineOf(meta)).toBeUndefined();
-    expect(hasAdministrator).not.toHaveBeenCalled();
+    await recordUsageIdentity(meta, {}, async () => false);
+    expect(baselineOf(meta)).toBe(SITE_NOTICE_VERSION);
     expect(meta.rows.has(USAGE_META_KEYS.siteId)).toBe(true);
+  });
+
+  it("starts no milestone record under a test run, and still makes the site ID", async () => {
+    const meta = fakeMeta();
+    await recordUsageIdentity(meta, { CI: "1" }, async () => false);
+    expect(meta.rows.has(USAGE_META_KEYS.milestones)).toBe(false);
+    expect(meta.rows.has(USAGE_META_KEYS.siteId)).toBe(true);
+    // The control: the same start outside a test run starts it.
+    const other = fakeMeta();
+    await recordUsageIdentity(other, {}, async () => false);
+    expect(other.rows.has(USAGE_META_KEYS.milestones)).toBe(true);
   });
 
   it("still makes the site ID when the administrator question fails, keeping no baseline", async () => {

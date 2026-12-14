@@ -39,6 +39,8 @@ import {
   type NoticesWriter,
 } from "../notices-service";
 
+import { SENDING_MAILER, sendEmailFrom } from "./fixtures/sending-site";
+
 let current: TestNextly | undefined;
 
 afterEach(async () => {
@@ -217,12 +219,22 @@ const POSTS = defineCollection({
   fields: [text({ name: "title" })],
 });
 
-/** The instance and its people; the first account made is its super admin. */
+/**
+ * The instance and its people; the first account made is its super admin.
+ * With `sendsEmail`, a default mail provider is set up, so the site sends
+ * email; without it, none is.
+ */
 async function boot(
   dialect: TestDialect,
-  names: readonly string[] = ["alice", "bob", "carol"]
+  names: readonly string[] = ["alice", "bob", "carol"],
+  { sendsEmail = false }: { sendsEmail?: boolean } = {}
 ): Promise<{ notices: NoticesService; people: Record<string, string> }> {
-  current = await createTestNextly({ dialect, collections: [POSTS] });
+  current = await createTestNextly({
+    dialect,
+    collections: [POSTS],
+    ...(sendsEmail ? { plugins: [SENDING_MAILER] } : {}),
+  });
+  if (sendsEmail) await sendEmailFrom(current);
   const nextly = current.nextly as unknown as {
     users: {
       create: (a: { data: Record<string, unknown> }) => Promise<{
@@ -375,7 +387,11 @@ describe.each(getConfiguredTestDialects())("Inbox alerts (%s)", dialect => {
     // Alice is not the super admin made first: a kind that is critical and
     // never emailed (the site's email not sending) stays in the app for
     // whoever receives it, so she must receive none for every kind to be off.
-    const { notices, people } = await boot(dialect, ["admin", "alice"]);
+    // The site sends email: where it cannot, every critical kind stays in
+    // the app, and she could not turn them off.
+    const { notices, people } = await boot(dialect, ["admin", "alice"], {
+      sendsEmail: true,
+    });
     const alice = people.alice!;
     const alert = await notices.record({
       kind: broken,
@@ -507,6 +523,7 @@ describe.each(getConfiguredTestDialects())("Inbox alerts (%s)", dialect => {
     // changed repeat committed just then would, the moment Done writes.
     const base = current!.adapter as unknown as NoticesDb;
     const reopening = (tx: NoticesWriter): NoticesWriter => ({
+      insert: tx.insert.bind(tx),
       upsert: tx.upsert.bind(tx),
       select: tx.select.bind(tx),
       updateCount: async (table, data, where) => {

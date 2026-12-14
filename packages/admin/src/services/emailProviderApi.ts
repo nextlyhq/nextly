@@ -217,6 +217,11 @@ export interface TestProviderResult {
    * only when a message was dispatched.
    */
   to?: string;
+  /**
+   * The email rule of the site's environment the test followed, where it
+   * sends otherwise than as addressed: the log, or the catch-all address.
+   */
+  rule?: EmailRule;
 }
 
 /**
@@ -230,6 +235,23 @@ export interface CheckProviderResult {
   setup?: EmailSetupCategory;
 }
 
+/**
+ * Where the site's email goes by its environment: as addressed (`normal`),
+ * written to the log, or to the one catch-all address, the admin's "test
+ * inbox". Restated from the server's `EmailRule`, which no public entry
+ * exports.
+ */
+export type EmailRule =
+  | {
+      environment: "local" | "staging" | "production";
+      route: "normal" | "log";
+    }
+  | {
+      environment: "local" | "staging" | "production";
+      route: "catch-all";
+      address: string;
+    };
+
 /** How email goes out when no provider is chosen. */
 export interface SendingSettings {
   /** The default From address set in the site's code, if any. */
@@ -238,6 +260,11 @@ export interface SendingSettings {
   codeProvider: { type: string; label: string } | null;
   /** Whether the server runs in development, where Log is meant. */
   development: boolean;
+  /**
+   * Where every email goes by the site's environment; null, or absent from
+   * an older server, where it can't be said.
+   */
+  rule?: EmailRule | null;
 }
 
 // ============================================================

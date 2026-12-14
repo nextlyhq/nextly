@@ -94,8 +94,20 @@ export const nextlyWebhooks = pgTable(
   {
     id: text("id").primaryKey(),
     name: varchar("name", { length: 255 }).notNull(),
+    // The target address, sealed with the site's main secret: it often carries
+    // the receiver's own key (Slack, Discord and Zapier links do).
     url: text("url").notNull(),
+    // Its scheme, host and at most its path's first word, for screens, alerts and logs;
+    // never the rest of the path, the query or the fragment. Empty only on a
+    // row written before addresses were sealed, until `nextly migrate` fills it.
+    urlPrefix: varchar("url_prefix", { length: 300 }),
     enabled: boolean("enabled").notNull().default(true),
+    // "Send from this staging site": whether a person switched this endpoint
+    // on for this staging site, whose webhooks are off one by one until they
+    // are. Off by default, so every row an installation already holds reads
+    // as off; a production site never sets it, so a copy of its database
+    // sends nothing from a staging site.
+    sendFromStaging: boolean("send_from_staging").notNull().default(false),
     // JSON array of subscribed event types.
     eventTypes: jsonb("event_types").notNull(),
     // Structured, versioned filter spec (collections, changedFields, ...).

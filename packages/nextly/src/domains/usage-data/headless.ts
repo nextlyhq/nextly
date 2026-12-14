@@ -20,6 +20,9 @@
  * @experimental
  */
 
+import type { MetaService } from "../meta/services/meta-service";
+
+import { keepMilestoneBaseline, recordMilestone } from "./milestones";
 import { usageSwitchStart } from "./switch";
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -43,4 +46,47 @@ export async function headlessUsageStart(input: {
   );
   const machineEnabled = input.machineEnabled ?? readMachineUsage().enabled;
   return !resolveToolsUsage({ env: input.env, machineEnabled }).personSaidNo;
+}
+
+/**
+ * Record the first administrator made headless as a milestone, once its
+ * account is made: `waiting` while the switch was stored on, for the site to
+ * send from its own server after its next request (as `not_asked`, since no
+ * screen asked), with who ran the command; `not-sent` while it was stored
+ * off, or where the command ran as a test run, never to be sent. The command itself sends nothing: what decides
+ * whether the site shares (its server's variables, whether it is held) is
+ * the site's to read when it runs.
+ *
+ * Records nothing where the milestone is in the record already. Where the
+ * record has not been started (no start or `nextly migrate` has run on this
+ * database yet), it is started first as a new site's, with nothing passed:
+ * the site is getting its first administrator now.
+ *
+ * @experimental
+ */
+export async function recordHeadlessFirstAdmin(
+  meta: Pick<MetaService, "getEntry" | "insertIfAbsent" | "compareAndSet">,
+  input: { enabled: boolean; env: Env; now?: Date }
+): Promise<void> {
+  const now = input.now ?? new Date();
+  const at = now.toISOString();
+  await keepMilestoneBaseline(meta, () => Promise.resolve([]), now);
+  const { detectAgent, siteTestRun } = await import("@nextlyhq/telemetry");
+  // Made by a test run (a test runner, or `CI`): never to be sent, as the
+  // site's own test runs never send. Recorded, so the site does not take it
+  // for a milestone still ahead of it.
+  if (!input.enabled || siteTestRun(input.env) !== null) {
+    await recordMilestone(meta, "admin_first_opened", {
+      at,
+      outcome: "not-sent",
+    });
+    return;
+  }
+  const by = detectAgent(input.env);
+  await recordMilestone(meta, "admin_first_opened", {
+    at,
+    outcome: "waiting",
+    runBy: by.run_by,
+    ...(by.agent ? { agent: by.agent } : {}),
+  });
 }

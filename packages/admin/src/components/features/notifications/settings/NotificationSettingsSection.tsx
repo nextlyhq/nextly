@@ -8,10 +8,12 @@
  * Each switch starts at the kind's default and saves at once, on the server,
  * for this person only; "Reset to defaults" puts every row back. Under Email,
  * how it is sent in words. A switch the person cannot change is shown locked,
- * with why: a critical kind keeps one way to reach them, and a kind that can
- * never be emailed is always in the app. Where the site has turned a kind's
+ * with why: a critical kind keeps one way to reach them, and always reaches
+ * their Inbox where the site sends no email; a kind that can never be
+ * emailed is always in the app. Where the site has turned a kind's
  * email off, the row says so, since the person's Email alone then sends
- * nothing.
+ * nothing. Where the site has no email sending set up at all, each kind's
+ * Email says so in place of its switch.
  *
  * Reached by its address, `/admin/account#notifications`, from the Inbox's
  * "Settings" and the Inbox page's "Notification settings".
@@ -27,7 +29,9 @@ import type { InboxTab } from "../notices-api";
 
 import {
   ALWAYS_IN_APP,
+  CRITICAL_NO_EMAIL_REASON,
   CRITICAL_REASON,
+  EMAIL_NOT_SET_UP,
   EMAIL_TIMING_WORDS,
   NEVER_EMAILED,
   neverEmailed,
@@ -78,7 +82,7 @@ export function NotificationSettingsSection(): JSX.Element {
       </p>
     );
   }
-  const rows = settings.data;
+  const { rows, emailSetUp } = settings.data;
   // Whether any choice is the person's own, even one a later default now
   // matches: Reset is what puts it back to following the defaults.
   const changed = rows.some(row => row.overridden);
@@ -105,6 +109,7 @@ export function NotificationSettingsSection(): JSX.Element {
             heading={heading}
             rows={group}
             resetting={resetting}
+            emailSetUp={emailSetUp}
           />
         );
       })}
@@ -114,6 +119,7 @@ export function NotificationSettingsSection(): JSX.Element {
           heading={heading}
           rows={group}
           resetting={resetting}
+          emailSetUp={emailSetUp}
           showTab
         />
       ))}
@@ -170,12 +176,15 @@ function SettingsGroup({
   heading,
   rows,
   resetting,
+  emailSetUp,
   showTab = false,
 }: {
   heading: string;
   rows: readonly NoticeSetting[];
   /** "Reset to defaults" is being saved: every row waits for it. */
   resetting: boolean;
+  /** The site can send email: without it, no row offers an Email switch. */
+  emailSetUp: boolean;
   /** Say beside each kind which tab it is listed in: a plugin's group mixes them. */
   showTab?: boolean;
 }): JSX.Element {
@@ -203,6 +212,7 @@ function SettingsGroup({
             key={row.kind}
             row={row}
             resetting={resetting}
+            emailSetUp={emailSetUp}
             showTab={showTab}
           />
         ))}
@@ -215,10 +225,12 @@ function SettingsGroup({
 function SettingRow({
   row,
   resetting,
+  emailSetUp,
   showTab,
 }: {
   row: NoticeSetting;
   resetting: boolean;
+  emailSetUp: boolean;
   showTab: boolean;
 }): JSX.Element {
   const shown = useShownSetting(row, resetting);
@@ -239,10 +251,10 @@ function SettingRow({
         ) : null}
       </th>
       <td className="py-3 pr-3">
-        <InAppCell row={row} shown={shown} />
+        <InAppCell row={row} shown={shown} emailSetUp={emailSetUp} />
       </td>
       <td className="py-3">
-        <EmailCell row={row} shown={shown} />
+        <EmailCell row={row} shown={shown} emailSetUp={emailSetUp} />
       </td>
     </tr>
   );
@@ -283,9 +295,11 @@ function useShownSetting(row: NoticeSetting, resetting: boolean): ShownSetting {
 function InAppCell({
   row,
   shown,
+  emailSetUp,
 }: {
   row: NoticeSetting;
   shown: ShownSetting;
+  emailSetUp: boolean;
 }): JSX.Element {
   const label = `${row.label}: In the app`;
   if (neverEmailed(row) && row.locked.inApp) {
@@ -295,24 +309,43 @@ function InAppCell({
     <SettingSwitch
       label={label}
       checked={shown.inApp}
+      // The server decides the lock; only its words are chosen here. Where
+      // the site sends no email, a critical kind is locked on for that
+      // reason, not because its Email is off.
       locked={row.locked.inApp}
+      reason={
+        row.critical && !emailSetUp ? CRITICAL_NO_EMAIL_REASON : CRITICAL_REASON
+      }
       saving={shown.saving}
       onChange={value => shown.save({ inApp: value })}
     />
   );
 }
 
-/** Email: a switch with how it is sent and the site's own say, or "can't". */
+/**
+ * Email: a switch with how it is sent and the site's own say, or "can't", or
+ * that the site sends no email at all.
+ */
 function EmailCell({
   row,
   shown,
+  emailSetUp,
 }: {
   row: NoticeSetting;
   shown: ShownSetting;
+  emailSetUp: boolean;
 }): JSX.Element {
   const label = `${row.label}: Email`;
   if (neverEmailed(row)) {
     return <LockedWord word={NEVER_EMAILED} label={label} />;
+  }
+  // No switch where the site cannot send email: one would save a choice that
+  // sends nothing. Plain words in each row's own cell, so the cell reads on
+  // its own under its column, as "can't email this one" does.
+  if (!emailSetUp) {
+    return (
+      <span className="text-xs text-muted-foreground">{EMAIL_NOT_SET_UP}</span>
+    );
   }
   const site = siteEmailWords(row);
   return (

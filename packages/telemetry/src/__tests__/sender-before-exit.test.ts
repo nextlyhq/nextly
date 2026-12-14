@@ -112,7 +112,8 @@ describe("sending before the process exits", () => {
     expect(bodies).toHaveLength(1);
     expect(bodies[0]?.at).toBeLessThanOrEqual(returned);
     expect(bodies[0]?.body).toMatchObject({
-      project: "production",
+      // An unreleased build's project (see build-stamp.test.ts).
+      project: "test",
       batch: [
         {
           event: "command_run",

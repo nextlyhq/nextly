@@ -930,9 +930,15 @@ function keepDeniedLiveOnlyRows(
  */
 export function rowPairing(
   from: readonly unknown[],
-  to: readonly unknown[]
+  to: readonly unknown[],
+  /**
+   * A row's identity: its own `id` ({@link rowId}) unless the caller pairs
+   * rows by another rule, as a restore pairs a list's rows by the key their
+   * translations are stored under.
+   */
+  keyOf: (row: unknown) => string | undefined = rowId
 ): (index: number) => number | undefined {
-  const byId = idIndex(to);
+  const byId = idIndex(to, keyOf);
   const byPosition = (index: number) => (index < to.length ? index : undefined);
   if (byId === undefined) return byPosition;
   // The rows another row names by id are that row's, in order: the first
@@ -945,7 +951,7 @@ export function rowPairing(
   const named = new Set<number>();
   const repeats = new Map<string, number>();
   const pairs = from.map(row => {
-    const id = rowId(row);
+    const id = keyOf(row);
     if (id === undefined) return undefined;
     const nth = repeats.get(id) ?? 0;
     repeats.set(id, nth + 1);
@@ -954,7 +960,7 @@ export function rowPairing(
     return at;
   });
   return index => {
-    if (rowId(from[index]) !== undefined) return pairs[index];
+    if (keyOf(from[index]) !== undefined) return pairs[index];
     const at = byPosition(index);
     return at === undefined || named.has(at) ? undefined : at;
   };
@@ -981,10 +987,13 @@ export function rowId(row: unknown): string | undefined {
  * rest, so an id-less row inserted among identified ones leaves them paired
  * by id.
  */
-function idIndex(rows: readonly unknown[]): Map<string, number[]> | undefined {
+function idIndex(
+  rows: readonly unknown[],
+  keyOf: (row: unknown) => string | undefined
+): Map<string, number[]> | undefined {
   const map = new Map<string, number[]>();
   for (const [index, row] of rows.entries()) {
-    const id = rowId(row);
+    const id = keyOf(row);
     if (id === undefined) continue;
     // Appended in place: a list repeating one id many times is copied once.
     const indices = map.get(id);
