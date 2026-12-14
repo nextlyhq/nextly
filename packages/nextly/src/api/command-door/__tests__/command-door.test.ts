@@ -687,14 +687,16 @@ describe("the command door's discovery document", () => {
       plugins: [
         {
           name: plugin,
-          // The plugin owns nothing its operation names.
-          owns: { collections: [], permissions: [] },
+          // The plugin declares the one permission its operation names, as a
+          // plugin must: the list refuses an operation naming one it doesn't own.
+          owns: { collections: [], permissions: ["read-stock"] },
           operations: [
             readOperation({
               id: "stock.count",
               command: ["stock", "count"],
               input: z.object({}),
               examples: [{ summary: "Count", input: {} }],
+              permission: { kind: "permission", name: "read-stock" },
               level: "read",
               long: true,
               source: { kind: "plugin", name: plugin },
