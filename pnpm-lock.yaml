@@ -206,7 +206,6 @@ overrides:
   '@next/swc-linux-x64-musl': ^16.5.1
   '@next/swc-win32-arm64-msvc': ^16.5.1
   '@next/swc-win32-x64-msvc': ^16.5.1
-  eslint-config-next: ^16.5.1
   vite: ^7.3.8
   flatted: ^3.4.2
   js-yaml: ^4.3.3

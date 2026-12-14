@@ -76,7 +76,6 @@ overrides:
   "@next/swc-linux-x64-musl": "^16.5.1"
   "@next/swc-win32-arm64-msvc": "^16.5.1"
   "@next/swc-win32-x64-msvc": "^16.5.1"
-  "eslint-config-next": "^16.5.1"
   # Vitest 5's bundler, held to 7.x. 7.3.8 is the first 7.x past
   # GHSA-p4f5-76q4-ffq7, remote code execution through a dev server reachable
   # beyond localhost; 7.3.7 was the first past GHSA-587h-7wmj-h5pm and the
