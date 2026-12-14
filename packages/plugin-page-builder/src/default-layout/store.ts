@@ -8,7 +8,12 @@
  *
  * @module default-layout/store
  */
-import type { PagePart, StoredSiteParts } from "@nextlyhq/blocks-engine";
+import {
+  PAGE_PARTS,
+  sitePartDefaults,
+  type PagePart,
+  type StoredSiteParts,
+} from "@nextlyhq/blocks-engine";
 import type { Nextly } from "nextly";
 
 import type { ActionBy } from "../component-actions-contract";
@@ -182,18 +187,17 @@ export async function writeLayoutSettings(
 /**
  * The site's defaults as one string, for a cached judgement that depends on
  * what pages following the site draw: the default set and each part's own
- * default. Any change to one changes the string.
+ * default, read by `sitePartDefaults`, the reading the page route draws from,
+ * so the string changes exactly when what a part's default names does.
  */
 export function defaultsFingerprint(settings: LayoutSettings): string {
-  const { parts } = settings;
-  const part = (
-    id: string | null | undefined,
-    none: boolean | null | undefined
-  ) => (none === true ? "none" : (id ?? ""));
+  const own = sitePartDefaults(settings.parts, null);
   return [
     `default:${settings.defaultLayout ?? ""}`,
-    `header:${part(parts.defaultHeader, parts.noDefaultHeader)}`,
-    `footer:${part(parts.defaultFooter, parts.noDefaultFooter)}`,
+    ...PAGE_PARTS.map(part => {
+      const chosen = own[part];
+      return `${part}:${chosen === null ? "" : chosen.kind === "none" ? "none" : chosen.id}`;
+    }),
   ].join("|");
 }
 

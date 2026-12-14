@@ -169,6 +169,20 @@ describe("defaultsFingerprint", () => {
     );
   });
 
+  it("reads each part as the rule does, so settings that draw the same give the same string", () => {
+    // A blank id names nothing, and an id behind a None draws nothing: the
+    // rule reads both as the bare choice, so no cached report goes stale
+    // over a difference no page shows.
+    expect(defaultsFingerprint(settings({ defaultHeader: "  " }))).toBe(
+      defaultsFingerprint(settings({}))
+    );
+    expect(
+      defaultsFingerprint(
+        settings({ noDefaultFooter: true, defaultFooter: "old-footer" })
+      )
+    ).toBe(defaultsFingerprint(settings({ noDefaultFooter: true })));
+  });
+
   it("tells None apart from a part that names nothing yet", () => {
     expect(defaultsFingerprint(settings({ noDefaultHeader: true }))).not.toBe(
       defaultsFingerprint(settings({}))
