@@ -59,10 +59,13 @@ import {
   Circle,
   Crop,
   Columns3,
+  Eye,
   EyeOff,
   Grid2x2,
   Minus,
   MoreHorizontal,
+  PanelRight,
+  PanelRightDashed,
   Play,
   Plus,
   RectangleHorizontal,
@@ -72,6 +75,7 @@ import {
   Strikethrough,
   Underline,
   WrapText,
+  X,
   createLucideIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -97,6 +101,45 @@ import {
 const Overline = createLucideIcon("overline", [
   ["path", { d: "M5 3h14", key: "line" }],
   ["circle", { cx: "12", cy: "14", r: "6", key: "letter" }],
+]);
+
+/**
+ * A border's line styles, each drawn as the line it makes across the icon:
+ * lucide draws no dashed, dotted or double line.
+ */
+const LineSolid = createLucideIcon("line-solid", [
+  ["path", { d: "M3 12h18", key: "line" }],
+]);
+const LineDashed = createLucideIcon("line-dashed", [
+  ["path", { d: "M3 12h4", key: "dash-1" }],
+  ["path", { d: "M10 12h4", key: "dash-2" }],
+  ["path", { d: "M17 12h4", key: "dash-3" }],
+]);
+const LineDotted = createLucideIcon("line-dotted", [
+  ["path", { d: "M4 12h.01", key: "dot-1" }],
+  ["path", { d: "M8 12h.01", key: "dot-2" }],
+  ["path", { d: "M12 12h.01", key: "dot-3" }],
+  ["path", { d: "M16 12h.01", key: "dot-4" }],
+  ["path", { d: "M20 12h.01", key: "dot-5" }],
+]);
+const LineDouble = createLucideIcon("line-double", [
+  ["path", { d: "M3 9h18", key: "line-1" }],
+  ["path", { d: "M3 15h18", key: "line-2" }],
+]);
+
+/**
+ * A size you set: a span between two stops, as a design tool draws a fixed
+ * width or height, across for a width and down for a height.
+ */
+export const FixedAcross: LucideIcon = createLucideIcon("fixed-across", [
+  ["path", { d: "M4 6v12", key: "start" }],
+  ["path", { d: "M20 6v12", key: "end" }],
+  ["path", { d: "M4 12h16", key: "span" }],
+]);
+export const FixedDown: LucideIcon = createLucideIcon("fixed-down", [
+  ["path", { d: "M6 4h12", key: "start" }],
+  ["path", { d: "M6 20h12", key: "end" }],
+  ["path", { d: "M12 4v16", key: "span" }],
 ]);
 
 /** The icons the mapping names, by their lucide export name. */
@@ -136,9 +179,16 @@ const ICONS: Readonly<Record<string, LucideIcon>> = {
   ChevronDown,
   Columns3,
   Crop,
+  Eye,
   EyeOff,
   Grid2x2,
+  LineDashed,
+  LineDotted,
+  LineDouble,
+  LineSolid,
   Minus,
+  PanelRight,
+  PanelRightDashed,
   Play,
   Plus,
   RectangleHorizontal,
@@ -149,6 +199,7 @@ const ICONS: Readonly<Record<string, LucideIcon>> = {
   Underline,
   Overline,
   WrapText,
+  X,
 };
 
 /**

@@ -271,11 +271,10 @@
 }
 
 /*
- * A background's size: Cover, Fit and Tile as one row of buttons across the
- * field's whole width, and under them the readout with "…" at its end for a
- * size written as CSS. Beside the buttons, "…" left the three words 30px
- * each at the default width and cut "Cover" to "Cov"; across the column they
- * read whole and start and end where every other control does.
+ * A background's size: Cover, Fit and Tile as one row of icons across the
+ * field's whole width, and under them the readout, the chosen size's name and
+ * what it does, with "…" at its end for a size written as CSS. Across the
+ * column the icons start and end where every other control does.
  */
 .nx-background-size {
   display: grid;
@@ -304,16 +303,9 @@
 }
 
 /*
- * Each choice is at least as wide as its word. A toggle's buttons may shrink
- * to nothing so most strips fit any column; these hold their words instead.
- * Named through the field as well, to outweigh the toggle's own rule.
- *
- * Their pad is narrower than the toggle's 0.5rem, so the three words fit
- * beside the 7.5rem label at the panel's default 320px with room to spare,
- * even where the panel's scrollbar takes width of its own. At 0.5rem they
- * fitted only where it takes none: on Linux its 15px left the control column
- * 121px against the words' 122px, the row's label column gave way to the
- * strip, and the strip started left of the Position row's control. A wider
+ * Each choice is at least as wide as its icon. A toggle's buttons may shrink
+ * to nothing so most strips fit any column; these hold their icons instead.
+ * Named through the field as well, to outweigh the toggle's own rule. A wider
  * strip shares its extra room out among the choices, so the pad shows only
  * where a choice is at its least.
  */
@@ -401,8 +393,17 @@
   background: var(--nx-foreground);
 }
 
+/*
+ * A row of choices fills its field column, every choice as wide as the
+ * next: options sized to their words left an empty end to the row that read
+ * as a missing option. A choice never narrows past its own words; where they
+ * do not all fit, its words wrap (below).
+ */
 .nx-segment {
-  display: inline-flex;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  min-inline-size: 0;
   border: 1px solid var(--nx-builder-border);
   border-radius: var(--radius-md);
   overflow: hidden;
@@ -428,6 +429,13 @@
 
 .nx-segment__option:last-child {
   border-inline-end: 0;
+}
+
+/* A choice drawn as an icon: the icon centred in its share of the row. */
+.nx-segment__option > svg,
+.nx-style-inspector__toggle > button > svg {
+  display: block;
+  margin-inline: auto;
 }
 
 .nx-segment__option:focus-visible {
@@ -682,10 +690,14 @@
   margin: 0;
 }
 
+/*
+ * The strip fills the field column, its icons sharing the room equally and
+ * More at its own width at the end; never narrower than its icons, so it is
+ * whole or stacked under its label, never clipped.
+ */
 .nx-icon-choice__strip {
-  display: inline-flex;
-  /* Whole or stacked under its label, never clipped. */
-  flex: none;
+  display: flex;
+  flex: 1 0 auto;
   overflow: hidden;
   border: 1px solid var(--nx-builder-border);
   border-radius: var(--radius-sm);
@@ -693,7 +705,12 @@
 }
 
 .nx-icon-choice__group {
-  display: inline-flex;
+  display: flex;
+  flex: 1 0 auto;
+}
+
+.nx-icon-choice__group > .nx-icon-choice__option {
+  flex: 1 0 auto;
 }
 
 .nx-icon-choice__option,
