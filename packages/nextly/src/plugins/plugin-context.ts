@@ -221,6 +221,11 @@ import {
   createPluginReceivedWebhooks,
   type ReceivedWebhooksAdapter,
 } from "./security/received-webhooks";
+import {
+  createPluginlessSealedValues,
+  createPluginSealedValues,
+  type PluginSealedValues,
+} from "./security/sealed-values";
 import type { PluginSelf } from "./self";
 import { resolvePluginSelf } from "./self";
 import { methodFacade } from "./service-facade";
@@ -1265,6 +1270,18 @@ export interface PluginSecurityApi {
   readonly digests: KeyedDigests;
   /** Verifying the webhooks the plugin receives, in a common scheme or its own. */
   readonly webhooks: PluginReceivedWebhooks;
+  /**
+   * Sealing and opening the plugin's own secret values, such as an API key
+   * kept in one of its tables, under the site's secret and bound to the
+   * plugin's name and the path given.
+   *
+   * On every plugin's context, like `digests` and `secrets`, rather than
+   * behind a capability: it reaches only the plugin's own data, bound to its
+   * boot name under the site's secret, so it widens nothing a reviewer reads
+   * a manifest for. `capabilities.secrets` names settings paths that core
+   * encrypts, and needs a settings schema, so it is not a switch for this.
+   */
+  readonly sealed: PluginSealedValues;
 }
 
 /** @experimental Writing one plugin's declared audit events. */
@@ -3543,6 +3560,19 @@ export function createPluginContext(
             env.NEXTLY_SECRET_PREVIOUS
           ),
       }),
+      // Bound to this plugin's boot name, so it opens only what this plugin
+      // sealed. The secrets are read per call, as its settings read them, so
+      // a rotation applies at once. A context built without a plugin (the
+      // auth strategies', an app hook's) gets one that refuses: those share
+      // one owner, and a package's auth strategy is handed one, so it could
+      // otherwise open what another of them sealed.
+      sealed: plugin
+        ? createPluginSealedValues({
+            owner,
+            current: () => env.NEXTLY_SECRET,
+            secrets: () => pluginSettingsSecrets(env),
+          })
+        : createPluginlessSealedValues(),
     },
     // Kept within this plugin's name, which decides the types it may record.
     // The adapter is read per call and through this context's own resolver,
