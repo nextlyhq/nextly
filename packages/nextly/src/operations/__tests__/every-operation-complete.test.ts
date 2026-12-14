@@ -80,7 +80,7 @@ describe("the completeness check", () => {
     ).toEqual([]);
   });
 
-  it("passes a content read, and a content write that can print a secret (control)", async () => {
+  it("passes a content read, a content write that can print a secret, and an act kept for a person (control)", async () => {
     expect(
       await operationListProblems([
         {
@@ -88,6 +88,11 @@ describe("the completeness check", () => {
           operations: [
             readOperation({ content: "read" }),
             writeOperation({ content: "write", printsSecret: true }),
+            writeOperation({
+              id: "posts.approve",
+              command: ["posts", "approve"],
+              personOnly: true,
+            }),
           ],
         },
       ])
@@ -181,6 +186,11 @@ describe("a declaration plain JavaScript got wrong", () => {
       "printsSecret",
       false,
       "its secret mark is false; it may only be true, or left out",
+    ],
+    [
+      "personOnly",
+      false,
+      "its person-only mark is false; it may only be true, or left out",
     ],
     ["content", "edit", 'its content mark "edit" is neither read nor write'],
     [

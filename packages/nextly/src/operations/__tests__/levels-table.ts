@@ -1,6 +1,6 @@
 /**
- * The expected level, the levels its inputs raise it to, effects, doors and
- * chat mark of every core operation,
+ * The expected level, the levels its inputs raise it to, effects, doors,
+ * chat mark and person-only mark of every core operation,
  * one row each. A test holds the list to this table, so a level changed by
  * accident, an operation added without a row, or a row left behind for one
  * removed fails it.
@@ -21,6 +21,8 @@ export interface LevelsRow {
   readonly effects: OperationEffects;
   readonly doors: readonly Door[];
   readonly chatExposed: boolean;
+  /** Whether it is an act kept for a person, refused to agents and keys. */
+  readonly personOnly: boolean;
 }
 
 /** Removes nothing, changes nothing more when run twice, reaches nothing outside, spends no AI. */
@@ -40,6 +42,7 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     effects: PLAIN,
     doors: ["local"],
     chatExposed: false,
+    personOnly: false,
   },
   // Turn this machine's usage data on or off: the other one puts it back.
   "telemetry.enable": {
@@ -48,6 +51,7 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     effects: PLAIN,
     doors: ["local"],
     chatExposed: false,
+    personOnly: false,
   },
   "telemetry.disable": {
     level: "change",
@@ -55,6 +59,7 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     effects: PLAIN,
     doors: ["local"],
     chatExposed: false,
+    personOnly: false,
   },
   // Replaces the anonymous ID for good, so it destroys, and each run makes a new one; undo can't
   // bring the old ID back, so it is critical.
@@ -64,6 +69,7 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     effects: { ...PLAIN, destroys: true, idempotent: false },
     doors: ["local"],
     chatExposed: false,
+    personOnly: false,
   },
 };
 
@@ -139,6 +145,7 @@ export function levelsTableProblems(
       effects: { ...op.effects },
       doors: [...op.doors].sort(),
       chatExposed: op.chatExposed,
+      personOnly: op.personOnly === true,
     };
     const expected: LevelsRow = {
       ...row,

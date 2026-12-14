@@ -605,6 +605,31 @@ export class NextlyError extends Error {
   }
 
   /**
+   * An agent pass asked for while AI access is Off. The message names the
+   * switch that holds it there: the setting an owner turns on in Settings,
+   * or the deploy-time lock (`NEXTLY_AI=off`, or the config's `ai: "off"`),
+   * which nothing in the admin lifts. The caller is a person signed in to
+   * the command line, so where the switch is set is theirs to know.
+   *
+   * @experimental
+   */
+  static aiAccessOff(opts: {
+    /** The lock holding the level at Off, as it is set; null for the setting. */
+    lockedBy: string | null;
+    logContext?: Record<string, unknown>;
+  }): NextlyError {
+    const publicMessage =
+      opts.lockedBy === null
+        ? "This site's AI access is Off, so no agent pass is issued. Someone who manages AI access can turn it on in Settings › AI › Access."
+        : `AI is turned off on this site by \`${opts.lockedBy}\`, so no agent pass is issued. Nothing in the admin turns it back on: it is set where the site is deployed or in its configuration.`;
+    return new NextlyError({
+      code: "AI_ACCESS_OFF",
+      publicMessage,
+      logContext: { lockedBy: opts.lockedBy, ...opts.logContext },
+    });
+  }
+
+  /**
    * A cookie-authenticated write refused because its origin or CSRF token did
    * not check out. The public message names no detail of which check failed;
    * that goes to the log through `logMessage`.

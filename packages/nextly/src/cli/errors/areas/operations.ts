@@ -44,6 +44,10 @@ export const OPERATION_CODES = defineCodes({
       },
     ],
   },
+  OPERATION_KEPT_FOR_PERSON: {
+    cause:
+      "The operation is one a person must do themselves, such as approving in a workflow, and was asked for with an agent pass or an API key, so it was refused before anything was changed.",
+  },
   OPERATION_NOT_TRUSTED: {
     cause:
       "The operation declares that it runs without access checks, and it is not one of Nextly's own schema upkeep or project operations, so it was refused before anything was read or changed.",
@@ -149,6 +153,18 @@ export function approvalsNotAvailable(
     why: "Whether a run goes ahead, waits for a person's approval or is refused is decided by the approval rules, never by the operation; until they exist for this door, only what they already settle runs there.",
     next: "Run it where the approval rules already let it go ahead, such as on the machine the database is on, or wait for a version of Nextly that has them.",
     context: { level, door },
+  });
+}
+
+/**
+ * A run of `command`, an act kept for a person, asked for with a credential that is not a
+ * person's own sign-in: an agent pass, or an API key.
+ */
+export function operationKeptForPerson(command: readonly string[]): CliError {
+  return new CliError("OPERATION_KEPT_FOR_PERSON", {
+    what: `Only a person signed in with their own sign-in can run \`${commandLine(command)}\`, never an agent or an API key, whatever the person behind it may do. Nothing was changed.`,
+    why: "Some acts are kept for a person: approving or requesting changes in a workflow, publishing without review, making preview links, accepting a translation suggestion and marks in a document's history.",
+    next: "Ask the person to do it themselves, in the admin or from their own terminal with no agent running.",
   });
 }
 

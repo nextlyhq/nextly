@@ -153,6 +153,7 @@
   "OLD_BUILDER_FILE_VARIANT_ADDED": "A dialect variant now shares the name of a migration file recognised as an old Schema Builder file, so its ledger rows and the Builder's cannot be told apart.",
   "OPERATION_DOOR_NOT_AVAILABLE": "The operation runs through a door this version of Nextly can't reach from the command line yet, so nothing was read or changed.",
   "OPERATION_DOOR_REFUSED": "The operation was asked for through a door it does not run on, so it was refused before anything was read or changed.",
+  "OPERATION_KEPT_FOR_PERSON": "The operation is one a person must do themselves, such as approving in a workflow, and was asked for with an agent pass or an API key, so it was refused before anything was changed.",
   "OPERATION_LIVE_DATABASE_REFUSED": "A command from the operation list was asked to work on a database that is not on this machine, outside a deploy pipeline and without `--site`, so it was refused before anything was read or changed.",
   "OPERATION_NEEDS_PERSON": "The operation reads or changes the site's data and was asked for with no person to act as, so it was refused before anything was read or changed.",
   "OPERATION_NOT_TRUSTED": "The operation declares that it runs without access checks, and it is not one of Nextly's own schema upkeep or project operations, so it was refused before anything was read or changed.",

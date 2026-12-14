@@ -2808,7 +2808,8 @@ function parseApiKeyRoutes(
  *   code (the signed-in person's page); `POST …/token` polls (the command
  *   line).
  * - `POST /cli-sign-in/renew` renews the command line's sign-in with its
- *   refresh token; `POST /cli-sign-in/sign-out` ends it.
+ *   refresh token; `POST /cli-sign-in/sign-out` ends it;
+ *   `POST /cli-sign-in/agent-pass` makes an agent pass from it.
  * - `GET /cli-sign-ins` lists the person's sign-ins and agent passes, and
  *   `DELETE /cli-sign-ins/:credentialId` ends one.
  */
@@ -2889,6 +2890,12 @@ const CLI_SIGN_IN_ROUTES: ReadonlyArray<{
     path: ["cli-sign-in", "renew"],
     method: "renewCliSignIn",
     operation: "update",
+  },
+  {
+    verb: "POST",
+    path: ["cli-sign-in", "agent-pass"],
+    method: "issueAgentPass",
+    operation: "create",
   },
   {
     verb: "GET",

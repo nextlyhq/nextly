@@ -16,6 +16,12 @@
  * - **The person's list**, also a signed-in person only: their sign-ins and
  *   agent passes, each revocable at once.
  *
+ * The command line also asks here for an agent pass, made from its own
+ * sign-in for an agent it runs: the sign-in's bearer access token is the
+ * subject the pass is exchanged from (as in OAuth 2.0 token exchange), and
+ * the pass is issued only from a person's own sign-in, never from another
+ * pass, and never while the site's AI access is Off.
+ *
  * A finished sign-in is recorded on the sign-in audit trail under its own
  * strategy, `cli-browser` or `cli-phone`, naming the person on success and
  * no one on failure, as every sign-in is. A successful one first runs the
@@ -28,6 +34,7 @@
  */
 import { z } from "zod";
 
+import { agentNameOf } from "../auth/cli-credentials/purposes";
 import type {
   CliCredentialService,
   CliSignInTokens,
@@ -44,8 +51,10 @@ import { validateOrigin } from "../auth/csrf/validate";
 import type { AuthContext } from "../auth/middleware";
 import type { RateLimiter } from "../auth/middleware/rate-limiter";
 import type { CompleteLoginDeps } from "../auth/plugin-auth-api";
+import type { AIAccessLevel } from "../domains/ai/ai-contract";
 import type { AuditLogWriter } from "../domains/audit/audit-log-writer";
 import { auditReason } from "../domains/audit/audit-reasons";
+import { agentPassIssuanceRefusal } from "../domains/command-door/door-level";
 import { admitCliSignInCodeEntry } from "../domains/limits/cli-sign-in-code-entry";
 import { NextlyError } from "../errors/nextly-error";
 import { getNextlyLogger } from "../observability/logger";
@@ -80,6 +89,11 @@ export interface CliSignInRouteDeps {
   /** Whose location headers the approximate place is read from. */
   placeSources: PlaceSources;
   allowedOrigins: string[];
+  /**
+   * The site's AI access level in force, and the lock holding it at Off,
+   * read on every request for an agent pass.
+   */
+  aiAccess: () => Promise<{ level: AIAccessLevel; lockedBy: string | null }>;
   /** The verified caller of a request: a session or an API key. */
   authenticate: (request: Request) => Promise<AuthContext>;
   /**
@@ -136,6 +150,23 @@ const exchangeSchema = z.object({
 const pollSchema = z.object({ pollToken: z.string().max(200) });
 const codeSchema = z.object({ code: z.string().max(40) });
 const renewSchema = z.object({ refreshToken: z.string().max(400) });
+
+/**
+ * What the command line says of the agent a pass is for: its name, as the
+ * agent's own environment names it ("Claude Code"), and the machine. A name
+ * left out, blank or all spaces is an unknown agent. No control characters,
+ * since the name is shown on the person's list and in the activity log.
+ */
+const agentPassSchema = z.object({
+  agentName: z
+    .string()
+    .max(100)
+    .regex(/^[^\p{Cc}]*$/u)
+    .transform(name => name.trim() || null)
+    .nullable()
+    .optional(),
+  machine: DEVICE_TEXT,
+});
 
 /** A body read and parsed, or a validation error naming no value. */
 /**
@@ -606,6 +637,49 @@ export function createCliSignInHandlers(
     return respondAction("Signed out. This command line's sign-in is revoked.");
   });
 
+  /**
+   * Issue an agent pass from the command line's own sign-in. Every check
+   * runs before the pass is made: the bearer token must be a person's own
+   * sign-in that stands (a pass can't make another), the body must parse,
+   * and AI access must not be Off. The pass lasts 4 hours, never past its
+   * sign-in, and its token is returned once, here.
+   */
+  const issueAgentPass = withErrorHandler(async (request: Request) => {
+    const deps = await load();
+    const credential = await commandLineCredential(deps, request);
+    if (credential.purpose !== "cli-sign-in") {
+      throw NextlyError.forbidden({
+        logContext: { reason: "agent-pass-not-from-sign-in" },
+      });
+    }
+    const body = await bodyOf(request, agentPassSchema);
+    const refusal = agentPassIssuanceRefusal(await deps.aiAccess());
+    if (refusal) throw refusal;
+    const issued = await deps.credentials.issueAgentPass({
+      from: credential,
+      agentName: body.agentName ?? null,
+      // The machine the agent runs on: the one the command line names, else
+      // the one its sign-in was made on.
+      machine: body.machine ?? credential.machine,
+    });
+    if (!issued.ok) {
+      throw NextlyError.authRequired({
+        logContext: { reason: `agent-pass-${issued.reason}` },
+      });
+    }
+    return respondData(
+      {
+        kind: "agent-pass",
+        credentialId: issued.credentialId,
+        accessToken: issued.accessToken,
+        expiresAt: issued.expiresAt.toISOString(),
+        agentName: agentNameOf(body.agentName ?? null),
+        machine: body.machine ?? credential.machine,
+      },
+      { status: 201 }
+    );
+  });
+
   const renewCliSignIn = withErrorHandler(async (request: Request) => {
     const deps = await load();
     const { refreshToken } = await bodyOf(request, renewSchema);
@@ -674,6 +748,7 @@ export function createCliSignInHandlers(
     pollPhoneSignIn,
     signOutCli,
     renewCliSignIn,
+    issueAgentPass,
     listCliSignIns,
     revokeCliSignIn,
   };
@@ -722,6 +797,7 @@ const PLAIN_STEPS = [
   "pollPhoneSignIn",
   "signOutCli",
   "renewCliSignIn",
+  "issueAgentPass",
   "listCliSignIns",
 ] as const;
 

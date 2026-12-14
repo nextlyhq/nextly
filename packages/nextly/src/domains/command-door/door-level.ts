@@ -13,6 +13,13 @@
  * has no approval page yet, so it is refused for every caller, naming that
  * approvals are not available there.
  *
+ * Some acts are kept for a person ({@link personOnlyRefusal}): an operation
+ * marked `personOnly` runs only for a person's own sign-in, and is refused to
+ * an agent pass and an API key at every level.
+ *
+ * No agent pass is issued while the level in force is Off, set so or held
+ * there by the AI lock ({@link agentPassIssuanceRefusal}).
+ *
  * The level asked about is the run's own (`levelForRun`): the declared one,
  * raised by the rules its input and target meet. A run's permission is never
  * asked here: the run path's one access check does that.
@@ -24,7 +31,11 @@
  * @experimental
  */
 
-import { approvalsNotAvailable } from "../../cli/errors/areas/operations";
+import {
+  approvalsNotAvailable,
+  operationKeptForPerson,
+} from "../../cli/errors/areas/operations";
+import type { CliError } from "../../cli/errors/cli-error";
 import { NextlyError } from "../../errors/nextly-error";
 import type { RiskLevel } from "../../operations/definition";
 import { levelRank } from "../../operations/levels";
@@ -100,5 +111,49 @@ export function doorLevelRefusal(
     agentsMayRun: AGENT_MAY_RUN[setting],
     command: `nextly ${run.command.join(" ")}`,
     level: run.level,
+  });
+}
+
+/**
+ * Why a run of `run`, an act kept for a person, is refused to a call with a
+ * `credential` of this kind, or null when it is not one or the call is a
+ * person's own sign-in. The acts kept for a person (approving or requesting
+ * changes in a workflow, publishing without review, making preview links,
+ * accepting a translation suggestion, marks in a document's history) are
+ * refused to every agent, whatever its person may do and at every AI access
+ * level, and to an API key, as the REST API refuses a key each of them.
+ *
+ * Asked by the command door's approval rules beside
+ * {@link doorLevelRefusal}, before anything is changed.
+ *
+ * @experimental
+ */
+export function personOnlyRefusal(
+  credential: CommandDoorCredentialKind,
+  run: { readonly command: readonly string[]; readonly personOnly: boolean }
+): CliError | null {
+  if (!run.personOnly || credential === "cli-sign-in") return null;
+  return operationKeptForPerson(run.command);
+}
+
+/**
+ * Why no agent pass may be issued at the AI access level in force, or null
+ * when one may: while the level is Off, whether the setting says so or the
+ * AI lock (`NEXTLY_AI=off`, or the config's `ai: "off"`) holds it there, the
+ * refusal naming that switch. Above Off a pass is issued, and the level caps
+ * what it may run on each call.
+ *
+ * @experimental
+ */
+export function agentPassIssuanceRefusal(state: {
+  readonly level: AIAccessLevel;
+  readonly lockedBy: string | null;
+}): NextlyError | null {
+  // A lock always means Off; refused on either, so a state read wrongly
+  // never issues a pass under the lock.
+  if (state.level !== "off" && state.lockedBy === null) return null;
+  return NextlyError.aiAccessOff({
+    lockedBy: state.lockedBy,
+    logContext: { reason: "agent-pass-ai-access-off" },
   });
 }
