@@ -18,6 +18,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { loads, SRC } from "../../__tests__/source-import-walk";
 
+import { defineWorkflow } from "../../domains/workflows/define-workflow";
 import { NextlyError } from "../../errors/nextly-error";
 import { CORE_OPERATIONS } from "../../operations/core";
 import { assembleOperationList } from "../../operations/list";
@@ -230,6 +231,45 @@ describe("the list refuses to start, naming the plugin", () => {
       kind: "permission",
       name: "export-pages",
     });
+  });
+
+  it("starts with a permission the workflow on its own collection adds (control)", async () => {
+    // A workflow's named step and its publish-without-review are seeded for
+    // the plugin's collection like its built-in permissions, so an operation
+    // may name them.
+    const reviewed = defineWorkflow({
+      slug: "reviewed",
+      label: "Reviewed",
+      stages: [
+        { name: "draft", label: "Draft" },
+        { name: "approved", label: "Approved", allowsPublish: true },
+      ],
+      steps: [
+        {
+          name: "approve",
+          label: "Approve",
+          kind: "approve",
+          from: "draft",
+          to: "approved",
+          permission: "sign-off",
+        },
+      ],
+    });
+    for (const name of ["sign-off-pages", "publish-without-review-pages"]) {
+      const plugin = pagesPlugin([
+        exportWith({ permission: { kind: "permission", name } }),
+      ]);
+      const [pages] = plugin.contributes?.collections ?? [];
+      plugin.contributes = {
+        ...plugin.contributes,
+        collections: [{ ...pages!, workflow: reviewed }],
+      };
+      const list = await listOf([plugin]);
+      expect(list.byId("pages.export")?.permission).toEqual({
+        kind: "permission",
+        name,
+      });
+    }
   });
 
   it("on an operation with no permission and no reason", async () => {

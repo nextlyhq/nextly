@@ -12,14 +12,16 @@
  * @module plugins/plugin-operations
  * @experimental
  */
+import { configuredEntityPermissions } from "../domains/auth/services/entity-permission-spelling";
+import type { Workflow } from "../domains/workflows/types";
 import type { OperationDefinition } from "../operations/definition";
 import type { PluginOwnership } from "../operations/plugin-claims";
 import type { StandardSchema } from "../operations/standard-schema";
 import { permissionSlug } from "../schemas/_zod/rbac";
-import { ACCESS_OPERATIONS } from "../services/access/types";
 
 import type { PluginDefinition } from "./plugin-context";
 import { pluginEntitySlugs } from "./plugin-entity-slugs";
+import { renamedSlug } from "./served-collection-slug";
 
 /**
  * One operation as a plugin declares it in `contributes.operations`: every
@@ -40,29 +42,51 @@ export interface PluginOperationSource {
   readonly owns: PluginOwnership;
 }
 
-/** The actions a Single has: it is never created or deleted. */
-const SINGLE_ACTIONS = ACCESS_OPERATIONS.filter(
-  action => action !== "create" && action !== "delete"
-);
+/**
+ * The collections and Singles `plugin` defines, each by the slug the site
+ * serves it under, with the workflow attached to it.
+ */
+function pluginEntities(plugin: PluginDefinition) {
+  const renameMap = plugin.renameMap ?? {};
+  const served = (entity: { slug: string; workflow?: Workflow }) => ({
+    slug: renamedSlug(renameMap, entity.slug),
+    ...(entity.workflow === undefined ? {} : { workflow: entity.workflow }),
+  });
+  const collections = new Map(
+    [...(plugin.contributes?.collections ?? []), ...(plugin.collections ?? [])]
+      .map(served)
+      .map(entity => [entity.slug, entity])
+  );
+  return {
+    collections: [...collections.values()],
+    singles: (plugin.contributes?.singles ?? []).map(served),
+  };
+}
 
 /**
  * What `plugin` owns that its operations may name: its collections and
  * Singles by the slug the site serves them under, and the permissions it
- * declares with those its collections and Singles are given.
+ * declares with those core creates for its collections and Singles, read
+ * from the same helper the seeder's are (an attached workflow's included).
  */
 function ownershipOf(plugin: PluginDefinition): PluginOwnership {
   const { collections, singles } = pluginEntitySlugs(plugin);
+  const entities = pluginEntities(plugin);
   return {
     collections: [...collections, ...singles],
     permissions: [
       ...(plugin.contributes?.permissions ?? []).map(permission =>
         permissionSlug(permission.action, permission.resource)
       ),
-      ...collections.flatMap(slug =>
-        ACCESS_OPERATIONS.map(action => permissionSlug(action, slug))
+      ...entities.collections.flatMap(entity =>
+        configuredEntityPermissions("collection", entity).map(each =>
+          permissionSlug(each.action, each.resource)
+        )
       ),
-      ...singles.flatMap(slug =>
-        SINGLE_ACTIONS.map(action => permissionSlug(action, slug))
+      ...entities.singles.flatMap(entity =>
+        configuredEntityPermissions("single", entity).map(each =>
+          permissionSlug(each.action, each.resource)
+        )
       ),
     ],
   };
