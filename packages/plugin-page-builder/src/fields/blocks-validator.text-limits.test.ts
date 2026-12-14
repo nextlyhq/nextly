@@ -174,6 +174,52 @@ describe("the save's limits on a block's short texts", () => {
     ).toEqual(["TEXT_TOO_LONG"]);
   });
 
+  it("keeps a stored over-long text only where it was, and only once", () => {
+    const long = letters(600);
+    const stored = page(formNode({ fields: [{ label: long, type: "text" }] }));
+    // Its field moved down the list: the same text at the same place.
+    expect(
+      judged(
+        page(
+          formNode({
+            fields: [
+              { label: "Name", type: "text" },
+              { label: long, type: "text" },
+            ],
+          })
+        ),
+        [stored, stored]
+      )
+    ).toEqual([]);
+    // Pasted into a second field's label as well: the copy is new.
+    expect(
+      judged(
+        page(
+          formNode({
+            fields: [
+              { label: long, type: "text" },
+              { label: long, type: "text" },
+            ],
+          })
+        ),
+        [stored, stored]
+      ).map(issue => issue.message)
+    ).toEqual([
+      "Content: the Form block's Fields 2, Label must be 500 characters or less.",
+    ]);
+    // Moved into an option, another place with the same limit: new there.
+    expect(
+      judged(
+        page(
+          formNode({
+            fields: [{ label: "Size", type: "select", options: [long] }],
+          })
+        ),
+        [stored]
+      ).map(issue => issue.code)
+    ).toEqual(["TEXT_TOO_LONG"]);
+  });
+
   it("refuses a duplicated block over a limit, while the original is kept", () => {
     const stored = page(formNode({ submitText: letters(250) }));
     const issues = judged(

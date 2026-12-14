@@ -538,25 +538,36 @@ function overLimit(text: string, max: number): boolean {
   return text.length > max && countCharacters(text) > max;
 }
 
+/** Where an over-long text sits and what it says: the key a write may keep it by. */
+function keptKey(nodeId: string, text: LimitedText): string {
+  return `${nodeId}\u0000${text.at}\u0000${text.text}`;
+}
+
 /**
- * The texts over their limit each stored node already held, by node id, as
- * `at` and text together: what a write may keep.
+ * How many times each stored node already held each text over its limit, at
+ * the same place: what a write may keep, and no more. Counted per stored
+ * form and the most of any form taken, so a text both the draft and the
+ * published form hold is one text, and a copy of it pasted into another of
+ * the block's fields is not kept.
  */
 function storedOverLimit(
   stored: readonly BlockDocument[],
   blocks: BlockRegistryReader
-): ReadonlyMap<string, ReadonlySet<string>> {
-  const held = new Map<string, Set<string>>();
+): Map<string, number> {
+  const held = new Map<string, number>();
   for (const form of stored) {
     if (!Array.isArray(form.nodes)) continue;
+    const inForm = new Map<string, number>();
     walkNodes(form.nodes, node => {
       for (const each of nodeTexts(node, blocks)) {
         if (!overLimit(each.text, each.max)) continue;
-        const kept = held.get(node.id) ?? new Set<string>();
-        kept.add(`${each.at}\u0000${each.text}`);
-        held.set(node.id, kept);
+        const key = keptKey(node.id, each);
+        inForm.set(key, (inForm.get(key) ?? 0) + 1);
       }
     });
+    for (const [key, count] of inForm) {
+      held.set(key, Math.max(held.get(key) ?? 0, count));
+    }
   }
   return held;
 }
@@ -569,9 +580,12 @@ function nodeTexts(
   if (typeof node.type !== "string") return [];
   const definition = blocks.get(node.type);
   if (definition === undefined) return [];
+  // A definition declaring no props has no text to limit.
   return limitedTexts(
     recordOf(node.props),
-    definition.props as Readonly<Record<string, PropSchema | undefined>>
+    recordOf(definition.props) as Readonly<
+      Record<string, PropSchema | undefined>
+    >
   );
 }
 
@@ -603,7 +617,11 @@ function textLimitIssues(
       : storedOverLimit(stored, blocks);
   const issues: Issue[] = [];
   for (const { node, text } of over) {
-    if (held?.get(node.id)?.has(`${text.at}\u0000${text.text}`) === true) {
+    // Kept while the stored page held as many of it as the write keeps.
+    const key = keptKey(node.id, text);
+    const left = held?.get(key) ?? 0;
+    if (left > 0) {
+      held?.set(key, left - 1);
       continue;
     }
     const definition = blocks.get(node.type);

@@ -176,6 +176,17 @@ describe("a Form's Button text, up to 200 characters", () => {
     expect(screen.getByText("5 characters over the limit")).toBeDefined();
   });
 
+  it("keeps a shown count still while a composition is under way", () => {
+    mount(form, formProps({ submitText: letters(170) }));
+    const field = screen.getByLabelText("Button text");
+    expect(screen.getByText("30 characters left")).toBeDefined();
+    fireEvent.compositionStart(field);
+    fireEvent.change(field, { target: { value: letters(171) } });
+    expect(screen.getByText("30 characters left")).toBeDefined();
+    fireEvent.compositionEnd(field);
+    expect(screen.getByText("29 characters left")).toBeDefined();
+  });
+
   it("advises a shorter label once it would wrap on the narrowest screen, refusing nothing", () => {
     const editor = mount(form, formProps({ submitText: "Send" }));
     const field = screen.getByLabelText("Button text");
