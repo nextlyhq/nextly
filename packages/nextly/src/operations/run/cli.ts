@@ -408,9 +408,9 @@ async function inProject<T>(
   run: () => Promise<T>
 ): Promise<T> {
   const startedIn = process.cwd();
-  if (cwd === undefined || realFolder(cwd) === realFolder(startedIn)) {
-    return run();
-  }
+  // Whether `--cwd` names another folder than the one the run started in is
+  // asked of `projectOutsideRun`, the one answer to it, through any link.
+  if (cwd === undefined || projectOutsideRun(cwd) === undefined) return run();
   readFurtherEnvironment(cwd);
   process.chdir(cwd);
   try {
