@@ -31,14 +31,6 @@ import {
 } from "./tokens-panel";
 import { DESIGN_TAB_GROUPS, type VariableGroup } from "./tokens-studio";
 
-/** The last colour group's own add row, which adds at the end of its list. */
-function lastAddRow(): HTMLElement {
-  const rows = screen.getAllByRole("button", { name: /^Add color to / });
-  const row = rows[rows.length - 1];
-  if (row === undefined) throw new Error("no colour add row");
-  return row;
-}
-
 /**
  * An element's accessible name, as a screen reader hears it: from its content
  * where it has no label of its own. Read through the role query, which
@@ -1135,21 +1127,23 @@ describe("a type size's line height", () => {
 
 describe("a variable added past the first page", () => {
   it("is shown and opened, though its group holds more than a page", async () => {
+    // Spacing, which is added at once; a colour's add opens the Add color
+    // form instead.
     const many: SiteTokenSet = {
       tokens: Array.from({ length: 51 }, (_, n) => ({
-        name: `color.c${String(n)}`,
-        kind: "color" as const,
-        values: { light: "#000000" },
+        name: `space.s${String(n)}`,
+        kind: "dimension" as const,
+        values: { light: `${String(n + 1)}px` },
       })),
     };
-    render(<Hosted tokens={many} />);
-    fireEvent.click(lastAddRow());
+    render(<Hosted tokens={many} groups={["spacing"]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Add spacing" }));
     const editor = await screen.findByRole("dialog");
-    expect(editor.getAttribute("aria-label")).toBe("Edit New colour");
+    expect(editor.getAttribute("aria-label")).toBe("Edit New spacing");
     // Its row is mounted too (the open editor hides the rest of the page
     // from the accessibility tree, so it is found by its key).
     expect(
-      document.querySelector('[data-variable-key="color.new-colour"]')
+      document.querySelector('[data-variable-key="space.new-spacing"]')
     ).not.toBeNull();
   });
 });
@@ -1614,20 +1608,22 @@ describe("a new variable's code name follows its name", () => {
     // committed, so the code name was made from the placeholder name and
     // the rename was lost for good.
     const onChange = vi.fn();
+    // Spacing, which is added at once; a colour's add opens the Add color
+    // form, which adds nothing on a click outside.
     render(<Hosted tokens={SITE} onChange={onChange} />);
-    fireEvent.click(lastAddRow());
+    fireEvent.click(screen.getByRole("button", { name: "Add spacing" }));
     const editor = await screen.findByRole("dialog");
     const name = within(editor).getByLabelText("Name");
     name.focus();
-    fireEvent.change(name, { target: { value: "Brand accent" } });
+    fireEvent.change(name, { target: { value: "Section gap" } });
     // Away from the editor, with the name still in its field.
     fireEvent.pointerDown(document.body);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     const saved = onChange.mock.calls.at(-1)?.[0] as SiteTokenSet;
-    const added = saved.tokens.find(token => token.label === "Brand accent");
-    expect(added?.name).toBe("color.brand-accent");
+    const added = saved.tokens.find(token => token.label === "Section gap");
+    expect(added?.name).toBe("space.section-gap");
     expect(
-      document.querySelector('[data-variable-key="color.brand-accent"]')
+      document.querySelector('[data-variable-key="space.section-gap"]')
     ).not.toBeNull();
   });
 
@@ -1907,15 +1903,16 @@ describe("a Design tab's view of the variables", () => {
   });
 
   it("keeps the host's search when a variable is added, its row held in view", async () => {
-    render(<Folding search="brand" />);
-    fireEvent.click(lastAddRow());
+    // "space" matches Space 4 but not "New spacing", which is held.
+    render(<Folding search="space" />);
+    fireEvent.click(screen.getByRole("button", { name: "Add spacing" }));
     expect(await screen.findByRole("dialog")).toBeTruthy();
     // Still narrowed: Text, which the search hides, is not drawn.
     expect(
       document.querySelector('[data-variable-key="color.text"]')
     ).toBeNull();
     expect(
-      document.querySelector('[data-variable-key="color.new-colour"]')
+      document.querySelector('[data-variable-key="space.new-spacing"]')
     ).not.toBeNull();
   });
 
@@ -1937,14 +1934,16 @@ describe("a Design tab's view of the variables", () => {
   });
 
   it("opens a folded group for what is added during a search, once the search is cleared", () => {
-    const { rerender } = render(<Folding initiallyFolded={["colours"]} />);
-    rerender(<Folding initiallyFolded={["colours"]} search="brand" />);
-    fireEvent.click(lastAddRow());
+    // Spacing, which is added at once; a colour's add opens the Add color
+    // form, which adds nothing until it is confirmed.
+    const { rerender } = render(<Folding initiallyFolded={["spacing"]} />);
+    rerender(<Folding initiallyFolded={["spacing"]} search="space" />);
+    fireEvent.click(screen.getByRole("button", { name: "Add spacing" }));
     // The search is the host's to clear; cleared, the group stays open.
-    rerender(<Folding initiallyFolded={["colours"]} search="" />);
+    rerender(<Folding initiallyFolded={["spacing"]} search="" />);
     expect(
       screen
-        .getByRole("button", { name: /^Colors, \d+$/, hidden: true })
+        .getByRole("button", { name: /^Spacing, \d+$/, hidden: true })
         .getAttribute("aria-expanded")
     ).toBe("true");
   });

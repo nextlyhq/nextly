@@ -1,8 +1,10 @@
 /**
  * The Colours tab's foot, pinned under its list: "+ Add color", which opens
- * the add editor beside it, "New group", "Paste colors…", which opens the
- * box that adds a whole list, and the "Show built-in colors" switch. "+ Add color" here adds to any group, folded or not, as each
- * group's own add row adds to that group.
+ * the one Add color form beside it (`colour-add.tsx`), "New group", "Paste
+ * colors…", which opens the box that adds a whole list, and the "Show
+ * built-in colors" switch. "+ Add color" here files the colour in no group
+ * and shows it selected, so its Move to group… is beside it; each group's
+ * own opens the same form and files the colour in that group.
  *
  * Drawn inside the colour groups' host, which "New group" and the groups'
  * names are read from.
@@ -14,27 +16,17 @@ import {
   type SiteToken,
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
-import { Popover } from "@nextlyhq/ui";
-import { ClipboardPaste, Plus } from "lucide-react";
+import { ClipboardPaste } from "lucide-react";
 import * as React from "react";
 
 import { PASTE_COLOR_WORDS } from "../../glossary/editor-words";
 
-import { ColourGroupHostContext, NewGroupButton } from "./colour-group-ui";
-import { colourGroups } from "./colour-groups";
+import { ColourAdd, type PinnedAdd } from "./colour-add";
+import { NewGroupButton } from "./colour-group-ui";
 import { ColoursTabEnd } from "./colours-of-view";
 import type { ColoursShared } from "./paste-colours";
 import type { OnAddTo } from "./tokens-panel-open-variable";
 import type { VariableGroup } from "./tokens-studio";
-import { ColourAddEditor } from "./variable-adds";
-import { BesidePanelAnchor, BesidePanelContent } from "./variable-popup-parts";
-
-/** What a pinned add hands back: the colours with the new one, and where. */
-export interface PinnedAdd {
-  readonly tokens: SiteTokenSet;
-  readonly at: number;
-  readonly group: string | undefined;
-}
 
 /** The foot, on the Colours tab only. */
 export function ColoursTabFoot({
@@ -44,7 +36,6 @@ export function ColoursTabFoot({
   readOnly,
   searching,
   suppliedOf,
-  startGroup,
   colours,
   onSetting,
   onAdd,
@@ -60,8 +51,6 @@ export function ColoursTabFoot({
   current: () => SiteTokenSet;
   readOnly: boolean;
   suppliedOf: (identity: string) => SiteToken | undefined;
-  /** The group the add editor's menu starts on. */
-  startGroup: string | undefined;
   /** What the header shares: Paste colors, which this foot opens too. */
   colours: ColoursShared;
   /** Writes the built-in colours setting, saved at once. */
@@ -73,11 +62,11 @@ export function ColoursTabFoot({
     <div className="nx-colours-foot">
       {readOnly ? null : (
         <div className="nx-colours-foot__adds">
-          <PinnedColourAdd
+          {/* The one Add color form, as each group's own add opens it. */}
+          <ColourAdd
             tokens={tokens}
             current={current}
             suppliedOf={suppliedOf}
-            startGroup={startGroup}
             onAdd={onAdd}
           />
           {searching ? null : <NewGroupButton />}
@@ -106,121 +95,6 @@ export function ColoursTabFoot({
 }
 
 /**
- * "+ Add color" and the add editor it opens beside the panel. Nothing is
- * written until the editor's own "Add color"; Cancel, Escape or a click
- * outside leave the colours as they were.
- *
- * Once a colour is added, focus goes to its row, its group opened for it;
- * where a search or a filter hides the row, focus stays on this button. A
- * line read out says what was added either way.
- */
-function PinnedColourAdd({
-  tokens,
-  current,
-  suppliedOf,
-  startGroup,
-  onAdd,
-}: {
-  tokens: SiteTokenSet;
-  current: () => SiteTokenSet;
-  suppliedOf: (identity: string) => SiteToken | undefined;
-  startGroup: string | undefined;
-  onAdd: (added: PinnedAdd) => void;
-}): React.JSX.Element {
-  const host = React.useContext(ColourGroupHostContext);
-  const [open, setOpen] = React.useState(false);
-  const [said, setSaid] = React.useState("");
-  const line = React.useRef<HTMLDivElement>(null);
-  const button = React.useRef<HTMLButtonElement>(null);
-  // The row key of the colour just added, which focus goes to.
-  const added = React.useRef<string | null>(null);
-  const names = [
-    ...colourGroups(tokens).map(group => group.name),
-    ...(host?.pending ?? []),
-  ];
-  return (
-    <Popover open={open} onOpenChange={setOpen} modal>
-      <BesidePanelAnchor row={line} />
-      <div className="nx-colours-foot__add" ref={line}>
-        <button
-          ref={button}
-          type="button"
-          className="nx-vars__add-row"
-          aria-haspopup="dialog"
-          aria-expanded={open}
-          onClick={() => {
-            added.current = null;
-            setSaid("");
-            setOpen(true);
-          }}
-        >
-          <Plus aria-hidden="true" size={14} />
-          Add color
-        </button>
-        <span className="nx-sr-only" role="status">
-          {said}
-        </span>
-      </div>
-      <BesidePanelContent
-        className="nx-vars-editor"
-        aria-label="Add a color"
-        onCloseAutoFocus={event => {
-          const key = added.current;
-          event.preventDefault();
-          // Closed without adding (Cancel, Escape, a click outside): focus
-          // goes back to this button, which opened it but isn't the
-          // popover's own trigger, so nothing else would put it there.
-          if (key === null) {
-            button.current?.focus();
-            return;
-          }
-          // Once the panel has drawn the new row in its opened group.
-          window.setTimeout(() => {
-            const row =
-              button.current?.ownerDocument.querySelector<HTMLElement>(
-                `[data-variable-key="${CSS.escape(key)}"]`
-              );
-            (row ?? button.current)?.focus();
-          }, 0);
-        }}
-      >
-        {open ? (
-          <ColourAddEditor
-            tokens={tokens}
-            current={current}
-            suppliedOf={suppliedOf}
-            groups={names}
-            startGroup={startGroup}
-            onCancel={() => setOpen(false)}
-            onAdd={made => {
-              const token = made.tokens.tokens[made.at];
-              // The group it lands in, a derived one included: a first
-              // colour on a site with none named joins the default group.
-              const group =
-                token === undefined
-                  ? undefined
-                  : (token.group ??
-                    colourGroups(made.tokens).find(each =>
-                      each.identities.includes(tokenIdentity(token))
-                    )?.name);
-              added.current = token === undefined ? null : tokenIdentity(token);
-              const name = token?.label ?? "New color";
-              setSaid(
-                group === undefined
-                  ? `${name} added`
-                  : `${name} added to ${group}`
-              );
-              onAdd({ ...made, group });
-              setOpen(false);
-            }}
-          />
-        ) : null}
-      </BesidePanelContent>
-    </Popover>
-  );
-}
-
-/**
  * The panel's folds as the foot reads and wraps them: whether a group is
  * folded, by its fold key, and how to fold or open one. The same shape as
  * the panel's own `GroupFolds`, which the panel hands in.
@@ -245,35 +119,49 @@ function colourGroupOfFold(key: string): string | undefined {
     : undefined;
 }
 
-/** The commit key of a colour added from the Colours tab's foot. */
-const PINNED_ADD_KEY = "pinned-colour-add";
+/** The commit key of a colour added from a group's own Add color. */
+const COLOUR_ADD_KEY = "pinned-colour-add";
 
 /**
- * The view's side of the pinned "Add color": the named group of colours last
- * opened or added to, which its Group menu starts on. Hands back the folds
- * and the add rows' add, each noting the group it opens or adds to; where
- * the menu starts; and what a pinned add does: it commits the colours, then
- * notes and opens the colour's group, so focus finds its row there.
+ * The view's side of the Add color form. Hands back the folds and the add
+ * rows' add, each noting the group it opens or adds to, for Paste colors
+ * and an import to start on; what a group's own add does: it commits the
+ * colours, then notes and opens the colour's group, so focus finds its row
+ * there; and what the pinned add does: the same, but the colour is opened
+ * as an add row's new variable is, selected with its editor beside it,
+ * since no group was known for it and its Move to group… is beside it.
  */
 export function usePinnedAdd<Folds extends FoldsHost>(
   hosted: Folds | undefined,
-  /** The site's colours, or nothing while they load. */
-  tokens: SiteTokenSet | undefined,
   add: OnAddTo,
   commitFrom: (key: string) => (next: SiteTokenSet) => void,
+  /** Writes an added variable and opens it, selected; see `useOpenVariable`. */
+  openAdded: (
+    made: { tokens: SiteTokenSet; at: number },
+    from: HTMLElement | null
+  ) => void,
   /**
    * The header's: the group last opened or added to, kept there so Paste
-   * colors and an import start on it too, and the group a paste added to.
+   * colors and an import start on it, and the group a paste added to.
    */
   colours: ColoursShared
 ): {
   readonly folds: FoldsHost | undefined;
   readonly addTo: OnAddTo;
-  readonly startGroup: string | undefined;
+  /** A group's own Add color. */
   readonly onAdd: (added: PinnedAdd) => void;
+  /** The tab's pinned Add color. */
+  readonly onPinnedAdd: (added: PinnedAdd) => void;
+  /**
+   * The row a group's own Add color added last, drawn even past its list's
+   * page: added at the end of a long group, it would not mount, and focus
+   * would not find it.
+   */
+  readonly added: string | null;
 } {
-  const { lastGroup: last, noteGroup: setLast, pastes } = colours;
+  const { noteGroup: setLast, pastes } = colours;
   const folds = useNotedFolds(hosted, setLast);
+  const [kept, setKept] = React.useState<string | null>(null);
   // A paste's group opens once, so its new colours are in view; the tab
   // drawn again later leaves the groups as the author left them.
   const latest = React.useRef({ folds, take: colours.takePasted });
@@ -285,27 +173,36 @@ export function usePinnedAdd<Folds extends FoldsHost>(
     const now = latest.current.folds;
     if (now?.folded.has(key) === true) now.onFold(key, false);
   }, [pastes]);
+  // The group a colour is listed in, noted and opened, so its row is drawn.
+  const shown = (group: string | undefined): void => {
+    if (group === undefined) return;
+    setLast(group);
+    const key = colourGroupFoldKey(group);
+    if (folds?.folded.has(key) === true) folds.onFold(key, false);
+  };
   return {
     folds,
     addTo: (what, from, group) => {
       if (group !== undefined) setLast(group);
       add(what, from, group);
     },
-    startGroup:
-      tokens === undefined ? undefined : startGroupOf(last, tokens, folds),
     onAdd: added => {
-      commitFrom(PINNED_ADD_KEY)(added.tokens);
-      if (added.group === undefined) return;
-      setLast(added.group);
-      const key = colourGroupFoldKey(added.group);
-      if (folds?.folded.has(key) === true) folds.onFold(key, false);
+      const token = added.tokens.tokens[added.at];
+      commitFrom(COLOUR_ADD_KEY)(added.tokens);
+      if (token !== undefined) setKept(tokenIdentity(token));
+      shown(added.group);
     },
+    onPinnedAdd: added => {
+      openAdded(added, added.from);
+      shown(added.group);
+    },
+    added: kept,
   };
 }
 
 /**
  * The host's folds, noting each named group of colours as it is opened, so
- * the pinned "Add color" starts on the group last opened.
+ * Paste colors and an import start on the group last opened.
  */
 function useNotedFolds<Folds extends FoldsHost>(
   folds: Folds | undefined,
@@ -324,29 +221,5 @@ function useNotedFolds<Folds extends FoldsHost>(
             },
           },
     [folds, note]
-  );
-}
-
-/**
- * Where the pinned "Add color" starts its Group menu: the group last opened
- * or added to while it still exists under that name, else the first open.
- */
-function startGroupOf(
-  last: string | undefined,
-  tokens: SiteTokenSet,
-  folds: FoldsHost | undefined
-): string | undefined {
-  const named = colourGroups(tokens).some(group => group.name === last);
-  return named ? last : firstOpenGroup(tokens, folds);
-}
-
-/** The first named group of colours left open, else the first of all. */
-function firstOpenGroup(
-  tokens: SiteTokenSet,
-  folds: FoldsHost | undefined
-): string | undefined {
-  const names = colourGroups(tokens).map(group => group.name);
-  return (
-    names.find(name => !folds?.folded.has(colourGroupFoldKey(name))) ?? names[0]
   );
 }

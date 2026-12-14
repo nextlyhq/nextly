@@ -138,6 +138,15 @@ describe("a workflow whose permissions could not be its own", () => {
     );
   });
 
+  it.each(["restore", "empty"])(
+    "refuses a step asking for %s, which the trash's own permission is",
+    action => {
+      expect(codesOf(approvedBy(action))).toContain(
+        "workflow_permission_reserved"
+      );
+    }
+  );
+
   it("refuses a step action too long to store", () => {
     expect(codesOf(approvedBy(`approve-${"x".repeat(50)}`))).toContain(
       "workflow_permission_too_long"

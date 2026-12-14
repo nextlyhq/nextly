@@ -63,6 +63,7 @@ import { STORAGE_FORMAT } from "./storage-format";
 import { translationProvenanceTables } from "./translation-provenance";
 import { translationSourcesTables } from "./translation-sources";
 import { translationSuggestionsTables } from "./translation-suggestions";
+import { trashTables } from "./trash";
 import { userTables } from "./users";
 import { versionPinsTables } from "./version-pins";
 import { versionViewsTables } from "./version-views";
@@ -278,6 +279,9 @@ export function getCoreSchema(
     // before it exists, so core-reconcile creating it is sufficient, as for
     // `nextly_versions`.
     ...Object.values(translationSourcesTables(dialect)),
+    // Deleted items. Nothing is trashed before the table exists (a delete is
+    // then permanent, as before), so core-reconcile creating it is sufficient.
+    ...Object.values(trashTables(dialect)),
     // The translation suggested for each text. Nothing keeps one in it before
     // it exists, so core-reconcile creating it is sufficient, as for
     // `nextly_versions`.

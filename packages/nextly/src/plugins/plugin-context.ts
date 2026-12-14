@@ -2412,8 +2412,12 @@ export interface PluginCapabilities {
   /**
    * Hosts `ctx.fetch` may reach: an exact hostname or one leading `*.`
    * wildcard. Absent means `ctx.fetch` is not available at all.
+   *
+   * `timeoutSeconds` is how long one request may take, redirects included: a
+   * whole number from 1 to 300, 30 when left out. The host's own function
+   * limit still applies, so a long model call belongs in a background job.
    */
-  net?: { outbound: string[] };
+  net?: { outbound: string[]; timeoutSeconds?: number };
   /**
    * Declares that the plugin runs raw SQL. Default false. Without it,
    * `ctx.db.raw` has no `execute` or `run`; with it, `ctx.db.raw` is the live

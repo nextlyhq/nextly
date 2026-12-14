@@ -798,6 +798,30 @@ export const PLUGIN_CONFIG_MERGED_CASES: Record<
         ])
       ),
   },
+  PLUGIN_OUTBOUND_TIMEOUT_INVALID: {
+    code: "PLUGIN_RESOLUTION_ERROR",
+    make: () =>
+      thrown(() =>
+        validateCapabilities([
+          plugin("reports", {
+            capabilities: {
+              net: { outbound: ["api.example.com"], timeoutSeconds: 600 },
+            },
+          }),
+        ])
+      ),
+  },
+  PLUGIN_OUTBOUND_TIMEOUT_WITHOUT_HOSTS: {
+    code: "PLUGIN_RESOLUTION_ERROR",
+    make: () =>
+      thrown(() =>
+        validateCapabilities([
+          plugin("reports", {
+            capabilities: { net: { timeoutSeconds: 120 } },
+          } as never),
+        ])
+      ),
+  },
   PLUGIN_SECRETS_WITHOUT_SETTINGS: {
     code: "PLUGIN_RESOLUTION_ERROR",
     make: () =>

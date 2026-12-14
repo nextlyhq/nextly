@@ -34,6 +34,7 @@
  */
 import { z } from "zod";
 
+import { MAX_TIMEOUT_SECONDS } from "../runtime/outbound-timeout";
 import { isValidRange } from "../semver-range";
 
 import { PLUGIN_PACKAGE_DECLARATION_FORMAT } from "./format-version";
@@ -196,8 +197,8 @@ const CONFLICTING_FILE = z
 
 /**
  * What the plugin may access, in the words of `capabilities` (`outbound`,
- * `secrets`, `rawSql`, `login`) plus the content it reads and writes and the
- * public addresses it adds to the site.
+ * `timeoutSeconds`, `secrets`, `rawSql`, `login`) plus the content it reads
+ * and writes and the public addresses it adds to the site.
  */
 const ACCESS = z
   .object({
@@ -212,6 +213,8 @@ const ACCESS = z
       z.string().regex(/^\/\S*$/, "must be a path starting with /")
     ).optional(),
     outbound: uniqueList(text).optional(),
+    // Optional, so it keeps format 1: left out, a request has the default.
+    timeoutSeconds: z.int().min(1).max(MAX_TIMEOUT_SECONDS).optional(),
     secrets: uniqueList(text).optional(),
     rawSql: z.boolean().optional(),
     login: z.boolean().optional(),
