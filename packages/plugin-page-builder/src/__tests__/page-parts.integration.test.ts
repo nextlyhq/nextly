@@ -273,5 +273,39 @@ describe.each(getConfiguredTestDialects())(
       expect((await readLayoutSettings(t.nextly, SLUGS)).parts).toEqual(before);
       expect(before.defaultHeader).not.toBe(ids.promoHeader);
     });
+
+    it("refuses unpublishing or deleting a component the site draws as a part, and lets an unused one go", async () => {
+      await expect(
+        t.nextly.update({
+          collection: COMPONENTS_SLUG,
+          id: ids.siteHeader!,
+          // Past the version check, so a refusal is the guard's own.
+          data: { status: "draft", _overwrite: true },
+          overrideAccess: true,
+        })
+      ).rejects.toThrow(/used as the site's default header/);
+      await expect(
+        t.nextly.delete({
+          collection: COMPONENTS_SLUG,
+          id: ids.siteFooter!,
+          overrideAccess: true,
+        })
+      ).rejects.toThrow(/used as the site's default footer/);
+      // Neither write landed: the pages following the site still draw both.
+      const html = await render("about");
+      expect(regionText(html, "header")).toContain("Site header");
+      expect(regionText(html, "footer")).toContain("Site footer");
+      // The control: a component the site does not name goes.
+      const spare = await component("spare-part", "Spare part");
+      await expect(
+        t.nextly.update({
+          collection: COMPONENTS_SLUG,
+          id: spare,
+          // Past the version check, so a refusal is the guard's own.
+          data: { status: "draft", _overwrite: true },
+          overrideAccess: true,
+        })
+      ).resolves.toBeDefined();
+    });
   }
 );
