@@ -25,11 +25,11 @@ import { z } from "zod";
 import { crossSiteSessionWrite } from "../auth/csrf/cross-site-session-write";
 import { actorFromAuthContext } from "../auth/request-actor";
 import { getService } from "../di/service-access";
-import { recordAIAccessChange } from "../domains/command-door/ai-access-activity";
 import {
   AI_ACCESS_LEVEL_LABELS,
   AI_ACCESS_LEVELS,
-} from "../domains/command-door/ai-access-level";
+} from "../domains/ai/ai-contract";
+import { recordAIAccessChange } from "../domains/command-door/ai-access-activity";
 import {
   ownerEmailAudience,
   queueOwnerEmails,

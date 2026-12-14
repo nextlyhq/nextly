@@ -11,9 +11,8 @@
  */
 
 import type { RequestActor } from "../../auth/request-actor";
+import type { AIAccessLevel } from "../ai/ai-contract";
 import { recordSettingsActivity } from "../audit/record-settings-activity";
-
-import type { AIAccessLevel } from "./ai-access-level";
 
 /**
  * The activity-log namespace the setting's rows are filed under, declared

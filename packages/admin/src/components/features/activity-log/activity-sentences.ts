@@ -16,6 +16,8 @@
  * @module components/features/activity-log/activity-sentences
  */
 
+import { AI_ACCESS_LEVEL_LABELS, type AIAccessLevel } from "nextly/ai-contract";
+
 import type { ActivityLogItem, ActivityLogTarget } from "./activity-log-types";
 
 /** Where a row's target leads, before the screen turns it into an address. */
@@ -864,16 +866,10 @@ function operationRunSentence(item: ActivityLogItem): Sentence {
     : phrase("ran an operation", undefined, runOutcomeTail(item.facts));
 }
 
-/**
- * Each AI access level as a person reads it, as core names them
- * (`AI_ACCESS_LEVEL_LABELS` in core's command-door domain).
- */
-const AI_ACCESS_LEVEL_WORDS: Readonly<Record<string, string>> = {
-  off: "Off",
-  "read-only": "Read only",
-  drafts: "Drafts",
-  full: "Full",
-};
+/** Whether `id` is one of core's AI access levels, as a newer server may write another. */
+function isAIAccessLevel(id: string): id is AIAccessLevel {
+  return Object.hasOwn(AI_ACCESS_LEVEL_LABELS, id);
+}
 
 /**
  * A change of the AI access setting, with the two levels the row keeps:
@@ -881,10 +877,11 @@ const AI_ACCESS_LEVEL_WORDS: Readonly<Record<string, string>> = {
  * is left out rather than shown as its id.
  */
 function aiAccessSentence(item: ActivityLogItem): Sentence | undefined {
+  // Core's own names for the levels (`nextly/ai-contract`), never a copy.
   const level = (key: "from" | "to") => {
     const id = textFact(item.facts, key);
-    return id !== undefined && Object.hasOwn(AI_ACCESS_LEVEL_WORDS, id)
-      ? AI_ACCESS_LEVEL_WORDS[id]
+    return id !== undefined && isAIAccessLevel(id)
+      ? AI_ACCESS_LEVEL_LABELS[id]
       : undefined;
   };
   const from = level("from");

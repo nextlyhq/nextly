@@ -1,6 +1,6 @@
 /**
- * The site's AI access setting, as values: its four levels, the record that
- * stores it, and how a stored record and the AI lock read together.
+ * The site's AI access setting, as values: the record that stores one of its
+ * four levels, and how a stored record and the AI lock read together.
  *
  * One setting per site, with four levels: Off, Read only, Drafts and Full.
  * It is one `nextly_meta` record, `ai-access.level`, which nothing writes
@@ -21,27 +21,16 @@
 
 import { z } from "zod";
 
-import { AI_LOCK_OFF, AI_LOCK_VARIABLE } from "../ai/ai-contract";
+import {
+  AI_ACCESS_LEVELS,
+  AI_LOCK_OFF,
+  AI_LOCK_VARIABLE,
+  type AIAccessLevel,
+} from "../ai/ai-contract";
 
-/**
- * The four levels, lowest first: each one allows what the one below it
- * allows, and more.
- *
- * @experimental
- */
-export const AI_ACCESS_LEVELS = ["off", "read-only", "drafts", "full"] as const;
-
-/** @experimental One of the four levels. */
-export type AIAccessLevel = (typeof AI_ACCESS_LEVELS)[number];
-
-/** Each level as a person reads it, on screens and in the owners' email. */
-export const AI_ACCESS_LEVEL_LABELS: Readonly<Record<AIAccessLevel, string>> =
-  Object.freeze({
-    off: "Off",
-    "read-only": "Read only",
-    drafts: "Drafts",
-    full: "Full",
-  });
+// The four levels and their names are the AI contract's (`AI_ACCESS_LEVELS`,
+// `AI_ACCESS_LEVEL_LABELS` in `../ai/ai-contract`), in its browser-safe leaf,
+// so the admin reads core's own spelling rather than a copy.
 
 /**
  * The start of every `nextly_meta` key the setting keeps, which belongs to

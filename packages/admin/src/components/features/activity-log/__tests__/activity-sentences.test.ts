@@ -8,10 +8,8 @@ import { fileURLToPath } from "node:url";
 
 import { beforeAll, describe, expect, it } from "vitest";
 
-// Core's own names for the AI access levels, read from its source rather than
-// through the `nextly` package, as the system-resource parity test reads
-// core's list: the admin may not import core's server modules at run time.
-import { AI_ACCESS_LEVEL_LABELS } from "../../../../../../nextly/src/domains/command-door/ai-access-level";
+import { AI_ACCESS_LEVEL_LABELS } from "nextly/ai-contract";
+
 import type { ActivityLogTarget } from "../activity-log-types";
 import { sentenceOf, sentenceText, type Sentence } from "../activity-sentences";
 
@@ -257,7 +255,7 @@ describe("a phrase for every kind core declares", () => {
     );
   });
 
-  it("names every AI access level as core names it", () => {
+  it("names every AI access level by core's own label", () => {
     const levels = Object.entries(AI_ACCESS_LEVEL_LABELS);
     expect(levels.length).toBeGreaterThan(3);
     for (const [id, label] of levels) {

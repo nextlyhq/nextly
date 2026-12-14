@@ -21,12 +21,11 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
+import { AI_ACCESS_LEVEL_LABELS, type AIAccessLevel } from "../ai/ai-contract";
 import { superAdmins } from "../auth/api-key-expiry-alerts";
 import type { EmailService } from "../email/services/email-service";
 import { escapeHtml } from "../email/services/template-engine";
 import { activeStaffAddresses } from "../email/staff-addresses";
-
-import { AI_ACCESS_LEVEL_LABELS, type AIAccessLevel } from "./ai-access-level";
 
 /** The Activity log in the admin, as a path. */
 const ACTIVITY_LOG_ADMIN_PATH = "/admin/settings/activity-log";

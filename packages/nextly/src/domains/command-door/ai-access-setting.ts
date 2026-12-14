@@ -25,16 +25,15 @@ import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import type { RequestActor } from "../../auth/request-actor";
 import { NextlyError } from "../../errors/nextly-error";
+import { AI_ACCESS_LEVEL_LABELS, type AIAccessLevel } from "../ai/ai-contract";
 import { aiLockRecorded, aiLockedBy } from "../ai/ai-switch";
 import type { MetaService } from "../meta/services/meta-service";
 
 import {
-  AI_ACCESS_LEVEL_LABELS,
   AI_ACCESS_META_KEY,
   aiAccessLockOf,
   aiAccessStateOf,
   storedAIAccessOf,
-  type AIAccessLevel,
   type AIAccessLock,
   type AIAccessState,
   type StoredAIAccess,
