@@ -15,8 +15,12 @@
  * @experimental
  */
 
-/** The prefixes of the site's own keys. */
-const SITE_OWN_META_PREFIXES = ["usage."] as const;
+/**
+ * The prefixes of the site's own keys: its usage data, and the bulk and
+ * scheduled sends it holds (`environments/bulk-sends`), which are this site's
+ * to release or discard and never another's.
+ */
+const SITE_OWN_META_PREFIXES = ["usage.", "held-send."] as const;
 
 /**
  * Whether `key` is one of the site's own `nextly_meta` keys, which exports,

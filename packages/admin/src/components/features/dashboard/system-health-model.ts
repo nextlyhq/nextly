@@ -1,8 +1,9 @@
 /**
  * What the System health card draws, read from its `load` answer: one status
  * line, then its facts (Nextly, Environment, Database, Connection,
- * Migrations, Storage, Email, Search off production, Background jobs,
- * Scheduled work), each with its value, a status
+ * Migrations, Storage, Email, Webhooks where the site's config changed their
+ * default, Search off production, Background jobs, Scheduled work), each with
+ * its value, a status
  * chip where it has one, and what to do about a problem; and, for Details, the
  * runtime and the plugins.
  *
@@ -20,7 +21,8 @@
  * password resets and invitations, and off production a site whose pages
  * don't ask search engines to stay away (its Proxy isn't installed). An
  * available update, a slow database, queued jobs and a fact that could not be
- * read or is still being checked are shown and never counted.
+ * read or is still being checked are shown and never counted, and so is a
+ * safety default the site's config changed ("changed in config").
  *
  * Every fact is read from the answer defensively: the answer reaches the
  * browser as plain JSON, and a fact this admin cannot read says "Couldn't
@@ -63,6 +65,7 @@ export type HealthFactId =
   | "migrations"
   | "storage"
   | "email"
+  | "webhooks"
   | "search"
   | "jobs"
   | "scheduledWork";
@@ -385,17 +388,95 @@ function storageFact(data: Record<string, unknown>, now: number): HealthFact {
   });
 }
 
+/** The defaults a safety default's change is said on. */
+type ChangeableDefault = "email" | "webhooks";
+
+/**
+ * The environment whose defaults the site's config changed, where it changed
+ * `kind`'s: off production only, since production's can't change. Read
+ * defensively; an answer without it changes nothing.
+ */
+function changedIn(
+  data: Record<string, unknown>,
+  kind: ChangeableDefault
+): "local" | "staging" | undefined {
+  const changed = data.changedDefaults;
+  if (!isRecord(changed) || !Array.isArray(changed.changed)) return undefined;
+  const { environment } = changed;
+  return (environment === "local" || environment === "staging") &&
+    changed.changed.includes(kind)
+    ? environment
+    : undefined;
+}
+
+/** What a changed default replaced, in its environment's words. */
+const REPLACED_DEFAULT: Readonly<
+  Record<ChangeableDefault, Readonly<Record<"local" | "staging", string>>>
+> = {
+  email: {
+    staging:
+      "A staging site sends all email, staff email included, to the test inbox unless its config says otherwise.",
+    local:
+      "A local site writes email to the log unless its config says otherwise.",
+  },
+  webhooks: {
+    staging:
+      "A staging site sends a webhook only where it is switched on unless its config says otherwise.",
+    local: "A local site sends no webhooks unless its config says otherwise.",
+  },
+};
+
+/** The chip of a default the site's config changed: said, never counted. */
+const CHANGED_CHIP = { label: "Changed", tone: "info" } as const;
+
+/**
+ * The Webhooks line, drawn only where the site's config changed their
+ * default: sent normally, changed in config, and the default it replaced.
+ */
+function webhooksFact(data: Record<string, unknown>): HealthFact | undefined {
+  const environment = changedIn(data, "webhooks");
+  if (environment === undefined) return undefined;
+  return fact("webhooks", "Webhooks", "Sent normally (changed in config)", {
+    chip: CHANGED_CHIP,
+    detail: REPLACED_DEFAULT.webhooks[environment],
+  });
+}
+
+/**
+ * The chip and the replaced default of an email default the site's config
+ * changed; undefined where it changed none.
+ */
+function changedEmailDefault(
+  data: Record<string, unknown>
+): Pick<HealthFact, "chip" | "detail"> | undefined {
+  const changed = changedIn(data, "email");
+  return changed === undefined
+    ? undefined
+    : { chip: CHANGED_CHIP, detail: REPLACED_DEFAULT.email[changed] };
+}
+
 /**
  * The email line: the provider by its label, or none set up, which is a
  * warning in production; in development, where mail is written to the
- * server's log, it is only said.
+ * server's log, it is only said. Where the site's config changed the email
+ * default, a provider's line says email is sent normally, changed in config,
+ * and the default it replaced; with no provider, the change and the default
+ * it replaced are said beside "Not set up", since nothing is sent yet.
  */
 function emailFact(data: Record<string, unknown>): HealthFact {
   const email = data.email;
   if (!isRecord(email) || !("provider" in email))
     return unread("email", "Email");
   if (isText(email.provider)) {
-    return fact("email", "Email", email.provider, { chip: OK_CHIP });
+    const changed = changedEmailDefault(data);
+    return changed === undefined
+      ? fact("email", "Email", email.provider, { chip: OK_CHIP })
+      : fact(
+          "email",
+          "Email",
+          `${email.provider} · sent normally (changed in config)`,
+          changed
+        );
   }
   if (email.provider !== null) return unread("email", "Email");
   return production(data)
@@ -406,6 +487,7 @@ function emailFact(data: Record<string, unknown>): HealthFact {
       })
     : fact("email", "Email", "Not set up", {
         note: "Written to the server log",
+        ...changedEmailDefault(data),
       });
 }
 
@@ -563,6 +645,7 @@ export function systemHealthFacts(
   const database = isRecord(answer.database) ? answer.database : {};
   const connection = connectionFact(database);
   const searched = searchFact(answer, search);
+  const webhooks = webhooksFact(answer);
   return [
     versionFact(answer),
     environmentFact(answer),
@@ -571,6 +654,7 @@ export function systemHealthFacts(
     migrationsFact(answer),
     storageFact(answer, now),
     emailFact(answer),
+    ...(webhooks === undefined ? [] : [webhooks]),
     ...(searched === undefined ? [] : [searched]),
     jobsFact(answer),
     scheduledWorkFact(answer, now),

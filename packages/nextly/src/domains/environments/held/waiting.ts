@@ -1,9 +1,9 @@
 /**
  * What waits while a site is held, counted by kind: core's held emails and
- * held webhook deliveries. Each count is of what its own table keeps held,
- * read in the database, so the banner and System health count what the
- * gates hold and nothing else. Another kind (newsletters, search pings, a
- * plugin's own) joins the list with its own count.
+ * held webhook deliveries, then the held bulk and scheduled sends and each
+ * kind of side effect a plugin holds itself (`bulk-sends/waiting`), named by
+ * their declarers' words. Each count is of what its own store keeps held, so
+ * the banner and System health count what is held and nothing else.
  *
  * @module domains/environments/held/waiting
  * @experimental
@@ -13,18 +13,20 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { count, eq } from "drizzle-orm";
 
 import { loadedDialect } from "../../../database/dialect-tables";
+import { getService } from "../../../di/service-access";
 import { countHeldQueuedEmails } from "../../email/queued-send";
+import { declaredWaiting, type DeclaredWaiting } from "../bulk-sends/waiting";
 
 import { HELD_STATE } from "./gate";
 
 /** A kind of send held mode keeps unsent. @experimental */
 export type HeldKind = "email" | "webhook-delivery";
 
-/** How many of one kind wait, held. @experimental */
-export interface HeldWaiting {
-  kind: HeldKind;
-  count: number;
-}
+/**
+ * How many of one kind wait, held: one of core's own kinds, or one its
+ * declarer names (`words`). @experimental
+ */
+export type HeldWaiting = { kind: HeldKind; count: number } | DeclaredWaiting;
 
 /** The Drizzle surface the delivery count reads through. */
 interface CountDb {
@@ -58,18 +60,25 @@ const HELD_KINDS: ReadonlyArray<{
 ];
 
 /**
- * How many of each kind wait, held, every kind listed, a kind with none
- * held among them.
+ * How many of each kind wait, held: every one of core's kinds, a kind with
+ * none held among them, then each declared kind with any.
  *
  * @experimental
  */
 export async function countHeldWaiting(
   adapter: DrizzleAdapter
 ): Promise<HeldWaiting[]> {
-  return Promise.all(
-    HELD_KINDS.map(async ({ kind, count: of }) => ({
-      kind,
-      count: await of(adapter),
-    }))
-  );
+  const [own, declared] = await Promise.all([
+    Promise.all(
+      HELD_KINDS.map(async ({ kind, count: of }) => ({
+        kind,
+        count: await of(adapter),
+      }))
+    ),
+    declaredWaiting({
+      meta: getService("metaService"),
+      logger: getService("logger"),
+    }),
+  ]);
+  return [...own, ...declared];
 }

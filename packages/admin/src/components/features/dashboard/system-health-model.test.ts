@@ -436,6 +436,101 @@ describe("System health's facts", () => {
     });
   });
 
+  describe("a default the site's config changed", () => {
+    /** A staging or local site whose config changed `changed`. */
+    const changedOn = (environment: string, changed: string[]) => ({
+      ...HEALTHY,
+      environment: { production: true },
+      changedDefaults: { environment, changed },
+    });
+
+    it("says email is sent normally, changed in config, with the default it replaced, counting nothing", () => {
+      expect(factOf(changedOn("staging", ["email"]), "email")).toEqual({
+        id: "email",
+        label: "Email",
+        value: "Resend · sent normally (changed in config)",
+        chip: { label: "Changed", tone: "info" },
+        detail:
+          "A staging site sends all email, staff email included, to the test inbox unless its config says otherwise.",
+        actions: [],
+        problems: 0,
+        warnings: 0,
+      });
+      expect(factOf(changedOn("local", ["email"]), "email")).toMatchObject({
+        value: "Resend · sent normally (changed in config)",
+        detail:
+          "A local site writes email to the log unless its config says otherwise.",
+      });
+    });
+
+    it("says the change where no provider is set up, never that email is sent", () => {
+      const data = {
+        ...changedOn("staging", ["email"]),
+        environment: { production: false },
+        email: { provider: null },
+      };
+      expect(factOf(data, "email")).toEqual({
+        id: "email",
+        label: "Email",
+        value: "Not set up",
+        note: "Written to the server log",
+        chip: { label: "Changed", tone: "info" },
+        detail:
+          "A staging site sends all email, staff email included, to the test inbox unless its config says otherwise.",
+        actions: [],
+        problems: 0,
+        warnings: 0,
+      });
+    });
+
+    it("draws a Webhooks fact after Email only where webhooks were changed, in the same form", () => {
+      const facts = systemHealthFacts(changedOn("staging", ["webhooks"]), NOW);
+      expect(facts.map(item => item.id)).toEqual([
+        "version",
+        "environment",
+        "database",
+        "connection",
+        "migrations",
+        "storage",
+        "email",
+        "webhooks",
+        "jobs",
+        "scheduledWork",
+      ]);
+      expect(factOf(changedOn("staging", ["webhooks"]), "webhooks")).toEqual({
+        id: "webhooks",
+        label: "Webhooks",
+        value: "Sent normally (changed in config)",
+        chip: { label: "Changed", tone: "info" },
+        detail:
+          "A staging site sends a webhook only where it is switched on unless its config says otherwise.",
+        actions: [],
+        problems: 0,
+        warnings: 0,
+      });
+      expect(factOf(changedOn("local", ["webhooks"]), "webhooks").detail).toBe(
+        "A local site sends no webhooks unless its config says otherwise."
+      );
+      // The email fact stays as it is where only webhooks changed.
+      expect(factOf(changedOn("staging", ["webhooks"]), "email").value).toBe(
+        "Resend"
+      );
+    });
+
+    it("draws no change on production, where nothing can change, nor for an answer without it", () => {
+      for (const data of [
+        changedOn("production", ["email", "webhooks"]),
+        HEALTHY,
+        { ...HEALTHY, changedDefaults: null },
+      ]) {
+        expect(factOf(data, "email").value).toBe("Resend");
+        expect(
+          systemHealthFacts(data, NOW).some(item => item.id === "webhooks")
+        ).toBe(false);
+      }
+    });
+  });
+
   describe("Search", () => {
     /** A site in `environment`, with what search engines are told there. */
     const site = (environment: string, indexing: string) => ({
