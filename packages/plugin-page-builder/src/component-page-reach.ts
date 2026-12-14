@@ -40,6 +40,7 @@ import {
   MAX_COMPOSED_DEPTH,
   PAGE_PARTS,
   pagePartChoices,
+  partComponentIds,
   regionsOf,
   resolvePageParts,
   sitePartDefaults,
@@ -50,7 +51,6 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import {
-  componentIdsOf,
   publishedComponentIds,
   storedPagePartsOf,
 } from "./default-layout/effective-parts";
@@ -303,11 +303,11 @@ async function addPartPages(
           : null
     );
   const choices = read.pages.map(page => ({ page, parts: choicesOf(page) }));
-  // The components to ask about are the ones the binding report asks about,
-  // from the same projection, so the count and the report cannot disagree.
+  // The components to ask about are the ones the page route and the binding
+  // report ask about, from the engine's one projection, so none can disagree.
   const asked = new Set<string>();
   for (const { parts } of choices) {
-    for (const id of componentIdsOf(parts, defaults)) asked.add(id);
+    for (const id of partComponentIds(parts, defaults)) asked.add(id);
   }
   const live = await sources.publishedComponents([...asked]);
   for (const { page, parts } of choices) {

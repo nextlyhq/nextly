@@ -239,6 +239,33 @@ export function resolvePagePart(
   return { kind: "none", reason: "no-default", ...fellBack };
 }
 
+/**
+ * The components whose published state {@link resolvePagePart} asks about for
+ * these choices and defaults: each one a page or the site names on its own,
+ * once, sorted. A part drawn from a published header & footer set is drawn as
+ * the set draws it, so it is never asked about.
+ *
+ * Every reader asks this before reading what is published, so the page
+ * route, the "shown on" counts and the binding report check the same
+ * components.
+ *
+ * @experimental As {@link resolvePagePart}.
+ */
+export function partComponentIds(
+  choices: Readonly<Record<PagePart, PartChoice>>,
+  defaults: Readonly<Record<PagePart, PartDefault>>
+): string[] {
+  const ids = new Set<string>();
+  for (const part of PAGE_PARTS) {
+    for (const named of [choices[part], defaults[part]]) {
+      if (named?.kind === "component" && named.set === undefined) {
+        ids.add(named.id);
+      }
+    }
+  }
+  return [...ids].sort();
+}
+
 /** Whether a component may be drawn: from a published set, or published. */
 function drawable(
   component: { readonly id: string; readonly set?: string },

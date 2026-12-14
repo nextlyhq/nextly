@@ -23,7 +23,12 @@
  *
  * @module default-layout/part-default-guard
  */
-import { PAGE_PARTS, type PagePart } from "@nextlyhq/blocks-engine";
+import {
+  PAGE_PARTS,
+  sitePartDefaults,
+  type PagePart,
+  type StoredSiteParts,
+} from "@nextlyhq/blocks-engine";
 import { NextlyError } from "@nextlyhq/plugin-sdk";
 
 import {
@@ -137,9 +142,7 @@ async function refuseWhileTheSiteNamesIt(
         `its default header or footer could not be checked. Try again in a moment.`
     );
   }
-  const named = PAGE_PARTS.filter(
-    part => siteDefaultOf(parts, part) === componentId
-  );
+  const named = partsTheSiteDrawsWith(parts, componentId);
   if (named.length === 0) return;
 
   const words = named.map(part => PART_WORDS[part]).join(" and ");
@@ -151,18 +154,24 @@ async function refuseWhileTheSiteNamesIt(
 }
 
 /**
- * The component the site names for `part`, or null where it names none or
- * chose None: a stored id behind a None draws nothing, so it holds nothing up.
+ * The parts the site names `componentId` as its own default for, header
+ * first. Read through `sitePartDefaults`, the reading the page route draws
+ * from, with no set: a part the site left to its header & footer set names no
+ * component of its own here, and a stored id behind a None draws nothing, so
+ * neither holds anything up.
+ *
+ * Shared by this guard and the delete's check before it converts anything, so
+ * both refuse for the same parts.
  */
-function siteDefaultOf(
-  parts: Awaited<ReturnType<typeof readLayoutSettings>>["parts"],
-  part: PagePart
-): string | null {
-  const none =
-    part === "header" ? parts.noDefaultHeader : parts.noDefaultFooter;
-  if (none === true) return null;
-  const id = part === "header" ? parts.defaultHeader : parts.defaultFooter;
-  return typeof id === "string" && id !== "" ? id : null;
+export function partsTheSiteDrawsWith(
+  parts: StoredSiteParts,
+  componentId: string
+): PagePart[] {
+  const defaults = sitePartDefaults(parts, null);
+  return PAGE_PARTS.filter(part => {
+    const chosen = defaults[part];
+    return chosen?.kind === "component" && chosen.id === componentId;
+  });
 }
 
 /**

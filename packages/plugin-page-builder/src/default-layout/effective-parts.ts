@@ -17,17 +17,15 @@ import {
   layoutRelationId,
   PAGE_PARTS,
   pagePartChoices,
+  partComponentIds,
   regionsOf,
   resolvePageParts,
   sitePartDefaults,
   type LayoutRegion,
   type PagePart,
-  type PartChoice,
-  type PartDefault,
   type PartResolution,
   type SetParts,
   type StoredPageParts,
-  type StoredSiteParts,
 } from "@nextlyhq/blocks-engine";
 
 import { chunked, ID_BATCH_SIZE } from "../id-batches";
@@ -80,13 +78,6 @@ export function storedPagePartsOf(page: StoredPage): StoredPageParts {
   };
 }
 
-/** Whether the site chose its default for `part` itself. */
-function siteChose(parts: StoredSiteParts, part: PagePart): boolean {
-  return part === "header"
-    ? parts.noDefaultHeader === true || parts.defaultHeader != null
-    : parts.noDefaultFooter === true || parts.defaultFooter != null;
-}
-
 /**
  * The header and the footer `page` is drawn with, by the shared rule, each
  * with its reason.
@@ -128,10 +119,13 @@ export async function effectivePartsFor(
   // default (one not None for this page) and that the site did not choose on
   // its own. A component the page names may be unpublished, and then falls
   // back to that default too.
+  // Whether the site chose a part is read off the same reading of the
+  // settings the rule draws from: a part it has not chosen is null there.
+  const siteOwn = sitePartDefaults(settings.parts, null);
   if (
     settings.defaultLayout !== null &&
     PAGE_PARTS.some(
-      part => early[part].kind !== "none" && !siteChose(settings.parts, part)
+      part => early[part].kind !== "none" && siteOwn[part] === null
     )
   ) {
     wanted.add(settings.defaultLayout);
@@ -159,32 +153,12 @@ export async function effectivePartsFor(
   const published = await publishedComponentIds(
     nextly,
     slugs.components,
-    componentIdsOf(choices, defaults)
+    partComponentIds(choices, defaults)
   );
   return resolvePageParts(choices, {
     defaults,
     isPublished: id => published.has(id),
   });
-}
-
-/**
- * Every component id the rule may ask about: those a page or the site names
- * on its own. A part drawn from a published set is drawn as the set draws it,
- * so it is never asked about.
- */
-export function componentIdsOf(
-  choices: Readonly<Record<PagePart, PartChoice>>,
-  defaults: Readonly<Record<PagePart, PartDefault>>
-): string[] {
-  const ids: string[] = [];
-  for (const part of PAGE_PARTS) {
-    for (const named of [choices[part], defaults[part]]) {
-      if (named?.kind === "component" && named.set === undefined) {
-        ids.push(named.id);
-      }
-    }
-  }
-  return [...new Set(ids)].sort();
 }
 
 /** The regions of each of `ids` that names a set published now. */

@@ -16,6 +16,7 @@ export type { ResolvedDocumentSeo } from "../document-seo";
 export {
   PAGE_PARTS,
   pagePartChoices,
+  partComponentIds,
   resolvePageLayout,
   resolvePagePart,
   resolvePageParts,

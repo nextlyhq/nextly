@@ -10,6 +10,7 @@ import type { LayoutRegion } from "./layout-regions";
 import {
   PAGE_PARTS,
   pagePartChoices,
+  partComponentIds,
   resolvePageLayout,
   resolvePagePart,
   resolvePageParts,
@@ -483,5 +484,48 @@ describe("sitePartDefaults", () => {
 
   it("answers unset for a part with no stored default and no default set", () => {
     expect(sitePartDefaults({}, null)).toEqual({ header: null, footer: null });
+  });
+});
+
+describe("partComponentIds", () => {
+  it("names each component a page or the site chose on its own, once, sorted", () => {
+    expect(
+      partComponentIds(
+        {
+          header: { kind: "component", id: "promo-header" },
+          footer: { kind: "default" },
+        },
+        {
+          header: { kind: "component", id: "main-header" },
+          footer: { kind: "component", id: "main-footer" },
+        }
+      )
+    ).toEqual(["main-footer", "main-header", "promo-header"]);
+    expect(
+      partComponentIds(
+        {
+          header: { kind: "component", id: "band" },
+          footer: { kind: "component", id: "band" },
+        },
+        { header: null, footer: { kind: "none" } }
+      )
+    ).toEqual(["band"]);
+  });
+
+  it("leaves out a part drawn from a header & footer set, as the rule does", () => {
+    // The rule draws a set's part without asking whether it is published, so
+    // nobody reads its state: a page's own set and the site's default set.
+    expect(
+      partComponentIds(
+        {
+          header: { kind: "component", id: "set-header", set: "landing" },
+          footer: { kind: "none" },
+        },
+        {
+          header: { kind: "component", id: "main-header", set: "main" },
+          footer: { kind: "component", id: "new-footer" },
+        }
+      )
+    ).toEqual(["new-footer"]);
   });
 });
