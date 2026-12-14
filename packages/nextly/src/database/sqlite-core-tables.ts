@@ -8,6 +8,7 @@ import { EMAIL_QUEUE_TABLE } from "../schemas/email-queue/table-name";
 import { EMAIL_QUEUE_RECIPIENTS_TABLE } from "../schemas/email-queue-recipients/table-name";
 import { EMAIL_SEND_CLAIMS_TABLE } from "../schemas/email-send-claims/table-name";
 import { EXTERNAL_IDENTITIES_TABLE } from "../schemas/external-identities/table-name";
+import { HELD_WRITES_TABLE } from "../schemas/held-writes/table-name";
 import { LANGUAGES_TABLE } from "../schemas/languages/table-name";
 import { LIMIT_STORE_TABLE } from "../schemas/limit-store/table-name";
 import { MEDIA_USAGE_TABLE } from "../schemas/media-usage/table-name";
@@ -973,6 +974,18 @@ export function generateSqliteCoreTableStatements(): string[] {
       ON "${DATA_RUNS_TABLE}" ("state", "queued_at")`,
     `CREATE INDEX IF NOT EXISTS "ndr_kind_queued_idx"
       ON "${DATA_RUNS_TABLE}" ("kind", "queued_at")`,
+    // What a data run's writes held back until it ends, one row per document
+    // written. Columns match schemas/held-writes/sqlite.ts.
+    `CREATE TABLE IF NOT EXISTS "${HELD_WRITES_TABLE}" (
+      "run_id" TEXT NOT NULL,
+      "scope_kind" TEXT NOT NULL,
+      "scope_slug" TEXT NOT NULL,
+      "entry_id" TEXT NOT NULL,
+      "action" TEXT NOT NULL,
+      "expires" TEXT,
+      "created_at" INTEGER NOT NULL,
+      PRIMARY KEY ("run_id", "scope_kind", "scope_slug", "entry_id")
+    )`,
     // The two-factor challenges already answered, so an answer is accepted
     // once on every instance. An integer of milliseconds for the expiry, as
     // the Drizzle bundle declares.

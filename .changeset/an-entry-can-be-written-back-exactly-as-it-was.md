@@ -5,6 +5,7 @@
 "@nextlyhq/adapter-sqlite": patch
 "@nextlyhq/admin": patch
 "@nextlyhq/admin-css": patch
+"@nextlyhq/plugin-ai": patch
 "@nextlyhq/blocks-engine": patch
 "@nextlyhq/blocks-react": patch
 "@nextlyhq/builder": patch
