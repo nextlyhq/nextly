@@ -40,6 +40,22 @@ export const SITE_CODES = defineCodes({
     cause:
       "The site answered for its discovery document with something that is not one, so nothing was saved.",
   },
+  SITE_NOT_SIGNED_IN: {
+    cause:
+      "A command was run on a saved site this command line is not signed in to, or whose sign-in has ended, so nothing was sent to it.",
+  },
+  SITE_SIGN_IN_ELSEWHERE: {
+    cause:
+      "The sign-in kept for a saved site's issuer was made at another address than the one the saved site names, so the command line sent it nowhere.",
+  },
+  SITE_OPERATION_NOT_OFFERED: {
+    cause:
+      "The saved site's command door does not offer the operation the command runs, as its discovery document says, so nothing was sent to it.",
+  },
+  SITE_CALL_FAILED: {
+    cause:
+      "A saved site answered a call from the command line with an error this command line has no code of its own for, or could not be reached partway through a run.",
+  },
   PROTOCOL_VERSION_UNSUPPORTED: {
     cause:
       "The command line and the site share no command protocol version, so nothing was sent; the command line or the site must be upgraded.",
@@ -100,7 +116,7 @@ export function sitesFileDamaged(path: string): CliError {
 /** The site at `origin` could not be reached for its discovery document. */
 export function siteUnreachable(origin: string): CliError {
   return new CliError("SITE_UNREACHABLE", {
-    what: `Could not reach ${origin}. Nothing was saved.`,
+    what: `Could not reach ${origin}. Nothing was sent to it, and nothing was saved.`,
     why: "The site did not answer: it may be down, or the address may be wrong.",
     next: "Check the address opens in a browser on this machine, then run the command again.",
   });
@@ -124,9 +140,92 @@ export function siteDiscoveryUnreadable(
   status: number
 ): CliError {
   return new CliError("SITE_DISCOVERY_UNREADABLE", {
-    what: `${origin} answered ${status} for its discovery document, with nothing the command line can read. Nothing was saved.`,
+    what: `${origin} answered ${status} for its discovery document, with nothing the command line can read. Nothing else was sent to it, and nothing was saved.`,
     why: "A Nextly site whose AI access is on answers with a JSON document naming its version, protocol versions, sign-in, operations and limits. Something else answered: a proxy, another app, or a Nextly version too old to have a command door.",
     next: "Check the address is the site's own, and that the site runs a Nextly version with a command door.",
     context: { status },
+  });
+}
+
+/**
+ * The saved site `name` (at `url`) has no sign-in on this machine, or the one
+ * it had has ended: `ended` says which.
+ */
+export function siteNotSignedIn(
+  name: string,
+  url: string,
+  ended: boolean
+): CliError {
+  return new CliError("SITE_NOT_SIGNED_IN", {
+    what: ended
+      ? `Your sign-in to ${siteHost(url)} has ended. Nothing was sent to it.`
+      : `This command line is not signed in to ${siteHost(url)}. Nothing was sent to it.`,
+    why: "A command runs on a live site as the person signed in to it from this machine, and nobody is.",
+    next: `Run \`nextly login ${name}\`, then run the command again.`,
+    context: { site: name },
+  });
+}
+
+/**
+ * The saved site at `url` does not offer `command`, which this command line,
+ * Nextly `version`, runs through a site's command door.
+ */
+export function siteOperationNotOffered(
+  command: readonly string[],
+  url: string,
+  version: string
+): CliError {
+  const line = `nextly ${command.join(" ")}`;
+  return new CliError("SITE_OPERATION_NOT_OFFERED", {
+    what: `\`${line}\` needs Nextly ${version} or later on ${siteHost(url)}. Nothing was sent to it.`,
+    why: "The site's discovery document lists the operations its command door offers, and this one is not among them: the site runs an earlier Nextly, or a plugin that adds it is not installed there.",
+    next: `Upgrade Nextly on ${siteHost(url)}, or install the plugin there, then run the command again.`,
+    context: { command: line, version },
+  });
+}
+
+/**
+ * The site at `url` answered a call with `status` and an error the command
+ * line has no code of its own for (`code`, and the site's own `message`,
+ * made safe to print), or could not be reached partway through (`status`
+ * null).
+ */
+export function siteCallFailed(
+  url: string,
+  status: number | null,
+  answered: { code: string | null; message: string | null }
+): CliError {
+  const host = siteHost(url);
+  return new CliError("SITE_CALL_FAILED", {
+    what:
+      status === null
+        ? `${host} could not be reached partway through the run.`
+        : `${host} answered ${status}${answered.code === null ? "" : ` (${answered.code})`}${answered.message === null ? "." : `: ${answered.message}`}`,
+    why:
+      status === null
+        ? "The site stopped answering after the run had started, so whether it did anything is not known."
+        : "The site refused the call or failed on it, with an error this command line has no code of its own for.",
+    next:
+      status === null
+        ? "Check the site's Activity log for the run before running it again."
+        : "Do what the site's message says, then run the command again.",
+    context: { status, code: answered.code },
+  });
+}
+
+/**
+ * The saved site `name` names `url`, and the sign-in kept for its issuer was
+ * made at `signedInAt`, another origin: its token goes to neither.
+ */
+export function siteSignInElsewhere(
+  name: string,
+  url: string,
+  signedInAt: string
+): CliError {
+  return new CliError("SITE_SIGN_IN_ELSEWHERE", {
+    what: `The saved site "${name}" is at ${url}, and the sign-in kept for it was made at ${signedInAt}. Nothing was sent to either.`,
+    why: "A sign-in is sent only to the address it was made at. The saved site's address and its issuer name different places: the saved-sites file may have been edited to send your sign-in elsewhere.",
+    next: `Check ${SITES_FILE}. If ${url} is the site you mean, sign in to it with \`nextly login ${url}\`.`,
+    context: { site: name },
   });
 }

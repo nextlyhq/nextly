@@ -11,6 +11,7 @@ import { vi } from "vitest";
 
 import { loadCliEnvironment } from "../../../cli/environment";
 import { createProgram } from "../../../cli/program";
+import type { OperationDefinition } from "../../definition";
 
 /** `process.exit`, stopped: the run ends where the command's would. */
 class Exited extends Error {
@@ -38,8 +39,14 @@ function recordInto(
   };
 }
 
-/** Runs `nextly <args>` with the real program, as a person at a terminal would not: no colour. */
-export async function runProgram(args: readonly string[]): Promise<ProgramRun> {
+/**
+ * Runs `nextly <args>` with the real program, as a person at a terminal would not: no colour. With
+ * `operations`, the program builds its commands from those instead of core's list.
+ */
+export async function runProgram(
+  args: readonly string[],
+  operations?: readonly OperationDefinition[]
+): Promise<ProgramRun> {
   const stdout: string[] = [];
   const stderr: string[] = [];
   vi.spyOn(process.stdout, "write").mockImplementation(recordInto(stdout));
@@ -61,6 +68,7 @@ export async function runProgram(args: readonly string[]): Promise<ProgramRun> {
   });
   const program = createProgram({
     beforeAction: () => loadCliEnvironment(undefined, process.cwd()),
+    ...(operations === undefined ? {} : { operations }),
   });
   program.exitOverride();
   let code = 0;

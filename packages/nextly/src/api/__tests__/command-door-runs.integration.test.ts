@@ -159,6 +159,8 @@ for (const dialect of getConfiguredTestDialects()) {
     let t: TestNextly;
     let meta: MetaService;
     let fixtures: ReturnType<typeof localFixtures>;
+    /** Who the door takes `token` to be (`GET /command/caller`). */
+    let whoIs: (token: string) => Promise<Answer>;
     /** A call to the door, naming protocol version 1 unless `protocol` names another. */
     let serve: (
       body: unknown,
@@ -293,6 +295,22 @@ for (const dialect of getConfiguredTestDialects()) {
           actorFor: siteActorFor(t.adapter),
         })
       );
+      whoIs = async token => {
+        const response = await door(
+          new Request(`${SITE}/api/command/caller`, {
+            method: "GET",
+            headers: {
+              authorization: `Bearer ${token}`,
+              "nextly-protocol-version": "1",
+            },
+          }),
+          ["command", "caller"]
+        );
+        return {
+          status: response.status,
+          body: (await response.json()) as Record<string, unknown>,
+        };
+      };
       serve = async (body, token, protocol = "1") => {
         const response = await door(
           new Request(`${SITE}/api/command`, {
@@ -507,6 +525,31 @@ for (const dialect of getConfiguredTestDialects()) {
       }
       // Only the served call reached the operation and wrote its row.
       expect((await runRows()).length).toBe(before + 1);
+    });
+
+    it("names who a sign-in, an agent pass and a key act for, from the site's own people", async () => {
+      await storeLevel("read-only");
+      const before = (await runRows()).length;
+      expect(await whoIs(tokens.ada)).toEqual({
+        status: 200,
+        body: {
+          person: { id: "ada", name: "Ada" },
+          credential: "cli-sign-in",
+          agent: null,
+        },
+      });
+      expect((await whoIs(tokens.pass)).body).toEqual({
+        person: { id: "ada", name: "Ada" },
+        credential: "agent-pass",
+        agent: "Build agent",
+      });
+      expect((await whoIs(tokens.key)).body).toMatchObject({
+        person: { id: "ada", name: "Ada's API key" },
+        credential: "api-key",
+        agent: null,
+      });
+      // Asking who runs nothing, so nothing is recorded.
+      expect((await runRows()).length).toBe(before);
     });
 
     it("records one row per call, naming the credential and never a token", async () => {
