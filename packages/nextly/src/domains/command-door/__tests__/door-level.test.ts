@@ -13,7 +13,12 @@
 import { describe, expect, it } from "vitest";
 
 import { AI_ACCESS_LEVELS } from "../../ai/ai-contract";
-import { COMMAND_DOOR_CREDENTIALS, doorLevelRefusal } from "../door-level";
+import {
+  agentPassIssuanceRefusal,
+  COMMAND_DOOR_CREDENTIALS,
+  doorLevelRefusal,
+  personOnlyRefusal,
+} from "../door-level";
 import { RISK_LEVELS, type RiskLevel } from "../../../operations/definition";
 
 /** What each run level gets from an agent pass at each AI access level. */
@@ -87,5 +92,70 @@ describe("doorLevelRefusal", () => {
     expect(refusal?.publicMessage).toBe(
       "This site's AI access is Drafts, which lets agents run reads and drafts, and this run of `nextly posts publish` is a change. Nothing was changed. Someone who manages AI access can change the level in Settings › AI › Access."
     );
+  });
+});
+
+// What separates the rule from a plausible broken one: refusing agent passes
+// only (a key would then approve), refusing the person's own sign-in too, or
+// refusing a run that is not kept for a person.
+describe("personOnlyRefusal", () => {
+  const approve = { command: ["entries", "approve"], personOnly: true };
+
+  it("refuses an act kept for a person to an agent pass and an API key, and runs it for a person's own sign-in", () => {
+    const answers = Object.fromEntries(
+      COMMAND_DOOR_CREDENTIALS.map(credential => [
+        credential,
+        codeOf(personOnlyRefusal(credential, approve)),
+      ])
+    );
+    expect(answers).toEqual({
+      "cli-sign-in": null,
+      "agent-pass": "OPERATION_KEPT_FOR_PERSON",
+      "api-key": "OPERATION_KEPT_FOR_PERSON",
+    });
+  });
+
+  it("refuses no caller a run that is not kept for a person", () => {
+    for (const credential of COMMAND_DOOR_CREDENTIALS) {
+      expect(
+        personOnlyRefusal(credential, { ...approve, personOnly: false })
+      ).toBeNull();
+    }
+  });
+
+  it("says a person must do it and names the command", () => {
+    const refusal = personOnlyRefusal("agent-pass", approve);
+    expect(refusal?.publicMessage).toContain("`nextly entries approve`");
+    expect(refusal?.publicMessage).toContain("never an agent or an API key");
+  });
+});
+
+describe("agentPassIssuanceRefusal", () => {
+  it("issues a pass at every level above Off", () => {
+    for (const level of AI_ACCESS_LEVELS) {
+      const refusal = agentPassIssuanceRefusal({ level, lockedBy: null });
+      expect(codeOf(refusal), level).toBe(
+        level === "off" ? "AGENT_PASS_AI_ACCESS_OFF" : null
+      );
+    }
+  });
+
+  it("names the setting at Off, and the lock where one holds it there, with a 403", () => {
+    const off = agentPassIssuanceRefusal({ level: "off", lockedBy: null });
+    expect(off?.statusCode).toBe(403);
+    expect(off?.publicMessage).toContain("Settings › AI › Access");
+    for (const lock of ["NEXTLY_AI=off", 'ai: "off"']) {
+      const locked = agentPassIssuanceRefusal({ level: "off", lockedBy: lock });
+      expect(locked?.statusCode).toBe(403);
+      expect(locked?.publicMessage).toContain(`\`${lock}\``);
+    }
+  });
+
+  it("refuses under a lock even if the level read is not Off", () => {
+    expect(
+      codeOf(
+        agentPassIssuanceRefusal({ level: "full", lockedBy: "NEXTLY_AI=off" })
+      )
+    ).toBe("AGENT_PASS_AI_ACCESS_OFF");
   });
 });
