@@ -201,6 +201,16 @@ describe("the list is exactly four kinds of setting", () => {
           "trail": "activity",
         },
         {
+          "at": "webhooks",
+          "column": {
+            "name": "send_from_staging",
+            "table": "nextly_webhooks",
+          },
+          "field": "sendFromStaging",
+          "kind": "switch",
+          "trail": "activity",
+        },
+        {
           "area": "user-fields",
           "at": "settings",
           "column": {
@@ -263,8 +273,8 @@ describe("each entry is the kind it says", () => {
         ).toBe(BOOLEAN_TYPES[dialect]);
       }
     }
-    // The three this release lists; a fourth is added only with sign-off.
-    expect(switches).toHaveLength(3);
+    // The four this release lists; a fifth is added only with sign-off.
+    expect(switches).toHaveLength(4);
   });
 
   it("the site name: the general settings' own name column", () => {

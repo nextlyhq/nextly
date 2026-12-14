@@ -440,6 +440,13 @@ test.describe("block styles in the Styles tab", () => {
     const shown = styleWrite(page);
     await chooseFromMenu(page, "Link style", "Show");
     await shown;
+    // The tiles draw from the editor's read of the site style, which it asks
+    // again only once the write has answered: the card reading as shown, from
+    // that same read, says it has landed, as "hidden" did above. Read sooner,
+    // the tiles can still be the list from before the write.
+    await expect(styleRow(page, "Link style")).toHaveAccessibleName(
+      /^Link style, built-in/
+    );
     expect(await tileNames(await lookTiles(page, "bs-plain"))).toContain(
       "Link style"
     );

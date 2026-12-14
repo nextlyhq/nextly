@@ -344,7 +344,11 @@ export type DeliveryStatus =
   // Kept unsent while the site is held; no attempt follows until a person
   // chooses what happens to it.
   | "held"
-  | "failed";
+  | "failed"
+  // Kept from being sent by the site's environment (a local site, or a
+  // staging site whose switch for the endpoint is off); final, the reason
+  // kept as its last error.
+  | "not-sent";
 
 /**
  * Structured, extensible per-webhook filter. v1 is a plain conjunction of

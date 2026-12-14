@@ -131,10 +131,12 @@ function suiteFiles(): string[] {
     "cli.js"
   );
   // The whole suite whichever server this run uses, so the dev server's own
-  // specs are held too, and its JSON on stdout: a JSON output file named in
-  // the environment would take it, leaving only "Listing tests" here.
+  // specs are held too (all their parts: a part is of the dev specs' run
+  // alone), and its JSON on stdout: a JSON output file named in the
+  // environment would take it, leaving only "Listing tests" here.
   const env: NodeJS.ProcessEnv = { ...process.env, E2E_SERVER: "dev" };
   delete env.E2E_DEV_SPECS_ONLY;
+  delete env.E2E_DEV_SPECS_PART;
   delete env.PLAYWRIGHT_JSON_OUTPUT_FILE;
   const listed = execFileSync(
     process.execPath,
