@@ -208,11 +208,44 @@ Refused by construction:
   connection); an answer that switches protocols (`101`) is refused rather
   than awaited;
 - a request body over 10 MB, more than three redirects, a response over 10 MB,
-  or 30 seconds.
+  or 30 seconds (or the longer limit the manifest declares, below).
 
 `ctx.fetch` connects directly. It does not use an egress proxy, and ignores
 `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`: a proxy would connect to the name
 again, and the address it reached would not be the one that was vetted.
+
+### A longer time limit
+
+A request has 30 seconds, counted from when `ctx.fetch` is called and
+covering every redirect. A model call can take longer, so a plugin may declare
+a longer limit in its manifest, beside its hosts, where you read it before
+installing:
+
+```ts
+capabilities: {
+  net: { outbound: ["api.openai.com"], timeoutSeconds: 120 },
+},
+```
+
+`timeoutSeconds` is a whole number from 1 to 300. The app refuses to start
+on any other value, or on a limit declared without `net.outbound`, naming the
+plugin (`invalid-outbound-timeout`). It applies to every request the plugin
+makes and to nothing else: there is no per-request option. An abort signal the
+plugin passes still ends a request sooner, and the 10 MB limits are unchanged.
+`nextly plugins info` shows the limit beside the hosts, and a plugin's
+[package declaration](/docs/plugins/declaration) says it under
+`access.timeoutSeconds`, so an update that raises it reads like one that adds
+a host.
+
+Nextly 0.0.2-alpha.89 and earlier refuse to start on `net.timeoutSeconds`, as
+an invalid manifest. When you declare it, raise your plugin's `nextly` range,
+and its peer dependency on `nextly`, to `>=0.0.2-alpha.90`.
+
+The limit is the longest `ctx.fetch` waits, not the longest your server lets
+the work run. Your host's own limit still applies whatever the plugin
+declares: a Vercel function stops at its `maxDuration`, and a request cut off
+there fails however long the plugin may wait. A long model call belongs in a
+background [job](/docs/jobs), not in a request someone is waiting on.
 
 ### Private hosts the site names
 

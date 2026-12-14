@@ -69,6 +69,10 @@ export const UPGRADE_CONSENT: readonly string[] = [
 const TRANSLATION_SOURCES_KEPT =
   "The source text each translation is made from is kept from the first translation saved after the upgrade. The table is new, so nothing an installation held lives in it.";
 
+/** Why the trash's table is created. */
+const TRASH_CREATED =
+  "Deleted entries are kept in the trash for 30 days from the first delete after the upgrade. The table is new, so nothing an installation held lives in it, and until it exists deletes stay permanent as before.";
+
 /**
  * Why the attribution columns are added: on the activity and audit logs, the
  * agent that acted for the actor, the door, the credential, the agent session,
@@ -223,6 +227,10 @@ const WEBHOOK_STAGING_SWITCH_ADDED =
   "The webhooks table gains each endpoint's “Send from this staging site” switch, a flag that is not null and defaults to off. Adding it gives every endpoint an installation holds the value off and changes no value it had; a production site sends as it did, and a staging site sends a webhook only once a person switches it on there.";
 
 export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
+  {
+    operation: "create table nextly_trash",
+    reason: TRASH_CREATED,
+  },
   {
     operation:
       "add column nextly_webhooks.send_from_staging: boolean not null default false",

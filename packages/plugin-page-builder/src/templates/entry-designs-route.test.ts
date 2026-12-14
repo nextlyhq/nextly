@@ -634,8 +634,8 @@ describe("readEntryDesigns", () => {
       reads(ALL_RIGHTS).injected
     );
     expect(neither.meta.hasPages).toBe(false);
-    // Still a collection a template could draw: the Pages panel offers it
-    // under "Other collections".
+    // Still a collection a template could draw, made on purpose from the
+    // Collection templates list; nothing suggests it one.
     expect(neither.meta.templateAllowed).toBe(true);
   });
 

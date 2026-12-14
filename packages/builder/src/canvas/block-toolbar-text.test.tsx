@@ -237,6 +237,7 @@ function editWords(actions: readonly FormatAction[] = TEXT_FORMAT_ACTIONS) {
     link: vi.fn(),
     focus: vi.fn(),
     selection: vi.fn(() => undefined),
+    clearFormatting: vi.fn(),
     ...(actions === RICH_TEXT_FORMAT_ACTIONS ? { block: vi.fn() } : {}),
   };
   const finish = vi.fn(() => {
@@ -277,7 +278,7 @@ function blockBarNames(editor: EditorState): string[] {
 }
 
 describe("the block bar while text is edited", () => {
-  it("holds a Text's B, I and Link with its ⋯, and no second toolbar is drawn", () => {
+  it("holds a Text's B, I, Link and Clear formatting with its ⋯, and no second toolbar is drawn", () => {
     mount(editorSpy(pair(), "a"));
     editWords();
 
@@ -285,10 +286,16 @@ describe("the block bar while text is edited", () => {
     expect(bars).toHaveLength(1);
     const bar = screen.getByRole("toolbar", { name: "Text formatting" });
     expect(bar.classList.contains("nx-block-toolbar")).toBe(true);
-    expect(namesIn(bar)).toEqual(["Bold", "Italic", "Link", "Block actions"]);
+    expect(namesIn(bar)).toEqual([
+      "Bold",
+      "Italic",
+      "Link",
+      "Clear formatting",
+      "Block actions",
+    ]);
   });
 
-  it("holds a Rich text's B, I, Link, H2, H3, bullets, numbers and quote with its ⋯", () => {
+  it("holds a Rich text's B, I, Link, Clear formatting, H2, H3, bullets, numbers and quote with its ⋯", () => {
     mount(editorSpy(pair(), "a"));
     editWords(RICH_TEXT_FORMAT_ACTIONS);
 
@@ -299,6 +306,7 @@ describe("the block bar while text is edited", () => {
       "Bold",
       "Italic",
       "Link",
+      "Clear formatting",
       "Heading 2",
       "Heading 3",
       "Bullets",
@@ -320,6 +328,15 @@ describe("the block bar while text is edited", () => {
     expect(down.defaultPrevented).toBe(true);
     fireEvent.click(bold);
     expect(session.format).toHaveBeenCalledWith("bold");
+    const clear = screen.getByRole("button", { name: "Clear formatting" });
+    const press = new MouseEvent("mousedown", {
+      bubbles: true,
+      cancelable: true,
+    });
+    clear.dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(true);
+    fireEvent.click(clear);
+    expect(session.clearFormatting).toHaveBeenCalledTimes(1);
   });
 
   it("keeps every one of the block's actions under its ⋯", () => {

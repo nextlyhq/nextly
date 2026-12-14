@@ -18,6 +18,7 @@ import { isContentTypeScope } from "../content-type-scope";
 import { pluginCollectionSlugs } from "../plugin-admin-meta";
 import type { PluginDefinition } from "../plugin-context";
 import { manifestSummary } from "../plugin-introspection";
+import { DEFAULT_TIMEOUT_SECONDS } from "../runtime/outbound-timeout";
 
 import type { PluginContentTarget, PluginPackageDeclaration } from "./format";
 
@@ -185,6 +186,41 @@ function compareFlag(
   ];
 }
 
+/**
+ * Whether the definition and the declaration give outbound requests the same
+ * time limit, each read as the default when it says none. A raised limit is
+ * reach, as a host is, so a definition that raises it without the
+ * declaration saying so is named the way a host only it calls is.
+ *
+ * A definition with no `capabilities.net` has no outbound requests to limit,
+ * so it is not described as giving them the default: a declaration naming a
+ * limit is told the definition has no outbound access instead.
+ */
+function compareTimeout(
+  declared: number | undefined,
+  defined: number | undefined,
+  definitionHasNet: boolean
+): PluginDeclarationDifference[] {
+  if (!definitionHasNet) {
+    if (declared === undefined) return [];
+    return [
+      {
+        kind: "access",
+        message: `The declaration's access gives each outbound request ${declared} seconds, and the plugin's definition has no outbound access (capabilities.net).`,
+      },
+    ];
+  }
+  const said = declared ?? DEFAULT_TIMEOUT_SECONDS;
+  const given = defined ?? DEFAULT_TIMEOUT_SECONDS;
+  if (said === given) return [];
+  return [
+    {
+      kind: "access",
+      message: `The plugin's definition gives each outbound request ${given} seconds (capabilities.net.timeoutSeconds), and the declaration's access gives it ${said}.`,
+    },
+  ];
+}
+
 /** The differences in what the plugin may access, in the words of `capabilities`. */
 function compareAccess(
   declaration: PluginPackageDeclaration,
@@ -200,6 +236,11 @@ function compareAccess(
       "outbound host",
       access.outbound ?? [],
       reach.outbound
+    ),
+    ...compareTimeout(
+      access.timeoutSeconds,
+      reach.timeoutSeconds,
+      definition.capabilities?.net != null
     ),
     ...compareNames(
       "access",

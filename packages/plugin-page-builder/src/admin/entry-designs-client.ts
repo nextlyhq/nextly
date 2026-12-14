@@ -252,8 +252,6 @@ export const TEMPLATE_INTRO_WORDS = {
   /** The picture, read aloud as one image. */
   pictureLabel: (singular: string, page: string): string =>
     `${singular} form, then one shared design, then the ${inSentence(singular)}'s page at ${page}`,
-  /** The new-template menu's heading over collections with no pages yet. */
-  otherCollections: "Other collections",
 } as const;
 
 /** What the Article line calls each part it names. */
@@ -351,8 +349,13 @@ export const OWN_DESIGN_WORDS = {
     `Own design created as a copy of ${template}`,
   givenNote:
     "It starts as a copy of the published template. Later changes to the template won't reach it.",
-  /** The Design card's heading, naming the collection template that draws the entry. */
-  heading: (template: string): string => `Design: ${template}`,
+  /**
+   * What the Design card's line starts with, before the name of the
+   * collection's template: "Shown with: Blog post".
+   */
+  shownWith: "Shown with:",
+  /** The card's way to the collection's template, in the builder. */
+  editTemplate: "Edit template",
   /**
    * Said under the card's line, and in place of what visitors see of an own
    * design, while the collection has no address: no entry is a page yet,
@@ -377,7 +380,7 @@ export const OWN_DESIGN_WORDS = {
    */
   pageUnchecked: (singular: string): string =>
     `The address of this ${inSentence(singular)}'s page couldn't be checked. Try again.`,
-  /** The one-line card's ⋯ menu, named for a screen reader. */
+  /** The Design card's ⋯ menu, holding the offer of an own design, named for a screen reader. */
   moreActions: "More design actions",
   openTemplate: (template: string): string => `Open ${theTemplate(template)}`,
   edit: "Edit design",

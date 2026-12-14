@@ -364,7 +364,13 @@ test.describe("one toolbar while typing", () => {
     await selectFirstWords(page, "Your editors".length);
     const bar = await expectOneToolbarClearOf(page, text);
     const names = await buttonNames(bar);
-    expect(names.slice(0, 4)).toEqual(["Bold", "Italic", "Link", "Turn into"]);
+    expect(names.slice(0, 5)).toEqual([
+      "Bold",
+      "Italic",
+      "Link",
+      "Clear formatting",
+      "Turn into",
+    ]);
     expect(names.at(-1)).toBe("Block actions");
 
     // Its ⋯ holds the block's actions.
@@ -417,10 +423,11 @@ test.describe("one toolbar while typing", () => {
     await selectFirstWords(page, "Your editors".length);
     const bar = await expectOneToolbarClearOf(page, text);
     const names = await buttonNames(bar);
-    expect(names.slice(0, 8)).toEqual([
+    expect(names.slice(0, 9)).toEqual([
       "Bold",
       "Italic",
       "Link",
+      "Clear formatting",
       "Heading 2",
       "Heading 3",
       "Bullets",
