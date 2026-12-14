@@ -341,7 +341,11 @@ function approvalQuestion(
   dryRun: boolean
 ): ApprovalQuestion {
   return {
-    operation: { id: op.id, command: op.command },
+    operation: {
+      id: op.id,
+      command: op.command,
+      personOnly: op.personOnly === true,
+    },
     door: request.door,
     caller: askerOf(request.caller),
     level: plan?.level ?? op.level,
