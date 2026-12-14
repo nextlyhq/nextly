@@ -151,6 +151,7 @@ export function TranslationHistoryBody({
         </p>
       ) : null}
       <ViewedVersionBody
+        compared={history.host.compared ?? undefined}
         fields={history.versionFields}
         {...(historicalValues === null ? {} : { values: historicalValues })}
         actionsDisabled={actionsDisabled}

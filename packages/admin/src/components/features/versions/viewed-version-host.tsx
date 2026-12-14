@@ -223,6 +223,12 @@ const NO_VERSION: ViewedVersion = {
 export interface ComparedVersionRead {
   /** The choice, normalised: the version shown named as itself is the default. */
   compare: ComparisonFrom;
+  /**
+   * Chooses another baseline: the picker's write-back, from the same address
+   * the choice is read from, so the one reading above answers the choice the
+   * moment it is made.
+   */
+  setCompare: (next: ComparisonFrom) => void;
   comparison: ViewedComparison;
   offered: OfferedBaselines;
   changes: ViewedVersionChanges;
@@ -241,7 +247,7 @@ export function useComparedVersion(
   viewing: ViewedVersion | null,
   enabled = true
 ): ComparedVersionRead {
-  const { compare: chosen } = useComparedWithAddress();
+  const { compare: chosen, setCompare } = useComparedWithAddress();
   const shown = viewing ?? NO_VERSION;
   // One reading of the choice: the version shown, named as its own baseline,
   // says nothing and reads as the default.
@@ -256,7 +262,7 @@ export function useComparedVersion(
   );
   const comparison = useViewedComparison(shown, compare, offered, enabled);
   const changes = useViewedChanges(shown, comparison, enabled);
-  return { compare, comparison, offered, changes };
+  return { compare, setCompare, comparison, offered, changes };
 }
 
 /**
@@ -1105,8 +1111,9 @@ function ViewedVersionFrame({
   const actions = useVersionActions(actionsDisabled);
   // The picker's write-back, for choosing another baseline; the choice
   // itself and everything resolved from it are the host's one reading,
-  // handed down.
-  const { setCompare } = useComparedWithAddress();
+  // handed down — the write goes to the same address that reading is kept
+  // from, so it answers the choice the moment it is made.
+  const { setCompare } = compared;
   const compare = compared.compare;
   const { changes, state } = compared.changes;
   const choices = useCompareChoices(viewing, compare, compared.offered.offered);
@@ -1296,7 +1303,7 @@ export function ViewedVersionBody({
   // its own key.
   const fallback = useComparedVersion(
     viewing,
-    comparedFromEditor !== undefined
+    comparedFromEditor === undefined
   );
   const compared = comparedFromEditor ?? fallback;
   return (
