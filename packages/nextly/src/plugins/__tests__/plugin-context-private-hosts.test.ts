@@ -351,3 +351,58 @@ describe("a setup transformer that takes a named plugin's place", () => {
     );
   });
 });
+
+describe("what the start says and what the plugins get", () => {
+  const search: PluginDefinition = {
+    name: "@acme/search",
+    version: "1.0.0",
+    nextly: "*",
+    capabilities: { net: { outbound: [] } },
+  };
+
+  it("names the private hosts in exactly one line per start", async () => {
+    const logger = recordingLogger();
+    await boot(
+      [ai, search],
+      { "@acme/ai": ["localhost:11434"], "@acme/search": ["search.lan:9200"] },
+      logger
+    );
+    const lines = logger.info.mock.calls.filter(([message]) =>
+      String(message).startsWith("Plugins may reach these private hosts")
+    );
+    expect(lines).toEqual([
+      [
+        'Plugins may reach these private hosts, as security.pluginPrivateHosts names them: "@acme/ai": localhost:11434; "@acme/search": search.lan:9200.',
+      ],
+    ]);
+  });
+
+  it("is one snapshot, even for a consent passed in without private hosts", async () => {
+    // A caller handing the boot its own consent (rather than one built from
+    // the config) still gets the config's private hosts, in the start line
+    // and in ctx.fetch alike.
+    lookup.mockResolvedValue([{ address: "127.0.0.1", family: 4 }]);
+    const logger = recordingLogger();
+    const config = buildServiceConfig({
+      config: sanitizeConfig({
+        plugins: [ai],
+        security: { pluginPrivateHosts: { "@acme/ai": ["localhost:11434"] } },
+      }),
+      pluginConsent: { rawSql: [] },
+    });
+    const resolved = await resolveBootPlugins({
+      ...config,
+      logger,
+    } as NextlyServiceConfig);
+    asMode("production");
+
+    expect(logger.info).toHaveBeenCalledWith(
+      'Plugins may reach these private hosts, as security.pluginPrivateHosts names them: "@acme/ai": localhost:11434.'
+    );
+    expect(Object.isFrozen(resolved.config.pluginConsent)).toBe(true);
+    const fetch = fetchOf(resolved, "@acme/ai");
+    expect(await reasonOf(fetch!("http://localhost:11434/api/tags"))).toBe(
+      "not-refused"
+    );
+  });
+});

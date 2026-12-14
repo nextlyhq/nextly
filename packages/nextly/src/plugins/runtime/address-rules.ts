@@ -471,18 +471,32 @@ const NAMEABLE_REFUSALS: ReadonlySet<AddressRefusal> = new Set([
 ]);
 
 /**
- * `fd00:ec2::254`, the IPv6 address of AWS's instance metadata service.
+ * The IPv6 prefixes cloud providers serve instance metadata from, each a /32
+ * as its first four bytes.
  *
- * It sits inside the unique-local range an owner may name, so it is refused
- * by its own bytes: the IPv4 service is already link-local.
+ * They sit inside the unique-local range an owner may name, so they are
+ * refused by prefix: a whole /32 rather than one address, because a provider
+ * may answer anywhere in the block it reserved. The IPv4 services are
+ * already refused as link-local (`169.254.169.254`) or carrier-NAT
+ * (`100.100.100.200`), neither of which an owner may name.
  */
-const METADATA_IPV6: readonly number[] = ipv6Bytes("fd00:ec2::254") ?? [];
+const METADATA_IPV6_PREFIXES: ReadonlyArray<readonly number[]> = [
+  // fd00:ec2::/32 — AWS (fd00:ec2::254).
+  [0xfd, 0x00, 0x0e, 0xc2],
+  // fd20:ce::/32 — Google Cloud (fd20:ce::254).
+  [0xfd, 0x20, 0x00, 0xce],
+  // fd00:c1::/32 — Oracle Cloud (fd00:c1::a9fe:a9fe).
+  [0xfd, 0x00, 0x00, 0xc1],
+];
 
-/** Whether an address is a metadata service outside the link-local range. */
+/** Whether an address is in a cloud's IPv6 metadata prefix. */
 function isMetadataAddress(address: string): boolean {
   if (!address.includes(":")) return false;
   const bytes = ipv6Bytes(address);
-  return bytes !== null && bytes.every((b, i) => b === METADATA_IPV6[i]);
+  if (bytes === null) return false;
+  return METADATA_IPV6_PREFIXES.some(prefix =>
+    prefix.every((byte, index) => bytes[index] === byte)
+  );
 }
 
 /**
@@ -505,7 +519,11 @@ export function judgeNamedAddress(address: string): AddressVerdict {
 export interface PrivateHostEntry {
   /** A lower-case hostname, a dotted quad, or a bracketed IPv6 address. */
   host: string;
-  /** The port named; absent means the scheme's default port. */
+  /**
+   * The port named. Absent means port 80, a plain-http service: any other
+   * port, 443 included, is another service on the machine and is named
+   * with its number.
+   */
   port?: number;
 }
 
@@ -520,7 +538,9 @@ export type PrivateHostParse =
  * (`/`), schemes, credentials and zone ids: none of their characters can get
  * past it, so no rule further down has to recognise them.
  */
-const ENTRY_TEXT = /^(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(?::(\d{1,5}))?$/i;
+// The port has no leading zero: `01143` reads as another number to a parser
+// that takes it as octal, so the entry would not say what it opens.
+const ENTRY_TEXT = /^(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(?::([1-9]\d{0,4}))?$/i;
 /** A hostname of one or more labels; a single label is a container name. */
 const NAMED_HOST =
   /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
@@ -556,10 +576,25 @@ function literalProblem(address: string): string | undefined {
  * request written to the same address however its groups are written.
  */
 function ipv6Host(bare: string): string | { problem: string } {
-  if (ipv6Bytes(bare) === null) return { problem: "is not an IPv6 address" };
+  const host = ipv6Bytes(bare) === null ? undefined : urlIpv6Host(bare);
+  if (host === undefined) return { problem: "is not an IPv6 address" };
   const refused = literalProblem(bare);
-  if (refused !== undefined) return { problem: refused };
-  return new URL(`http://[${bare}]`).hostname;
+  return refused === undefined ? host : { problem: refused };
+}
+
+/**
+ * `URL`'s spelling of an IPv6 literal, or undefined where `URL` refuses it.
+ *
+ * `URL` is stricter than the byte parser above (an embedded IPv4 with a
+ * leading zero, `::ffff:010.0.0.1`, throws), and a throw here would leave
+ * the config boundary as a bare TypeError instead of the named refusal.
+ */
+function urlIpv6Host(bare: string): string | undefined {
+  try {
+    return new URL(`http://[${bare}]`).hostname;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -628,11 +663,16 @@ export const privateHostEntrySchema = z.string().transform((text, ctx) => {
   return z.NEVER;
 });
 
+/** The port an owner's entry without a port opens: plain http. */
+const UNNAMED_PORT = 80;
+
 /**
  * Whether a URL's host AND port are one the site owner named.
  *
- * Exact on both: an entry naming only the host allows the scheme's default
- * port, as a manifest entry does (`destinationAllowed`).
+ * Exact on both. An entry without a port opens port 80 only, unlike a
+ * manifest entry, whose default follows the scheme: on a LAN machine 443 is
+ * usually a different service (an admin panel) from the plain-http one the
+ * owner meant, so it has to be named with its number.
  */
 export function namesPrivateHost(
   url: URL,
@@ -641,7 +681,17 @@ export function namesPrivateHost(
   const port = effectivePort(url);
   return entries.some(
     entry =>
-      entry.host === url.hostname &&
-      port === (entry.port ?? schemeDefaultPort(url))
+      entry.host === url.hostname && port === (entry.port ?? UNNAMED_PORT)
   );
+}
+
+/**
+ * An entry as it may be echoed in an error or a log: without anything
+ * before an `@`, which in a URL-shaped entry is a username and password.
+ */
+export function withoutUserinfo(text: string): string {
+  const at = text.lastIndexOf("@");
+  if (at === -1) return text;
+  const scheme = /^[a-z][a-z0-9+.-]*:\/\//i.exec(text)?.[0] ?? "";
+  return `${scheme}${text.slice(at + 1)}`;
 }

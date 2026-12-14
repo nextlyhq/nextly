@@ -235,18 +235,24 @@ export default defineConfig({
 
 - Each entry is one exact host with an optional port: a hostname, or a
   loopback or private IP address (IPv6 in brackets, such as `[fd12::5]:11434`).
-  With no port it means the scheme's default. Wildcards, ranges and CIDR
-  blocks aren't accepted.
+  With no port it means port 80, a plain-`http:` service. Any other port,
+  443 included, has to be named with its number, since on the same machine
+  it's usually a different service. Wildcards, ranges and CIDR blocks aren't
+  accepted.
 - A named host may answer with a loopback or private address, and may be
   reached over plain `http:` when it does. Everything else keeps the rules
   above, including `https:` for a named hostname that answers with a public
   address.
-- Metadata, link-local and unspecified addresses (`169.254.0.0/16`,
-  `fe80::/10`, `fd00:ec2::254`, `0.0.0.0`, `::`) are refused even when named,
-  and so is a named hostname that resolves to one.
-- The request is sent to the address that was checked, and a redirect from a
-  named host is checked by the ordinary rules, so it can't reach an address
-  you didn't name.
+- Cloud metadata, link-local, carrier-NAT and unspecified addresses are
+  refused even when named, and so is a named hostname that resolves to one:
+  `169.254.0.0/16`, `fe80::/10`, the IPv6 metadata prefixes of AWS
+  (`fd00:ec2::/32`), Google Cloud (`fd20:ce::/32`) and Oracle Cloud
+  (`fd00:c1::/32`), `100.64.0.0/10` (where Alibaba Cloud's
+  `100.100.100.200` sits), `0.0.0.0` and `::`.
+- The request is sent to the address that was checked. A redirect reaches a
+  named host only from a named host, so a public site can't send a plugin's
+  request into your network, and every other hop is checked by the ordinary
+  rules.
 - Entries only add to a plugin whose manifest declares
   `capabilities.net.outbound`. A plugin that reaches only what you name
   declares an empty list. A plugin that declares nothing gets no `ctx.fetch`.

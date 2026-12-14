@@ -28,7 +28,10 @@ import { copyPlainValues, isPlainObject } from "../shared/lib/plain-copy";
 import { setupConfigKeysOf } from "./plugin-config-view";
 import type { PluginDefinition } from "./plugin-context";
 import { resolutionError } from "./resolution-error";
-import { privateHostEntrySchema } from "./runtime/address-rules";
+import {
+  privateHostEntrySchema,
+  withoutUserinfo,
+} from "./runtime/address-rules";
 
 /**
  * @experimental What the app grants plugins beyond their own manifests, by
@@ -105,6 +108,29 @@ export function snapshotPluginConsent(consent: PluginConsent): PluginConsent {
 }
 
 /**
+ * The consent a boot holds, read once from the config it was handed.
+ *
+ * The caller's consent, frozen; its private hosts are read from
+ * `security.pluginPrivateHosts` when it carries none, as a consent passed in
+ * directly (rather than built by `pluginConsentFromConfig`) may not. Taken
+ * before any `setup` runs, and the one copy both the start line and every
+ * plugin context read, so what the start says is what the plugins get.
+ */
+export function bootPluginConsent(config: {
+  pluginConsent?: PluginConsent;
+  security?: {
+    pluginPrivateHosts?: Readonly<Record<string, readonly string[]>>;
+  };
+}): PluginConsent {
+  const consent = config.pluginConsent;
+  return snapshotPluginConsent({
+    rawSql: consent?.rawSql ?? [],
+    login: consent?.login,
+    privateHosts: consent?.privateHosts ?? config.security?.pluginPrivateHosts,
+  });
+}
+
+/**
  * The shape of `security.pluginPrivateHosts`: plugin names to lists of exact
  * entries, each checked and rewritten to its canonical spelling by the one
  * entry parser `ctx.fetch` matches with (`privateHostEntrySchema`).
@@ -156,7 +182,8 @@ function privateHostsRefusal(
   const entry = entryAt(raw, issue.path);
   const where =
     typeof entry === "string"
-      ? `the entry ${JSON.stringify(entry)} for plugin "${String(issue.path[0])}"`
+      ? // Echoed without credentials an entry shaped like a URL may carry.
+        `the entry ${JSON.stringify(withoutUserinfo(entry))} for plugin "${String(issue.path[0])}"`
       : `the value at "${issue.path.map(String).join(".")}"`;
   return resolutionError(
     "invalid-private-host",

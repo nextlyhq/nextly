@@ -486,6 +486,9 @@ export function createPluginFetch(
     // whatever other allowed host it redirected to.
     let hop: RequestInit = withDefaultUserAgent(merged, deps.userAgent);
     let redirected = false;
+    // The rules this hop is judged by. A redirect keeps the owner's named
+    // hosts only while it comes FROM one (`depsAfterRedirect`).
+    let hopDeps = deps;
     for (;;) {
       // Inside the deadline AND against the caller's cancellation, because
       // the DNS lookup it performs is outside every timer this function
@@ -493,7 +496,7 @@ export function createPluginFetch(
       // disconnected would otherwise keep waiting on a stalled resolver
       // until the fixed budget answered for it. The lookup itself cannot
       // be interrupted, but the caller is released the moment it cancels.
-      const response = await sendOneHop(url, hop, deps, {
+      const response = await sendOneHop(url, hop, hopDeps, {
         deadlineAt,
         callerSignal: merged.signal ?? undefined,
       });
@@ -510,9 +513,29 @@ export function createPluginFetch(
       const from = url;
       url = resolvedLocation(location, url);
       hop = nextHop(hop, response.status, from, url);
+      hopDeps = depsAfterRedirect(deps, hopDeps, from);
       redirected = true;
     }
   };
+}
+
+/**
+ * The rules the hop after a redirect from `from` is judged by.
+ *
+ * A named private host is reachable by a redirect only from a named private
+ * host, as a browser's Private Network Access lets only a private origin
+ * reach a private address. A public host the manifest declares answering
+ * with a redirect into the LAN is the pivot that would otherwise turn the
+ * owner's entry into a way in from outside; from that hop on, the request is
+ * judged as if nothing were named.
+ */
+function depsAfterRedirect(
+  deps: PluginFetchDeps,
+  current: PluginFetchDeps,
+  from: URL
+): PluginFetchDeps {
+  if (namesPrivateHost(from, current.privateHosts ?? [])) return deps;
+  return { ...deps, privateHosts: [] };
 }
 
 /**

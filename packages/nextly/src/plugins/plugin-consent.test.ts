@@ -577,6 +577,14 @@ describe("security.pluginPrivateHosts", () => {
     expect(refused?.logMessage).toMatch(why);
   });
 
+  it("names a URL-shaped entry without its credentials", () => {
+    const refused = refusalFor({ "@acme/ai": ["http://user:pass@10.0.0.5"] });
+    expect(refused?.logMessage).toContain(
+      'the entry "http://10.0.0.5" for plugin "@acme/ai"'
+    );
+    expect(refused?.logMessage).not.toContain("user:pass");
+  });
+
   it("refuses the start for a listing that is not lists of strings", () => {
     expect(
       refusalFor({ "@acme/ai": "localhost:11434" })?.logContext

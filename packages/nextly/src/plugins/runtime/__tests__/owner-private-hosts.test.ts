@@ -10,6 +10,7 @@ import { NextlyError } from "../../../errors/nextly-error";
 import {
   judgeNamedAddress,
   privateHostEntry,
+  privateHostEntrySchema,
   type PrivateHostEntry,
 } from "../address-rules";
 import {
@@ -97,6 +98,8 @@ describe("an owner's entry: what it may name", () => {
     // A port outside 1-65535.
     ["10.0.0.5:0"],
     ["10.0.0.5:70000"],
+    // A port with a leading zero reads as another number to some parsers.
+    ["10.0.0.5:01143"],
     // IPv6 must be bracketed, and carries no zone.
     ["fd12::5"],
     ["[fe80::1%en0]"],
@@ -107,8 +110,10 @@ describe("an owner's entry: what it may name", () => {
     // A public address is not what this setting is for.
     ["8.8.8.8"],
     ["[2606:4700::1111]"],
-    // Internal, but not loopback or private.
+    // Internal, but not loopback or private: carrier-grade NAT, where
+    // Alibaba Cloud's metadata service (100.100.100.200) sits.
     ["100.64.0.1"],
+    ["100.100.100.200"],
     ["224.0.0.1"],
   ])("refuses %s", text => {
     const parsed = privateHostEntry(text);
@@ -121,6 +126,13 @@ describe("an owner's entry: what it may name", () => {
     ["[fe80::1]"],
     ["[fd00:ec2::254]"],
     ["[fd00:ec2:0::254]:80"],
+    // The whole of each cloud's IPv6 metadata prefix, not one address:
+    // AWS fd00:ec2::/32, Google Cloud fd20:ce::/32, Oracle Cloud fd00:c1::/32.
+    ["[fd00:ec2::1]"],
+    ["[fd20:ce::254]"],
+    ["[fd20:ce:1::1]:80"],
+    ["[fd00:c1::a9fe:a9fe]"],
+    ["100.100.100.200"],
     ["0.0.0.0"],
     ["[::]"],
     ["[::ffff:169.254.169.254]"],
@@ -129,9 +141,7 @@ describe("an owner's entry: what it may name", () => {
     expect(parsed.ok).toBe(false);
     // Said as what it is, so an owner reading the start error is not sent
     // looking for a typo.
-    expect(parsed.ok === false && parsed.problem).toMatch(
-      /never reachable|link-local|unspecified|metadata/
-    );
+    expect(parsed.ok === false && parsed.problem).toMatch(/never reachable/);
   });
 });
 
@@ -142,6 +152,10 @@ describe("the verdict on an address reached through a named entry", () => {
     ["127.0.0.1"],
     ["::1"],
     ["fd12::5"],
+    // The neighbours of the metadata prefixes stay ordinary unique-local.
+    ["fd00:ec3::1"],
+    ["fd20:cf::254"],
+    ["fd00:c2::1"],
     ["93.184.216.34"],
   ])("allows %s", address => {
     expect(judgeNamedAddress(address).allowed).toBe(true);
@@ -151,6 +165,9 @@ describe("the verdict on an address reached through a named entry", () => {
     ["169.254.169.254", "link-local"],
     ["fe80::1", "link-local"],
     ["fd00:ec2::254", "metadata"],
+    ["fd00:ec2:ffff::1", "metadata"],
+    ["fd20:ce::254", "metadata"],
+    ["fd00:c1::a9fe:a9fe", "metadata"],
     ["0.0.0.0", "unspecified"],
     ["::", "unspecified"],
     ["::ffff:169.254.169.254", "link-local"],
@@ -190,6 +207,9 @@ describe("ctx.fetch and a named private host", () => {
   it.each([
     [{ address: "169.254.169.254", family: 4 as const }, "link-local"],
     [{ address: "fd00:ec2::254", family: 6 as const }, "metadata"],
+    [{ address: "fd20:ce::254", family: 6 as const }, "metadata"],
+    [{ address: "fd00:c1::a9fe:a9fe", family: 6 as const }, "metadata"],
+    [{ address: "100.100.100.200", family: 4 as const }, "carrier-nat"],
     [{ address: "fe80::1", family: 6 as const }, "link-local"],
     [{ address: "0.0.0.0", family: 4 as const }, "unspecified"],
   ])("refuses a named hostname that resolves to %o", async (answer, rule) => {
@@ -316,4 +336,134 @@ describe("plain http", () => {
     const res = await createPluginFetch(d)("http://localhost:39123/x");
     expect(res.status).toBe(200);
   });
+});
+
+describe("an entry the parser cannot spell", () => {
+  it("is refused, never thrown, at the config boundary", () => {
+    // URL parsing throws on an embedded IPv4 with a leading zero; the
+    // refusal is the ordinary one rather than a bare TypeError.
+    expect(privateHostEntry("[::ffff:010.0.0.1]").ok).toBe(false);
+    const parsed = privateHostEntrySchema.safeParse("[::ffff:010.0.0.1]");
+    expect(parsed.success).toBe(false);
+  });
+});
+
+describe("matching a named host", () => {
+  it.each([
+    ["https://ollama.lan.evil.com:11434/x"],
+    ["https://xollama.lan:11434/x"],
+    ["https://lan:11434/x"],
+  ])("is exact: %s is not ollama.lan", async input => {
+    expect(await refusalOf(() => createPluginFetch(deps())(input))).toBe(
+      "outbound-host-not-declared"
+    );
+  });
+});
+
+describe("an entry without a port", () => {
+  const nas = () =>
+    deps({ privateHosts: named("nas.lan"), resolve: async () => [LAN] });
+
+  it("opens port 80, for a plain-http service", async () => {
+    const d = nas();
+    expect(
+      await refusalOf(() => createPluginFetch(d)("http://nas.lan/status"))
+    ).toBe("not-refused");
+  });
+
+  it("does not open 443, another service on the same machine", async () => {
+    expect(
+      await refusalOf(() => createPluginFetch(nas())("https://nas.lan/admin"))
+    ).toBe("outbound-host-not-declared");
+  });
+
+  it("refuses a redirect from http to https on the same host", async () => {
+    const d = deps({
+      privateHosts: named("nas.lan"),
+      resolve: async () => [LAN],
+      send: vi.fn(
+        async () =>
+          new Response(null, {
+            status: 302,
+            headers: { location: "https://nas.lan/admin" },
+          })
+      ),
+    });
+    expect(await refusalOf(() => createPluginFetch(d)("http://nas.lan/"))).toBe(
+      "outbound-host-not-declared"
+    );
+    expect(d.send).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a redirect INTO a named host", () => {
+  /** A fetch whose first answer redirects to `location`, then answers ok. */
+  function firstRedirectsTo(location: string, privateHosts: string[]) {
+    let calls = 0;
+    return deps({
+      privateHosts: named(...privateHosts),
+      resolve: async host => (host === "api.example.com" ? [PUBLIC] : [LAN]),
+      send: vi.fn(async () => {
+        calls += 1;
+        return calls === 1
+          ? new Response(null, { status: 307, headers: { location } })
+          : new Response("ok", { status: 200 });
+      }),
+    });
+  }
+
+  it("is refused from a public host over plain http", async () => {
+    // The pivot: a public, declared host sending the plugin into the LAN.
+    const d = firstRedirectsTo("http://ollama.lan:11434/api", [
+      "ollama.lan:11434",
+    ]);
+    expect(
+      await refusalOf(() => createPluginFetch(d)("https://api.example.com/x"))
+    ).toBe("outbound-scheme");
+    expect(d.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("is refused from a public host over https too", async () => {
+    const d = firstRedirectsTo("https://ollama.lan/api", ["ollama.lan:443"]);
+    expect(
+      await refusalOf(() => createPluginFetch(d)("https://api.example.com/x"))
+    ).toBe("outbound-host-not-declared");
+    expect(d.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("is followed from a named host (the control)", async () => {
+    const d = firstRedirectsTo("http://ollama.lan:11434/v2", [
+      "ollama.lan:11434",
+    ]);
+    expect(
+      await refusalOf(() => createPluginFetch(d)("http://ollama.lan:11434/v1"))
+    ).toBe("not-refused");
+    expect(d.send).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("a redirect to a host that resolves to the metadata service", () => {
+  const metadata = [{ address: "169.254.169.254", family: 4 as const }];
+
+  it.each([
+    // A declared host, and a named one: each gets past the host check, so
+    // what refuses it is the rule on the ADDRESS.
+    ["https://api.example.com/latest", ["ollama.lan:11434"], "api.example.com"],
+    ["http://meta.lan/latest", ["ollama.lan:11434", "meta.lan"], "meta.lan"],
+  ])(
+    "is refused by the address rule: %s",
+    async (location, privateHosts, target) => {
+      const d = deps({
+        privateHosts: named(...privateHosts),
+        resolve: async host => (host === target ? metadata : [LAN]),
+        send: vi.fn(
+          async () => new Response(null, { status: 302, headers: { location } })
+        ),
+      });
+      expect(
+        await refusalOf(() => createPluginFetch(d)("http://ollama.lan:11434/x"))
+      ).toBe("link-local");
+      expect(d.send).toHaveBeenCalledTimes(1);
+    }
+  );
 });

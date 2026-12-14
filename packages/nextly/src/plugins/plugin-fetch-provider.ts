@@ -14,6 +14,7 @@ import { NextlyError } from "../errors/nextly-error";
 import type { PluginDefinition } from "./plugin-context";
 import {
   privateHostEntry,
+  withoutUserinfo,
   type PrivateHostEntry,
 } from "./runtime/address-rules";
 import { createPluginFetch, type ResolvedAddress } from "./runtime/fetch";
@@ -87,7 +88,8 @@ function parsedPrivateHosts(
       logContext: {
         reason: "outbound-private-host-invalid",
         plugin: plugin.name,
-        entry: text,
+        // Without credentials an entry shaped like a URL may carry.
+        entry: withoutUserinfo(text),
         problem: parsed.problem,
       },
     });

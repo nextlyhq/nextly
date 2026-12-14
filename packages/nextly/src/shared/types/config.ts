@@ -562,13 +562,16 @@ export interface SecurityConfig {
    * as Ollama or LM Studio, that a plugin cannot name in its own manifest.
    *
    * Each entry is ONE exact host, `host[:port]`: a hostname, or a loopback or
-   * private IP address (IPv6 in brackets). Without a port it means the
-   * scheme's default. No wildcards, ranges or CIDR blocks. A named host may
-   * answer with a private address and may be reached over plain `http`; a
-   * host it redirects to is judged by the ordinary rules. Metadata,
-   * link-local and unspecified addresses (`169.254.0.0/16`, `fe80::/10`,
-   * `fd00:ec2::254`, `0.0.0.0`, `::`) are refused even when named, and an
-   * entry that is not accepted stops the start with an error naming it.
+   * private IP address (IPv6 in brackets). Without a port it means port 80,
+   * a plain-http service; any other port, 443 included, is named with its
+   * number. No wildcards, ranges or CIDR blocks. A named host may answer
+   * with a private address and may be reached over plain `http`. A redirect
+   * reaches a named host only from a named host, and every other hop is
+   * judged by the ordinary rules. Cloud metadata, link-local, carrier-NAT
+   * and unspecified addresses (`169.254.0.0/16`, `fe80::/10`,
+   * `fd00:ec2::/32`, `fd20:ce::/32`, `fd00:c1::/32`, `100.64.0.0/10`,
+   * `0.0.0.0`, `::`) are refused even when named, and an entry that is not
+   * accepted stops the start with an error naming it.
    *
    * Entries only add to a plugin whose manifest declares
    * `capabilities.net.outbound`. Read from this config before any plugin's
