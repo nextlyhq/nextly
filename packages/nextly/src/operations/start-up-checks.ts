@@ -108,6 +108,10 @@ export const OPERATIONS_WITHOUT_PERMISSION: Readonly<
   "migrations.create": "project",
   "plugins.add": "project",
   "schema.pull": "project",
+  // The project's saved-sites file: read or changed with no site data reached.
+  "sites.add": "project",
+  "sites.list": "project",
+  "sites.remove": "project",
   // This machine's own usage-data setting: read or changed with no site data reached.
   "telemetry.disable": "project",
   "telemetry.enable": "project",
@@ -762,6 +766,44 @@ const contentMarkProblems: DefinitionCheck = op => {
   return [];
 };
 
+/**
+ * The fields its command takes as words: a list of field names, each once, and each a text field
+ * of the input, which every example gives as text. A field a word can't carry would be refused by
+ * the input schema on every run that gave it.
+ */
+const positionalProblems: DefinitionCheck = op => {
+  if (op.positional === undefined) return [];
+  if (
+    !Array.isArray(op.positional) ||
+    !op.positional.every(name => isNonEmptyText(name))
+  ) {
+    return [
+      `its positional fields are ${quoted(op.positional)}, not a list of field names`,
+    ];
+  }
+  if (new Set(op.positional).size !== op.positional.length) {
+    return ["it names one positional field twice"];
+  }
+  const examples: readonly unknown[] = Array.isArray(op.examples)
+    ? op.examples
+    : [];
+  return op.positional
+    .filter(field =>
+      examples.some(example => {
+        const input = (example as { input?: unknown } | null)?.input;
+        return (
+          typeof input !== "object" ||
+          input === null ||
+          typeof (input as Record<string, unknown>)[field] !== "string"
+        );
+      })
+    )
+    .map(
+      field =>
+        `it takes ${quoted(field)} as a word, and an example does not give it as text`
+    );
+};
+
 /** Every rule a declaration keeps on its own, in the order a refusal lists them. */
 const DEFINITION_CHECKS: readonly DefinitionCheck[] = [
   sourceProblems,
@@ -779,6 +821,7 @@ const DEFINITION_CHECKS: readonly DefinitionCheck[] = [
   longProblems,
   secretMarkProblems,
   contentMarkProblems,
+  positionalProblems,
   exampleShapeProblems,
   exitCodesProblems,
   versionProblems,
