@@ -35,17 +35,17 @@ import pc from "picocolors";
 
 import { canPrompt } from "../../domains/schema/migrate/can-prompt";
 import { projectUsesSrcLayout } from "../../shared/lib/generated-output-paths";
+import {
+  createContext,
+  type CommandContext,
+  type GlobalOptions,
+} from "../context";
 import { reportDryRun, type DryRunChange } from "../dry-run";
 import { exitWithError } from "../errors";
 import {
   initAnswersRequired,
   projectAlreadyInitialized,
 } from "../errors/areas/commands";
-import {
-  createContext,
-  type CommandContext,
-  type GlobalOptions,
-} from "../program";
 import { answered as answeredOrCancelled } from "../utils/prompt-cancelled";
 
 /**

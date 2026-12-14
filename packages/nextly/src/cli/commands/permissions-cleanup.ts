@@ -10,9 +10,9 @@ import {
   withMigrationExcluded,
 } from "../../domains/field-groups/migration/sync-guard";
 import type { Logger } from "../../shared/types";
+import { createContext } from "../context";
 import { reportDryRun } from "../dry-run";
 import { exitWithError, toCliError } from "../errors";
-import { createContext } from "../program";
 import { openCommandAdapter, type CLIDatabaseAdapter } from "../utils/adapter";
 import { databaseEnvOrThrow } from "../utils/command-prerequisites";
 import { loadConfig } from "../utils/config-loader";
