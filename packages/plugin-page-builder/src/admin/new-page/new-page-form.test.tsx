@@ -22,6 +22,7 @@ import type {
   CreatePageRequest,
   NewPageFacts,
 } from "../../pages-write-contract";
+import { pageSlugOfTitle } from "../../pages-write-contract";
 
 /** A refusal as the admin's client raises it: its status and issues. */
 class Refused extends Error {
@@ -95,9 +96,10 @@ function pagesFacts(
   over: Partial<NewPageFacts> = {}
 ): NewPageFacts {
   const title = query.get("title");
+  // The route's own rule, so the answer agrees with the hint the dialog
+  // makes while the title is typed.
   const slug =
-    query.get("slug") ??
-    (title === null ? "" : title.toLowerCase().replace(/[^a-z0-9]+/g, "-"));
+    query.get("slug") ?? (title === null ? "" : pageSlugOfTitle(title));
   return {
     collection: { slug: "pages", label: "Page" },
     collections: [
@@ -240,7 +242,7 @@ describe("the page URL hint", () => {
     await userEvent.type(title(), "Café Menu");
     await waitFor(() =>
       expect(hint()?.textContent).toBe(
-        "Page URL: /cafe-menu · change it any time in Page settings"
+        "Page URL: /café-menu · change it any time in Page settings"
       )
     );
   });
