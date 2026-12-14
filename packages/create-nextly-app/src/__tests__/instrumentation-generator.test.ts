@@ -446,7 +446,7 @@ describe("generateInstrumentation", () => {
 
   it.each([
     ["a Next.js version that cannot be read", null],
-    ["Next.js 16.4", "16.4.2"],
+    ["Next.js 16.5", "16.5.1"],
   ] as const)(
     "on %s writes the hook and says nothing about the Next config, which the Next config step owns",
     async (_, version) => {

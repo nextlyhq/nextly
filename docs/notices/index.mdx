@@ -473,8 +473,10 @@ Each kind says:
   Alerts until it is fixed. There is no other intent: a kind that advertises has nothing to declare.
 - **Who may receive it**, `audience`: the permission a person must hold. A plugin's kind always
   names one. A For-you item goes only to the people the plugin names who hold it (and whom the
-  kind's `visible` lets see it); an alert goes to everyone who holds it, and the plugin names
-  nobody. The person whose act it reports (`actor`) is never told.
+  kind's `visible` lets see it: while an item is recorded, `visible` is also handed that item's
+  subject and data, so a kind can leave out someone who may not see that one subject); an alert
+  goes to everyone who holds it, and the plugin names nobody. The person whose act it reports
+  (`actor`) is never told.
 - **How it reaches people by default**, `channels`: in the app on or off, and email on, off or
   `"never"`. Each person can change both in their settings, where the plugin's kinds are listed
   under the plugin's name. A plugin's item is emailed once, an hour after it was first recorded,

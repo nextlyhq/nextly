@@ -87,6 +87,8 @@ vi.mock("../di/service-access", () => ({
   },
 }));
 
+import type { AuthenticatedScope } from "../auth/authenticated-scope";
+import { currentCallerScope, runWithCallerScope } from "../auth/caller-scope";
 import {
   clearNoticeKindsForTests,
   definePluginNoticeKind,
@@ -230,6 +232,72 @@ describe("a For-you kind's own visibility rule", () => {
       data: { number: "1001" },
     });
     // Both hold the audience; only ben passes the kind's own rule.
+    expect(fakes.recorded.map(each => each.userId)).toEqual(["ben"]);
+  });
+});
+
+describe("judging a named person while recording", () => {
+  it("asks `visible` of each named person outside the recording request's key scope", async () => {
+    // What each call of the kind's own rule could see of the request's scope.
+    const seen: Array<AuthenticatedScope | undefined> = [];
+    const judged = definePluginNoticeKind({
+      ...PAID,
+      key: "acme-billing.judged",
+      visible: async () => {
+        seen.push(currentCallerScope());
+        return true;
+      },
+    });
+    publishPluginNoticeKinds([{ plugin: PLUGIN, kind: judged }]);
+    // The record is made in a request an API key authenticated, whose scope
+    // grants nothing but creating invoices.
+    const keyScope: AuthenticatedScope = {
+      actorType: "apiKey",
+      permissions: ["create-invoices"],
+    };
+    await runWithCallerScope(keyScope, () =>
+      notices().record(judged, {
+        to: ["ana", "ben"],
+        subjectId: "inv-1",
+        occurrence: "paid",
+        data: { number: "1001" },
+      })
+    );
+    expect(seen).toEqual([undefined, undefined]);
+    expect(fakes.recorded.map(each => each.userId)).toEqual(["ana", "ben"]);
+  });
+});
+
+describe("a For-you kind judging the item being recorded", () => {
+  it("hands `visible` the item's subject and snapshot while recording it", async () => {
+    const handed: Array<{ userId: string; recording: unknown }> = [];
+    const judging = definePluginNoticeKind({
+      ...PAID,
+      key: "acme-billing.judging",
+      // Ana may see only invoice 1002's items.
+      visible: async (userId, recording) => {
+        handed.push({ userId, recording });
+        return userId !== "ana" || recording?.data.number === "1002";
+      },
+    });
+    publishPluginNoticeKinds([{ plugin: PLUGIN, kind: judging }]);
+    await notices().record(judging, {
+      to: ["ana", "ben"],
+      subjectId: "inv-1",
+      occurrence: "paid",
+      data: { number: "1001" },
+    });
+    expect(handed).toEqual([
+      {
+        userId: "ana",
+        recording: { subjectId: "inv-1", data: { number: "1001" } },
+      },
+      {
+        userId: "ben",
+        recording: { subjectId: "inv-1", data: { number: "1001" } },
+      },
+    ]);
+    // Ana may not see this invoice's item, so it is recorded for Ben alone.
     expect(fakes.recorded.map(each => each.userId)).toEqual(["ben"]);
   });
 });
