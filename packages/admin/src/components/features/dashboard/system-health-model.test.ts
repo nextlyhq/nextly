@@ -8,13 +8,16 @@ import { describe, expect, it } from "vitest";
 
 import { ROUTES } from "@admin/constants/routes";
 
+// The address the scheduled-work fact links to lives with the actions that
+// link to it too, imported here from where the model reads it.
+import { SCHEDULED_WORK_DOCS } from "../background-jobs/scheduled-work-docs";
+
 import {
   COULD_NOT_CHECK,
   HELD_UNREAD,
   ENCRYPTION_DOCS,
   MIGRATIONS_DOCS,
   PROXY_DOCS,
-  SCHEDULED_WORK_DOCS,
   healthSummary,
   pluginDetails,
   runtimeDetails,
