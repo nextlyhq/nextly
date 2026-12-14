@@ -25,7 +25,7 @@
  * its own, because each runs whole commands.
  */
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -78,6 +78,22 @@ const LEASE_SECONDS = 30;
 /** How long a check that does not wait for the lock may take: well under the lease. */
 const NO_WAIT_MS = 10_000;
 const logger = createLogger({ quiet: true });
+
+/** How each dialect's read-only snapshot begins, as the driver is handed it. */
+const SNAPSHOT_BEGINS: Record<(typeof LOCK_DIALECTS)[number], RegExp> = {
+  postgresql: /^BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY$/i,
+  mysql: /^START TRANSACTION$/i,
+  // Deferred: neither IMMEDIATE nor EXCLUSIVE, which take the write lock.
+  sqlite: /^BEGIN$/i,
+};
+
+/** The positions in `texts` of each one `matches`. */
+function indexesOf(
+  texts: readonly string[],
+  matches: (text: string) => boolean
+): number[] {
+  return texts.flatMap((text, index) => (matches(text) ? [index] : []));
+}
 
 /**
  * What a check is compared on: every table with its row count, the lock tables among them, and the
@@ -386,6 +402,112 @@ describe.each(LOCK_DIALECTS)("migrate:status --check on %s", dialect => {
     expect(lockTakingAmong(recorder.calls)).toEqual([]);
     expect(checked.code).toBe(2);
   });
+
+  it("reads the lock and the ledger inside one read-only snapshot, and the lock again once it ends", async () => {
+    writeMigration("20261127_000001_first.sql", `${P}_first`);
+    await migrate();
+
+    const recorder = await recordStatements(adapter, dialect);
+    let checked: Checked;
+    try {
+      checked = await check();
+    } finally {
+      recorder.uninstall();
+    }
+    const said = recorder.calls.map(call =>
+      call.text.replace(/\s+/g, " ").trim()
+    );
+    const begin = said.findIndex(text => SNAPSHOT_BEGINS[dialect].test(text));
+    const end = said.findIndex(
+      (text, index) => index > begin && /^commit\b/i.test(text)
+    );
+    const lockReads = indexesOf(said, text =>
+      text.includes("nextly_schema_lock")
+    );
+    const ledgerReads = indexesOf(
+      said,
+      text => /^select\b/i.test(text) && text.includes("nextly_schema_events")
+    );
+
+    // The snapshot is begun read-only, before the first lock read, and ended after the first
+    // ledger read: both are of the moment it began.
+    expect(begin, said.join("\n")).toBeGreaterThanOrEqual(0);
+    if (dialect === "mysql") {
+      // MySQL sets the next transaction's isolation and access mode before it starts it.
+      expect(said.slice(begin - 2, begin)).toEqual([
+        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ",
+        "SET TRANSACTION READ ONLY",
+      ]);
+    }
+    expect(end).toBeGreaterThan(begin);
+    expect(lockReads[0]).toBeGreaterThan(begin);
+    expect(lockReads[0]).toBeLessThan(end);
+    expect(ledgerReads[0]).toBeGreaterThan(begin);
+    expect(ledgerReads[0]).toBeLessThan(end);
+    // And read again, live, once the snapshot has ended.
+    expect(lockReads.some(index => index > end)).toBe(true);
+    expect(checked.code).toBe(0);
+  });
+
+  it.skipIf(dialect !== "sqlite")(
+    "on a SQLite file this process may not write: read all the same",
+    async () => {
+      writeMigration("20261127_000001_first.sql", `${P}_first`);
+      await migrate();
+
+      // A deploy's database file can be one the checking user may only read, and the check still
+      // gives its verdict. This does not tell a deferred snapshot from a writing one: measured, a
+      // `BEGIN IMMEDIATE` on the check's read-only connection starts here too. The statements
+      // recorded above are what show the snapshot takes no write lock.
+      chmodSync(world.url, 0o444);
+      let checked: Checked;
+      try {
+        checked = await check();
+      } finally {
+        chmodSync(world.url, 0o644);
+      }
+
+      expect(checked.said).not.toMatch(/readonly|read-only database/i);
+      expect(checked.code).toBe(0);
+    }
+  );
+
+  it.runIf(dialect === "mysql")(
+    "the ledger rebuilt after the snapshot began (MySQL error 1412): exit 1, never a verdict read from it",
+    async () => {
+      writeMigration("20261127_000001_first.sql", `${P}_first`);
+      await migrate();
+
+      // The snapshot has begun (the lock is read) and the ledger is about to be read for the first
+      // time: rebuilt now, the table no longer matches the snapshot, and MySQL refuses to read it
+      // there. Rebuilt with nothing changed, so a verdict read from it would still be 0.
+      const marks = SchemaEventsRepository.prototype.currentOldBuilderMarks;
+      let rebuilt = false;
+      const firstLedgerRead = vi
+        .spyOn(SchemaEventsRepository.prototype, "currentOldBuilderMarks")
+        .mockImplementation(async function (this: SchemaEventsRepository) {
+          if (!rebuilt) {
+            rebuilt = true;
+            await adapter.executeQuery(
+              "ALTER TABLE nextly_schema_events ENGINE=InnoDB"
+            );
+          }
+          return marks.call(this);
+        });
+      let checked: Checked;
+      try {
+        checked = await check();
+      } finally {
+        firstLedgerRead.mockRestore();
+      }
+
+      expect(rebuilt).toBe(true);
+      expect(checked.code).toBe(1);
+      expect(checked.said).not.toContain(
+        "Every migration in the folder is applied here"
+      );
+    }
+  );
 
   it("a nextly migrate run paused after a file's schema statements and before its ledger record: exit 1 naming the holder; once it ends, exit 0", async () => {
     writeMigration("20261127_000001_first.sql", `${P}_first`);

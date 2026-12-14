@@ -78,6 +78,7 @@ import {
   resolveDeclaredSchema,
 } from "../../domains/schema/migrate/resolved-schema";
 import { marksNoTransaction } from "../../domains/schema/migrate/split-sql";
+import { inReadSnapshot } from "../../domains/schema/pipeline/read-snapshot";
 import {
   describeHolder,
   readSchemaLockState,
@@ -323,6 +324,69 @@ function endIfNothingToCheckOfPlugin(
 }
 
 /**
+ * The first read of the schema lock, and the migration files and ledger the verdict is judged
+ * from, in one read-only snapshot (`inReadSnapshot`), so the lock and the ledger are of one moment:
+ * a run that takes the lock and writes part of its record while the check reads is either seen
+ * holding the lock or not seen at all, never judged from its part-written record.
+ */
+function readInOneSnapshot(args: {
+  database: DrizzleAdapter;
+  dialect: SupportedDialect;
+  options: ResolvedMigrateStatusOptions;
+  logger: CommandContext["logger"];
+  /** Whether a lock that could not be read was already warned about in this run. */
+  told: { unknown: boolean };
+  configResult: LoadConfigResult;
+  cwd: string;
+  migrationsDir: string;
+}) {
+  const { database, dialect, options, logger, configResult, migrationsDir } =
+    args;
+  return inReadSnapshot(database, async reads => {
+    const heldAtStart = runInProgress(
+      await readSchemaLockState(database, reads),
+      options,
+      logger,
+      args.told
+    );
+
+    logger.debug(`Scanning migrations in ${migrationsDir}...`);
+
+    // Read as `nextly migrate` reads the folder, under the ledger's old
+    // Builder marks. A manifest that cannot be read is the registry check's
+    // to report; until then none is declared.
+    const { declared } = await withOldBuilderMarks({
+      adapter: reads,
+      db: reads.getDrizzle(),
+      dialect,
+      declared: await declaredNamesOf(
+        { ...configResult, projectRoot: args.cwd },
+        { orNone: true }
+      ),
+    });
+
+    const migrationFiles = await migrationEntries({
+      plugin: options.plugin,
+      plugins: configResult.config.plugins ?? [],
+      migrationsDir,
+      dialect,
+      declared,
+      ...unreadableFileEndsCheck(options, logger),
+    });
+    logger.debug(`Found ${migrationFiles.length} migration file(s)`);
+
+    const ledger = await readStatusLedger(
+      reads,
+      dialect,
+      options.plugin,
+      migrationsDir,
+      declared
+    );
+    return { heldAtStart, declared, migrationFiles, ledger };
+  });
+}
+
+/**
  * Execute the migrate:status command
  *
  * @param options - Combined global and command options
@@ -390,54 +454,27 @@ export async function runMigrateStatus(
   });
 
   try {
-    // Read before the ledger, and again after it: a run holding the lock may have written part of
-    // its record, so what the ledger says cannot be trusted while it does.
-    const lockReading = () =>
-      readSchemaLockState(adapter as unknown as DrizzleAdapter);
+    const database = adapter as unknown as DrizzleAdapter;
     // A lock that could not be read at both reads is warned about once.
     const told = { unknown: false };
-    const heldAtStart = runInProgress(
-      await lockReading(),
-      options,
-      logger,
-      told
-    );
 
     const cwd = options.cwd ?? process.cwd();
     const migrationsDir = resolve(cwd, configResult.config.db.migrationsDir);
 
-    logger.debug(`Scanning migrations in ${migrationsDir}...`);
-
-    // Read as `nextly migrate` reads the folder, under the ledger's old
-    // Builder marks. A manifest that cannot be read is the registry check's
-    // to report; until then none is declared.
-    const { declared } = await withOldBuilderMarks({
-      adapter,
-      db: (adapter as unknown as DrizzleAdapter).getDrizzle(),
-      dialect,
-      declared: await declaredNamesOf(
-        { ...configResult, projectRoot: cwd },
-        { orNone: true }
-      ),
-    });
-
-    const migrationFiles = await migrationEntries({
-      plugin: options.plugin,
-      plugins: configResult.config.plugins ?? [],
-      migrationsDir,
-      dialect,
-      declared,
-      ...unreadableFileEndsCheck(options, logger),
-    });
-    logger.debug(`Found ${migrationFiles.length} migration file(s)`);
-
-    const ledger = await readStatusLedger(
-      adapter as unknown as DrizzleAdapter,
-      dialect,
-      options.plugin,
-      migrationsDir,
-      declared
-    );
+    // The lock and the ledger are read in one read-only snapshot (`readInOneSnapshot`). The lock is
+    // read again once the snapshot ends (below): a run holding it then has changed the database
+    // since, and the check cannot tell.
+    const { heldAtStart, declared, migrationFiles, ledger } =
+      await readInOneSnapshot({
+        database,
+        dialect,
+        options,
+        logger,
+        told,
+        configResult,
+        cwd,
+        migrationsDir,
+      });
     const ignoredOldBuilderFiles = await nameOldBuilderFiles({
       plugin: options.plugin,
       migrationsDir,
@@ -467,7 +504,7 @@ export async function runMigrateStatus(
     );
 
     if (heldAtStart === undefined) {
-      runInProgress(await lockReading(), options, logger, told);
+      runInProgress(await readSchemaLockState(database), options, logger, told);
     }
 
     const pendingCollections = await getCollectionsWithPendingChanges(
