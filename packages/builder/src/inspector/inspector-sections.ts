@@ -257,6 +257,8 @@ export const INSPECTOR_SECTIONS: readonly InspectorSectionDef[] = [
       ["transform", "more"],
       ["filter", "more"],
       ["mixBlendMode", "more"],
+      // The pointer's shape: reached for on a block that acts on a click.
+      ["cursor", "more"],
     ],
   },
   // Only a block offering it (an Accordion) shows the section.

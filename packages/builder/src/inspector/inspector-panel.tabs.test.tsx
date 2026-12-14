@@ -460,12 +460,14 @@ describe("the shared settings in Advanced", () => {
     expect(within(visibility).getByText("Show when")).toBeTruthy();
   });
 
-  it("offer a Section's Keep out of search previews in Advanced", () => {
+  it("offer a Section's search snippets switch in Advanced", () => {
     mount("section");
     choose("Advanced");
     const advanced = screen.getByRole("tabpanel", { name: "Advanced" });
     expect(
-      within(advanced).getByText("Keep out of search previews")
+      within(advanced).getByText(
+        "Leave this text out of Google's search snippets"
+      )
     ).toBeTruthy();
   });
 
