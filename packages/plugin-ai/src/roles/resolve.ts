@@ -14,7 +14,7 @@ export type RoleSetIn = "config" | "settings";
 
 /** One model a role calls, with whether the dated list knows it can serve the role. */
 export interface RoleModelTarget extends AIModelTarget {
-  /** `untested` for a model the dated list doesn't know, until Test my key passes. */
+  /** `untested` for a model the dated list doesn't know: nothing has tested it yet. */
   readonly tested: "known" | "untested";
 }
 

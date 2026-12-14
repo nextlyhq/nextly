@@ -324,8 +324,9 @@ export interface AIOptions {
   /**
    * `false` turns saving keys in the AI settings off: every key then comes
    * from the server's environment, and a key sent to be saved (from the AI
-   * settings, the CLI or the API) is refused. Saving is allowed otherwise,
-   * and needs the site's secret, `NEXTLY_SECRET`.
+   * settings or the API, and any door that saves through the keys service)
+   * is refused. Saving is allowed otherwise, and needs the site's secret,
+   * `NEXTLY_SECRET`.
    */
   storedKeys?: boolean;
 }

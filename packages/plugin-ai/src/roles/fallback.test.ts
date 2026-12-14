@@ -17,14 +17,45 @@ const role: ResolvedRole = {
   fallback: { provider: "second", model: "m2", tested: "known" },
 };
 
-function failing(reason: string): NextlyError {
-  return NextlyError.serviceUnavailable({ logContext: { reason } });
+function failing(
+  reason: string,
+  context: Record<string, unknown> = {}
+): NextlyError {
+  return NextlyError.serviceUnavailable({ logContext: { reason, ...context } });
 }
 
+/** The failures a fallback answers: unreachable, or a status the SDK retries. */
+const ANSWERED: [string, NextlyError][] = [
+  ["unreachable", failing("ai-provider-unreachable")],
+  [
+    "no answer",
+    failing("ai-provider-failed", { status: null, retryable: true }),
+  ],
+  ["503", failing("ai-provider-failed", { status: 503, retryable: true })],
+  ["429", failing("ai-provider-failed", { status: 429, retryable: true })],
+];
+
+/** The failures it never answers: the site's own to fix. */
+const NOT_ANSWERED: [string, NextlyError][] = [
+  ["a refused key (401)", failing("ai-provider-key-refused", { status: 401 })],
+  ["a refused key (403)", failing("ai-provider-key-refused", { status: 403 })],
+  [
+    "a refused request (400)",
+    failing("ai-provider-failed", { status: 400, retryable: false }),
+  ],
+  [
+    "a refused request (404)",
+    failing("ai-provider-failed", { status: 404, retryable: false }),
+  ],
+  ["a missing key", failing("ai-provider-key-missing")],
+  ["an unreadable key", failing("ai-provider-key-unreadable")],
+  ["anything else", failing("other")],
+];
+
 describe("a fallback", () => {
-  it.each(["ai-provider-failed", "ai-provider-unreachable"])(
-    "answers when the first provider fails with %s, naming the model that answered",
-    async reason => {
+  it.each(ANSWERED)(
+    "answers when the first provider fails (%s), naming the model that answered",
+    async (_what, failure) => {
       const onFallback = vi.fn();
       const asked: string[] = [];
       const answered = await withFallback(
@@ -32,7 +63,7 @@ describe("a fallback", () => {
         target => {
           asked.push(target.provider);
           return target.provider === "first"
-            ? Promise.reject(failing(reason))
+            ? Promise.reject(failure)
             : Promise.resolve("from the second");
         },
         onFallback
@@ -61,20 +92,20 @@ describe("a fallback", () => {
     expect(answered).toMatchObject({ answeredBy: role, fellBack: false });
   });
 
-  it.each(["ai-provider-key-missing", "ai-provider-key-unreadable", "other"])(
+  it.each(NOT_ANSWERED)(
     "isn't asked when the run fails for a reason of the site's own (%s)",
-    async reason => {
+    async (_what, failure) => {
       const asked: string[] = [];
       await expect(
         withFallback(
           role,
           target => {
             asked.push(target.provider);
-            return Promise.reject(failing(reason));
+            return Promise.reject(failure);
           },
           vi.fn()
         )
-      ).rejects.toMatchObject({ logContext: { reason } });
+      ).rejects.toBe(failure);
       expect(asked).toEqual(["first"]);
     }
   );
@@ -93,11 +124,11 @@ describe("a fallback", () => {
         alone,
         target => {
           asked.push(target.provider);
-          return Promise.reject(failing("ai-provider-failed"));
+          return Promise.reject(ANSWERED[1][1]);
         },
         vi.fn()
       )
-    ).rejects.toMatchObject({ logContext: { reason: "ai-provider-failed" } });
+    ).rejects.toBe(ANSWERED[1][1]);
     expect(asked).toEqual(["first"]);
   });
 });

@@ -13,7 +13,7 @@ import {
   MANAGE_AI_SETTINGS,
   requestKeyStore,
 } from "../keys/routes";
-import type { ProviderKeyView } from "../keys/store";
+import type { KeyStore, ProviderKeyView } from "../keys/store";
 import type { AIProviderKind, ResolvedOptions } from "../options";
 
 import { MODEL_LIST } from "./model-list";
@@ -48,6 +48,11 @@ interface AISettingsStatus {
   readonly storedKeys: boolean;
   readonly providers: readonly ProviderView[];
   readonly roles: Readonly<Record<AIModelRole, RoleView>>;
+  /**
+   * Keys saved for providers the config no longer lists: never used, listed
+   * so they can be removed (`DELETE /keys/:provider`).
+   */
+  readonly unusedKeys: Awaited<ReturnType<KeyStore["unused"]>>;
 }
 
 function requestRoleStore(
@@ -62,9 +67,13 @@ function roleOf(ctx: PluginRouteContext): AIModelRole {
   const role = ctx.params["role"];
   const known = AI_MODEL_ROLES.find(each => each === role);
   if (known === undefined) {
+    // A fixed answer: the path's text is never echoed back.
     throw NextlyError.notFound({
-      message: `There is no "${role ?? ""}" role. The roles are ${AI_MODEL_ROLES.join(", ")}.`,
-      logContext: { reason: "ai-role-unknown" },
+      message: `There is no such role. The roles are ${AI_MODEL_ROLES.join(", ")}.`,
+      logContext: {
+        reason: "ai-role-unknown",
+        role: role?.slice(0, 40) ?? null,
+      },
     });
   }
   return known;
@@ -75,7 +84,8 @@ async function statusOf(
   options: ResolvedOptions,
   ctx: PluginRouteContext
 ): Promise<AISettingsStatus> {
-  const keys = await requestKeyStore(options, ctx).views();
+  const store = requestKeyStore(options, ctx);
+  const keys = await store.views();
   const resolved = resolveRoles(
     options,
     await requestRoleStore(options, ctx).stored()
@@ -114,6 +124,7 @@ async function statusOf(
       };
     }),
     roles,
+    unusedKeys: await store.unused(),
   };
 }
 

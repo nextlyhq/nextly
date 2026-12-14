@@ -162,6 +162,42 @@ describe.each(getConfiguredTestDialects())(
     );
 
     it(
+      "isn't asked when the first provider refuses its key: the owner has a key to replace",
+      async () => {
+        const down = await startFailingModelServer(401);
+        const up = await startStubModelServer({ caption: "unused" });
+        try {
+          vi.stubEnv("AI_DOWN_KEY", "sk-revoked-0000-1111");
+          const site = await start(
+            dialect,
+            twoProviders(down, up, {
+              provider: "down",
+              model: "large",
+              fallback: { provider: "up", model: "backup" },
+            })
+          );
+          const refused = await caption(site).then(
+            () => undefined,
+            (error: unknown) => error
+          );
+          expect(
+            NextlyError.is(refused) ? refused.logContext : refused
+          ).toMatchObject({
+            reason: "ai-provider-key-refused",
+            provider: "down",
+            status: 401,
+          });
+          expect(down.requests.length).toBeGreaterThan(0);
+          expect(up.requests).toEqual([]);
+        } finally {
+          await down.close();
+          await up.close();
+        }
+      },
+      SLOW
+    );
+
+    it(
       "is never asked when none is set: the first provider's failure is the answer",
       async () => {
         const down = await startFailingModelServer(503);

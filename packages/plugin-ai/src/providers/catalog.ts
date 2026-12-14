@@ -134,7 +134,7 @@ export function usualHosts(): string[] {
 }
 
 /** The address a provider is called at: the owner's, else the kind's usual one. */
-function providerAddress(provider: ResolvedProvider): string {
+export function providerAddress(provider: ResolvedProvider): string {
   return provider.baseURL ?? KINDS[provider.kind].defaultAddress(provider);
 }
 

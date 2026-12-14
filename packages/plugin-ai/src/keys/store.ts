@@ -11,7 +11,7 @@ import type { ResolvedOptions, ResolvedProvider } from "../options";
 import { keys } from "../schema/tables";
 
 import { KEY_AUDIT_KINDS } from "./audit";
-import { keyPath, type SealedValues, type UnreadableReason } from "./sealing";
+import { keyPath, type SealedValues } from "./sealing";
 import {
   environmentKey,
   keyUnreadable,
@@ -54,7 +54,8 @@ export interface ProviderKeyView {
     readonly lastFour: string;
     readonly setBy: string | null;
     readonly setAt: string;
-    readonly readable: boolean;
+    /** Null while the config turns saved keys off: the key isn't opened. */
+    readonly readable: boolean | null;
   } | null;
   /** Both the server and the AI settings have a key: the server's is used. */
   readonly serverKeyWins: boolean;
@@ -68,7 +69,10 @@ export interface ProviderKeyView {
 export interface KeyChange {
   readonly provider: string;
   readonly actorUserId: string | null;
-  /** `settings` for the admin, `api` for an API key, `cli` for the command line. */
+  /**
+   * `settings` for the admin, `api` for an API key. `cli` is for a command
+   * that saves through this service, which the package doesn't have yet.
+   */
   readonly via: "settings" | "api" | "cli";
   /** The request it came with, when it came over HTTP. */
   readonly request?: Request;
@@ -97,9 +101,17 @@ export interface KeyStore {
   apiKey(provider: ResolvedProvider): Promise<Secret<string> | undefined>;
   /** Every configured provider's key, as the AI settings show it. */
   views(): Promise<ProviderKeyView[]>;
+  /**
+   * Keys saved for providers the config no longer lists: never used, shown
+   * so they can be removed. Never the key, only about it.
+   */
+  unused(): Promise<{ provider: string; lastFour: string; setAt: string }[]>;
   /** Saves a key for a provider, sealed. Answers the provider's view. */
   save(change: KeyChange & { readonly key: string }): Promise<ProviderKeyView>;
-  /** Removes the key saved for a provider. Answers the provider's view. */
+  /**
+   * Removes the key saved for a provider, or for one the config no longer
+   * lists. Answers the provider's view.
+   */
   remove(change: KeyChange): Promise<ProviderKeyView>;
 }
 
@@ -114,8 +126,12 @@ const KEY = z
   .max(8192, "a key is at most 8192 characters")
   .regex(/^[\x21-\x7e]+$/, "a key has no spaces or line breaks");
 
+/** A provider id's shape, as the options allow it. */
+const PROVIDER_ID = /^[a-z][a-z0-9-]{0,39}$/;
+
 /** A stored row, as the store reads it. */
 interface StoredKey {
+  readonly provider: string;
   readonly sealedKey: string;
   readonly lastFour: string;
   readonly setBy: string | null;
@@ -146,10 +162,10 @@ function refused(
 function sealedFor(
   sealed: SealedValues,
   key: string,
-  providerId: string
+  provider: ResolvedProvider
 ): string {
   try {
-    return sealed.seal(key, keyPath(providerId));
+    return sealed.seal(key, keyPath(provider));
   } catch (error) {
     if (
       NextlyError.is(error) &&
@@ -159,7 +175,7 @@ function sealedFor(
         code: "CONFIGURATION_ERROR",
         publicMessage:
           "Keys can't be saved here until the site has a secret: set NEXTLY_SECRET (at least 32 characters) where the site runs, or keep the key on the server.",
-        logContext: { reason: "ai-key-no-secret", provider: providerId },
+        logContext: { reason: "ai-key-no-secret", provider: provider.id },
         cause: error,
       });
     }
@@ -193,7 +209,7 @@ function lastFourInUse(
 /** A saved key as the settings show it: never the key, only about it. */
 function savedView(
   row: StoredKey,
-  readable: boolean
+  readable: boolean | null
 ): NonNullable<ProviderKeyView["saved"]> {
   return {
     lastFour: row.lastFour,
@@ -238,46 +254,55 @@ export function createKeyStore(
     return new Map(rows.map(row => [row.provider, row]));
   };
 
+  /** Opens a saved key for its provider; reads only, writes nothing. */
+  const opened = (provider: ResolvedProvider, row: StoredKey) =>
+    deps.sealed().open(row.sealedKey, keyPath(provider));
+
   /**
-   * Opens a saved key, sealing it again under the current secret when it was
-   * sealed under the previous one. The rewrite is best effort: the key opened
-   * either way, and a failed rewrite is tried again at the next read.
+   * Seals a key opened under the site's previous secret again under the
+   * current one, so the previous secret can be retired. Only a run does
+   * this, never a read of the settings. Best effort: the key opened either
+   * way, and a failed rewrite is tried again at the next run.
    */
-  const opened = async (
-    id: string,
-    row: StoredKey
-  ): Promise<
-    | { readable: true; value: Secret<string> }
-    | { readable: false; reason: UnreadableReason }
-  > => {
-    const sealed = deps.sealed();
-    const result = sealed.open(row.sealedKey, keyPath(id));
-    if (!result.readable) return result;
-    if (result.stale) {
-      try {
-        await deps.db
-          .update(keys, {
-            sealedKey: sealed.seal(result.value.reveal(), keyPath(id)),
-          })
-          .where(eq(table.provider, id));
-      } catch (error) {
-        deps.logger.warn(
-          `@nextlyhq/plugin-ai: the key saved for "${id}" opened under the previous secret but couldn't be sealed again under the current one (${error instanceof Error ? error.name : typeof error}); it is tried again at its next use.`
-        );
-      }
+  const resealed = async (
+    provider: ResolvedProvider,
+    value: Secret<string>
+  ): Promise<void> => {
+    try {
+      await deps.db
+        .update(keys, {
+          sealedKey: deps.sealed().seal(value.reveal(), keyPath(provider)),
+        })
+        .where(eq(table.provider, provider.id));
+    } catch (error) {
+      deps.logger.warn(
+        `@nextlyhq/plugin-ai: the key saved for "${provider.id}" opened under the previous secret but couldn't be sealed again under the current one (${error instanceof Error ? error.name : typeof error}); it is tried again at its next use.`
+      );
     }
-    return { readable: true, value: result.value };
+  };
+
+  /**
+   * Whether a saved key opens, for the settings to show. While the config
+   * turns saved keys off a saved key isn't used, so it isn't opened either:
+   * null.
+   */
+  const readableOf = (
+    provider: ResolvedProvider,
+    row: StoredKey | undefined
+  ): boolean | null => {
+    if (row === undefined) return false;
+    return options.storedKeys ? opened(provider, row).readable : null;
   };
 
   const viewOf = (
     provider: ResolvedProvider,
-    row: StoredKey | undefined,
-    readable: boolean
+    row: StoredKey | undefined
   ): ProviderKeyView => {
     const server = environmentKey(provider, environment);
+    const readable = readableOf(provider, row);
     // A saved key counts only while the config allows saved keys.
     const saved = options.storedKeys ? row : undefined;
-    const source = sourceOf(server.present, saved, readable);
+    const source = sourceOf(server.present, saved, readable === true);
     return {
       provider: provider.id,
       source,
@@ -292,12 +317,8 @@ export function createKeyStore(
 
   const viewFor = async (
     provider: ResolvedProvider
-  ): Promise<ProviderKeyView> => {
-    const row = (await storedRow(provider.id)) ?? undefined;
-    const readable =
-      row === undefined ? false : (await opened(provider.id, row)).readable;
-    return viewOf(provider, row, readable);
-  };
+  ): Promise<ProviderKeyView> =>
+    viewOf(provider, (await storedRow(provider.id)) ?? undefined);
 
   const record = async (kind: string, change: KeyChange): Promise<void> => {
     // Never the key, nor any part of it: which provider, and the door.
@@ -309,6 +330,36 @@ export function createKeyStore(
     });
   };
 
+  /**
+   * Writes a provider's sealed key: the row is replaced when there is one,
+   * else added. Two first saves at once both find no row; the one whose
+   * insert loses to the unique index replaces the row the other added, so
+   * each change is one write and one activity row. A database error can
+   * quote the values it was given (the sealed key among them), so it never
+   * leaves here: the failure is reported with the provider alone.
+   */
+  const written = async (
+    providerId: string,
+    values: Omit<StoredKey, "provider">
+  ): Promise<"added" | "replaced"> => {
+    const replace = () =>
+      deps.db.update(keys, values).where(eq(table.provider, providerId));
+    try {
+      if ((await replace()) > 0) return "replaced";
+      try {
+        await deps.db.insert(keys, { provider: providerId, ...values });
+        return "added";
+      } catch (insertFailed) {
+        if ((await replace()) > 0) return "replaced";
+        throw insertFailed;
+      }
+    } catch {
+      throw NextlyError.internal({
+        logContext: { reason: "ai-key-write-failed", provider: providerId },
+      });
+    }
+  };
+
   return {
     apiKey: async provider => {
       // The server's key first: a saved one is opened only when the
@@ -317,8 +368,9 @@ export function createKeyStore(
       if (!server.present && options.storedKeys) {
         const row = await storedRow(provider.id);
         if (row !== null) {
-          const result = await opened(provider.id, row);
+          const result = opened(provider, row);
           if (!result.readable) throw keyUnreadable(provider, result.reason);
+          if (result.stale) await resealed(provider, result.value);
           return result.value;
         }
       }
@@ -327,14 +379,20 @@ export function createKeyStore(
 
     views: async () => {
       const stored = await allStored();
-      const out: ProviderKeyView[] = [];
-      for (const provider of options.providers) {
-        const row = stored.get(provider.id);
-        const readable =
-          row === undefined ? false : (await opened(provider.id, row)).readable;
-        out.push(viewOf(provider, row, readable));
-      }
-      return out;
+      return options.providers.map(provider =>
+        viewOf(provider, stored.get(provider.id))
+      );
+    },
+
+    unused: async () => {
+      const stored = await allStored();
+      return [...stored.values()]
+        .filter(row => !byId.has(row.provider))
+        .map(row => ({
+          provider: row.provider,
+          lastFour: row.lastFour,
+          setAt: row.setAt.toISOString(),
+        }));
     },
 
     save: async change => {
@@ -365,35 +423,47 @@ export function createKeyStore(
       }
       // Sealed before anything is written: refused, naming NEXTLY_SECRET,
       // when the site has no secret.
-      const sealedKey = sealedFor(deps.sealed(), parsed.data, provider.id);
-      const values = {
+      const sealedKey = sealedFor(deps.sealed(), parsed.data, provider);
+      const outcome = await written(provider.id, {
         sealedKey,
         lastFour: lastFourOf(parsed.data),
         setBy: change.actorUserId,
         setAt: now(),
-      };
-      const replaced = await deps.db
-        .update(keys, values)
-        .where(eq(table.provider, provider.id));
-      if (replaced === 0) {
-        await deps.db.insert(keys, { provider: provider.id, ...values });
-      }
+      });
       await record(
-        replaced === 0 ? KEY_AUDIT_KINDS.added : KEY_AUDIT_KINDS.replaced,
+        outcome === "added" ? KEY_AUDIT_KINDS.added : KEY_AUDIT_KINDS.replaced,
         change
       );
       return viewFor(provider);
     },
 
     remove: async change => {
-      const provider = providerOf(change.provider);
+      // A configured provider's key, or one left behind by a provider the
+      // config no longer lists, named by an id of the shape ids have.
+      const provider = byId.get(change.provider);
+      if (provider === undefined && !PROVIDER_ID.test(change.provider)) {
+        throw NextlyError.notFound({
+          logContext: { reason: "ai-key-provider-unknown" },
+        });
+      }
       const removed = await deps.db
         .delete(keys)
-        .where(eq(table.provider, provider.id));
+        .where(eq(table.provider, change.provider));
       // Removing a key that isn't there changes nothing, so it records
       // nothing either: a repeated request adds no second row.
       if (removed > 0) await record(KEY_AUDIT_KINDS.removed, change);
-      return viewFor(provider);
+      return provider === undefined
+        ? {
+            provider: change.provider,
+            source: "none",
+            variable: null,
+            lastFour: null,
+            saved: null,
+            serverKeyWins: false,
+            askAgain: false,
+            savingAllowed: options.storedKeys,
+          }
+        : viewFor(provider);
     },
   };
 }

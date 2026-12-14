@@ -15,7 +15,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { resolveOptions, type AIProviderOptions } from "../options";
 
-import type { OpenedValue, SealedValues } from "./sealing";
+import { keyPath, type OpenedValue, type SealedValues } from "./sealing";
 import { createKeyStore, type KeyStore } from "./store";
 
 const ENV_KEY = "sk-from-the-server-0001";
@@ -35,13 +35,16 @@ interface Row {
  * opens only its own marks for the same path. `readable: false` makes every
  * open fail, as after the site's secret changed.
  */
-function fakeSealing(readable = true) {
-  const sealed: SealedValues & { seal: ReturnType<typeof vi.fn> } = {
+function fakeSealing(readable = true, stale = false) {
+  const sealed: SealedValues & {
+    seal: ReturnType<typeof vi.fn>;
+    open: ReturnType<typeof vi.fn>;
+  } = {
     seal: vi.fn(
       (plaintext: string, path: readonly string[]) =>
         `sealed(${path.join("/")}):${[...plaintext].reverse().join("")}`
     ),
-    open: (envelope: string, path: readonly string[]): OpenedValue => {
+    open: vi.fn((envelope: string, path: readonly string[]): OpenedValue => {
       const prefix = `sealed(${path.join("/")}):`;
       if (!readable) return { readable: false, reason: "unknown-key" };
       if (!envelope.startsWith(prefix)) {
@@ -50,9 +53,9 @@ function fakeSealing(readable = true) {
       return {
         readable: true,
         value: secret([...envelope.slice(prefix.length)].reverse().join("")),
-        stale: false,
+        stale,
       };
-    },
+    }),
   };
   return sealed;
 }
@@ -95,7 +98,7 @@ function fakeDb(rows: Row[]) {
 function savedRow(sealing: SealedValues): Row {
   return {
     provider: "openai",
-    sealedKey: sealing.seal(SAVED_KEY, ["ai__keys", "openai"]),
+    sealedKey: sealing.seal(SAVED_KEY, keyPath(openai)),
     lastFour: "9f3a",
     setBy: "owner-1",
     setAt: new Date("2026-12-14T10:00:00Z"),
@@ -108,8 +111,12 @@ function storeOver(options: {
   rows: Row[];
   sealing: SealedValues;
   environment: Record<string, string | undefined>;
+  /** A database of the test's own, in place of the rows' stand-in. */
+  db?: PluginContext["db"];
 }) {
-  const { db, calls } = fakeDb(options.rows);
+  const fake = fakeDb(options.rows);
+  const db = options.db ?? fake.db;
+  const calls = fake.calls;
   const written: Parameters<PluginAuditApi["write"]>[0][] = [];
   const audit: PluginAuditApi = {
     write: event => {
@@ -240,10 +247,7 @@ describe("saving a key", () => {
       actorUserId: "owner-1",
       via: "settings",
     });
-    expect(sealing.seal).toHaveBeenCalledWith(SAVED_KEY, [
-      "ai__keys",
-      "openai",
-    ]);
+    expect(sealing.seal).toHaveBeenCalledWith(SAVED_KEY, keyPath(openai));
     expect(rows[0]?.sealedKey).not.toContain(SAVED_KEY);
     expect(rows[0]).toMatchObject({ lastFour: "9f3a", setBy: "owner-1" });
     expect(view).toMatchObject({ source: "stored", lastFour: "9f3a" });
@@ -422,5 +426,165 @@ describe("removing a key", () => {
         metadata: { provider: "openai", via: "settings" },
       },
     ]);
+  });
+});
+
+describe("reading the settings", () => {
+  it("writes nothing, even for a key opened under the previous secret; a run seals it again", async () => {
+    const sealing = fakeSealing(true, true);
+    const { store, calls } = storeOver({
+      rows: [savedRow(sealing)],
+      sealing,
+      environment: {},
+    });
+    await store.views();
+    expect(calls.updated).toBe(0);
+    await store.apiKey(openai);
+    expect(calls.updated).toBe(1);
+  });
+
+  it("doesn't open a saved key while the config turns saved keys off", async () => {
+    const sealing = fakeSealing();
+    const { store } = storeOver({
+      rows: [savedRow(sealing)],
+      sealing,
+      storedKeys: false,
+      environment: {},
+    });
+    const [view] = await store.views();
+    expect(sealing.open).not.toHaveBeenCalled();
+    expect(view).toMatchObject({
+      source: "none",
+      saved: { lastFour: "9f3a", readable: null },
+    });
+  });
+
+  it("lists keys saved for providers the config no longer has", async () => {
+    const sealing = fakeSealing();
+    const { store } = storeOver({
+      rows: [{ ...savedRow(sealing), provider: "gone" }],
+      sealing,
+      environment: {},
+    });
+    expect(await store.unused()).toEqual([
+      { provider: "gone", lastFour: "9f3a", setAt: "2026-12-14T10:00:00.000Z" },
+    ]);
+  });
+});
+
+/**
+ * A database whose first saves race: the update finds no row, the insert
+ * loses to another's on the unique index (its error quoting the sealed
+ * value, as a driver's does), and the retried update finds `retried` rows.
+ */
+function racingDb(retried: number) {
+  let updates = 0;
+  const db = {
+    table: () => ({ provider: "provider" }),
+    select: () => ({
+      where: () => ({ first: () => Promise.resolve(null) }),
+      all: () => Promise.resolve([]),
+    }),
+    update: (_table: unknown, values: { sealedKey?: string }) => ({
+      where: () => {
+        updates += 1;
+        return Promise.resolve(updates === 1 ? 0 : retried);
+      },
+      values,
+    }),
+    insert: (_table: unknown, values: { sealedKey: string }) =>
+      Promise.reject(
+        new Error(
+          `UNIQUE constraint failed: ai__keys.provider; params: ${values.sealedKey}`
+        )
+      ),
+    delete: () => ({ where: () => Promise.resolve(0) }),
+  };
+  return db as unknown as PluginContext["db"];
+}
+
+describe("two first saves at once", () => {
+  it("replace the row the other added, one activity row each", async () => {
+    const sealing = fakeSealing();
+    const { store, written } = storeOver({
+      rows: [],
+      sealing,
+      environment: {},
+      db: racingDb(1),
+    });
+    await store.save({
+      provider: "openai",
+      key: SAVED_KEY,
+      actorUserId: "owner-1",
+      via: "api",
+    });
+    expect(written.map(event => event.kind)).toEqual([
+      "nextlyhq-plugin-ai.key-replaced",
+    ]);
+  });
+
+  it("fail with the provider alone, never the database's words or the sealed key", async () => {
+    const sealing = fakeSealing();
+    const { store, written } = storeOver({
+      rows: [],
+      sealing,
+      environment: {},
+      db: racingDb(0),
+    });
+    const refused = await store
+      .save({
+        provider: "openai",
+        key: SAVED_KEY,
+        actorUserId: null,
+        via: "api",
+      })
+      .then(
+        () => undefined,
+        (error: unknown) => error
+      );
+    expect(NextlyError.is(refused)).toBe(true);
+    const reported = NextlyError.is(refused)
+      ? JSON.stringify([
+          refused.toLogJSON("race"),
+          refused.toResponseJSON("race"),
+          refused.message,
+          refused.cause === undefined ? null : String(refused.cause),
+        ])
+      : String(refused);
+    expect(reported).toContain("ai-key-write-failed");
+    expect(reported).not.toContain("sealed(");
+    expect(reported).not.toContain("UNIQUE");
+    expect(written).toEqual([]);
+  });
+});
+
+describe("removing a key left by a provider the config no longer has", () => {
+  it("removes the row and records it", async () => {
+    const sealing = fakeSealing();
+    const rows = [{ ...savedRow(sealing), provider: "gone" }];
+    const { store, written } = storeOver({ rows, sealing, environment: {} });
+    expect(
+      await store.remove({
+        provider: "gone",
+        actorUserId: "owner-1",
+        via: "api",
+      })
+    ).toMatchObject({ provider: "gone", source: "none", saved: null });
+    expect(rows).toEqual([]);
+    expect(written.map(event => event.kind)).toEqual([
+      "nextlyhq-plugin-ai.key-removed",
+    ]);
+  });
+
+  it("refuses a name no provider could have, removing nothing", async () => {
+    const sealing = fakeSealing();
+    const rows = [savedRow(sealing)];
+    const { store } = storeOver({ rows, sealing, environment: {} });
+    await expect(
+      store.remove({ provider: "Not An Id", actorUserId: null, via: "api" })
+    ).rejects.toMatchObject({
+      logContext: { reason: "ai-key-provider-unknown" },
+    });
+    expect(rows).toHaveLength(1);
   });
 });

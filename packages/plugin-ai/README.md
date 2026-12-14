@@ -54,8 +54,9 @@ proposes a model for each role from a dated list the package ships, read from
 each provider's own documentation (`src/roles/model-list.ts`); a model the
 list knows can't do a role's work is refused with the reason, and one it
 doesn't know is allowed and shown as untested. A role may name a `fallback`
-on another provider, asked only when the first fails or can't be reached;
-there is none by default.
+on another provider, asked only when the first can't be reached or fails in a
+way worth retrying (408, 409, 429 or 5xx), never when it refuses the key or
+the request; there is none by default.
 
 Requests go only to the
 providers listed: the package declares their hosts as its outbound hosts, and
@@ -87,17 +88,23 @@ own secrets. A key is never written in the config.
 
 A key can instead be saved in the AI settings, encrypted under the site's
 secret, `NEXTLY_SECRET`: saving is refused without it, and `storedKeys: false`
-in `ai(...)` turns saving off everywhere (the AI settings, the CLI and the
-API). The server's key wins over a saved one. A saved key is never returned
+in `ai(...)` turns saving off: a key sent to be saved from the AI settings or
+the API is refused (a command-line way to save one, when it comes, goes
+through the same service and the same rules). The server's key wins over a
+saved one. A saved key is never returned
 by any route or error, only where it comes from and its last four
 characters; it is never logged, never in an export, backup or copy to another
-site, and never handed to a task or another plugin. If `NEXTLY_SECRET`
-changes, a saved key can't be read and has to be entered again. Saving,
+site, and never handed to a task or another plugin. A saved key is bound
+to its provider's id, kind and address, so it opens for no other provider;
+if `NEXTLY_SECRET` changes, or the config points the provider elsewhere, a
+saved key can't be read and has to be entered again. Saving,
 replacing and removing a key are in the activity log, without the key.
 
 The AI settings routes, each asking for "Manage AI settings", answer under
 `/admin/api/plugins/@nextlyhq/plugin-ai`: `GET /settings`,
-`PUT`/`DELETE /keys/:provider` and `PUT`/`DELETE /roles/:role`.
+`PUT`/`DELETE /keys/:provider` (`DELETE` also removes a key left by a
+provider the config no longer lists, which `GET /settings` lists as
+`unusedKeys`) and `PUT`/`DELETE /roles/:role`.
 
 A provider whose key is nowhere refuses the run before any request, rather
 than the provider looking for a key anywhere else.

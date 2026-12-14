@@ -5,6 +5,9 @@ import type {
   SealedValueUnreadableReason,
 } from "@nextlyhq/plugin-sdk";
 
+import type { ResolvedProvider } from "../options";
+import { providerAddress } from "../providers/catalog";
+
 /**
  * Why a sealed key didn't open: no site secret to open it with, a value that
  * isn't a sealed envelope, one sealed under a secret the site no longer has,
@@ -36,7 +39,13 @@ export function sealedValuesOf(
   return ctx.security.sealed;
 }
 
-/** Where a provider's key is sealed: its row, by provider id. */
-export function keyPath(providerId: string): readonly string[] {
-  return ["ai__keys", providerId];
+/**
+ * Where a provider's key is sealed: its row, and the provider it is for (its
+ * id, its kind and the address it is called at). A key opens only for the
+ * provider it was saved for: copied to another provider's row, or left
+ * behind when the config points the same id at another kind or endpoint, it
+ * doesn't open, and the settings ask for the key again.
+ */
+export function keyPath(provider: ResolvedProvider): readonly string[] {
+  return ["ai__keys", provider.id, provider.kind, providerAddress(provider)];
 }

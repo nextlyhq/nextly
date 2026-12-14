@@ -40,7 +40,7 @@ import {
 
 import { keys } from "../schema/tables";
 
-import { sealedValuesOf } from "./sealing";
+import { keyPath, sealedValuesOf } from "./sealing";
 import { createKeyStore } from "./store";
 
 const SLOW = 180_000;
@@ -114,10 +114,14 @@ afterEach(async () => {
   current = undefined;
 });
 
-async function start(dialect: TestDialect, options: AIOptions): Promise<Site> {
+async function start(
+  dialect: TestDialect,
+  options: AIOptions,
+  adjust: (definition: PluginDefinition) => PluginDefinition = d => d
+): Promise<Site> {
   // The direct runner stands in for the run pipeline the package doesn't
   // have yet, so a run reaches the provider with the key settled for it.
-  const definition = aiPlugin(options, directRunner);
+  const definition = adjust(aiPlugin(options, directRunner));
   let started: { ctx: PluginContext } | undefined;
   const site = await createTestNextly({
     ...(dialect === "sqlite" ? {} : { dialect }),
@@ -328,9 +332,12 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
    * secret: what a changed `NEXTLY_SECRET`, or a database moved to another
    * machine, leaves.
    */
-  async function rowSealedUnder(dialect: TestDialect) {
+  async function rowSealedUnder(
+    dialect: TestDialect,
+    baseURL = "http://localhost:9/v1"
+  ) {
     vi.stubEnv("NEXTLY_SECRET", FIRST_SECRET);
-    const first = await start(dialect, stubOptions("http://localhost:9/v1"));
+    const first = await start(dialect, stubOptions(baseURL));
     const saved = await call("PUT", ["keys", "stub"], first.bearer, {
       key: SAVED_KEY,
     });
@@ -398,7 +405,8 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
       const server = await startStubModelServer({ alt: "A red bicycle." });
       try {
         vi.stubEnv("AI_STUB_KEY", undefined);
-        const row = await rowSealedUnder(dialect);
+        // Saved for the same provider at the same address.
+        const row = await rowSealedUnder(dialect, server.baseURL);
 
         vi.stubEnv("NEXTLY_SECRET", OTHER_SECRET);
         vi.stubEnv("NEXTLY_SECRET_PREVIOUS", FIRST_SECRET);
@@ -413,11 +421,9 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
         expect(resealed?.sealedKey).not.toContain(SAVED_KEY);
 
         // Sealed again under the current secret: it opens as current.
+        const [stub] = resolveOptions(stubOptions(server.baseURL)).providers;
         expect(
-          ctx.security.sealed.open(resealed?.sealedKey ?? "", [
-            "ai__keys",
-            "stub",
-          ])
+          ctx.security.sealed.open(resealed?.sealedKey ?? "", keyPath(stub))
         ).toMatchObject({ readable: true, stale: false });
       } finally {
         await server.close();
@@ -466,7 +472,7 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
   );
 
   it(
-    "refuses a saved key from the API and the CLI's service while the config turns saving off",
+    "refuses a saved key through the API and the keys service while the config turns saving off",
     async () => {
       const { site, bearer, ctx } = await start(
         dialect,
@@ -478,7 +484,8 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
       expect(refused.status).toBe(422);
       expect(refused.text).toContain("storedKeys: false");
 
-      // The service the CLI saves a key through, over the started context.
+      // The keys service itself, over the started context, as any door that
+      // saves a key (the API here; the command line later) goes through it.
       const store = createKeyStore(
         resolveOptions(
           stubOptions("http://localhost:9/v1", { storedKeys: false })
@@ -591,7 +598,7 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
   );
 
   it(
-    "writes the key to no log, activity row or table when the provider echoes it back in an error",
+    "writes the key to no log, activity row or table when the provider echoes it back in an error, run or streamed",
     async () => {
       const failing = await startFailingModelServer(401);
       const logged: string[] = [];
@@ -642,15 +649,38 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
           (error: unknown) => error
         );
         // The provider was reached with the key and echoed it back.
-        expect(failing.requests.length).toBeGreaterThan(0);
+        const askedByTheRun = failing.requests.length;
+        expect(askedByTheRun).toBeGreaterThan(0);
         expect(failing.answers.join("")).toContain(SAVED_KEY);
         expect(NextlyError.is(refused)).toBe(true);
 
+        // The same task streamed: the provider fails it the same way.
+        const chunks: string[] = [];
+        const streamFailed = await site.nextly.ai
+          .stream({
+            ...trusted,
+            task: TASK,
+            input: { image: "red-bicycle.jpg" },
+          })
+          .then(async text => {
+            for await (const chunk of text) chunks.push(chunk);
+          })
+          .then(
+            () => undefined,
+            (error: unknown) => error
+          );
+        expect(failing.requests.length).toBeGreaterThan(askedByTheRun);
+        expect(streamFailed).toBeDefined();
+
+        const errorText = (error: unknown) =>
+          NextlyError.is(error)
+            ? JSON.stringify([error.toLogJSON("log-scan"), error.message])
+            : String(error);
         const everything = [
           ...logged,
-          NextlyError.is(refused)
-            ? JSON.stringify([refused.toLogJSON("log-scan"), refused.message])
-            : String(refused),
+          ...chunks,
+          errorText(refused),
+          errorText(streamFailed),
           await everythingStored(site),
         ].join("\n");
         expect(everything).toContain("log-scan-control-line");
@@ -662,6 +692,298 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
     SLOW
   );
 
+  /** An API key judged on a role holding exactly `slugs`, minted by the owner. */
+  async function keyHolding(
+    site: TestNextly,
+    ownerId: string,
+    slugs: string[]
+  ): Promise<string> {
+    const listed = await site.nextly.permissions.find({
+      ...trusted,
+      limit: 1000,
+    });
+    const ids = slugs.map(slug => {
+      const found = listed.items.find(permission => permission.slug === slug);
+      if (found === undefined) throw new Error(`${slug} isn't seeded`);
+      return found.id;
+    });
+    const role = await site.nextly.roles.create({
+      data: { name: "Uses AI", slug: "uses-ai", permissionIds: ids },
+    });
+    const made = await site.nextly.apiKeys.create({
+      userId: ownerId,
+      name: "uses ai",
+      tokenType: "role-based",
+      roleId: String(role.item.id),
+      expiresIn: "unlimited",
+    });
+    return made.key;
+  }
+
+  it(
+    "refuses every AI settings route to a caller who may use AI but not manage its settings",
+    async () => {
+      // A key on the server, so a settings answer that got through would
+      // carry its last four characters.
+      vi.stubEnv("AI_STUB_KEY", SERVER_KEY);
+      const { site, bearer, ownerId } = await start(
+        dialect,
+        stubOptions("http://localhost:9/v1")
+      );
+      const usesAI = await keyHolding(site, ownerId, ["use-ai"]);
+
+      const routes: [Method, string[], unknown][] = [
+        ["PUT", ["keys", "stub"], { key: SAVED_KEY }],
+        ["DELETE", ["keys", "stub"], undefined],
+        ["GET", ["settings"], undefined],
+        ["PUT", ["roles", "vision"], { provider: "stub", model: "small" }],
+        ["DELETE", ["roles", "vision"], undefined],
+      ];
+      const answers: string[] = [];
+      for (const [method, path, body] of routes) {
+        const answer = await call(method, path, usesAI, body);
+        expect(
+          answer.status,
+          `${method} ${path.join("/")}: ${answer.text}`
+        ).toBe(403);
+        answers.push(answer.text);
+      }
+      expect(answers.join("\n")).not.toContain("lastFour");
+      expect(answers.join("\n")).not.toContain("a817");
+      expect(await site.adapter.executeQuery("SELECT * FROM ai__keys")).toEqual(
+        []
+      );
+      expect(
+        await site.adapter.select("ai__settings", {
+          where: { and: [{ column: "key", op: "=", value: "role.vision" }] },
+        })
+      ).toEqual([]);
+
+      // The control: the owner, who manages AI settings, is answered.
+      const owner = await call("GET", ["settings"], bearer);
+      expect(owner.status).toBe(200);
+      expect(owner.text).toContain('"lastFour":"a817"');
+    },
+    SLOW
+  );
+
+  it(
+    "answers a role that doesn't exist with a fixed message, never the path's text",
+    async () => {
+      const { bearer } = await start(
+        dialect,
+        stubOptions("http://localhost:9/v1")
+      );
+      const segment = "no-such-role-7f2b";
+      for (const method of ["PUT", "DELETE"] as const) {
+        const answer = await call(
+          method,
+          ["roles", segment],
+          bearer,
+          method === "PUT" ? { provider: "stub", model: "small" } : undefined
+        );
+        expect(answer.status, answer.text).toBe(404);
+        expect(answer.text).toContain("There is no such role.");
+        expect(answer.text).not.toContain(segment);
+      }
+    },
+    SLOW
+  );
+
+  it(
+    "doesn't open a key copied onto another provider's row, and asks for that key again",
+    async () => {
+      vi.stubEnv("AI_STUB_KEY", undefined);
+      vi.stubEnv("AI_OTHER_KEY", undefined);
+      const { bearer, ctx } = await start(dialect, {
+        providers: [
+          {
+            kind: "openai-compatible",
+            id: "stub",
+            baseURL: "http://localhost:9/v1",
+            apiKeyEnv: "AI_STUB_KEY",
+          },
+          {
+            kind: "openai-compatible",
+            id: "other",
+            baseURL: "http://localhost:8/v1",
+            apiKeyEnv: "AI_OTHER_KEY",
+          },
+        ],
+      });
+      expect(
+        (await call("PUT", ["keys", "stub"], bearer, { key: SAVED_KEY })).status
+      ).toBe(200);
+      const [row] = await ctx.db.select(keys).all();
+      if (row === undefined) throw new Error("the key wasn't saved");
+      await ctx.db.insert(keys, { ...copyOf(row), provider: "other" });
+
+      const status = await call("GET", ["settings"], bearer);
+      expect(status.json).toMatchObject({
+        providers: [
+          { id: "stub", key: { source: "stored", lastFour: "5f3a" } },
+          {
+            id: "other",
+            key: {
+              source: "stored-unreadable",
+              askAgain: true,
+              saved: { readable: false },
+            },
+          },
+        ],
+      });
+    },
+    SLOW
+  );
+
+  it(
+    "removes a key left by a provider the config no longer lists, and records it",
+    async () => {
+      const { site, bearer, ctx } = await start(
+        dialect,
+        stubOptions("http://localhost:9/v1")
+      );
+      await ctx.db.insert(keys, {
+        provider: "gone",
+        sealedKey: "left-behind",
+        lastFour: "0ld1",
+        setBy: null,
+        setAt: new Date("2026-12-01T00:00:00Z"),
+      });
+      const listed = await call("GET", ["settings"], bearer);
+      expect(listed.json).toMatchObject({
+        unusedKeys: [{ provider: "gone", lastFour: "0ld1" }],
+      });
+
+      const removed = await call("DELETE", ["keys", "gone"], bearer);
+      expect(removed.status, removed.text).toBe(200);
+      expect(await site.adapter.executeQuery("SELECT * FROM ai__keys")).toEqual(
+        []
+      );
+      const rows = await keyRowsOf(site);
+      expect(rows.map(row => [row.kind, metadataOf(row)])).toEqual([
+        ["nextlyhq-plugin-ai.key-removed", { provider: "gone", via: "api" }],
+      ]);
+    },
+    SLOW
+  );
+
+  it(
+    "saves two keys sent at once for a provider with none: one row, one activity row each",
+    async () => {
+      const { site, bearer } = await start(
+        dialect,
+        stubOptions("http://localhost:9/v1")
+      );
+      const answers = await Promise.all([
+        call("PUT", ["keys", "stub"], bearer, { key: SAVED_KEY }),
+        call("PUT", ["keys", "stub"], bearer, { key: "sk-sent-at-once-9c1e7" }),
+      ]);
+      expect(answers.map(answer => answer.status)).toEqual([200, 200]);
+      expect(
+        await site.adapter.executeQuery("SELECT provider FROM ai__keys")
+      ).toHaveLength(1);
+      expect((await keyRowsOf(site)).map(row => row.kind).sort()).toEqual([
+        "nextlyhq-plugin-ai.key-added",
+        "nextlyhq-plugin-ai.key-replaced",
+      ]);
+    },
+    SLOW
+  );
+
+  /** The saved key and its sealed value, as an archive scan looks for them. */
+  async function seededKey(site: TestNextly, bearer: string) {
+    expect(
+      (await call("PUT", ["keys", "stub"], bearer, { key: SAVED_KEY })).status
+    ).toBe(200);
+    const [row] = await site.adapter.executeQuery<{ sealed_key: string }>(
+      "SELECT sealed_key FROM ai__keys"
+    );
+    const seeds = [
+      { label: "the saved key", value: SAVED_KEY },
+      { label: "the sealed key", value: row?.sealed_key ?? "" },
+    ];
+    // The control: the scan finds both where they are.
+    expect(
+      findSeededSecrets(
+        [{ where: "control", content: JSON.stringify([row, SAVED_KEY]) }],
+        seeds
+      ).map(sighting => sighting.label)
+    ).toEqual(expect.arrayContaining(["the saved key", "the sealed key"]));
+    return seeds;
+  }
+
+  /** What an export and a backup carry of the seeds, profile by profile. */
+  async function archivedSightings(
+    site: TestNextly,
+    seeds: { label: string; value: string }[]
+  ) {
+    const kit = archiveTestKit(site);
+    const sightings: Record<string, string[]> = {};
+    for (const profile of [
+      { kind: "export", includePersonal: true },
+      { kind: "backup" },
+    ] as const) {
+      const { parts } = await kit.export(profile);
+      sightings[profile.kind] = findSeededSecrets(
+        parts.map(part => ({
+          where: part.where,
+          content: JSON.stringify(part.rows),
+        })),
+        seeds
+      ).map(sighting => sighting.label);
+    }
+    return sightings;
+  }
+
+  /**
+   * The package with its keys table's `export` reading the table's rows, and
+   * its columns labelled as the package declares them, or all `secret`.
+   * Counts the pages asked for, so a case shows core consulted the
+   * declaration.
+   */
+  function archivingKeysAs(
+    label: "declared" | "secret",
+    pages: { asked: number }
+  ) {
+    return (definition: PluginDefinition): PluginDefinition => {
+      const archive = definition.contributes?.archive;
+      const table = archive?.tables?.["keys"];
+      if (archive === undefined || table === undefined) {
+        throw new Error("the package declares no archive for its keys table");
+      }
+      const labels =
+        label === "declared"
+          ? table.labels
+          : Object.fromEntries(
+              Object.keys(table.labels).map(column => [column, label])
+            );
+      return {
+        ...definition,
+        contributes: {
+          ...definition.contributes,
+          archive: {
+            ...archive,
+            tables: {
+              ...archive.tables,
+              keys: {
+                ...table,
+                labels,
+                export: async ctx => {
+                  pages.asked += 1;
+                  return {
+                    rows: await ctx.db.select(keys).all(),
+                    cursor: null,
+                  };
+                },
+              },
+            },
+          },
+        },
+      };
+    };
+  }
+
   it(
     "leaves the keys table out of every export and backup",
     async () => {
@@ -669,48 +991,49 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
         dialect,
         stubOptions("http://localhost:9/v1")
       );
-      expect(
-        (await call("PUT", ["keys", "stub"], bearer, { key: SAVED_KEY })).status
-      ).toBe(200);
-      const [row] = await site.adapter.executeQuery<{ sealed_key: string }>(
-        "SELECT sealed_key FROM ai__keys"
-      );
-      const seeds = [
-        { label: "the saved key", value: SAVED_KEY },
-        { label: "the sealed key", value: row?.sealed_key ?? "" },
-      ];
-      // The control: the scan finds both where they are.
-      expect(
-        findSeededSecrets(
-          [{ where: "control", content: JSON.stringify([row, SAVED_KEY]) }],
-          seeds
-        ).map(sighting => sighting.label)
-      ).toEqual(expect.arrayContaining(["the saved key", "the sealed key"]));
+      const seeds = await seededKey(site, bearer);
+      expect(await archivedSightings(site, seeds)).toEqual({
+        export: [],
+        backup: [],
+      });
+    },
+    SLOW
+  );
 
-      const kit = archiveTestKit(site);
-      for (const profile of [
-        { kind: "export", includePersonal: true },
-        { kind: "backup" },
-      ] as const) {
-        const { parts } = await kit.export(profile);
-        expect(
-          parts
-            .filter(
-              part =>
-                part.plugin === "@nextlyhq/plugin-ai" && part.name === "keys"
-            )
-            .flatMap(part => part.rows)
-        ).toEqual([]);
-        expect(
-          findSeededSecrets(
-            parts.map(part => ({
-              where: part.where,
-              content: JSON.stringify(part.rows),
-            })),
-            seeds
-          )
-        ).toEqual([]);
-      }
+  it(
+    "keeps the keys out by their labels alone, should the table's export read its rows",
+    async () => {
+      const pages = { asked: 0 };
+      const { site, bearer } = await start(
+        dialect,
+        stubOptions("http://localhost:9/v1"),
+        archivingKeysAs("declared", pages)
+      );
+      const seeds = await seededKey(site, bearer);
+      expect(await archivedSightings(site, seeds)).toEqual({
+        export: [],
+        backup: [],
+      });
+      // The control: core asked the table for its rows, which held the key.
+      expect(pages.asked).toBeGreaterThan(0);
+    },
+    SLOW
+  );
+
+  it(
+    "carries the sealed key in a backup once labelled secret: the control that the scan sees the table's rows",
+    async () => {
+      const pages = { asked: 0 };
+      const { site, bearer } = await start(
+        dialect,
+        stubOptions("http://localhost:9/v1"),
+        archivingKeysAs("secret", pages)
+      );
+      const seeds = await seededKey(site, bearer);
+      expect(await archivedSightings(site, seeds)).toEqual({
+        export: [],
+        backup: ["the sealed key"],
+      });
     },
     SLOW
   );

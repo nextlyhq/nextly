@@ -4,19 +4,25 @@ import type { AIProviderKind } from "../options";
 
 import { MODEL_LIST, type ModelAbility } from "./model-list";
 
+/** How a refusal says what a model lacks, ability by ability. */
+const CAN: Readonly<Record<ModelAbility, string>> = {
+  text: "answer in text",
+  "images-in": "take images in",
+  vectors: "turn text into vectors",
+  "image-out": "make images",
+};
+
 /**
- * What each role needs of its model, and how a refusal says so: a task on
- * the "vision" role sends images, one on "embedding" wants vectors back, one
- * on "image" wants an image back.
+ * What each role needs of its model, every ability of it: a task on the
+ * "vision" role sends images and reads a text answer, one on "embedding"
+ * wants vectors back, one on "image" wants an image back.
  */
-const ROLE_NEEDS: Readonly<
-  Record<AIModelRole, { ability: ModelAbility; says: string }>
-> = {
-  fast: { ability: "text", says: "answer in text" },
-  writer: { ability: "text", says: "answer in text" },
-  vision: { ability: "images-in", says: "take images in" },
-  embedding: { ability: "vectors", says: "turn text into vectors" },
-  image: { ability: "image-out", says: "make images" },
+const ROLE_NEEDS: Readonly<Record<AIModelRole, readonly ModelAbility[]>> = {
+  fast: ["text"],
+  writer: ["text"],
+  vision: ["text", "images-in"],
+  embedding: ["vectors"],
+  image: ["image-out"],
 };
 
 /**
@@ -24,7 +30,7 @@ const ROLE_NEEDS: Readonly<
  *
  * - `known`: the list names it with what the role needs;
  * - `untested`: the list doesn't name it, so it is allowed and shown as
- *   untested until Test my key passes;
+ *   untested: nothing has tested it yet;
  * - `refused`: the list names it without what the role needs, and `reason`
  *   says why in plain words.
  */
@@ -45,12 +51,16 @@ export function checkRoleModel(
   if (!Object.prototype.hasOwnProperty.call(listed, model)) {
     return { verdict: "untested" };
   }
-  const need = ROLE_NEEDS[role];
-  return listed[model].includes(need.ability)
+  // The first ability the role needs that the model lacks, named in the
+  // refusal; none lacking, the model is known to serve the role.
+  const lacking = ROLE_NEEDS[role].find(
+    ability => !listed[model].includes(ability)
+  );
+  return lacking === undefined
     ? { verdict: "known" }
     : {
         verdict: "refused",
-        reason: `"${model}" can't ${need.says}, which the "${role}" role needs`,
+        reason: `"${model}" can't ${CAN[lacking]}, which the "${role}" role needs`,
       };
 }
 

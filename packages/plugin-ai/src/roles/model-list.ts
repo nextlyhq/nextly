@@ -150,7 +150,7 @@ export const MODEL_LIST: Readonly<Record<AIProviderKind, ProviderModelList>> = {
     sources: [],
     models: {},
     proposed: {},
-    note: "An Azure OpenAI model is called by the name of the owner's own deployment, so there is nothing to propose: each name is untested until Test my key passes.",
+    note: "An Azure OpenAI model is called by the name of the owner's own deployment, so there is nothing to propose: each name is shown as untested.",
   },
   bedrock: {
     checked: "2026-12-14",
@@ -208,6 +208,6 @@ export const MODEL_LIST: Readonly<Record<AIProviderKind, ProviderModelList>> = {
     sources: [],
     models: {},
     proposed: {},
-    note: "An OpenAI-compatible service serves whatever models it runs, so there is nothing to propose: each name is untested until Test my key passes.",
+    note: "An OpenAI-compatible service serves whatever models it runs, so there is nothing to propose: each name is shown as untested.",
   },
 };

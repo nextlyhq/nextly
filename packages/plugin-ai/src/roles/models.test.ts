@@ -111,15 +111,25 @@ describe("the models proposed when a provider is set up", () => {
 });
 
 describe("what a role may be mapped to", () => {
-  it('refuses a model known to take no images for "vision", saying why', () => {
+  it('refuses an embedding model for "vision", naming the first thing it lacks', () => {
     expect(
       checkRoleModel("openai", "vision", "text-embedding-3-small")
     ).toEqual({
       verdict: "refused",
       reason:
-        '"text-embedding-3-small" can\'t take images in, which the "vision" role needs',
+        '"text-embedding-3-small" can\'t answer in text, which the "vision" role needs',
     });
   });
+
+  it.each(["gpt-image-2.6-flare", "gpt-image-2.6-sunburst"])(
+    'refuses %s for "vision": it takes images in but answers in no text',
+    model => {
+      expect(checkRoleModel("openai", "vision", model)).toEqual({
+        verdict: "refused",
+        reason: `"${model}" can't answer in text, which the "vision" role needs`,
+      });
+    }
+  );
 
   it('refuses a model known to make no vectors for "embedding", saying why', () => {
     expect(

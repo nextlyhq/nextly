@@ -3,21 +3,20 @@ import { NextlyError } from "@nextlyhq/plugin-sdk";
 import type { ResolvedRole, RoleModelTarget } from "./resolve";
 
 /**
- * The failures a fallback answers: the provider answered with an error, or
- * couldn't be reached. Anything else (a refused key, a role with no model, a
- * key missing or unreadable, a task's own error) is the site's to fix, and
- * sending the content to a second provider wouldn't fix it.
+ * Whether a failure is one a fallback answers: the provider couldn't be
+ * reached, or failed in a way the SDK would retry (408, 409, 429 or 5xx).
+ * Anything else (a key the provider refused, any other 4xx, a key missing or
+ * unreadable, a role with no model, a task's own error) is the site's to
+ * fix, and sending the content to a second provider wouldn't fix it.
  */
-const PROVIDER_FAILURES: ReadonlySet<string> = new Set([
-  "ai-provider-failed",
-  "ai-provider-unreachable",
-]);
-
-/** Whether `error` is a provider failing or out of reach. */
 function isProviderFailure(error: unknown): boolean {
   if (!NextlyError.is(error)) return false;
   const reason = error.logContext?.["reason"];
-  return typeof reason === "string" && PROVIDER_FAILURES.has(reason);
+  return (
+    reason === "ai-provider-unreachable" ||
+    (reason === "ai-provider-failed" &&
+      error.logContext?.["retryable"] === true)
+  );
 }
 
 /** A call's result and the model that gave it. */
