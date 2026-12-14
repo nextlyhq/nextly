@@ -19,6 +19,8 @@ import type { FieldDefinition } from "../../../schemas/dynamic-collections";
 import type { DatabaseInstance } from "../../../types/database-operations";
 import { statedMoment } from "../../dynamic-collections/services/stated-default";
 import { appLocalization } from "../../i18n/configured-locales";
+import { countEntriesWithoutDefaultLanguageValue } from "../pipeline/classifier/count-helpers";
+import { assertDeleteWithinThreshold } from "../pipeline/pre-cleanup/executor";
 import type {
   BrowserRenameResolution,
   LegacyResolutionsBundle,
@@ -166,10 +168,10 @@ function perLanguageSettleStatements(
   args: PushAnswers,
   locale: string,
   dialect: SupportedDialect
-): string[] {
+): { settled: ColumnResolution[]; statements: string[] } {
   const kept = keptPerLanguage(args.localized, args.newFields);
   const renames = renamedFieldsOf(args.renameResolutions ?? []);
-  const resolutions = fieldsStoredOnRow(args.newFields).flatMap(
+  const settled = fieldsStoredOnRow(args.newFields).flatMap(
     (field): ColumnResolution[] => {
       const name = field.name;
       if (typeof name !== "string" || !kept.has(name)) return [];
@@ -181,7 +183,9 @@ function perLanguageSettleStatements(
       return [settlement(args.tableName, field, answer, locale)];
     }
   );
-  return resolutions.flatMap(r => resolutionStatements(r, dialect));
+  // The settlements beside their statements, for the delete's count before them.
+  const statements = settled.flatMap(r => resolutionStatements(r, dialect));
+  return { settled, statements };
 }
 
 /**
@@ -189,6 +193,11 @@ function perLanguageSettleStatements(
  * run as one change (`applyMigrationWhole`) where there is any, once the push has brought the
  * translations table in step: what the collection's push, a Single's push and a field group's push
  * run last.
+ *
+ * A delete's entries are counted again just before its statements and refused at the threshold
+ * (`assertDeleteWithinThreshold`), as the main table's apply counts its own (`assertLiveCounts`):
+ * the save checked them while it prepared, and an entry written since with no default-language
+ * value is one the same statements delete.
  */
 export async function settleKeptPerLanguage(
   target: {
@@ -198,11 +207,28 @@ export async function settleKeptPerLanguage(
   },
   args: PushAnswers
 ): Promise<void> {
-  const statements = perLanguageSettleStatements(
+  const { settled, statements } = perLanguageSettleStatements(
     args,
     defaultLanguage(undefined),
     target.dialect
   );
+  for (const each of settled) {
+    if (
+      each.kind !== "delete_nonconforming" ||
+      each.perLanguage === undefined
+    ) {
+      continue;
+    }
+    assertDeleteWithinThreshold(
+      // The entries the delete takes, by the rule its statements read (`resolutionStatements`).
+      await countEntriesWithoutDefaultLanguageValue(target.db, target.dialect, {
+        table: each.tableName,
+        companionTable: each.perLanguage.companionTable,
+        column: each.columnName,
+        locale: each.perLanguage.locale,
+      })
+    );
+  }
   if (statements.length === 0) return;
   await applyMigrationWhole({
     db: target.db,
