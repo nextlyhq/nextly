@@ -1,14 +1,17 @@
+import { NextlyError } from "@nextlyhq/plugin-sdk";
 import {
   checkbox,
   defineCollection,
   previewUrlFromTemplate,
   relationship,
   text,
+  textLength,
   type CollectionConfig,
   type PreviewViewportsDeclaration,
 } from "nextly/config";
 
 import { blocks } from "../fields/blocksHelper";
+import { PAGE_TITLE_WORDS, pageTitleProblem } from "../pages-write-contract";
 
 import { LAYOUTS_SLUG } from "./layouts";
 
@@ -111,6 +114,14 @@ export interface PagesCollectionOptions {
    * nothing beyond its relationship.
    */
   validateLayout?: (value: unknown) => Promise<string | true>;
+
+  /**
+   * How many characters (code points) the site's database column holds for
+   * a title, read per write; undefined where it holds any length. A title
+   * past it is refused on Title in plain words, never cut and never left to
+   * fail as the database refuses it.
+   */
+  titleColumnHolds?: () => number | undefined;
 }
 
 /*
@@ -132,7 +143,13 @@ export interface PagesCollectionOptions {
 export function pagesCollection(
   options: PagesCollectionOptions = {}
 ): CollectionConfig {
-  const { previewPath, publicAddress, breakpoints, validateLayout } = options;
+  const {
+    previewPath,
+    publicAddress,
+    breakpoints,
+    validateLayout,
+    titleColumnHolds,
+  } = options;
 
   return defineCollection({
     slug: PAGES_SLUG,
@@ -152,7 +169,17 @@ export function pagesCollection(
     // and every one-part address it holds stays as it is.
     db: { slugPaths: true },
     fields: [
-      text({ name: "title", required: true }),
+      // A function, so no part of the stored schema: no column changes. The
+      // title's own rule (any text, not blank, 200 characters) is judged in
+      // `beforeValidate` below, where a title left as it is can be told from
+      // one changed; this is only what the column can hold, true of every
+      // value stored, so it holds for every write.
+      text({
+        name: "title",
+        required: true,
+        validate: (value: unknown) =>
+          titleFitsColumn(value, titleColumnHolds?.()),
+      }),
       text({ name: "slug", required: true, unique: true }),
       // Named `content` because that is what the retired choice called its
       // builder arm: a page already holding a block document keeps rendering
@@ -194,6 +221,12 @@ export function pagesCollection(
       }),
     ],
     status: true,
+    hooks: { beforeValidate: [refuseChangedTitleOutsideRule] },
+    // A page's text is stored as typed: "Why <h1> matters" is a title, not
+    // markup to strip. Every place a page's text is shown draws it as text
+    // (React, the metadata API, the sitemap's encoded addresses), which is
+    // the protection; stripping on the way in only loses what was typed.
+    sanitize: false,
     // Pages are what a site shows its visitors, so anyone may read one. A
     // visitor is judged by the Public role, which boot grants a collection's
     // read only where its rule answers `true`; with no rule, every page would
@@ -231,4 +264,48 @@ export function pagesCollection(
           }),
     },
   });
+}
+
+/**
+ * A page's title, judged where it is written: refused on Title when it is
+ * blank or longer than 200 characters as people see them, by the one rule
+ * New page and Rename use (`pageTitleProblem`). Only a title the write
+ * changes is judged: a page whose stored title is already longer keeps it
+ * through every save that leaves the title alone (its content, its address,
+ * a publish), and meets the rule once the title itself is edited.
+ */
+function refuseChangedTitleOutsideRule(hook: {
+  operation?: string;
+  data?: Record<string, unknown>;
+  originalData?: Record<string, unknown>;
+}): void {
+  const data = hook.data;
+  if (data === undefined || !Object.hasOwn(data, "title")) return;
+  const title = data.title;
+  // Not text, or absent: the field's own type and required rules say so.
+  if (typeof title !== "string") return;
+  if (hook.operation !== "create" && title === hook.originalData?.title) {
+    return;
+  }
+  const problem = pageTitleProblem(title);
+  if (problem === undefined) return;
+  throw NextlyError.validation({
+    errors: [{ path: "title", code: "INVALID", message: problem }],
+  });
+}
+
+/**
+ * Whether a title fits a column holding `holds` code points: MySQL's
+ * `varchar(255)` counts code points, so a title of 200 characters as people
+ * see them can need more (an emoji family is seven).
+ */
+function titleFitsColumn(
+  value: unknown,
+  holds: number | undefined
+): string | true {
+  if (holds === undefined || typeof value !== "string") return true;
+  // Code points counted (core's `textLength`) only past the length that
+  // could exceed them.
+  if (value.length <= holds) return true;
+  return textLength(value) > holds ? PAGE_TITLE_WORDS.tooLongToStore : true;
 }
