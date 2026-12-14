@@ -177,6 +177,16 @@ function Harness({
           switch-es
         </button>
         <button onClick={() => form.reset({ body: null })}>clear</button>
+        {/* Another language whose stored value is byte-identical to what the
+            editor shows, as a freshly seeded translation is: a reset, so
+            react-hook-form hands the field a copy. */}
+        <button
+          onClick={() =>
+            form.reset({ body: structuredClone(form.getValues("body")) })
+          }
+        >
+          switch-identical
+        </button>
         <button
           onClick={() => {
             // A corrupted stored value: parseable JSON, but not a Lexical document.
@@ -518,6 +528,34 @@ describe("RichTextInput — undo and redo", () => {
     await waitFor(() => expect(redo).toBeEnabled());
     expect(undo).toBeDisabled();
     expect(editable.textContent).toBe("Body copy");
+  });
+
+  it("still forgets the history when another language's identical content arrives", async () => {
+    render(<Harness initial={doc("Body copy")} />);
+    const editable = await screen.findByLabelText("body");
+    const editor = editorOn(editable);
+    const bar = await screen.findByRole("toolbar", {
+      name: /text formatting/i,
+    });
+    const undo = within(bar).getByRole("button", { name: "Undo" });
+
+    editor.update(
+      () => {
+        const paragraph = $createParagraphNode();
+        paragraph.append($createTextNode("Edited copy"));
+        $getRoot().clear().append(paragraph);
+      },
+      { discrete: true, tag: HISTORY_PUSH_TAG }
+    );
+    // The control: the edit's own echo left its undo step in place.
+    await waitFor(() => expect(undo).toBeEnabled());
+
+    // A document in another language, even one whose content matches this
+    // one exactly, is not an edit of it: an undo would carry this language's
+    // previous content into it, and a save would store it there.
+    fireEvent.click(screen.getByText("switch-identical"));
+    await waitFor(() => expect(undo).toBeDisabled());
+    expect(editable.textContent).toBe("Edited copy");
   });
 });
 

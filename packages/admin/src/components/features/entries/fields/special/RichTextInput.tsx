@@ -32,7 +32,11 @@ import { RichTextPlugin } from "@lexical/react/LexicalRichTextPlugin";
 import { TablePlugin } from "@lexical/react/LexicalTablePlugin";
 // Lexical nodes
 // Types
-import type { EditorState, SerializedEditorState } from "lexical";
+import type {
+  EditorState,
+  LexicalEditor,
+  SerializedEditorState,
+} from "lexical";
 import {
   $createParagraphNode,
   $getRoot,
@@ -110,15 +114,83 @@ const EXTERNAL_SYNC_TAG = "external-value-sync";
 const FIELD_HISTORY = configExtension(HistoryExtension, { delay: 1000 });
 
 /**
+ * Whether `value` is the editor's own last emission coming back through the
+ * form: the very object it handed over, or, while that emission still awaits
+ * its echo, a value with exactly its content.
+ *
+ * react-hook-form hands `useController` a deep copy of the form's values after
+ * every change, so the echo arrives as a NEW object, and identity alone took
+ * it for an external value: the history reset in the sync plugin then ran
+ * after every edit and left nothing to undo. Content is trusted only for the
+ * emission still awaited, because the echo is the next value the field
+ * receives; a value that matches content when nothing is awaited (another
+ * language's freshly seeded, byte-identical translation) is still external.
+ */
+function isOwnEcho(
+  value: unknown,
+  lastEmitted: unknown,
+  awaited: string | null
+): boolean {
+  if (value === lastEmitted) return true;
+  return (
+    awaited !== null && Boolean(value) && JSON.stringify(value) === awaited
+  );
+}
+
+/**
+ * Show `incoming` (a serialized document) in the editor, or the empty document
+ * when there is none or it cannot be loaded.
+ *
+ * A stored value can be corrupted or reference a node type that is no longer
+ * registered. Lexical reports a value it cannot parse through the editor's
+ * `onError` and hands back an empty or partly built state rather than
+ * throwing, and `setEditorState` no longer throws on an empty state either: it
+ * reports that through `onError` too and drops the update, so the editor would
+ * go on showing the PREVIOUS document. So failure is read from `onError`
+ * having been called during the parse, and an unparseable value is never set.
+ * The empty document, not the previous one: saving from the previous document
+ * would write that content into this language.
+ */
+function loadExternalValue(
+  editor: LexicalEditor,
+  incoming: string | null,
+  reportedErrorRef: RefObject<boolean>
+): void {
+  if (incoming) {
+    try {
+      reportedErrorRef.current = false;
+      const parsed = editor.parseEditorState(incoming);
+      if (!reportedErrorRef.current && !parsed.isEmpty()) {
+        editor.setEditorState(parsed, { tag: EXTERNAL_SYNC_TAG });
+        return;
+      }
+    } catch (error) {
+      console.error(
+        "[RichTextInput] Failed to load external editor value:",
+        error
+      );
+    }
+  }
+  // No stored value for this language (or an unloadable one): show an empty
+  // document (one empty paragraph — Lexical's canonical empty state).
+  editor.update(
+    () => {
+      const root = $getRoot();
+      root.clear();
+      root.append($createParagraphNode());
+    },
+    { tag: EXTERNAL_SYNC_TAG }
+  );
+}
+
+/**
  * Load external form-value changes into the editor. Lexical only reads the root extension's
  * `$initialEditorState` once, so without this a `form.reset(...)` — a content-language
  * switch or a version restore — swaps every controlled input's value while the editor keeps
  * displaying the first-mounted content (and a save from that stale screen would overwrite the
  * other language's translation with it).
  *
- * Echo detection is by OBJECT IDENTITY: `lastEmittedValueRef` holds the exact object the
- * editor last handed to the form (react-hook-form stores it as-is, while `form.reset(...)`
- * clones its input), so the editor's own typing echoing back is recognized and never
+ * The editor's own typing echoing back is recognized ({@link isOwnEcho}) and never
  * re-applied — the caret is left alone while the user types. `lastAppliedRef` (serialized)
  * additionally skips re-APPLYING an external value whose content the editor already shows,
  * while the history reset below still runs for it.
@@ -127,18 +199,24 @@ function ExternalValueSyncPlugin({
   value,
   lastAppliedRef,
   lastEmittedValueRef,
+  awaitingEchoRef,
   reportedErrorRef,
 }: {
   value: unknown;
   lastAppliedRef: RefObject<string | null>;
   lastEmittedValueRef: RefObject<unknown>;
-  /** Set by the editor's `onError`; see the parse below. */
+  /** The serialized emission whose echo has not come back yet. */
+  awaitingEchoRef: RefObject<string | null>;
+  /** Set by the editor's `onError`; see {@link loadExternalValue}. */
   reportedErrorRef: RefObject<boolean>;
 }): null {
   const [editor] = useLexicalComposerContext();
   useEffect(() => {
-    if (value === lastEmittedValueRef.current) return;
+    const awaited = awaitingEchoRef.current;
+    const echo = isOwnEcho(value, lastEmittedValueRef.current, awaited);
+    awaitingEchoRef.current = null;
     lastEmittedValueRef.current = value;
+    if (echo) return;
 
     // A locale's freshly-seeded translation is byte-identical to the default locale's
     // content, so "the value did not change" must not be inferred from content equality —
@@ -146,53 +224,21 @@ function ExternalValueSyncPlugin({
     const incoming = value ? JSON.stringify(value) : null;
     if (incoming !== lastAppliedRef.current) {
       lastAppliedRef.current = incoming;
-      // A stored value can be corrupted or reference a node type that is no longer
-      // registered; parsing throws synchronously, which would take down the whole editor
-      // tree. Degrade to the empty document instead — showing the PREVIOUS document is not
-      // an option, since saving from it would write that content into this language.
-      let applied = false;
-      if (incoming) {
-        try {
-          // Lexical reports a value it cannot parse (an unregistered node
-          // type, a malformed node) through the editor's `onError` and hands
-          // back an empty or partly built state rather than throwing, and
-          // `setEditorState` no longer throws on an empty state either: it
-          // reports that through `onError` too, and the update is dropped, so
-          // the editor would go on showing the PREVIOUS document. So failure
-          // is read from `onError` having been called during the parse, not
-          // from an exception, and an unparseable value is never set.
-          reportedErrorRef.current = false;
-          const parsed = editor.parseEditorState(incoming);
-          if (!reportedErrorRef.current && !parsed.isEmpty()) {
-            editor.setEditorState(parsed, { tag: EXTERNAL_SYNC_TAG });
-            applied = true;
-          }
-        } catch (error) {
-          console.error(
-            "[RichTextInput] Failed to load external editor value:",
-            error
-          );
-        }
-      }
-      if (!applied) {
-        // No stored value for this language (or an unloadable one): show an empty
-        // document (one empty paragraph — Lexical's canonical empty state).
-        editor.update(
-          () => {
-            const root = $getRoot();
-            root.clear();
-            root.append($createParagraphNode());
-          },
-          { tag: EXTERNAL_SYNC_TAG }
-        );
-      }
+      loadExternalValue(editor, incoming, reportedErrorRef);
     }
     // An external value replaces the whole document (another language's content, a restored
     // version), so the undo stack must not bridge it: an undo would resurrect the PREVIOUS
     // document into this one and a save would persist it there. Runs even when the content
     // is identical (the seeded-translation case above) — the documents are still distinct.
     editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
-  }, [value, editor, lastAppliedRef, lastEmittedValueRef, reportedErrorRef]);
+  }, [
+    value,
+    editor,
+    lastAppliedRef,
+    lastEmittedValueRef,
+    awaitingEchoRef,
+    reportedErrorRef,
+  ]);
   return null;
 }
 
@@ -263,18 +309,23 @@ export function RichTextInput<TFieldValues extends FieldValues = FieldValues>({
   // emission coming back (same reference) from a form reset (react-hook-form clones reset
   // values, so those always arrive as new references).
   const lastEmittedValueRef = useRef<unknown>(value);
+  // The serialized form of the editor's last emission until its echo comes
+  // back; the sync plugin matches the echo by content with it (see there).
+  const awaitingEchoRef = useRef<string | null>(null);
 
   const handleChange = useCallback(
     (editorState: EditorState, _editor: unknown, tags: Set<string>) => {
       const serializedState = editorState.toJSON();
       // Record what the editor now holds (possibly normalized by Lexical) BEFORE
       // notifying the form, so the echo of this value never re-applies.
-      lastAppliedRef.current = JSON.stringify(serializedState);
+      const serialized = JSON.stringify(serializedState);
+      lastAppliedRef.current = serialized;
       // An update applied FROM the form value must not be pushed back into the form:
       // clearing for an untranslated language would otherwise overwrite the form's
       // `null` with an empty document, marking that language as "translated".
       if (tags.has(EXTERNAL_SYNC_TAG)) return;
       lastEmittedValueRef.current = serializedState;
+      awaitingEchoRef.current = serialized;
       onChange(serializedState);
     },
     [onChange]
@@ -338,6 +389,7 @@ export function RichTextInput<TFieldValues extends FieldValues = FieldValues>({
           value={value}
           lastAppliedRef={lastAppliedRef}
           lastEmittedValueRef={lastEmittedValueRef}
+          awaitingEchoRef={awaitingEchoRef}
           reportedErrorRef={reportedErrorRef}
         />
         <ListPlugin />
