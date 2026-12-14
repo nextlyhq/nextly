@@ -10,6 +10,7 @@
 import {
   allBlocks,
   type AnyBlockDefinition,
+  type BlockDocument,
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
 import {
@@ -113,6 +114,7 @@ import {
 } from "../mount/editor-preference-stores";
 import type { EditorMount } from "../mount/use-editor-mount";
 
+import { useAddedFromAdd, type AddedFromAdd } from "./added-from-add";
 import {
   admitsComponents,
   allowedPalette,
@@ -250,6 +252,8 @@ function InsertPanelWithLibrary({
   categoryOrder: React.ComponentProps<typeof InsertPanel>["categoryOrder"];
   blockOrder: React.ComponentProps<typeof InsertPanel>["blockOrder"];
   beginInsertDrag: React.ComponentProps<typeof InsertPanel>["beginInsertDrag"];
+  /** Told of each block added, by a click or a drop. */
+  onInsert?: React.ComponentProps<typeof InsertPanel>["onInsert"];
   /** The container to add inside, when its "+" asked for it. */
   inside?: string;
   /** The block to add right after, when the "+" in the gap below it asked. */
@@ -458,8 +462,9 @@ type PanelRequests = {
   /** The tab the press Add has yet to answer asks for, if it names one. */
   addSummonTab: AddTab | undefined;
   /**
-   * Opens Add as the editor's own request, on an empty page: shown in the
-   * left side unless the author hid that side themselves.
+   * Opens Add as the editor's own request, on an empty component, saved
+   * section or template (`opensAddOnEmpty`): shown in the left side unless
+   * the author hid that side themselves.
    */
   openAddUnlessHidden: () => void;
   /** The container the last "+" chose to add inside, if any. */
@@ -825,6 +830,9 @@ export function useEditorPanels<TFieldValues extends FieldValues>(
     selectedRegion: layoutRegions.selectedRegion,
     regionCards: layoutRegions.cards,
     rereadRegions: layoutRegions.reread,
+    // A block added from a panel: revealed and outlined on the canvas, and
+    // shown on Content in the right panel.
+    ...useAddedFromAdd(page.canvasRoot),
     ...library,
     ...requests,
   };
@@ -842,16 +850,37 @@ function useEditorRequests(
   const requests = usePanelRequests(editor.selectedId);
   const picker = usePickerPanel(editor, requests.openInsertPanel);
   useAddOnEmptyOpen(
-    !pageless && editor.document.nodes.length === 0,
+    opensAddOnEmpty(editor.document, pageless),
     requests.openAddUnlessHidden
   );
   return { ...requests, ...picker };
 }
 
 /**
- * An editor that opens on a document holding no blocks opens Add, which is
- * what an empty page needs first, unless the author hid the left side; asked
- * once, when the editor opens, and never again as blocks come and go.
+ * Whether an editor opening on `document` opens Add by itself: an empty
+ * document that is not a page, on a screen that has a page to add to (a
+ * set's own screen, `pageless`, has none).
+ *
+ * @param document - the document the editor opens on
+ * @param pageless - whether this is a set's own screen
+ */
+export function opensAddOnEmpty(
+  document: Pick<BlockDocument, "kind" | "nodes">,
+  pageless: boolean
+): boolean {
+  return !pageless && document.kind !== "page" && document.nodes.length === 0;
+}
+
+/**
+ * An editor that opens on a component, a saved section or a template holding
+ * no blocks opens Add, which is what it needs first, unless the author hid
+ * the left side; asked once, when the editor opens, and never again as blocks
+ * come and go.
+ *
+ * An empty PAGE opens with the left side as the author left it: its start
+ * area on the canvas offers "Start typing" beside "＋ Add a block" and the
+ * saved section, so a page of words is typed straight onto the page with no
+ * panel open beside it, and Add is one press away for a designed page.
  */
 function useAddOnEmptyOpen(empty: boolean, openAdd: () => void): void {
   const openedEmpty = useRef(empty);
@@ -871,7 +900,7 @@ function usePickerPanel(
 }
 
 /**
- * "Browse all blocks and saved sections →": the Add panel opened with the picker's
+ * "Browse all blocks and sections →": the Add panel opened with the picker's
  * target, so a block clicked there lands where it would have in the picker.
  *
  * - By the rule ("/"), nothing is carried: the panel places each block from
@@ -983,7 +1012,8 @@ function PickerPatternRead({
  * computes itself.
  */
 export type EditorPanels = OfferedLibrary &
-  PanelRequests & {
+  PanelRequests &
+  AddedFromAdd & {
     checklist: UseBuilderChecklistResult;
     /** Where the author's folded Design groups are kept, once they are known. */
     designFolds: PreferenceStore | undefined;
@@ -1069,6 +1099,7 @@ export function editorPanelRenderer({
   designReveal,
   onDesignRevealed,
   pictureSession,
+  onAddedFromAdd,
 }: Pick<
   EditorMount,
   | "editor"
@@ -1133,7 +1164,7 @@ export function editorPanelRenderer({
     | "canvasRegions"
   > &
   Partial<
-    Pick<EditorPanels, "designReveal" | "onDesignRevealed">
+    Pick<EditorPanels, "designReveal" | "onDesignRevealed" | "onAddedFromAdd">
   >): React.ComponentProps<typeof BuilderShell>["renderPanel"] {
   return (panel, view) => {
     /*
@@ -1158,6 +1189,11 @@ export function editorPanelRenderer({
           categoryOrder={CORE_CATEGORIES}
           blockOrder={CORE_PALETTE_ORDER}
           beginInsertDrag={drag.beginInsertDrag}
+          // Each block added, by a click or a drop, is shown: in view and
+          // outlined on the canvas, and on Content in the right panel.
+          {...(onAddedFromAdd === undefined
+            ? {}
+            : { onInsert: onAddedFromAdd })}
           components={offered}
           offerablePatterns={offerablePatterns}
           {...(palette === undefined ? {} : { definitions: palette })}
@@ -1202,6 +1238,10 @@ export function editorPanelRenderer({
             componentLibrary.components.length - offered.components.length
           }
           beginInsertDrag={drag.beginInsertDrag}
+          // A component placed from here is shown as one added from Add.
+          {...(onAddedFromAdd === undefined
+            ? {}
+            : { onInsert: onAddedFromAdd })}
           {...(insertInside === undefined ? {} : { inside: insertInside })}
           {...(insertAfter === undefined ? {} : { after: insertAfter })}
           {...(insertAt === undefined ? {} : { at: insertAt })}

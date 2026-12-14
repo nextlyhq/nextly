@@ -88,7 +88,7 @@ const CONTENT_REASONS: Readonly<
   interactive: "Nothing clickable can sit inside a link or a button.",
   header: "A header can't sit inside a header or a footer.",
   footer: "A footer can't sit inside a header or a footer.",
-  main: "The main area can only sit inside plain boxes.",
+  main: "The main content can only sit inside plain boxes.",
   form: "A form can't sit inside another form.",
   flow: "Only text-level blocks can sit there.",
   phrasing: "That block can't sit there.",

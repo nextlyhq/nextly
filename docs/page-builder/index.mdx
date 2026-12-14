@@ -133,7 +133,7 @@ builder opens.
 
 The Page Builder has its own item in the admin's rail, right after **Forms** (after
 **Media** on a site without the form builder). Its panel lists the libraries pages are
-built from, each with how many you can see: **Saved sections**, **Components**, **Header & footer** and
+built from, each with how many you can see: **Sections**, **Components**, **Header & footer** and
 **Collection templates**. Under **Checks**, **Connected fields to fix** shows a badge while any
 connected field needs fixing.
 
@@ -605,7 +605,8 @@ export const Homepage = defineSingle({
 A page's address is its slug, and it may sit beneath another page's: type
 `docs/getting-started/install` in the slug and the page is served at
 `/docs/getting-started/install`. Each part is normalised as a one-part address
-is (`Getting Started` becomes `getting-started`), and one leading or trailing `/`
+is (`Getting Started` becomes `getting-started`, `ہمارے بارے میں` becomes
+`ہمارے-بارے-میں`; see [Entry addresses](/docs/configuration/collections#entry-addresses)), and one leading or trailing `/`
 is dropped. An address with an empty part (`docs//install`), a `.` or `..` part, a
 part with no letters or numbers left, a reserved path (`admin`, `api/...`,
 `_next/...`, one part or several) or more than 255 characters is refused when the page is saved, with

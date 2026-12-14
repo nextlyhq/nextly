@@ -178,6 +178,8 @@ export const icon: BlockDefinition<IconProps, PageContext> = defineBlock({
       label: "Screen reader label",
       role: "content",
       type: "text",
+      // A name read out in place of the icon: a few words, in any language.
+      maxLength: 200,
       hint: "Read out in place of the icon. Leave empty when the text beside it already says the same.",
     },
     ...LINK_PROPS,

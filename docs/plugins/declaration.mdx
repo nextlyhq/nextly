@@ -70,7 +70,7 @@ out means none: no tables, no access, no install step.
 | `agentTools`        | The agent tools it adds.                                                                                                                                                                                                                                                                                             |
 | `steps`             | Whether it has an `install` step (`onInstall`) and an `uninstall` step (`onUninstall`).                                                                                                                                                                                                                              |
 | `liveSwitch`        | Whether it only changes settings, so it can be switched on and off on a running site.                                                                                                                                                                                                                                |
-| `access`            | What it may access: the `content` it `reads` and `writes`, the `publicAddresses` it adds to the site, the `outbound` hosts it calls, the `secrets` it keeps, and whether it runs raw SQL (`rawSql`) or decides who is signed in (`login`).                                                                           |
+| `access`            | What it may access: the `content` it `reads` and `writes`, the `publicAddresses` it adds to the site, the `outbound` hosts it calls and the `timeoutSeconds` each request to them may take (30 when left out), the `secrets` it keeps, and whether it runs raw SQL (`rawSql`) or decides who is signed in (`login`). |
 | `sendsEmail`        | Optional: that the plugin sends email, and why, such as `{ "reason": "form notifications need it" }`. The reason is a few words a site's owner reads in the dashboard's "Set up email" step. The same as `sendsEmail` in the plugin's `definePlugin`.                                                                |
 | `beforeRemove`      | Steps a person takes before removing it.                                                                                                                                                                                                                                                                             |
 
@@ -83,6 +83,10 @@ an older site. Your own check (`checkPluginPackageDeclaration`) and the JSON Sch
 the format doesn't have, so a misspelt one fails in your tests and your editor. Nextly
 0.0.2-alpha.81 to 0.0.2-alpha.88 refuse any field they don't know, so a plugin that declares
 `sendsEmail` adds only to a later release.
+
+`access.timeoutSeconds` is refused by Nextly 0.0.2-alpha.89 and earlier, inside `access` as
+anywhere else. When you declare it, raise the plugin's `nextly` range, its peer dependency on
+`nextly` and the declaration's `core` to `>=0.0.2-alpha.90`.
 
 ## The declaration and the plugin's code
 

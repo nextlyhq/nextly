@@ -37,6 +37,7 @@ import * as React from "react";
 import {
   BlockClipboardEvents,
   CLIPBOARD_KEY_HELP,
+  CLIPBOARD_KEYS,
 } from "../canvas/block-clipboard-events";
 import { useBlockClipboardVerbs } from "../canvas/block-clipboard-verbs";
 import {
@@ -66,6 +67,7 @@ import {
   turnIntoChoice,
   type MoveJudge,
   type MovePosition,
+  type ToolbarActionId,
 } from "../canvas/toolbar-actions";
 import { runTurnInto, turnIntoOffers } from "../canvas/turn-into-verb";
 import { lockViewOf } from "../inspector/inspector";
@@ -132,6 +134,41 @@ export type {
   SharedStyleVerbHost,
 } from "./keyboard-actions-options";
 export { MOVE_KEYS } from "./keyboard-announcements";
+
+/**
+ * The keys the editor binds to delete and duplicate the selected block:
+ * the bindings below register them, and a menu naming a verb's key reads
+ * them, so the two cannot disagree. Delete takes both keys; a menu names
+ * the first.
+ */
+const EDITING_KEYS = {
+  delete: "Delete",
+  deleteToo: "Backspace",
+  duplicate: "mod+d",
+} as const;
+
+/**
+ * The key the editor binds to a shared block verb, from the same tables its
+ * bindings register, or `undefined` for a verb it binds none to.
+ */
+export function blockVerbKeys(id: ToolbarActionId): string | undefined {
+  switch (id) {
+    case "move-up":
+      return MOVE_KEYS.find(binding => binding.direction === "up")?.keys;
+    case "move-down":
+      return MOVE_KEYS.find(binding => binding.direction === "down")?.keys;
+    case "duplicate":
+      return EDITING_KEYS.duplicate;
+    case "delete":
+      return EDITING_KEYS.delete;
+    case "copy":
+    case "cut":
+    case "paste":
+      return CLIPBOARD_KEYS[id];
+    default:
+      return undefined;
+  }
+}
 
 /**
  * Register the move bindings for as long as the caller is mounted.
@@ -577,7 +614,7 @@ export function useBlockKeyboardActions({
         // Both keys. Delete is the explicit one; Backspace is what most people
         // reach for, and binding only one leaves half the authors pressing a
         // key that does nothing.
-        keys: "Delete",
+        keys: EDITING_KEYS.delete,
         description: "Delete the selected block",
         when: () => deletes(),
         // Not while typing, and for a sharper reason than the moves: alt+Arrow
@@ -596,7 +633,7 @@ export function useBlockKeyboardActions({
          * what the keystroke means, and the shortcut manager prevents the
          * default so the dialog does not appear over the canvas.
          */
-        keys: "mod+d",
+        keys: EDITING_KEYS.duplicate,
         description: "Duplicate the selected block",
         when: () => latest.current.selectedId !== null,
         // Not while typing. `mod+d` in a text field is a browser action rather
@@ -606,7 +643,7 @@ export function useBlockKeyboardActions({
         run: () => duplicateSelected(),
       },
       {
-        keys: "Backspace",
+        keys: EDITING_KEYS.deleteToo,
         description: "Delete the selected block",
         when: () => deletes(),
         whenTyping: false,

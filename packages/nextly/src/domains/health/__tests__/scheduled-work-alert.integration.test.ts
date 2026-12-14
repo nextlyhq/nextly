@@ -26,7 +26,15 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import {
   superAdminUser,
@@ -57,7 +65,10 @@ import { JobRegistry, defineJob } from "../../jobs/job-registry";
 import { JobsRepository } from "../../jobs/jobs-repository";
 import { runJobsPass } from "../../jobs/jobs-runner";
 import { MetaService } from "../../meta/services/meta-service";
-import type { NoticesService } from "../../notices/notices-service";
+import {
+  checkAlertsOnEveryReadForTests,
+  type NoticesService,
+} from "../../notices/notices-service";
 import { pluginSettingsSecrets } from "../../plugins/settings-service";
 import { SCHEDULED_WORK_NOTICE } from "../../notices/scheduled-work-notice";
 import { ReleasesRepository } from "../../releases/releases-repository";
@@ -73,6 +84,13 @@ const sent: Array<Parameters<EmailProviderAdapter["send"]>[0]> = [];
 /** How many of the next sends the provider refuses, as a wrong key would. */
 const refusing = { next: 0 };
 let current: TestNextly | undefined;
+
+// Each test changes what the alert's check finds and reads the Inbox again at
+// once, so every read here checks, as a read half a minute later would: the
+// Inbox's own interval between checks is held by
+// `inbox-read-checks.integration.test.ts`.
+beforeAll(() => checkAlertsOnEveryReadForTests(true));
+afterAll(() => checkAlertsOnEveryReadForTests(false));
 
 afterEach(async () => {
   await current?.destroy();

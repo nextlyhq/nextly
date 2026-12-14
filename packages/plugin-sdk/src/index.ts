@@ -105,6 +105,15 @@ export { option, setting } from "nextly";
  */
 export { currentSiteOrigin } from "nextly";
 /**
+ * @experimental `slugLettersOf(collection)`: which letters a collection's new
+ * addresses keep, `"any"` (every script's) or `"latin"` where its
+ * `db.slugLetters` says so, so a plugin making an address from a title makes
+ * it by the collection's own rule, as core does. Server-side: it reads the
+ * collections the site started with. Intended to be stable once addresses in
+ * every script are.
+ */
+export { slugLettersOf } from "nextly";
+/**
  * @experimental `SettingEditorProps`: what a setting's own editor is handed,
  * the component its `editor: { component }` names, drawn in the card's
  * settings sheet in place of the setting's own field.

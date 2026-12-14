@@ -132,6 +132,11 @@ import { getSchemaJournal } from "./api/schema-journal";
 import { getTranslationQueue } from "./api/translation-queue";
 import { getTranslationWorklist } from "./api/translations";
 import {
+  emptyTrashRoute,
+  listTrashRoute,
+  restoreFromTrashRoute,
+} from "./api/trash/trash-routes";
+import {
   dismissUsageNotice,
   getUsageData,
   getUsageNotice,
@@ -495,6 +500,8 @@ export const DIRECT_DISPATCH_SERVICES: ReadonlySet<string> = new Set<string>([
   "scheduledWork",
   "activityLogRead",
   "rolesScreen",
+  // Deleted entries; its handler authenticates, the service decides access.
+  "trash",
   // The Email hub's Activity reads (`/api/email-deliveries`).
   "email",
 ]);
@@ -1929,6 +1936,19 @@ async function serveServiceRequest(
   if (service === "activityLogRead") {
     const { handleActivityLogRequest } = await import("./api/activity-log");
     return handleActivityLogRequest(req, method ?? "", routeParams ?? {});
+  }
+
+  // ==================== TRASH ====================
+  // Deleted entries. Matched by method name both ways, so a name the parser
+  // gets wrong fails rather than falling into the removal.
+  if (service === "trash") {
+    if (method === "listTrash") return listTrashRoute(req);
+    if (method === "restoreFromTrash") return restoreFromTrashRoute(req);
+    if (method === "emptyTrash") return emptyTrashRoute(req);
+    throw NextlyError.notFound({
+      message: `Unknown trash operation: ${method}`,
+      logContext: { service: "trash", method },
+    });
   }
 
   // ==================== JOBS DIRECT DISPATCH ====================

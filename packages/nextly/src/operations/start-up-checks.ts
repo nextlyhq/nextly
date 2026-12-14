@@ -105,8 +105,14 @@ export const OPERATIONS_WITHOUT_PERMISSION: Readonly<
   "repair.plaintext-passwords": "maintenance",
   "repair.zoned-dates": "maintenance",
   "schema.prune": "maintenance",
+  // The discovery commands: they read the project's configuration and Nextly's own declarations,
+  // never a site's data, and write nothing.
+  "commands.list": "project",
+  info: "project",
   "migrations.create": "project",
   "plugins.add": "project",
+  // Reads the plugin catalogue shipped with Nextly and the project's configuration, no site data.
+  "plugins.search": "project",
   "schema.pull": "project",
   // The project's saved-sites file: read or changed with no site data reached.
   "sites.add": "project",
@@ -787,15 +793,18 @@ const positionalProblems: DefinitionCheck = op => {
   const examples: readonly unknown[] = Array.isArray(op.examples)
     ? op.examples
     : [];
+  const last = op.positional.at(-1);
   return op.positional
     .filter(field =>
       examples.some(example => {
         const input = (example as { input?: unknown } | null)?.input;
-        return (
-          typeof input !== "object" ||
-          input === null ||
-          typeof (input as Record<string, unknown>)[field] !== "string"
-        );
+        if (typeof input !== "object" || input === null) return true;
+        const value = (input as Record<string, unknown>)[field];
+        // The last may take every word left: a list of text, or none given.
+        if (field === last && (value === undefined || isTextList(value))) {
+          return false;
+        }
+        return typeof value !== "string";
       })
     )
     .map(
@@ -803,6 +812,13 @@ const positionalProblems: DefinitionCheck = op => {
         `it takes ${quoted(field)} as a word, and an example does not give it as text`
     );
 };
+
+/** Whether `value` is a list of text. */
+function isTextList(value: unknown): boolean {
+  return (
+    Array.isArray(value) && value.every(entry => typeof entry === "string")
+  );
+}
 
 /** Every rule a declaration keeps on its own, in the order a refusal lists them. */
 const DEFINITION_CHECKS: readonly DefinitionCheck[] = [

@@ -194,7 +194,7 @@ function placementLine(): string | null {
  * `mouseDown` because that is what the tab primitive activates on; a `click`
  * alone never reaches its handler.
  */
-function openTab(name: "Blocks" | "Saved sections"): void {
+function openTab(name: "Blocks" | "Sections"): void {
   fireEvent.mouseDown(screen.getByRole("tab", { name }), { button: 0 });
 }
 
@@ -279,7 +279,7 @@ describe("InsertPanel", () => {
 
     const text = tile("Text");
     expect(text.getAttribute("data-refused")).toBe("true");
-    expect(describedBy(text)).toContain("This area of Row is locked");
+    expect(describedBy(text)).toContain("This part of Row is locked");
     fireEvent.click(text);
     expect(apply).not.toHaveBeenCalled();
 
@@ -1158,7 +1158,7 @@ describe("the panel's frame", () => {
     ).toBe("true");
     expect(
       screen
-        .getByRole("tab", { name: "Saved sections" })
+        .getByRole("tab", { name: "Sections" })
         .getAttribute("aria-selected")
     ).toBe("false");
   });
@@ -1178,17 +1178,17 @@ describe("the panel's frame", () => {
         .getAttribute("placeholder")
     ).toBe("Search blocks and components");
 
-    // The Saved sections tab searches saved sections, and says so, by the
-    // name its list is reached by: "Add a saved section".
-    openTab("Saved sections");
+    // The Sections tab searches the saved sections, and says so, by the
+    // name its list is reached by: "Add a section".
+    openTab("Sections");
     expect(
       screen
-        .getByRole("combobox", { name: "Add a saved section" })
+        .getByRole("combobox", { name: "Add a section" })
         .getAttribute("placeholder")
-    ).toBe("Search saved sections");
+    ).toBe("Search sections");
     // An empty tab says so once, in the tab's own name.
     expect(
-      within(screen.getByRole("listbox")).getByText("No saved sections yet.")
+      within(screen.getByRole("listbox")).getByText("No sections yet.")
     ).toBeTruthy();
   });
 
@@ -1905,7 +1905,7 @@ describe("InsertPanel and the pattern tier", () => {
     expect(screen.queryByRole("option", { name: "Hero, Copy" })).toBeNull();
 
     // Sections holds the patterns, and only them.
-    openTab("Saved sections");
+    openTab("Sections");
     expect(tile("Hero, Copy")).toBeTruthy();
     expect(screen.queryByRole("option", { name: "Text" })).toBeNull();
   });
@@ -1925,7 +1925,7 @@ describe("InsertPanel and the pattern tier", () => {
       />
     );
 
-    openTab("Saved sections");
+    openTab("Sections");
     const hero = tile("Hero, Copy");
     expect(hero.querySelector(".nx-reuse-mark")?.textContent).toBe("Copy");
     // Said in its name, which holds the words it draws, not again after.
@@ -1958,7 +1958,7 @@ describe("InsertPanel and the pattern tier", () => {
       />
     );
 
-    openTab("Saved sections");
+    openTab("Sections");
     fireEvent.click(tile("Hero, Copy"));
 
     // `applyAll` and not `apply`: a pattern is a forest, and placing it as
@@ -2000,7 +2000,7 @@ describe("InsertPanel and the pattern tier", () => {
       />
     );
 
-    openTab("Saved sections");
+    openTab("Sections");
     expect(tile("Hero, Copy")).toBeTruthy();
     expect(screen.queryByRole("option", { name: "Broken" })).toBeNull();
   });
@@ -2076,7 +2076,7 @@ describe("the component tier", () => {
       />
     );
 
-    openTab("Saved sections");
+    openTab("Sections");
     const wrapped = tile("Wrapped column, Copy");
     expect(wrapped.getAttribute("data-refused")).toBe("true");
     expect(describedBy(wrapped)).toContain("A Column has to go inside");
@@ -2143,7 +2143,7 @@ describe("the component tier", () => {
       />
     );
 
-    openTab("Saved sections");
+    openTab("Sections");
     fireEvent.click(screen.getByRole("option", { name: /Row of one/ }));
 
     expect(editor.applyAll).toHaveBeenCalledTimes(1);
@@ -2551,10 +2551,10 @@ describe("when the library was cut, or could not be read", () => {
     const [status] = notices();
     expect(status?.textContent).toContain("some components are not offered");
     expect(status?.textContent).toContain("could not be loaded");
-    expect(status?.textContent).not.toContain("patterns");
+    expect(status?.textContent).not.toContain("sections");
   });
 
-  it("names the pattern tier as cut without the sentence about the page", () => {
+  it("names the sections tier as cut without the sentence about the page", () => {
     // A pattern left out is one the author cannot insert and nothing more: it
     // was copied into the page when placed, so no instance of it can be
     // waiting on the library.
@@ -2565,10 +2565,10 @@ describe("when the library was cut, or could not be read", () => {
       />
     );
     // Patterns are offered on the Sections tab, so that is where it is said.
-    openTab("Saved sections");
+    openTab("Sections");
 
     const [status] = notices();
-    expect(status?.textContent).toContain("some patterns are not offered");
+    expect(status?.textContent).toContain("some sections are not offered");
     expect(status?.textContent).not.toContain("could not be loaded");
   });
 
@@ -2586,12 +2586,12 @@ describe("when the library was cut, or could not be read", () => {
     expect(notices()[0]?.textContent).toContain(
       "some components are not offered"
     );
-    expect(notices()[0]?.textContent).not.toContain("patterns");
+    expect(notices()[0]?.textContent).not.toContain("sections");
 
-    openTab("Saved sections");
+    openTab("Sections");
     expect(notices()).toHaveLength(1);
     expect(notices()[0]?.textContent).toContain(
-      "some patterns are not offered"
+      "some sections are not offered"
     );
     expect(notices()[0]?.textContent).not.toContain("components");
   });
@@ -2615,9 +2615,9 @@ describe("when the library was cut, or could not be read", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(retry).toHaveBeenCalledTimes(1);
 
-    openTab("Saved sections");
+    openTab("Sections");
     const [cut] = notices();
-    expect(cut?.textContent).toContain("some patterns are not offered");
+    expect(cut?.textContent).toContain("some sections are not offered");
   });
 
   it("says when a tier could not be RE-read, apart from one never read, and offers the retry", () => {
@@ -2643,17 +2643,17 @@ describe("when the library was cut, or could not be read", () => {
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
-  it("leaves the page sentence off a stale pattern tier", () => {
+  it("leaves the page sentence off a stale sections tier", () => {
     render(
       <InsertPanel
         editor={editorSpy(documentOf())}
         library={{ patterns: "stale" }}
       />
     );
-    openTab("Saved sections");
+    openTab("Sections");
 
     expect(notices()[0]?.textContent).toContain(
-      "patterns could not be reloaded"
+      "sections could not be reloaded"
     );
     expect(notices()[0]?.textContent).not.toContain("draws as it was");
   });
@@ -2842,8 +2842,8 @@ describe("the panel answering an add control", () => {
     expect(placement()?.hasAttribute("data-flash")).toBe(true);
   });
 
-  it("opens the Saved sections tab a press asks for, with its search ready", () => {
-    // "Add a saved section" on an empty page: the panel goes to the tab
+  it("opens the Sections tab a press asks for, with its search ready", () => {
+    // "Add a section" on an empty page: the panel goes to the tab
     // that holds saved sections, and its search takes focus.
     registerBlocks(
       [{ ...base, name: "acme/text", editor: { label: "Text" } }] as never,
@@ -2859,7 +2859,7 @@ describe("the panel answering an add control", () => {
     );
     expect(
       screen
-        .getByRole("tab", { name: "Saved sections" })
+        .getByRole("tab", { name: "Sections" })
         .getAttribute("aria-selected")
     ).toBe("true");
     expect(document.activeElement).toBe(screen.getByRole("combobox"));

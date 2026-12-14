@@ -36,7 +36,6 @@ import {
 import { keyboardFocus, withNavigationNoted } from "./css-hint";
 import type { EditorState } from "../store/editor-state";
 import { InspectorPanel } from "./inspector-panel";
-import { StyleInspectorPanel } from "./style-inspector/style-inspector-panel";
 
 beforeAll(() => {
   const element = window.Element.prototype as unknown as Record<
@@ -350,56 +349,17 @@ describe("a setting's plain tooltip", () => {
     };
   }
 
-  it("says what Padding does, then the CSS it writes", async () => {
+  it("says what Padding does on its rows, and no CSS while CSS names are off", async () => {
     mount();
     openTab("Style");
     openSection("spacing");
-    // Before the canvas has said which way the block's lines run, Padding's
-    // sides are rows under its name, whose tooltip says it.
-    const heading = screen.getByText("Padding", {
-      selector: ".nx-style-inspector__property-label",
-    });
-    const { plain, code } = await partsOn(heading);
-    expect(plain).toBe("Space inside the block's edges.");
-    expect(code).toMatch(/^padding-block-start/);
-  });
-
-  it("says it on a side of the spacing box too, then what the side writes", async () => {
-    const editor = {
-      document: PAGE,
-      selectedId: "section",
-      selection: { ids: ["section"], primary: "section" },
-      applyAll: vi.fn(() => PAGE),
-      select: vi.fn(),
-      apply: vi.fn(() => PAGE),
-      undo: vi.fn(),
-      redo: vi.fn(),
-      canUndo: false,
-      canRedo: false,
-      undoDepth: 0,
-      lockRefusalFor: () => undefined,
-      composed: () => undefined,
-    } as unknown as EditorState;
-    // Lines running across, left to right: the box with its four sides.
-    render(
-      <StyleInspectorPanel
-        editor={editor}
-        sideOrientation={{ writingMode: "horizontal-tb", direction: "ltr" }}
-      />
+    const row = document.querySelector(
+      '[data-property="padding"] .nx-spacing-row'
     );
-    const header = document.querySelector<HTMLElement>(
-      '[data-section="spacing"] [data-slot="accordion-trigger"]'
-    );
-    if (header === null) throw new Error("no Spacing section");
-    if (header.getAttribute("aria-expanded") !== "true")
-      fireEvent.click(header);
-    const top = document
-      .querySelector('.nx-spacing-box [data-property="padding"]')
-      ?.querySelector(".nx-inspector__field");
-    if (top === null || top === undefined) throw new Error("no padding side");
-    const { plain, code } = await partsOn(top);
+    if (row === null) throw new Error("no padding row");
+    const { plain, code } = await partsOn(row);
     expect(plain).toBe("Space inside the block's edges.");
-    expect(code).toMatch(/^padding-/);
+    expect(code).toBeUndefined();
   });
 
   it("says what Max width does, never the engine's note", async () => {

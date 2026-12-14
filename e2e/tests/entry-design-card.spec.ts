@@ -2,14 +2,14 @@
  * A post's Design card at 1280px, laid out by a real browser.
  *
  * A post drawn by the Posts collection template shows the card in the
- * document panel: one line with the template's name, its other actions in the
- * card's menu. Its Preview opens the post's preview beside the form and folds the
+ * document panel: "Shown with:" and the template's name, with Edit template,
+ * and giving the post its own design in the card's menu. Its Preview opens the post's preview beside the form and folds the
  * panel, the same as the document bar's Preview: the split opens, the panel
  * leaves the screen, and the bar's own Preview reads open. The pane leaves the
  * editor under 600px wide, so the bar has folded its Preview into the
  * document's menu by then, where it offers to hide the pane.
  *
- * The card's "Open the … template" opens the template in the builder
+ * The card's "Edit template" opens the template in the builder
  * previewing the post it was opened from, not the most recent one, under the
  * template's bar saying how many posts an edit reaches.
  */
@@ -128,9 +128,12 @@ test("a post's Design card names its template, and its Preview opens beside the 
     if (await show.isVisible()) await show.click();
     await expect(panel).toBeVisible();
     const card = panel.getByRole("region", { name: "Design", exact: true });
-    // One line: the template's name, Preview and View page; giving the post
-    // its own design is in the card's ⋯ menu.
-    await expect(card).toContainText(`Design: ${title}`);
+    // The template's name with Edit template, then Preview and View page;
+    // giving the post its own design is in the card's ⋯ menu.
+    await expect(card).toContainText(`Shown with: ${title}`);
+    await expect(
+      card.getByRole("button", { name: "Edit template" })
+    ).toBeVisible();
     await card.getByRole("button", { name: "More design actions" }).click();
     await expect(
       page.getByRole("menuitem", { name: /^Give this post its own design/ })
@@ -204,11 +207,7 @@ test("opening the template from a post's Design card previews that post, under t
     await expect(show.or(panel)).toBeVisible({ timeout: 30_000 });
     if (await show.isVisible()) await show.click();
     const card = panel.getByRole("region", { name: "Design", exact: true });
-    // The card's one line keeps its actions in its menu.
-    await card.getByRole("button", { name: "More design actions" }).click();
-    await page
-      .getByRole("menuitem", { name: /^Open the .+ template$/ })
-      .click();
+    await card.getByRole("button", { name: "Edit template" }).click();
 
     await expect(page).toHaveURL(/\/collections\/templates\/[^/]+\/builder/, {
       timeout: 60_000,

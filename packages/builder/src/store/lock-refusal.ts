@@ -345,7 +345,7 @@ export function lockedBlockSentence(
  */
 export function lockRefusalWording(found: LockRefusalFacts): RefusalWording {
   if (isLayersLockFacts(found)) return layersLockWording(found);
-  const area = `This area of ${blockLabel(found.holderType)} is locked`;
+  const area = `This part of ${blockLabel(found.holderType)} is locked`;
   if (found.code === "locked-slot-content-only") {
     const child =
       found.childType === undefined
@@ -398,12 +398,12 @@ export function repairStepSentence(
   switch (step.kind) {
     case "move":
       return step.cause === "lock"
-        ? `Move ${blockLabel(step.type)} out of ${named(step.from.holderId)}'s locked area, to just after ${named(step.after)}.`
+        ? `Move ${blockLabel(step.type)} out of ${named(step.from.holderId)}'s locked part, to just after ${named(step.after)}.`
         : `Move ${blockLabel(step.type)} out of ${named(step.from.holderId)}, where it isn't allowed, to just after ${named(step.after)}.`;
     case "add":
-      return `Add the ${blockLabel(step.type)} that ${named(step.at.holderId)}'s locked area starts with.`;
+      return `Add the ${blockLabel(step.type)} that ${named(step.at.holderId)}'s locked part starts with.`;
     case "reorder":
-      return `Put the blocks in ${named(step.holderId)}'s locked area back in their starting order.`;
+      return `Put the blocks in ${named(step.holderId)}'s locked part back in their starting order.`;
     case "reset":
       return `Put ${blockLabel(step.type)}'s design back as it started: ${step.parts.join(", ")}.`;
   }
