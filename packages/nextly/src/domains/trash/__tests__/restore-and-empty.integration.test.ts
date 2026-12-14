@@ -310,6 +310,11 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       where: { and: [{ column: "itemId", op: "=", value: id }] },
     });
 
+    // What a restore would do (a dry run) is refused as the restore is.
+    const described = await t.nextly.trash.restore({ id, describe: true }).then(
+      () => undefined,
+      (error: unknown) => error
+    );
     const refused = await restoreOf(t, { id }).then(
       () => undefined,
       (error: unknown) => error
@@ -319,6 +324,16 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(NextlyError.is(refused) && refused.publicMessage).toContain(
       "unpublished edits"
     );
+    const refusalOf = (error: unknown) =>
+      NextlyError.is(error)
+        ? {
+            code: error.code,
+            status: error.statusCode,
+            message: error.publicMessage,
+            reason: error.logContext?.reason,
+          }
+        : error;
+    expect(refusalOf(described)).toEqual(refusalOf(refused));
     expect(await stored(t, id)).toBeUndefined();
     const [after] = await t.adapter.select(TRASH_TABLE, {
       where: { and: [{ column: "itemId", op: "=", value: id }] },

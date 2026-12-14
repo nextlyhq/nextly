@@ -109,15 +109,19 @@ function targetIdsHeld(
 /**
  * The targets the kept rows name that are gone now, each by
  * {@link targetKey}: asked of each target's table in bounded statements,
- * a table this process does not hold reading as holding nothing.
+ * a table this process does not hold reading as holding nothing. The entry
+ * being restored (`restoring`) is never gone: it is asked before its own row
+ * is back, and a relation of it to itself is put back with it.
  */
 export async function goneTargets(
   tx: TransactionContext,
   stored: TrashedEntry,
   columns: RelationColumns,
-  targetTables: ReadonlyMap<string, string | undefined>
+  targetTables: ReadonlyMap<string, string | undefined>,
+  restoring: { slug: string; id: string }
 ): Promise<Set<string>> {
   const asked = targetIdsHeld(stored, columns);
+  asked.get(restoring.slug)?.delete(restoring.id);
   const gone = new Set<string>();
   for (const [slug, ids] of asked) {
     const table = targetTables.get(slug);

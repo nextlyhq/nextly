@@ -57,6 +57,7 @@ import { sensitiveFieldPaths } from "../webhooks/sensitive-fields";
 import { keptValueAnswerable } from "./field-read-rule";
 import { TRASH_LABEL_FIELDS } from "./move-to-trash";
 import {
+  restorePreflight,
   restoreTrashedEntry,
   type RestoreCollection,
   type RestoreEntryResult,
@@ -957,18 +958,23 @@ async function restorableRecordFor(
 
 /**
  * What a restore of `ref` would bring back, writing nothing: the record, as
- * a list shows it, or the refusal the restore would meet. Whether a value it
- * held is taken since is found only by the restore itself, which names it
+ * a list shows it, or the refusal the restore would meet, from the same
+ * checks in the same order: the caller's (`restorableRecordFor`), then every
+ * one that does not depend on the write (`restorePreflight`). Whether a value
+ * it held is taken since is found only by the restore itself, which names it
  * and writes nothing.
  */
 export async function describeRestoreFor(
   caller: TrashCaller,
   ref: TrashItemRef
 ): Promise<TrashListItem> {
-  const [record] = await labelsAnswered(caller, [
-    await restorableRecordFor(caller, ref),
-  ]);
-  return record;
+  const record = await restorableRecordFor(caller, ref);
+  await restorePreflight(
+    { adapter: adapter(), collectionOf, fieldGroups },
+    record.id
+  );
+  const [answered] = await labelsAnswered(caller, [record]);
+  return answered;
 }
 
 /**

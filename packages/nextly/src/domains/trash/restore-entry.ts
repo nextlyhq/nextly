@@ -110,7 +110,11 @@ export interface RestoreCollection {
 export interface RestoreDeps {
   adapter: Pick<
     DrizzleAdapter,
-    "transaction" | "select" | "tableExistsThrough" | "getCapabilities"
+    | "transaction"
+    | "select"
+    | "tableExists"
+    | "tableExistsThrough"
+    | "getCapabilities"
   >;
   /** The collection `slug` as it is now; undefined where it is gone. */
   collectionOf(slug: string): Promise<RestoreCollection | undefined>;
@@ -286,7 +290,7 @@ interface GroupLink {
 }
 
 /** A field group's table and fields, as the registry holds them now. */
-interface RestoreFieldGroup {
+export interface RestoreFieldGroup {
   slug: string;
   tableName: string;
   fields: readonly RestoreField[];
@@ -813,11 +817,43 @@ async function putBackReferences(
     (await putBackIncoming(
       tx,
       deps.adapter,
-      record.stored.incoming ?? [],
+      othersOnly(
+        record.stored.incoming ?? [],
+        record.stored.tables[0]?.table,
+        record.itemId
+      ),
       record.itemId,
       holds
     ))
   );
+}
+
+/**
+ * What other entries held pointing at the entry, without the entry's own
+ * rows: a relation of the entry to itself is in its own kept rows, put back
+ * with them, so it is neither written again nor counted as not put back.
+ */
+function othersOnly(
+  incoming: readonly KeptIncoming[],
+  ownTable: string | undefined,
+  entryId: string
+): KeptIncoming[] {
+  return incoming.flatMap(kept => {
+    if (kept.kind !== "column" || kept.table !== ownTable) return [kept];
+    const ids = kept.ids.filter(id => id !== entryId);
+    const languageRows = (kept.languageRows ?? []).filter(
+      row => row.parent !== entryId
+    );
+    if (ids.length === 0 && languageRows.length === 0) return [];
+    const { languageRows: _kept, ...rest } = kept;
+    return [
+      {
+        ...rest,
+        ids,
+        ...(languageRows.length === 0 ? {} : { languageRows }),
+      },
+    ];
+  });
 }
 
 /**
@@ -1018,6 +1054,36 @@ function refuseFieldsChangedSince(
 }
 
 /**
+ * The refusal of a restore whose entry kept rows in a table of its own that
+ * is gone since the delete (translations turned off, a field group removed):
+ * those values would be left out for good, so it stays in the trash.
+ */
+function tableGoneRefusal(table: string): NextlyError {
+  return NextlyError.conflict({
+    message:
+      "This entry's collection no longer stores some of what the entry kept (a table it held rows in is gone since the delete), so it cannot be restored as it was. It stays in the trash.",
+    logContext: { table, reason: "restore-fields-changed" },
+  });
+}
+
+/**
+ * Refuses, before anything is written, a restore whose entry kept rows in a
+ * table of its own that is gone now. A record of Nextly's own about the entry
+ * is optional where its table is gone, as its put-back is (`putBackRow`).
+ */
+async function refuseTablesGoneSince(
+  deps: Pick<RestoreDeps, "adapter">,
+  record: TrashRecord
+): Promise<void> {
+  for (const kept of record.stored.tables) {
+    if (kept.rows.length === 0 || kept.table.startsWith("nextly_")) continue;
+    if (!(await deps.adapter.tableExists(kept.table))) {
+      throw tableGoneRefusal(kept.table);
+    }
+  }
+}
+
+/**
  * Put one row back. Answers false, writing nothing, for a table no longer in
  * the database, which held a field the collection has since dropped. A table
  * still there but not loaded by this process would lose its rows if skipped,
@@ -1043,11 +1109,7 @@ async function putBackRow(
       // groups are not: a table dropped since (translations turned off, a
       // field group removed) would leave those values out for good.
       if (table.startsWith("nextly_")) return false;
-      throw NextlyError.conflict({
-        message:
-          "This entry's collection no longer stores some of what the entry kept (a table it held rows in is gone since the delete), so it cannot be restored as it was. It stays in the trash.",
-        logContext: { table, reason: "restore-fields-changed" },
-      });
+      throw tableGoneRefusal(table);
     }
     throw NextlyError.internal({
       logContext: { reason: "restore-table-not-loaded", table },
@@ -1138,22 +1200,34 @@ function conflictsAnswered(
   });
 }
 
+/** A trash record a restore may go on with, and what it is put back into. */
+export interface RestorePreflight {
+  record: TrashRecord;
+  collection: RestoreCollection;
+  groups: readonly RestoreFieldGroup[];
+}
+
 /**
- * Restore the trashed entry `input.trashId`. Refuses a record that is not in
- * the trash, and one whose collection is gone or stores its entries in
- * another table now; answers the conflicts, writing nothing, where a unique
- * value it held is taken.
+ * Every refusal a restore of `trashId` meets that does not depend on its
+ * write, asked read-only, before anything is written: a record not in the
+ * trash; a collection gone, made again or storing its entries elsewhere; an
+ * entry published with unpublished edits; a field group kept under a field
+ * that no longer holds it; a table it kept rows in gone since. A restore and
+ * the answer to what one would do both start here, so a dry run is refused
+ * exactly as the restore is. A unique value taken since, and a column the
+ * table no longer takes as stored, are found by the restore's own write,
+ * which writes nothing then.
  */
-export async function restoreTrashedEntry(
-  deps: RestoreDeps,
-  input: RestoreEntryInput
-): Promise<RestoreEntryResult> {
+export async function restorePreflight(
+  deps: Pick<RestoreDeps, "adapter" | "collectionOf" | "fieldGroups">,
+  trashId: string
+): Promise<RestorePreflight> {
   // Read on the pool, before the transaction, with the collections it names:
   // their definitions are read on the pool too, never from inside it.
-  const first = await readTrashRecord(deps.adapter, input.trashId);
+  const first = await readTrashRecord(deps.adapter, trashId);
   if (first === undefined || first.kind !== "entry") {
     throw NextlyError.notFound({
-      logContext: { trashId: input.trashId, reason: "trash-item-not-found" },
+      logContext: { trashId, reason: "trash-item-not-found" },
     });
   }
   const collection = await deps.collectionOf(first.scopeSlug);
@@ -1172,15 +1246,35 @@ export async function restoreTrashedEntry(
     throw NextlyError.conflict({
       message: `The collection "${first.scopeSlug}" this entry belonged to is gone, was made again, or stores its entries elsewhere now, so it cannot be restored.`,
       logContext: {
-        trashId: input.trashId,
+        trashId,
         table: ownTable,
         reason: "restore-collection-changed",
       },
     });
   }
-  refusePublishedWithPendingEdits(first, collection, input.trashId);
+  refusePublishedWithPendingEdits(first, collection, trashId);
   const groups = await deps.fieldGroups();
-  refuseGroupRowsPlacedElsewhere(first, collection, groups, input.trashId);
+  refuseGroupRowsPlacedElsewhere(first, collection, groups, trashId);
+  await refuseTablesGoneSince(deps, first);
+  return { record: first, collection, groups };
+}
+
+/**
+ * Restore the trashed entry `input.trashId`. Refuses a record that is not in
+ * the trash, and one whose collection is gone or stores its entries in
+ * another table now; answers the conflicts, writing nothing, where a unique
+ * value it held is taken.
+ */
+export async function restoreTrashedEntry(
+  deps: RestoreDeps,
+  input: RestoreEntryInput
+): Promise<RestoreEntryResult> {
+  // Every refusal that does not depend on the write, before anything is.
+  const {
+    record: first,
+    collection,
+    groups,
+  } = await restorePreflight(deps, input.trashId);
   // The fields the restore's event is stripped by, with every field group's
   // own as it is now, as any write's event is: a value in a group made hidden
   // since the delete never reaches a delivery.
@@ -1244,7 +1338,10 @@ export async function restoreTrashedEntry(
       id: record.itemId,
     });
     // Every relation of every row put back whose target is gone since.
-    const gone = await goneTargets(tx, record.stored, columns, targetTables);
+    const gone = await goneTargets(tx, record.stored, columns, targetTables, {
+      slug: record.scopeSlug,
+      id: record.itemId,
+    });
     const { cleared, clearedOwn } = await putBackEntryRows(
       tx,
       deps,

@@ -1244,12 +1244,23 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       { and: [{ column: "id", op: "=", value: row.id }] }
     );
 
-    const refused = await restoreOf(t, { id }).then(
-      () => undefined,
-      (error: unknown) => (NextlyError.is(error) ? error.statusCode : error)
-    );
+    // What a restore would do (a dry run) is refused as the restore is.
+    const refusalOf = (error: unknown) =>
+      NextlyError.is(error)
+        ? {
+            code: error.code,
+            status: error.statusCode,
+            message: error.publicMessage,
+            reason: error.logContext?.reason,
+          }
+        : error;
+    const described = await t.nextly.trash
+      .restore({ id, describe: true })
+      .then(() => undefined, refusalOf);
+    const refused = await restoreOf(t, { id }).then(() => undefined, refusalOf);
 
-    expect(refused).toBe(409);
+    expect(refused).toMatchObject({ status: 409 });
+    expect(described).toEqual(refused);
     expect((await trashed(t, id)).stored.tables.length).toBeGreaterThan(0);
   });
 
@@ -1747,6 +1758,91 @@ describe.each(getConfiguredTestDialects())(
       } finally {
         flush.mockRestore();
       }
+    });
+  }
+);
+
+describe.each(getConfiguredTestDialects())(
+  "an entry that relates to itself, on %s",
+  dialect => {
+    const SELF = "trashref_self";
+    const SELFREQ = "trashref_selfreq";
+
+    async function bootSelf(): Promise<TestNextly> {
+      current = await createTestNextly({
+        dialect,
+        collections: [
+          defineCollection({
+            slug: SELF,
+            fields: [
+              text({ name: "title" }),
+              relationship({ name: "parent", relationTo: SELF }),
+            ],
+          }),
+          defineCollection({
+            slug: SELFREQ,
+            // An entry may be made under an id of its own choosing, so the
+            // first one can hold itself in its required relation.
+            db: { allowIdOnCreate: true },
+            fields: [
+              text({ name: "title" }),
+              relationship({
+                name: "parent",
+                relationTo: SELFREQ,
+                required: true,
+              }),
+            ],
+          }),
+        ],
+      });
+      return current;
+    }
+
+    /** The id a relation read at depth 0 holds, or null. */
+    const idOf = (value: unknown): string | null =>
+      typeof value === "object" && value !== null
+        ? String((value as { id: unknown }).id)
+        : value === null || value === undefined
+          ? null
+          : String(value);
+
+    it("puts back an optional relation to itself, counts nothing as not put back, and its created event carries it", async () => {
+      const t = await bootSelf();
+      await endpoint(t);
+      const id = await make(t, SELF, { title: "Own parent" });
+      await t.nextly.update({
+        collection: SELF,
+        id,
+        data: { parent: id, _overwrite: true },
+      } as never);
+      await t.nextly.delete({ collection: SELF, id });
+
+      const result = await restoreOf(t, { id });
+
+      expect(result).toMatchObject({ restored: true });
+      expect(result).not.toHaveProperty("notPutBack");
+      expect(idOf((await read(t, SELF, id)).parent)).toBe(id);
+      const restoredEvent = (await recorded(t, "entry.created", id)).filter(
+        e => e.restoredFrom === "trash"
+      );
+      expect(restoredEvent).toHaveLength(1);
+      expect(
+        idOf((restoredEvent[0].data as Record<string, unknown>).parent)
+      ).toBe(id);
+    });
+
+    it("restores an entry whose required relation points at itself", async () => {
+      const t = await bootSelf();
+      // Made under an id of its own choosing, pointing at itself: a required
+      // relation in a collection with no other entry has nothing else to hold.
+      const id = randomUUID();
+      expect(
+        await make(t, SELFREQ, { id, title: "Own parent", parent: id })
+      ).toBe(id);
+      await t.nextly.delete({ collection: SELFREQ, id });
+
+      expect(await restoreOf(t, { id })).toMatchObject({ restored: true });
+      expect(idOf((await read(t, SELFREQ, id)).parent)).toBe(id);
     });
   }
 );
