@@ -169,8 +169,7 @@ function fieldElement(label: string, nth: number): HTMLElement {
   const [section, own] = label.includes(" › ")
     ? (label.split(" › ") as [string, string])
     : [undefined, label];
-  const within =
-    section === undefined ? "" : `[data-section="${section}"] `;
+  const within = section === undefined ? "" : `[data-section="${section}"] `;
   const fields = [
     ...document.querySelectorAll<HTMLElement>(`${within}.nx-inspector__field`),
   ].filter(

@@ -49,6 +49,8 @@ import {
   getApiKeyAbilities,
 } from "./api/api-keys";
 import { readAccessCaller, readCaller } from "./api/authenticated-read";
+import { handleCliSignInRequest } from "./api/cli-sign-in-wiring";
+import { serveCommandDoor } from "./api/command-door/route";
 import { handleContentEventsRequest } from "./api/content-events";
 import { getContentMenu } from "./api/content-menu";
 import {
@@ -483,6 +485,8 @@ export const DIRECT_DISPATCH_SERVICES: ReadonlySet<string> = new Set<string>([
   "languages",
   "previewLinks",
   "previewUrl",
+  // The command line's sign-in and a person's list of their sign-ins.
+  "cliSignIn",
   "dashboard",
   "documentLock",
   "translations",
@@ -1986,6 +1990,14 @@ async function serveServiceRequest(
     return resolveEntryPreviewUrl(req);
   }
 
+  // ==================== CLI SIGN-IN DIRECT DISPATCH ====================
+  // The command line's sign-in (@experimental): its handlers own their auth,
+  // a session for the approval pages and the command line's own secret for
+  // the rest, and parse their own JSON. The handler boots the site itself.
+  if (service === "cliSignIn") {
+    return handleCliSignInRequest(req, method, routeParams);
+  }
+
   // ==================== LANGUAGES DIRECT DISPATCH ====================
   if (service === "languages") {
     return handleLanguagesRequest(req, httpMethod);
@@ -3169,6 +3181,14 @@ function isAuthRoute(params: string[]) {
   return params.length > 0 && params[0] === "auth";
 }
 
+/**
+ * Whether the request is for the command door: `/command` and every path
+ * beneath it, whatever the verb (`api/command-door/route`).
+ */
+function isCommandDoorRoute(params: string[]) {
+  return params[0] === "command";
+}
+
 /** The methods that only read, after which no milestone can have passed. */
 const READ_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -3285,6 +3305,22 @@ export function createDynamicHandlers(options?: {
         : "core";
     }
     return mayReachPluginRoute(method, params) ? null : "core";
+  }
+
+  /**
+   * The command door's answer, for any verb and any path under `/command`,
+   * or `null` for every other request. The door answers alone, under the
+   * security headers and nothing else: no CORS preflight or header, whatever
+   * `security.cors` allows, since no browser page may call it, and none of
+   * the REST limits, since it counts its own callers. It never reads a
+   * session, so the response is never one a cookie shaped.
+   */
+  function commandDoor(
+    req: Request,
+    params: string[]
+  ): Promise<Response> | null {
+    if (!isCommandDoorRoute(params)) return null;
+    return serveCommandDoor(req, params).then(applySecurityHeaders);
   }
 
   /**
@@ -3414,6 +3450,8 @@ export function createDynamicHandlers(options?: {
     // visitor's own address; every verb serves it as the address the rewrite
     // named, query included, so a route reads what the rewrite put there.
     const req = rewrittenRequest(incoming, paramsList);
+    const door = commandDoor(req, paramsList);
+    if (door) return door;
     // The admin's startup request: several of its own GETs answered at once,
     // each sent through this whole GET (security, limits, its own route and
     // checks, date formatting), exactly as the admin sending it would be.
@@ -3438,75 +3476,57 @@ export function createDynamicHandlers(options?: {
     );
   };
 
+  /**
+   * The handler for a verb that writes: the command door's answer for
+   * `/command`, and otherwise the request through `withSecurity`, sent to
+   * the auth router when `authRouted` and the path is under `/auth`, and to
+   * `serve` when not.
+   */
+  const writeVerb =
+    (
+      method: "POST" | "PUT" | "PATCH" | "DELETE",
+      authRouted: boolean,
+      serve: (req: Request, params: string[]) => Promise<Response>
+    ) =>
+    async (
+      incoming: Request,
+      ctx: { params: Promise<{ params?: string[] }> }
+    ): Promise<Response> => {
+      const paramsList = (await ctx.params).params || [];
+      const req = rewrittenRequest(incoming, paramsList);
+      return (
+        commandDoor(req, paramsList) ??
+        withSecurity(
+          req,
+          limitBeforeRouting(paramsList, method, authRouted),
+          () =>
+            authRouted && isAuthRoute(paramsList)
+              ? handleAuthRequest(req, paramsList, method)
+              : serve(req, paramsList)
+        )
+      );
+    };
+
   return {
     GET,
-    POST: async (
+    POST: writeVerb("POST", true, handlePost),
+    PUT: writeVerb("PUT", false, handlePut),
+    PATCH: writeVerb("PATCH", true, handlePatch),
+    DELETE: writeVerb("DELETE", false, handleDelete),
+    OPTIONS: async (
       incoming: Request,
-      ctx: { params: Promise<{ params?: string[] }> }
+      ctx?: { params: Promise<{ params?: string[] }> }
     ) => {
-      const resolvedParams = await ctx.params;
-      const paramsList = resolvedParams.params || [];
-      const req = rewrittenRequest(incoming, paramsList);
-      return withSecurity(
-        req,
-        limitBeforeRouting(paramsList, "POST", true),
-        async () => {
-          if (isAuthRoute(paramsList))
-            return handleAuthRequest(req, paramsList, "POST");
-          return handlePost(req, paramsList);
-        }
+      // The path, where the framework passes it, so a preflight to the
+      // command door is the door's to answer and gets no CORS headers.
+      const paramsList = (await ctx?.params)?.params ?? [];
+      const door = commandDoor(
+        rewrittenRequest(incoming, paramsList),
+        paramsList
       );
-    },
-    PUT: async (
-      incoming: Request,
-      ctx: { params: Promise<{ params?: string[] }> }
-    ) => {
-      const resolvedParams = await ctx.params;
-      const paramsList = resolvedParams.params || [];
-      const req = rewrittenRequest(incoming, paramsList);
-      return withSecurity(
-        req,
-        limitBeforeRouting(paramsList, "PUT", false),
-        async () => {
-          return handlePut(req, paramsList);
-        }
-      );
-    },
-    PATCH: async (
-      incoming: Request,
-      ctx: { params: Promise<{ params?: string[] }> }
-    ) => {
-      const resolvedParams = await ctx.params;
-      const paramsList = resolvedParams.params || [];
-      const req = rewrittenRequest(incoming, paramsList);
-      return withSecurity(
-        req,
-        limitBeforeRouting(paramsList, "PATCH", true),
-        async () => {
-          if (isAuthRoute(paramsList))
-            return handleAuthRequest(req, paramsList, "PATCH");
-          return handlePatch(req, paramsList);
-        }
-      );
-    },
-    DELETE: async (
-      incoming: Request,
-      ctx: { params: Promise<{ params?: string[] }> }
-    ) => {
-      const resolvedParams = await ctx.params;
-      const paramsList = resolvedParams.params || [];
-      const req = rewrittenRequest(incoming, paramsList);
-      return withSecurity(
-        req,
-        limitBeforeRouting(paramsList, "DELETE", false),
-        async () => {
-          return handleDelete(req, paramsList);
-        }
-      );
-    },
-    OPTIONS: async (req: Request) => {
+      if (door) return door;
       // eslint-disable-next-line @typescript-eslint/require-await
-      return withSecurity(req, "core", async () => {
+      return withSecurity(incoming, "core", async () => {
         return new Response(null, {
           status: 204,
           headers: { Allow: "GET, POST, PUT, PATCH, DELETE, OPTIONS" },

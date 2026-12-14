@@ -18,7 +18,7 @@ import type { BuilderOp } from "../op-vocabulary";
 import {
   joinedSince,
   markOf,
-  type JoinedSteps,
+  type HistorySteps,
   type StepsMark,
 } from "./joined-steps";
 import {
@@ -130,7 +130,7 @@ export function useHistoryStacks(seed?: HistorySeed): {
    * Mark the history, and join the steps since a mark into one
    * (`joined-steps.ts`).
    */
-  steps: JoinedSteps;
+  steps: HistorySteps;
 } {
   // Started from `seed` where an earlier mount kept one, else empty. Read on
   // the first render only, as every initial value is.
@@ -326,11 +326,12 @@ export function useHistoryStacks(seed?: HistorySeed): {
       }),
       steps: {
         mark: () => markOf(undoStack.current, forgotten.current),
-        joinSince: (mark: StepsMark) => {
+        joinSince: (mark: StepsMark, unchanged: boolean) => {
           const joined = joinedSince(
             undoStack.current,
             mark,
-            forgotten.current
+            forgotten.current,
+            unchanged
           );
           if (joined === undefined) return false;
           undoStack.current = joined;

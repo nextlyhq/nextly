@@ -72,6 +72,10 @@ export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   "i18n:convert-zoned-dates": "super-admin",
   "i18n:restore": "person",
   init: "setup",
+  // Sign this command line in to a live site and out of it: they keep the sign-in in the system
+  // keychain and read no database here.
+  login: "setup",
+  logout: "setup",
   media: "setup",
   // Moves files in the project folder and reads no database.
   "media move-uploads": "setup",
