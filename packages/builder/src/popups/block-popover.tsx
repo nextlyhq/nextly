@@ -43,12 +43,15 @@ import {
 /**
  * The editor's history steps, for the popups drawn over it: provided where
  * the block's settings are drawn. Without it a popup's writes stay a step
- * each, and everything else here holds.
+ * each, and everything else here holds. @experimental
  */
 export const BlockPopupSteps: React.Context<JoinedSteps | undefined> =
   React.createContext<JoinedSteps | undefined>(undefined);
 
-/** The props of the builder's popup content, for a popup that edits a block. */
+/**
+ * The props of the builder's popup content, for a popup that edits a block.
+ * @experimental
+ */
 export type BlockPopoverContentProps = BuilderPopoverContentProps;
 
 /**
@@ -103,8 +106,9 @@ function typeInto(field: HTMLInputElement, text: string): void {
 }
 
 /**
- * The typing of the popup's text fields: `follow` goes on the content, and
- * `putBack` answers whether Escape in `target` put typed text back.
+ * The typing of the popup's text fields: `follow` goes on the content,
+ * `putBack` answers whether Escape in `target` put typed text back, and
+ * `forget` drops the typing a field's own edit has just put back.
  */
 function useTypedText(): {
   readonly follow: {
@@ -113,6 +117,7 @@ function useTypedText(): {
     readonly onKeyDown: React.KeyboardEventHandler<HTMLDivElement>;
   };
   readonly putBack: (target: EventTarget | null) => boolean;
+  readonly forget: (target: EventTarget | null) => void;
 } {
   const fields = React.useRef(new WeakMap<HTMLInputElement, Typing>());
   const begin = (field: HTMLInputElement): void => {
@@ -132,8 +137,11 @@ function useTypedText(): {
       },
       // Enter finishes what was typed: Escape after it has nothing to put
       // back. Heard as the key bubbles, after the field's own Enter has run.
+      // An Enter that only confirms an input method's letters finishes
+      // nothing, so what was there before stays what Escape puts back.
       onKeyDown: event => {
         const field = event.target;
+        if (event.nativeEvent.isComposing) return;
         if (event.key === "Enter" && isTextField(field)) begin(field);
       },
     },
@@ -149,6 +157,11 @@ function useTypedText(): {
       typeInto(target, before);
       fields.current.set(target, { before, typed: undefined });
       return true;
+    },
+    forget: target => {
+      if (!isTextField(target)) return;
+      const typing = fields.current.get(target);
+      if (typing !== undefined) typing.typed = undefined;
     },
   };
 }
@@ -187,8 +200,14 @@ function OneStep({
     const view = node?.ownerDocument.defaultView;
     if (node === null || node === undefined) return;
     if (view === null || view === undefined) return;
+    // Closing joins; opening again before the closing animation ends keeps
+    // the same element, so it is marked again here rather than on mount.
     const watch = new view.MutationObserver(() => {
-      if (node.getAttribute("data-state") === "closed") join();
+      const state = node.getAttribute("data-state");
+      if (state === "closed") join();
+      else if (state === "open" && mark.current === null) {
+        mark.current = latest.current?.mark() ?? null;
+      }
     });
     watch.observe(node, { attributes: true, attributeFilter: ["data-state"] });
     return () => watch.disconnect();
@@ -251,7 +270,11 @@ export const BlockPopoverContent: React.ForwardRefExoticComponent<
           }
           const origin = isElement(event.target) ? event.target : null;
           // The innermost thing first: typing put back, the popup still open.
-          if (escapeFieldEdit(origin) === "put-back" || typed.putBack(origin)) {
+          // A field with an edit of its own answers for itself; only a field
+          // without one has its typing put back here.
+          const own = escapeFieldEdit(origin);
+          if (own === "put-back") typed.forget(origin);
+          if (own === "put-back" || (own === "none" && typed.putBack(origin))) {
             event.preventDefault();
             return;
           }

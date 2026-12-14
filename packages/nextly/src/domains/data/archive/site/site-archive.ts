@@ -52,11 +52,10 @@ import { createTempDirSpool, type ArchiveSpool } from "../spool";
 import { writeArchive } from "../write-archive";
 
 import type { ArchiveDb } from "./core-rows";
+import { labelledDocument } from "./document-labels";
 import {
-  documentOf,
-  entryPages,
-  singleDocument,
-  workingDraftsOf,
+  collectionDocuments,
+  singleArchiveDocument,
   type EntryListing,
   type ReadAs,
   type SingleReading,
@@ -245,7 +244,7 @@ function kept(
     .sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
 }
 
-/** Write every collection's entries, a page at a time. */
+/** Write every collection's entries, a page at a time, as their labels let them leave. */
 async function writeEntries(args: {
   readonly source: SiteArchiveSource;
   readonly options: SiteArchiveOptions;
@@ -256,59 +255,38 @@ async function writeEntries(args: {
   readonly unreadable: Unreadable[];
   readonly admitted: Admitted;
 }): Promise<void> {
-  const { source, writer } = args;
+  const { source, writer, filter } = args;
   for (const collection of args.collections) {
     const lines = writer.lines({
       description: { kind: "content", collection: collection.slug },
       pathOf: n => contentPartPath(collection.slug, n),
     });
-    for await (const page of entryPages({
-      entries: source.entries,
+    const entity = { kind: "collection", slug: collection.slug } as const;
+    for await (const documents of collectionDocuments({
       db: source.db,
-      collection: collection.slug,
-      table: collection.tableName,
+      dialect: source.dialect,
+      filter,
+      languages: source.languages,
       readAs: args.options.readAs,
+      redact: args.redact,
+      entries: source.entries,
+      collection,
       pageSize: ENTRY_PAGE,
       refused: () =>
         args.unreadable.push({ kind: "collection", slug: collection.slug }),
     })) {
-      const docs = page.docs;
-      const ids = docs.map(doc => String(doc.id));
-      // Who made an entry is never disclosed to a reader who is not trusted
-      // (a read leaves it out for anyone but its maker), so it goes only
-      // with a trusted read; a person's own read carries no author.
-      const owners: ReadonlyMap<string, string | null> = args.options.readAs
-        .overrideAccess
-        ? page.owners
-        : new Map();
-      const drafts = await workingDraftsOf({
-        db: source.db,
-        dialect: source.dialect,
-        filter: args.filter,
-        scopeKind: "collection",
-        scopeSlug: collection.slug,
-        ids,
-        redact: args.redact,
-      });
-      for (const doc of docs) {
-        args.admitted.add("collection", collection.slug, String(doc.id));
-        const document = documentOf(
-          doc,
-          source.languages,
-          collection.status === true
-        );
-        await lines.add({
-          ...document,
-          createdBy: owners.get(document.id) ?? null,
-          workingDrafts: drafts.get(document.id) ?? [],
-        });
+      for (const document of documents) {
+        args.admitted.add("collection", collection.slug, document.id);
+        // The labels its plugin gives it, if any, decide what of it leaves.
+        const kept = labelledDocument(filter, entity, document);
+        if (kept !== null) await lines.add(kept);
       }
     }
     await lines.end();
   }
 }
 
-/** Write every Single the site has made. */
+/** Write every Single the site has made, as its labels let it leave. */
 async function writeSingles(args: {
   readonly source: SiteArchiveSource;
   readonly options: SiteArchiveOptions;
@@ -319,31 +297,32 @@ async function writeSingles(args: {
   readonly unreadable: Unreadable[];
   readonly admitted: Admitted;
 }): Promise<void> {
-  const { source } = args;
+  const { source, filter } = args;
   for (const single of args.singles) {
-    const doc = await singleDocument({
-      singles: source.singles,
-      slug: single.slug,
+    const document = await singleArchiveDocument({
+      db: source.db,
+      dialect: source.dialect,
+      filter,
+      languages: source.languages,
       readAs: args.options.readAs,
+      redact: args.redact,
+      singles: source.singles,
+      single,
       refused: () =>
         args.unreadable.push({ kind: "single", slug: single.slug }),
     });
-    if (doc === undefined) continue;
-    args.admitted.add("single", single.slug, String(doc.id));
-    const document = documentOf(doc, source.languages, single.status === true);
-    const drafts = await workingDraftsOf({
-      db: source.db,
-      dialect: source.dialect,
-      filter: args.filter,
-      scopeKind: "single",
-      scopeSlug: single.slug,
-      ids: [document.id],
-      redact: args.redact,
-    });
+    if (document === undefined) continue;
+    args.admitted.add("single", single.slug, document.id);
+    const kept = labelledDocument(
+      filter,
+      { kind: "single", slug: single.slug },
+      document
+    );
+    if (kept === null) continue;
     await args.writer.json(
       { kind: "single", single: single.slug },
       singlePartPath(single.slug),
-      { ...document, workingDrafts: drafts.get(document.id) ?? [] }
+      kept
     );
   }
 }
@@ -360,12 +339,13 @@ async function writeParts(
   unreadable: Unreadable[];
 }> {
   const { archives } = source.plugins;
+  // Every label the plugins give: their tables', the columns they add to
+  // core's, their collections' and Singles', and their settings keys'.
   const filter = createOutgoingFilter({
     dialect: source.dialect,
     profile: EXPORT_PROFILE,
     fieldGroupRegistryTable: source.fieldGroupRegistryTable,
-    otherTables: archives.labels.otherTables,
-    contributedColumns: archives.labels.contributedColumns,
+    ...archives.labels,
   });
   const collections = kept(
     await source.registries.collections.getAllCollections(),

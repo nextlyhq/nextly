@@ -1179,7 +1179,11 @@ const PINNED_VERSIONS: Record<string, string> = {
   "@types/react-dom": "^19",
   "@tailwindcss/postcss": "^4",
   tailwindcss: "^4",
-  eslint: "^9",
+  // ESLint 10, as create-next-app writes: ESLint 9 is past end of life, and
+  // `eslint-config-next` supports 10 from 16.4.0, below the reviewed release.
+  // The plugin scaffold's `@eslint/js` reads the same range, since each
+  // `@eslint/js` major peers on the ESLint major of the same number.
+  eslint: "^10",
   // Compiles `nextly.config.ts` so the dev server and the CLI can read it.
   // An optional peer of `nextly` rather than a dependency, because nothing
   // that serves a request needs it: a production install omitting dev
@@ -1645,7 +1649,9 @@ async function generatePluginPackageJson(
     vite: "^7.3.8",
     eslint: PINNED_VERSIONS.eslint,
     "@eslint/js": PINNED_VERSIONS.eslint,
-    "typescript-eslint": "^8.0.0",
+    // 8.56.0 is the first typescript-eslint whose peer range admits ESLint 10,
+    // so the range admits no release the scaffold's own ESLint cannot load.
+    "typescript-eslint": "^8.56.0",
     // The design-token rules the admin holds itself to. Shipped to the author
     // rather than documented at them: a rule that runs only in Nextly's own
     // repository governs the first-party plugins and nothing anyone else builds.
