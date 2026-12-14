@@ -39,6 +39,7 @@ import {
 } from "../../extension/naming";
 import { builderColumnIsUnique } from "../../field-rules";
 import {
+  asDraftRowColumnField,
   componentRelationshipHoldsReferenceList,
   fieldsStoredOnRow,
   getColumnDescriptor,
@@ -104,7 +105,11 @@ interface MinimalFieldDef {
 
 /** Optional toggles that affect which system columns are injected. */
 export interface BuildDesiredTableOptions {
-  /** When true, a `status` system column is injected (varchar/text NOT NULL DEFAULT 'draft'). */
+  /**
+   * When true, a `status` system column is injected (varchar/text NOT NULL DEFAULT 'draft'), and
+   * on a collection's table every user field's column accepts NULL, since a draft may leave a
+   * required field empty (`asDraftRowColumnField`).
+   */
   hasStatus?: boolean;
   /**
    * When true, this collection is localized: fields resolved as translatable are stored in the
@@ -494,9 +499,13 @@ export function buildDesiredTableFromFields(
   // User-defined fields — descriptor module handles layout-only filtering,
   // hasMany/relationTo promotion to JSON, and per-dialect token rendering. A
   // Single's reference columns accept NULL (`getSingleRowColumnDescriptor`).
-  const describeUserColumn = tableName.startsWith("single_")
+  const isSingle = tableName.startsWith("single_");
+  const describeUserColumn = isSingle
     ? getSingleRowColumnDescriptor
     : getColumnDescriptor;
+  // A collection with Draft/Published keeps its required fields' columns nullable: a draft may
+  // leave them empty, and publishing holds the entry to `required` (`asDraftRowColumnField`).
+  const keepsDrafts = options.hasStatus === true && !isSingle;
   for (const stored_ of stored) {
     if (localizedNames.has(stored_.name)) continue; // lives in the companion table
     // A repeater or group keeping one structure on a translated entity has its main column
@@ -504,12 +513,14 @@ export function buildDesiredTableFromFields(
     // field's is. Its rows get their structure only from `nextly migrate`'s data step where an
     // earlier release translated it whole, and a NOT NULL column there cannot be made before
     // that step runs, which a migration must not wait for.
-    const field =
+    const field = asDraftRowColumnField(
       options.localized === true &&
-      stored_.required === true &&
-      keepsTranslationsInside(stored_, true)
+        stored_.required === true &&
+        keepsTranslationsInside(stored_, true)
         ? { ...stored_, required: false }
-        : stored_;
+        : stored_,
+      keepsDrafts
+    );
     const desc = describeUserColumn(
       // The descriptor's input type is FieldDefinition; this util is
       // structurally compatible (same name/type/required/hasMany/relationTo

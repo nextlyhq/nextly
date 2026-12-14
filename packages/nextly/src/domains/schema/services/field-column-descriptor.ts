@@ -389,6 +389,26 @@ export function getComponentRowColumnDescriptor(
 }
 
 /**
+ * The field as the table of a collection with Draft/Published stores it: its column accepts NULL
+ * whatever `required` says.
+ *
+ * A draft is saved with its required fields still empty and is held to `required` when it is
+ * published, so the rule cannot live in the column: a NOT NULL column would refuse the draft the
+ * validation lets through. A collection without drafts keeps `required` on the column, as every
+ * entry it holds is live. Only the column's nullability changes; the field, its validation and the
+ * registry keep their `required`. A Single's table is not described here: its one entry starts
+ * from its fields' defaults (`asSingleRowColumnField`).
+ */
+export function asDraftRowColumnField<F extends { required?: boolean }>(
+  field: F,
+  keepsDrafts: boolean
+): F {
+  return keepsDrafts && field.required === true
+    ? { ...field, required: false }
+    : field;
+}
+
+/**
  * The field as a Single's table stores it: a relationship or upload naming one entry is not
  * required of the COLUMN, whatever the field says.
  *
