@@ -9,6 +9,7 @@
  */
 import {
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -707,5 +708,169 @@ describe("unsaved work on the page on screen", () => {
     );
     expect(order).toEqual(["ask", "create"]);
     expect(ask.leaveWithoutWarning).not.toHaveBeenCalled();
+  });
+});
+
+describe("the title's limit", () => {
+  /** The count under Title, once the title nears the limit. */
+  const left = () =>
+    document.querySelector<HTMLElement>("[data-slot=title-characters-left]");
+  const typed = () => (title() as HTMLInputElement).value;
+
+  it("shows no count far from the limit, and the characters left from 160", async () => {
+    mount();
+    await settled();
+    await userEvent.click(title());
+    await userEvent.paste("t".repeat(159));
+    expect(left()).toBeNull();
+    await userEvent.type(title(), "t");
+    expect(left()?.textContent).toBe("40 characters left");
+    expect(
+      (title().getAttribute("aria-describedby") ?? "").split(" ")
+    ).toContain(left()?.id);
+  });
+
+  it("keeps text past 200 in the field, with the error on it, and creates nothing until it is shortened", async () => {
+    mount();
+    await settled();
+    await userEvent.click(title());
+    await userEvent.paste("t".repeat(210));
+    // Nothing is cut.
+    expect(typed()).toHaveLength(210);
+    expect(left()?.textContent).toBe("10 characters over the limit");
+    const problem = await screen.findByRole("alert");
+    expect(problem.textContent).toBe("Title must be 200 characters or less.");
+    expect(problem.closest("[data-slot=new-page-title]")).not.toBeNull();
+    expect(title().getAttribute("aria-invalid")).toBe("true");
+
+    await userEvent.click(screen.getByRole("button", { name: "Create page" }));
+    expect(createPage).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(title());
+
+    await userEvent.type(title(), "{Backspace}".repeat(10));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(left()?.textContent).toBe("0 characters left");
+  });
+
+  it("counts characters as people see them: 200 Urdu letters with their marks are 200, and are created", async () => {
+    createPage.mockResolvedValue(made());
+    const urdu = "کِ".repeat(200);
+    mount();
+    await settled();
+    await userEvent.click(title());
+    await userEvent.paste(urdu);
+    expect(left()?.textContent).toBe("0 characters left");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Create page" }));
+    expect(createPage).toHaveBeenCalledWith({
+      collection: "pages",
+      title: urdu,
+    });
+  });
+
+  it("refuses a title of zero-width characters as missing", async () => {
+    mount();
+    await settled();
+    await userEvent.click(title());
+    await userEvent.paste("​⁠﻿");
+    await userEvent.keyboard("{Enter}");
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Give the page a title to create it."
+    );
+    expect(createPage).not.toHaveBeenCalled();
+  });
+
+  it("waits for an input method's composition to end before counting or refusing", async () => {
+    mount();
+    await settled();
+    await userEvent.click(title());
+    await userEvent.paste("t".repeat(199));
+    expect(left()?.textContent).toBe("1 character left");
+    fireEvent.compositionStart(title());
+    fireEvent.change(title(), { target: { value: `${"t".repeat(199)}کِتا` } });
+    // Mid-composition: still the count from before it, and no refusal.
+    expect(left()?.textContent).toBe("1 character left");
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.compositionEnd(title());
+    expect(left()?.textContent).toBe("2 characters over the limit");
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Title must be 200 characters or less."
+    );
+  });
+});
+
+describe("the note beside a fallback address", () => {
+  /** The note saying the page takes the fallback address. */
+  const note = () =>
+    document.querySelector<HTMLElement>("[data-slot=new-page-url-fallback]");
+
+  it("says the page will use /page where the title leaves no words for the address", async () => {
+    facts = query =>
+      pagesFacts(query, {
+        address: { site: null, before: "/", after: "", slug: "page" },
+      });
+    mount();
+    await settled();
+    await userEvent.type(title(), "########");
+    await waitFor(() =>
+      expect(note()?.textContent).toBe(
+        "This page will use /page. You can edit the address."
+      )
+    );
+    // Beside the address, and read with the field.
+    expect(note()?.closest("[data-slot=new-page-title]")).not.toBeNull();
+    expect(
+      (title().getAttribute("aria-describedby") ?? "").split(" ")
+    ).toContain(note()?.id);
+  });
+
+  it("names the address the page will get where /page is taken", async () => {
+    facts = query =>
+      pagesFacts(query, {
+        address: {
+          site: null,
+          before: "/",
+          after: "",
+          slug: "page-2",
+          wanted: "page",
+        },
+      });
+    mount();
+    await settled();
+    await userEvent.type(title(), "########");
+    await waitFor(() =>
+      expect(note()?.textContent).toBe(
+        "This page will use /page-2. You can edit the address."
+      )
+    );
+  });
+
+  it("says nothing for a title whose own words make the address, markup-looking or spelled Page", async () => {
+    facts = query =>
+      pagesFacts(query, {
+        address: {
+          site: null,
+          before: "/",
+          after: "",
+          slug: query.get("title") === "Page" ? "page" : "why-h1-matters",
+        },
+      });
+    mount();
+    await settled();
+    await userEvent.type(title(), "Why <h1> matters");
+    await waitFor(() =>
+      expect(hint()?.textContent).toBe(
+        "Page URL: /why-h1-matters · change it any time in Page settings"
+      )
+    );
+    expect(note()?.textContent ?? "").toBe("");
+    await userEvent.clear(title());
+    await userEvent.type(title(), "Page");
+    await waitFor(() =>
+      expect(hint()?.textContent).toBe(
+        "Page URL: /page · change it any time in Page settings"
+      )
+    );
+    expect(note()?.textContent ?? "").toBe("");
   });
 });
