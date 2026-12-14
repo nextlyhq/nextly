@@ -27,7 +27,6 @@
 "@nextlyhq/module-specifiers": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
-"@nextlyhq/mcp": patch
 ---
 
 Settings › Webhooks now shows an endpoint that keeps failing: "Failing" in amber with the date
