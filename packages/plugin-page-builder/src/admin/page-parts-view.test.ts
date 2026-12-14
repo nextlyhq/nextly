@@ -182,6 +182,21 @@ describe("what each part of the page is drawn from", () => {
   });
 });
 
+describe("a site default this author can't read", () => {
+  it("is not taken for the default set's part, which the site does not draw", () => {
+    const hidden: LayoutChoicesResponse = {
+      ...choices,
+      meta: { ...choices.meta, sitePartsUnreadable: { header: true } },
+    };
+    expect(drawnParts(follows, hidden).header.resolution).toMatchObject({
+      kind: "none",
+    });
+    expect(
+      partRowView("header", follows, hidden, headers).options[0]?.note
+    ).toBe("A header you can't view");
+  });
+});
+
 describe("what a choice in a row writes", () => {
   it("names the header and leaves the footer following the site", () => {
     expect(
@@ -240,6 +255,30 @@ describe("what a choice in a row writes", () => {
       noHeader: false,
       noFooter: true,
     });
+  });
+
+  it("keeps the switch's None on the part not chosen where the site's default draws none there yet", () => {
+    // The default set fills no footer, and the site chose none of its own.
+    const headerOnly: LayoutChoicesResponse = {
+      ...choices,
+      items: choices.items.map(item =>
+        item.id === "main"
+          ? {
+              ...item,
+              areasFilled: ["header"],
+              regions: [{ area: "header", componentId: "main-h" }],
+            }
+          : item
+      ),
+    };
+    expect(
+      partsWriteFor(
+        "header",
+        PART_SITE_DEFAULT,
+        { ...follows, noHeaderFooter: true },
+        headerOnly
+      )
+    ).toMatchObject({ noHeader: false, footer: null, noFooter: true });
   });
 
   it("turns the old switch into None on the part not chosen", () => {

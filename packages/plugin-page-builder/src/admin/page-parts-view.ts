@@ -150,11 +150,19 @@ function setPartsOf(
 export function partsSiteOf(choices: LayoutChoicesResponse): PartsSite {
   const { meta } = choices;
   const facts = meta.partComponents ?? {};
+  const defaults = sitePartDefaults(
+    meta.siteParts ?? {},
+    publishedSetOf(choices, meta.defaultLayout)
+  );
+  // A site default this author can't read is the site's own choice, not
+  // its default set's: nothing of it can be drawn here, so it stands as no
+  // default rather than as the set's part, which the site does not draw.
+  const unreadable = meta.sitePartsUnreadable ?? {};
   return {
-    defaults: sitePartDefaults(
-      meta.siteParts ?? {},
-      publishedSetOf(choices, meta.defaultLayout)
-    ),
+    defaults: {
+      header: unreadable.header === true ? null : defaults.header,
+      footer: unreadable.footer === true ? null : defaults.footer,
+    },
     isPublished: id => facts[id]?.published === true,
   };
 }
@@ -385,7 +393,11 @@ function sameAsDefault(
   site: PartsSite
 ): boolean {
   const def = resolvePagePart({ kind: "default" }, part, site);
-  if (fromSet.kind === "none") return def.kind === "none";
+  // Only a site that chose None draws none on purpose: a default not set, or
+  // not published, may draw one later, which the set's empty part would not.
+  if (fromSet.kind === "none") {
+    return def.kind === "none" && def.reason === "default-none";
+  }
   return (
     fromSet.kind === "component" &&
     def.kind === "component" &&
@@ -405,6 +417,9 @@ function keptValueOf(
 ): string {
   const own = ownValueOf(part, stored);
   if (own !== null) return own;
+  // The switch drew neither part: the part not chosen stays None, whatever
+  // the site's default draws there now or later.
+  if (stored.noHeaderFooter) return PART_NONE;
   const { choice } = drawnParts(stored, choices)[part];
   if (choice.kind === "default") return PART_SITE_DEFAULT;
   if (sameAsDefault(part, choice, partsSiteOf(choices))) {

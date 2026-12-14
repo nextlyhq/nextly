@@ -28,6 +28,12 @@ vi.mock("./use-a-component", () => ({
   ),
 }));
 
+// Outside a page's form: the page's own choice is the page-layout tests'.
+vi.mock("../../page-layout", async importOriginal => ({
+  ...(await importOriginal<typeof import("../../page-layout")>()),
+  useMayOfferAnotherPart: () => false,
+}));
+
 import { RegionCard, regionRefusal, SelectedRegionCard } from "./region-card";
 
 afterEach(cleanup);

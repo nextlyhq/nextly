@@ -85,7 +85,12 @@ export function usePartMenu(
   part: PagePart,
   stored: StoredPageParts,
   choices: LayoutChoicesResponse | undefined,
-  write: (next: PartsWrite) => void
+  write: (next: PartsWrite) => void,
+  /**
+   * Whether `choices` is the last answer, held while the one for a new
+   * choice is on its way: it knows nothing yet of what was just chosen.
+   */
+  stale = false
 ): PartMenu {
   const [wanted, setWanted] = useState(false);
   const opened = useCallback(() => setWanted(true), []);
@@ -95,13 +100,13 @@ export function usePartMenu(
     pictures: true,
   });
   const listed = (withPictures.data ?? list.data)?.items;
-  const view = useMemo(
-    () =>
-      choices === undefined
-        ? undefined
-        : partRowView(part, stored, choices, listed ?? []),
-    [part, stored, choices, listed]
-  );
+  const view = useMemo(() => {
+    if (choices === undefined) return undefined;
+    const drawn = partRowView(part, stored, choices, listed ?? []);
+    // A held answer can't tell whether what was just chosen is published, so
+    // it says nothing of it until the new one arrives.
+    return stale ? { ...drawn, why: undefined } : drawn;
+  }, [part, stored, choices, listed, stale]);
   // The pictures of the site default and the page's own choice come with the
   // choices read; the list's, once the menu has opened.
   const definitions = useMemo(
@@ -273,6 +278,9 @@ export function PagePartRows({
   stored,
   choices,
   pending,
+  stale,
+  failed,
+  refused,
   disabled,
   write,
 }: {
@@ -280,6 +288,12 @@ export function PagePartRows({
   choices: LayoutChoicesResponse | undefined;
   /** Whether the choices are still on their way. */
   pending: boolean;
+  /** Whether `choices` is the last answer, held while a new one is asked. */
+  stale: boolean;
+  /** Where the choices could not be read: a way to ask again. */
+  failed: (() => void) | undefined;
+  /** The server's reason a save was refused for the page's header or footer. */
+  refused: string | undefined;
   disabled: boolean;
   write: (next: PartsWrite) => void;
 }): JSX.Element {
@@ -292,10 +306,24 @@ export function PagePartRows({
           stored={stored}
           choices={choices}
           pending={pending}
-          disabled={disabled}
+          stale={stale}
+          disabled={disabled || failed !== undefined}
           write={write}
         />
       ))}
+      {failed === undefined ? null : (
+        <p className="flex items-center gap-2 text-xs text-muted-foreground">
+          Couldn&apos;t load headers and footers
+          <Button type="button" variant="ghost" size="sm" onClick={failed}>
+            Try again
+          </Button>
+        </p>
+      )}
+      {refused === undefined ? null : (
+        <p role="alert" className="text-xs text-destructive">
+          {refused}
+        </p>
+      )}
     </div>
   );
 }
@@ -305,6 +333,7 @@ function PartRowOf({
   stored,
   choices,
   pending,
+  stale,
   disabled,
   write,
 }: {
@@ -312,10 +341,11 @@ function PartRowOf({
   stored: StoredPageParts;
   choices: LayoutChoicesResponse | undefined;
   pending: boolean;
+  stale: boolean;
   disabled: boolean;
   write: (next: PartsWrite) => void;
 }): JSX.Element {
-  const menu = usePartMenu(part, stored, choices, write);
+  const menu = usePartMenu(part, stored, choices, write, stale);
   return (
     <PartRow part={part} menu={menu} disabled={disabled} pending={pending} />
   );
@@ -350,7 +380,6 @@ export function UseAnotherPart({
           variant="outline"
           aria-haspopup="listbox"
           aria-expanded={open}
-          aria-controls={open ? listId : undefined}
         >
           {part === "header"
             ? PAGE_PART_WORDS.useAnotherHeader

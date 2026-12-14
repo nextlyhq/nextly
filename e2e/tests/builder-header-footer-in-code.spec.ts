@@ -123,7 +123,7 @@ function railButton(page: Page, name: string) {
     .getByRole("button", { name, exact: true });
 }
 
-/** The page's Header row, the first of its two rows. */
+/** The page's Header row; its Footer row is looked for beside it. */
 const MENU = { name: "Header", exact: true } as const;
 
 /**
@@ -135,8 +135,9 @@ const MENU = { name: "Header", exact: true } as const;
  */
 async function menuShows(place: Locator | Page): Promise<boolean> {
   const menu = place.getByRole("combobox", MENU);
+  const footer = place.getByRole("combobox", { name: "Footer", exact: true });
   for (let look = 0; look < 16; look++) {
-    if ((await menu.count()) > 0) return true;
+    if ((await menu.count()) > 0 || (await footer.count()) > 0) return true;
     await new Promise(resolve => setTimeout(resolve, 250));
   }
   return false;

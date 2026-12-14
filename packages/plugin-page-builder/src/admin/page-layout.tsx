@@ -186,22 +186,6 @@ export function countedSetOf(
   return layoutRelationId(choice.layout) ?? defaultLayout;
 }
 
-/**
- * Whether the open page's unsaved choice adds it to header & footer
- * `setId`'s pages: the choice counts for it, and the saved one does not.
- */
-export function unsavedChoiceJoins(
-  unsaved: UnsavedPageChoice | null,
-  setId: string,
-  defaultLayout: string | null
-): boolean {
-  if (unsaved === null) return false;
-  return (
-    countedSetOf(unsaved.chosen, defaultLayout) === setId &&
-    countedSetOf(unsaved.saved, defaultLayout) !== setId
-  );
-}
-
 /** Whether two stored choices say the same. */
 function sameChoice(a: StoredLayoutChoice, b: StoredLayoutChoice): boolean {
   return (
@@ -577,8 +561,9 @@ function PartRows<T extends FieldValues>({
   stored: StoredPageParts;
   disabled: boolean;
 }): JSX.Element {
+  const layout = useController({ control, name: LAYOUT_FIELD as Path<T> });
   const fields = {
-    layout: useController({ control, name: LAYOUT_FIELD as Path<T> }).field,
+    layout: layout.field,
     noHeaderFooter: useController({ control, name: SWITCH_FIELD as Path<T> })
       .field,
     header: useController({
@@ -598,7 +583,7 @@ function PartRows<T extends FieldValues>({
       name: PART_FIELDS.footer.none as Path<T>,
     }).field,
   };
-  const { state } = usePageChoices(stored);
+  const { state, stale, retry } = usePageChoices(stored);
   const write = (next: PartsWrite) => {
     for (const [name, value] of Object.entries(next)) {
       fields[name as keyof PartsWrite].onChange(value);
@@ -609,6 +594,11 @@ function PartRows<T extends FieldValues>({
       stored={stored}
       choices={state.kind === "ready" ? state.choices : undefined}
       pending={state.kind === "pending"}
+      stale={stale}
+      failed={state.kind === "failed" ? retry : undefined}
+      // A save the server refused for the page's set, such as one being
+      // removed: the set's field is hidden, so the rows say why.
+      refused={layout.fieldState.error?.message}
       disabled={disabled || state.kind === "forbidden"}
       write={write}
     />
@@ -621,6 +611,19 @@ function PartRows<T extends FieldValues>({
  * written through the page's form, which the builder sits inside. Nothing
  * outside a page's form, or where the page can't be changed now.
  */
+/**
+ * Whether the selected header's card may offer the page's own choice: the
+ * card sits inside a page's form, and the page can be changed now. Where it
+ * can't, the card keeps saying where a page chooses its header.
+ */
+export function useMayOfferAnotherPart(): boolean {
+  const form =
+    useFormContext<FieldValues>() as UseFormReturn<FieldValues> | null;
+  const held = useDocumentField(TITLE_FIELD)?.writable === false;
+  const isPage = useIsPageForm();
+  return form !== null && !held && isPage;
+}
+
 export function UseAnotherPartOnPage({
   part,
 }: {
@@ -641,7 +644,7 @@ function PartOffer({
   form: UseFormReturn<FieldValues>;
 }): JSX.Element | null {
   const stored = useStoredLayout(form.control);
-  const { state } = usePageChoices(stored);
+  const { state, stale } = usePageChoices(stored);
   const write = useCallback(
     (next: PartsWrite) => {
       for (const [name, value] of Object.entries(next)) {
@@ -654,7 +657,8 @@ function PartOffer({
     part,
     stored ?? SINGLE_FOLLOWS_DEFAULT,
     stored !== undefined && state.kind === "ready" ? state.choices : undefined,
-    write
+    write,
+    stale
   );
   if (stored === undefined) return null;
   return <UseAnotherPart part={part} menu={menu} />;

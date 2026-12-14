@@ -129,18 +129,19 @@ function emptyDefaultAreasOf(
   stored: StoredPageParts,
   choices: LayoutChoicesResponse
 ): readonly EmptyDefaultArea[] {
-  const { defaultLayout, siteParts } = choices.meta;
+  const { defaultLayout, siteParts, sitePartsUnreadable } = choices.meta;
   const set = choices.items.find(item => item.id === defaultLayout);
   if (set === undefined || !set.published || set.removal !== undefined) {
     return [];
   }
   const parts = drawnParts(stored, choices);
   const ownDefault = (area: RegionArea): boolean =>
-    area === "header"
+    sitePartsUnreadable?.[area] === true ||
+    (area === "header"
       ? siteParts?.noDefaultHeader === true ||
         (siteParts?.defaultHeader ?? null) !== null
       : siteParts?.noDefaultFooter === true ||
-        (siteParts?.defaultFooter ?? null) !== null;
+        (siteParts?.defaultFooter ?? null) !== null);
   return PAGE_PARTS.filter(
     area =>
       parts[area].choice.kind === "default" &&

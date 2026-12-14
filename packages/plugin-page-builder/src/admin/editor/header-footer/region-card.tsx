@@ -24,6 +24,7 @@ import { useId, type JSX, type ReactNode } from "react";
 import { useComponentFacts } from "../../component-facts-client";
 import {
   siteRegionName,
+  useMayOfferAnotherPart,
   UseAnotherPartOnPage,
   type RegionCardFacts,
 } from "../../page-layout";
@@ -255,6 +256,9 @@ export function SelectedRegionCard({
   onShowSets?: (() => void) | undefined;
 }): JSX.Element {
   const read = useComponentFacts(facts.componentId);
+  const mayOffer = useMayOfferAnotherPart();
+  const offerAnother =
+    mayOffer && facts.single !== true && onShowSetSettings === undefined;
   return (
     <RegionCard
       facts={facts}
@@ -265,7 +269,7 @@ export function SelectedRegionCard({
       onShowSets={onShowSets}
       // A page's own choice, offered where a page is being edited: not on a
       // Single, which always shows the site's, nor on a set's own screen.
-      {...(facts.single !== true && onShowSetSettings === undefined
+      {...(offerAnother
         ? { another: <UseAnotherPartOnPage part={facts.area} /> }
         : {})}
       // On a set's own screen the starter is replaced in its settings'
