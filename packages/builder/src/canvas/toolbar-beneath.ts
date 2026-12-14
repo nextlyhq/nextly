@@ -298,6 +298,8 @@ export function coversAnotherBlock(
  * words above it are written. Otherwise where it goes anyway.
  *
  * Kept apart from the measuring so the choice is read without a layout.
+ * Below the block is the place `textToolbarPlace` flips to as well, by the
+ * same sum: a change to one is a change to the other.
  */
 export function clearOfBlockAbove(
   placed: BarPlacement,

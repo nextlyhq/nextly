@@ -684,7 +684,11 @@ describe("the block above the words being typed", () => {
    * 194. The page's own wrappers are as large as the page, so the overflow
    * jsdom leaves unset on them, which reads as a clip, cuts nothing.
    */
-  function headingAboveBoxes(headingY: number, screenHeight = 900) {
+  function headingAboveBoxes(
+    headingY: number,
+    screenHeight = 900,
+    headingX = 0
+  ) {
     return vi
       .spyOn(Element.prototype, "getBoundingClientRect")
       .mockImplementation(function (this: Element) {
@@ -695,15 +699,21 @@ describe("the block above the words being typed", () => {
         }
         if (this.matches(".nx-canvas")) return box(0, 1000, 3000);
         if (this.matches('[data-nx-node="s"]')) return box(0, 1000, 400);
-        if (this.matches('[data-nx-node="h"]')) return box(headingY, 1000, 40);
+        if (this.matches('[data-nx-node="inner"]')) return box(0, 1000, 400);
+        if (this.matches('[data-nx-node="h"]')) {
+          return new DOMRect(headingX, headingY, 1000 - headingX, 40);
+        }
         if (this.matches('[data-nx-node="a"]')) return box(200, 1000, 60);
         if (this.matches(".nx-block-toolbar")) return box(0, 200, 40);
         return box(0, 1000, 3000);
       });
   }
 
-  /** Heading `h`, then text `a`, `a` selected; in a band `s` when `band`. */
-  function headingThenText(band: boolean): BlockDocument {
+  /**
+   * Heading `h`, then text `a`, `a` selected; in a band `s` when `band`, and
+   * the text alone in a band `inner` inside `s` when `nested`.
+   */
+  function headingThenText(band: boolean, nested = false): BlockDocument {
     const leaf = (id: string) =>
       ({ id, type: "acme/leaf", version: 1, props: {} }) as BlockNode;
     if (!band) {
@@ -752,7 +762,20 @@ describe("the block above the words being typed", () => {
           type: "acme/band",
           version: 1,
           props: {},
-          slots: { children: [leaf("h"), leaf("a")] },
+          slots: {
+            children: nested
+              ? [
+                  leaf("h"),
+                  {
+                    id: "inner",
+                    type: "acme/band",
+                    version: 1,
+                    props: {},
+                    slots: { children: [leaf("a")] },
+                  } as BlockNode,
+                ]
+              : [leaf("h"), leaf("a")],
+          },
         } as BlockNode,
       ],
     } as BlockDocument;
@@ -770,8 +793,8 @@ describe("the block above the words being typed", () => {
       editWords(RICH_TEXT_FORMAT_ACTIONS);
       const bar = screen.getByRole("toolbar", { name: "Text formatting" });
       expect(bar.getAttribute("data-side")).toBe("below");
-      // The text's 200 + 60, then the gap.
-      expect(Number.parseFloat(bar.style.top)).toBeGreaterThanOrEqual(260);
+      // The text's 200 + 60, then the 6px gap.
+      expect(Number.parseFloat(bar.style.top)).toBe(266);
     } finally {
       boxes.mockRestore();
     }
@@ -784,6 +807,46 @@ describe("the block above the words being typed", () => {
       editWords(RICH_TEXT_FORMAT_ACTIONS);
       const bar = screen.getByRole("toolbar", { name: "Text formatting" });
       expect(bar.getAttribute("data-side")).toBe("below");
+    } finally {
+      boxes.mockRestore();
+    }
+  });
+
+  it("keeps the bar above the text where the two bands around it are all the bar covers", () => {
+    // The heading ends at 140, clear of the bar at 154; the bands `s` and
+    // `inner` around the text both lie under the bar.
+    const boxes = headingAboveBoxes(100);
+    try {
+      mount(editorSpy(headingThenText(true, true), "a"));
+      editWords(RICH_TEXT_FORMAT_ACTIONS);
+      const bar = screen.getByRole("toolbar", { name: "Text formatting" });
+      expect(bar.getAttribute("data-side")).toBe("above");
+    } finally {
+      boxes.mockRestore();
+    }
+  });
+
+  it("still flips below where the heading over the bar sits outside a band around the text", () => {
+    const boxes = headingAboveBoxes(150);
+    try {
+      mount(editorSpy(headingThenText(true, true), "a"));
+      editWords(RICH_TEXT_FORMAT_ACTIONS);
+      const bar = screen.getByRole("toolbar", { name: "Text formatting" });
+      expect(bar.getAttribute("data-side")).toBe("below");
+    } finally {
+      boxes.mockRestore();
+    }
+  });
+
+  it("keeps the bar above where the block above is beside the bar, not under it", () => {
+    // The heading's rows are the bar's, 150 to 190, but it starts at 600,
+    // right of the bar's 200.
+    const boxes = headingAboveBoxes(150, 900, 600);
+    try {
+      mount(editorSpy(headingThenText(true), "a"));
+      editWords(RICH_TEXT_FORMAT_ACTIONS);
+      const bar = screen.getByRole("toolbar", { name: "Text formatting" });
+      expect(bar.getAttribute("data-side")).toBe("above");
     } finally {
       boxes.mockRestore();
     }

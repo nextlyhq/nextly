@@ -592,6 +592,15 @@ export function BlockToolbar({
   // offer. `document` in particular has to stay bound — dropping it does not
   // fail, it silently resolves to the window's own.
   const { document, selectedId } = editor;
+  // The page as it is now, for the measuring to read the blocks around the
+  // selection by. A ref, so a new page does not make a new `measure`, which
+  // would tear down and set up again every watch keyed on it; the page
+  // changing re-measures anyway (the layout effect below, which runs after
+  // this one).
+  const page = React.useRef(document);
+  React.useLayoutEffect(() => {
+    page.current = document;
+  }, [document]);
   const selectedIds = editor.selection.ids;
   const actions = useSelectionActions(editor);
   // The verbs drawn as buttons, and those kept behind "More". One stop in the
@@ -758,14 +767,14 @@ export function BlockToolbar({
             size,
             screen,
             TOOLBAR_GAP_PX,
-            at => coversAnotherBlock(element, at, document, selectedIds)
+            at => coversAnotherBlock(element, at, page.current, selectedIds)
           );
     postBox(root, {
       tabs: [],
       taken: [{ x: placed.x, y: placed.y, ...size }],
     });
     setPlacement({ ...placed, ...size });
-  }, [selectedId, selectedIds, postBox, served, document]);
+  }, [selectedId, selectedIds, postBox, served]);
 
   /*
    * The frame's reading as well — its scale, page and viewport: a zoom moves

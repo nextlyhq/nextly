@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-Typing under a heading no longer hides it. While you type in a text block, the toolbar with the text buttons sits above the text only where that leaves the block above it uncovered; otherwise it moves just below the text. After **Start typing** on a new page, the page's heading stays in view while you write under it.
+Typing under a heading block no longer hides it. While you type in a text block, the toolbar with the text buttons sits above the text only where that leaves the block above it uncovered; otherwise it moves just below the text, where there is room on screen. After **Start typing** on a new page, the page's heading stays in view while you write under it.
