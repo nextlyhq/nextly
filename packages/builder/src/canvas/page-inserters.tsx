@@ -26,11 +26,11 @@
  * than Text, because a page of words (a privacy policy) needs headings,
  * lists and links inside it. A page with no title yet gets the text block
  * alone, never an empty heading. Only a page is offered it: a component, a
- * section or a template has no title to head it with. Not offered where a
- * lock refuses the insert. The start area's button goes with the page's
- * emptiness, so focus moves on to the text block, or to the canvas where
- * the host can't open it for typing, rather than being lost with the
- * button.
+ * section or a template has no title to head it with. An insert a lock
+ * refuses changes nothing, as any refused edit. The start area's button
+ * goes with the page's emptiness, so focus moves on to the text block, or
+ * to the canvas where the host can't open it for typing, rather than being
+ * lost with the button.
  *
  * ## Everything else only reports
  *
@@ -149,10 +149,7 @@ export interface StartOptions {
  */
 export interface StartTyping {
   /** The editor the heading and the text block are added through. */
-  readonly editor: Pick<
-    EditorState,
-    "document" | "applyAll" | "select" | "lockRefusalFor"
-  >;
+  readonly editor: Pick<EditorState, "document" | "applyAll" | "select">;
   /**
    * The host's way into typing a block's text on the canvas, begun on the
    * new text block. Without one, or where it can't begin, the text block is
@@ -234,9 +231,13 @@ function drawnOnCanvas(layer: HTMLElement | null, id: string): boolean {
 
 /**
  * "Start typing" for the start area: what it does when pressed, or
- * `undefined` where it is not offered (no editor handed, not an empty page,
- * or a lock refuses the insert). Once the canvas draws the new text block,
- * the cursor is put in it.
+ * `undefined` where it is not offered (no editor handed, or not an empty
+ * page). Once the canvas draws the new text block, the cursor is put in it.
+ *
+ * Locks are the editor's own answer at the press: `applyAll` refuses an
+ * insert a lock forbids and the host says why, as for every other edit, and
+ * nothing is opened. Judging it here instead would plan the blocks again on
+ * every render of an empty page.
  */
 function useStartTyping(
   layer: React.RefObject<HTMLDivElement | null>,
@@ -247,31 +248,25 @@ function useStartTyping(
   // The text block just added, opened for typing once the canvas draws it.
   const [added, setAdded] = React.useState<string | undefined>(undefined);
   const document = typing?.editor.document;
-  // Judged on a plan made for the purpose: the ids differ from the ones a
-  // press makes, which a lock never reads.
-  const offered = React.useMemo(() => {
-    if (typing === undefined || document === undefined) return false;
-    const plan = startTypingOps(document, title);
-    return (
-      plan !== undefined && typing.editor.lockRefusalFor(plan.ops) === undefined
-    );
-  }, [typing, document, title]);
+  const onEditText = typing?.onEditText;
 
   React.useLayoutEffect(() => {
     // Not drawn yet: asked again on the next change of the page.
     if (added === undefined || !drawnOnCanvas(layer.current, added)) return;
     setAdded(undefined);
-    if (typing?.onEditText?.(added) === true) return;
+    if (onEditText?.(added) === true) return;
     // The button went with the page's emptiness; focus is not left on
     // nothing.
     if (canvasFrame.frame !== null) returnFocusToCanvas(canvasFrame.frame);
-  }, [added, document, typing, layer, canvasFrame]);
+  }, [added, document, onEditText, layer, canvasFrame]);
 
-  if (!offered || typing === undefined) return undefined;
+  if (typing === undefined || document === undefined) return undefined;
+  if (document.kind !== "page" || document.nodes.length > 0) return undefined;
   return () => {
     const { editor } = typing;
     const plan = startTypingOps(editor.document, title);
-    // One step: a single Undo empties the page again.
+    // One step: a single Undo empties the page again. A refused one (a
+    // lock) changes nothing and opens nothing.
     if (plan === undefined || editor.applyAll(plan.ops) === null) return;
     editor.select(plan.textId);
     setAdded(plan.textId);

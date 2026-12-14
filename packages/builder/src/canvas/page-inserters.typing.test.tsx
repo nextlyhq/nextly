@@ -17,8 +17,13 @@
  *   typed, and the author's next words are the page's text;
  * - a page with no title yet gets the text block alone, never an empty
  *   heading;
- * - not offered where a lock refuses the insert, so the button never
- *   promises what the page won't take.
+ * - the text block is opened only once the canvas draws it (opened from the
+ *   press, before the block exists, the host would find nothing to type
+ *   in);
+ * - where the host can't open it for typing, focus goes to the canvas
+ *   rather than being lost with the start area's button (WCAG 2.4.3);
+ * - an insert the editor refuses (a lock) changes nothing and opens
+ *   nothing.
  *
  * jsdom has no rich-text editor, so "the cursor in it" is the host's way into
  * typing (`onEditText`) called with the text block once the canvas draws it;
@@ -56,6 +61,7 @@ import { VERB_WORDS } from "../glossary";
 import { useEditorState, type EditorState } from "../store/editor-state";
 
 import { Canvas } from "./canvas";
+import { CanvasFrameProvider } from "./canvas-frame-context";
 import { HoveredBlockProvider } from "./hovered-block";
 import { PageInserters } from "./page-inserters";
 
@@ -123,6 +129,8 @@ const PAGE: BlockDocument = { formatVersion: 1, kind: "page", nodes: [] };
 interface Mounted {
   readonly editor: () => EditorState;
   readonly onEditText: ReturnType<typeof vi.fn>;
+  /** For each call of `onEditText`, whether the canvas drew its block yet. */
+  readonly drawnWhenOpened: boolean[];
 }
 
 function Harness({
@@ -140,9 +148,8 @@ function Harness({
 }): React.JSX.Element {
   const editor = useEditorState({ initialDocument: initial });
   onEditor(editor);
-  const typingEditor = refuse
-    ? { ...editor, lockRefusalFor: () => ({}) as never }
-    : editor;
+  // A refused insert, as `applyAll` answers one a lock forbids.
+  const typingEditor = refuse ? { ...editor, applyAll: () => null } : editor;
   return (
     <HoveredBlockProvider>
       <Canvas
@@ -170,11 +177,21 @@ function mount(
     initial?: BlockDocument;
     title?: string;
     refuse?: boolean;
+    /** What the host's way into typing answers. */
+    opens?: boolean;
+    /** The canvas's frame, where focus goes when typing can't begin. */
+    frame?: HTMLIFrameElement;
   } = {}
 ): Mounted {
   let latest: EditorState | undefined;
-  const onEditText = vi.fn((_nodeId: string) => true);
-  render(
+  const drawnWhenOpened: boolean[] = [];
+  const onEditText = vi.fn((nodeId: string) => {
+    drawnWhenOpened.push(
+      document.querySelector(`[data-nx-node="${nodeId}"]`) !== null
+    );
+    return options.opens ?? true;
+  });
+  const harness = (
     <Harness
       initial={options.initial ?? PAGE}
       title={"title" in options ? options.title : "Privacy policy"}
@@ -183,12 +200,20 @@ function mount(
       onEditText={onEditText}
     />
   );
+  render(
+    options.frame === undefined ? (
+      harness
+    ) : (
+      <CanvasFrameProvider frame={options.frame}>{harness}</CanvasFrameProvider>
+    )
+  );
   return {
     editor: () => {
       if (latest === undefined) throw new Error("not rendered");
       return latest;
     },
     onEditText,
+    drawnWhenOpened,
   };
 }
 
@@ -237,7 +262,7 @@ describe("Start typing on an empty page", () => {
   });
 
   it("selects the text block and opens it for typing once the canvas draws it", async () => {
-    const { editor, onEditText } = mount();
+    const { editor, onEditText, drawnWhenOpened } = mount();
     await act(async () => undefined);
     act(() => {
       fireEvent.click(typingButton() as HTMLElement);
@@ -248,6 +273,30 @@ describe("Start typing on an empty page", () => {
     expect(editor().selectedId).toBe(text?.id);
     expect(onEditText).toHaveBeenCalledTimes(1);
     expect(onEditText).toHaveBeenCalledWith(text?.id);
+    // Opened once the canvas drew it, not from the press.
+    expect(drawnWhenOpened).toEqual([true]);
+  });
+
+  it("moves focus to the canvas where the text block can't be opened for typing", async () => {
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    try {
+      const { editor, onEditText } = mount({ opens: false, frame });
+      await act(async () => undefined);
+      const button = typingButton() as HTMLElement;
+      button.focus();
+      act(() => {
+        fireEvent.click(button);
+      });
+      await act(async () => undefined);
+      expect(editor().document.nodes).toHaveLength(2);
+      expect(onEditText).toHaveBeenCalledTimes(1);
+      // The button went with the page's emptiness; focus didn't go with it.
+      expect(button.isConnected).toBe(false);
+      expect(document.activeElement).toBe(frame);
+    } finally {
+      frame.remove();
+    }
   });
 
   it("adds the text block alone on a page with no title yet", async () => {
@@ -272,10 +321,16 @@ describe("Start typing on an empty page", () => {
     }
   );
 
-  it("is not offered where a lock refuses the insert", async () => {
-    mount({ refuse: true });
+  it("changes nothing and opens nothing where the editor refuses the insert", async () => {
+    const { editor, onEditText } = mount({ refuse: true });
     await act(async () => undefined);
-    expect(screen.getByRole("button", { name: "Add a block" })).toBeTruthy();
-    expect(typingButton()).toBeNull();
+    act(() => {
+      fireEvent.click(typingButton() as HTMLElement);
+    });
+    await act(async () => undefined);
+    expect(editor().document.nodes).toHaveLength(0);
+    expect(editor().selectedId).toBeNull();
+    expect(onEditText).not.toHaveBeenCalled();
+    expect(typingButton()).not.toBeNull();
   });
 });

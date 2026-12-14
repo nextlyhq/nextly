@@ -459,8 +459,9 @@ type PanelRequests = {
   /** The tab the press Add has yet to answer asks for, if it names one. */
   addSummonTab: AddTab | undefined;
   /**
-   * Opens Add as the editor's own request, on an empty page: shown in the
-   * left side unless the author hid that side themselves.
+   * Opens Add as the editor's own request, on an empty component, saved
+   * section or template (`opensAddOnEmpty`): shown in the left side unless
+   * the author hid that side themselves.
    */
   openAddUnlessHidden: () => void;
   /** The container the last "+" chose to add inside, if any. */

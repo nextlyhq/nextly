@@ -431,8 +431,9 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
                   opens the picker at the page's top level, "Add a saved
                   section" opens Add on its Saved sections tab, with its
                   search ready, and on a page "Start typing" adds the title
-                  and a text block with the cursor in it. An empty page's row of starter pages
-                  fills the page from the one picked, as one undo step.
+                  and a text block with the cursor in it. An empty page's row
+                  of starter pages fills the page from the one picked, as one
+                  undo step.
                 */}
                 {/* The empty page's start area and the "+" in each gap; on
                     a set's screen, none, its placeholder standing there. */}
