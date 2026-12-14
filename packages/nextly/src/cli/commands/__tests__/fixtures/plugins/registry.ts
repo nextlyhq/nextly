@@ -114,6 +114,7 @@ export const FIXTURE_REGISTRY: Readonly<Record<string, unknown>> = {
         plugin: { export: "notesPlugin" },
         databases: ["postgresql", "sqlite"],
         collections: ["notes"],
+        files: [{ from: "templates/notes-page.tsx", to: "app/notes/page.tsx" }],
       })
     ),
   ]),

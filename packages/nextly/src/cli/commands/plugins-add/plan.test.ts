@@ -83,8 +83,8 @@ describe("the plan for a plugin declared like SEO", () => {
         "  + nextly.config.ts  plugins: [ …, seoPlugin() ]",
         "      + import { seoPlugin } from "@nextlyhq/plugin-seo";",
         "      +   plugins: [seoPlugin()],",
-        "  + .env.local   NEXT_PUBLIC_SITE_URL=  (to fill in)",
-        "  + tables       seo_redirects, seo_settings → migrations, a backup first",
+        "  ! .env.local   NEXT_PUBLIC_SITE_URL=  (to fill in; add it yourself for now)",
+        "  + tables       seo_redirects, seo_settings → migrations; back up your database first",
         "  + database     runs its install step",
         "  + commands     seo.audit · seo.redirects.import · seo.redirects.export",
         "  + agent tools  seo.audit",
@@ -107,24 +107,41 @@ describe("the plan for a plugin declared like SEO", () => {
   });
 });
 
+describe("the steps the person takes until the apply does them", () => {
+  it("marks the backup, each file and each env var as the person's own", async () => {
+    const seo = pluginAddPlanText(await planFor("seo"));
+    expect(seo).toContain(
+      "  ! .env.local   NEXT_PUBLIC_SITE_URL=  (to fill in; add it yourself for now)"
+    );
+    expect(seo).toContain(
+      "  + tables       seo_redirects, seo_settings → migrations; back up your database first"
+    );
+    const notes = pluginAddPlanText(await planFor("@nextly-labs/notes"));
+    expect(notes).toContain(
+      "  ! file         app/notes/page.tsx from the package (add it yourself for now)"
+    );
+  });
+});
+
 describe("the plan of each tier", () => {
   it("labels a Labs plugin as experimental", async () => {
     expect(pluginAddPlanText(await planFor("@nextly-labs/notes")))
       .toMatchInlineSnapshot(`
-      [
-        "Labs · Experimental",
-        "Checking @nextly-labs/notes 0.1.0 · fits Nextly 0.0.2-alpha.81 · PostgreSQL ✓",
-        "Plan",
-        "  + package      @nextly-labs/notes@0.1.0 (exact)",
-        "  + nextly.config.ts  plugins: [ …, notesPlugin ]",
-        "      + import { notesPlugin } from "@nextly-labs/notes";",
-        "      +   plugins: [notesPlugin],",
-        "  + collections  notes → migrations, a backup first",
-        "    access       declares no access beyond its own data",
-        "  + build        nextly plugins install @nextly-labs/notes, after nextly migrate",
-        "--plan shows this plan and changes nothing.",
-      ]
-    `);
+        [
+          "Labs · Experimental",
+          "Checking @nextly-labs/notes 0.1.0 · fits Nextly 0.0.2-alpha.81 · PostgreSQL ✓",
+          "Plan",
+          "  + package      @nextly-labs/notes@0.1.0 (exact)",
+          "  + nextly.config.ts  plugins: [ …, notesPlugin ]",
+          "      + import { notesPlugin } from "@nextly-labs/notes";",
+          "      +   plugins: [notesPlugin],",
+          "  ! file         app/notes/page.tsx from the package (add it yourself for now)",
+          "  + collections  notes → migrations; back up your database first",
+          "    access       declares no access beyond its own data",
+          "  + build        nextly plugins install @nextly-labs/notes, after nextly migrate",
+          "--plan shows this plan and changes nothing.",
+        ]
+      `);
   });
 
   it("labels a community plugin, says what it is named like, and shows its publisher, downloads and age", async () => {
@@ -170,6 +187,21 @@ describe("the plan document", () => {
       const plan = await planFor(name);
       expect(PLUGIN_ADD_PLAN_SCHEMA.parse(plan)).toEqual(plan);
     }
+  });
+
+  it("says which steps Nextly takes itself: not yet the backup, the files or the env vars", async () => {
+    for (const name of ["seo", "@nextly-labs/notes"]) {
+      expect((await planFor(name)).byNextly).toEqual({
+        backup: false,
+        files: false,
+        env: false,
+      });
+    }
+  });
+
+  it("is refused by its schema without the steps Nextly takes", async () => {
+    const { byNextly: _left, ...without } = await planFor("seo");
+    expect(PLUGIN_ADD_PLAN_SCHEMA.safeParse(without).success).toBe(false);
   });
 
   it("is refused by its schema without a section", async () => {

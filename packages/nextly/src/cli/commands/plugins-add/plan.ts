@@ -96,6 +96,28 @@ const SCHEMA = z.object({
   backupFirst: z.boolean(),
 });
 
+/**
+ * Which of the plan's steps Nextly takes itself when the plan is applied, and
+ * which are the person's own until it does: the backup before migrations,
+ * the project files and the env vars. A later release that takes one over
+ * sets it to true; the document keeps this shape.
+ */
+const BY_NEXTLY = z.object({
+  backup: z.boolean(),
+  files: z.boolean(),
+  env: z.boolean(),
+});
+
+/**
+ * What this release's apply does itself: none of the three yet, so the plan
+ * marks each as the person's to do, in its text and in this flag.
+ */
+const BY_NEXTLY_TODAY: z.infer<typeof BY_NEXTLY> = {
+  backup: false,
+  files: false,
+  env: false,
+};
+
 const BUILD = z.object({
   file: z.literal("package.json"),
   /** `add`: the step goes into the build script; `present`: it is there; `by-hand`: add it yourself. */
@@ -156,6 +178,8 @@ export const PLUGIN_ADD_PLAN_SCHEMA = z.object({
   /** What it may access, one plain phrase each. */
   access: z.array(z.string()),
   build: BUILD,
+  /** Which of the backup, the files and the env vars Nextly does itself, and which the person does. */
+  byNextly: BY_NEXTLY,
   notes: z.array(z.string()),
 });
 
@@ -400,6 +424,7 @@ export function pluginAddPlan(input: PluginAddPlanInput): PluginAddPlan {
     config: input.config,
     ...declaredOf(declaration),
     build: input.build,
+    byNextly: { ...BY_NEXTLY_TODAY },
     notes: [...input.notes],
   };
 }
@@ -489,8 +514,48 @@ function configLines(config: PluginAddPlanConfig): string[] {
   }
 }
 
-/** The schema section's lines, the first carrying the migrations and the backup. */
-function schemaLines(schema: PluginAddPlan["schema"]): string[] {
+/** What a line the person does themselves ends with, until the apply does it. */
+const YOURSELF = "add it yourself for now";
+
+/** An env var's line: added by Nextly, or the person's to add until it is. */
+function envLine(
+  variable: PluginAddPlan["env"][number],
+  byNextly: boolean
+): string {
+  const fill = `${variable.secret ? "secret, " : ""}to fill in`;
+  return byNextly
+    ? planLine("+", variable.file, `${variable.name}=  (${fill})`)
+    : planLine("!", variable.file, `${variable.name}=  (${fill}; ${YOURSELF})`);
+}
+
+/** A project file's line: added or wrapped by Nextly, or the person's to do until it is. */
+function fileLine(
+  file: PluginAddPlan["files"][number],
+  byNextly: boolean
+): string {
+  if (file.change === "add") {
+    return byNextly
+      ? planLine("+", "file", `${file.path} (from the package)`)
+      : planLine("!", "file", `${file.path} from the package (${YOURSELF})`);
+  }
+  const wrapper = file.wrapper ?? "";
+  return byNextly
+    ? planLine("~", "file", `${file.path} wrapped in ${wrapper}`)
+    : planLine(
+        "!",
+        "file",
+        `${file.path}: wrap its export in ${wrapper} (do it yourself for now)`
+      );
+}
+
+/**
+ * The schema section's lines, the first carrying the migrations and the
+ * backup: taken by Nextly, or the person's to take until it is.
+ */
+function schemaLines(
+  schema: PluginAddPlan["schema"],
+  backupByNextly: boolean
+): string[] {
   const lines = [
     ...(schema.tables.length > 0
       ? [planLine("+", "tables", schema.tables.join(", "))]
@@ -506,7 +571,9 @@ function schemaLines(schema: PluginAddPlan["schema"]): string[] {
       : []),
   ];
   if (lines.length > 0 && schema.backupFirst) {
-    lines[0] = `${lines[0]} → migrations, a backup first`;
+    lines[0] = backupByNextly
+      ? `${lines[0]} → migrations, a backup first`
+      : `${lines[0]} → migrations; back up your database first`;
   }
   return lines;
 }
@@ -561,19 +628,9 @@ export function pluginAddPlanText(plan: PluginAddPlan): string[] {
     "Plan",
     ...packages,
     ...configLines(plan.config),
-    ...plan.env.map(variable =>
-      planLine(
-        "+",
-        variable.file,
-        `${variable.name}=  (${variable.secret ? "secret, " : ""}to fill in)`
-      )
-    ),
-    ...plan.files.map(file =>
-      file.change === "add"
-        ? planLine("+", "file", `${file.path} (from the package)`)
-        : planLine("~", "file", `${file.path} wrapped in ${file.wrapper ?? ""}`)
-    ),
-    ...schemaLines(plan.schema),
+    ...plan.env.map(variable => envLine(variable, plan.byNextly.env)),
+    ...plan.files.map(file => fileLine(file, plan.byNextly.files)),
+    ...schemaLines(plan.schema, plan.byNextly.backup),
     ...(plan.steps.install
       ? [planLine("+", "database", "runs its install step")]
       : []),

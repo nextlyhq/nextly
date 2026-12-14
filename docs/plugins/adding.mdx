@@ -65,8 +65,8 @@ Plan
   + nextly.config.ts  plugins: [ …, seoPlugin() ]
       + import { seoPlugin } from "@nextlyhq/plugin-seo";
       +   plugins: [seoPlugin()],
-  + .env.local   NEXT_PUBLIC_SITE_URL=  (to fill in)
-  + tables       seo_redirects, seo_settings → migrations, a backup first
+  ! .env.local   NEXT_PUBLIC_SITE_URL=  (to fill in; add it yourself for now)
+  + tables       seo_redirects, seo_settings → migrations; back up your database first
   + database     runs its install step
   + commands     seo.audit · seo.redirects.import · seo.redirects.export
     access       reads every collection and single; adds /sitemap.xml and /robots.txt
@@ -83,10 +83,11 @@ In order, it shows:
 - **Packages**: every package it installs, with the exact version.
 - **`nextly.config.ts`**: the change to your config, as a diff. When the file can't be edited
   safely, the plan gives the lines to add by hand.
-- **Env vars**: each one the plugin reads, in `.env.local`, marked "to fill in".
-- **Files** the plugin adds to your project.
-- **Tables and collections** it creates and the content types it extends, made by migrations, with a
-  backup first.
+- **Env vars**: each one the plugin reads, in `.env.local`, marked "to fill in". Add them yourself
+  for now.
+- **Files** the plugin adds to your project, or wraps. Add them yourself for now, from the package.
+- **Tables and collections** it creates and the content types it extends, made by migrations. Back up
+  your database first: for now the command doesn't take the backup itself.
 - **The install step** it runs on the database, if it has one.
 - **Commands and agent tools** it adds.
 - **Access**: what it may read and write, the public addresses it adds, the hosts it calls, the
@@ -100,6 +101,10 @@ npx nextly plugins add seo --plan          # show the plan; change nothing
 npx nextly plugins add seo --dry-run       # the same plan; change nothing
 npx nextly plugins add seo --plan --json   # the plan as one JSON document
 ```
+
+A line marked `!` is a step you take yourself. In the JSON document, `byNextly` says which of the
+backup, the files and the env vars Nextly does itself; today it does none of them, and each turns
+true when the command takes it over.
 
 `--plan` prints the plan and changes nothing. `--dry-run` means what it means on every command, and
 here shows the same plan. With `--json`, standard output holds one JSON document in the envelope every
