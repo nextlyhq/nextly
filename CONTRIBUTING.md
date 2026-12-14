@@ -211,8 +211,18 @@ This starts:
 - PostgreSQL 17 on port 5435 (current latest)
 - PostgreSQL 16 on port 5433 (legacy default; will be removed in v2)
 - MySQL 8.0 on port 3307
+- PgBouncer in transaction mode on port 6435, in front of PostgreSQL 17
 
 SQLite is in-memory and needs no service.
+
+The suites that prove a feature holds behind a transaction-mode pooler (such
+as Neon's pooled URL or Supabase's transaction mode) run only when
+`TEST_PGBOUNCER_URL` is set beside the PostgreSQL 17 URL, and skip otherwise:
+
+```bash
+TEST_PGBOUNCER_URL=postgres://postgres:postgres@localhost:6435/nextly_test \
+  pnpm test:integration:postgres17
+```
 
 **Step 2:** Run integration tests against the dialect of your choice
 
