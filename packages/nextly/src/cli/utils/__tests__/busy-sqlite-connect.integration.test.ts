@@ -9,7 +9,8 @@
  *
  * - An exclusive holder keeps every connection from reading, so the CLI's open fails whatever it
  *   does at connect, in a real run and in a dry run's read-only open alike. That failure is the
- *   busy database the commands must name.
+ *   busy database the commands must name, once the adapter's busy timeout has run out, and only
+ *   once: the open does not try again.
  * - A reader, or a writer that has not committed yet, keeps no one else from reading. An open that
  *   changes nothing about the file goes through; the only connect step that meets them is a switch
  *   of the file's journal mode, which the CLI has no business making on a file whose mode the app
@@ -37,6 +38,12 @@ import { createCliAdapter, openDryRunAdapter } from "../adapter";
 
 /** A table of this file's own, so the database is a real file with a schema before any command. */
 const MARKER = "bsc_marker";
+
+/**
+ * How long the SQLite adapter's open waits for a file another connection holds: its own default
+ * busy timeout, since the CLI sets none of its own.
+ */
+const BUSY_TIMEOUT_MS = 5_000;
 
 /** No collections, so a real `migrate` has no migration to ask for and still writes its own tables. */
 const CONFIG = `export default {
@@ -170,13 +177,23 @@ function expectBusy(error: unknown): void {
 
 describe("an open of a SQLite file another connection holds exclusively", () => {
   it.each(["real", "dry run"] as const)(
-    "is refused as busy in a %s, not as unreachable",
+    "is refused as busy in a %s, not as unreachable, after one wait of the busy timeout",
     async how => {
+      // An open of a file nobody holds first, so the time below is the busy open's alone, not the
+      // first load of the adapter's code.
+      expect(await openFailure(databaseFile("delete"), how)).toBeUndefined();
       const file = databaseFile("delete");
       holdFile(file, "exclusive");
       expect(blocked(file, "read")).toBe(true);
 
+      const started = performance.now();
       expectBusy(await openFailure(file, how));
+      const waited = performance.now() - started;
+
+      // It waited for the holder, as the adapter's busy timeout says to; and it waited once: an open
+      // that tried again would have waited that long a second time before refusing.
+      expect(waited).toBeGreaterThanOrEqual(BUSY_TIMEOUT_MS * 0.9);
+      expect(waited).toBeLessThan(BUSY_TIMEOUT_MS * 2);
     },
     30_000
   );
