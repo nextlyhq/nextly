@@ -67,7 +67,7 @@ const live = await nextly.find({ collection: "posts", status: "published" });
 live.items[0]?.title; // string
 ```
 
-A `status` or `draft` held in a variable that may name a draft types its rows as either. `DraftRowFromCollectionSlug<"posts">` names a draft row, as `RowFromCollectionSlug<"posts">` names an entry's. A collection without `status: true`, and a Single, has no draft type: its required fields are checked on every save.
+A `status` or `draft` held in a variable that may name a draft types its rows as either. Import `PostsDraft` from the generated file to name a draft, as you import `Posts` to name an entry. A collection without `status: true`, and a Single, has no draft type: its required fields are checked on every save.
 
 A trusted read (`overrideAccess: true`) that names no `status` returns drafts too, and is still typed as before. Pass `status: "published"` to read only published entries, or `status: "all"` to have the drafts typed as drafts.
 

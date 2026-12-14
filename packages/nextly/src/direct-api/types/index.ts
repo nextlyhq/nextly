@@ -27,7 +27,6 @@ export type {
   DataFromSingleSlug,
   InProcessRow,
   RowFromCollectionSlug,
-  DraftRowFromCollectionSlug,
   CollectionReadRow,
   ReadStatusOption,
   RowFromSingleSlug,

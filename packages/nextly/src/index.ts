@@ -214,7 +214,6 @@ export type {
   DataFromSingleSlug,
   InProcessRow,
   RowFromCollectionSlug,
-  DraftRowFromCollectionSlug,
   RowFromSingleSlug,
   DataFromFieldGroupSlug,
 } from "./direct-api/types";
