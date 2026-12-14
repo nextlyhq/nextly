@@ -137,7 +137,7 @@ import {
   SITE_CSS_SAVED_AUDIT,
   SITE_CSS_SAVED_METADATA,
 } from "./site-code/css-route";
-import { appOrigin } from "./site-code/page-code";
+import { siteOwnOrigin } from "./site-code/page-code";
 import {
   DOCUMENT_CSS_SAVED_AUDIT,
   DOCUMENT_CSS_SAVED_METADATA,
@@ -405,7 +405,7 @@ export const pageBuilder = (
         mayHoldBlocks: collection =>
           def.state.writeReach.mayHoldBlocks(collection),
         options: opts.siteCode,
-        siteOrigin: () => appOrigin(process.env.NEXT_PUBLIC_APP_URL),
+        siteOrigin: siteOwnOrigin,
         // The bounds pages are drawn under, so CSS on every block a page
         // draws is recorded.
         ...(opts.limits === undefined ? {} : { limits: opts.limits }),
@@ -532,7 +532,7 @@ export const pageBuilder = (
           // judging it.
           {
             options: opts.siteCode,
-            siteOrigin: () => appOrigin(process.env.NEXT_PUBLIC_APP_URL),
+            siteOrigin: siteOwnOrigin,
           }
         ),
       ],

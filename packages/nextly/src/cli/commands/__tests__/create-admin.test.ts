@@ -352,7 +352,7 @@ describe("runCreateAdmin", () => {
     expect(setup.issueLink).toHaveBeenCalledWith("user-1");
     // The link alone, on standard output, as the command's result.
     expect(stdout).toEqual([
-      "http://localhost:3000/admin/reset-password?for=first-admin&token=tok-1",
+      "/admin/reset-password?for=first-admin&token=tok-1",
     ]);
     expect(everythingPrinted(ctx)).toContain("with no password yet");
     expect(everythingPrinted(ctx)).toContain("2026-12-08T13:00:00.000Z");
@@ -528,7 +528,10 @@ describe("runCreateAdmin", () => {
       call => String(call[0])
     );
     expect(info[0]).toBe(USAGE_OFF);
-    expect(info[1]).toMatch(/^Start the site, then open this link/);
+    // No address is configured here, so the link is a path to open on the site.
+    expect(info[1]).toMatch(
+      /^Start the site, then open this path on the address the site is served on/
+    );
     expect(info).toHaveLength(2);
   });
 

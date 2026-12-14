@@ -116,10 +116,11 @@ The override key is the plugin slug (derived from the plugin name). Overrides us
 
 | Field        | Type                             | Description                                                                                                                                                                                                                                                                                     |
 | ------------ | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `placement`  | `AdminPlacement`                 | Target sidebar section. One of `"collections"`, `"singles"`, `"users"`, `"settings"`, `"plugins"`, or `"standalone"`.                                                                                                                                                                           |
+| `placement`  | `AdminPlacement`                 | Where the plugin's menu items appear, for each item that names no place of its own: `"standalone"` (the main menu), `"collections"`, `"singles"`, `"users"`, `"settings"`, or `"none"`. There is no `"plugins"` place: naming it, or nothing, draws no menu link, and a development start warns about the page. |
 | `order`      | `number`                         | Sort position within the target section.                                                                                                                                                                                                                                                        |
 | `after`      | `string`                         | Only meaningful when `placement` is `"standalone"`. Names the built-in top-level section the plugin's icon should appear after: `"dashboard"`, `"collections"`, `"singles"`, `"media"`, `"plugins"`, `"users"`, or `"settings"`.                                                                |
-| `landing`    | `string`                         | Only meaningful when `placement` is `"standalone"`. The page the plugin's icon opens: one of its pages (`/admin/plugins/<slug>/<path>`) or one of its collections (`/admin/collections/<slug>`, by the slug it declares or the one you renamed it to). A value naming anything else is ignored. |
+| `landing`    | `string`                         | The plugin's main page: where its **Open** goes, and where a standalone plugin's icon opens. One of its pages (`/admin/plugins/<slug>/<path>`) or one of its collections (`/admin/collections/<slug>`, by the slug it declares or the one you renamed it to). A value naming anything else is ignored. |
+| `items`      | `Record<string, PluginItemOverride>` | Experimental. One menu item's `placement` and `order`, keyed by the item's `to`. Wins over the item's own place and over `placement`. |
 | `appearance` | `Partial<PluginAdminAppearance>` | Shallow-merged override of the plugin's sidebar appearance (icon, label, etc.).                                                                                                                                                                                                                 |
 
 The `AdminPlacement` constants ship from the package root for autocomplete:
@@ -131,9 +132,11 @@ AdminPlacement.COLLECTIONS; // "collections"
 AdminPlacement.SINGLES; // "singles"
 AdminPlacement.USERS; // "users"
 AdminPlacement.SETTINGS; // "settings"
-AdminPlacement.PLUGINS; // "plugins"
 AdminPlacement.STANDALONE; // "standalone"
+AdminPlacement.NONE; // "none"
 ```
+
+Placement is set in code only: the admin has no screen for moving or hiding plugin menu items, and a place never grants access to a page.
 
 A plugin only contributes admin entries if its definition declares them. Plugin-driven sidebar items appear only when that plugin is registered in `nextly.config.ts`.
 

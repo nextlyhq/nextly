@@ -13,16 +13,16 @@
  *    request with no `Origin` is allowed, as the command line sends none.
  * 3. The client's calls, and its wait after failed authentication: 429 with
  *    `Retry-After`.
- * 4. Authentication, by bearer token alone (`./authenticate`): 401 with
+ * 4. Authentication, by bearer token alone (`./authenticate`): a CLI
+ *    sign-in, an agent pass or an API key, else 401 with
  *    `WWW-Authenticate: Bearer`. A refused token counts toward the client's
  *    failed-authentication wait.
  * 5. The credential's and the person's calls: 429 with `Retry-After`.
  * 6. Only then the door's own paths: `POST /command`; any other path under
  *    it is 404 and any other verb 405, so an unauthenticated caller learns
  *    nothing of the door's shape.
- *
- * The door offers no operation yet, so a call that passes every check is
- * answered that no operation runs through it.
+ * 7. The operation the call names runs through the one run path, as the
+ *    caller, under the AI access level read in check 1 (`./run`).
  *
  * Every answer carries `Cache-Control: no-store`, and none carries a CORS
  * header, whatever `security.cors` allows elsewhere: the route handler takes
@@ -33,14 +33,12 @@
  * @module api/command-door/route
  * @experimental
  */
-import {
-  createCliCredentialService,
-  type CliCredentialService,
-  type VerifiedCliCredential,
-} from "../../auth/cli-credentials/service";
+import { createCliCredentialService } from "../../auth/cli-credentials/service";
 import { cliCredentialStore } from "../../auth/cli-credentials/store";
 import { validateOrigin } from "../../auth/csrf/validate";
+import { requireApiKeyAuth } from "../../auth/middleware";
 import { getService } from "../../di";
+import type { AIAccessLevel } from "../../domains/ai/ai-contract";
 import { aiTurnedOff } from "../../domains/ai/ai-switch";
 import { effectiveAIAccessLevel } from "../../domains/command-door/ai-access-setting";
 import {
@@ -49,22 +47,35 @@ import {
   type CommandDoorLimitVerdict,
 } from "../../domains/limits/command-door-limits";
 import type { MetaService } from "../../domains/meta/services/meta-service";
-import { genericPublicMessage } from "../../errors/error-codes";
+import {
+  genericPublicMessage,
+  NEXTLY_ERROR_STATUS,
+} from "../../errors/error-codes";
 import { NextlyError } from "../../errors/nextly-error";
 import { env } from "../../lib/env";
 import { siteLimiterDeps } from "../../plugins/limits/plugin-limits";
 import { ensureServicesInitialized } from "../../route-handler";
 import { withErrorHandler } from "../with-error-handler";
 
-import { authenticateAtCommandDoor } from "./authenticate";
+import {
+  authenticateAtCommandDoor,
+  type CommandDoorAuthentication,
+  type CommandDoorAuthenticators,
+  type CommandDoorCaller,
+} from "./authenticate";
+import { runAtCommandDoor, type CommandDoorRunDeps } from "./run";
+
+/** An authentication that found no caller. */
+type RefusedAuthentication = Extract<CommandDoorAuthentication, { ok: false }>;
 
 /** The one verb the door's one path takes. */
 const DOOR_METHOD = "POST";
 
-/** What the door reads and counts through, from the running site. */
-export interface CommandDoorDeps {
+/** What the door reads, counts and runs through, from the running site. */
+export interface CommandDoorDeps
+  extends CommandDoorAuthenticators,
+    CommandDoorRunDeps {
   meta: Pick<MetaService, "getEntry">;
-  credentials: Pick<CliCredentialService, "verify">;
   limits: CommandDoorLimits;
 }
 
@@ -127,12 +138,14 @@ function finished(req: Request, response: Response): Response {
 
 /**
  * Refuse a call before anyone is asked who they are: while AI access is Off
- * (check 1), and from another site's browser (check 2).
+ * (check 1), and from another site's browser (check 2). Answers the level
+ * in force, which the call's run is held to: read once per call, so a
+ * change applies to the next call.
  */
 async function refuseWhileShut(
   req: Request,
   meta: CommandDoorDeps["meta"]
-): Promise<void> {
+): Promise<AIAccessLevel> {
   const { level } = await effectiveAIAccessLevel(meta);
   if (level === "off") throw shut("command-door-ai-access-off");
   if (fromAnotherSite(req)) {
@@ -140,6 +153,45 @@ async function refuseWhileShut(
       logContext: { reason: "command-door-browser-request" },
     });
   }
+  return level;
+}
+
+/**
+ * The refusal of a call whose bearer token did not authenticate: a refused
+ * API key as API key authentication answered it, an expired CLI token asked
+ * to be renewed, and anything else asked only to authenticate. Which way a
+ * token failed is for the log.
+ */
+function unauthenticated(refused: RefusedAuthentication): NextlyError {
+  if (refused.reason === "api-key-refused") return refused.refusal;
+  const logContext = { reason: `command-door-${refused.reason}` };
+  return refused.reason === "expired"
+    ? NextlyError.tokenExpired({ logContext })
+    : NextlyError.authRequired({ logContext });
+}
+
+/** Whether a refused authentication counts toward the client's wait. */
+function countsAsFailed(refused: RefusedAuthentication): boolean {
+  if (refused.reason === "no-bearer") return false;
+  // A key past its own limit, or keys that could not be checked, is no
+  // guess at a token.
+  if (refused.reason === "api-key-refused") {
+    return refused.refusal.statusCode === NEXTLY_ERROR_STATUS.AUTH_REQUIRED;
+  }
+  return true;
+}
+
+/** The ids a caller's limits count by: its credential's, and its person's. */
+function limitedAs(caller: CommandDoorCaller): {
+  credentialId: string;
+  userId: string;
+} {
+  return caller.kind === "api-key"
+    ? { credentialId: caller.key.apiKeyId, userId: caller.key.userId }
+    : {
+        credentialId: caller.credential.credentialId,
+        userId: caller.credential.userId,
+      };
 }
 
 /**
@@ -148,43 +200,41 @@ async function refuseWhileShut(
  */
 async function admittedCaller(
   req: Request,
-  { credentials, limits }: Omit<CommandDoorDeps, "meta">
-): Promise<VerifiedCliCredential> {
+  deps: CommandDoorDeps
+): Promise<CommandDoorCaller> {
+  const { limits } = deps;
   const before = await limits.beforeAuthentication(req);
   const tooMany = limitRefusal(before, "client");
   if (tooMany) throw tooMany;
 
-  const caller = await authenticateAtCommandDoor(req, credentials);
-  if (!caller.ok) {
-    if (caller.reason !== "no-bearer") {
+  const authenticated = await authenticateAtCommandDoor(req, deps);
+  if (!authenticated.ok) {
+    if (countsAsFailed(authenticated)) {
       await limits.authenticationFailed(before.client);
     }
-    // Which way a token failed is for the log; the caller is told only to
-    // authenticate, or, for an expired token, to renew it.
-    const logContext = { reason: `command-door-${caller.reason}` };
-    throw caller.reason === "expired"
-      ? NextlyError.tokenExpired({ logContext })
-      : NextlyError.authRequired({ logContext });
+    throw unauthenticated(authenticated);
   }
 
-  const { credentialId, userId } = caller.credential;
   const spent = limitRefusal(
-    await limits.forCaller({ credentialId, userId }),
+    await limits.forCaller(limitedAs(authenticated.caller)),
     "caller"
   );
   if (spent) throw spent;
-  return caller.credential;
+  return authenticated.caller;
 }
 
 /**
- * The door's answer to an admitted caller (check 6): its one path and verb,
- * which runs no operation yet.
+ * The door's answer to an admitted caller: its one path and verb (check 6),
+ * then the operation the call names, run as the caller at the AI access
+ * `level` read for this call (check 7).
  */
 function answerAdmitted(
   req: Request,
   params: readonly string[],
-  credential: VerifiedCliCredential
-): never {
+  caller: CommandDoorCaller,
+  level: AIAccessLevel,
+  deps: CommandDoorDeps
+): Promise<Response> {
   if (params.length !== 1) {
     throw NextlyError.notFound({
       logContext: { reason: "command-door-unknown-path" },
@@ -196,13 +246,7 @@ function answerAdmitted(
       publicMessage: genericPublicMessage("METHOD_NOT_ALLOWED"),
     });
   }
-  throw NextlyError.notFound({
-    message: "No operation runs through this door.",
-    logContext: {
-      reason: "command-door-no-operations",
-      credentialId: credential.credentialId,
-    },
-  });
+  return runAtCommandDoor(req, caller, level, deps);
 }
 
 /**
@@ -217,9 +261,10 @@ export function createCommandDoor(
   const handled = withErrorHandler(
     async (req: Request, params: readonly string[]): Promise<Response> => {
       if (aiTurnedOff()) throw shut("command-door-ai-locked");
-      const { meta, ...rest } = await deps();
-      await refuseWhileShut(req, meta);
-      return answerAdmitted(req, params, await admittedCaller(req, rest));
+      const site = await deps();
+      const level = await refuseWhileShut(req, site.meta);
+      const caller = await admittedCaller(req, site);
+      return answerAdmitted(req, params, caller, level, site);
     }
   );
   return async (req, params) => finished(req, await handled(req, params));
@@ -232,13 +277,20 @@ export function createCommandDoor(
  */
 async function liveDeps(): Promise<CommandDoorDeps> {
   await ensureServicesInitialized();
+  const adapter = getService("adapter");
   return {
     meta: getService("metaService"),
     credentials: createCliCredentialService({
-      store: cliCredentialStore(getService("adapter")),
+      store: cliCredentialStore(adapter),
       secret: env.NEXTLY_SECRET ?? "",
     }),
+    apiKeys: requireApiKeyAuth,
     limits: createCommandDoorLimits(siteLimiterDeps()),
+    // Loaded once a call is admitted: the operation list and the Direct API
+    // reach most of the service graph.
+    operations: async () => (await import("./site-actor")).siteOperationList(),
+    actorFor: async caller =>
+      (await import("./site-actor")).siteActorFor(adapter)(caller),
   };
 }
 
