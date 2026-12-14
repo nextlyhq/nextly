@@ -865,8 +865,8 @@ function colourText(
 
 /**
  * What the value chip says: a type size in px beside its line height
- * ("36 / 1.2", a fluid one by its ends, "32 → 48 / 1.17"), so the type
- * scale reads in one unit whatever each size is written in; a fluid
+ * ("36 / 1.2", a fluid one by the sizes it reaches, "32 → 48 px / 1.17"), so
+ * the type scale reads in one unit whatever each size is written in; a fluid
  * length's range ("Fluid · 16–20px"); a font size alone in px; the content
  * width in px, as the block panel's Boxed option measures it; or the value
  * in the picker's words. The value as written is the chip's tooltip.
@@ -874,10 +874,11 @@ function colourText(
 export function tailWords(entry: VariableEntry, own: string): string {
   const range = fluidRange(own);
   if (entry.lineHeight !== undefined) {
-    const size =
-      range === undefined
-        ? sizePx(own)
-        : `${readableNumber(range.minPx)} → ${readableNumber(range.maxPx)}`;
+    // A fixed size is said in px here; a fluid one goes through the picker's
+    // words, which read where the clamp actually comes to on small and large
+    // screens, so the chip never says a bound it never reaches or turns a
+    // shrinking size around.
+    const size = range === undefined ? sizePx(own) : undefined;
     return size === undefined
       ? chipText(entry, own)
       : `${size} / ${bare(entry.lineHeight.value)}`;

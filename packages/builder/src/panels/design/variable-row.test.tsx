@@ -688,11 +688,22 @@ describe("a type size's chip", () => {
 
   it("says a fluid size by its two ends in px, beside its line height or alone", () => {
     const fluid = "clamp(2rem, 1.5rem + 2vw, 3rem)";
-    expect(words(fluid, "1.17")).toBe("32 → 48 / 1.17");
+    expect(words(fluid, "1.17")).toBe("32 → 48 px / 1.17");
     expect(words("clamp(20px, 1rem + 1vw, 1.75em)", "1.4")).toBe(
-      "20 → 28 / 1.4"
+      "20 → 28 px / 1.4"
     );
     expect(words(fluid)).toBe("Fluid · 32–48px");
+  });
+
+  it("says where a fluid size actually goes, not its clamp's bounds", () => {
+    // Shrinks: 48px on small screens down to 16px, though written min first.
+    expect(words("clamp(1rem, 4rem - 2vw, 3rem)", "1.2")).toBe(
+      "48 → 16 px / 1.2"
+    );
+    // Never below 32px at any width, whatever its lower bound says.
+    expect(words("clamp(1rem, 2rem + 1vw, 3rem)", "1.2")).toBe(
+      "32 → 48 px / 1.2"
+    );
   });
 
   it("keeps a size it cannot read in px as written", () => {
