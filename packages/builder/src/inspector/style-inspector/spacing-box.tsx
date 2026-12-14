@@ -183,6 +183,8 @@ export interface SideShown {
   readonly value: StyleValue | undefined;
   /** Where a value in force comes from, in a few words; none for one set here. */
   readonly source: string | undefined;
+  /** The same in full, as a tooltip says it, where the cascade names it. */
+  readonly full?: string | undefined;
 }
 
 /** What a row shows: one value, or "Mixed" where its sides differ. */

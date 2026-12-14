@@ -123,7 +123,7 @@ export function presetLabels(
   const labels: Record<string, React.ReactNode> = {
     [NONE]: (
       <>
-        None <span className="nx-spacing-popover__preset-value">0</span>
+        None <span className="nx-spacing-preset-value">0</span>
       </>
     ),
   };
@@ -133,7 +133,7 @@ export function presetLabels(
         {/* Qualified where two presets share a name, as every variable
             list here qualifies it. */}
         {variableLabel(preset, presets)}{" "}
-        <span className="nx-spacing-popover__preset-value">
+        <span className="nx-spacing-preset-value">
           {variableValueText(preset)}
         </span>
       </>

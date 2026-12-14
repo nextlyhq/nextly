@@ -343,7 +343,9 @@ describe("a row's steps", () => {
   it('reads a custom number as "Custom · 24 px", typed after Custom…', () => {
     mount(SECTION());
     choose("Padding", "Sides", /^Custom…/);
-    const input = within(rowOf("Padding", "Sides")).getByRole("textbox");
+    const input = within(rowOf("Padding", "Sides")).getByRole("textbox", {
+      name: "Sides",
+    });
     fireEvent.change(input, { target: { value: "24" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(stored("padding")).toEqual({
@@ -434,6 +436,32 @@ describe("Reset beside a row", () => {
     expect(shown("Padding", "Top & bottom")).toBe("Normal · site default");
     act(() => editor().undo());
     expect(shown("Padding", "Top & bottom")).toBe("Custom · 40 px");
+  });
+});
+
+describe("a row's tooltip", () => {
+  /** The lines of the tooltip a row shows on hover. */
+  async function tipOf(groupName: string, row: string): Promise<string[]> {
+    fireEvent.pointerMove(rowOf(groupName, row));
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    return [...tip.querySelectorAll(".nx-css-hint > *")].map(
+      line => line.textContent ?? ""
+    );
+  }
+
+  it("leads with what the setting does, then where the value comes from, with no CSS", async () => {
+    mount(SECTION());
+    const lines = await tipOf("Padding", "Top & bottom");
+    expect(lines[0]).toBe("Space inside the block's edges.");
+    expect(lines).toContain("Comes from Site default: Section spacing");
+    expect(lines.join(" ")).not.toMatch(/padding-/);
+  });
+
+  it("ends with the CSS it writes while Show CSS names is on", async () => {
+    cssNamesShown = true;
+    mount(SECTION());
+    const lines = await tipOf("Padding", "Top & bottom");
+    expect(lines.at(-1)).toBe("padding-block-start, padding-block-end");
   });
 });
 

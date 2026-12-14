@@ -25,10 +25,12 @@ import {
 import { RotateCcw } from "lucide-react";
 import * as React from "react";
 
+import { isElement } from "../../canvas/dom-kind";
 import { SPACING_ROW_WORDS } from "../../glossary/editor-words";
 import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import type { StyleControl } from "../../styles/style-controls";
-import { CssNamesLine } from "../css-hint";
+import { CssHint, CssNamesLine } from "../css-hint";
+import { useCssNames } from "../css-names-context";
 
 import { InheritedValue } from "./inherited-value";
 import type { CommitOutcome } from "./style-field-surroundings";
@@ -59,6 +61,8 @@ export interface SpacingRowProps {
   readonly id: string;
   /** The row's name: "Top & bottom". */
   readonly label: string;
+  /** The logical sides the row writes, "blockStart blockEnd". */
+  readonly sides: string;
   /** The row and its property, for its actions: "Top & bottom padding". */
   readonly actionName: string;
   /** What the picker shows: "Roomy", "Normal · site default", "Mixed". */
@@ -80,90 +84,124 @@ export interface SpacingRowProps {
   readonly resetWords: string;
   /** The CSS properties the row writes, printed while CSS names are shown. */
   readonly cssNames: readonly string[];
+  /** What the property does, in words, leading the row's tooltip. */
+  readonly summary: string | undefined;
+  /** Where the value in force comes from, in full, for the tooltip. */
+  readonly source: string | undefined;
   readonly onPick: (value: StyleValue) => CommitOutcome;
   readonly onReset: () => void;
 }
 
 export function SpacingRow(props: SpacingRowProps): React.JSX.Element {
-  const { id, label, own, steps } = props;
+  const { id, own } = props;
   const labelId = `${id}-label`;
-  const namesId = `${id}-css`;
   const [typing, setTyping] = React.useState(false);
-  const all = [...steps.lead, ...steps.rest];
+  // The CSS the row writes is said only while CSS names are shown.
+  const { shown: cssShown } = useCssNames();
+  return (
+    // What the setting does, then where the value in force comes from, on
+    // hover or keyboard focus anywhere in the row.
+    <CssHint
+      summary={props.summary}
+      details={props.source === undefined ? undefined : [props.source]}
+      writes={cssShown ? props.cssNames.join(", ") : undefined}
+    >
+      <div
+        className="nx-spacing-row"
+        data-own={own ? "" : undefined}
+        data-control="spacing-row"
+        // Which sides the row writes, whatever it is called on screen.
+        data-sides={props.sides}
+      >
+        {/* A label for the picker, and for the number in its place. */}
+        <label className="nx-spacing-row__label" id={labelId} htmlFor={id}>
+          {props.label}
+        </label>
+        <div className="nx-spacing-row__line">
+          {typing ? (
+            <CustomNumber {...props} onDone={() => setTyping(false)} />
+          ) : (
+            <StepPicker
+              {...props}
+              labelId={labelId}
+              onCustom={() => setTyping(true)}
+            />
+          )}
+          {own && !props.readOnly ? (
+            <ResetRow
+              name={props.actionName}
+              words={props.resetWords}
+              onReset={props.onReset}
+            />
+          ) : null}
+        </div>
+        <CssNamesLine id={`${id}-css`} names={props.cssNames} />
+      </div>
+    </CssHint>
+  );
+}
+
+/**
+ * The row's picker: what the row shows, with the dot for a value set here,
+ * opening the list of steps and "Custom…".
+ */
+function StepPicker(
+  props: SpacingRowProps & { labelId: string; onCustom: () => void }
+): React.JSX.Element {
+  const { id, own, steps } = props;
+  // Described by the CSS names only while they are shown under the row.
+  const { shown: cssShown } = useCssNames();
   const pick = (key: string) => {
     if (key === CUSTOM) {
-      setTyping(true);
+      props.onCustom();
       return;
     }
-    const step = all.find(each => each.key === key);
+    const step = [...steps.lead, ...steps.rest].find(each => each.key === key);
     if (step !== undefined) props.onPick(step.value);
   };
   return (
-    <div
-      className="nx-spacing-row"
-      data-own={own ? "" : undefined}
-      data-control="spacing-row"
+    <Select
+      // The step the row holds is marked in the list. A number of its own
+      // marks nothing, so "Custom…" can be chosen again to change it; a row
+      // whose sides differ holds no step.
+      value={props.chosen === CUSTOM ? "" : (props.chosen ?? "")}
+      onValueChange={pick}
+      disabled={props.readOnly}
     >
-      <span className="nx-spacing-row__label" id={labelId}>
-        {label}
-      </span>
-      <div className="nx-spacing-row__line">
-        {typing ? (
-          <CustomNumber {...props} onDone={() => setTyping(false)} />
-        ) : (
-          <Select
-            // The step the row holds is marked in the list. A number of its
-            // own marks nothing, so "Custom…" can be chosen again to change
-            // it; a row whose sides differ holds no step.
-            value={props.chosen === CUSTOM ? "" : (props.chosen ?? "")}
-            onValueChange={pick}
-            disabled={props.readOnly}
-          >
-            <SelectTrigger
-              id={id}
-              className="nx-spacing-row__picker"
-              aria-labelledby={`${labelId} ${id}-value`}
-              aria-describedby={namesId}
-            >
-              <span
-                id={`${id}-value`}
-                className="nx-spacing-row__value"
-                data-in-force={own ? undefined : ""}
-              >
-                {props.text}
-              </span>
-              {own ? (
-                <span
-                  className="nx-spacing-row__dot"
-                  role="img"
-                  aria-label={SPACING_ROW_WORDS.setHere}
-                />
-              ) : null}
-            </SelectTrigger>
-            <SelectContent className="nx-builder-tokens nx-spacing-row__list">
-              <StepItems steps={steps.lead} />
-              {steps.rest.length === 0 ? null : <SelectSeparator />}
-              <StepItems steps={steps.rest} />
-              <SelectSeparator />
-              <SelectItem value={CUSTOM}>
-                {SPACING_ROW_WORDS.custom}
-                <span className="nx-spacing-row__size">
-                  {SPACING_ROW_WORDS.typeANumber}
-                </span>
-              </SelectItem>
-            </SelectContent>
-          </Select>
-        )}
-        {own && !props.readOnly ? (
-          <ResetRow
-            name={props.actionName}
-            words={props.resetWords}
-            onReset={props.onReset}
+      <SelectTrigger
+        id={id}
+        className="nx-spacing-row__picker"
+        aria-labelledby={`${props.labelId} ${id}-value`}
+        aria-describedby={cssShown ? `${id}-css` : undefined}
+      >
+        <span
+          id={`${id}-value`}
+          className="nx-spacing-row__value"
+          data-in-force={own ? undefined : ""}
+        >
+          {props.text}
+        </span>
+        {own ? (
+          <span
+            className="nx-spacing-row__dot"
+            role="img"
+            aria-label={SPACING_ROW_WORDS.setHere}
           />
         ) : null}
-      </div>
-      <CssNamesLine id={namesId} names={props.cssNames} />
-    </div>
+      </SelectTrigger>
+      <SelectContent className="nx-builder-tokens nx-spacing-row__list">
+        <StepItems steps={steps.lead} />
+        {steps.rest.length === 0 ? null : <SelectSeparator />}
+        <StepItems steps={steps.rest} />
+        <SelectSeparator />
+        <SelectItem value={CUSTOM}>
+          {SPACING_ROW_WORDS.custom}
+          <span className="nx-spacing-row__size">
+            {SPACING_ROW_WORDS.typeANumber}
+          </span>
+        </SelectItem>
+      </SelectContent>
+    </Select>
   );
 }
 
@@ -213,9 +251,15 @@ function CustomNumber(
       }}
       onBlur={event => {
         const to = event.relatedTarget;
-        if (to instanceof Node && event.currentTarget.contains(to)) return;
+        if (!isElement(to)) {
+          props.onDone();
+          return;
+        }
         // Leaving for a menu the number opened is not leaving it.
-        if (to instanceof Element && to.closest("[role=listbox]") !== null) {
+        if (
+          event.currentTarget.contains(to) ||
+          to.closest("[role=listbox]") !== null
+        ) {
           return;
         }
         props.onDone();

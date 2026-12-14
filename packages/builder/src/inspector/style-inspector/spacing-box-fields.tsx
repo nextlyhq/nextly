@@ -324,10 +324,12 @@ function sideShownOf(
     control.leaf.descendant,
     context.tokenPrefix
   );
+  const inherited = described?.kind === "inherited" ? described : undefined;
   return {
     own: false,
     value: entry.value,
-    source: described?.kind === "inherited" ? described.source : undefined,
+    source: inherited?.source,
+    full: inherited?.full,
   };
 }
 
@@ -492,6 +494,7 @@ function SpacingGroup({
             key={row.key}
             id={`${id}-${row.key}`}
             label={row.label}
+            sides={row.controls.map(sideOfControl).join(" ")}
             actionName={`${row.label} ${property.label.toLowerCase()}`}
             text={rowText(shown, named)}
             own={own}
@@ -508,6 +511,8 @@ function SpacingGroup({
             readOnly={readOnly}
             resetWords={SPACING_ROW_WORDS.backToDefault}
             cssNames={row.controls.map(each => each.leaf.cssProperty)}
+            summary={property.summary}
+            source={shown.kind === "one" && !own ? shown.full : undefined}
             onPick={value =>
               writes.commitSides(
                 row.controls.map(each => each.path),
