@@ -94,7 +94,7 @@ jobs:
 
       - name: Setup Node.js
         if: ${{ !cancelled() && github.event_name != 'push' }}
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -269,7 +269,7 @@ jobs:
     steps:
       - name: Post sticky comment on failure
         if: ${{ needs.checks.outputs.error_message != '' }}
-        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
+        uses: marocchino/sticky-pull-request-comment@ce9fea08e4be7d9049893dc16adce10d344b6b2c # v4.0.0
         with:
           header: pr-title-lint-error
           message: |
@@ -288,7 +288,7 @@ jobs:
       # leaves no verdict, so the comment stays.
       - name: Clear sticky comment on success
         if: ${{ needs.checks.outputs.title_outcome == 'success' }}
-        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
+        uses: marocchino/sticky-pull-request-comment@ce9fea08e4be7d9049893dc16adce10d344b6b2c # v4.0.0
         with:
           header: pr-title-lint-error
           delete: true
