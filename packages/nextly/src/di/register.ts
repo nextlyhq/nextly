@@ -69,6 +69,7 @@ import {
   aiPluginsForStart,
   aiQuietNotice,
   aiQuietPlugins,
+  type AILockSources,
 } from "../domains/ai/ai-switch";
 import { resealPrincipalDigestKeyAtBoot } from "../domains/audit/erase-principal";
 import type { ResolvedAuditRetentionConfig } from "../domains/audit/retention-config";
@@ -1088,6 +1089,7 @@ async function registerServicesOnce(
     deferredExtends,
     pluginGrants,
     leftAlone,
+    aiLock,
   } = await resolveBootConfig(config);
   const {
     unresolvedRelations,
@@ -1730,11 +1732,12 @@ async function registerServicesOnce(
   // a provider at request time: the route helpers ask the page-metadata
   // provider for every page's head. From the same list, so a plugin that never
   // ran its `init` is never the one asked.
-  // The config's AI setting goes with them: the AI lock is recorded from it and
-  // `NEXTLY_AI` once, at the same point.
+  // The AI lock is recorded at the same point, once, from the sources the
+  // start copied before any `setup` ran, so no `setup` or `init` that changed
+  // `NEXTLY_AI` or the config's `ai` since can lift it.
   recordCapabilityProviders(
     globalForReg.__nextly_pluginTeardown.map(entry => entry.plugin),
-    { ai: transformedConfig.ai }
+    { ai: transformedConfig.ai, aiLock }
   );
   // The AI tasks the same started plugins declare, recorded for the AI
   // contract from what the start checked before any database work: a plugin
@@ -1844,6 +1847,8 @@ interface ResolvedBootConfig {
   pluginGrants: PluginGrants;
   /** Configured types a plugin scope left as they were; warned of at boot. */
   leftAlone: LeftAloneExtend[];
+  /** The AI lock's sources, copied before any plugin's `setup` ran. */
+  aiLock: AILockSources;
 }
 
 /**
@@ -1859,8 +1864,11 @@ async function resolveBootConfig(
   // ----------------------------------------
   // Layers 0a/0b: resolve, transform and re-resolve the plugin list
   // ----------------------------------------
-  const { config: transformedSetupConfig, grants: pluginGrants } =
-    await resolveBootPlugins(config);
+  const {
+    config: transformedSetupConfig,
+    grants: pluginGrants,
+    aiLock,
+  } = await resolveBootPlugins(config);
   const transformedPlugins = transformedSetupConfig.plugins ?? [];
 
   // ----------------------------------------
@@ -1898,6 +1906,7 @@ async function resolveBootConfig(
     deferredExtends,
     pluginGrants,
     leftAlone,
+    aiLock,
   };
 }
 
@@ -3935,6 +3944,12 @@ export function bootMigrationsArgs(
 export async function resolveBootPlugins(config: NextlyServiceConfig): Promise<{
   config: NextlyServiceConfig & { plugins: PluginDefinition[] };
   grants: PluginGrants;
+  /**
+   * The AI lock's sources as they stood before any plugin's `setup` ran, so
+   * the lock the boot records after every `init` is the one the plugin list
+   * was judged by.
+   */
+  aiLock: AILockSources;
 }> {
   // ----------------------------------------
   // Layer 0a: Resolve Plugins (validate + order)
@@ -4049,7 +4064,7 @@ export async function resolveBootPlugins(config: NextlyServiceConfig): Promise<{
     // Masked as every line the services write is (`resolvedLogger`).
     maskingServiceLogger(config.logger ?? consoleLogger).warn(warning);
   }
-  return transformed;
+  return { ...transformed, aiLock };
 }
 
 // eslint-disable-next-line @typescript-eslint/require-await

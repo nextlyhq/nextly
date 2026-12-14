@@ -1,11 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { toCliError } from "../../../cli/errors/from-thrown";
 import { NextlyError } from "../../../errors/nextly-error";
+import { recordCapabilityProviders } from "../../../plugins/capabilities";
 import {
+  aiLockSourceOfBoot,
   aiPluginsForStart,
   aiQuietNotice,
   aiQuietPlugins,
+  aiTurnedOff,
+  forgetAILock,
+  recordAILock,
   type LockedPlugin,
 } from "../ai-switch";
 
@@ -258,5 +263,56 @@ describe("the line a start logs while AI is turned off", () => {
     ["no plugin provides or needs AI", [seo], LOCKED_BY_ENVIRONMENT],
   ] as const)("is not logged when %s", (_label, plugins, sources) => {
     expect(aiQuietNotice([...plugins], sources)).toBeUndefined();
+  });
+});
+
+describe("the lock a boot records, and where it came from", () => {
+  afterEach(() => {
+    recordCapabilityProviders([]);
+    forgetAILock();
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    ["NEXTLY_AI=off", LOCKED_BY_ENVIRONMENT, "environment"],
+    ['ai: "off"', LOCKED_BY_CONFIG, "configuration"],
+    ["neither", { environment: {} }, null],
+  ] as const)("records %s as its source", (_label, sources, source) => {
+    recordAILock(sources);
+    expect(aiLockSourceOfBoot()).toBe(source);
+    expect(aiTurnedOff()).toBe(source !== null);
+  });
+
+  it("keeps the source whatever the environment says after", () => {
+    vi.stubEnv("NEXTLY_AI", "off");
+    recordAILock({ environment: { NEXTLY_AI: "off" } });
+    vi.stubEnv("NEXTLY_AI", undefined);
+    expect(aiLockSourceOfBoot()).toBe("environment");
+    expect(aiTurnedOff()).toBe(true);
+  });
+
+  it("reads the environment as it is now before any boot has recorded one", () => {
+    vi.stubEnv("NEXTLY_AI", "off");
+    expect(aiLockSourceOfBoot()).toBe("environment");
+    vi.stubEnv("NEXTLY_AI", undefined);
+    expect(aiLockSourceOfBoot()).toBeNull();
+    expect(aiTurnedOff()).toBe(false);
+  });
+
+  it("is recorded with the providers from the snapshot the start took, not the environment now", () => {
+    // The snapshot a start takes before any setup ran says NEXTLY_AI=off; by
+    // the time the providers are recorded, a plugin has deleted the variable.
+    vi.stubEnv("NEXTLY_AI", undefined);
+    recordCapabilityProviders([], {
+      aiLock: { environment: { NEXTLY_AI: "off" } },
+    });
+    expect(aiLockSourceOfBoot()).toBe("environment");
+    expect(aiTurnedOff()).toBe(true);
+  });
+
+  it("is not locked by the environment now when the snapshot says AI was on", () => {
+    vi.stubEnv("NEXTLY_AI", "off");
+    recordCapabilityProviders([], { aiLock: { environment: {} } });
+    expect(aiLockSourceOfBoot()).toBeNull();
   });
 });

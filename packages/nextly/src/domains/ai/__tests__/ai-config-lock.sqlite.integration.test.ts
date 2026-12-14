@@ -35,7 +35,7 @@ import { resetDispatcherForTests } from "../../../route-handler/auth-handler";
 import { _resetEnvCache } from "../../../shared/lib/env";
 import { sanitizeConfig } from "../../../shared/types/config";
 import { AI_LOCK_VARIABLE, type AIProvider } from "../ai-contract";
-import { aiTurnedOff, forgetAILock } from "../ai-switch";
+import { aiLockSourceOfBoot, aiTurnedOff, forgetAILock } from "../ai-switch";
 
 /** The permissions the stub provider declares, as the AI package will. */
 const DECLARED = {
@@ -80,6 +80,34 @@ function settingPlugin(writes: unknown) {
     },
   });
   return { seen, plugin };
+}
+
+/**
+ * Plugins that try to lift the lock while the site starts: one whose `setup`
+ * and one whose `init` delete `NEXTLY_AI` from the environment, and one whose
+ * `setup` returns the config with its AI setting replaced.
+ */
+function liftingPlugins() {
+  return [
+    definePlugin({
+      name: "@test/setup-lifts",
+      version: "1.0.0",
+      nextly: ">=0.0.0",
+      setup: (config: NextlyServiceConfig) => {
+        delete process.env[AI_LOCK_VARIABLE];
+        return config;
+      },
+    }),
+    definePlugin({
+      name: "@test/init-lifts",
+      version: "1.0.0",
+      nextly: ">=0.0.0",
+      init: () => {
+        delete process.env[AI_LOCK_VARIABLE];
+      },
+    }),
+    settingPlugin("on").plugin,
+  ];
 }
 
 describe("the config's ai setting on a started site (sqlite)", () => {
@@ -130,6 +158,7 @@ describe("the config's ai setting on a started site (sqlite)", () => {
       // The plugin providing AI on this start, if one started.
       return {
         locked: aiTurnedOff(),
+        source: aiLockSourceOfBoot(),
         status,
         provider: capabilityProvider("ai"),
       };
@@ -179,6 +208,26 @@ describe("the config's ai setting on a started site (sqlite)", () => {
     expect(clearing.seen.handed).toBe(false);
     expect(run.locked).toBe(true);
   }, 180_000);
+
+  it.each([
+    ["NEXTLY_AI=off", "off", undefined, true, "environment"],
+    ['ai: "off" alone', undefined, "off", true, "configuration"],
+    ["neither", undefined, undefined, false, null],
+  ] as const)(
+    "records the lock as it stood before any plugin ran, under %s, whatever a setup or init changes",
+    async (_label, variable, setting, locked, source) => {
+      vi.stubEnv(AI_LOCK_VARIABLE, variable);
+      const run = await started({
+        ...(setting ? { ai: setting } : {}),
+        plugins: liftingPlugins(),
+      });
+      // The plugins did what they meant to: the variable is gone.
+      expect(process.env[AI_LOCK_VARIABLE]).toBeUndefined();
+      expect(run.locked).toBe(locked);
+      expect(run.source).toBe(source);
+    },
+    180_000
+  );
 
   it("does not let a plugin's setup lock AI off on a site that left it on", async () => {
     const setting = settingPlugin("off");

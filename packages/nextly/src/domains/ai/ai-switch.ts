@@ -30,6 +30,9 @@ export interface AILockSources {
   configuration?: boolean;
 }
 
+/** Where the lock was set: the environment's variable or the config's setting. */
+export type AILockSourceName = "environment" | "configuration";
+
 /**
  * Which source locks AI off, or null when neither does: the variable set to
  * `off` (trimmed, any case) first, then the configuration's setting. Any other
@@ -38,7 +41,7 @@ export interface AILockSources {
 function aiLockSource({
   environment,
   configuration,
-}: AILockSources): "environment" | "configuration" | null {
+}: AILockSources): AILockSourceName | null {
   const value = environment[AI_LOCK_VARIABLE]?.trim().toLowerCase();
   if (value === AI_LOCK_OFF) return "environment";
   return configuration === true ? "configuration" : null;
@@ -104,7 +107,7 @@ export interface AIQuiet {
 const NONE_QUIET: AIQuiet = { providing: [], needing: [] };
 
 /** The setting that turned AI off, as a site owner writes it. */
-function lockSetting(source: "environment" | "configuration"): string {
+function lockSetting(source: AILockSourceName): string {
   return source === "environment"
     ? `${AI_LOCK_VARIABLE}=${AI_LOCK_OFF}`
     : `ai: "${AI_LOCK_OFF}" in the Nextly config`;
@@ -231,30 +234,40 @@ export function aiQuietNotice(
 }
 
 const globalForAILock = globalThis as unknown as {
-  __nextly_aiLockedOff?: boolean;
+  /** This boot's source of the lock, null when nothing locks AI off. */
+  __nextly_aiLockSource?: AILockSourceName | null;
 };
 
 /**
- * Decide the lock for this boot and keep the answer. On globalThis, like the
- * other boot records, so it survives the module re-evaluation Next.js does.
+ * Decide the lock for this boot and keep the answer, with where it came
+ * from. On globalThis, like the other boot records, so it survives the module
+ * re-evaluation Next.js does.
  */
 export function recordAILock(sources: AILockSources): void {
-  globalForAILock.__nextly_aiLockedOff = aiLockedOff(sources);
+  globalForAILock.__nextly_aiLockSource = aiLockSource(sources);
 }
 
 /** Forget the boot's answer, for a process whose boot has been undone. */
 export function forgetAILock(): void {
-  globalForAILock.__nextly_aiLockedOff = undefined;
+  globalForAILock.__nextly_aiLockSource = undefined;
 }
 
 /**
- * Core's one answer to "is AI locked off on this site?": this boot's, or,
- * before any boot has decided, what the environment says now, so a check
+ * Where this boot's lock came from, or null when AI is on: the boot's record,
+ * or, before any boot has decided, what the environment says now, so a check
  * made that early never takes a locked site for an open one.
  */
+export function aiLockSourceOfBoot(): AILockSourceName | null {
+  const recorded = globalForAILock.__nextly_aiLockSource;
+  return recorded === undefined
+    ? aiLockSource({ environment: process.env })
+    : recorded;
+}
+
+/**
+ * Core's one answer to "is AI locked off on this site?", read from
+ * {@link aiLockSourceOfBoot}.
+ */
 export function aiTurnedOff(): boolean {
-  return (
-    globalForAILock.__nextly_aiLockedOff ??
-    aiLockedOff({ environment: process.env })
-  );
+  return aiLockSourceOfBoot() !== null;
 }
