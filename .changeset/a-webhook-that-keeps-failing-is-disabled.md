@@ -27,7 +27,6 @@
 "@nextlyhq/module-specifiers": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
-"@nextlyhq/mcp": patch
 ---
 
 A webhook endpoint that keeps failing is now disabled by Nextly, and the people who manage

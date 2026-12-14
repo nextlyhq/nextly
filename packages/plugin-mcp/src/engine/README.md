@@ -1,16 +1,18 @@
-# @nextlyhq/mcp
+# The MCP tool engine
 
-> **Experimental, and not on npm yet.** Every export is `@experimental` and may
-> change in any release.
+> **Internal to `@nextlyhq/plugin-mcp`.** The package's exports map doesn't
+> reach this folder, and every export here is `@experimental`.
 
 Turns the Nextly operations marked for agents into
 [Model Context Protocol](https://modelcontextprotocol.io) tools. Every MCP door
 uses this one adapter, so they all serve the same tools, with the same names,
-schemas, hints and answers: the chat-app door (`@nextlyhq/plugin-mcp`) and the
-local one. Core holds no MCP code; this package holds the adapter and the
-protocol library, pinned exactly.
+schemas, hints and answers: the chat-app door (this plugin) and the local one.
+Core holds no MCP code; this plugin holds the adapter and the protocol library,
+pinned exactly.
 
 ## Using it in a door
+
+From a file in the plugin's `src/`:
 
 ```ts
 import {
@@ -18,7 +20,7 @@ import {
   type AgentOperation,
   type OperationSource,
   type ToolLogger,
-} from "@nextlyhq/mcp";
+} from "./engine";
 import { Server } from "@modelcontextprotocol/server";
 
 // What the door brings: its operation list, who is calling, whether they may
@@ -103,6 +105,6 @@ internal error and logged by its kind and call frames, never its message.
 ## The tool-list snapshot
 
 Each door's tool list is checked in as a snapshot. A change to any name,
-title, description, hint or schema fails the package's tests until the
+title, description, hint or schema fails the plugin's tests until the
 snapshot is updated in the same change, and a changed snapshot needs a
-changeset listing this package.
+changeset listing `@nextlyhq/plugin-mcp`.
