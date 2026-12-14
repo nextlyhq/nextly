@@ -295,7 +295,7 @@ describe("a Quote's block styles", () => {
       .map(([, , body]) => body)
       .join(";");
     expect(own).toMatch(/border-inline-start-width: 0/);
-    expect(own).toMatch(/padding-inline-start: [^;]*\b0(px)?\b/);
+    expect(own).toMatch(/padding-inline-start: max\(0px,/);
   });
 
   it("makes Large bigger and centred", async () => {

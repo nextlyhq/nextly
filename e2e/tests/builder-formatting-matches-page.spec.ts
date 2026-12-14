@@ -76,10 +76,24 @@ function layoutWith(...blocks: unknown[]) {
   };
 }
 
-/** Words bold and italic together, two lists and a quote. */
+/**
+ * A bulleted list with a list nested in it, held by an item of its own, as
+ * the editor stores one.
+ */
+const NESTED = block(
+  "list",
+  [
+    block("listitem", [run("Alpha")], { value: 1 }),
+    block("listitem", [run("Beta")], { value: 2 }),
+    block("listitem", [list("bullet", ["Gamma"])], { value: 3 }),
+  ],
+  { listType: "bullet", start: 1, tag: "ul" }
+);
+
+/** Words bold and italic together, two lists (one nested) and a quote. */
 const FORMATTED = layoutWith(
   block("paragraph", [run("Plain "), run("both", 3), run(" end")]),
-  list("bullet", ["Alpha", "Beta"]),
+  NESTED,
   list("number", ["One", "Two"]),
   block("quote", [run("Said once")])
 );
@@ -155,13 +169,16 @@ async function measure(root: Locator): Promise<Drawn> {
       throw new Error("the passage is not drawn whole");
     const ulItem = ul.querySelector("li");
     const olItem = ol.querySelector("li");
-    if (ulItem === null || olItem === null) throw new Error("no list items");
+    const holder = ul.querySelector("li:has(> ul)");
+    if (ulItem === null || olItem === null || holder === null)
+      throw new Error("no list items");
     return {
       wordsStyle: style(words).fontStyle,
       wordsWeight: style(words).fontWeight,
       bullet: style(ulItem).listStyleType,
       bulletShown: style(ulItem).display,
       bulletRoom: style(ul).paddingInlineStart,
+      nestedHolder: style(holder).listStyleType,
       number: style(olItem).listStyleType,
       numberShown: style(olItem).display,
       numberRoom: style(ol).paddingInlineStart,
@@ -223,6 +240,8 @@ test.describe("formatting in a Rich text", () => {
       wordsStyle: "italic",
       bullet: "disc",
       bulletShown: "list-item",
+      // The item holding the nested list draws no marker beside its own.
+      nestedHolder: "none",
       number: "decimal",
       numberShown: "list-item",
       lineWidth: "4px",

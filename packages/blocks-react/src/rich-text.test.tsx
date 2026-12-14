@@ -133,6 +133,46 @@ describe("RichText", () => {
     expect(container.querySelector("h2")?.textContent).toBe("t");
   });
 
+  it("draws no marker on an item that only holds a nested list, so its own items' markers are the only ones", () => {
+    // Drawn as the server sends it: jsdom's style object drops
+    // `list-style-type`, so a client render would read back as unset.
+    const container = document.createElement("div");
+    container.innerHTML = renderToStaticMarkup(
+      <RichText
+        value={doc([
+          {
+            type: "list",
+            listType: "bullet",
+            children: [
+              { type: "listitem", children: [{ type: "text", text: "Top" }] },
+              {
+                type: "listitem",
+                children: [
+                  {
+                    type: "list",
+                    listType: "bullet",
+                    children: [
+                      {
+                        type: "listitem",
+                        children: [{ type: "text", text: "Inner" }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ])}
+      />
+    );
+    const [top, holder, inner] = [...container.querySelectorAll("li")];
+    expect(holder?.querySelector(":scope > ul")).not.toBeNull();
+    expect(holder?.getAttribute("style")).toBe("list-style-type:none");
+    // Items with words of their own keep their markers.
+    expect(top?.hasAttribute("style")).toBe(false);
+    expect(inner?.hasAttribute("style")).toBe(false);
+  });
+
   it("renders ordered and unordered lists by listType", () => {
     const list = (listType: string) =>
       doc([

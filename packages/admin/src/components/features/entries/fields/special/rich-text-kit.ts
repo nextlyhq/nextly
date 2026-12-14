@@ -290,6 +290,8 @@ function inlineFormatClass(format: string): string {
  *   draw their bullets, numbers and quote line on the canvas, exactly as on
  *   the page, rather than an admin utility a site's sheet may also define
  *   with another meaning. The builder's own fields draw them in its sheet.
+ *   An item holding a nested list keeps a class, as the page draws it with
+ *   no marker of its own.
  */
 export const RICH_TEXT_INLINE_THEME: typeof RICH_TEXT_THEME = {
   ...RICH_TEXT_THEME,
@@ -300,7 +302,17 @@ export const RICH_TEXT_INLINE_THEME: typeof RICH_TEXT_THEME = {
     underline: `${RICH_TEXT_THEME.text.underline} ${inlineFormatClass("underline")}`,
     strikethrough: `${RICH_TEXT_THEME.text.strikethrough} ${inlineFormatClass("strikethrough")}`,
   },
-  list: { ...RICH_TEXT_THEME.list, ul: "", ol: "", listitem: "" },
+  list: {
+    ...RICH_TEXT_THEME.list,
+    ul: "",
+    ol: "",
+    listitem: "",
+    // The item holding a nested list draws no marker of its own, as the page
+    // draws it; the class says so where the admin's utility does not reach.
+    nested: {
+      listitem: `${RICH_TEXT_THEME.list.nested.listitem} ${inlineFormatClass("nested-item")}`,
+    },
+  },
   quote: "",
 };
 

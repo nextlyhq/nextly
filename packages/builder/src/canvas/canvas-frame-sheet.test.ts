@@ -97,6 +97,10 @@ describe("a passage's word formats while it is edited", () => {
     expect(at("italic")).toContain("font-style: italic;");
   });
 
+  it("draws no marker on the item holding a nested list, as the page draws it", () => {
+    expect(at("nested-item")).toContain("list-style-type: none;");
+  });
+
   it("draws an underline and a line through, and both together", () => {
     expect(at("underline")).toContain("text-decoration-line: underline;");
     expect(at("strikethrough")).toContain(

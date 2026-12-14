@@ -193,6 +193,45 @@ describe("lists and quotes", () => {
   });
 });
 
+describe("a nested list", () => {
+  it("draws the item holding it with the class the canvas hides its marker by", async () => {
+    const { session, element } = await attach(
+      passage({
+        type: "list",
+        listType: "bullet",
+        start: 1,
+        tag: "ul",
+        children: [
+          { type: "listitem", value: 1, children: [run("Top")] },
+          {
+            type: "listitem",
+            value: 2,
+            children: [
+              {
+                type: "list",
+                listType: "bullet",
+                start: 1,
+                tag: "ul",
+                children: [
+                  { type: "listitem", value: 1, children: [run("Inner")] },
+                ],
+              },
+            ],
+          },
+        ],
+      })
+    );
+    const holder = element.querySelector("li:has(> ul)");
+    expect(holder).not.toBeNull();
+    expect(holder?.classList.contains("nx-rich-text-nested-item")).toBe(true);
+    // An item with words of its own carries none.
+    const top = element.querySelector("li");
+    expect(top?.textContent).toBe("Top");
+    expect(top?.classList.length).toBe(0);
+    session.detach();
+  });
+});
+
 describe("Clear formatting", () => {
   it("takes every word format and style off the selected words, and only them", async () => {
     const { session, element } = await attach(
