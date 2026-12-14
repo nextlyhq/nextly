@@ -36,7 +36,7 @@ class Refused extends Error {
 
 const navigateTo = vi.fn<(href: string) => void>();
 const asked: URLSearchParams[] = [];
-let facts: (query: URLSearchParams) => NewPageFacts;
+let facts: (query: URLSearchParams) => NewPageFacts | Promise<NewPageFacts>;
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   apiErrorMessage: (error: unknown, fallback: string) =>
@@ -287,6 +287,61 @@ describe("the page URL hint", () => {
       expect(hint()?.textContent).toBe(
         "Page URL: /pricing-2 · change it any time in Page settings"
       )
+    );
+    // Read with the field, as the hint is.
+    const moved = screen.getByText(
+      "/pricing is in use, so this page gets /pricing-2."
+    );
+    expect(
+      (title().getAttribute("aria-describedby") ?? "").split(" ")
+    ).toContain(moved.id);
+  });
+
+  it("never shows an answer read for an earlier title: until the read answers, the URL follows the title as typed", async () => {
+    facts = query =>
+      pagesFacts(query, {
+        address: {
+          site: "https://ridgeline.example/",
+          before: "/",
+          after: "",
+          slug: "pricing-2",
+          wanted: "pricing",
+        },
+      });
+    mount();
+    await userEvent.type(title(), "Pricing");
+    await waitFor(() =>
+      expect(hint()?.textContent).toBe(
+        "Page URL: /pricing-2 · change it any time in Page settings"
+      )
+    );
+    // The read for the longer title never answers.
+    facts = () => new Promise<NewPageFacts>(() => {});
+    await userEvent.type(title(), " plans");
+    expect(hint()?.textContent).toBe(
+      "Page URL: /pricing-plans · change it any time in Page settings"
+    );
+    expect(screen.queryByText(/is in use/)).toBeNull();
+  });
+
+  it("marks where the title's part goes while the title is blank, whatever the read answers for no title", async () => {
+    facts = query =>
+      pagesFacts(query, {
+        address: {
+          site: "https://ridgeline.example/",
+          before: "/",
+          after: "",
+          slug: "page",
+        },
+      });
+    mount();
+    await settled();
+    expect(hint()?.textContent).toBe(
+      "Page URL: /… · change it any time in Page settings"
+    );
+    await userEvent.type(title(), "   ");
+    expect(hint()?.textContent).toBe(
+      "Page URL: /… · change it any time in Page settings"
     );
   });
 

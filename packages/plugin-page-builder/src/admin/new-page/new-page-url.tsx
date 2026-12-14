@@ -21,7 +21,10 @@ import type { NewPageAddress } from "../../pages-write-contract";
 import { movedOnWords, pageUrlHint } from "./new-page-words";
 
 export interface NewPageUrlHintProps {
-  /** The id the Title field is described by. */
+  /**
+   * The id the Title field is described by; the line saying the URL moved
+   * on is `<id>-moved`, read with the field too.
+   */
   readonly id: string;
   /** What the read answered, or undefined before its first answer. */
   readonly address: NewPageAddress | undefined;
@@ -62,6 +65,7 @@ export function NewPageUrlHint({
       </p>
       {/* Said before creating, so the URL a page gets is never a surprise. */}
       <p
+        id={`${id}-moved`}
         aria-live="polite"
         className="text-xs text-foreground empty:hidden"
         data-slot="new-page-url-moved"

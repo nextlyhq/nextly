@@ -348,9 +348,12 @@ function TitleRow({
   children: JSX.Element | null;
 }): JSX.Element {
   const problemId = `${id}-problem`;
+  // The hint, and the line under it saying the URL moved on, empty until
+  // it does: an empty description adds nothing to what is read.
   const describedBy = [
     problem === undefined ? undefined : problemId,
     hintId,
+    hintId === undefined ? undefined : `${hintId}-moved`,
   ].filter(part => part !== undefined);
   return (
     <div className="grid gap-1.5" data-slot="new-page-title">
