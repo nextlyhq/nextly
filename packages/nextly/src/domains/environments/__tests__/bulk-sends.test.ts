@@ -47,7 +47,12 @@ import {
   type BulkSendHandlers,
   type HeldSendForDeclarer,
 } from "../bulk-sends/registry";
-import { HELD_SEND_PREFIX, listHeldSends } from "../bulk-sends/store";
+import {
+  claimHeldSend,
+  HELD_SEND_PREFIX,
+  listHeldSends,
+  takeHeldSend,
+} from "../bulk-sends/store";
 import { declaredWaiting } from "../bulk-sends/waiting";
 
 const OWNER = "newsletters";
@@ -236,6 +241,70 @@ describe("releasing and discarding a held send", () => {
       releaseHeldSend(decideDeps(meta, false), held.id, ACTOR)
     ).rejects.toThrow("That send isn't held any more.");
     expect(kind.released).toHaveLength(1);
+  });
+
+  it("keeps a send claimed while its release runs: declared again meanwhile, it is not held twice, and a second release finds nothing", async () => {
+    const meta = heldMeta();
+    let held: Awaited<ReturnType<typeof declareOn>> | undefined;
+    const during: Array<{ declared: unknown; listed: number; again: unknown }> =
+      [];
+    const kind = newsletterKind();
+    undo.push(
+      registerBulkSendKind(OWNER, "newsletter", {
+        ...kind,
+        release: async send => {
+          // The plugin's own schedule declares the same issue again, and a
+          // second person presses Release, while this one is still sending.
+          const declared = await declareOn(meta, false);
+          const again = await releaseHeldSend(
+            decideDeps(meta, false),
+            held && held.held ? held.id : "",
+            ACTOR
+          ).catch((error: Error) => error.message);
+          during.push({
+            declared,
+            listed: (await listHeldSends(meta)).length,
+            again,
+          });
+          await kind.release(send);
+        },
+      })
+    );
+    held = await declareOn(meta, false);
+    if (!held.held) throw new Error("expected it held");
+
+    await releaseHeldSend(decideDeps(meta, false), held.id, ACTOR);
+
+    expect(during).toEqual([
+      {
+        declared: { held: true, id: held.id },
+        listed: 0,
+        again: "That send isn't held any more.",
+      },
+    ]);
+    expect(kind.released).toHaveLength(1);
+    expect(await listHeldSends(meta)).toEqual([]);
+    expect(meta.rows.size).toBe(0);
+  });
+
+  it("lets a release's claim lapse, so a send a stopped process was releasing is held again", async () => {
+    undo.push(registerBulkSendKind(OWNER, "newsletter", newsletterKind()));
+    const meta = heldMeta();
+    const held = await declareOn(meta, false);
+    if (!held.held) throw new Error("expected it held");
+    const began = new Date("2026-12-14T11:00:00.000Z");
+    const minutes = (n: number) => new Date(began.getTime() + n * 60_000);
+
+    expect(await claimHeldSend(meta, held.id, began)).not.toBeNull();
+
+    // Within the claim: not listed, and neither claimed again nor discarded.
+    expect(await listHeldSends(meta, minutes(1))).toEqual([]);
+    expect(await claimHeldSend(meta, held.id, minutes(1))).toBeNull();
+    expect(await takeHeldSend(meta, held.id, undefined, minutes(1))).toBeNull();
+    // Past it: held again.
+    expect(
+      (await listHeldSends(meta, minutes(11))).map(send => send.id)
+    ).toEqual([held.id]);
   });
 
   it("puts a send back, held, when its release fails", async () => {

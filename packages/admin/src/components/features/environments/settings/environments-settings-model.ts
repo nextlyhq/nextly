@@ -16,6 +16,7 @@
 
 import { isRecord, isText } from "../../dashboard/answer-guards";
 import type { SearchCheck } from "../../dashboard/system-health-model";
+import { heldBannerModel, type HeldBannerModel } from "../held-banner-model";
 import {
   isHeldEnvironment,
   isHeldSource,
@@ -23,7 +24,6 @@ import {
   type HeldSource,
   type HeldWords,
 } from "../held-words";
-import { heldBannerModel, type HeldBannerModel } from "../held-banner-model";
 
 /** The words a value or hint is said in: text, with settings shown as code. */
 export type Words = HeldWords;

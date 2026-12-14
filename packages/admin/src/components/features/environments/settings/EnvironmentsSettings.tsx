@@ -380,7 +380,8 @@ function StagingWebhooks({
   // permissions, as its route does.
   const mayChange =
     hasPermission("update-webhooks") && hasPermission(UPDATE_SETTINGS);
-  const { data: webhooks } = useWebhooks({ enabled: mayRead });
+  const webhooksRead = useWebhooks({ enabled: mayRead });
+  const webhooks = webhooksRead.data;
   const update = useUpdateWebhook();
   if (!mayRead) return null;
   const withSwitch = (webhooks ?? []).filter(
@@ -415,7 +416,25 @@ function StagingWebhooks({
           </span>
         </div>
       )}
-      {withSwitch.length === 0 ? (
+      {webhooksRead.isError ? (
+        // A read that failed says so, with a way to ask again: the switches
+        // are a safety setting, never left behind a load that will not end.
+        <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
+          <span className="text-muted-foreground">
+            The webhooks could not be loaded.{" "}
+            {apiErrorMessage(webhooksRead.error, "Try again in a moment.")}
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-7 rounded-md px-2.5 text-[12.5px]"
+            onClick={() => void webhooksRead.refetch()}
+          >
+            Try again
+          </Button>
+        </div>
+      ) : withSwitch.length === 0 ? (
         <p className="m-0 text-sm text-muted-foreground">
           {webhooks === undefined ? "Loading webhooks…" : "No webhooks yet."}
         </p>

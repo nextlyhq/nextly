@@ -6,8 +6,9 @@
  *   email goes through core's email and follows the site's email rule: to
  *   the test inbox on staging, to the log on local, as addressed on
  *   production. Refused while the site is held: nothing is sent then. The
- *   send is taken off the list first, so two people releasing it at once
- *   send it once; a release that fails puts it back, held, and says so.
+ *   send is claimed first, and stays claimed while it is sent, so two people
+ *   releasing it at once, or its declarer declaring it again meanwhile, send
+ *   it once; a release that fails returns it to held, and says so.
  * - **Discard** takes it off the list and tells its declarer, with the
  *   activity row in the same transaction. Allowed while held.
  *
@@ -24,7 +25,8 @@ import { recordHeldSendOutcome } from "../settings/activity";
 
 import { bulkSendKind, type HeldSendForDeclarer } from "./registry";
 import {
-  putBackHeldSend,
+  claimHeldSend,
+  endReleaseClaim,
   takeHeldSend,
   type HeldSend,
   type HeldSendMeta,
@@ -38,6 +40,8 @@ export interface HeldSendDecisionDeps {
   /** One transaction, run again by the adapter where it loses a deadlock. */
   transaction: <T>(work: (tx: unknown) => Promise<T>) => Promise<T>;
   logger: Pick<Logger, "warn">;
+  /** The instant a release begins. */
+  now?: () => Date;
 }
 
 /** The answer a missing send gets, the same whichever route asked. */
@@ -78,11 +82,16 @@ export async function releaseHeldSend(
       logContext: { heldSend: id },
     });
   }
-  const send = await takeHeldSend(deps.meta, id);
-  if (send === null) throw notHeld(id);
+  const claim = await claimHeldSend(
+    deps.meta,
+    id,
+    (deps.now ?? (() => new Date()))()
+  );
+  if (claim === null) throw notHeld(id);
+  const { send } = claim;
   const kind = bulkSendKind(send.owner, send.kind);
   if (kind === undefined) {
-    await putBackHeldSend(deps.meta, send);
+    await endReleaseClaim(deps.meta, claim, false);
     throw NextlyError.conflict({
       reason: "state",
       message: `It can't be sent now: ${send.owner === "nextly" ? "Nextly" : `the plugin ${send.owner}`} isn't running, or no longer sends ${send.kind} sends.`,
@@ -93,7 +102,7 @@ export async function releaseHeldSend(
     await kind.release(forDeclarer(send));
   } catch (error) {
     // Held again, as it was: a send that failed is not lost.
-    await putBackHeldSend(deps.meta, send);
+    await endReleaseClaim(deps.meta, claim, false);
     throw NextlyError.internal({
       cause: error instanceof Error ? error : undefined,
       logContext: {
@@ -104,6 +113,7 @@ export async function releaseHeldSend(
       },
     });
   }
+  await endReleaseClaim(deps.meta, claim, true);
   // The send happened outside the database, so its row is written after it:
   // a row that cannot be written now is logged, never turned into a refusal
   // of a send already made.

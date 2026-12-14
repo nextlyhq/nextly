@@ -17,6 +17,8 @@ const held = vi.hoisted(() => ({
   permissions: new Set<string>(),
   search: "noindex" as string | undefined,
   webhooks: [] as Array<Record<string, unknown>>,
+  webhooksFailed: false,
+  refetched: 0,
 }));
 
 vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
@@ -28,7 +30,17 @@ vi.mock("@admin/components/features/dashboard/use-search-check", () => ({
   useSearchCheck: (enabled: boolean) => (enabled ? held.search : undefined),
 }));
 vi.mock("@admin/hooks/queries/useWebhooks", () => ({
-  useWebhooks: () => ({ data: held.webhooks }),
+  useWebhooks: () =>
+    held.webhooksFailed
+      ? {
+          data: undefined,
+          isError: true,
+          error: new Error("The server could not be reached."),
+          refetch: () => {
+            held.refetched += 1;
+          },
+        }
+      : { data: held.webhooks, isError: false },
   useUpdateWebhook: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
@@ -164,6 +176,8 @@ function fact(region: HTMLElement, name: string): HTMLElement {
 
 beforeEach(() => {
   held.search = "noindex";
+  held.webhooksFailed = false;
+  held.refetched = 0;
   held.webhooks = [
     {
       id: "wh-1",
@@ -425,6 +439,16 @@ describe("Settings › Environments", () => {
     for (const toggle of screen.getAllByRole("switch")) {
       expect(toggle).toBeDisabled();
     }
+  });
+
+  it("a staging site whose webhooks could not be read: says so and offers to try again, never loading for ever", async () => {
+    held.webhooksFailed = true;
+    draw(answer("staging"));
+    const hooks = section("Webhooks from this staging site");
+    expect(hooks).toHaveTextContent("The webhooks could not be loaded.");
+    expect(hooks).not.toHaveTextContent("Loading webhooks");
+    within(hooks).getByRole("button", { name: "Try again" }).click();
+    expect(held.refetched).toBe(1);
   });
 
   it("a bad NEXTLY_ENV: no environment, named as written", () => {
