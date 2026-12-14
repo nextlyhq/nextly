@@ -70,8 +70,8 @@ function table(
   );
 }
 
-/** What `table` returns: queries scoped to the entries table. */
-type Rows = ReturnType<typeof table>;
+/** Queries scoped to the entries table. */
+type Rows = ReturnType<typeof within>;
 
 /**
  * The capped box a cell's text is drawn in, or null where it has none. Read
