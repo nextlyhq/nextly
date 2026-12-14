@@ -834,6 +834,47 @@
 }
 
 /*
+ * The row a drag from Add carries, at the pointer beside the drop line
+ * (`drag-preview.tsx`): the tile's mark and name on the line's own colour, so
+ * the two read as one gesture. Placed inline from the pointer, which is a
+ * measurement; never a target, since it sits under the pointer by
+ * construction, and never animated, since it follows the hand.
+ */
+.nx-drag-preview {
+  position: absolute;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 16rem;
+  padding: 3px 8px 3px 6px;
+  border-radius: var(--radius-md);
+  background: var(--nx-builder-select);
+  box-shadow: 0 0 0 1px var(--nx-builder-halo);
+  color: var(--nx-builder-select-text);
+  font:
+    500 12px/18px var(--font-sans, system-ui),
+    sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
+  transition: none;
+}
+
+.nx-drag-preview__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (forced-colors: active) {
+  .nx-drag-preview {
+    forced-color-adjust: none;
+    background: Highlight;
+    box-shadow: 0 0 0 1px Canvas;
+    color: HighlightText;
+  }
+}
+
+/*
  * The sentence a refusal draws, over the container that refused.
  *
  * Positioned in the canvas's own content coordinates, the space the drop
