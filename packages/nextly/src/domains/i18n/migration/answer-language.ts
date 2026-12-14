@@ -5,7 +5,9 @@
  * default language, and its statements hold that language as it was when the file was written.
  * Where the database's default is another one, the same statements settle other rows: a delete
  * removes entries complete in this default, a fill writes another language's rows. So a run refuses
- * such a file, naming both languages, and one that holds an answer and records no language; where
+ * such a file, naming both languages, and one that holds an answer and records no language. A file
+ * recording an older spelling of the default (`pt_BR`, stored as `pt-BR` once the language codes
+ * are upgraded) is one in another language too, since its statements name the older spelling; where
  * the answer has no entry to settle (`answered-entries`), the file runs whatever its language.
  *
  * @module domains/i18n/migration/answer-language
@@ -83,7 +85,10 @@ export async function answerLanguageRefusals(
   const refusals: AnswerLanguageRefusal[] = [];
   for (const file of answering) {
     const { answersIn } = file;
-    if (answersIn !== undefined && standard(answersIn) === runsIn) continue;
+    // Compared as written: the header holds the code the statements settle rows under, and rows
+    // are stored under the default's standard form, so an older spelling of it (`pt_BR` against
+    // `pt-BR`) settles rows of no language the database holds.
+    if (answersIn !== undefined && answersIn === runsIn) continue;
     if (await mayHaveEntriesToSettle(file, run)) {
       refusals.push(answerLanguageRefusal(file, runsIn));
     }
