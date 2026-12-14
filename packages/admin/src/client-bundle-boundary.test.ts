@@ -51,6 +51,7 @@ import { builtinModules } from "node:module";
 import { posix, resolve as resolveNative } from "node:path";
 
 import {
+  importedSpecifiers,
   moduleSpecifierRefs,
   UNRESOLVABLE_SPECIFIER,
 } from "@nextlyhq/module-specifiers";
@@ -735,6 +736,80 @@ describe("what nextly's client-safe entries can reach", () => {
       unreviewed: [],
       unused: [],
     });
+  });
+});
+
+/**
+ * The packages whose declarations a client-safe entry's types must not reach: Next's.
+ *
+ * `next`'s declarations carry its global types, among them a `process.env.NODE_ENV` that is
+ * read-only, so a program typed against an entry that reaches them can no longer assign it. The
+ * admin's own tests assign it, and so may any site's.
+ */
+const NEXT_DECLARATIONS = /^next(?:\/|$)/;
+
+/**
+ * Every bare specifier the built declarations of `entry` reach, through the chunks they import.
+ *
+ * 🔴 Read from `dist`, unlike the source walk above, because the question is the declaration
+ * bundler's own: it decides which chunk holds which declaration, and an export added to one entry
+ * has moved another entry's declarations into the chunk the client-safe entries share. The source
+ * graph of the client-safe entries did not change when that happened; only the built chunks did.
+ * The test task runs after its dependencies' builds, so `dist` is this tree's.
+ */
+function declarationPackages(entry: string): Set<string> {
+  const packages = new Set<string>();
+  const seen = new Set<string>();
+  const queue = [entry];
+  while (queue.length > 0) {
+    const file = queue.pop() as string;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    for (const specifier of importedSpecifiers(realIo.read(file), file)) {
+      if (!specifier.startsWith(".")) {
+        packages.add(specifier);
+        continue;
+      }
+      // A chunk names its sibling by the JavaScript file; its declarations sit beside it. One
+      // that is missing throws on the read above, so it fails the run rather than ending the walk.
+      queue.push(join(dirname(file), specifier.replace(/\.mjs$/, ".d.mts")));
+    }
+  }
+  return packages;
+}
+
+describe("what nextly's client-safe entries' declarations can reach", () => {
+  const declarationFiles = readClientEntries(
+    realIo.read(join(NEXTLY_ROOT, "tsdown.config.ts"))
+  ).map(entry =>
+    join(
+      NEXTLY_ROOT,
+      entry.replace(/^src\//, "dist/").replace(/\.ts$/, ".d.mts")
+    )
+  );
+
+  it("reaches none of Next's types", () => {
+    const reached = declarationFiles.flatMap(file =>
+      [...declarationPackages(file)]
+        .filter(specifier => NEXT_DECLARATIONS.test(specifier))
+        .map(specifier => `${fromRepo(file)} -> ${specifier}`)
+    );
+    expect(reached).toEqual([]);
+  });
+
+  it("is the control: nextly/runtime's declarations do reach them", () => {
+    // Without this the assertion above passes as well on a walk that reads nothing past each
+    // entry's first line. The runtime entry's route helpers are typed by Next's metadata types.
+    const runtime = declarationPackages(
+      join(NEXTLY_ROOT, "dist/runtime.d.mts")
+    );
+    expect(
+      [...runtime].some(specifier => NEXT_DECLARATIONS.test(specifier))
+    ).toBe(true);
+    expect(declarationFiles).toContain(join(NEXTLY_ROOT, "dist/config.d.mts"));
+    expect(declarationFiles).toContain(
+      join(NEXTLY_ROOT, "dist/domains/ai/ai-contract.d.mts")
+    );
   });
 });
 

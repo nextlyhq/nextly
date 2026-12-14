@@ -45,6 +45,14 @@ export interface HeaderTrailValue {
   steps: readonly HeaderTrailStep[];
   /** What the page on screen is called. Drawn last, and not a link. */
   current: string;
+  /**
+   * Whether the page on screen is laid out for a phone by its own width (an
+   * open document's editor, under 600px wide, `document-panel-mode`): the
+   * trail is then the way back alone, its chevron, whatever the bar's width,
+   * so it folds with the editor's other phone folds rather than apart from
+   * them, as when a preview pane narrows the editor on a wide screen.
+   */
+  compact?: boolean;
 }
 
 interface HeaderTrailContextValue {
@@ -113,12 +121,33 @@ const NARROW_HIDDEN = "@max-[37.5rem]/topbar:hidden";
 const NARROW_SHOWN = "hidden @max-[37.5rem]/topbar:inline";
 
 /**
+ * What steps aside on a narrow trail: by the bar's own width for any page,
+ * and at every width for a page laid out for a phone, whose way back is then
+ * its chevron alone.
+ */
+function compactClasses(compact: boolean): {
+  hidden: string;
+  shown: string;
+  label: string | undefined;
+} {
+  return compact
+    ? { hidden: "hidden", shown: "inline", label: "sr-only" }
+    : { hidden: NARROW_HIDDEN, shown: NARROW_SHOWN, label: undefined };
+}
+
+/**
  * The registered trail, or nothing where no page registered one.
  */
 export function HeaderTrail(): JSX.Element | null {
   const { trail } = useContext(HeaderTrailContext);
   if (trail === null) return null;
-  return <BarTrail steps={trail.steps} current={trail.current} />;
+  return (
+    <BarTrail
+      steps={trail.steps}
+      current={trail.current}
+      compact={trail.compact === true}
+    />
+  );
 }
 
 /**
@@ -143,11 +172,19 @@ export interface BarTrailStep {
 export function BarTrail({
   steps,
   current,
+  compact = false,
 }: {
   steps: readonly BarTrailStep[];
   current: ReactNode;
+  /**
+   * The page is laid out for a phone (`HeaderTrailValue.compact`): the way
+   * back alone, its chevron, its words kept for assistive technology, so the
+   * bar has room for the page's controls beside it.
+   */
+  compact?: boolean;
 }): JSX.Element {
   const last = steps.length - 1;
+  const narrow = compactClasses(compact);
   return (
     <nav aria-label="Breadcrumb" className="min-w-0">
       <ol className="flex min-w-0 items-center gap-1.5 text-[13px] text-muted-foreground">
@@ -157,15 +194,19 @@ export function BarTrail({
             <>
               {isParent ? (
                 <ChevronLeft
-                  className={cn("h-3.5 w-3.5 shrink-0", NARROW_SHOWN)}
+                  className={cn("h-3.5 w-3.5 shrink-0", narrow.shown)}
                   aria-hidden="true"
                 />
               ) : null}
-              <span className="truncate">{step.label}</span>
+              <span className={cn("truncate", isParent && narrow.label)}>
+                {step.label}
+              </span>
             </>
           );
+          // At least 24px each way, WCAG 2.2's smallest target, also as the
+          // chevron alone on a phone.
           const stepClass =
-            "inline-flex min-w-0 items-center gap-1 whitespace-nowrap underline-offset-2 transition-colors hover:text-foreground hover:underline";
+            "inline-flex min-h-6 min-w-6 items-center gap-1 whitespace-nowrap underline-offset-2 transition-colors hover:text-foreground hover:underline";
           // The whole label for a pointer, where the parent's is cut short.
           const title =
             isParent && typeof step.label === "string" ? step.label : undefined;
@@ -179,7 +220,7 @@ export function BarTrail({
                 // length limit, so held whole it would run into the controls
                 // on the right. The outer steps are short and keep their size.
                 isParent ? "min-w-0" : "shrink-0",
-                !isParent && NARROW_HIDDEN
+                !isParent && narrow.hidden
               )}
             >
               {step.href !== undefined ? (
@@ -206,7 +247,7 @@ export function BarTrail({
                 aria-hidden="true"
                 className={cn(
                   "shrink-0 text-muted-foreground",
-                  isParent && NARROW_HIDDEN
+                  isParent && narrow.hidden
                 )}
               >
                 /
@@ -214,7 +255,7 @@ export function BarTrail({
             </li>
           );
         })}
-        <li className={cn("min-w-0", steps.length > 0 && NARROW_HIDDEN)}>
+        <li className={cn("min-w-0", steps.length > 0 && narrow.hidden)}>
           <span
             aria-current="page"
             className="block truncate font-medium text-foreground"

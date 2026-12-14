@@ -58,7 +58,7 @@ import {
 } from "../composition-route-kit";
 import { relationId } from "../default-layout/store";
 import { readingAsUser, type ComponentStore } from "../library-route";
-import type { SiteStyleData } from "../site-style";
+import { siteBreakpoints, type SiteStyleData } from "../site-style";
 import { loadSiteStyle, SITE_STYLE_SLUG } from "../site-style-storage";
 
 import {
@@ -85,7 +85,7 @@ import {
   collectDocumentReferences,
   collectStyleReferences,
   emptyReferences,
-  imageExposureIds,
+  exposureLookups,
   registryMediaProps,
   type TransferReferences,
 } from "./transfer-references";
@@ -147,10 +147,9 @@ async function exportItem(
   const components = await placedClosure(root, reads, slugs);
 
   const references = emptyReferences();
-  const images = new Map<string, ReadonlySet<string>>();
-  for (const component of components.values()) {
-    images.set(component.id, imageExposureIds(component.content));
-  }
+  // Each component's image and block style exposures, so the media an image
+  // value names and the style a copy chooses travel with it.
+  const exposures = exposureLookups(components.values());
   const documents = [
     ...root.patterns.map(item => item.content),
     ...[...components.values()].map(item => item.content),
@@ -159,7 +158,7 @@ async function exportItem(
   for (const document of documents) {
     collectDocumentReferences(document, references, {
       mediaProps: type => registryMediaProps(setup.blocks, type),
-      imageExposures: componentId => images.get(componentId) ?? new Set(),
+      ...exposures,
     });
     for (const property of cssPropertiesOf(document)) properties.add(property);
   }
@@ -452,7 +451,12 @@ async function siteStyleFor(
     classes,
     tokens: [...tokens],
     prefix: prefixNamed(style, tokens),
-    breakpoints: breakpointsUsed(style.breakpoints, references.breakpoints),
+    // The sizes the site draws with, the built-in ones where it states none,
+    // so a style at the built-in Tablet travels with its definition.
+    breakpoints: breakpointsUsed(
+      siteBreakpoints(style),
+      references.breakpoints
+    ),
   };
 }
 

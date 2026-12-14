@@ -28,7 +28,7 @@ import {
   vi,
 } from "vitest";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import type { StyleStateBinding } from "./inspector-panel-types";
 import { InspectorPanel } from "./inspector-panel";
 import { siteOrientationOf } from "../styles/side-orientation";
@@ -61,6 +61,18 @@ beforeAll(() => {
         editor: { label: "Button" },
         props: {},
         supports: { typography: true, color: true },
+        render: () => null,
+      },
+      {
+        // A button that can be disabled, so its styles offer Disabled.
+        name: "acme/push",
+        version: 1,
+        description: "A button that can be disabled.",
+        example: { props: {} },
+        editor: { label: "Push" },
+        props: {},
+        supports: { typography: true, color: true },
+        mayBeDisabled: true,
         render: () => null,
       },
       {
@@ -176,7 +188,7 @@ function setOpacity(percent: string): void {
 describe("editing a look with no block selected", () => {
   it("names the block's own look and who an edit reaches, in the bar's exact words", () => {
     mount(own.id);
-    expect(screen.getByText("A look for Box blocks")).toBeDefined();
+    expect(screen.getByText("A block style for Box blocks")).toBeDefined();
     const bar = screen.getByRole("group", { name: "Editing Plain" });
     expect(bar.querySelector(".nx-look-bar__line")?.textContent).toBe(
       "Editing Plain · every Box"
@@ -393,11 +405,16 @@ describe("a look's sides, named by the site's direction", () => {
     return canvas;
   }
 
-  /** Open the Border section, which is folded while Spacing is open. */
+  /**
+   * Open the Border section, which is folded while Spacing is open, with
+   * its width's sides listed: "Same on all sides" turned off.
+   */
   function openBorder(): void {
     const border = screen.getByRole("button", { name: /^Border/ });
     if (border.getAttribute("aria-expanded") !== "true")
       fireEvent.click(border);
+    const linked = screen.getByRole("button", { name: "Same on all sides" });
+    if (linked.getAttribute("aria-pressed") === "true") fireEvent.click(linked);
   }
 
   afterEach(() => {
@@ -432,9 +449,9 @@ describe("a look's sides, named by the site's direction", () => {
     openBorder();
     expect(labelsOf("border").slice(0, 4)).toEqual([
       "Top",
+      "Right",
       "Bottom",
       "Left",
-      "Right",
     ]);
     expect(labelsOf("borderRadius")).toEqual([
       "Top left",
@@ -455,8 +472,8 @@ describe("a look's sides, named by the site's direction", () => {
     openBorder();
     expect(labelsOf("border").slice(0, 4)).toEqual([
       "Top",
-      "Bottom",
       "Right",
+      "Bottom",
       "Left",
     ]);
     expect(labelsOf("borderRadius")).toEqual([
@@ -611,7 +628,7 @@ describe("a block style's states and devices, in the style editor", () => {
       screen
         .getByRole("group", { name: "Editing Ghost" })
         .querySelector(".nx-look-bar__note")?.textContent
-    ).toBe("Changes every Button using Ghost on every page");
+    ).toBe("Changes every Button using Ghost, on every page");
   });
 
   it("offers Normal, Hover, Focus and Pressed, and names the device the top bar edits", async () => {
@@ -634,6 +651,47 @@ describe("a block style's states and devices, in the style editor", () => {
       expect.stringContaining("Focus"),
       expect.stringContaining("Pressed"),
     ]);
+  });
+
+  it("offers Disabled too in the style of a block that can be disabled", async () => {
+    const plain: NamedClass = {
+      ...ghost,
+      id: "look:acme/push:plain",
+      slug: "push-plain",
+      label: "Plain",
+      blockType: "acme/push",
+    };
+    render(
+      <InspectorPanel
+        editor={editorFor(null)}
+        classLibrary={[plain]}
+        sharedStyles={{ mayChange: true, writeStyles: vi.fn() }}
+        lookEditing={{
+          look: { id: plain.id, blockType: "acme/push" },
+          onExit: () => {},
+        }}
+        styleState={STAYS_NORMAL}
+      />
+    );
+    const bar = screen.getByRole("group", { name: "Editing Plain" });
+    fireEvent.pointerDown(
+      within(bar).getByRole("button", { name: /^State: / }),
+      { button: 0, pointerType: "mouse" }
+    );
+    const items = await screen.findAllByRole("menuitemradio");
+    expect(items.map(item => item.textContent)).toEqual([
+      "Normal",
+      "Hover",
+      "Focus",
+      "Pressed",
+      "Disabled",
+    ]);
+    fireEvent.click(items[4] as HTMLElement);
+    expect(
+      await screen.findByText(
+        "You are editing Disabled. Normal stays as it is."
+      )
+    ).toBeTruthy();
   });
 
   it("offers the switch with no state choice from the host at all", () => {
@@ -664,7 +722,7 @@ describe("a block style's states and devices, in the style editor", () => {
     );
     await chooseState("Hover");
     expect(
-      screen.getByText("You are editing the Hover look. Normal stays as it is.")
+      screen.getByText("You are editing Hover. Normal stays as it is.")
     ).toBeTruthy();
     view.rerender(
       <Host writeStyles={vi.fn()} library={[ghost, other]} lookId={other.id} />
@@ -675,7 +733,7 @@ describe("a block style's states and devices, in the style editor", () => {
         { name: /^State: Normal/ }
       )
     ).toBeTruthy();
-    expect(screen.queryByText(/You are editing the Hover look/)).toBeNull();
+    expect(screen.queryByText(/You are editing Hover/)).toBeNull();
     // Back on the first look, it opens at Normal again, not the Hover it
     // was left at.
     view.rerender(<Host writeStyles={vi.fn()} library={[ghost, other]} />);
@@ -706,7 +764,7 @@ describe("a block style's states and devices, in the style editor", () => {
     ).toBeTruthy();
     const text = screen.getByRole("button", { name: /^Text/ });
     if (text.getAttribute("aria-expanded") !== "true") fireEvent.click(text);
-    const colour = screen.getByRole("textbox", { name: /^Colour( |$)/ });
+    const colour = screen.getByRole("textbox", { name: /^Color( |$)/ });
     fireEvent.change(colour, { target: { value: "#ff0000" } });
     fireEvent.blur(colour);
     await waitFor(() => expect(writeStyles).toHaveBeenCalled());

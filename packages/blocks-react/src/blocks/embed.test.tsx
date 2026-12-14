@@ -55,7 +55,10 @@ function args(
   };
 }
 
-async function html(props: EmbedProps, ...rest: [PageContext?, BlockHostPolicy?]): Promise<string> {
+async function html(
+  props: EmbedProps,
+  ...rest: [PageContext?, BlockHostPolicy?]
+): Promise<string> {
   const element: ReactElement | null = await renderEmbed(args(props, ...rest));
   return element === null ? "" : renderToStaticMarkup(element);
 }
@@ -88,14 +91,23 @@ describe("a new Embed", () => {
 
   it("draws the box for the editor's link field on the canvas, and nothing for a visitor", async () => {
     const canvas = await html({}, context({ diagnostics: true }));
-    expect(canvas).toBe(`<div class="nx-e1" ${EMBED_EMPTY_ATTRIBUTE}=""></div>`);
+    expect(canvas).toBe(
+      `<div class="nx-e1" ${EMBED_EMPTY_ATTRIBUTE}=""></div>`
+    );
     expect(await html({})).toBe("");
   });
 });
 
 describe("a known provider, when played", () => {
   it("draws a poster and asks nothing of the provider", async () => {
-    const frame = frameOf(await html({ src: WATCH, title: "Our launch", load: "click", privacy: true }));
+    const frame = frameOf(
+      await html({
+        src: WATCH,
+        title: "Our launch",
+        load: "click",
+        privacy: true,
+      })
+    );
     // No address on the frame itself: the only thing the page loads is the
     // poster, which is the site's own document.
     expect(frame.hasAttribute("src")).toBe(false);
@@ -112,8 +124,9 @@ describe("a known provider, when played", () => {
     expect(poster.body.textContent).toContain("Our launch");
     expect(poster.body.textContent).toContain("YouTube");
     // Everything else in the poster is the site's own: no other address in it.
-    const addresses = [...poster.querySelectorAll("[src],[href]")].flatMap(each =>
-      [each.getAttribute("src"), each.getAttribute("href")].filter(Boolean)
+    const addresses = [...poster.querySelectorAll("[src],[href]")].flatMap(
+      each =>
+        [each.getAttribute("src"), each.getAttribute("href")].filter(Boolean)
     );
     expect(addresses).toEqual([
       "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1",
@@ -121,14 +134,18 @@ describe("a known provider, when played", () => {
   });
 
   it("uses the normal player with privacy mode off", async () => {
-    const poster = posterOf(frameOf(await html({ src: WATCH, load: "click", privacy: false })));
+    const poster = posterOf(
+      frameOf(await html({ src: WATCH, load: "click", privacy: false }))
+    );
     expect(poster.querySelector("a")?.getAttribute("href")).toBe(
       "https://www.youtube.com/embed/dQw4w9WgXcQ?autoplay=1"
     );
   });
 
   it("draws the poster picture from the media library, by this site's address", async () => {
-    const media: ResolvedMedia = { url: "https://site.example/media/launch.jpg" };
+    const media: ResolvedMedia = {
+      url: "https://site.example/media/launch.jpg",
+    };
     const asked: string[] = [];
     const ctx = context({
       resolveMedia: id => {
@@ -136,7 +153,9 @@ describe("a known provider, when played", () => {
         return Promise.resolve(media);
       },
     });
-    const poster = posterOf(frameOf(await html({ src: WATCH, load: "click", poster: "m7" }, ctx)));
+    const poster = posterOf(
+      frameOf(await html({ src: WATCH, load: "click", poster: "m7" }, ctx))
+    );
     expect(asked).toEqual(["m7"]);
     expect(poster.querySelector("img")?.getAttribute("src")).toBe(media.url);
     expect(poster.querySelector("img")?.getAttribute("alt")).toBe("");
@@ -151,10 +170,19 @@ describe("a known provider, when played", () => {
       },
     });
     const element = await renderEmbed({
-      ...args({ src: WATCH, load: "click", poster: "https://site.example/covers/launch.jpg" }, ctx),
+      ...args(
+        {
+          src: WATCH,
+          load: "click",
+          poster: "https://site.example/covers/launch.jpg",
+        },
+        ctx
+      ),
       bound: { poster: { kind: "image", holds: "address", from: "value" } },
     } as BlockRenderArgs<EmbedProps>);
-    const poster = posterOf(frameOf(element === null ? "" : renderToStaticMarkup(element)));
+    const poster = posterOf(
+      frameOf(element === null ? "" : renderToStaticMarkup(element))
+    );
     expect(poster.querySelector("img")?.getAttribute("src")).toBe(
       "https://site.example/covers/launch.jpg"
     );
@@ -169,11 +197,16 @@ describe("a known provider, when played", () => {
           kind: "image",
           holds: "address",
           from: "value",
-          fallback: { holds: "address", value: "https://site.example/fallback.jpg" },
+          fallback: {
+            holds: "address",
+            value: "https://site.example/fallback.jpg",
+          },
         },
       },
     } as BlockRenderArgs<EmbedProps>);
-    const poster = posterOf(frameOf(element === null ? "" : renderToStaticMarkup(element)));
+    const poster = posterOf(
+      frameOf(element === null ? "" : renderToStaticMarkup(element))
+    );
     expect(poster.querySelector("img")?.getAttribute("src")).toBe(
       "https://site.example/fallback.jpg"
     );
@@ -181,32 +214,59 @@ describe("a known provider, when played", () => {
 
   it("draws the plain poster for a missing picture or one the site does not load", async () => {
     const missing = context({ resolveMedia: () => Promise.resolve(null) });
-    expect(posterOf(frameOf(await html({ src: WATCH, load: "click", poster: "gone" }, missing))).querySelector("img")).toBeNull();
+    expect(
+      posterOf(
+        frameOf(
+          await html({ src: WATCH, load: "click", poster: "gone" }, missing)
+        )
+      ).querySelector("img")
+    ).toBeNull();
 
-    const failing = context({ resolveMedia: () => Promise.reject(new Error("down")) });
-    expect(posterOf(frameOf(await html({ src: WATCH, load: "click", poster: "m7" }, failing))).querySelector("img")).toBeNull();
+    const failing = context({
+      resolveMedia: () => Promise.reject(new Error("down")),
+    });
+    expect(
+      posterOf(
+        frameOf(
+          await html({ src: WATCH, load: "click", poster: "m7" }, failing)
+        )
+      ).querySelector("img")
+    ).toBeNull();
 
     const elsewhere = context({
-      resolveMedia: () => Promise.resolve({ url: "https://cdn.other.example/a.jpg" }),
+      resolveMedia: () =>
+        Promise.resolve({ url: "https://cdn.other.example/a.jpg" }),
     });
     const policy: BlockHostPolicy = {
       remotePatterns: [{ protocol: "https", hostname: "site.example" }],
     };
     expect(
-      posterOf(frameOf(await html({ src: WATCH, load: "click", poster: "m7" }, elsewhere, policy))).querySelector("img")
+      posterOf(
+        frameOf(
+          await html(
+            { src: WATCH, load: "click", poster: "m7" },
+            elsewhere,
+            policy
+          )
+        )
+      ).querySelector("img")
     ).toBeNull();
   });
 
   it("grants the player its origin, which the poster's frame becomes", async () => {
     const frame = frameOf(await html({ src: WATCH, load: "click" }));
-    expect(frame.getAttribute("sandbox")?.split(" ")).toContain("allow-same-origin");
+    expect(frame.getAttribute("sandbox")?.split(" ")).toContain(
+      "allow-same-origin"
+    );
     expect(frame.getAttribute("allow")).toContain("autoplay");
   });
 });
 
 describe("a known provider, right away", () => {
   it("loads the player lazily with the page", async () => {
-    const frame = frameOf(await html({ src: WATCH, load: "page", privacy: true }));
+    const frame = frameOf(
+      await html({ src: WATCH, load: "page", privacy: true })
+    );
     expect(frame.getAttribute("src")).toBe(
       "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"
     );
@@ -227,45 +287,73 @@ describe("a known provider, right away", () => {
     const policy: BlockHostPolicy = {
       remotePatterns: [{ protocol: "https", hostname: "site.example" }],
     };
-    expect(frameOf(await html({ src: WATCH, load: "page" }, context(), policy)).getAttribute("src")).toBe(
-      "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"
-    );
+    expect(
+      frameOf(
+        await html({ src: WATCH, load: "page" }, context(), policy)
+      ).getAttribute("src")
+    ).toBe("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ");
     // While a link nobody owns stays refused by it.
-    expect(await html({ src: "https://example.com/page" }, context(), policy)).toBe("");
+    expect(
+      await html({ src: "https://example.com/page" }, context(), policy)
+    ).toBe("");
   });
 });
 
 describe("the frame's title", () => {
   it("says what the link is when the author gives no label", async () => {
-    expect(frameOf(await html({ src: WATCH, title: "" })).getAttribute("title")).toBe("YouTube video");
     expect(
-      frameOf(await html({ src: "https://vimeo.com/76979871", title: "  " })).getAttribute("title")
+      frameOf(await html({ src: WATCH, title: "" })).getAttribute("title")
+    ).toBe("YouTube video");
+    expect(
+      frameOf(
+        await html({ src: "https://vimeo.com/76979871", title: "  " })
+      ).getAttribute("title")
     ).toBe("Vimeo video");
   });
 
   it("never draws an empty title, which a new Embed's blank label would be", async () => {
     expect(
-      frameOf(await html({ src: "https://example.com/page", title: "" })).getAttribute("title")
+      frameOf(
+        await html({ src: "https://example.com/page", title: "" })
+      ).getAttribute("title")
     ).toBe("Embedded content");
   });
 
   it("keeps the author's label", async () => {
-    expect(frameOf(await html({ src: WATCH, title: "Our launch" })).getAttribute("title")).toBe("Our launch");
+    expect(
+      frameOf(await html({ src: WATCH, title: "Our launch" })).getAttribute(
+        "title"
+      )
+    ).toBe("Our launch");
   });
 });
 
 describe("a link no provider owns", () => {
   it("stays a plain sandboxed frame, loaded as typed", async () => {
-    const frame = frameOf(await html({ src: "https://example.com/page", load: "click", privacy: true }));
+    const frame = frameOf(
+      await html({
+        src: "https://example.com/page",
+        load: "click",
+        privacy: true,
+      })
+    );
     expect(frame.getAttribute("src")).toBe("https://example.com/page");
-    expect(frame.getAttribute("sandbox")?.split(" ")).not.toContain("allow-same-origin");
+    expect(frame.getAttribute("sandbox")?.split(" ")).not.toContain(
+      "allow-same-origin"
+    );
     expect(frame.hasAttribute("srcdoc")).toBe(false);
     expect(frame.getAttribute("title")).toBe("Embedded content");
   });
 
   it("gets no grant on a host made to look like a provider's", async () => {
-    const frame = frameOf(await html({ src: "https://www.youtube.com.example.net/embed/dQw4w9WgXcQ" }));
-    expect(frame.getAttribute("sandbox")?.split(" ")).not.toContain("allow-same-origin");
+    const frame = frameOf(
+      await html({
+        src: "https://www.youtube.com.example.net/embed/dQw4w9WgXcQ",
+      })
+    );
+    expect(frame.getAttribute("sandbox")?.split(" ")).not.toContain(
+      "allow-same-origin"
+    );
   });
 });
 
@@ -290,7 +378,9 @@ describe("posterDocument", () => {
     expect(parsed.querySelector("img")?.getAttribute("src")).toBe(
       `https://site.example/a.jpg" onerror="alert(4)`
     );
-    expect(parsed.querySelector("a")?.getAttribute("aria-label")).toBe(`Play: ${hostile}`);
+    expect(parsed.querySelector("a")?.getAttribute("aria-label")).toBe(
+      `Play: ${hostile}`
+    );
     // A language that is not one is left out rather than written.
     expect(parsed.documentElement.hasAttribute("lang")).toBe(false);
   });
@@ -312,6 +402,8 @@ describe("posterDocument", () => {
         .querySelector('meta[name="color-scheme"]')
         ?.getAttribute("content")
     ).toBe("light dark");
-    expect(new DOMParser().parseFromString(doc, "text/html").documentElement.lang).toBe("en-GB");
+    expect(
+      new DOMParser().parseFromString(doc, "text/html").documentElement.lang
+    ).toBe("en-GB");
   });
 });

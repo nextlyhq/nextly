@@ -31,6 +31,7 @@
  * @module admin/SavePatternPrompt
  */
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
+import { savedACopy } from "@nextlyhq/builder";
 import { toastMutationResult } from "@nextlyhq/plugin-sdk/admin";
 import * as React from "react";
 
@@ -178,7 +179,8 @@ function SavePatternForm({
         source
       );
       if (answered === undefined) return false;
-      toastMutationResult("Saved to Saved sections", answered.warnings);
+      // Named, and it says what adding it does: adds a copy.
+      toastMutationResult(savedACopy(fields.title), answered.warnings);
       return true;
     },
     // `saving` is in here even though it never changes: a snapshot taken once

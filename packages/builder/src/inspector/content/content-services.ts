@@ -125,6 +125,64 @@ export interface LinkTarget {
 }
 
 /**
+ * One of the site's pages as a Menu's panel offers and checks it: where it
+ * is served, and whether visitors can read it.
+ *
+ * @experimental Settles with the Menu block's panel.
+ */
+export interface SitePage {
+  readonly id: string;
+  /** Its collection's slug, which a link to it stores. */
+  readonly collection: string;
+  readonly title: string;
+  /** Where it is served on the site (`/services`), when the host knows. */
+  readonly path?: string;
+  /** The heading it is listed under: its collection's name ("Pages"). */
+  readonly group?: string;
+  /** Whether visitors can read it: published, or in no draft lifecycle. */
+  readonly published: boolean;
+}
+
+/**
+ * What a Menu's panel asks of the site's pages: a page of them by title,
+ * searched or not, in the order the Pages panel shows them; or the pages it
+ * names, at most one answer's worth, to say where each picked page stands.
+ *
+ * @experimental Settles with the Menu block's panel.
+ */
+export interface SitePagesQuery {
+  /** Pages whose title holds this, ignoring case. */
+  readonly search?: string;
+  /** Only these pages, by collection and id; at most {@link SITE_PAGES_MAX}. */
+  readonly refs?: readonly {
+    readonly collection: string;
+    readonly id: string;
+  }[];
+  /** Where to go on from: the previous answer's `next`. */
+  readonly after?: string;
+  readonly signal?: AbortSignal;
+}
+
+/**
+ * The most pages one answer holds, and so one read by reference names: the
+ * host's pages search's own ceiling.
+ *
+ * @experimental Settles with the Menu block's panel.
+ */
+export const SITE_PAGES_MAX = 20;
+
+/**
+ * One answer of the site's pages: the pages, and where the next answer
+ * starts, while there are more.
+ *
+ * @experimental Settles with the Menu block's panel.
+ */
+export interface SitePagesAnswer {
+  readonly pages: readonly SitePage[];
+  readonly next?: string;
+}
+
+/**
  * One field a collection list may filter by, and sort by unless it is a
  * relation: a field visitors can see, holding one value.
  */
@@ -273,6 +331,18 @@ export interface ContentServices extends BindingServices {
   readonly findLinkTargets?: (
     query: LinkTargetQuery
   ) => Promise<readonly LinkTarget[]>;
+  /**
+   * The site's pages with where each stands, read with the signed-in
+   * author's own access, one answer of at most {@link SITE_PAGES_MAX} per
+   * call: for a Menu's first question, its "Add its sub-pages", and what its
+   * rows say of a page that is gone or not published. A page an answer by
+   * reference leaves out is one that is gone or that this author cannot
+   * open, and the panel says both alike. Absent, a Menu's panel takes links
+   * from the link control alone and says nothing of where its pages stand.
+   *
+   * @experimental Settles with the Menu block's panel.
+   */
+  readonly findSitePages?: (query: SitePagesQuery) => Promise<SitePagesAnswer>;
   /**
    * The collections a collection loop can repeat over, read with the
    * signed-in author's own access, each with the fields visitors can see

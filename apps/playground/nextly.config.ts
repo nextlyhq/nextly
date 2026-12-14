@@ -24,6 +24,7 @@
  */
 
 import { formBuilder } from "@nextlyhq/plugin-form-builder";
+import { mcpPlugin } from "@nextlyhq/plugin-mcp";
 import { blocks, pageBuilder } from "@nextlyhq/plugin-page-builder";
 import { seoPlugin } from "@nextlyhq/plugin-seo";
 import {
@@ -42,10 +43,11 @@ import { Authors } from "./src/collections/authors";
 import { BlockPages } from "./src/collections/block-pages";
 import { BoundEntries } from "./src/collections/bound-entries";
 import { BuilderFirstPages } from "./src/collections/builder-first-pages";
+import { FoldedBlocksPages } from "./src/collections/folded-blocks-pages";
 import { EntryArticles } from "./src/collections/entry-articles";
 import { ContributionStories } from "./src/collections/contribution-stories";
 import { ListStories } from "./src/collections/list-stories";
-import { e2eRateLimit } from "./src/e2e-rate-limit";
+import { e2eFormSends, e2eRateLimit } from "./src/e2e-rate-limit";
 import { E2E_NAMED_QUERIES } from "./src/named-queries";
 import { E2E_STARTER_PAGES } from "./src/starter-pages";
 import { Categories } from "./src/collections/categories";
@@ -56,6 +58,7 @@ import { Posts } from "./src/collections/posts";
 import { Tags } from "./src/collections/tags";
 import { TranslatedPages } from "./src/collections/translated-pages";
 import { TranslatorNotes } from "./src/collections/translator-notes";
+import { WebhookProbes } from "./src/collections/webhook-probes";
 import { siteNotesWidget } from "./src/dashboard/site-notes-widget";
 import { LinkCard, LinkQuote } from "./src/field-groups/related-link-groups";
 import { Seo } from "./src/field-groups/seo";
@@ -195,6 +198,54 @@ const ReviewedNotes = defineCollection({
   workflow: reviewWorkflow(),
 });
 
+/**
+ * The same workflow, under a name of its own, over a collection kept per language: each language
+ * is submitted and approved by itself, for the browser test of its review on its translation page.
+ * Reviewed notes are in one language, and a workflow on another spec's collection would hold what
+ * that spec publishes.
+ */
+const ReviewedTranslations = defineCollection({
+  slug: "reviewed-translations",
+  labels: {
+    singular: "Reviewed translation",
+    plural: "Reviewed translations",
+  },
+  localized: true,
+  status: true,
+  versions: { drafts: true },
+  fields: [
+    text({ name: "title", label: "Title", required: true }),
+    textarea({ name: "summary", label: "Summary" }),
+  ],
+  workflow: reviewWorkflow({
+    slug: "translation-review",
+    label: "Translation review",
+  }),
+});
+
+/**
+ * A translated collection a workflow holds: each language and the fields every language shares
+ * stand in a stage of their own, so the Languages panel's stages can be shown and tested. Its
+ * own workflow rather than the notes' `review`, so the settings each is given never meet.
+ * Registered for the e2e run and the visual check only, by the fixture switch.
+ */
+const ReviewedPages = defineCollection({
+  slug: "reviewed-pages",
+  labels: { singular: "Reviewed page", plural: "Reviewed pages" },
+  localized: true,
+  status: true,
+  versions: { drafts: true },
+  fields: [
+    text({ name: "title", label: "Title", required: true, localized: true }),
+    textarea({ name: "summary", label: "Summary", localized: true }),
+    text({ name: "reference", label: "Reference" }),
+  ],
+  workflow: reviewWorkflow({
+    slug: "translated-review",
+    label: "Translated review",
+  }),
+});
+
 /** A kind of listing page hidden from search as a whole, as tag pages often are. */
 const SeoTags = defineCollection({
   slug: "seo-tags",
@@ -247,6 +298,9 @@ const speedExtraCollections = Array.from(
  */
 export const pageBuilderPlugin = pageBuilder({
   siteStyle: SITE_STYLE_DEFAULTS,
+  // The browser suite's server counts ten times the form sends a minute, by
+  // the same switch as its REST limits: its workers share one address.
+  ...e2eFormSends(process.env.NEXTLY_E2E_RATE_LIMIT),
   // A site that draws its header and footer in code, for the browser tests
   // of that mode alone (`NEXTLY_E2E_SITE_HEADER_FOOTER=code`); the Page
   // Builder's own sets otherwise, as a default install has.
@@ -370,6 +424,15 @@ export default definePlaygroundConfig({
     ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
       ? [BuilderFirstPages]
       : []),
+    // A collection whose blocks fields are all folded out of sight, for the
+    // browser test of the publish question asked about fields not drawn.
+    // Registered only for that test's own run (`NEXTLY_E2E_FOLDED_BLOCKS=1`):
+    // no usage count reaches such a field, so on a site holding it every
+    // count is a floor and no shared style can be removed, which every other
+    // run's specs would meet.
+    ...(process.env.NEXTLY_E2E_FOLDED_BLOCKS === "1"
+      ? [FoldedBlocksPages]
+      : []),
     // A collection embedding field groups that hold a relationship and an
     // upload, for the browser test of a related item the editor cannot read
     // inside one; registered for the e2e run only, by the same switch.
@@ -381,6 +444,13 @@ export default definePlaygroundConfig({
     // A collection the `review` workflow holds, for the browser tests and the
     // visual check of the editor under a workflow; by the same switch.
     ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1" ? [ReviewedNotes] : []),
+    // The same, kept per language; by the same switch.
+    ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
+      ? [ReviewedTranslations]
+      : []),
+    // The same under its own workflow, translated, for the Languages panel's stages; by the
+    // same switch.
+    ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1" ? [ReviewedPages] : []),
     // The browser test of a document editable in one language and read-only
     // in another needs a rule that answers by language; registered for the
     // e2e run only, by the same switch.
@@ -400,6 +470,10 @@ export default definePlaygroundConfig({
     ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
       ? [ContributionStories]
       : []),
+    // The one collection the browser test of an endpoint disabled after
+    // failing writes, so its endpoint counts only its own missed events; by
+    // the same switch.
+    ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1" ? [WebhookProbes] : []),
     // The blog template's own posts, authors, categories and tags, renamed,
     // for the browser test of its post page rebuilt with a template.
     ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
@@ -453,18 +527,23 @@ export default definePlaygroundConfig({
     // `pagePreviewPath` states where those pages are served, which is what lets
     // an editor mint a shareable preview link for one. It has no default and
     // cannot have one: the plugin can neither install this app's preview route
-    // nor discover that `(frontend)/[...slug]` is mounted at the site root, so
+    // nor discover that `(frontend)/[[...slug]]` is mounted at the site root, so
     // passing it is the only signal available that a minted link will land.
     // Without it every page-builder share is refused at the click.
     pageBuilderPlugin,
     // `redirectRelationships` states where each collection's documents are
     // served, for the same reason `pagePreviewPath` above does and in the same
     // syntax: the plugin cannot discover that this app mounts
-    // `(frontend)/[...slug]` at the site root. Without it a form can still
+    // `(frontend)/[[...slug]]` at the site root. Without it a form can still
     // show a message or redirect to a typed URL, but "redirect to a page" is
     // not offered, because choosing it could only produce a form with nowhere
     // to send anyone.
     formBuilder({ redirectRelationships: { pages: "/{slug}" } }).plugin,
+    // The MCP endpoint, on, so an agent client can be pointed at a local
+    // install at `/admin/api/mcp` with a key from Settings › API keys. It
+    // answers on the hostname of NEXT_PUBLIC_APP_URL, or on localhost when that
+    // is unset, which is how the dev server and the e2e run are reached.
+    mcpPlugin({ enabled: true }),
     ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
       ? [styleFixturePlugin]
       : []),

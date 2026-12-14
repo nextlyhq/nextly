@@ -49,30 +49,20 @@ const state = vi.hoisted(() => ({
 }));
 
 /**
- * The collections endpoint, one page at a time, as the navigation reads it:
- * the overview's own walk over every page is the real one.
+ * The content-menu read the overview's lists come from: every collection the
+ * reader has, whole, as the server answers it.
  */
-const { fetchCollections } = vi.hoisted(() => ({
-  fetchCollections: vi.fn(),
+const { fetchContentMenu } = vi.hoisted(() => ({
+  fetchContentMenu: vi.fn(),
 }));
-vi.mock("@admin/services/collectionApi", () => ({
-  collectionApi: { fetchCollections },
+vi.mock("@admin/services/collectionApi", async importOriginal => ({
+  ...(await importOriginal<typeof import("@admin/services/collectionApi")>()),
+  fetchContentMenu,
 }));
 
-/** Answers the collections endpoint from the fixture, `pageSize` at a time. */
-function pagedCollections(params: {
-  pagination: { page: number; pageSize: number };
-}) {
-  const { page, pageSize } = params.pagination;
-  const items = state.collections.slice(page * pageSize, (page + 1) * pageSize);
-  return Promise.resolve({
-    items,
-    meta: {
-      total: state.collections.length,
-      page,
-      hasNext: (page + 1) * pageSize < state.collections.length,
-    },
-  });
+/** Answers the content-menu read from the fixture. */
+function contentMenu() {
+  return Promise.resolve({ collections: state.collections, singles: [] });
 }
 
 const singlesRetry = vi.hoisted(() => vi.fn());
@@ -80,8 +70,8 @@ const singlesRetry = vi.hoisted(() => vi.fn());
 vi.mock("@admin/hooks/useSidebarContentLists", async importOriginal => {
   const landing = await import("@admin/lib/sidebar-landing");
   return {
-    // The collections through the real hook, its walk over every page and
-    // the panel's filter and order.
+    // The collections through the real hook, its read and the panel's
+    // filter and order.
     ...(await importOriginal<
       typeof import("@admin/hooks/useSidebarContentLists")
     >()),
@@ -255,8 +245,8 @@ function readsBoth() {
 beforeEach(() => {
   vi.mocked(replaceTo).mockClear();
   localStorage.clear();
-  fetchCollections.mockReset();
-  fetchCollections.mockImplementation(pagedCollections);
+  fetchContentMenu.mockReset();
+  fetchContentMenu.mockImplementation(contentMenu);
   singlesRetry.mockReset();
   state.singlesError = null;
   state.singlesArriving = false;
@@ -438,13 +428,14 @@ describe("the Content overview", () => {
         id: "c2",
         name: "products",
         label: "Products",
-        admin: { sidebarGroup: "shop", order: 20 },
+        // Each group as the server answers it, a named slug included.
+        admin: { sidebarGroup: "shop", group: "Online shop", order: 20 },
       },
       {
         id: "c3",
         name: "case-studies",
         label: "Case Studies",
-        admin: { sidebarGroup: "marketing", order: 10 },
+        admin: { group: "Marketing", order: 10 },
       },
     ];
     state.caps = {
@@ -453,7 +444,6 @@ describe("the Content overview", () => {
       "case-studies": { canRead: true },
       homepage: { canRead: true },
     };
-    state.branding = { customGroups: [{ slug: "shop", name: "Online shop" }] };
     await draw("collections");
 
     // Each group's heading, in order: the groups as their first collection
@@ -557,9 +547,9 @@ describe("a reader of one kind alone", () => {
   });
 });
 
-describe("every collection, from every page", () => {
+describe("every collection, past a hundred", () => {
   it("lists collections past the first page, counts them and searches them", async () => {
-    // A hundred and thirty: the navigation's page holds a hundred.
+    // A hundred and thirty: more than the navigation's page of a hundred.
     state.collections = Array.from({ length: 130 }, (_, i) => ({
       id: `c${i}`,
       name: `c${String(i).padStart(3, "0")}`,
@@ -574,19 +564,15 @@ describe("every collection, from every page", () => {
 
     expect(namesIn("Collections")).toHaveLength(130);
     expect(screen.getByText("130 collections")).toBeInTheDocument();
-    // Both pages read, and no further.
-    expect(
-      fetchCollections.mock.calls.map(
-        ([params]) =>
-          (params as { pagination: { page: number } }).pagination.page
-      )
-    ).toEqual([0, 1]);
+    // One read answers them all: there are no pages to walk.
+    expect(fetchContentMenu).toHaveBeenCalledTimes(1);
 
-    // A collection only the second page holds is searched too.
-    await user.type(
-      screen.getByRole("searchbox", { name: "Search collections" }),
-      "Type 129"
+    // A collection past the first hundred is searched too. Pasted as one
+    // input, as typing it would filter all 130 rows once per letter.
+    await user.click(
+      screen.getByRole("searchbox", { name: "Search collections" })
     );
+    await user.paste("Type 129");
     expect(namesIn("Collections")).toEqual(["Type 129"]);
   });
 });
@@ -595,7 +581,7 @@ describe("a list that could not be read", () => {
   it("says the collections could not be loaded, offers to retry, and sends nowhere", async () => {
     // Only a Single is readable once the collections arrive, so taking the
     // failed list as "no collections" would send the reader to Singles.
-    fetchCollections.mockRejectedValue(new Error("offline"));
+    fetchContentMenu.mockRejectedValue(new Error("offline"));
     const user = userEvent.setup();
     const collections = await draw("collections");
 
@@ -604,10 +590,10 @@ describe("a list that could not be read", () => {
     expect(screen.queryByRole("table")).toBeNull();
     expect(replaceTo).not.toHaveBeenCalled();
 
-    const asked = fetchCollections.mock.calls.length;
+    const asked = fetchContentMenu.mock.calls.length;
     await user.click(screen.getByRole("button", { name: /try again/i }));
     await waitFor(() =>
-      expect(fetchCollections.mock.calls.length).toBeGreaterThan(asked)
+      expect(fetchContentMenu.mock.calls.length).toBeGreaterThan(asked)
     );
     collections.unmount();
 

@@ -207,6 +207,10 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   // A saved page around the view, as the admin draws it at that page's own
   // address.
   useDocumentIdentity: () => identity,
+  // The template's live address, read by the publish question: none here.
+  useDocumentValues: () => null,
+  useDocumentFieldsOfType: () => null,
+  usePublishPartsSection: () => undefined,
   navigateTo: vi.fn(),
   // Where the page's collection opens, as each case sets it.
   useDocumentOpensIn: () => null,
@@ -243,6 +247,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   // The session a header edited in place opens; none is opened here.
   useDocumentSession: () => closedDocumentSession(),
   // The header's controls the bar places; drawn by the admin, not here.
+  DocumentLanguages: () => null,
   DocumentSaveAndPublish: () => null,
   useDocumentLifeStage: () => null,
   useDocumentActions: () => null,

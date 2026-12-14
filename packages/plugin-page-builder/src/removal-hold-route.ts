@@ -210,7 +210,7 @@ function parsed(value: unknown, limits: DocumentLimits): HoldBody {
   const body = holdBody(limits).safeParse(value);
   if (!body.success) {
     throw invalid(
-      "Name the component, the fields and slots being removed, and the count confirmed."
+      "Name the component, the properties and slots being removed, and the count confirmed."
     );
   }
   return body.data;

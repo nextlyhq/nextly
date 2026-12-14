@@ -27,6 +27,9 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
   {
     add: ["@nextlyhq/plugin-seo"],
     build: [],
+    codemods: [],
+    // A report over the test's own folder: it changes nothing.
+    "codemods run": ["checked-server-calls"],
     "db:sync": [],
     events: [],
     "events abandon": [],
@@ -39,6 +42,8 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     "i18n:restore": ["--collection", "fl_posts"],
     init: [],
     media: [],
+    "media make-thumbnails": [],
+    "media move-uploads": [],
     "media orphans": [],
     "media reindex-usage": [],
     "media remove-sizes": [],
@@ -67,9 +72,13 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     "telemetry reset": [],
     "telemetry status": [],
     upgrade: [],
+    users: [],
+    "users create": ["--role", "admin"],
+    "users create-admin": [],
     "users:clear-plaintext-passwords": [],
     "users:create-admin": [],
     "webhooks:prune": [],
+    whoami: [],
     "workflow:move-stranded": [
       "--to",
       "draft",
@@ -145,7 +154,8 @@ export function commandPathOf(
 
 /**
  * Why `line`, the first a run of the command `path` names printed, is not the
- * one it declared, or `undefined` when it is: the `Database: …` line, its
+ * one it declared, or `undefined` when it is: the database line (`● local · …`,
+ * `● LIVE database …` or `● no database …`), its
  * start line, or, for a command that prints its own at once, any line but
  * Commander's refusal (the arguments never reached it). A parent that only
  * holds subcommands (`hasAction`) answers with its help.
@@ -166,9 +176,9 @@ export function wrongFirstLine(
   const first = declaredFirstLine(command);
   if (first === undefined) return "declares no first line";
   if (first.kind === "database") {
-    return line.startsWith("Database: ")
+    return /^● (local · |LIVE database |no database )/.test(line)
       ? undefined
-      : `expected the Database line, got: ${line}`;
+      : `expected the database line, got: ${line}`;
   }
   if (first.kind === "start") {
     return line === first.line

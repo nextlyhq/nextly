@@ -61,7 +61,8 @@ export function SystemFieldsRow({
         <button
           type="button"
           onClick={handleHide}
-          className="absolute top-1/2 -translate-y-1/2 right-2 text-xs text-muted-foreground hover:text-foreground hover-subtle-row px-1.5 py-0.5 rounded-sm cursor-pointer"
+          // At least 24px tall, the smallest pointer target the admin draws.
+          className="absolute top-1/2 -translate-y-1/2 right-2 inline-flex min-h-6 items-center text-xs text-muted-foreground hover:text-foreground hover-subtle-row px-1.5 rounded-sm cursor-pointer"
           title="Hide system fields. Re-enable from Settings."
         >
           Hide
@@ -92,7 +93,8 @@ function SystemChip({ name, type }: { name: string; type: string }) {
       className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md border border-dashed border-border bg-muted/30 text-xs text-muted-foreground cursor-default"
     >
       <span className="font-medium">{name}</span>
-      {type && <span className="opacity-60">{typeLabel}</span>}
+      {/* At the chip's own text colour: dimmed further it read below 4.5:1. */}
+      {type && <span>{typeLabel}</span>}
     </div>
   );
 }

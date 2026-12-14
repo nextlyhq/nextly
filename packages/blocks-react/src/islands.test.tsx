@@ -20,6 +20,7 @@ import { DEFAULT_LIMITS } from "@nextlyhq/blocks-engine";
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
 
 import { coreBlocks } from "./blocks";
+import { menu } from "./blocks/menu";
 import { createBlockResolver } from "./resolver";
 import { islandsFor } from "./styles";
 
@@ -363,15 +364,45 @@ describe("the limits a site sets", () => {
 });
 
 describe("the core block library", () => {
-  it("declares no islands, so a page of core blocks adds no JavaScript", () => {
+  it("declares one island, the Form's page post, so any other page of core blocks adds no JavaScript", () => {
     // The nightly Lighthouse budget measures the BYTES on a real page in a
     // real browser; this says which blocks would be responsible if that number
-    // ever moved, which the browser cannot.
+    // ever moved, which the browser cannot. The Form's is the small client
+    // part a form posting to its own page draws its answer with; it works
+    // without JavaScript too.
     const declared = (coreBlocks as AnyBlockDefinition[])
       .filter(block => block.island !== undefined)
       .map(block => block.name);
 
-    expect(declared).toEqual([]);
+    expect(declared).toEqual(["core/form"]);
+  });
+
+  it("has a Menu that declares no island, so a page with a Menu loads no script for it", () => {
+    // Asked of the Menu by name, as well as of the library: it is defined
+    // before it joins `coreBlocks`, and its dropdowns and phone menu are the
+    // browser's own popover and disclosure behaviour, with no script.
+    expect((menu as AnyBlockDefinition).island).toBeUndefined();
+    const menuPage: BlockDocument = {
+      formatVersion: 1,
+      kind: "page",
+      nodes: [
+        {
+          id: "m",
+          type: "core/menu",
+          version: 1,
+          props: { links: [{ id: "a", label: "About", href: "/about" }] },
+        },
+      ],
+    } as never;
+    expect(
+      islandsFor(
+        menuPage,
+        createBlockResolver([
+          ...(coreBlocks as AnyBlockDefinition[]),
+          menu as AnyBlockDefinition,
+        ])
+      )
+    ).toEqual({});
   });
 
   it("was actually reading the library, not an empty list", () => {

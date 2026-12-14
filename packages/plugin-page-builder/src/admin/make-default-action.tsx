@@ -22,6 +22,7 @@
  *
  * @module admin/make-default-action
  */
+import { headerAndFooterNamed } from "@nextlyhq/builder";
 import {
   registerRowAction,
   usePluginRoute,
@@ -88,7 +89,7 @@ interface MakeDefaultFlow {
 /** What a refusal says, past the route's own words where it gives none. */
 function refusalOf(error: unknown): string {
   if ((error as { status?: unknown } | null)?.status === 403) {
-    return "Making a header & footer set the site default needs the rights to manage the site's settings and to update and publish header & footer sets.";
+    return "Making a header & footer the site default needs the rights to manage the site's settings and to update and publish headers & footers.";
   }
   return error instanceof Error && error.message !== ""
     ? error.message
@@ -107,7 +108,9 @@ async function makeDefault(asked: MakeDefaultAsked): Promise<boolean> {
     toast.error(refusalOf(error));
     return false;
   }
-  toast.success(`${asked.title} is now the site default header & footer.`);
+  toast.success(
+    `${headerAndFooterNamed(asked.title)} is now the site default.`
+  );
   return true;
 }
 
@@ -135,10 +138,12 @@ async function publishThenMakeDefault(
     refusal => refusal.kind === "layout" && refusal.id === asked.id
   );
   if (own !== undefined) {
-    toast.error(`${asked.title} wasn't published: ${own.reason}`);
+    toast.error(
+      `${headerAndFooterNamed(asked.title)} wasn't published: ${own.reason}`
+    );
     return false;
   }
-  reportLeftUnpublished(result, readiness, "header & footer set");
+  reportLeftUnpublished(result, readiness, "header & footer");
   return makeDefault(asked);
 }
 
@@ -289,7 +294,7 @@ export function useMakeDefaultFlow(on: {
   const dialog = (
     <PublishOfferDialog
       readiness={question?.readiness ?? null}
-      subject="header & footer set"
+      subject="header & footer"
       onAnswer={choice => {
         question?.answer(choice);
         setQuestion(null);

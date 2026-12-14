@@ -209,6 +209,27 @@ export const COLUMN_FLOW_PROPERTY = "--nx-column-flow";
  */
 const ROW_LAYOUTS = new Set(["flex", "inline-flex"]);
 
+/**
+ * Whether a stored `display` lines a block's children up along one line, read
+ * as the compiler reads it: trimmed and in any case, since the stored value is
+ * accepted as written. The one reading of the question, so the renderer's
+ * "is this a row?" and the compiler's flags cannot disagree.
+ */
+export function displayLinesUp(display: string): boolean {
+  return ROW_LAYOUTS.has(display.trim().toLowerCase());
+}
+
+/**
+ * Whether a stored `flex-direction` runs as a column, read as the compiler
+ * reads it. `inherit` takes a direction no rule here can know, so it counts
+ * as a column: the inset is then never lost. The other keywords resolve to
+ * the initial `row`, since the property is not inherited.
+ */
+export function directionRunsAsColumn(direction: string): boolean {
+  const value = direction.trim().toLowerCase();
+  return value.startsWith("column") || value === "inherit";
+}
+
 /** The flag a block's own `display` sets on its children, if it sets one. */
 function itemFlag(declarations: readonly Declaration[]): Declaration[] {
   const flags: Declaration[] = [];
@@ -229,19 +250,15 @@ function itemFlag(declarations: readonly Declaration[]): Declaration[] {
     } else {
       flags.push({
         property: SIZED_ITEM_PROPERTY,
-        value: ROW_LAYOUTS.has(value) ? "1" : "0",
+        value: displayLinesUp(value) ? "1" : "0",
       });
     }
   }
   const direction = declarations.findLast(d => d.property === "flex-direction");
   if (direction !== undefined) {
-    // `inherit` takes a direction no rule here can know, so it is read as a
-    // column: the inset is then never lost. The other keywords resolve to
-    // the initial `row`.
-    const value = direction.value.trim().toLowerCase();
     flags.push({
       property: COLUMN_FLOW_PROPERTY,
-      value: value.startsWith("column") || value === "inherit" ? "1" : "0",
+      value: directionRunsAsColumn(direction.value) ? "1" : "0",
     });
   }
   return flags;

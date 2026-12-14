@@ -10,6 +10,7 @@ import {
   blockLabelFrom,
   patternRefusal,
   getBlock,
+  isInlineItemsProp,
   makeNode,
   composedRootTypes,
   readableDefinition,
@@ -37,7 +38,8 @@ import {
 } from "./inserter-types";
 
 /**
- * The props a block is placed with: its defaults, overlaid by its example.
+ * The props a block is placed with: its defaults, overlaid by its example,
+ * except a prop that names a placeholder, which starts empty.
  *
  * The one answer for "what a block starts as", for the inserter that places
  * it and for anything that must tell an author's own values from a block's
@@ -45,12 +47,26 @@ import {
  * owns its copy and cannot reach back into the definition.
  */
 function insertionProps(
-  definition: Pick<AnyBlockDefinition, "defaultProps" | "example">
+  definition: Pick<AnyBlockDefinition, "defaultProps" | "example" | "props">
 ): Record<string, unknown> {
-  return {
+  const defaults: Record<string, unknown> = {
     ...(definition.defaultProps ?? {}),
+  };
+  const placed: Record<string, unknown> = {
+    ...defaults,
     ...(definition.example?.props ?? {}),
   };
+  // A prop that names a placeholder starts empty, its placeholder drawn in
+  // its place on the canvas: the example's words for it would otherwise be
+  // saved as the author's own. A list of words starts with one empty item,
+  // so there is a line to type into.
+  for (const [name, schema] of Object.entries(definition.props ?? {})) {
+    if (typeof schema?.placeholder !== "string") continue;
+    if (isInlineItemsProp(schema)) placed[name] = [""];
+    else if (Object.hasOwn(defaults, name)) placed[name] = defaults[name];
+    else delete placed[name];
+  }
+  return placed;
 }
 
 /**
@@ -81,7 +97,10 @@ function variationProps(
  * tell an author's values from ones a block was placed with.
  */
 export function insertionPropSets(
-  definition: Pick<AnyBlockDefinition, "defaultProps" | "example" | "editor">
+  definition: Pick<
+    AnyBlockDefinition,
+    "defaultProps" | "example" | "editor" | "props"
+  >
 ): Record<string, unknown>[] {
   const base = insertionProps(definition);
   return [
@@ -136,7 +155,10 @@ export function catalogFrom(
     // every block already carries one and a third-party block gets this for
     // free. Defaults stay underneath it, because an example states what is
     // worth showing rather than every prop — `core/image` illustrates a `src`
-    // while its `loading: "lazy"` default still applies.
+    // while its `loading: "lazy"` default still applies. A prop that names a
+    // placeholder is the exception: the example's words for it would be saved
+    // as the author's own, so it starts empty and the canvas draws the
+    // placeholder in its place (`core/text` shows "Type text…").
     //
     // Spread rather than referenced, so the entry owns its copy and the clone
     // taken at insert time cannot reach back into the definition.

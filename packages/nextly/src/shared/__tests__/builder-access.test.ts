@@ -22,7 +22,7 @@ import {
 } from "../builder-refusal";
 
 const mockGetHandlerConfig = vi.fn();
-vi.mock("../../route-handler/auth-handler", () => ({
+vi.mock("../../route-handler/handler-config", () => ({
   getHandlerConfig: () => mockGetHandlerConfig(),
 }));
 
@@ -135,6 +135,12 @@ describe("isBuilderRoute", () => {
     ["POST", "/collections/schema/address-check"],
     ["POST", "/singles/schema/address-check"],
     ["POST", "/field-groups/schema/address-check"],
+    // A custom user field's definition is schema: each write changes a `user_ext` column or the
+    // definitions it is built from.
+    ["POST", "/user-fields"],
+    ["PATCH", "/user-fields/f1"],
+    ["DELETE", "/user-fields/f1"],
+    ["PATCH", "/user-fields/reorder"],
   ])("gates %s %s", (httpMethod, path) => {
     expect(classify(path, httpMethod)).toBe(true);
   });
@@ -157,6 +163,11 @@ describe("isBuilderRoute", () => {
     ["GET", "/field-groups/hero"],
     ["GET", "/users"],
     ["POST", "/users"],
+    // The user fields' definitions are read by every user form and profile, and a user's values
+    // in them are content.
+    ["GET", "/user-fields"],
+    ["GET", "/user-fields/f1"],
+    ["PATCH", "/users/u1"],
   ])("leaves %s %s open", (httpMethod, path) => {
     expect(classify(path, httpMethod)).toBe(false);
   });

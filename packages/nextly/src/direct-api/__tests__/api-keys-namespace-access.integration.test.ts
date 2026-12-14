@@ -126,7 +126,7 @@ describe.each(getConfiguredTestDialects())(
       t = await createTestNextly({
         ...(dialect === "sqlite" ? {} : { dialect }),
       });
-      trusted = new Nextly();
+      trusted = new Nextly({ overrideAccess: true });
       // What a real boot does before serving anything: the harness boots
       // without it, and the roles below are made of these permissions.
       const seeder = t.getService("permissionSeedService") as unknown as {

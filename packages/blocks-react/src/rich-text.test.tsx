@@ -93,6 +93,31 @@ describe("RichText", () => {
     expect(container.textContent).toContain("nowhere");
   });
 
+  it("renders an address the editor linked as a link, and one the author unlinked as its words", () => {
+    const { container } = render(
+      <RichText
+        value={doc([
+          {
+            type: "autolink",
+            url: "https://example.com/a",
+            children: [{ type: "text", text: "example.com/a" }],
+          },
+          {
+            type: "autolink",
+            url: "https://example.com/b",
+            isUnlinked: true,
+            children: [{ type: "text", text: "example.com/b" }],
+          },
+        ])}
+      />
+    );
+    expect(
+      container.querySelector('a[href="https://example.com/a"]')?.textContent
+    ).toBe("example.com/a");
+    expect(container.querySelectorAll("a")).toHaveLength(1);
+    expect(container.textContent).toContain("example.com/b");
+  });
+
   it("falls back to h2 for a heading whose tag is not one", () => {
     const { container } = render(
       <RichText
@@ -533,6 +558,35 @@ describe("RichText preserved node attributes", () => {
     // A type the engine refuses renders as text, not as an empty-class span.
     expect(container.querySelectorAll("span").length).toBe(1);
     expect(container.querySelector("pre > code")?.textContent).toBe("const x");
+  });
+
+  it("draws a code block's line breaks and tabs, as the editor stores them", () => {
+    // A code block holds a `linebreak` per line and a `tab` per tab: the
+    // editor's highlighter writes that shape, and Lexical's Markdown import
+    // does too from 0.54, where it used to keep one text with `\n` in it.
+    // `tab` has no view of its own; it carries its character in `text`, so it
+    // is drawn as that text. A renderer that dropped a leaf it has no view
+    // for would lose the indentation here.
+    const { container } = render(
+      <RichText
+        value={doc([
+          {
+            type: "code",
+            children: [
+              { type: "code-highlight", text: "if (x) {" },
+              { type: "linebreak" },
+              { type: "tab", text: "\t" },
+              { type: "code-highlight", text: "y();" },
+              { type: "linebreak" },
+              { type: "code-highlight", text: "}" },
+            ],
+          },
+        ])}
+      />
+    );
+    const code = container.querySelector("pre > code");
+    expect(code?.querySelectorAll("br")).toHaveLength(2);
+    expect(code?.textContent).toBe("if (x) {\ty();}");
   });
 });
 

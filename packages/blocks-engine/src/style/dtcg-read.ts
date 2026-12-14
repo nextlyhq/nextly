@@ -8,6 +8,7 @@
 import type { ValidationIssue } from "../validation";
 
 import type { TokenKind } from "./catalog-types";
+import { codeNameOf } from "./colour-text";
 import {
   DTCG_TYPE,
   type DtcgNode,
@@ -21,7 +22,9 @@ import {
 } from "./dtcg-format";
 import {
   authoredDescription,
+  colourRefusal,
   kindRefusal,
+  nameRefusal,
   reportOverridden,
   reportUnreadMembers,
   statedLabelOf,
@@ -33,6 +36,8 @@ import {
   MAX_TOKEN_NAME_LENGTH,
   MAX_TOKEN_NAME_SEGMENTS,
   type SiteToken,
+  tokenDisplayLabel,
+  tokenLabelIssue,
   tokenNamingProblem,
 } from "./site-tokens";
 
@@ -112,6 +117,41 @@ function isFluidSizes(
 }
 
 /**
+ * The name a file wrote for a token, kept as its label where the code name
+ * made from it differs: "Yellow 50" for `yellow-50`, never `blue-900` for
+ * itself. Nothing where it couldn't be shown as a label.
+ */
+function writtenLabelOf(
+  path: readonly string[],
+  coded: readonly string[]
+): string | undefined {
+  const last = path.length - 1;
+  const written = path[last]?.trim();
+  if (written === undefined || written === coded[last]) return undefined;
+  return tokenLabelIssue(written) === undefined ? written : undefined;
+}
+
+/**
+ * Top-level group names that say what a file's values are rather than how
+ * an author grouped them: a file from this site, or from Figma, puts every
+ * color under `color`, and that is not a group of the kit.
+ */
+const VALUE_TYPE_GROUPS = new Set(["color", "colour", "colors", "colours"]);
+
+/**
+ * The color group a file puts a color in: its top-level group, as written.
+ * Nothing for a color at the file's root, under a group that only says the
+ * values are colors, or under one no stored group could be called.
+ */
+function fileGroupOf(path: readonly string[]): string | undefined {
+  if (path.length < 2) return undefined;
+  const top = path[0]?.trim() ?? "";
+  if (top === "" || VALUE_TYPE_GROUPS.has(top.toLowerCase())) return undefined;
+  // Only a name a stored group may have: the color is asked about otherwise.
+  return tokenLabelIssue(top) === undefined ? top : undefined;
+}
+
+/**
  * Whether a string names a token or a group: not blank, not reserved, and free
  * of what a name may not contain.
  *
@@ -149,6 +189,7 @@ export function read(
   issues: ValidationIssue[]
 ): void {
   const groupType = statedType(node) ?? inherited;
+  const first = tokens.length;
 
   for (const [key, child] of Object.entries(node)) {
     const here = [...path, key];
@@ -171,7 +212,10 @@ export function read(
 
     if (isTokenNode(child)) {
       const token = readToken(child, here, groupType, issues);
-      if (token !== undefined) tokens.push(token);
+      if (token !== undefined) {
+        tokens.push(token);
+        if (WRITTEN_LABELS.has(token)) WRITTEN_PATHS.set(token, here);
+      }
       continue;
     }
     // Bounded BEFORE descending. A group path becomes a token's dot-separated
@@ -190,6 +234,48 @@ export function read(
     }
     read(child, here, groupType, tokens, issues);
   }
+  if (path.length === 0) distinctWrittenLabels(tokens, first);
+}
+
+/**
+ * The tokens whose label is the last part of the name the file wrote, and
+ * the written name each was read under, so a label two of them share can be
+ * told apart once the whole file is read.
+ */
+const WRITTEN_LABELS = new WeakSet<SiteToken>();
+const WRITTEN_PATHS = new WeakMap<SiteToken, readonly string[]>();
+
+/**
+ * A file's written labels made distinct: where two share one ("Light" under
+ * Primary and under Secondary), each takes its whole written path ("Primary
+ * Light"). Two variables named alike can't be told apart in the panel, and
+ * an import giving two the same name is refused, so the file would not
+ * import at all. A label the file states in this site's own data is kept.
+ */
+function distinctWrittenLabels(tokens: SiteToken[], from: number): void {
+  const shared = writtenLabelCounts(tokens.slice(from));
+  for (let at = from; at < tokens.length; at += 1) {
+    const token = tokens[at];
+    const path = token === undefined ? undefined : WRITTEN_PATHS.get(token);
+    if (token === undefined || path === undefined) continue;
+    if ((shared.get(tokenDisplayLabel(token).toLowerCase()) ?? 0) < 2) continue;
+    const label = path.map(part => part.trim()).join(" ");
+    if (tokenLabelIssue(label) === undefined) tokens[at] = { ...token, label };
+  }
+}
+
+/**
+ * How many of the tokens show each name, case aside: a written label, or the
+ * name any other shows, made from its code name where it states none. Only a
+ * written label is changed, but one it shares with any of them counts.
+ */
+function writtenLabelCounts(tokens: readonly SiteToken[]): Map<string, number> {
+  const count = new Map<string, number>();
+  for (const token of tokens) {
+    const key = tokenDisplayLabel(token).toLowerCase();
+    count.set(key, (count.get(key) ?? 0) + 1);
+  }
+  return count;
 }
 
 /**
@@ -438,11 +524,21 @@ export function readToken(
   // WRITTEN under depends on the id below, which has not been read yet — and a
   // file may legitimately carry a long label for a token whose stated id is
   // short. The cap is applied once the identity is known.
-  if (!isAuthorableTokenName(name)) {
-    return refuse(
-      issue(`"${name}" is not a usable token name, so it was skipped.`)
-    );
+  //
+  // A name as people write one, "Yellow 50" under "Brand", gets a code name
+  // made from it by the rule a new variable's code name follows, and keeps
+  // its last part as written for its label. A part already usable stays as
+  // it is, so a file that imported before still names the same variables.
+  const coded = path.map(part =>
+    isAuthorableTokenName(part) ? part : codeNameOf(part)
+  );
+  const blank = coded.findIndex(part => part === "");
+  if (blank !== -1) {
+    const colour = (statedType(node) ?? inherited) === "color";
+    return refuse(issue(nameRefusal(path, path[blank] ?? "", colour)));
   }
+  const codeName = coded.join(".");
+  const written = writtenLabelOf(path, coded);
 
   const declared = statedExtensions(node);
   const extensions = declared === undefined ? {} : { ...declared };
@@ -487,16 +583,17 @@ export function readToken(
   // A stated id equal to the name says exactly what an absent one says, so it
   // is normalised away — `id === undefined` then means one thing everywhere in
   // the model rather than two spellings of it.
-  const id = stated === name ? undefined : stated;
+  const id = stated === codeName ? undefined : stated;
 
-  const label = statedLabelOf(own, name, issues);
+  const statedLabel = statedLabelOf(own, name, issues);
+  const label = statedLabel ?? written;
   const shown = statedShown(own, name, issues);
 
   // The cap, now that the identity is settled. Held here rather than on either
   // field alone because the identity is what a stylesheet is written under: a
   // token whose stated id is short imports normally however long its label, and
   // one with no id is capped by that label because the label IS the identity.
-  const naming = tokenNamingProblem({ name, id });
+  const naming = tokenNamingProblem({ name: codeName, id });
   if (naming !== undefined) {
     return refuse(
       issue(
@@ -530,17 +627,30 @@ export function readToken(
     // a token, so a token refused afterwards never reports how it was read.
     for (const line of [typeUnread(node, name, groupType), ...decided])
       if (line !== undefined) issues.push(issue(line));
-    return {
+    // A color from another tool's file sits in the group its file puts it
+    // in. This site's own file states a color's group where it has one, so
+    // there the absence of one is kept.
+    const group =
+      shown.group ??
+      (kind === "color" && own === undefined ? fileGroupOf(path) : undefined);
+    const token: SiteToken = {
       ...(id !== undefined ? { id } : {}),
-      name,
+      name: codeName,
       ...(label !== undefined ? { label } : {}),
       kind,
       values,
       ...(description !== undefined ? { description } : {}),
       ...shown,
+      ...(group === undefined ? {} : { group }),
       ...(carried !== undefined ? { extensions: carried } : {}),
       ...(unread !== undefined ? { unreadExtension: unread } : {}),
     };
+    // Noted so a label the file wrote, shared with another, can be made
+    // distinct once the whole file is read.
+    if (statedLabel === undefined && written !== undefined) {
+      WRITTEN_LABELS.add(token);
+    }
+    return token;
   };
 
   // The exact CSS this system wrote, when the file came from here. Read field
@@ -575,8 +685,13 @@ export function readToken(
 
   const light = fromDtcgValue(node.$value, kind);
   if (light === undefined) {
+    // A color says what would work, as a pasted color line does.
     return refuse(
-      issue(`"${name}" has a value that could not be read, so it was skipped.`)
+      issue(
+        kind === "color"
+          ? colourRefusal(path, node.$value)
+          : `"${name}" has a value that could not be read, so it was skipped.`
+      )
     );
   }
 

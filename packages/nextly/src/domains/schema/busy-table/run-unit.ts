@@ -36,6 +36,7 @@ import {
   assertSchemaLockHeld,
   schemaLockConfirmedUntil,
 } from "../pipeline/schema-lock";
+import { assertSaveHoldKept } from "../pipeline/save-hold-check";
 
 import type { BusyTableBounds } from "./bounds";
 import { endedWaiting } from "./ended-waiting";
@@ -86,18 +87,25 @@ export interface BusyTableRun {
    * (`StatementTryBound.beforeResume`). Absent, a resumed try runs as it always has.
    */
   readonly beforeResume?: (db: unknown) => Promise<void>;
+  /**
+   * Run on MySQL where a schema statement's implicit commit ended the transaction and it opens
+   * again for the statements after it, before the next of them (`StatementTryBound.reopened`): a
+   * row lock `before` took is taken again there. Absent, nothing runs.
+   */
+  readonly reopened?: (db: unknown) => Promise<void>;
 }
 
-/** The run's `before`, `settled` and `beforeResume` that it gives, for each try's bound. */
+/** The run's hooks around each try (`before`, `settled`, `beforeResume`, `reopened`). */
 function tryHoldOf(
   run: BusyTableRun
-): Pick<BusyTableRun, "before" | "settled" | "beforeResume"> {
+): Pick<BusyTableRun, "before" | "settled" | "beforeResume" | "reopened"> {
   return {
     ...(run.before === undefined ? {} : { before: run.before }),
     ...(run.settled === undefined ? {} : { settled: run.settled }),
     ...(run.beforeResume === undefined
       ? {}
       : { beforeResume: run.beforeResume }),
+    ...(run.reopened === undefined ? {} : { reopened: run.reopened }),
   };
 }
 
@@ -510,7 +518,11 @@ export async function runUnitInTries(
             settle: async () => {
               await watchdog.stop();
             },
-            beforeStatement: () => watchdog.idle(),
+            beforeStatement: async () => {
+              await watchdog.idle();
+              // Not past the last statement: what follows it records what ran.
+              if (reached < statements.length) await assertSaveHoldKept();
+            },
             onSend: index => {
               sentIndex = index;
             },

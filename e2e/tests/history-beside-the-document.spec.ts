@@ -11,6 +11,7 @@ import { expect, type Page } from "@playwright/test";
 
 import { test } from "./support/test";
 import { gotoAdmin } from "./support/admin";
+import { saveFromBar } from "./support/document-bar";
 
 const excerpt = (page: Page) =>
   page.locator("main").getByRole("textbox", { name: "Excerpt", exact: true });
@@ -22,7 +23,7 @@ async function savedPost(page: Page): Promise<void> {
   await gotoAdmin(page, "/collections/posts/create");
   await page.getByRole("textbox", { name: "Title", exact: true }).fill(title);
   await excerpt(page).fill(`saved excerpt ${stamp}`);
-  await page.getByRole("button", { name: /save draft/i }).click();
+  await saveFromBar(page);
   // The first save stays on the new post, at its own address.
   await page.waitForURL(/\/collections\/posts\/(?!create$)[^/]+$/, {
     timeout: 30_000,
@@ -92,7 +93,7 @@ test.describe("history beside the document", () => {
     await expect(excerpt(page)).toHaveValue("words not saved yet");
   });
 
-  test("opens as a page on a phone, from the document's menu, keeping the place", async ({
+  test("opens as a page on a phone, from its button in the bar, keeping the place", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -104,8 +105,9 @@ test.describe("history beside the document", () => {
     await expect.poll(() => editorScroll(page)).toBeGreaterThan(0);
     const before = await editorScroll(page);
 
-    await page.getByRole("button", { name: "More actions" }).click();
-    await page.getByRole("menuitem", { name: "History", exact: true }).click();
+    // History stays a button on a phone, its word read out beside its icon,
+    // rather than a row of the document's menu.
+    await page.getByRole("button", { name: "History", exact: true }).click();
     await expect(panel(page)).toBeVisible({ timeout: 30_000 });
 
     // A page: the panel takes the whole width of the screen.
@@ -125,8 +127,9 @@ test.describe("history beside the document", () => {
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await savedPost(page);
-    await page.getByRole("button", { name: "More actions" }).click();
-    await page.getByRole("menuitem", { name: "History", exact: true }).click();
+    // History stays a button on a phone, its word read out beside its icon,
+    // rather than a row of the document's menu.
+    await page.getByRole("button", { name: "History", exact: true }).click();
     await expect(panel(page)).toBeVisible({ timeout: 30_000 });
 
     await panel(page)

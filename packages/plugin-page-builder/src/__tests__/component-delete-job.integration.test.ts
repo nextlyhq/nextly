@@ -1546,7 +1546,7 @@ describe.each(getConfiguredTestDialects())(
           | { error?: { message?: string } }
           | undefined;
         expect(refusal?.error?.message).toContain(
-          'the header & footer set "Racing" uses it'
+          'the header & footer "Racing" uses it'
         );
         expect(await exists(t, cardId)).toBe(true);
         expect(await layoutsNaming(t, cardId)).toEqual(["Racing"]);

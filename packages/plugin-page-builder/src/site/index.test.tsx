@@ -20,15 +20,6 @@ import { SITE_CODE_SLUG } from "../site-code/storage";
 let draft = false;
 /** Whether the page is drawn outside a request, where Next has no draft mode. */
 let noRequest = false;
-vi.mock("next/headers", () => ({
-  draftMode: async () => {
-    // As Next answers a call made where no request is in hand.
-    if (noRequest) {
-      throw new Error("`draftMode` was called outside a request scope.");
-    }
-    return { isEnabled: draft };
-  },
-}));
 
 /** What the stand-ins for Nextly's cache record, and what they answer. */
 const runtime = {
@@ -60,10 +51,17 @@ vi.mock("nextly/runtime", async importOriginal => {
 /** The stored site code document the stand-in Nextly answers with. */
 let storedDocument: unknown = null;
 const findSingle = vi.fn(async () => storedDocument);
-vi.mock("@nextlyhq/plugin-sdk", async importOriginal => ({
-  ...(await importOriginal<typeof import("@nextlyhq/plugin-sdk")>()),
-  getCachedNextly: async () => ({ findSingle }),
-}));
+vi.mock("@nextlyhq/plugin-sdk", async importOriginal => {
+  const actual = await importOriginal<typeof import("@nextlyhq/plugin-sdk")>();
+  return {
+    ...actual,
+    getCachedNextly: async () => ({ findSingle }),
+    // A draft-mode request is stood in for. Otherwise core answers, against
+    // the installed Next.js, which has no request in hand here.
+    isDraftModeRequest: async () =>
+      draft && !noRequest ? true : actual.isDraftModeRequest(),
+  };
+});
 
 const { PageCode, SiteCode } = await import("./index");
 const { nextlySingleTags } = await import("nextly/runtime");

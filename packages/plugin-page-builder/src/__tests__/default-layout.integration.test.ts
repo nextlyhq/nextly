@@ -55,7 +55,6 @@ import {
 import { KEPT_AS_DEFAULT } from "../layout-removal/words";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
-import { settleDefaultLayout } from "./settle-default-layout";
 
 const SLUGS = {
   layouts: LAYOUTS_SLUG,
@@ -136,12 +135,9 @@ describe.each(getConfiguredTestDialects())(
         // `manage-page-builder-site` beside the collections' grants.
         seedPublic: true,
       });
-      // The boot starts its own seed without awaiting it (`onReady` runs
-      // before the Direct API serves). It is waited out and the default then
-      // settled (`settleDefaultLayout`), so every case begins from the
-      // settled seed rather than racing it.
-      const t = current;
-      await settleDefaultLayout(() => ensure(t));
+      // The boot waited for its own seed, so the default is settled here
+      // and every case begins from it rather than racing it.
+      await ensure(current);
       return current;
     }
 
@@ -590,7 +586,9 @@ describe.each(getConfiguredTestDialects())(
           })
         );
 
-        expect(messageOf(error)).toContain("Choose another default first");
+        expect(messageOf(error)).toContain(
+          "Make another header & footer the default before deleting it."
+        );
         expect((await rowOf(t, id)).status).toBe("published");
       });
 
@@ -608,7 +606,9 @@ describe.each(getConfiguredTestDialects())(
           })
         );
 
-        expect(messageOf(error)).toContain("Choose another default first");
+        expect(messageOf(error)).toContain(
+          "Make another header & footer the default before unpublishing it."
+        );
         expect((await rowOf(t, id)).status).toBe("published");
       });
 
@@ -785,7 +785,7 @@ describe.each(getConfiguredTestDialects())(
      */
     describe("batch writes inside a transaction", () => {
       const ONE_AT_A_TIME =
-        "delete or unpublish header & footer sets one at a time";
+        "delete or unpublish headers & footers one at a time";
 
       it("refuses a batch delete of the default and changes nothing", async () => {
         const t = await boot();

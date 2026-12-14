@@ -3,7 +3,8 @@
 /**
  * The control that chooses which interaction state the Style tab edits: a
  * compact menu named "State" on the bar's second line, as the editor mock
- * draws it ("State: Normal ⌄"), its items the four states.
+ * draws it ("State: Normal ⌄"), its items the states the block offers: four,
+ * and Disabled too on a block that can be disabled.
  *
  * **At the top of the Style tab, not in the canvas chrome.** A breakpoint is a
  * fact about the whole page and belongs beside the canvas it resizes; a state
@@ -25,7 +26,9 @@
  */
 
 import {
+  type BlockDocument,
   type BreakpointSet,
+  getBlock,
   type NodeStyles,
   STYLE_STATES,
   type StyleState,
@@ -40,6 +43,7 @@ import { Check, ChevronDown } from "lucide-react";
 import * as React from "react";
 
 import { stateHasOwnValues } from "../../styles/style-values";
+import { selectedBlock } from "../inspector";
 
 /**
  * What each state is CALLED, in this product's vocabulary.
@@ -59,9 +63,13 @@ const STATE_LABELS: Readonly<Record<StyleState, string>> = {
   hover: "Hover",
   focus: "Focus",
   active: "Pressed",
+  disabled: "Disabled",
 };
 
-/** A state's name in this product's words: Normal, Hover, Focus, Pressed. */
+/**
+ * A state's name in this product's words: Normal, Hover, Focus, Pressed,
+ * Disabled.
+ */
 export function stateLabel(state: StyleState): string {
   return STATE_LABELS[state];
 }
@@ -78,7 +86,43 @@ const STATE_HINTS: Readonly<Record<StyleState, string>> = {
   hover: "while the pointer is over it",
   focus: "while it has keyboard focus",
   active: "while it is being pressed",
+  disabled: "while it can't be pressed",
 };
+
+/**
+ * The states the menu offers for a block of `blockType`: every state but
+ * Disabled, and Disabled too where the block's definition says it may be
+ * disabled (a Button). Nothing else can match `:disabled`, so a Box offered
+ * it would store rules no visitor ever sees, which saving then refuses.
+ * Without a block type (a shared style, which any block may wear), four.
+ * A style's sample draws its tiles from the same list.
+ */
+export function offeredStates(
+  blockType: string | undefined
+): readonly StyleState[] {
+  const mayBeDisabled =
+    blockType !== undefined && getBlock(blockType)?.mayBeDisabled === true;
+  return mayBeDisabled
+    ? STYLE_STATES
+    : STYLE_STATES.filter(state => state !== "disabled");
+}
+
+/**
+ * Whether the selected block offers `state`, so a host keeping the state an
+ * author chose across selections shows Normal on a block that doesn't offer
+ * it (Disabled, chosen on a Button, then a Box is selected) instead of
+ * writing values there that saving refuses. Nothing selected offers only
+ * Normal.
+ */
+export function stateOfferedAt(
+  document: BlockDocument,
+  selectedId: string | null,
+  state: StyleState
+): boolean {
+  if (state === "base") return true;
+  const selected = selectedBlock(document, selectedId);
+  return offeredStates(selected?.node.type).includes(state);
+}
 
 /**
  * Props for StateSwitcher.
@@ -105,6 +149,11 @@ export interface StateSwitcherProps {
    * sends an author looking for an appearance nobody can see.
    */
   breakpoints?: BreakpointSet | undefined;
+  /**
+   * The block type whose look is edited, which decides whether Disabled is
+   * offered ({@link offeredStates}). Absent for a shared style.
+   */
+  blockType?: string | undefined;
 }
 
 export function StateSwitcher({
@@ -112,7 +161,9 @@ export function StateSwitcher({
   onSelect,
   styles,
   breakpoints,
+  blockType,
 }: StateSwitcherProps): React.JSX.Element {
+  const states = offeredStates(blockType);
   /*
    * Not marked on `base`. It carries values on almost every block, so a dot
    * there is on permanently and says nothing, and a marker that is always lit
@@ -123,9 +174,7 @@ export function StateSwitcher({
     option !== "base" && stateHasOwnValues(styles, option, breakpoints);
   // The states with values that the canvas is NOT showing, which the trigger
   // names so a hidden state stays discoverable with the menu closed.
-  const elsewhere = STYLE_STATES.filter(
-    option => option !== state && marked(option)
-  );
+  const elsewhere = states.filter(option => option !== state && marked(option));
   const triggerName = [
     `State: ${STATE_LABELS[state]}`,
     ...elsewhere.map(option => `${STATE_LABELS[option]} has values`),
@@ -147,10 +196,10 @@ export function StateSwitcher({
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" collisionPadding={8}>
-          {STYLE_STATES.map(option => (
+          {states.map(option => (
             <DropdownMenuItem
               key={option}
-              // One choice of four: a radio item, its choice marked with a
+              // One choice of several: a radio item, its choice marked with a
               // tick, which cannot be mistaken for the "has values" dot.
               role="menuitemradio"
               aria-checked={option === state}
@@ -235,7 +284,7 @@ export interface StyleStateFieldProps {
    * handed a styles-shaped prop has to know that much itself, and every caller
    * then knows it separately.
    */
-  node?: { styles?: NodeStyles } | null | undefined;
+  node?: { styles?: NodeStyles; type?: string } | null | undefined;
   /** The site's breakpoints, so a marker counts only tiers the sheet has. */
   breakpoints?: BreakpointSet | undefined;
 }
@@ -260,6 +309,13 @@ export function StyleStateField({
   node,
   breakpoints,
 }: StyleStateFieldProps): React.JSX.Element | null {
+  // A state what is edited doesn't offer (Disabled, kept from a Button, once
+  // the bar edits a shared style instead) goes back to Normal, so no value
+  // is written where saving refuses it.
+  const offered = offeredStates(node?.type).includes(state);
+  React.useEffect(() => {
+    if (!offered) onSelect?.("base");
+  }, [offered, onSelect]);
   if (onSelect === undefined) return null;
   return (
     <span className="nx-inspector__state">
@@ -268,6 +324,9 @@ export function StyleStateField({
         onSelect={onSelect}
         styles={node?.styles}
         breakpoints={breakpoints}
+        // A block's type, or a block style's, decides whether Disabled is
+        // offered; a shared style has none.
+        blockType={node?.type}
       />
     </span>
   );

@@ -75,7 +75,7 @@ const tab = (dialog: Locator, name: string): Locator =>
   dialog.getByRole("tab", { name, exact: true });
 
 test.describe("Page settings", () => {
-  test("is one row of tabs titled by the page, with Site settings apart, and the site's own field on Fields", async ({
+  test("is one row of tabs titled by the page, with Site settings apart, and the site's own field on More details", async ({
     page,
   }) => {
     const id = await seedPage(page, "Tab row");
@@ -88,7 +88,7 @@ test.describe("Page settings", () => {
     // One row: General first, then Fields, then what plugins add.
     await expect(dialog.getByRole("tablist")).toHaveCount(1);
     const names = await dialog.getByRole("tab").allTextContents();
-    expect(names.slice(0, 2)).toEqual(["General", "Fields"]);
+    expect(names.slice(0, 2)).toEqual(["General", "More details"]);
     // Apart from the tabs, for a manager.
     const site = dialog.getByRole("button", { name: "Site settings" });
     await expect(site).toBeVisible();
@@ -121,17 +121,17 @@ test.describe("Page settings", () => {
 
     // Fields: the fixture's Summary, which the builder knows nothing of, and
     // the title not repeated.
-    await tab(dialog, "Fields").click();
+    await tab(dialog, "More details").click();
     await expect(
       dialog.getByRole("textbox", { name: "Summary" })
     ).toBeVisible();
     await expect(
       dialog
-        .getByRole("tabpanel", { name: "Fields" })
+        .getByRole("tabpanel", { name: "More details" })
         .getByRole("textbox", { name: "Title", exact: true })
     ).toHaveCount(0);
     await expect(
-      dialog.getByRole("button", { name: "Open as form" })
+      dialog.getByRole("button", { name: "Open in the content editor" })
     ).toBeVisible();
     await expectNoAxeViolations(page);
 
@@ -168,8 +168,8 @@ test.describe("Page settings", () => {
 
     await tab(dialog, "General").focus();
     await page.keyboard.press("ArrowRight");
-    await expect(tab(dialog, "Fields")).toBeFocused();
-    await expect(tab(dialog, "Fields")).toHaveAttribute(
+    await expect(tab(dialog, "More details")).toBeFocused();
+    await expect(tab(dialog, "More details")).toHaveAttribute(
       "aria-selected",
       "true"
     );
@@ -177,13 +177,13 @@ test.describe("Page settings", () => {
     await expect(tab(dialog, "General")).toBeFocused();
   });
 
-  test("never saves on Enter in a Fields field, and closing keeps the change unsaved and returns focus", async ({
+  test("never saves on Enter in a More details field, and closing keeps the change unsaved and returns focus", async ({
     page,
   }) => {
     const id = await seedPage(page, "Enter kept");
     await openBuilder(page, id);
     const dialog = await openSettings(page);
-    await tab(dialog, "Fields").click();
+    await tab(dialog, "More details").click();
 
     let wrote = false;
     page.on("request", request => {
@@ -214,19 +214,19 @@ test.describe("Page settings", () => {
 
     // Opened again, the change is still there, unsaved.
     await railSettings(page).click();
-    await tab(pageSettings(page), "Fields").click();
+    await tab(pageSettings(page), "More details").click();
     await expect(
       pageSettings(page).getByRole("textbox", { name: "Summary" })
     ).toHaveValue("Fixed quotes for every survey.");
   });
 
-  test("offers Show me for a field a Publish refused, opening Fields with it focused", async ({
+  test("offers Show me for a field a Publish refused, opening More details with it focused", async ({
     page,
   }) => {
     const id = await seedPage(page, "Show me");
     await openBuilder(page, id);
     const dialog = await openSettings(page);
-    await tab(dialog, "Fields").click();
+    await tab(dialog, "More details").click();
     await dialog.getByRole("textbox", { name: "Summary" }).fill("<b>Big</b>");
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
@@ -241,7 +241,7 @@ test.describe("Page settings", () => {
     await showMe.click();
 
     await expect(pageSettings(page)).toBeVisible();
-    await expect(tab(pageSettings(page), "Fields")).toHaveAttribute(
+    await expect(tab(pageSettings(page), "More details")).toHaveAttribute(
       "aria-selected",
       "true"
     );

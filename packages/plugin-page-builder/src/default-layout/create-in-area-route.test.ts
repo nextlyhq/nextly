@@ -13,6 +13,7 @@ import {
   starterComponentData,
   type CreateInAreaWrites,
 } from "./create-in-area-route";
+import { starterDocument } from "./starter-documents";
 
 const MAIN = {
   id: "main",
@@ -190,17 +191,41 @@ describe("creating a header for the default's empty area", () => {
   });
 
   it("writes the starter document under the component store's own field", () => {
-    const data = starterComponentData("header", {
-      title: "Header",
-      slug: "header",
-      field: "body",
-      pagesSlug: "pages",
-    });
+    const data = starterComponentData(
+      "header",
+      { title: "Header", slug: "header", field: "body", pagesSlug: "pages" },
+      []
+    );
     expect(Object.keys(data).sort()).toEqual(
       ["area", "body", "slug", "status", "title"].sort()
     );
     expect(data).toMatchObject({ area: "header", status: "published" });
     expect((data.body as { kind?: string }).kind).toBe("component");
+  });
+
+  it("makes the header a new site's seed makes: its page links one Menu holding the pages given, by reference", () => {
+    const names = {
+      title: "Header",
+      slug: "header",
+      field: "content",
+      pagesSlug: "site-pages",
+    };
+    const pageIds = ["p1", "p2", "p3"];
+    const data = starterComponentData("header", names, pageIds);
+    // One design: the seed's own builder, not a copy of it.
+    expect(data.content).toEqual(
+      starterDocument("header", "site-pages", pageIds)
+    );
+    const types = JSON.stringify(data.content).match(/"core\/[a-z-]+"/g);
+    expect(types).toContain('"core/menu"');
+    expect(types).not.toContain('"core/collection-loop"');
+    // No pages: the Menu asks the builder for samples and stores no links.
+    const empty = JSON.stringify(
+      starterComponentData("header", names, []).content
+    );
+    expect(empty).toContain(
+      '"type":"core/menu","version":1,"props":{"samplesWhenEmpty":true}'
+    );
   });
 
   it("removes the header it created when the default refuses it", async () => {

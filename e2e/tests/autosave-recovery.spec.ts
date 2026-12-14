@@ -22,6 +22,7 @@ import { expect, type Page } from "@playwright/test";
 import { test } from "./support/test";
 import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
+import { saveFromBar } from "./support/document-bar";
 
 // Shares state with other specs; see support/locks.ts for what each lock guards.
 test.describe.configure({ lock: [LOCK.siteSettings] });
@@ -51,7 +52,7 @@ async function createSavedPost(page: Page, title: string): Promise<string> {
   await // `exact`, because Playwright matches an accessible name as a SUBSTRING by
   // default and this form also has a "Meta Title".
   page.getByRole("textbox", { name: "Title", exact: true }).fill(title);
-  await page.getByRole("button", { name: /save draft/i }).click();
+  await saveFromBar(page);
 
   // The first save stays on the new entry, replacing the create address with
   // the entry's own, which is also the signal that an id now exists. Waiting
@@ -243,8 +244,17 @@ test("offers nothing after the work has actually been saved", async ({
     .fill("typed, then saved for real");
   expect((await written).status()).toBeLessThan(400);
 
-  // The real save. This is what must supersede the recovery point.
-  await page.getByRole("button", { name: /save/i }).first().click();
+  // The real save. This is what must supersede the recovery point. Made as
+  // an author makes it: the bar's main button, or its menu's Save where
+  // Publish leads, and waited for, so the reload below follows the save.
+  const saved = page.waitForResponse(
+    r =>
+      /\/admin\/api\/collections\/posts\/entries\//.test(r.url()) &&
+      r.request().method() === "PATCH",
+    { timeout: 30_000 }
+  );
+  await saveFromBar(page);
+  expect((await saved).status()).toBeLessThan(400);
   await expect(page.locator("main")).toBeVisible({ timeout: 30_000 });
 
   await page.reload();

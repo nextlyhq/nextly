@@ -6,18 +6,20 @@
  * names as seen.
  *
  * Each question is the one every step asks, asked of the page together:
- * - where a part stands is `partStage`, from its review state, its liveness (the versions
+ * - where a part stands is `partPlacement`, from its review state, its liveness (the versions
  *   domain's `partLiveCondition`) and its pending draft (`pendingPartsOf`);
  * - whom it waits for is `partWaitsDecider`, named once for the page (`nameWaits`);
  * - its version is the document's revision and its languages' counters, spelled for the part's
- *   language as a read of that part spells it (`documentVersionOn`'s languages).
+ *   language as a read of that part spells it (`documentVersionOn`'s languages);
+ * - a stage the workflow no longer has is named as the review read names it (`partPlacement`);
+ * - its last move is the review read's (`readLatestMoves`), its kind, time and stage moved into
+ *   alone: what a list draws a stage's kind from, a request for changes included.
  *
  * So the statements a page costs do not grow with its rows: the review states, the pending drafts,
- * the main rows (their revision and each part's liveness together), the translation counters and
- * the names, each read once per 500 rows.
+ * the main rows (their revision and each part's liveness together), the translation counters, the
+ * last moves and the names, each read once per 500 rows.
  *
  * @module domains/workflows/row-review-states
- * @experimental
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { sql, type SQL } from "drizzle-orm";
@@ -38,7 +40,9 @@ import {
 } from "../versions/part-liveness";
 import { VersionsRepository } from "../versions/versions-repository";
 
-import { entityOf, partStage, pendingPartsOf } from "./implicit-stage";
+import { isReviewStage } from "./define-workflow";
+import { entityOf, partPlacement, pendingPartsOf } from "./implicit-stage";
+import { rowLastMovesOf, type RowLastMove } from "./last-moves";
 import { documentTableOn } from "./part-versions";
 import {
   nameWaits,
@@ -55,12 +59,14 @@ import {
 } from "./review-state-repository";
 import {
   readStagePresentation,
+  removedStageShown,
+  type RemovedStage,
   type StagePresentation,
 } from "./stage-presentation";
 import { allowsPublish } from "./steps";
 import type { Workflow } from "./types";
 
-/** One part of a listed document, where it stands. @experimental */
+/** One part of a listed document, where it stands. */
 export interface RowPartReview {
   /** A language, or null for the shared part. */
   part: string | null;
@@ -70,6 +76,10 @@ export interface RowPartReview {
   stageColour: string | null;
   /** Whether its stage allows publishing. */
   publishable: boolean;
+  /**
+   * Whether its stage is a review stage, as the document's review read says it (`isReviewStage`).
+   */
+  reviewStage: boolean;
   enteredAt: Date | null;
   assignee: ReviewAssignee | null;
   dueAt: Date | null;
@@ -79,6 +89,16 @@ export interface RowPartReview {
   revision: number;
   /** The document's version as a reader of this part holds it: what a move says it saw. */
   version: string | null;
+  /**
+   * Its latest workflow event other than an assignment, as the document's review read names it:
+   * its kind, when, and the stage it moved into. Null for a part that never moved.
+   */
+  lastMove: RowLastMove | null;
+  /**
+   * The stage its review state holds where the workflow no longer has it, as the document's review
+   * read names it; null otherwise. The part still reads as being in the first stage.
+   */
+  removedStage: RemovedStage | null;
 }
 
 /** Rows per statement: SQLite binds 999 values at most, the lowest of the dialects. */
@@ -247,10 +267,12 @@ function partReview(
   workflow: Workflow,
   shown: (stage: string) => StagePresentation,
   part: string | null,
-  stage: string | null,
+  placement: { stage: string | null; removedStage: string | null },
   state: ReviewState | null,
-  version: string
+  version: string,
+  lastMove: RowLastMove | null
 ): RowPartReview {
+  const { stage } = placement;
   // The stage as every surface shows it, asked once.
   const presented = stage === null ? null : shown(stage);
   return {
@@ -259,9 +281,12 @@ function partReview(
     stageLabel: presented?.label ?? null,
     stageColour: presented?.colour ?? null,
     publishable: stage !== null && allowsPublish(workflow, stage),
+    reviewStage: stage !== null && isReviewStage(workflow, stage),
     ...stateFields(state),
     waitingFor: null,
     version,
+    lastMove,
+    removedStage: removedStageShown(shown, placement.removedStage),
   };
 }
 
@@ -287,12 +312,67 @@ async function nameEachPart(
   }
 }
 
+/** What a page's documents were read for, before each part of each is placed. */
+interface PageReads {
+  workflow: Workflow;
+  shown: (stage: string) => StagePresentation;
+  parts: readonly (string | null)[];
+  stateOf: ReadonlyMap<string, ReviewState>;
+  pendingByEntry: ReadonlyMap<string, Set<string | null>>;
+  main: ReadonlyMap<string, MainRow>;
+  readsLanguages: boolean;
+  localization: ReturnType<typeof appLocalization>;
+  counters: ReadonlyMap<string, Map<string, number>>;
+  moves: ReadonlyMap<string, ReadonlyMap<string | null, RowLastMove>>;
+}
+
+/**
+ * Each listed part of the document `id`, placed from what `page` read, with what deciding whom it
+ * waits for needs: none for a document whose row is gone.
+ */
+function listedPartsOf(
+  page: PageReads,
+  id: string
+): { review: RowPartReview; input: WaitingPartInput }[] {
+  const row = page.main.get(id);
+  if (!row) return [];
+  const pending = pendingPartsOf(page.pendingByEntry.get(id) ?? new Set());
+  return page.parts.map((part, index) => {
+    const state = page.stateOf.get(partKeyOf(id, part)) ?? null;
+    const placement = partPlacement(page.workflow, state, {
+      live: row.live[index] === true,
+      pending: pending(part),
+    });
+    const version = partVersion(
+      row.revision,
+      part,
+      page.readsLanguages,
+      page.localization,
+      page.counters.get(id)
+    );
+    return {
+      review: partReview(
+        page.workflow,
+        page.shown,
+        part,
+        placement,
+        state,
+        version,
+        page.moves.get(id)?.get(part) ?? null
+      ),
+      input: {
+        stage: placement.stage,
+        assignee: state?.assignee ?? null,
+        enteredBy: state?.enteredBy ?? null,
+      },
+    };
+  });
+}
+
 /**
  * Each of `ids`'s parts where they stand, documents of the collection `slug`, by id, among the
  * languages `locales` names and the shared part (`null` considers every language): an empty map
  * for a collection no workflow is attached to. A document whose row is gone has no entry.
- *
- * @experimental
  */
 export async function rowReviewStatesOf(
   adapter: DrizzleAdapter,
@@ -332,41 +412,26 @@ export async function rowReviewStatesOf(
     table.localized && localization !== undefined,
     ids
   );
-  const shown = await readStagePresentation(adapter, workflow);
-
-  const listed: {
-    id: string;
-    review: RowPartReview;
-    input: WaitingPartInput;
-  }[] = [];
-  for (const id of ids) {
-    const row = main.get(id);
-    if (!row) continue;
-    const pending = pendingPartsOf(pendingByEntry.get(id) ?? new Set());
-    for (const [index, part] of parts.entries()) {
-      const state = stateOf.get(partKeyOf(id, part)) ?? null;
-      const stage = partStage(workflow, state, {
-        live: row.live[index] === true,
-        pending: pending(part),
-      });
-      const version = partVersion(
-        row.revision,
-        part,
-        reads,
-        localization,
-        counters.get(id)
-      );
-      listed.push({
-        id,
-        review: partReview(workflow, shown, part, stage, state, version),
-        input: {
-          stage,
-          assignee: state?.assignee ?? null,
-          enteredBy: state?.enteredBy ?? null,
-        },
-      });
-    }
-  }
+  const page: PageReads = {
+    workflow,
+    shown: await readStagePresentation(adapter, workflow),
+    parts,
+    stateOf,
+    pendingByEntry,
+    main,
+    readsLanguages: reads,
+    localization,
+    counters,
+    moves: await rowLastMovesOf(
+      adapter,
+      adapter.getCapabilities().dialect,
+      scope,
+      ids
+    ),
+  };
+  const listed = ids.flatMap(id =>
+    listedPartsOf(page, id).map(each => ({ id, ...each }))
+  );
   await nameEachPart(adapter, workflow, slug, listed);
   const out = new Map<string, RowPartReview[]>();
   for (const { id, review } of listed) {

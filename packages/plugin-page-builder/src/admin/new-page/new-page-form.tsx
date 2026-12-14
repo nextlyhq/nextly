@@ -38,7 +38,7 @@ import {
   type CreatePageRequest,
   type NewPageFacts,
 } from "../../pages-write-contract";
-import { entryCreatePath } from "../editor/builder-address";
+import { entryCreatePath } from "../editor/mount/builder-address";
 import { NewPageLayoutPicker } from "../page-layout";
 import { createPage } from "../pages-client";
 

@@ -32,6 +32,7 @@ import {
   variantNamesIn,
   type ComponentLookup,
 } from "./resolve-instances";
+import type { NamedClass } from "./style/named-class";
 
 /** A broken lock, and the variant whose values break it. */
 export interface VariantLockChange extends LayersLockChange {
@@ -58,13 +59,20 @@ export interface VariantDrawing {
    * drawn one places. Absent, nested placements draw as placeholders.
    */
   readonly components?: ComponentLookup;
+  /**
+   * The site's styles, so a variant's block style is drawn as the page
+   * draws it, and a new one on a locked block counts as a change.
+   *
+   * @experimental Settles with the component style property.
+   */
+  readonly namedClasses?: readonly NamedClass[];
 }
 
 /** One component drawn as a placement choosing `variant` draws it. */
 function drawn(
   component: BlockDocument,
   variant: string,
-  { limits, components }: VariantDrawing
+  { limits, components, namedClasses }: VariantDrawing
 ): BlockDocument {
   const host: BlockDocument = {
     formatVersion: DOCUMENT_FORMAT_VERSION,
@@ -84,7 +92,10 @@ function drawn(
       has: id => id === SELF || components?.has(id) === true,
       get: id => (id === SELF ? component : components?.get(id)),
     },
-    limits === undefined ? {} : { limits }
+    {
+      ...(limits === undefined ? {} : { limits }),
+      ...(namedClasses === undefined ? {} : { namedClasses }),
+    }
   ).document;
 }
 

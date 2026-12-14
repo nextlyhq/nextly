@@ -6,7 +6,9 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { BOT_CHECK_SCRIPT } from "./bot-check-script";
+import { BOT_CHECK_SCRIPT, botCheckScriptRoute } from "./bot-check-script";
+import { CHOICE_SCRIPT } from "./choice-script";
+import { UPLOAD_SCRIPT } from "./upload-script";
 
 // A browser runs the module once per page; these tests run it once per test
 // in one document. Each run's observer is recorded so it stops with its test,
@@ -41,7 +43,7 @@ describe("the forms plugin's page script", () => {
     document.body.innerHTML = `<form><input type="hidden" name="g-recaptcha-response" value="" data-forms-bot-check="recaptcha" data-forms-site-key="site-1"></form>`;
     const form = document.querySelector("form") as HTMLFormElement;
     const send = vi
-      .spyOn(HTMLFormElement.prototype, "submit")
+      .spyOn(HTMLFormElement.prototype, "requestSubmit")
       .mockImplementation(() => undefined);
     const posted = () => send.mock.calls.length;
     run();
@@ -71,7 +73,7 @@ describe("the forms plugin's page script", () => {
     // is parsed or a streamed form arrives: forms added later still get their
     // browser token and their held send.
     const send = vi
-      .spyOn(HTMLFormElement.prototype, "submit")
+      .spyOn(HTMLFormElement.prototype, "requestSubmit")
       .mockImplementation(() => undefined);
     run();
     document.body.insertAdjacentHTML(
@@ -118,7 +120,7 @@ describe("a Turnstile form", () => {
     document.body.innerHTML = `<form><input type="hidden" name="cf-turnstile-response" value="" data-forms-bot-check="turnstile" data-forms-site-key="site-1"></form>`;
     const form = document.querySelector("form") as HTMLFormElement;
     const send = vi
-      .spyOn(HTMLFormElement.prototype, "submit")
+      .spyOn(HTMLFormElement.prototype, "requestSubmit")
       .mockImplementation(() => undefined);
     const posted = () => send.mock.calls.length;
     let solved: ((token: string) => void) | undefined;
@@ -147,12 +149,114 @@ describe("a Turnstile form", () => {
   });
 });
 
+describe("a token spent by a send", () => {
+  /** Let a send's own turn end, as a page that answers in place goes on. */
+  const after = () => new Promise(resolve => setTimeout(resolve, 0));
+
+  it("is cleared once a Turnstile form is sent, and the widget asked for a new one", async () => {
+    document.body.innerHTML = `<form><input type="hidden" name="cf-turnstile-response" value="" data-forms-bot-check="turnstile" data-forms-site-key="site-1"></form>`;
+    const form = document.querySelector("form") as HTMLFormElement;
+    const input = document.querySelector("input") as HTMLInputElement;
+    vi.spyOn(HTMLFormElement.prototype, "requestSubmit").mockImplementation(
+      () => undefined
+    );
+    let solved: ((token: string) => void) | undefined;
+    const reset = vi.fn();
+    (window as unknown as Record<string, unknown>).turnstile = {
+      render: (
+        _box: unknown,
+        options: { callback: (token: string) => void }
+      ) => {
+        solved = options.callback;
+        return "widget-1";
+      },
+      reset,
+    };
+    run();
+    document.head.querySelector("script")?.dispatchEvent(new Event("load"));
+    await after();
+    solved?.("token-1");
+
+    // Sent with its token, and answered without leaving the page: the
+    // posted data was read during the send, so the token goes after it.
+    const sent = new Event("submit", { cancelable: true });
+    form.dispatchEvent(sent);
+    expect(sent.defaultPrevented).toBe(false);
+    expect(input.value).toBe("token-1");
+    await after();
+    expect(input.value).toBe("");
+    expect(reset).toHaveBeenCalledWith("widget-1");
+
+    // The next send waits for the new token, never posting the spent one.
+    const next = new Event("submit", { cancelable: true });
+    form.dispatchEvent(next);
+    expect(next.defaultPrevented).toBe(true);
+  });
+
+  it("is cleared once a reCAPTCHA form is sent, so the next send makes its own", async () => {
+    document.body.innerHTML = `<form><input type="hidden" name="g-recaptcha-response" value="token-1" data-forms-bot-check="recaptcha" data-forms-site-key="site-1"></form>`;
+    const form = document.querySelector("form") as HTMLFormElement;
+    const input = document.querySelector("input") as HTMLInputElement;
+    run();
+    const sent = new Event("submit", { cancelable: true });
+    form.dispatchEvent(sent);
+    expect(sent.defaultPrevented).toBe(false);
+    await after();
+    expect(input.value).toBe("");
+    const next = new Event("submit", { cancelable: true });
+    form.dispatchEvent(next);
+    expect(next.defaultPrevented).toBe(true);
+  });
+
+  it("is kept by a send held before it goes", async () => {
+    document.body.innerHTML = `<form><input type="hidden" name="g-recaptcha-response" value="token-1" data-forms-bot-check="recaptcha" data-forms-site-key="site-1"></form>`;
+    const form = document.querySelector("form") as HTMLFormElement;
+    const input = document.querySelector("input") as HTMLInputElement;
+    // Another check holds the send first, as the file uploads' hold does.
+    form.addEventListener("submit", event => event.preventDefault(), {
+      capture: true,
+    });
+    run();
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    await after();
+    expect(input.value).toBe("token-1");
+  });
+});
+
+describe("a send resumed once its token is made", () => {
+  it("is made as a send, so every other check on the form is asked again", async () => {
+    document.body.innerHTML = `<form><input type="hidden" name="g-recaptcha-response" value="" data-forms-bot-check="recaptcha" data-forms-site-key="site-1"></form>`;
+    const form = document.querySelector("form") as HTMLFormElement;
+    vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(
+      () => undefined
+    );
+    run();
+    // Another check on the same form, as the file uploads' is: it sees the
+    // resumed send only if it is sent as a send, not posted around it.
+    const seen = vi.fn();
+    form.addEventListener("submit", event => {
+      if ((event as SubmitEvent).defaultPrevented) return;
+      seen();
+      event.preventDefault();
+    });
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    (window as unknown as Record<string, unknown>).grecaptcha = {
+      ready: (callback: () => void) => callback(),
+      execute: async () => "token-1",
+    };
+    document.head.querySelector("script")?.dispatchEvent(new Event("load"));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(seen).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("a Turnstile token that expires", () => {
   it("is cleared, so a send made before the next token is held, not posted stale", async () => {
     document.body.innerHTML = `<form><input type="hidden" name="cf-turnstile-response" value="" data-forms-bot-check="turnstile" data-forms-site-key="site-1"></form>`;
     const form = document.querySelector("form") as HTMLFormElement;
     const input = document.querySelector("input") as HTMLInputElement;
-    vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(
+    vi.spyOn(HTMLFormElement.prototype, "requestSubmit").mockImplementation(
       () => undefined
     );
     let options: Record<string, (token?: string) => void> = {};
@@ -179,7 +283,7 @@ describe("a Turnstile token that expires", () => {
 describe("a form with a field named submit", () => {
   it("still sends, through the form's own submit, not the field", async () => {
     const send = vi
-      .spyOn(HTMLFormElement.prototype, "submit")
+      .spyOn(HTMLFormElement.prototype, "requestSubmit")
       .mockImplementation(() => undefined);
     try {
       document.body.innerHTML = `<form><input name="submit" value="x"><input type="hidden" name="cf-turnstile-response" value="" data-forms-bot-check="turnstile" data-forms-site-key="site-1"></form>`;
@@ -207,5 +311,16 @@ describe("a form with a field named submit", () => {
       send.mockRestore();
       delete (window as unknown as Record<string, unknown>).turnstile;
     }
+  });
+});
+
+describe("the module the plugin serves", () => {
+  it("is the bot check, the file uploads and the choices, in one module", async () => {
+    const route = botCheckScriptRoute();
+    const answer = await (route.handler as () => Response)();
+    expect(answer.headers.get("content-type")).toContain("javascript");
+    expect(await answer.text()).toBe(
+      `${BOT_CHECK_SCRIPT}${UPLOAD_SCRIPT}${CHOICE_SCRIPT}`
+    );
   });
 });

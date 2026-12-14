@@ -19,9 +19,12 @@ import {
   DEFAULT_POSTGRES_SCHEMA,
 } from "../../domains/schema/services/postgres-schema";
 import { dialectFromUrl } from "../../shared/lib/env";
+import { DIALECTS } from "../../shared/lib/stated-dialect";
 import { reportDryRun } from "../dry-run";
-import { announceMode } from "../environment";
+import { announceMode, runSettingsRefusal } from "../environment";
 import { connectionFailure, databaseEnvError } from "../errors/areas/database";
+import type { CliError } from "../errors/cli-error";
+import { runToHold } from "../local-owner/setup-only";
 import { endAtProbe } from "../startup-probe";
 
 import type { Logger } from "./logger";
@@ -75,7 +78,16 @@ export interface DatabaseEnvValidation {
    * The first thing to fix, when invalid: what the CLI's error code is chosen by, so the code
    * never depends on the wording of `errors`.
    */
-  problem?: "url-missing" | "dialect-undetected" | "dialect-invalid";
+  problem?:
+    | "url-missing"
+    | "dialect-undetected"
+    | "dialect-invalid"
+    | "settings-disagree";
+  /**
+   * Where `problem` is `settings-disagree`: the run's refusal of them (`runSettingsRefusal`),
+   * which names both settings.
+   */
+  refusal?: CliError;
   /** Detected dialect */
   dialect?: SupportedDialect;
   /** Database URL */
@@ -99,6 +111,26 @@ export function detectDialectFromUrl(
 }
 
 /**
+ * The dialect the environment names, by the rules every command reads it by: `DB_DIALECT`, else
+ * the scheme of `DATABASE_URL`; or the first thing wrong with it. Read without connecting, so a
+ * command that reads no database judges the environment as one that connects does.
+ */
+export function environmentDialect(
+  env: Readonly<Record<string, string | undefined>>
+):
+  | { dialect: SupportedDialect }
+  | { problem: "dialect-undetected" | "dialect-invalid"; named?: string } {
+  const named =
+    env.DB_DIALECT ||
+    (env.DATABASE_URL ? detectDialectFromUrl(env.DATABASE_URL) : undefined);
+  if (!named) return { problem: "dialect-undetected" };
+  if (!(DIALECTS as readonly string[]).includes(named)) {
+    return { problem: "dialect-invalid", named };
+  }
+  return { dialect: named as SupportedDialect };
+}
+
+/**
  * Validate database environment variables
  *
  * @returns Validation result with errors if any
@@ -107,38 +139,43 @@ export function validateDatabaseEnv(): DatabaseEnvValidation {
   // Every command that reaches a database checks its settings here first, so
   // this is where the run names its database, its mode and where its URL came from.
   announceMode();
+  // Settings naming two different databases are refused here, before anything
+  // opens either, and reported as any missing setting is.
+  const refusal = runSettingsRefusal();
+  if (refusal !== undefined) {
+    return {
+      valid: false,
+      errors: [refusal.what],
+      problem: "settings-disagree",
+      refusal,
+    };
+  }
   const errors: string[] = [];
   let problem: DatabaseEnvValidation["problem"];
   const databaseUrl = process.env.DATABASE_URL;
-  const dialectEnv = process.env.DB_DIALECT as SupportedDialect | undefined;
 
   if (!databaseUrl) {
     errors.push("DATABASE_URL environment variable is required");
     problem = "url-missing";
   }
 
-  let dialect: SupportedDialect | undefined = dialectEnv;
-  if (!dialect && databaseUrl) {
-    dialect = detectDialectFromUrl(databaseUrl);
-  }
-
-  if (!dialect) {
+  // The dialect by the one reading of the environment (`environmentDialect`).
+  const named = environmentDialect(process.env);
+  if ("problem" in named) {
     errors.push(
-      "Could not detect database dialect. Set DB_DIALECT to one of: postgresql, mysql, sqlite"
+      named.problem === "dialect-undetected"
+        ? "Could not detect database dialect. Set DB_DIALECT to one of: postgresql, mysql, sqlite"
+        : `Invalid DB_DIALECT: ${named.named ?? ""}. Must be one of: postgresql, mysql, sqlite`
     );
-    problem ??= "dialect-undetected";
-  } else if (!["postgresql", "mysql", "sqlite"].includes(dialect)) {
-    errors.push(
-      `Invalid DB_DIALECT: ${dialect}. Must be one of: postgresql, mysql, sqlite`
-    );
-    problem ??= "dialect-invalid";
+    problem ??= named.problem;
   }
 
   return {
     valid: errors.length === 0,
     errors,
     problem,
-    dialect: errors.length === 0 ? dialect : undefined,
+    dialect:
+      errors.length === 0 && "dialect" in named ? named.dialect : undefined,
     databaseUrl: errors.length === 0 ? databaseUrl : undefined,
   };
 }
@@ -235,6 +272,10 @@ async function connectCliAdapter(
   // A command may connect without the settings check first, as
   // `plugins install` does; it names its database here instead (once a run).
   announceMode();
+  // And settings naming two different databases are refused here, before the
+  // driver is loaded: SQLite would create a file named after a server's address.
+  const refusal = runSettingsRefusal();
+  if (refusal !== undefined) throw refusal;
   const { dialect, databaseUrl } = cliTarget(options);
   options.logger?.debug(`Creating ${dialect} adapter...`);
   const missing = readOnly
@@ -341,6 +382,12 @@ async function createForTarget(
       await adapter.disconnect().catch(() => {});
       return failed(error);
     }
+  }
+  // Every command meets the local owner rule here, at its first connection: after its
+  // configuration named the schema, through this connection, before any query of its own.
+  if (runToHold() !== undefined) {
+    const { holdToLocalPerson } = await import("../local-owner/gate");
+    await holdToLocalPerson(adapter);
   }
   return adapter;
 }

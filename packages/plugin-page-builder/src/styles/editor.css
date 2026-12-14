@@ -23,6 +23,20 @@
  */
 @import "@nextlyhq/builder/styles.css";
 
+/*
+ * The editor's own areas, one sheet each, beside the folders of
+ * `src/admin/editor/` they style. Imported here, after the builder's sheet and
+ * before any rule, so this file stays the one stylesheet a host loads.
+ */
+@import "./editor/pages-panel.css";
+@import "./editor/settings.css";
+@import "./editor/site-code.css";
+@import "./editor/page-settings.css";
+@import "./editor/header-footer.css";
+@import "./editor/templates.css";
+@import "./editor/site-settings.css";
+@import "./editor/top-bar.css";
+
 /* ------------------------------------------------------------------ shell */
 .nx-pb-editor {
   display: flex;
@@ -836,4 +850,51 @@
 .nx-pb-hf-picture .nx-picture {
   height: 100%;
   aspect-ratio: auto;
+}
+
+/* ---------------------------------------------- overview's two families */
+/*
+ * The Page Builder overview's "Linked" and "Copies": one above the other in
+ * a narrow content area, side by side once it is wide enough, the linked
+ * libraries taking three parts of four and the copies one. Read
+ * against the admin's `content` container, as its own layouts are.
+ */
+.nx-pb-overview-families,
+.nx-pb-overview-linked,
+.nx-pb-overview-copies {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.nx-pb-overview-families {
+  gap: 1.25rem;
+}
+
+.nx-pb-overview-linked,
+.nx-pb-overview-copies {
+  gap: 0.75rem;
+}
+
+@container content (min-width: 36rem) {
+  .nx-pb-overview-linked,
+  .nx-pb-overview-copies {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container content (min-width: 48rem) {
+  .nx-pb-overview-families {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
+  }
+
+  .nx-pb-overview-copies {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Three across once each card is wide enough for "Collection templates". */
+@container content (min-width: 60rem) {
+  .nx-pb-overview-linked {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }

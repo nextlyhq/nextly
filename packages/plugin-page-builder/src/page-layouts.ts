@@ -64,6 +64,10 @@ export interface PageBuilderLayoutsProvider {
  * });
  * ```
  *
+ * A Single's route takes the same provider, and draws the Single inside the
+ * site's default header and footer, with no choice of its own:
+ * `createSinglePage({ slug: "landing-page", field: "content", layouts: pageBuilderLayouts() })`.
+ *
  * The default is read as the system, because a visitor reading a public page
  * has no right to read site settings and must still get the site's header.
  * It reads and never writes: a site whose default is missing is repaired by

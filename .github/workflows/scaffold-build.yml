@@ -38,7 +38,6 @@ on:
       #
       - "templates/base/**"
       - "templates/blank/**"
-      - "templates/blog/**"
       - "packages/create-nextly-app/**"
       - ".github/workflows/scaffold-build.yml"
       - ".github/actions/serve-workspace-packages/**"
@@ -72,7 +71,7 @@ jobs:
       # those paths can change should be exercised by some leg. Triggering on a path whose
       # behaviour no leg runs is the defect this job exists to catch, turned on itself.
       #
-      # THREE behaviours are knowingly not covered, and they are listed rather than left for
+      # ONE behaviour is knowingly not covered, and it is listed rather than left for
       # someone to infer from a green run:
       #
       # 1. The non-sqlite dialects. A scaffold's build script is `nextly migrate && next
@@ -80,15 +79,6 @@ jobs:
       #    a connection string — measured, a postgres scaffold fails its build with
       #    ECONNREFUSED without one. That needs service containers, which is its own change;
       #    until then a CLI edit that misnames an adapter passes here.
-      # 2. `downloadTemplate`, the runtime Codeload fetch. Only content templates are
-      #    downloaded — `blank` always resolves locally or from the packed tarball — and every
-      #    blog leg below passes `--local-template` so it reads the templates under review
-      #    rather than a published branch. A broken Codeload URL, archive filter, branch
-      #    handling or extraction path therefore still merges green. Covering it needs a leg
-      #    that passes `--branch`, which only works for a same-repository pull request: a fork's
-      #    branch does not exist under `nextlyhq/nextly` for Codeload to fetch. A leg that
-      #    silently no-ops on forks would report a coverage it does not have on exactly the
-      #    contributions least able to check it, so it is named here instead.
       matrix:
         include:
           # The default scaffold, and the baseline everything else varies from.
@@ -145,41 +135,6 @@ jobs:
             template: blank
             pm: npm
             source: bundled
-
-          # The blog template, which carries everything `blank` does not: a query layer over
-          # the Direct API, a generated build script with a search-index step, and migrations
-          # shipped as per-dialect SQL variants. `blank` exercises none of it, so a change that
-          # breaks the blog template alone reaches users through a green run without these.
-          - name: blog-code-first
-            template: blog
-            approach: code-first
-            pm: npm
-            source: local
-
-          # The SAME template through the schema-builder approach, which is a different config
-          # (`collections: []`, so the schema lives in the database) reaching the same query
-          # layer. The two approaches share every file under src/, so a repair verified on one
-          # says nothing about the other.
-          #
-          # On pnpm, because no blog leg has ever run one: the blog template pulls more
-          # dependencies than `blank` — Pagefind among them — and pnpm's non-hoisted layout is
-          # where an undeclared transitive import fails.
-          - name: blog-visual
-            template: blog
-            approach: visual
-            pm: pnpm
-            source: local
-
-          # The blog served under Cache Components, which every scaffold has on: on an empty
-          # database and again on seeded content (`serveChecks`), each from a build of its own.
-          # Rendering under Cache Components does not depend on the dialect or the package
-          # manager, so one SQLite leg covers it.
-          - name: blog-cache-components
-            template: blog
-            approach: code-first
-            pm: npm
-            source: local
-            serveChecks: "on"
 
           # Not a scaffold: an EXISTING app, as `create-next-app` makes it with its defaults,
           # which since 16.4 turn Cache Components on (`cacheComponents: true` and
@@ -288,10 +243,6 @@ jobs:
           # The package manager the CLI installs with follows the one that INVOKED it, so the
           # leg is chosen here rather than by a flag.
           args="--template ${{ matrix.template }} --yes"
-          # Only the content templates have approaches; `blank` rejects the flag.
-          if [ -n "${{ matrix.approach }}" ]; then
-            args="$args --approach ${{ matrix.approach }}"
-          fi
           # Omitted on the `bundled` leg so the CLI falls back to the templates inside the
           # packed tarball rather than reading this checkout.
           if [ "${{ matrix.source }}" = "local" ]; then
@@ -484,8 +435,9 @@ jobs:
             console.log('the generated manifest is unmodified');
           "
 
-      # `nextly generate:types` writes types and Zod schemas into the project, and
-      # what it writes has to compile there: every import resolving from the
+      # `nextly generate:types --zod` writes types and Zod schemas into the project
+      # (the schemas only when asked for, as `--zod` asks here), and what it writes
+      # has to compile there: every import resolving from the
       # project, the augmented `nextly` module found. Every leg installs this
       # change's packages, so the generator under review is the one tested,
       # and before the build, whose type-check then covers the generated files too.
@@ -494,22 +446,17 @@ jobs:
         run: |
           cd /tmp/scaffold-build/scaffolded-app
           if [ "${{ matrix.pm }}" = pnpm ]; then
-            NEXTLY_TELEMETRY_DISABLED=1 pnpm exec nextly generate:types
+            NEXTLY_TELEMETRY_DISABLED=1 pnpm exec nextly generate:types --zod
             pnpm exec tsc --noEmit
           else
-            NEXTLY_TELEMETRY_DISABLED=1 npx --no-install nextly generate:types
+            NEXTLY_TELEMETRY_DISABLED=1 npx --no-install nextly generate:types --zod
             npx --no-install tsc --noEmit
           fi
           schemas=$(find src -name '*.zod.ts' | wc -l | tr -d ' ')
           echo "generated Zod schemas: $schemas"
-          # Only a code-first scaffold declares collections in its config, so only
-          # that approach must write a schema. The blank template and the config
-          # create-nextly-app writes into an existing app declare none, and the
-          # visual approach's schema lives in the database: generation has nothing
-          # to write for those, and the compile above is the whole check.
-          if [ "${{ matrix.approach }}" = code-first ]; then
-            [ "$schemas" -gt 0 ] || { echo "generate:types wrote no Zod schema"; exit 1; }
-          fi
+          # The blank template and the config create-nextly-app writes into an
+          # existing app declare no collections, so generation has nothing to
+          # write for them, and the compile above is the whole check.
 
       # Only the nightly newest-minor run sets the input (see `on.workflow_call`).
       # The specs are passed through the environment, and the caller checks
@@ -577,351 +524,6 @@ jobs:
             exit 1
           fi
 
-      # The step below writes categories, tags and posts into the scaffold's database, and
-      # the Cache Components check after it first serves an EMPTY one, so the database the
-      # build left is kept here, while no server holds it, for that check to put back.
-      - name: Keep the empty database for the Cache Components check
-        if: matrix.serveChecks == 'on'
-        shell: bash
-        run: |
-          cd /tmp/scaffold-build/scaffolded-app
-          url=$(grep -E '^DATABASE_URL=' .env | head -1 | cut -d= -f2- | tr -d "\"'")
-          db=${url#file:}
-          [ -f "$db" ] || { echo "no SQLite database at $db (DATABASE_URL=$url)"; exit 1; }
-          mkdir -p /tmp/blog-empty-db
-          for f in "$db" "$db-wal" "$db-shm"; do
-            [ -f "$f" ] && cp "$f" /tmp/blog-empty-db/
-          done
-          echo "$db" > /tmp/blog-empty-db/path
-
-      # A fresh blog has no categories or tags, so its build renders no archive page, and
-      # Next.js counted the archive routes as static. The archive pages read `searchParams`
-      # for pagination, which a static render refuses, so every category and tag page
-      # answered 500: an unknown one, and one created after the build. This serves the
-      # build and asks for an archive that does not exist: the not-found page, never a 500.
-      # Then, with the server running, it adds a category, a tag and ten posts in both, as
-      # an editor would after deploying, and asks for each archive's two pages: nine posts
-      # on the first, the tenth on `?page=2`, so the new archives render on request and
-      # read their pagination. It also adds a category and a tag whose slug is the one the
-      # build used as its placeholder, `__none__`, with a post in both: a slug is free text,
-      # so on a request that archive is a real one, and lists its post.
-      - name: Check the blog answers unknown and new categories and tags
-        if: matrix.template == 'blog'
-        shell: bash
-        run: |
-          cd /tmp/scaffold-build/scaffolded-app
-          # With the operator's setup token, as a deployment sets it: the freshness
-          # check below makes its administrator through first-administrator setup.
-          setup_token=scaffold-setup-token-Qx7Vb2Lm9Rt4Wz8Np3Hk6Jd1Fs5Gc0Ya
-          NEXTLY_SETUP_TOKEN=$setup_token PORT=3101 NEXT_TELEMETRY_DISABLED=1 NEXTLY_TELEMETRY_DISABLED=1 npm start > /tmp/blog-start.log 2>&1 &
-          server=$!
-          trap 'kill "$server" 2>/dev/null || true' EXIT
-          for _ in $(seq 1 60); do
-            curl -s -o /dev/null http://localhost:3101/ && break
-            sleep 1
-          done
-          fetch() {
-            status=$(curl -s -o /tmp/archive.html -w '%{http_code}' "http://localhost:3101$1")
-            echo "$1: $status"
-            case "$status" in
-              200|404) ;;
-              *) tail -40 /tmp/blog-start.log; exit 1 ;;
-            esac
-          }
-          for path in /categories/no-such-category /tags/no-such-tag; do
-            fetch "$path"
-            grep -q 'NEXT_HTTP_ERROR_FALLBACK;404' /tmp/archive.html || {
-              echo "$path did not render the not-found page"
-              exit 1
-            }
-          done
-
-          # Written through nextly's local API, as the site's own code would. The project's
-          # TypeScript loads as CommonJS, and `nextly/config`, which its config imports, is
-          # served only to `import`, so the project is marked as a module while the script
-          # runs, and put back after.
-          mkdir -p scripts
-          cat > scripts/add-after-build.mts <<'TS'
-          import { getNextly } from "nextly";
-
-          import config from "../nextly.config";
-
-          const nextly = await getNextly({ config });
-          const data = { title: "After Build", name: "After Build", slug: "after-build" };
-          const category = await nextly.create({ collection: "categories", data });
-          const tag = await nextly.create({ collection: "tags", data });
-          for (let i = 1; i <= 10; i += 1) {
-            await nextly.create({
-              collection: "posts",
-              data: {
-                title: `After build ${i}`,
-                slug: `after-build-${i}`,
-                excerpt: `Post ${i} written after the build.`,
-                categories: [category.item.id],
-                tags: [tag.item.id],
-                status: "published",
-                publishedAt: new Date(Date.now() - i * 60_000).toISOString(),
-              },
-            });
-          }
-          const named = { title: "None", name: "None", slug: "__none__" };
-          const namedCategory = await nextly.create({ collection: "categories", data: named });
-          const namedTag = await nextly.create({ collection: "tags", data: named });
-          await nextly.create({
-            collection: "posts",
-            data: {
-              title: "In the placeholder's slug",
-              slug: "in-the-placeholder-slug",
-              excerpt: "A post in the archives named __none__.",
-              categories: [namedCategory.item.id],
-              tags: [namedTag.item.id],
-              status: "published",
-              publishedAt: new Date().toISOString(),
-            },
-          });
-          process.exit(0);
-          TS
-          cp package.json /tmp/package.json.bak
-          npm pkg set type=module
-          npx --yes tsx@4.21.0 --env-file=.env scripts/add-after-build.mts
-          cp /tmp/package.json.bak package.json
-
-          for archive in /categories/after-build /tags/after-build; do
-            for page in "" "?page=2"; do
-              fetch "$archive$page"
-              # `|| true`: a page listing none is a count of 0 for the check below, not
-              # a grep failure that ends the step without saying why.
-              listed=$({ grep -o 'href="/blog/after-build-[0-9]*"' /tmp/archive.html || true; } | sort -u | wc -l)
-              expected=9
-              [ -n "$page" ] && expected=1
-              [ "$listed" -eq "$expected" ] || {
-                echo "$archive$page listed $listed posts, expected $expected"
-                tail -40 /tmp/blog-start.log
-                exit 1
-              }
-            done
-          done
-          for archive in /categories/__none__ /tags/__none__; do
-            fetch "$archive"
-            if grep -q 'NEXT_HTTP_ERROR_FALLBACK;404' /tmp/archive.html ||
-              ! grep -q 'href="/blog/in-the-placeholder-slug"' /tmp/archive.html; then
-              echo "$archive did not list its post"
-              tail -40 /tmp/blog-start.log
-              exit 1
-            fi
-          done
-          # The freshness check, on every blog leg: under Cache Components the app's
-          # "use cache" read function and Nextly's cache handlers make the first read
-          # after a write the new version, as without it.
-          # A write through the REST API, a Route Handler, expires the post's cached page
-          # before it responds: the next request, made after the response, reads the new
-          # title. It writes as the site's first administrator, made through the setup
-          # route with the operator's token, as a new site gets one: a fresh database
-          # holds no role or account until then.
-          base=http://localhost:3101
-          owner='{"email":"owner@example.com","password":"Owner-Passw0rd!-check"}'
-          # The auth routes take a double-submitted CSRF token: the cookie the csrf route
-          # sets, and the same value in a header.
-          jar=/tmp/fresh-check-cookies
-          rm -f "$jar"
-          csrf=$(curl -s --max-time 10 -c "$jar" "$base/admin/api/auth/csrf" | jq -r '.token // .data.token // empty')
-          [ -n "$csrf" ] || { echo "the csrf route gave no token"; exit 1; }
-          post_auth() {
-            curl -s --max-time 30 -b "$jar" -c "$jar" -o "$2" -w '%{http_code}' -X POST "$base/admin/api/auth/$1" \
-              -H 'Content-Type: application/json' -H "Origin: $base" -H "x-csrf-token: $csrf" -d "$3"
-          }
-          setup=$(jq -cn --arg t "$setup_token" '{email: "owner@example.com", name: "Owner", password: "Owner-Passw0rd!-check", setupToken: $t}')
-          code=$(post_auth setup /tmp/setup.json "$setup")
-          [ "$code" = 201 ] || { echo "setup answered $code"; cat /tmp/setup.json; exit 1; }
-          code=$(post_auth login /tmp/login.json "$owner")
-          [ "$code" = 200 ] || { echo "login answered $code"; cat /tmp/login.json; exit 1; }
-          # Signed in by the session cookies the login set, as the admin is.
-          api() {
-            curl -s --max-time 30 -b "$jar" -c "$jar" -H "Origin: $base" -H "x-csrf-token: $csrf" "$@"
-          }
-          post=$(api "$base/admin/api/collections/posts/entries?limit=20&depth=0" |
-            jq -c '[.items[]? | select(.status == "published")][0] // empty')
-          [ -n "$post" ] || { echo "the API lists no published post to write to"; exit 1; }
-          id=$(echo "$post" | jq -r '.id'); slug=$(echo "$post" | jq -r '.slug'); old=$(echo "$post" | jq -r '.title')
-          # An update names the version it read, as the admin's own save does.
-          rev=$(echo "$post" | jq -r '._rev // empty')
-          [ -n "$rev" ] || { echo "the API listed the post without its version"; echo "$post"; exit 1; }
-          page="$base/blog/$slug"
-          # Read twice, so the page is in the cache before the write.
-          for _ in 1 2; do
-            curl -sf --max-time 30 -o /tmp/before.html "$page" || { echo "$page did not answer before the write"; exit 1; }
-          done
-          grep -qF "$old" /tmp/before.html || { echo "$page does not show its title \"$old\" before the write"; exit 1; }
-          # The slug is sent unchanged, so the page stays at the URL just read.
-          new="Fresh after the write $(date +%s)"
-          code=$(api -o /tmp/patch.json -w '%{http_code}' -X PATCH "$base/admin/api/collections/posts/entries/$id" \
-            -H 'Content-Type: application/json' -d "$(jq -cn --arg t "$new" --arg s "$slug" --arg r "$rev" '{title: $t, slug: $s, _rev: $r}')")
-          [ "$code" = 200 ] || { echo "the update answered $code"; cat /tmp/patch.json; exit 1; }
-          # One read, in sequence after the response: no retry, since the expiry must
-          # have completed by then.
-          curl -sf --max-time 30 -o /tmp/after.html "$page" || { echo "$page did not answer after the write"; exit 1; }
-          if ! grep -qF "$new" /tmp/after.html; then
-            grep -qF "$old" /tmp/after.html && echo "$page still shows the title \"$old\" after the update to \"$new\" responded"
-            echo "$page does not show the updated title \"$new\""
-            exit 1
-          fi
-          echo "$page shows \"$new\" on the first read after the write"
-
-      # Under Cache Components every route streams a static shell, so a browser's first request
-      # for an unknown slug is answered with the not-found page and `noindex` before its status
-      # can change, and Next.js stores that render: every later request gets 404. Asked
-      # per detail route, as a browser and as a crawler, each with a slug of its own.
-      #
-      # A crawler in `htmlLimitedBots` (Googlebot here) is rendered afresh on every request and
-      # nothing is stored for it, and the blog's detail pages sit under the frontend's
-      # `loading.tsx` boundary, so their not-found always arrives after the response started.
-      # Next.js documents that case in its streaming guide (Status codes): "If a `notFound()`
-      # fires mid-stream, Next.js cannot go back and change the status to `404`. Instead, it
-      # injects `<meta name="robots" content="noindex">` into the streamed HTML so that search
-      # engines don't index the page." So a crawler is held to that, on its first request and
-      # on each later one: a 200 that carries the not-found page and `noindex`, never an
-      # indexable 200. A true 404 for it needs the not-found raised before that boundary.
-      #
-      # Then the demo content goes in through nextly's local API, as the template's seed
-      # route does, and the app is built again from a clean `.next`, as a fresh deploy
-      # would be: the build cache keeps the first build's cached reads, so reusing it
-      # would build from the empty database's answers. The seeded build is served and a
-      # page of each kind, taken from its sitemap, must answer 200. Both serves fail on
-      # Next.js reporting uncached data or the clock read too early.
-      - name: Check the blog under Cache Components
-        if: matrix.serveChecks == 'on'
-        shell: bash
-        run: |
-          cd /tmp/scaffold-build/scaffolded-app
-          # In a session of its own, so `stop` ends npm and the `next start` it runs
-          # together: signalling npm alone leaves Next.js holding the port, and the
-          # next serve would be answered by the server it was meant to replace.
-          server=""
-          serve() {
-            PORT=3102 NEXT_TELEMETRY_DISABLED=1 NEXTLY_TELEMETRY_DISABLED=1 setsid npm start > "$1" 2>&1 &
-            server=$!
-            for _ in $(seq 1 60); do
-              curl -s -o /dev/null http://localhost:3102/api/health && return 0
-              sleep 1
-            done
-            echo "the app did not start"; tail -40 "$1"; exit 1
-          }
-          stop() {
-            [ -n "$server" ] || return 0
-            kill -- -"$server" 2>/dev/null || true
-            wait "$server" 2>/dev/null || true
-            server=""
-            # curl exits non-zero once nothing listens on the port.
-            for _ in $(seq 1 30); do
-              curl -s -o /dev/null http://localhost:3102/ || return 0
-              sleep 1
-            done
-            echo "port 3102 still answers after the server was stopped"; exit 1
-          }
-          trap stop EXIT
-          clean_log() {
-            if grep -nE 'uncached or runtime data|unstable value' "$1"; then
-              tail -60 "$1"; exit 1
-            fi
-          }
-          crawler='Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)'
-          browser='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36'
-
-          # The database the build left, from before the step above added content.
-          db=$(cat /tmp/blog-empty-db/path)
-          rm -f "$db" "$db-wal" "$db-shm"
-          for f in /tmp/blog-empty-db/*; do
-            case "$f" in */path) ;; *) cp "$f" "$(dirname "$db")/" ;; esac
-          done
-          cmp "$db" "/tmp/blog-empty-db/$(basename "$db")" || { echo "the empty database was not put back"; exit 1; }
-
-          serve /tmp/blog-cc-empty.log
-          for route in /blog /authors /categories /tags; do
-            for agent in browser crawler; do
-              ua=$browser
-              [ "$agent" = crawler ] && ua=$crawler
-              path="$route/no-such-$agent"
-              if [ "$agent" = crawler ]; then
-                # Three requests, a moment apart, each judged whole: a regression to an
-                # indexable 200 fails on whichever request it shows up in.
-                for ask in first second third; do
-                  status=$(curl -s -A "$ua" -o /tmp/unknown.html -w '%{http_code}' "http://localhost:3102$path")
-                  echo "$agent $path, $ask: $status"
-                  if [ "$status" != 200 ] || ! grep -q '<meta name="robots" content="noindex' /tmp/unknown.html ||
-                    ! grep -q 'NEXT_HTTP_ERROR_FALLBACK;404' /tmp/unknown.html; then
-                    echo "$path did not answer the crawler's $ask request with the not-found page and noindex"
-                    tail -40 /tmp/blog-cc-empty.log; exit 1
-                  fi
-                  sleep 2
-                done
-                continue
-              fi
-              status=$(curl -s -A "$ua" -o /tmp/unknown.html -w '%{http_code}' "http://localhost:3102$path")
-              echo "$agent $path, first: $status"
-              if [ "$status" != 200 ] || ! grep -q 'noindex' /tmp/unknown.html ||
-                ! grep -q 'NEXT_HTTP_ERROR_FALLBACK;404' /tmp/unknown.html; then
-                echo "$path did not answer the not-found page with noindex"
-                tail -40 /tmp/blog-cc-empty.log; exit 1
-              fi
-              # Stored once the first response finishes, so a moment may pass.
-              status=""
-              for _ in 1 2 3 4 5; do
-                status=$(curl -s -A "$ua" -o /dev/null -w '%{http_code}' "http://localhost:3102$path")
-                [ "$status" = 404 ] && break
-                sleep 1
-              done
-              echo "$agent $path, later: $status"
-              [ "$status" = 404 ] || { echo "$path never answered 404"; exit 1; }
-            done
-          done
-          stop
-          clean_log /tmp/blog-cc-empty.log
-
-          # Inside the app, since it imports `nextly` and the app's own config, which
-          # resolve from the script's folder. A file the scaffold already has at
-          # that path is refused rather than replaced, so the check never runs a
-          # substitute in place of the app's own file.
-          mkdir -p scripts
-          if [ -e scripts/seed-for-check.mts ]; then
-            echo "the scaffold already has scripts/seed-for-check.mts"; exit 1
-          fi
-          set -o noclobber
-          cat > scripts/seed-for-check.mts <<'TS'
-          import { getNextly } from "nextly";
-
-          import config from "../nextly.config";
-          import { seed } from "../src/endpoints/seed";
-
-          const nextly = await getNextly({ config });
-          const result = await seed({ nextly, config });
-          console.log(JSON.stringify(result.summary));
-          process.exit(0);
-          TS
-          set +o noclobber
-          cp package.json /tmp/package.json.bak
-          npm pkg set type=module
-          npx --yes tsx@4.21.0 --env-file=.env scripts/seed-for-check.mts
-          cp /tmp/package.json.bak package.json
-
-          rm -rf .next
-          npm run build
-
-          serve /tmp/blog-cc-seeded.log
-          curl -sf -o /tmp/sitemap.xml http://localhost:3102/sitemap.xml
-          pages="/ /blog /feed.xml"
-          for kind in blog authors categories tags; do
-            url=$(grep -o "<loc>[^<]*/$kind/[^<]*</loc>" /tmp/sitemap.xml | head -1 | sed -E 's#</?loc>##g')
-            [ -n "$url" ] || { echo "the sitemap lists no /$kind/ page"; cat /tmp/sitemap.xml; exit 1; }
-            pages="$pages /${url#*://*/}"
-          done
-          for page in $pages; do
-            status=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:3102$page")
-            echo "$page: $status"
-            [ "$status" = 200 ] || { tail -40 /tmp/blog-cc-seeded.log; exit 1; }
-          done
-          stop
-          clean_log /tmp/blog-cc-seeded.log
-
       # A build proves the app compiles; this proves it serves. The existing-app installer
       # writes the routes, the instrumentation hook and the config Nextly starts from, so the
       # health route answering with a connected database is Nextly running in the user's
@@ -961,48 +563,6 @@ jobs:
             exit 1
           fi
 
-      # The blog template ships a search page whose index is built after `next build`. Two
-      # separate questions, because one green can hide the other:
-      #
-      #  - is Pagefind DECLARED by the generated project? `npx -y pagefind` downloads on
-      #    demand, so the index appearing proves only that the network worked. Dropping
-      #    pagefind from the generated manifest leaves every artifact assertion passing while
-      #    an offline or locked-down install has nothing to run.
-      #  - can the index actually be PRODUCED? A fresh scaffold has no posts, so the real
-      #    build correctly indexes nothing and writes no bundle — meaning the success path
-      #    ships untested unless something gives it a page to read. The fixture below is that
-      #    positive control: without it this job asserts only that the empty case is handled.
-      - name: Check the blog can build its search index
-        if: matrix.template == 'blog'
-        shell: bash
-        run: |
-          cd /tmp/scaffold-build/scaffolded-app
-          node -e '
-            const pkg = require("./package.json");
-            const deps = { ...pkg.dependencies, ...pkg.devDependencies };
-            if (!deps.pagefind) {
-              console.error("the generated project does not declare pagefind");
-              process.exit(1);
-            }
-            console.log("pagefind declared:", deps.pagefind);
-          '
-
-          # A page where the build puts posts, so the glob is exercised against the layout
-          # `next build` really produces rather than an assumed one.
-          test -d .next/server/app || { echo "no build output to place a fixture in"; exit 1; }
-          mkdir -p .next/server/app/blog
-          cat > .next/server/app/blog/ci-fixture.html <<'HTML'
-          <!doctype html><html lang="en"><body><main><h1>Indexable fixture</h1>
-          <p>Content that the search index must contain after this run.</p></main></body></html>
-          HTML
-
-          npm run search:index
-
-          test -f public/pagefind/pagefind.js || {
-            echo "the search index step reported success but wrote no bundle"
-            exit 1
-          }
-
       # Installing once is not the whole of a package manager's job. Shipping
       # `pnpm-workspace.yaml` for the build allowlist makes the project a workspace ROOT on
       # pnpm 9, and pnpm refuses `pnpm add` into a workspace root without `-w`
@@ -1023,3 +583,321 @@ jobs:
             if (!deps["is-odd"]) { console.error("pnpm add exited 0 but added nothing"); process.exit(1); }
             console.log("added is-odd", deps["is-odd"]);
           '
+
+  # A project's FIRST DEPLOY: which database does its build script migrate?
+  #
+  # A host often builds with NODE_ENV unset. The CLI steps of a scaffold's build script run
+  # before `next build`, and a CLI step given no mode takes it from NODE_ENV, so with it unset
+  # it reads the DEVELOPMENT environment files, while the `next build` after it reads the
+  # production ones. The deploy would then migrate the development database and ship a site
+  # whose production database was never set up. Every CLI step in the generated script
+  # therefore carries `--mode production`, and these legs check what that buys on a real
+  # build rather than in the script's text.
+  #
+  # Each leg scaffolds a project, points `.env.development` and `.env.production` at two
+  # different, empty databases, runs the build script with NODE_ENV unset, and then looks in
+  # both: the template's tables, and the plugin's where the config registers one, must be in
+  # the production database and none may be in the development one. The `.env` the scaffold
+  # wrote names a third database, so a step that read neither mode's file fails too.
+  #
+  # The `blank` start, whose script runs `nextly migrate`, crossed with all three dialects,
+  # since each reads its connection differently.
+  #
+  # A job of its own rather than more legs above: PostgreSQL and MySQL legs need live servers,
+  # and the legs above should not pay for containers they never use. Not run by the nightly
+  # newest-minor call, which varies Next.js and React rather than the database a build
+  # migrates.
+  first-deploy:
+    name: First deploy (${{ matrix.start }}, ${{ matrix.database }})
+    if: ${{ !inputs.versions }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        start: [blank]
+        database: [postgresql, mysql, sqlite]
+
+    # Only the leg's own server starts: an image that evaluates to an empty string starts no
+    # container. In memory, as the integration legs keep theirs: the job throws them away.
+    services:
+      postgres:
+        image: ${{ matrix.database == 'postgresql' && 'postgres:17' || '' }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+          --tmpfs /var/lib/postgresql/data
+      mysql:
+        image: ${{ matrix.database == 'mysql' && 'mysql:8.4' || '' }}
+        env:
+          MYSQL_ROOT_PASSWORD: nextly
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -pnextly"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+          --tmpfs /var/lib/mysql
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Restore pnpm store
+        uses: ./.github/actions/pnpm-store
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the CLI and core
+        run: pnpm turbo build --filter=create-nextly-app --filter=nextly
+
+      # The same packed CLI and local registry as the legs above, for the same reasons: the
+      # build script under test is the one this change's CLI writes, run by this change's
+      # `nextly`.
+      - name: Pack the CLI
+        run: |
+          mkdir -p /tmp/nextly-pack
+          (cd packages/create-nextly-app && pnpm pack --pack-destination /tmp/nextly-pack)
+
+      - name: Pack the workspace packages and serve them from a registry
+        uses: ./.github/actions/serve-workspace-packages
+
+      # Three databases on the leg's server: the one the scaffold's `.env` names, and the two
+      # the mode files name. Each exists and is empty, so a step that migrated the wrong one
+      # would succeed there and leave tables to find, rather than fail on a missing database.
+      - name: Make the databases
+        if: matrix.database != 'sqlite'
+        shell: bash
+        run: |
+          for name in nextly_scaffold nextly_dev nextly_prod; do
+            if [ "${{ matrix.database }}" = postgresql ]; then
+              docker exec "${{ job.services.postgres.id }}" \
+                psql -U postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE $name"
+            else
+              docker exec -e MYSQL_PWD=nextly "${{ job.services.mysql.id }}" \
+                mysql -uroot -e "CREATE DATABASE $name"
+            fi
+          done
+
+      - name: Scaffold the project
+        shell: bash
+        run: |
+          mkdir -p /tmp/first-deploy
+          cd /tmp/first-deploy
+          tarball=$(ls /tmp/nextly-pack/*.tgz | head -1)
+          case "${{ matrix.start }}" in
+            blank) args="--template blank" ;;
+            *) echo "unknown start '${{ matrix.start }}'"; exit 1 ;;
+          esac
+          case "${{ matrix.database }}" in
+            postgresql) args="$args --database-url postgresql://postgres:postgres@127.0.0.1:5432/nextly_scaffold" ;;
+            mysql) args="$args --database-url mysql://root:nextly@127.0.0.1:3306/nextly_scaffold" ;;
+          esac
+          npm exec --yes --package="$tarball" -- create-nextly-app scaffolded-app $args \
+            --database ${{ matrix.database }} --yes --local-template "$GITHUB_WORKSPACE/templates"
+
+      - name: Point development and production at different databases
+        shell: bash
+        run: |
+          cd /tmp/first-deploy/scaffolded-app
+          case "${{ matrix.database }}" in
+            postgresql) base="postgresql://postgres:postgres@127.0.0.1:5432/" ;;
+            mysql) base="mysql://root:nextly@127.0.0.1:3306/" ;;
+            sqlite) base="file:./data/" suffix=".db" ;;
+          esac
+          echo "DATABASE_URL=${base}nextly_dev${suffix:-}" > .env.development
+          echo "DATABASE_URL=${base}nextly_prod${suffix:-}" > .env.production
+          # A `.env.local` outranks `.env.production`, so a scaffold that wrote one would make
+          # this leg test that file instead.
+          [ ! -e .env.local ] || { echo "the scaffold wrote a .env.local; this leg cannot tell the modes apart"; exit 1; }
+          echo "build script: $(node -p "require('./package.json').scripts.build")"
+
+      # NODE_ENV removed rather than trusted to be absent, since the leg is about a build
+      # without one.
+      - name: Run the build script with NODE_ENV unset
+        shell: bash
+        run: |
+          cd /tmp/first-deploy/scaffolded-app
+          NEXTLY_TELEMETRY_DISABLED=1 env -u NODE_ENV npm run build
+
+      - name: Check the tables are in the production database and none in the development one
+        shell: bash
+        run: |
+          cd /tmp/first-deploy/scaffolded-app
+          tables() {
+            case "${{ matrix.database }}" in
+              postgresql)
+                docker exec "${{ job.services.postgres.id }}" psql -U postgres -d "$1" -v ON_ERROR_STOP=1 -tA \
+                  -c "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY 1"
+                ;;
+              mysql)
+                docker exec -e MYSQL_PWD=nextly "${{ job.services.mysql.id }}" mysql -uroot -N \
+                  -e "SELECT table_name FROM information_schema.tables WHERE table_schema = '$1' ORDER BY 1"
+                ;;
+              sqlite)
+                # A file the build never opened has no tables, and is not created by asking.
+                [ -e "data/$1.db" ] || return 0
+                node --no-warnings -e '
+                  const { DatabaseSync } = require("node:sqlite");
+                  const db = new DatabaseSync(process.argv[1], { readOnly: true });
+                  const rows = db.prepare(
+                    "SELECT name FROM sqlite_master WHERE type = '"'table'"' AND name NOT LIKE '"'sqlite_%'"' ORDER BY name"
+                  ).all();
+                  for (const row of rows) console.log(row.name);
+                ' "data/$1.db"
+                ;;
+            esac
+          }
+          prod=$(tables nextly_prod) || { echo "could not read the production database"; exit 1; }
+          dev=$(tables nextly_dev) || { echo "could not read the development database"; exit 1; }
+          echo "production database: $(echo "$prod" | grep -c . || true) tables"
+          echo "$prod" | sed 's/^/  /'
+          echo "development database: $(echo "$dev" | grep -c . || true) tables"
+          echo "$dev" | sed 's/^/  /'
+
+          if [ -n "$dev" ]; then
+            echo "the build created tables in the DEVELOPMENT database"
+            exit 1
+          fi
+          expect() {
+            echo "$prod" | grep -qE "$1" || {
+              echo "no table matching $1 in the production database: $2"
+              exit 1
+            }
+          }
+          expect '^nextly_schema_events$' "nextly migrate recorded nothing there"
+
+  # The same first deploy on Windows, where npm runs a package's scripts through cmd.exe, so
+  # the build script's `&&` chain and each step's `--mode production` are read by cmd rather
+  # than a POSIX shell. SQLite only: Windows runners have no service containers, and the
+  # dialects are the job above's question.
+  first-deploy-windows:
+    name: First deploy on Windows (${{ matrix.start }}, sqlite)
+    if: ${{ !inputs.versions }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    # The registry action lists each tarball by the path node prints, which on Windows starts
+    # with a drive letter. Git Bash's GNU tar reads `C:` as a remote host unless told the file
+    # is local; GNU tar reads this variable, and Windows' own tar ignores it.
+    env:
+      TAR_OPTIONS: --force-local
+    strategy:
+      fail-fast: false
+      matrix:
+        start: [blank]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Restore pnpm store
+        uses: ./.github/actions/pnpm-store
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the CLI and core
+        run: pnpm turbo build --filter=create-nextly-app --filter=nextly
+
+      # The tarball's Windows path goes to the environment for the cmd steps below.
+      - name: Pack the CLI
+        shell: bash
+        run: |
+          mkdir -p /tmp/nextly-pack
+          (cd packages/create-nextly-app && pnpm pack --pack-destination /tmp/nextly-pack)
+          tarball=$(ls /tmp/nextly-pack/*.tgz | head -1)
+          echo "CLI_TARBALL=$(cygpath -w "$tarball")" >> "$GITHUB_ENV"
+
+      - name: Pack the workspace packages and serve them from a registry
+        uses: ./.github/actions/serve-workspace-packages
+
+      # cmd does not stop at a failed line, so every line that matters ends the step itself.
+      - name: Scaffold the project
+        shell: cmd
+        run: |
+          mkdir "%RUNNER_TEMP%\first-deploy" || exit /b 1
+          cd /d "%RUNNER_TEMP%\first-deploy" || exit /b 1
+          if "${{ matrix.start }}"=="blank" set "START_ARGS=--template blank"
+          if not defined START_ARGS (echo unknown start ${{ matrix.start }}& exit /b 1)
+          npm exec --yes --package="%CLI_TARBALL%" -- create-nextly-app scaffolded-app %START_ARGS% --database sqlite --yes --local-template "%GITHUB_WORKSPACE%\templates" || exit /b 1
+
+      - name: Point development and production at different databases
+        shell: cmd
+        run: |
+          cd /d "%RUNNER_TEMP%\first-deploy\scaffolded-app" || exit /b 1
+          (echo DATABASE_URL=file:./data/nextly_dev.db)> .env.development
+          (echo DATABASE_URL=file:./data/nextly_prod.db)> .env.production
+          if exist .env.local (echo the scaffold wrote a .env.local; this leg cannot tell the modes apart& exit /b 1)
+          node -p "'build script: ' + require('./package.json').scripts.build" || exit /b 1
+
+      # npm runs the script through cmd.exe here, which is the point of the job.
+      - name: Run the build script with NODE_ENV unset
+        shell: cmd
+        run: |
+          cd /d "%RUNNER_TEMP%\first-deploy\scaffolded-app" || exit /b 1
+          set NODE_ENV=
+          set NEXTLY_TELEMETRY_DISABLED=1
+          npm run build || exit /b 1
+
+      - name: Check the tables are in the production database and none in the development one
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/first-deploy/scaffolded-app"
+          tables() {
+            [ -e "data/$1.db" ] || return 0
+            node --no-warnings -e '
+              const { DatabaseSync } = require("node:sqlite");
+              const db = new DatabaseSync(process.argv[1], { readOnly: true });
+              const rows = db.prepare(
+                "SELECT name FROM sqlite_master WHERE type = '"'table'"' AND name NOT LIKE '"'sqlite_%'"' ORDER BY name"
+              ).all();
+              for (const row of rows) console.log(row.name);
+            ' "data/$1.db"
+          }
+          prod=$(tables nextly_prod) || { echo "could not read the production database"; exit 1; }
+          dev=$(tables nextly_dev) || { echo "could not read the development database"; exit 1; }
+          echo "production database: $(echo "$prod" | grep -c . || true) tables"
+          echo "$prod" | sed 's/^/  /'
+          echo "development database: $(echo "$dev" | grep -c . || true) tables"
+          echo "$dev" | sed 's/^/  /'
+
+          if [ -n "$dev" ]; then
+            echo "the build created tables in the DEVELOPMENT database"
+            exit 1
+          fi
+          expect() {
+            echo "$prod" | grep -qE "$1" || {
+              echo "no table matching $1 in the production database: $2"
+              exit 1
+            }
+          }
+          expect '^nextly_schema_events$' "nextly migrate recorded nothing there"

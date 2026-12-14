@@ -127,7 +127,9 @@ test.describe("picking a Forms form in the Form block", () => {
     await page.getByRole("option", { name: `${news.name} (Draft)` }).click();
 
     // Drawn on the canvas as a visitor will see it, and said to be a draft.
-    await expect(canvasFrame(page).getByText(`Your name ${run}`)).toBeVisible();
+    await expect(
+      canvasFrame(page).getByLabel(`Your name ${run}`, { exact: true })
+    ).toBeVisible();
     await expect(
       page.getByText("Draft form: visitors can't send it until it's published")
     ).toBeVisible();
@@ -152,9 +154,9 @@ test.describe("picking a Forms form in the Form block", () => {
     ).toHaveCount(0);
 
     await content.getByRole("button", { name: "or use a simple form" }).click();
-    await expect(canvasFrame(page).getByText(`Your name ${run}`)).toHaveCount(
-      0
-    );
+    await expect(
+      canvasFrame(page).getByLabel(`Your name ${run}`, { exact: true })
+    ).toHaveCount(0);
     await expect(content.getByRole("list", { name: "Fields" })).toBeVisible();
 
     await pressSave(page);
@@ -190,7 +192,9 @@ test.describe("picking a Forms form in the Form block", () => {
     await expect(notice).toContainText("This form was deleted.");
     await notice.getByRole("combobox", { name: "Pick another form" }).click();
     await page.getByRole("option", { name: other.name, exact: true }).click();
-    await expect(canvasFrame(page).getByText(`Your name ${run}`)).toBeVisible();
+    await expect(
+      canvasFrame(page).getByLabel(`Your name ${run}`, { exact: true })
+    ).toBeVisible();
     await expect(notice).toHaveCount(0);
 
     // The live page, still holding the deleted form: nothing, and no error.

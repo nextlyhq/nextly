@@ -1,6 +1,7 @@
 /**
- * The Section and Button shortcuts, drawn at the top of the Size section: a
- * Section's Height, a Button's Size and Full width, and an Icon's Size. Each writes the Style
+ * The Section and Button shortcuts in the Size section: a Section's Full
+ * screen, over its Min height field, and at the top of the section a
+ * Button's Size and Full width, and an Icon's Size. Each writes the Style
  * value beneath it at the device being edited, which stays editable as itself.
  *
  * @module block-shortcuts-field
@@ -14,32 +15,33 @@ import {
 import { Switch } from "@nextlyhq/ui";
 import * as React from "react";
 
-import type { EditorState } from "../../editor-state";
 import type { BuilderOp } from "../../op-vocabulary";
+import type { EditorState } from "../../store/editor-state";
 import {
   BUTTON_BLOCK,
   FULL_SCREEN,
+  fullScreenOf,
   fullWidthOf,
-  heightOf,
   ICON_BLOCK,
   ICON_SIZES,
   iconSizeOf,
+  planFullScreen,
   planFullWidth,
-  planHeight,
   planIconSize,
   planSize,
   SECTION_BLOCK,
   SIZES,
   sizeOf,
   sizesOffered,
-  type HeightChoice,
+  shortcutHolds,
   type Reaching,
   type ShortcutAt,
   type SizeChoice,
 } from "../../styles/block-shortcuts";
 import {
+  declarationsText,
   FULL_WIDTH_WRITES,
-  heightShortcutWrites,
+  fullScreenWrites,
   iconSizeShortcutWrites,
   sizeShortcutWrites,
 } from "../code-hints";
@@ -47,21 +49,21 @@ import { CssHint } from "../css-hint";
 import { SegmentChoices } from "../segment-choices";
 import { SettingSlot } from "../settings-filter";
 
+import { useFullWidth } from "./plain-parent-controls";
+import type { StyleFieldSurroundings } from "./style-field-surroundings";
+
 /** The ids the settings search knows each shortcut by. */
 export const SHORTCUT_IDS = {
-  height: "shortcut:height",
+  fullScreen: "shortcut:fullScreen",
   size: "shortcut:size",
   fullWidth: "shortcut:fullWidth",
 } as const;
 
-/** A Section's height, in the words of what it does: fit, or fill the screen. */
-export const HEIGHT_LABELS: Readonly<Record<HeightChoice, string>> = {
-  auto: "Fit content",
-  screen: "Full screen",
-};
+/** A Section's quick choice over its Min height field. */
+export const FULL_SCREEN_LABEL = "Full screen";
 
-/** What each Height choice writes. */
-const HEIGHT_WRITES = heightShortcutWrites(FULL_SCREEN);
+/** What Full screen writes. */
+const FULL_SCREEN_WRITES = fullScreenWrites(FULL_SCREEN);
 
 /** What each Size choice writes. */
 const SIZE_WRITES = sizeShortcutWrites(SIZES);
@@ -75,46 +77,65 @@ export const SIZE_LABELS: Readonly<Record<SizeChoice, string>> = {
   large: "Large",
 };
 
+/** The choice a shortcut reads while its values are none of its own. */
+const CUSTOM = "custom";
+
+/** "Custom", as a shortcut reads while its values were set another way. */
+const CUSTOM_LABEL = "Custom";
+
 /**
- * A labelled row of choices, with the line that says what they do. Unlabelled
- * on screen where it stands over the field it presets, which carries the
- * label; its name is still read.
+ * A labelled row of choices, with the line that says what they do. While
+ * the values it writes hold none of its choices (`on` is none), it reads
+ * "Custom", one more choice drawn chosen, whose tooltip says what the values
+ * hold (`holds`); pressing it writes nothing. So the shortcut always says
+ * what the value it shares with the fields beneath is, and the two never
+ * disagree.
  */
 function ChoiceRow<T extends string>({
   label,
-  shownLabel = true,
   options,
   on,
   labels,
   hint,
   onChoose,
   writes,
+  holds,
 }: {
   label: string;
-  shownLabel?: boolean;
   options: readonly T[];
   on: T | undefined;
   labels: Readonly<Record<T, string>>;
   /** What each choice writes, for its tooltip. */
-  writes?: Readonly<Record<T, string>> | undefined;
+  writes: Readonly<Record<T, string>>;
+  /** What the shortcut's values hold, as CSS, said by "Custom". */
+  holds: string;
   /** What the choices do, or none where the field beneath already says. */
   hint?: string | undefined;
   onChoose: (choice: T) => void;
 }): React.JSX.Element {
   const labelId = React.useId();
+  const custom = on === undefined;
+  const shown: readonly (T | typeof CUSTOM)[] = custom
+    ? [...options, CUSTOM]
+    : options;
   return (
     <>
-      <div className="nx-inspector__field">
+      {/* Its choices move under the label where they don't fit beside it. */}
+      <div className="nx-inspector__field nx-inspector__field--choices">
         <span className="nx-inspector__field-name" id={labelId}>
-          {shownLabel ? label : <span className="sr-only">{label}</span>}
+          {label}
         </span>
-        <SegmentChoices
-          options={options}
-          on={on}
-          labels={labels}
+        <SegmentChoices<T | typeof CUSTOM>
+          options={shown}
+          on={custom ? CUSTOM : on}
+          labels={{ ...labels, custom: CUSTOM_LABEL }}
           labelId={labelId}
-          onChoose={onChoose}
-          writes={writes}
+          // Custom is a reading, not a value to write.
+          onChoose={choice => {
+            if (choice !== CUSTOM) onChoose(choice);
+          }}
+          // "Custom" is drawn only while it reads, so it says nothing otherwise.
+          writes={{ ...writes, custom: custom ? holds : "" }}
         />
       </div>
       {hint === undefined ? null : <p className="nx-inspector__note">{hint}</p>}
@@ -134,91 +155,20 @@ interface ShortcutProps {
   tokenPrefix?: string | undefined;
 }
 
-/**
- * The Section whose presets held focus when a choice moved them, if any.
- * Choosing Full screen draws the Min height field and the presets move over
- * it, and Fit content moves them back: two places in the panel, so the
- * focused radio is unmounted with the old row. The row drawn in the new
- * place takes the focus back, read once by whichever row draws next and
- * cleared.
- */
-let focusMovesWith: string | undefined;
-
-/** The radio a moved row's focus lands on: the chosen one, else the first. */
-function takeMovedFocus(group: HTMLElement | null, nodeId: string): void {
-  if (focusMovesWith !== nodeId) return;
-  focusMovesWith = undefined;
-  const radio =
-    group?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]') ??
-    group?.querySelector<HTMLElement>('[role="radio"]');
-  radio?.focus();
+/** What a Button's shortcuts read the block's place in its parent by. */
+interface ButtonShortcutProps extends ShortcutProps {
+  /** The Style panel's surroundings, for Full width as Width's Fill. */
+  surroundings: StyleFieldSurroundings;
 }
 
 /**
- * A Section's Height, Fit content and Full screen, which presets its min
- * height: a row over the Min height input where that field is drawn
- * (`over`), named for screen readers only, else a row of its own, named
- * Height, until a value draws the field.
+ * A Section's Full screen, over its Min height field: pressed while the min
+ * height shown is the screen's height. Pressing writes it; pressing again
+ * takes it away (`planFullScreen`), and the field beneath sets any other
+ * min height. One control writes the min height, through this row or the
+ * field, so the two never disagree.
  */
-export function MinHeightPresets({
-  editor,
-  nodeId,
-  state,
-  breakpoint,
-  reaching,
-  tokenPrefix,
-  over,
-}: ShortcutProps & { over: boolean }): React.JSX.Element | null {
-  const row = React.useRef<HTMLDivElement>(null);
-  // After every draw: a row that moved takes back the focus its old place had.
-  React.useLayoutEffect(() => takeMovedFocus(row.current, nodeId));
-  const node = findNode(editor.document.nodes, nodeId);
-  if (node?.type !== SECTION_BLOCK) return null;
-  const at: ShortcutAt = {
-    state,
-    breakpoint,
-    ...(tokenPrefix === undefined ? {} : { tokenPrefix }),
-  };
-  return (
-    <div ref={row} className="nx-block-shortcuts" data-control="section-height">
-      <SettingSlot tab="style" ids={[SHORTCUT_IDS.height]}>
-        <ChoiceRow
-          label="Height"
-          shownLabel={!over}
-          options={["auto", "screen"] as const}
-          on={heightOf(node, at, reaching)}
-          labels={HEIGHT_LABELS}
-          writes={HEIGHT_WRITES}
-          // Over the field, the value beneath says what Full screen wrote, and a
-          // line between them would part the presets from the field they set.
-          hint={
-            over
-              ? undefined
-              : "Full screen: at least the screen's height, growing with its content."
-          }
-          onChoose={choice => {
-            const op = planHeight(node, choice, at, reaching);
-            if (op === null) return;
-            // Marked before the write, which may move this row elsewhere.
-            if (row.current?.contains(document.activeElement) === true) {
-              focusMovesWith = nodeId;
-              // Only for the draw this write makes, committed within the event:
-              // a write that draws nothing (refused) leaves no mark to steal
-              // focus from a field typed in later.
-              setTimeout(() => {
-                if (focusMovesWith === nodeId) focusMovesWith = undefined;
-              }, 0);
-            }
-            editor.apply(op);
-          }}
-        />
-      </SettingSlot>
-    </div>
-  );
-}
-
-/** A Button's Size and Full width, at the top of its Size section. */
-export function BlockShortcutsControl({
+export function FullScreenToggle({
   editor,
   nodeId,
   state,
@@ -226,6 +176,61 @@ export function BlockShortcutsControl({
   reaching,
   tokenPrefix,
 }: ShortcutProps): React.JSX.Element | null {
+  const node = findNode(editor.document.nodes, nodeId);
+  if (node?.type !== SECTION_BLOCK) return null;
+  const at: ShortcutAt = {
+    state,
+    breakpoint,
+    ...(tokenPrefix === undefined ? {} : { tokenPrefix }),
+  };
+  const on = fullScreenOf(node, at, reaching);
+  return (
+    <div className="nx-block-shortcuts" data-control="section-height">
+      <SettingSlot tab="style" ids={[SHORTCUT_IDS.fullScreen]}>
+        <div className="nx-inspector__field">
+          {/* The label column stays, so the choice lines up with the field
+              it presets, whose label names both. */}
+          <span className="nx-inspector__field-name" aria-hidden="true" />
+          <div
+            className="nx-style-inspector__toggle"
+            role="group"
+            aria-label="Min height"
+          >
+            <CssHint writes={FULL_SCREEN_WRITES}>
+              <button
+                type="button"
+                aria-pressed={on}
+                onClick={() => {
+                  const op = planFullScreen(node, !on, at, reaching);
+                  if (op !== null) editor.apply(op);
+                }}
+              >
+                {FULL_SCREEN_LABEL}
+              </button>
+            </CssHint>
+          </div>
+        </div>
+      </SettingSlot>
+    </div>
+  );
+}
+
+/**
+ * A Button's Size and Full width, at the top of its Size section. Full width
+ * is Width's Fill under "Inside its parent", read and written as that one
+ * value, so the two always agree; where Width isn't drawn (a style edited on
+ * its own), it sets a width of 100% itself.
+ */
+export function BlockShortcutsControl({
+  editor,
+  nodeId,
+  state,
+  breakpoint,
+  reaching,
+  tokenPrefix,
+  surroundings,
+}: ButtonShortcutProps): React.JSX.Element | null {
+  const fill = useFullWidth(surroundings);
   const node = findNode(editor.document.nodes, nodeId);
   if (node === undefined) return null;
   const at: ShortcutAt = {
@@ -253,6 +258,9 @@ export function BlockShortcutsControl({
             on={size}
             labels={SIZE_LABELS}
             writes={SIZE_WRITES}
+            holds={declarationsText(
+              shortcutHolds(node, at, ["padding", "fontSize"], reaching)
+            )}
             hint={
               size === undefined
                 ? "Custom: the padding or text size below is set another way."
@@ -265,13 +273,17 @@ export function BlockShortcutsControl({
       <SettingSlot tab="style" ids={[SHORTCUT_IDS.fullWidth]}>
         <div className="nx-inspector__field">
           <span className="nx-inspector__field-name">Full width</span>
-          <CssHint writes={FULL_WIDTH_WRITES}>
+          <CssHint writes={fill?.writes ?? FULL_WIDTH_WRITES}>
             <Switch
               aria-label="Full width"
-              checked={fullWidthOf(node, at, reaching)}
-              onCheckedChange={on =>
-                apply(planFullWidth(node, on, at, reaching))
-              }
+              checked={fill?.on ?? fullWidthOf(node, at, reaching)}
+              onCheckedChange={on => {
+                if (fill === undefined) {
+                  apply(planFullWidth(node, on, at, reaching));
+                } else {
+                  fill.turn(on);
+                }
+              }}
             />
           </CssHint>
         </div>
@@ -305,6 +317,9 @@ function IconSizeRow({
           on={iconSize}
           labels={SIZE_LABELS}
           writes={ICON_SIZE_WRITES}
+          holds={declarationsText(
+            shortcutHolds(node, at, ["fontSize"], reaching)
+          )}
           hint={
             iconSize === undefined
               ? "Custom: the font size below is set another way."

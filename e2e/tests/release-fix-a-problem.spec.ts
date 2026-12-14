@@ -49,8 +49,11 @@ async function setRolePermissions(
   );
 }
 
-/** `YYYY-MM-DDTHH:MM` in UTC, as a datetime-local field takes it. */
-const wallClockUtc = (at: Date): string => at.toISOString().slice(0, 16);
+/** The date and time `at` reads in UTC, as the date and time fields take them. */
+const wallClockUtc = (at: Date): { date: string; time: string } => {
+  const wall = at.toISOString();
+  return { date: wall.slice(0, 10), time: wall.slice(11, 16) };
+};
 
 test("names what would stop a release, and schedules it once that is fixed", async ({
   page,
@@ -130,7 +133,9 @@ test("names what would stop a release, and schedules it once that is fixed", asy
     await expect(remove).toHaveCount(0);
     await expect(row).toHaveCount(0);
 
-    await page.getByRole("button", { name: "Add documents" }).click();
+    // The heading's Add documents: an empty release offers the same picker
+    // from its empty state too, under the same name.
+    await page.getByRole("button", { name: "Add documents" }).first().click();
     const picker = page.getByRole("dialog");
     await picker.getByLabel("Find a document").fill(stamp);
     await picker.getByRole("checkbox", { name: postTitle }).click();
@@ -145,8 +150,15 @@ test("names what would stop a release, and schedules it once that is fixed", asy
     const schedule = page.getByRole("dialog", {
       name: "Schedule this release",
     });
-    await schedule.getByLabel("Date and time").fill(wallClockUtc(at));
-    await schedule.getByLabel("Timezone").fill("UTC");
+    const wall = wallClockUtc(at);
+    await schedule.getByLabel("Date", { exact: true }).fill(wall.date);
+    await schedule.getByLabel("Time", { exact: true }).fill(wall.time);
+    await schedule.getByRole("button", { name: /^Time zone/ }).click();
+    await page.getByPlaceholder("Search time zones").fill("UTC");
+    await page
+      .getByRole("option", { name: /^UTC\b/ })
+      .first()
+      .click();
     await expect(schedule.getByText(/would stop this release/)).toHaveCount(0);
     await schedule.getByRole("button", { name: "Schedule release" }).click();
     await expect(schedule).toHaveCount(0);

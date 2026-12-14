@@ -53,8 +53,15 @@ describe("the cache tag expiry ledger without its table", () => {
     await ledger.expiriesOf(["posts"]);
     await ledger.record(["pages"]);
 
-    expect(warnings).toHaveLength(1);
-    expect(JSON.stringify(warnings[0])).toContain("nextly migrate");
+    // The ledger's own warnings, by their kind. The logger set here is the
+    // process's, so a warning another file's work issues while this test
+    // runs, in a worker those files share, reaches it too and is not the
+    // ledger's to count.
+    const missing = warnings.filter(
+      warning => warning.kind === "cache-tag-ledger-missing"
+    );
+    expect(missing).toHaveLength(1);
+    expect(JSON.stringify(missing[0])).toContain("nextly migrate");
   });
 
   it("records nothing for no tags, without asking the catalogue", async () => {

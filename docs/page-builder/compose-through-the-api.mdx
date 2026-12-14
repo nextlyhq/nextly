@@ -1,11 +1,11 @@
 ---
 title: Compose pages through the API
-description: Insert saved sections, place components, edit a component's fields and variants, choose a page's header & footer set, and build a collection's template with lists, bindings and conditions from a script, with a dry run before each change.
+description: Insert saved sections, place components, edit a component's fields and variants, choose a page's header & footer, and build a collection's template with lists, bindings and conditions from a script, with a dry run before each change.
 ---
 
 Everything an editor does to compose a page can be done through the API: insert a
 saved section, place a component, change a placement's values or variant, choose a page's
-header & footer set, and edit a component's exposed fields and variants. So can everything that
+header & footer, and edit a component's exposed fields and variants. So can everything that
 makes a page show content: give a collection its [template](#give-a-collection-its-template),
 give one entry a design of its own, and fill either with dynamic data, through lists
 of entries, bindings of a block's props to fields and visibility conditions. A script
@@ -29,7 +29,7 @@ GET /admin/api/plugins/@nextlyhq/plugin-page-builder/manifest
 
 The manifest describes what the caller may compose with, read as the caller:
 
-- **`collections`**: where pages, saved sections, components and header & footer sets live on this site,
+- **`collections`**: where pages, saved sections, components and headers & footers live on this site,
   under the names it gave them, and `componentField`, the field a component's
   definition is stored in. `templates` is the collection templates and entries' own
   designs are kept in: a page action on a template names it as the `page`'s
@@ -41,9 +41,9 @@ The manifest describes what the caller may compose with, read as the caller:
   placement may set (`id`, `label`, `type`, and `options` for a select), the `slots` it
   may fill, and its `variants` (`id` and `label`). Every component lists all three, empty
   where it has none.
-- **`layouts.items`**: each header & footer set's `id`, `title`, whether it is `published`, whether it
+- **`layouts.items`**: each header & footer's `id`, `title`, whether it is `published`, whether it
   `isDefault`, and the `regions` it draws (`area` and `componentId`). `layouts.defaultLayout`
-  is the site default's id. A header & footer set being removed is left out, since a page cannot
+  is the site default's id. A header & footer being removed is left out, since a page cannot
   choose it.
 - **`actions`**: the actions below, each with its `path`, every `kind` it takes and the
   JSON Schema of its `request` body.
@@ -55,12 +55,12 @@ The manifest describes what the caller may compose with, read as the caller:
 Each part says whether the caller could read it. A part whose collection the caller may
 not read answers `readable: false` with no items, and the rest is still answered.
 `truncated: true` means the site holds more than one read returns, under the same bounds
-the editor's panels read with. `?locale=fr` reads component and header & footer set text
+the editor's panels read with. `?locale=fr` reads component and header & footer text
 in that language.
 
 Every id a page action takes comes from here: `place-component` takes a component's `id`,
 `variant` takes a variant's `id` (not its label, which can change), `values` is keyed by a
-field's `id`, and `set-layout` takes a header & footer set's `id`. So do a definition edit's field,
+field's `id`, and `set-layout` takes a header & footer's `id`. So do a definition edit's field,
 slot and variant ids. An edit that points at a block inside the component (`expose` and
 `retarget-exposure`) names it by its `nodeId` in the definition: read the component's row
 from `collections.components`, where `componentField` holds the definition. The manifest's schema is published as `compositionManifestSchema`, so
@@ -127,7 +127,7 @@ drafts saves an edit straight onto the published entry, so there the caller need
 | `place-component`         | `componentId`, `variant?`, `values?`, `at?` | Places a component by reference, with a variant's id and values keyed by exposed field id.                                                   |
 | `set-placement-values`    | `instanceId`, `values?`, `reset?`           | Sets a placement's values. `{ "$unset": true }` empties a field; `reset` lists fields to restore.                                            |
 | `choose-variant`          | `instanceId`, `variant`                     | Chooses a variant by its id, or `null` for the component's defaults.                                                                         |
-| `set-layout`              | `layout`, `noHeaderFooter?`                 | Chooses the page's header & footer set by id, or `null` for the site default. `noHeaderFooter: true` switches it off. Pages collection only. |
+| `set-layout`              | `layout`, `noHeaderFooter?`                 | Chooses the page's header & footer by id, or `null` for the site default. `noHeaderFooter: true` switches it off. Pages collection only. |
 | `set-list-query`          | `listId`, `query`                           | Changes a Collection list's query: `collection`, `relation`, `filters`, `sort`, `limit`, `offset`, `paginate`, `namedQuery`. See below.      |
 | `set-conditions`          | `nodeId`, `conditions`                      | Sets a block's visibility conditions, or `null` to show it to everyone. See below.                                                           |
 | `place-entry-content`     | `field?`, `at?`                             | On a template, places Entry content, which draws the entry's own blocks field `field`. See below.                                            |
@@ -137,7 +137,7 @@ drafts saves an edit straight onto the published entry, so there the caller need
 
 `at` is `{ "index": 2 }` for the page's top level, or `{ "parentId", "slot", "index" }`
 inside a block; without it the block goes at the end of the page. The answer holds the
-`ops` the change makes, the page's blocks as it leaves them (`document`) or its header & footer set
+`ops` the change makes, the page's blocks as it leaves them (`document`) or its header & footer
 fields (`layout`), and `insertedId`, the new block's id for the next action to address.
 New blocks get fresh ids on every write, as in the editor, so the ids in a dry run's
 answer are not the ones an apply stores: address what the apply's own answer names.
@@ -156,7 +156,7 @@ each at its own address (`/news/page/2`), and `null` turns that off. The write i
 the editor's save is: a field the collection lacks or visitors can't see, a filter on a
 field holding several values, a related list nested more than one level deep, and a split
 into pages the page cannot serve (a second list split into pages, one inside another list,
-one of related entries, one in a component or a header & footer set region) are refused, in the words the
+one of related entries, one in a component or a header & footer region) are refused, in the words the
 editor shows, for example `This list sorts by "rating", which Posts doesn't have. Choose another field.`
 
 `namedQuery` is a custom source: `{ "name", "params" }`, a [named query](/docs/page-builder/named-queries)
@@ -284,17 +284,21 @@ A template is a builder document of kind `template`, stored in the page builder'
 has one template, whatever its state: a second is refused when it is created, naming the
 first by its title, or by its id to someone who may not read it.
 
-| `kind`                 | Fields                                  | Rights on templates                                      |
-| ---------------------- | --------------------------------------- | -------------------------------------------------------- |
-| `create-template`      | `collection`, and `title` and `publish` | **create**, and **publish**                              |
-| `publish-template`     | `id`                                    | **read** and **publish**                                 |
-| `give-entry-design`    | `collection`, `entry`, and `title`      | **create**                                               |
-| `remove-entry-design`  | `collection`, `entry`                   | **delete**                                               |
-| `delete-template`      | `id`                                    | **read** and **delete**                                  |
-| `set-template-address` | `id`, `address`                         | **read** and **update**, and **Manage template routing** |
+| `kind`                 | Fields                                             | Rights on templates                                                       |
+| ---------------------- | -------------------------------------------------- | ------------------------------------------------------------------------- |
+| `create-template`      | `collection`, and `title`, `start` and `address`   | **create**, and **Manage template routing** where `address` is given      |
+| `publish-template`     | `id`                                               | **read** and **publish**                                                  |
+| `give-entry-design`    | `collection`, `entry`, and `title`                 | **create**                                                                |
+| `remove-entry-design`  | `collection`, `entry`                              | **delete**                                                                |
+| `delete-template`      | `id`                                               | **read** and **delete**                                                   |
+| `set-template-address` | `id`, `address`                                    | **read** and **update**, and **Manage template routing**                  |
 
-A template is created as a draft unless `publish` is set, and named after its collection
-unless `title` is given. A collection may have a template when it is content the admin
+A template is always created as a draft: publish it with `publish-template`. It is named
+after its collection unless `title` is given. `start` is `"article"` or `"blank"`, by
+default Article where the collection has a title field, else Blank; the answer's `start`
+says which was used, and a dry run answers it too. `address` stores the address the
+collection's entries are served at, judged as `set-template-address` judges one; the
+routing permission is asked before anything else whenever it is sent. A collection may have a template when it is content the admin
 shows and has a `slug` text field, its entries' part of their address. The page
 builder's own collections may not. A template's collection cannot be changed while that
 collection exists. A refused action answers `409` for a collection that already has a
@@ -391,16 +395,21 @@ entries the caller can see.
 
 ### In the admin
 
-- **The entry's Design card.** Every entry whose collection has, or may have, a
-  template shows a Design card first in its side panel. While the template draws the
+- **The entry's Design card.** Every entry whose collection has pages shows a Design
+  card first in its side panel. A collection has pages when its address is declared in
+  code (the page builder's template address, or the collection's own public address), or
+  when it already has a template. Collections such as Categories and Tags get no card. While the template draws the
   entry, the card is headed with the template's name (**Design: Blog post**) and says "Every
   post uses it. Edit the template to change all posts.", with **Preview** and **Give this post its own
   design**. **Preview** opens the entry's preview beside the form and folds the side
   panel, as the document bar's Preview does. An entry with its own design says so, with
   **Edit design**, **Preview** and **Remove own design…**; while the own design is not
   published, the card says visitors still see the template. Where the collection has no
-  published template, the card says the entry isn't shown as a page, and offers the
-  template to open or create.
+  template yet, the card reads **Design: none yet**, explains in one line and a small
+  picture that each post can have its own page with one shared design, and offers
+  **Design how each post looks** to someone who may make templates. Where the template
+  isn't published yet, the card says the entry isn't shown as a page, and offers the
+  template to open.
 - **The entry list.** A collection with a template gets a **Design** column marking
   each entry with its own design: **Own design**, or a dashed **Own design · not
   published**.
@@ -490,7 +499,7 @@ a class name can't. The error names each such name and why, and nothing is saved
 
 - `POST /save-as-pattern` takes `dryRun: true` and answers the saved section it would save,
   with `refusals` saying why the site would refuse it.
-- [Making a header & footer set the default and removing one](/docs/page-builder/layouts) both take
+- [Making a header & footer the default and removing one](/docs/page-builder/layouts) both take
   `dryRun`, and their answers carry `by`.
 - [Importing a file](/docs/page-builder/moving-between-sites#through-the-api) takes
   `dryRun` and `expect` in the same way.

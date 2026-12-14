@@ -31,6 +31,7 @@ import {
   tokenCustomProperty,
 } from "@nextlyhq/blocks-engine";
 import {
+  ENTRY_CONTENT_ACTION_ATTRIBUTE,
   ENTRY_CONTENT_DRAWN_ATTRIBUTE,
   ENTRY_CONTENT_NOTE_ATTRIBUTE,
 } from "@nextlyhq/blocks-react";
@@ -45,6 +46,7 @@ import {
 import { APPEAR_REPLAY_RULES } from "./appear-replay";
 import { DEVICE_HIDDEN_ATTRIBUTE } from "./canvas-device-hidden";
 import {
+  EMPTY_CONTAINER_MIN_WIDTH,
   EMPTY_CONTAINER_SELECTOR,
   EMPTY_DISCLOSURE_SELECTOR,
   EMPTY_TEXT_SELECTOR,
@@ -52,6 +54,18 @@ import {
 import { PAGE_PLACEHOLDER_ATTRIBUTE } from "./page-placeholder";
 
 const ROOT = `.${CANVAS_ROOT_CLASS}`;
+
+/**
+ * Weight that puts a canvas rule past every rule the page compiles for a
+ * block, whatever its classes: an id that no element has, inside `:not()`,
+ * so it matches every element and counts as an id. The page's rules are
+ * written after this sheet, and a block's can carry as many classes as the
+ * canvas's own selectors (`.nx-pb-page.nx-pb-page.nx-pb-part-page .nx-pb-…`),
+ * so equal weight is not enough. Used where the editor must draw a value
+ * differently from the page, in place of an important declaration, which
+ * this package keeps to a reviewed few.
+ */
+const OUTWEIGHS_PAGE = ":not(#nx-canvas-no-such-element)";
 
 /** A site token as the page's sheet names it, with what stands in without it. */
 function siteToken(name: string, fallback: string): string {
@@ -249,7 +263,18 @@ ${EMPTY_TEXT_SELECTOR} { min-height: 1lh; }
    unfilled: an outline takes no room and paints over no property the author
    styles, so the block's own background, border and corners show exactly as
    they are set, edge to edge. In the page's own text colour, so it reads on
-   a light page and a dark section alike. */
+   a light page and a dark section alike.
+   It has a width to aim at as well: a container whose width is its content's
+   (a Box in a Row, a Fit box in a centred Stack or a Grid) is otherwise 0px
+   wide with nothing in it, its outline and "+" squeezed to a sliver. The
+   width is enough for the outline and "+ Add a block", never wider than what
+   holds it; a box already wider (a block filling its line) is unchanged.
+   Unlike the height, it overrides the block's own minimum (the rule after
+   the outline, weighted past the page's own rules by OUTWEIGHS_PAGE): a Box
+   that Fills a Row stores a minimum of 0, and beside text wider than the
+   row it would get no width at all. An empty block's own minimum width is the one value
+   the editor draws differently, and only while it is empty; the published
+   page draws no width here. */
 :where(${EMPTY_CONTAINER_SELECTOR}) { min-height: 2.75rem; }
 /* An empty Gallery is the room its "Add images" plate is drawn in, its two
    buttons and its drop hint with it (\`image-states.tsx\`): a third of its
@@ -264,6 +289,10 @@ ${EMPTY_CONTAINER_SELECTOR} {
   display: block;
   outline: 1px dashed color-mix(in srgb, currentColor 45%, transparent);
   outline-offset: -1px;
+}
+/* Id weight, so it outweighs the page's own class rules without an important declaration. */
+${EMPTY_CONTAINER_SELECTOR}${OUTWEIGHS_PAGE} {
+  min-width: min(100%, ${EMPTY_CONTAINER_MIN_WIDTH});
 }
 /* An open Question emptied of its answer has the same start under its
    title: the box an empty container draws, after the summary, where the
@@ -651,6 +680,29 @@ ${ROOT} [${ENTRY_CONTENT_DRAWN_ATTRIBUTE}] * {
   block-size: 1.15em;
 }
 
+/* The note's one action ("Replace with Rich text connected to …"): an
+   outlined button in the note's own ink at the row's end, as a list note's
+   is. Pressing it is the editor's (see the canvas's click). */
+[${ENTRY_CONTENT_NOTE_ATTRIBUTE}] > [${ENTRY_CONTENT_ACTION_ATTRIBUTE}] {
+  flex: none;
+  margin-inline-start: auto;
+  padding: 0.15em 0.6em;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-sm, 0.25rem);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+/* Its focus ring in the note's own ink too: the note is drawn on the page,
+   which reads no admin token, so it stays legible on any section. */
+[${ENTRY_CONTENT_NOTE_ATTRIBUTE}] > [${ENTRY_CONTENT_ACTION_ATTRIBUTE}]:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
 /* A list whose new source waits for an input wears what it still draws
    ("Still showing Events"), in the same tag, first in its flow. Written
    after the empty state's, so the wait is what it says while both hold. */
@@ -721,18 +773,19 @@ ${EMPTY_LIST}[data-nx-list-visitors]:not([data-nx-list-still])::before {
    page: the outline as its own pseudo-element on its edge, and its tag at its
    top left (bottom left where the top is scrolled away, by data-placement).
    Neither takes the pointer, so leaving the region is leaving its marks.
-   The marks take the select hue for the page's ground, as the block marks
-   over the page do, from the tokens the frame hands the region alone. */
+   The marks take the component purple for the page's ground, since a region
+   is a component shared by many pages, from the tokens the frame hands the
+   region alone. */
 .nx-canvas-region {
   position: relative;
   cursor: default;
-  --nx-region-mark: var(--nx-builder-select-on-light);
-  --nx-region-mark-text: var(--nx-builder-select-text-on-light);
+  --nx-region-mark: var(--nx-builder-component-on-light);
+  --nx-region-mark-text: var(--nx-builder-component-text-on-light);
 }
 
 .nx-canvas-region[data-nx-page-scheme="dark"] {
-  --nx-region-mark: var(--nx-builder-select-on-dark);
-  --nx-region-mark-text: var(--nx-builder-select-text-on-dark);
+  --nx-region-mark: var(--nx-builder-component-on-dark);
+  --nx-region-mark-text: var(--nx-builder-component-text-on-dark);
 }
 
 .nx-canvas-region__content {

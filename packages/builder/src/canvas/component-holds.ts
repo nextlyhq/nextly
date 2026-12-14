@@ -26,7 +26,7 @@ import {
   type SlotDefaultSource,
 } from "@nextlyhq/blocks-engine";
 
-import { lockRefusalWording } from "../lock-refusal";
+import { lockRefusalWording } from "../store/lock-refusal";
 
 import type { RefusalWording } from "./drag-refusal";
 

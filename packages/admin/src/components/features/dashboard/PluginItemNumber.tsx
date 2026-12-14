@@ -5,7 +5,7 @@
  * Drawn for the eye and spoken apart. The visible number is hidden from
  * assistive technology, and the link is named with it (`itemNumberName`), so
  * the link reads "Patterns, 12" rather than "Patterns12", and a badge reads as
- * the Needs your attention card names a count, "Bindings to fix: 2".
+ * the Needs your attention card names a count, "Connected fields to fix: 2".
  *
  * @module components/features/dashboard/PluginItemNumber
  */
@@ -38,7 +38,7 @@ function drawnNumber(shown: ShownItemNumber): PanelItemNumber | undefined {
 
 /**
  * The item's accessible name while it draws a number: its label, then the
- * number as spoken, "Patterns, 12" for a count and "Bindings to fix: 2" for a
+ * number as spoken, "Patterns, 12" for a count and "Connected fields to fix: 2" for a
  * badge, as the Needs your attention card names a count. `undefined` while it
  * draws none, so the name is the label the link holds.
  *

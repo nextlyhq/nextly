@@ -7,13 +7,14 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  activityEventOf,
   changedFieldsOf,
   changesStatus,
   isContentSave,
   isStatusOnlyChange,
   publishes,
 } from "../activity-changes";
-import { RUN_GAP_MS, runsOf } from "../activity-runs";
+import { RUN_GAP_MS, RUN_KEY_PARTS, runKeyOf, runsOf } from "../activity-runs";
 
 const T0 = Date.parse("2026-10-22T12:00:00Z");
 
@@ -220,6 +221,76 @@ describe("a run of saves", () => {
     ).toEqual([2]);
   });
 
+  it("keeps a person's saves and their agent's saves of one document as separate rows", () => {
+    // The person is the actor of both: an agent acts FOR them. Only what
+    // stands behind the actor tells the rows apart, and merging them would
+    // show the agent's edits as the person's own.
+    const agent = { agentName: "Claude Code", agentSessionId: "s1" };
+    expect(
+      counts([
+        row({ createdAt: before(0), ...agent }),
+        row({ createdAt: before(1) }),
+      ])
+    ).toEqual([1, 1]);
+    // The agent's own repeated saves in one session still join, as a
+    // person's do.
+    expect(
+      counts([
+        row({ createdAt: before(0), ...agent }),
+        row({ createdAt: before(1), ...agent }),
+      ])
+    ).toEqual([2]);
+    // Two sessions are two pieces of work, even of one agent.
+    expect(
+      counts([
+        row({ createdAt: before(0), ...agent }),
+        row({ createdAt: before(1), ...agent, agentSessionId: "s2" }),
+      ])
+    ).toEqual([1, 1]);
+    // An agent whose session was not recorded is still not the person.
+    expect(
+      counts([
+        row({ createdAt: before(0), agentName: "Claude Code" }),
+        row({ createdAt: before(1) }),
+      ])
+    ).toEqual([1, 1]);
+    // Saves the row would word differently stay apart, even in one session:
+    // the row says the newest save's approval and door, and a merged row
+    // would claim them for every save it counts.
+    expect(
+      counts([
+        row({ createdAt: before(0), ...agent, approvedVia: "admin" }),
+        row({ createdAt: before(1), ...agent, approvedVia: "phone" }),
+      ])
+    ).toEqual([1, 1]);
+    expect(
+      counts([
+        row({ createdAt: before(0), ...agent, door: "local" }),
+        row({ createdAt: before(1), ...agent, door: "command" }),
+      ])
+    ).toEqual([1, 1]);
+    // An approved save and a refused one, decided in the same place.
+    expect(
+      counts([
+        row({
+          createdAt: before(0),
+          ...agent,
+          approvedVia: "phone",
+          approvalDecision: "approved",
+        }),
+        row({
+          createdAt: before(1),
+          ...agent,
+          approvedVia: "phone",
+          approvalDecision: "refused",
+        }),
+      ])
+    ).toEqual([1, 1]);
+    // The key a cut page hands back is checked by its number of parts: the
+    // count and the key itself must agree, or every cut run is refused.
+    expect(JSON.parse(runKeyOf(row()) ?? "[]")).toHaveLength(RUN_KEY_PARTS);
+  });
+
   it("names the run's newest row and its oldest", () => {
     const newest = row({ createdAt: before(0) });
     const middle = row({ createdAt: before(1) });
@@ -300,5 +371,32 @@ describe("what a row changed", () => {
     ).toBe(true);
     // A row that does not say what it changed was a save by somebody.
     expect(update(null)).toBe(true);
+  });
+});
+
+describe("a review of a translation", () => {
+  // A suggestion dismissed or a translation kept as it is names the field it
+  // was of, but wrote no text: never a save, never joined to the saves around
+  // it, never an entry's latest save.
+  const review = (translation: string) =>
+    row({
+      locale: "es",
+      metadata: JSON.stringify({ changedFields: ["title"], translation }),
+    });
+
+  it("stands on its own between saves, and is no save of the entry", () => {
+    for (const translation of ["suggestion-dismissed", "kept-as-is"]) {
+      const reviewed = review(translation);
+      expect(runKeyOf(reviewed)).toBeUndefined();
+      expect(isContentSave(reviewed.action, reviewed.metadata)).toBe(false);
+      expect(activityEventOf(reviewed)).toBeUndefined();
+      expect(
+        counts([
+          row({ createdAt: before(0) }),
+          { ...reviewed, createdAt: before(1) },
+          row({ createdAt: before(2) }),
+        ])
+      ).toEqual([1, 1, 1]);
+    }
   });
 });

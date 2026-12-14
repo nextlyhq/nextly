@@ -34,44 +34,44 @@ describe("a field lacking what its type needs", () => {
     [
       "a link with no collection",
       { type: "relationship" },
-      /"subject" must link to a collection/,
+      /"Subject" must link to a collection/,
     ],
     [
       "a link with an empty list of collections",
       { type: "relationship", relationTo: [] },
-      /"subject" must link to a collection/,
+      /"Subject" must link to a collection/,
     ],
     ["a dropdown with no options", { type: "select", options: [] }, /option/],
     ["a radio with no options", { type: "radio" }, /option/],
     [
       "an option with no value",
       { type: "select", options: [option("A", "")] },
-      /"subject" has an option with no value/,
+      /"Subject" has an option with no value/,
     ],
     [
       "an option with no label",
       { type: "radio", options: [option("", "a")] },
-      /"subject" has an option with no label/,
+      /"Subject" has an option with no label/,
     ],
     [
       "two options with one value",
       { type: "select", options: [option("A", "a"), option("B", "a")] },
-      /"subject" has two options with the value "a"/,
+      /"Subject" has two options with the value "a"/,
     ],
     [
       "a repeater with nothing in it",
       { type: "repeater", fields: [] },
-      /"subject" must hold at least one field/,
+      /"Subject" must hold at least one field/,
     ],
     [
       "a group with nothing in it",
       { type: "group", fields: [] },
-      /"subject" must hold at least one field/,
+      /"Subject" must hold at least one field/,
     ],
     [
       "a field group field with none chosen",
       { type: "component" },
-      /"subject" must have a field group selected/,
+      /"Subject" must have a field group selected/,
     ],
   ] as const)("is an error: %s", (_case, overrides, message) => {
     expect(errorOf(overrides as Partial<BuilderField>)?.message).toMatch(
@@ -166,7 +166,7 @@ describe("the field's settings panel", () => {
     render(<FieldErrorNotice fields={fields} fieldId="f1" />);
 
     expect(screen.getByRole("alert")).toHaveTextContent(
-      /"subject" must link to a collection/
+      /"Subject" must link to a collection/
     );
   });
 

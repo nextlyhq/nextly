@@ -76,6 +76,16 @@ export interface PageBuilderContentTemplate {
 }
 
 /**
+ * The paths many documents of `collection` are served at in `locale`, in one
+ * read of the address store.
+ */
+type StoreEntryPaths = (
+  collection: string,
+  ids: readonly string[],
+  locale: string | undefined
+) => Promise<ReadonlyMap<string, string | null>>;
+
+/**
  * What the content route takes from the page builder.
  *
  * Structurally the route's own config, stated here rather than imported so
@@ -118,6 +128,17 @@ export interface PageBuilderContentProvider {
     id: string,
     locale: string | undefined
   ) => Promise<string | null>;
+  /**
+   * The paths many documents of `collection` are served at, in one read of
+   * the store, as `entryPath` answers each. It names that `entryPath`
+   * (`batchOf`), so a site that spreads this and passes its own `entryPath`
+   * has its links asked of its own rather than of the store.
+   *
+   * @experimental
+   */
+  readonly entryPaths: StoreEntryPaths & {
+    readonly batchOf: PageBuilderContentProvider["entryPath"];
+  };
   readonly templates: {
     readonly collection: string;
     readonly read: (
@@ -212,6 +233,11 @@ export function pageBuilderContent(
     ).getCachedNextly()) as unknown as PageBuilderContentDirectApi);
   const service = async (): Promise<ContentAddressService> =>
     addressServiceOf(await nextly());
+  const entryPath: PageBuilderContentProvider["entryPath"] = async (
+    collection,
+    id,
+    locale
+  ) => (await service()).pathHeldBy(locale, collection, id);
   return {
     around: async ({ document, entry }) => {
       // Never on a draft read: a signed-in preview route can serve a working
@@ -253,8 +279,16 @@ export function pageBuilderContent(
       return paths;
     },
     addressCollections: async () => (await service()).collections(),
-    entryPath: async (collection, id, locale) =>
-      (await service()).pathHeldBy(locale, collection, id),
+    entryPath,
+    entryPaths: Object.assign(
+      (async (collection, ids, locale) =>
+        (await service()).pathsHeldBy(
+          locale,
+          collection,
+          ids
+        )) satisfies StoreEntryPaths,
+      { batchOf: entryPath }
+    ),
     templates: {
       collection: templates,
       read: async (collection, locale) => {

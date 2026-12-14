@@ -12,6 +12,7 @@ import {
   layoutPickerView,
   layoutValue,
   NO_HEADER_FOOTER_VALUE,
+  OWN_HEADER_VALUE,
   SITE_DEFAULT_VALUE,
   storedFor,
   type LayoutChoicesState,
@@ -90,11 +91,13 @@ const page = (layout: unknown = null, noHeaderFooter = false) => ({
 });
 
 describe("the page's Layout picker", () => {
-  it("offers the site default by name, the other published sets, unpublished ones marked, then none, each with its picture and a note", () => {
+  it("offers the site default as Site default, the other published ones as Header & footer: <name>, unpublished ones marked, then none, each with its picture and a note", () => {
     expect(layoutPickerView(page(), ready()).options).toEqual([
       {
         value: SITE_DEFAULT_VALUE,
-        label: "Site default (Main)",
+        // Never by its stored name ("Main"): the default is "Site default"
+        // wherever it is picked.
+        label: "Site default",
         note: "Follows the site if the default changes",
         // The default set's own picture: it is what the option draws.
         picture: main.regions,
@@ -102,13 +105,13 @@ describe("the page's Layout picker", () => {
       // Main is the default, so it is offered once, as the site default.
       {
         value: layoutValue("landing"),
-        label: "Landing",
+        label: "Header & footer: Landing",
         note: "Footer only",
         picture: landing.regions,
       },
       {
         value: layoutValue("unfinished"),
-        label: "Unfinished",
+        label: "Header & footer: Unfinished",
         note: "Not published: the site default shows until it is",
         // Nothing of it is published, so nothing is drawn.
         picture: [],
@@ -191,17 +194,19 @@ describe("the page's Layout picker", () => {
     }
   });
 
-  it("keeps the default set the page names directly, shown and selected by its own name", () => {
+  it("keeps the default set the page names directly, shown and selected, without its stored name", () => {
     const view = layoutPickerView(page("main"), ready());
     expect(view.value).toBe(layoutValue("main"));
     expect(view.options).toContainEqual({
       value: layoutValue("main"),
-      label: "Main",
+      label: "Site default, kept if the default changes",
       note: "Header only",
       picture: main.regions,
     });
     // And the site default is still offered beside it.
     expect(view.options[0]?.value).toBe(SITE_DEFAULT_VALUE);
+    // The line beside the picker names it as the site default too.
+    expect(view.why).toBe("Site default");
   });
 
   it("does not list an unpublished default set by its own name either", () => {
@@ -209,7 +214,10 @@ describe("the page's Layout picker", () => {
       page(),
       ready({ defaultLayout: "unfinished" })
     );
-    expect(view.options[0]?.label).toBe("Site default (none set)");
+    expect(view.options[0]).toMatchObject({
+      label: "Site default",
+      note: "None yet: no header or footer shows",
+    });
     expect(view.options.map(option => option.value)).not.toContain(
       layoutValue("unfinished")
     );
@@ -219,7 +227,7 @@ describe("the page's Layout picker", () => {
     const view = layoutPickerView(page(), ready());
     expect(view.value).toBe(SITE_DEFAULT_VALUE);
     expect(view.why).toBe(
-      "Follows the site default, Main, because this page doesn't choose its own header & footer set."
+      "Follows the site default, because this page doesn't choose its own header & footer."
     );
     expect(view.effective?.id).toBe("main");
   });
@@ -227,7 +235,7 @@ describe("the page's Layout picker", () => {
   it("names the page's own Layout when it names a published one", () => {
     const view = layoutPickerView(page("landing"), ready());
     expect(view.value).toBe(layoutValue("landing"));
-    expect(view.why).toBe("Landing");
+    expect(view.why).toBe("Header & footer: Landing");
     expect(view.effective?.regions).toEqual(landing.regions);
   });
 
@@ -235,7 +243,7 @@ describe("the page's Layout picker", () => {
     const view = layoutPickerView(page({ id: "unfinished" }), ready());
     expect(view.value).toBe(layoutValue("unfinished"));
     expect(view.why).toBe(
-      "Unfinished (not published, so the site default shows)"
+      "Header & footer: Unfinished (not published, so the site default shows)"
     );
     expect(view.effective?.id).toBe("main");
   });
@@ -246,11 +254,11 @@ describe("the page's Layout picker", () => {
     const view = layoutPickerView(page("unknown"), ready());
     expect(view.value).toBe(layoutValue("unknown"));
     expect(view.options.find(o => o.value === view.value)?.label).toBe(
-      "A header & footer set you can't view, or one that was deleted"
+      "A header & footer you can't view, or one that was deleted"
     );
-    expect(view.options[0]).toMatchObject({ label: "Site default (Main)" });
+    expect(view.options[0]).toMatchObject({ label: "Site default" });
     expect(view.why).toBe(
-      "You can't see this header & footer set. It may have been deleted, or you may not have access to it. Choose another header & footer set to change it."
+      "You can't see this header & footer. It may have been deleted, or you may not have access to it. Choose another header & footer to change it."
     );
     // Nothing of it is drawn.
     expect(view.effective).toBeNull();
@@ -262,7 +270,7 @@ describe("the page's Layout picker", () => {
       ready({ defaultLayout: null, defaultUnreadable: true })
     );
     expect(view.why).toBe(
-      "Unfinished (not published, so the site default shows)"
+      "Header & footer: Unfinished (not published, so the site default shows)"
     );
   });
 
@@ -271,11 +279,12 @@ describe("the page's Layout picker", () => {
       page(),
       ready({ defaultLayout: null, defaultUnreadable: true })
     );
-    expect(view.options[0]?.label).toBe(
-      "Site default (a header & footer set you can't view, or one that was deleted)"
-    );
+    expect(view.options[0]).toMatchObject({
+      label: "Site default",
+      note: "A header & footer you can't view, or one that was deleted",
+    });
     expect(view.why).toBe(
-      "Follows the site default: a header & footer set you can't view, or one that was deleted."
+      "Follows the site default: a header & footer you can't view, or one that was deleted."
     );
     expect(view.effective).toBeNull();
   });
@@ -289,7 +298,7 @@ describe("the page's Layout picker", () => {
       ready({}, [main, unfinished, landing, past])
     );
     expect(view.value).toBe("layout:zz");
-    expect(view.why).toBe("Zebra");
+    expect(view.why).toBe("Header & footer: Zebra");
     expect(view.effective?.id).toBe("zz");
   });
 
@@ -311,8 +320,13 @@ describe("the page's Layout picker", () => {
       expect(
         view.options.find(o => o.value === layoutValue("unfinished"))?.note
       ).toBe("Not published: no header or footer shows until it is");
+      // Named as the site default where it is the default.
+      const name =
+        meta.defaultLayout === "unfinished"
+          ? "Site default"
+          : "Header & footer: Unfinished";
       expect(view.why).toBe(
-        "Unfinished (not published, so no header or footer shows)"
+        `${name} (not published, so no header or footer shows)`
       );
       expect(view.effective).toBeNull();
     }
@@ -327,9 +341,12 @@ describe("the page's Layout picker", () => {
 
   it("says when the site has no published default", () => {
     const view = layoutPickerView(page(), ready({ defaultLayout: null }));
-    expect(view.options[0]?.label).toBe("Site default (none set)");
+    expect(view.options[0]).toMatchObject({
+      label: "Site default",
+      note: "None yet: no header or footer shows",
+    });
     expect(view.why).toBe(
-      "No header or footer: the site has no published default header & footer set"
+      "No header or footer: the site has no published default header & footer"
     );
     expect(view.effective).toBeNull();
   });
@@ -337,9 +354,9 @@ describe("the page's Layout picker", () => {
   it("is read-only without the right to read Layouts, naming what it can", () => {
     const named = layoutPickerView(page("landing"), { kind: "forbidden" });
     expect(named.readOnly).toBe(true);
-    expect(named.why).toBe("A header & footer set you can't view");
+    expect(named.why).toBe("A header & footer you can't view");
     expect(named.options.find(o => o.value === named.value)?.label).toBe(
-      "A header & footer set you can't view"
+      "A header & footer you can't view"
     );
     expect(layoutPickerView(page(), { kind: "forbidden" }).why).toBe(
       "Site default"
@@ -353,7 +370,7 @@ describe("the page's Layout picker", () => {
     expect(view.effective).toBeNull();
     // Not yet refused: the stored Layout is not called one the author can't view.
     expect(view.options.find(o => o.value === view.value)?.label).toBe(
-      "The chosen header & footer set"
+      "The chosen header & footer"
     );
   });
 });
@@ -391,20 +408,20 @@ describe("a Layout behind Remove Layout's fence", () => {
     );
     expect(view.options).toContainEqual({
       value: layoutValue("landing"),
-      label: "Landing",
+      label: "Header & footer: Landing",
       note: "Being removed",
       picture: landing.regions,
       description:
-        "This header & footer set is being removed, so pages can't choose it. Choose another header & footer set.",
+        "This header & footer is being removed, so pages can't choose it. Choose another header & footer.",
       disabled: true,
     });
     expect(view.options).toContainEqual({
       value: layoutValue("unfinished"),
-      label: "Unfinished",
+      label: "Header & footer: Unfinished",
       note: "Unpublished. Publish it again to choose it.",
       picture: [],
       description:
-        "This header & footer set was unpublished with Remove header & footer set, so pages can't choose it until it is published again. Choose another header & footer set.",
+        "This header & footer was unpublished with Remove header & footer, so pages can't choose it until it is published again. Choose another header & footer.",
       disabled: true,
     });
   });
@@ -415,5 +432,100 @@ describe("a Layout behind Remove Layout's fence", () => {
       view.options.find(option => option.value === layoutValue("landing"))
         ?.disabled
     ).toBe(false);
+  });
+});
+
+describe("the picker on a site with one header & footer", () => {
+  const one = (overrides: Partial<LayoutChoicesResponse["meta"]> = {}) =>
+    ready({ canCreateLayouts: true, ...overrides }, [main]);
+
+  it("offers the site's header & footer, None and a different header for this page", () => {
+    const view = layoutPickerView(page(), one(), { offerOwnHeader: true });
+    expect(
+      view.options.map(option => [option.value, option.label, option.note])
+    ).toEqual([
+      [SITE_DEFAULT_VALUE, "Site header & footer", "The same on every page"],
+      [NO_HEADER_FOOTER_VALUE, "None", "No header or footer on this page"],
+      [
+        OWN_HEADER_VALUE,
+        "Use a different header on this page",
+        "Starts as a copy of the site header",
+      ],
+    ]);
+    // The site's own picture, as the menu's pictures are kept.
+    expect(view.options[0]?.picture).toEqual(main.regions);
+    expect(view.oneHeader).toBe(true);
+  });
+
+  it("draws the site's header & footer while its removal is under way, and offers no copy of it", () => {
+    // Still published until the removal's unpublish lands: pages still draw it.
+    const removing = { ...main, removal: "removing" as const };
+    const view = layoutPickerView(
+      page(),
+      ready({ canCreateLayouts: true }, [removing]),
+      { offerOwnHeader: true }
+    );
+    expect(view.effective).not.toBeNull();
+    expect(view.options[0]?.note).toBe("Being removed");
+    expect(view.options[0]?.picture).toEqual(main.regions);
+    expect(view.options.map(option => option.value)).toEqual([
+      SITE_DEFAULT_VALUE,
+      NO_HEADER_FOOTER_VALUE,
+    ]);
+  });
+
+  it("offers no different header to an author who may not make headers & footers", () => {
+    const view = layoutPickerView(page(), one({ canCreateLayouts: false }), {
+      offerOwnHeader: true,
+    });
+    expect(view.options.map(option => option.value)).toEqual([
+      SITE_DEFAULT_VALUE,
+      NO_HEADER_FOOTER_VALUE,
+    ]);
+  });
+
+  it("offers no different header where the caller does not start one (outside the builder)", () => {
+    const view = layoutPickerView(page(), one());
+    expect(view.options.map(option => option.value)).not.toContain(
+      OWN_HEADER_VALUE
+    );
+  });
+
+  it("says what the choice means under the menu", () => {
+    expect(layoutPickerView(page(), one()).why).toBe("The same on every page");
+    expect(layoutPickerView(page(null, true), one()).why).toBe(
+      "No header or footer on this page"
+    );
+  });
+
+  it("lists every set as today once a second exists, and again the one-header view when it is gone", () => {
+    const two = layoutPickerView(
+      page(),
+      ready({ canCreateLayouts: true }, [main, landing]),
+      {
+        offerOwnHeader: true,
+      }
+    );
+    expect(two.oneHeader).toBe(false);
+    expect(two.options.map(option => option.label)).toEqual([
+      "Site default",
+      "Header & footer: Landing",
+      "None",
+    ]);
+    const back = layoutPickerView(page(), one(), { offerOwnHeader: true });
+    expect(back.options[0]?.label).toBe("Site header & footer");
+  });
+
+  it("is not the one-header view when the one set is not the default, or the list was cut", () => {
+    expect(
+      layoutPickerView(page(), ready({ defaultLayout: null }, [main])).oneHeader
+    ).toBe(false);
+    expect(
+      layoutPickerView(page(), ready({ more: true }, [main])).oneHeader
+    ).toBe(false);
+  });
+
+  it("writes nothing for the different header: the caller makes it first", () => {
+    expect(() => storedFor(OWN_HEADER_VALUE, page())).toThrow();
   });
 });

@@ -106,11 +106,17 @@ test.describe("a Text edited on the canvas", () => {
     await openBuilder(page);
     await enterWords(page);
 
-    // Selecting words draws the bar over them: B, I and Link, nothing more.
+    // Selecting words draws the bar over them: B, I, Link and Turn into,
+    // nothing more.
     await selectLast(page, 5);
     const bar = page.getByRole("toolbar", { name: "Text formatting" });
     await expect(bar).toBeVisible();
-    await expect(bar.getByRole("button")).toHaveText(["B", "I", "Link"]);
+    await expect(bar.getByRole("button")).toHaveText([
+      "B",
+      "I",
+      "Link",
+      "Turn into",
+    ]);
     for (const absent of [/^H2$/, /^H3$/, /bullet/i, /quote/i]) {
       await expect(bar.getByRole("button", { name: absent })).toHaveCount(0);
     }

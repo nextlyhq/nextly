@@ -88,7 +88,7 @@ function lockedRefusal(
   const them = names.length === 1 ? "it" : "them";
   return NextlyError.conflict({
     reason: "state",
-    message: `The fluid range wasn't changed, and nothing was saved: ${list} the range. Unlock ${them} first (Design → Type → Text styles, each style's menu → Unlock), then change the range again.`,
+    message: `The fluid range wasn't changed, and nothing was saved: ${list} the range. Unlock ${them} first (Design → Text → Text styles, each style's menu → Unlock), then change the range again.`,
     logContext: { classIds: locked.map(entry => entry.id) },
   });
 }

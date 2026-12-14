@@ -11,10 +11,14 @@ import {
   BUILDER_VIEW_COMPONENT,
   BUILDER_VIEW_PATH,
   COMPONENT_STORE_DELETE_HOST_COMPONENT,
+  COPY_MARK_CELL_COMPONENT,
   ENTRY_DESIGN_SECTION_COMPONENT,
+  HOMEPAGE_BADGE_CELL_COMPONENT,
+  LINKED_MARK_CELL_COMPONENT,
   NEW_PAGE_DIALOG_COMPONENT,
   OPEN_IN_BUILDER,
   REMOVE_LAYOUT_ACTION_COMPONENT,
+  SET_HOMEPAGE_ROW_ACTION_COMPONENT,
   SET_BUILDER_VIEW_COMPONENT,
   SET_BUILDER_VIEW_PATH,
   SINGLE_SHOWN_ON_SECTION_COMPONENT,
@@ -22,9 +26,14 @@ import {
   TEMPLATE_DESIGN_DETAILS_COMPONENT,
   TEMPLATE_OWN_DESIGNS_COMPONENT,
 } from "../builder-view";
+import { COMPONENTS_SLUG } from "../collections/components";
 import { LAYOUTS_SLUG } from "../collections/layouts";
+import { PAGES_SLUG } from "../collections/pages";
+import { PATTERNS_SLUG } from "../collections/patterns";
 import { TEMPLATES_SLUG } from "../collections/templates";
 import { BLOCKS_TYPE } from "../fields/blocksField";
+import { HOME_PAGE_HOLDS_PATH } from "../home-page/contract";
+import { HOMEPAGE_BADGE, SET_AS_HOMEPAGE } from "../home-page/words";
 import {
   PAGE_BUILDER_MENU,
   PAGE_BUILDER_PAGES,
@@ -41,6 +50,18 @@ import {
   hostStoreOf,
 } from "./options";
 import type { Definition } from "./state";
+
+/**
+ * The libraries' lists' column of family marks. The builder glossary's
+ * `REUSE_FAMILY_WORDS.reuse`, kept here because this module is read on the
+ * server, where the editor is not loaded; its test holds the two together.
+ */
+export const REUSE_COLUMN_LABEL = "Reuse";
+
+/** One contribution to an admin place, as the contributions list holds it. */
+type AdminContribution = NonNullable<
+  PluginAdminContributions["contributions"]
+>[number];
 
 /** The plugin's admin contributions, from its options. */
 export function adminContributions(def: Definition): PluginAdminContributions {
@@ -135,8 +156,9 @@ export function adminContributions(def: Definition): PluginAdminContributions {
     ],
     // An entry's own design, where an author meets it.
     //
-    // The Design section of an entry's side panel, first, before Status:
-    // which design the entry is shown with, and its own design. Declared
+    // The Design section of an entry's side panel, after Status and
+    // Publishing, the first of the panel's content cards: which design the
+    // entry is shown with, and its own design. Declared
     // at the `collection.edit` place with no collections named, so it is
     // offered on every collection's entries, a collection the Schema
     // Builder adds later included; it draws nothing for an entry whose
@@ -148,19 +170,19 @@ export function adminContributions(def: Definition): PluginAdminContributions {
         place: "collection.edit",
         label: "Design",
         component: ENTRY_DESIGN_SECTION_COMPONENT,
-        before: "status",
+        after: "publishing",
         // On a phone the panel opens only from the document's menu, so
         // the section sits above the form there, where an author meets
         // which design the entry is shown with before its fields.
         narrow: "above-form",
         // The section's read, started as the edit page opens rather than
-        // once the section mounts, so the section is drawn above Status
-        // with the editor instead of pushing it down after.
+        // once the section mounts, so the section is drawn with the editor
+        // instead of pushing the sections under it down after.
         startupReads: [{ path: ENTRY_DESIGN_STARTUP_PATH }],
       },
       // Where the builder shows a Single's values, on every Single's side
       // panel, among the sections plugins add: after Last changed, before
-      // For developers. Offered on every Single, a Single the Schema Builder
+      // Details. Offered on every Single, a Single the Schema Builder
       // adds later included.
       {
         id: "nextlyhq-plugin-page-builder.single-shown-on",
@@ -169,6 +191,34 @@ export function adminContributions(def: Definition): PluginAdminContributions {
         label: SHOWN_ON_TITLE,
         component: SINGLE_SHOWN_ON_SECTION_COMPONENT,
       },
+      // Every row of the libraries' lists says its family, in a "Reuse"
+      // column: Linked on Components (the host's own store where it names
+      // one), Header & footer and Collection templates; Copy on Saved
+      // sections. Named by the slugs the plugin declares, which core
+      // serves under the host's renames; no sort is offered on it.
+      {
+        id: "nextlyhq-plugin-page-builder.reuse-linked",
+        kind: "column",
+        place: "collection.list",
+        collections: [
+          hostStoreOf(componentStoreOf(opts)) ?? COMPONENTS_SLUG,
+          LAYOUTS_SLUG,
+          TEMPLATES_SLUG,
+        ],
+        label: REUSE_COLUMN_LABEL,
+        component: LINKED_MARK_CELL_COMPONENT,
+      },
+      {
+        id: "nextlyhq-plugin-page-builder.reuse-copy",
+        kind: "column",
+        place: "collection.list",
+        collections: [PATTERNS_SLUG],
+        label: REUSE_COLUMN_LABEL,
+        component: COPY_MARK_CELL_COMPONENT,
+      },
+      // The homepage on the Pages list: its badge, and "Set as homepage…"
+      // on every row. None on a site whose code serves `/`.
+      ...(def.siteHomePage === "code" ? [] : homePageListContributions()),
     ],
     // Delete component on the component store, wherever it is: the
     // plugin's own collection (followed through a rename, as every view
@@ -216,6 +266,12 @@ export function adminContributions(def: Definition): PluginAdminContributions {
           },
         ],
       },
+      // Why the homepage's Delete can't run, and the question before its
+      // Unpublish, read for the pages the admin shows. None on a site whose
+      // code serves `/`, where no page is the homepage.
+      ...(def.siteHomePage === "code"
+        ? {}
+        : { [PAGES_SLUG]: { actionHolds: { path: HOME_PAGE_HOLDS_PATH } } }),
     },
     // A host's own store's list gets Delete component on each row through
     // tools drawn in the header, which is on every page: the slot above a
@@ -236,4 +292,30 @@ export function adminContributions(def: Definition): PluginAdminContributions {
     // nothing at render time. The toolbar slot above names one this entry
     // registers (`admin/index.ts`).
   };
+}
+
+/**
+ * The Pages list's homepage: a "Homepage" badge beside the homepage's title,
+ * and "Set as homepage…" on every row, which asks first.
+ */
+function homePageListContributions(): AdminContribution[] {
+  return [
+    {
+      id: "nextlyhq-plugin-page-builder.homepage-badge",
+      kind: "column",
+      place: "collection.list",
+      collections: [PAGES_SLUG],
+      label: HOMEPAGE_BADGE,
+      component: HOMEPAGE_BADGE_CELL_COMPONENT,
+      beside: "title",
+    },
+    {
+      id: "nextlyhq-plugin-page-builder.set-homepage",
+      kind: "rowAction",
+      place: "collection.list",
+      collections: [PAGES_SLUG],
+      label: SET_AS_HOMEPAGE,
+      action: { open: SET_HOMEPAGE_ROW_ACTION_COMPONENT },
+    },
+  ];
 }

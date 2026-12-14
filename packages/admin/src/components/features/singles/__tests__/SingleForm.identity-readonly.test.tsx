@@ -2,6 +2,19 @@ import { describe, it, expect, vi } from "vitest";
 
 import { render, screen } from "@admin/__tests__/utils";
 
+// The panel's details read, answered with nothing, so the panel is drawn on
+// the first render: holding it until the read answers is the sidebar's own
+// test.
+vi.mock(
+  "@admin/components/features/entries/EntryForm/entry-details-read",
+  async importOriginal => ({
+    ...(await importOriginal<
+      typeof import("@admin/components/features/entries/EntryForm/entry-details-read")
+    >()),
+    useEntryDetailsRead: () => ({ details: undefined, settled: true }),
+  })
+);
+
 import {
   SingleForm,
   type SingleSchema,

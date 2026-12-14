@@ -20,6 +20,7 @@ import {
   SettingsLayout,
   SettingsSection,
 } from "@admin/components/features/settings";
+import { UsageDataSection } from "@admin/components/features/usage-data";
 import { PageContainer } from "@admin/components/layout/page-container";
 import { PlaceTabs, TargetSlot } from "@admin/components/shared/target-slot";
 import { toast } from "@admin/components/ui";
@@ -351,6 +352,13 @@ const SettingsGeneralPage: React.FC = () => {
                         </Button>
                       )}
                     </FormActions>
+
+                    {/* ── Section: Usage data ── saved at once through its
+                        own route, so it sits below the form's Save Changes,
+                        which does not cover it, a section's gap after it. */}
+                    <div className="mt-8">
+                      <UsageDataSection />
+                    </div>
                   </SettingsLayout>
                 </form>
               </Form>

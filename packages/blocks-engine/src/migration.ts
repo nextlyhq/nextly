@@ -192,6 +192,9 @@ function exposuresRenamed(
     }
     const steps = moved.get(nodeId);
     if (steps === undefined) return exposure;
+    // A style exposure drives the block's classes, not a prop: no prop's
+    // rename or drop moves or removes it.
+    if (exposure.type === "style") return exposure;
     const dot = propPath.indexOf(".");
     let head = dot === -1 ? propPath : propPath.slice(0, dot);
     for (let v = steps.from; v < steps.to; v++) {

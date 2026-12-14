@@ -366,3 +366,154 @@ describe("a picture's frame", () => {
     }
   });
 });
+
+/*
+ * The popups the Add surfaces open: the in-place picker and a tile's card.
+ * Both are portalled out of the chrome into the shell's overlay host, so the
+ * editor tokens they paint with must be ones the host's `.nx-builder-tokens`
+ * scope declares: a token declared only under the chrome resolves to nothing
+ * there, and the picker painted with it was see-through.
+ */
+describe("the popups the Add surfaces open", () => {
+  const ADD_POPUPS = [".nx-insert-picker", ".nx-insert-popover"];
+
+  /** Every rule as its selector and body. */
+  const RULES = [...CHROME.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(match => ({
+    selector: (match[1] ?? "").replace(/\s+/g, " ").trim(),
+    body: match[2] ?? "",
+  }));
+
+  /** The editor tokens a scope declares, from every rule listing it. */
+  const declaredUnder = (scope: string): Set<string> => {
+    const names = new Set<string>();
+    for (const rule of RULES) {
+      const listed = rule.selector.split(",").map(part => part.trim());
+      if (!listed.includes(scope)) continue;
+      for (const name of declarations(rule.body).keys()) names.add(name);
+    }
+    return names;
+  };
+
+  it("reads only editor tokens the overlay host's scope declares", () => {
+    const declared = declaredUnder(".nx-builder-tokens");
+    const read = new Set<string>();
+    for (const rule of RULES) {
+      if (!ADD_POPUPS.some(popup => rule.selector.includes(popup))) continue;
+      for (const match of rule.body.matchAll(/var\((--nx-builder-[\w-]+)/g)) {
+        read.add(match[1] ?? "");
+      }
+    }
+    // The control: the picker does paint with editor tokens.
+    expect(read.has("--nx-builder-panel")).toBe(true);
+    expect([...read].filter(name => !declared.has(name))).toEqual([]);
+  });
+
+  it("draws a tile's card with the editor's own border, surface and text", () => {
+    // The admin's border stays quiet under a request for more contrast,
+    // where the editor's turns to the foreground; every builder popup takes
+    // the editor's.
+    const card = ruleBody(
+      CHROME,
+      /^\.nx-insert-popover\.nx-insert-popover\s*\{/m
+    );
+    expect(card).toMatch(/border:[^;]*var\(--nx-builder-border\)/);
+    expect(card).toMatch(/background:\s*var\(--nx-builder-panel\)/);
+    expect(card).toMatch(/color:\s*var\(--nx-builder-text\)/);
+  });
+
+  it.each(["light", "dark"] as const)(
+    "paints both on an opaque panel surface in the %s theme",
+    theme => {
+      for (const [selector, prelude] of [
+        [".nx-insert-picker", /^\.nx-insert-picker\.nx-insert-picker\s*\{/m],
+        [".nx-insert-popover", /^\.nx-insert-popover\.nx-insert-popover\s*\{/m],
+      ] as const) {
+        const background = /background:\s*([^;]+);/.exec(
+          ruleBody(CHROME, prelude)
+        )?.[1];
+        expect(background, selector).toBeDefined();
+        // Resolved through the tokens to the theme's own surface colour,
+        // which a see-through value never reaches.
+        expect(lightness(background ?? "", theme), selector).toBeGreaterThan(
+          0.1
+        );
+        expect(background, selector).not.toMatch(/transparent/);
+      }
+    }
+  );
+});
+
+/*
+ * A component wears one purple wherever the editor draws it: the canvas's
+ * mark, its row in Layers, and its tile in the Add panel all read the one
+ * component token, so none can drift to a purple of its own.
+ *
+ * Every colour a rule paints is checked, not one: a rule keeping the token in
+ * its `color` while its background drifted to the accent would still read
+ * the token once.
+ */
+describe("the component colour", () => {
+  /** Each colour-painting declaration in a rule, by property. */
+  function paints(body: string): [string, string][] {
+    return body
+      .split(";")
+      .map(declaration => /^\s*([a-z-]+)\s*:\s*([\s\S]+)$/.exec(declaration))
+      .filter(match => match !== null)
+      .map(
+        match => [match[1] ?? "", (match[2] ?? "").trim()] as [string, string]
+      )
+      .filter(([property]) =>
+        /^(?:color|background(?:-color)?|outline(?:-color)?|border(?:-[a-z]+)*-color|border|box-shadow|fill|stroke)$/.test(
+          property
+        )
+      );
+  }
+
+  /** The custom properties one value reads. */
+  const reads = (value: string): string[] =>
+    [...value.matchAll(/var\((--[\w-]+)/g)].map(match => match[1] ?? "");
+
+  it.each([
+    /^\.nx-canvas-mark\[data-mark="selected"\]\[data-component\]\s*\{/m,
+    /^\.nx-layer-row\[data-component\] \.nx-block-icon\s*\{/m,
+  ])("is the only colour %s paints", prelude => {
+    const painted = paints(ruleBody(CHROME, prelude));
+    expect(painted.length).toBeGreaterThan(0);
+    for (const [property, value] of painted) {
+      expect(reads(value), property).toEqual(["--nx-builder-component"]);
+    }
+  });
+
+  it("is the colour of an Add tile's mark, in its foreground and its tint", () => {
+    // A component tile hands its mark the token, which the mark paints with
+    // in place of the accent; a refused tile's gray is stated over both.
+    const tile = ruleBody(
+      CHROME,
+      /^\.nx-insert-panel \[data-kind="component"\]\s*\{/m
+    );
+    expect(declarations(tile).get("--nx-insert-mark")).toBe(
+      "var(--nx-builder-component)"
+    );
+    const mark = paints(
+      ruleBody(
+        CHROME,
+        /^\.nx-insert-panel \[cmdk-item\] > \.nx-block-icon\s*\{/m
+      )
+    );
+    expect(mark.map(([property]) => property).sort()).toEqual([
+      "background",
+      "color",
+    ]);
+    for (const [property, value] of mark) {
+      // The tile's mark colour, with the accent only as what a block's mark
+      // falls back to.
+      expect(reads(value), property).toEqual([
+        "--nx-insert-mark",
+        "--nx-primary",
+      ]);
+      expect(value, property).toMatch(
+        /var\(--nx-insert-mark,\s*var\(--nx-primary\)\)/
+      );
+    }
+  });
+});

@@ -70,6 +70,20 @@ export interface PreviewedBlocksField {
 }
 
 /**
+ * One rich-text field of a template's collection, stored on the entry
+ * itself: what a Rich text block in an Entry content block's place may be
+ * connected to.
+ *
+ * @experimental Settles when collection templates ship.
+ */
+export interface PreviewedRichTextField {
+  /** The field's name, which the block's connection stores. */
+  readonly name: string;
+  /** What the admin calls it: "Content". */
+  readonly label: string;
+}
+
+/**
  * The collection a template draws, as its editor names it: its names, its
  * top-level blocks fields, and where one of its entries is edited.
  *
@@ -88,6 +102,13 @@ export interface PreviewedCollection {
   readonly plural: string;
   /** Its top-level blocks fields, in the collection's order. */
   readonly blocksFields: readonly PreviewedBlocksField[] | undefined;
+  /**
+   * Its rich-text fields stored on the entry itself, in the collection's
+   * order: what a Rich text block may be connected to where the collection
+   * has no blocks field. Absent while they are not known, so nothing is
+   * offered for want of an answer.
+   */
+  readonly richTextFields?: readonly PreviewedRichTextField[];
   /**
    * What a field of the collection is called, by its name: its label where
    * it is one of {@link blocksFields}, else its name in words as the admin
@@ -218,6 +239,21 @@ export function entryFieldRemoved(
     fields !== undefined &&
     !fields.some(each => each.name === field)
   );
+}
+
+/**
+ * The rich-text field an Entry content block's note offers to connect a
+ * Rich text block to, where the collection has no Page Builder field: its
+ * first, in the collection's order. `undefined` where it has none, or while
+ * they are not known. The one answer both the note's words and the press of
+ * its button read.
+ *
+ * @experimental Settles when collection templates ship.
+ */
+export function richTextBodyField(
+  collection: PreviewedCollection | undefined
+): PreviewedRichTextField | undefined {
+  return collection?.richTextFields?.[0];
 }
 
 /** The block's own name, as the Add panel reads it. */

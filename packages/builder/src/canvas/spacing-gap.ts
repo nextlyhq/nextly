@@ -85,10 +85,24 @@ export function gapOwnerOf(
   document: BlockDocument,
   lookup: (type: string) => AnyBlockDefinition | undefined
 ): string | undefined {
+  const view = block.ownerDocument.defaultView;
+  if (view === null) return undefined;
+  // The element the gap rule is keyed on, which must wear the marker: the
+  // parent, or past a part that draws no box of its own and wears none (an
+  // Accordion question's body, until it is arranged), the container whose
+  // flow it sits in, where whatever comes before the part comes before it.
+  let holder = block.parentElement;
+  let first = block.previousElementSibling === null;
+  while (
+    holder !== null &&
+    !holder.classList.contains(CHILD_GAP_CLASS) &&
+    view.getComputedStyle(holder).display === "contents"
+  ) {
+    first = first && holder.previousElementSibling === null;
+    holder = holder.parentElement;
+  }
   // `> * + *`: the first child is never spaced by its container.
-  if (block.previousElementSibling === null) return undefined;
-  // The element the gap rule is keyed on, which must wear the marker.
-  const holder = block.parentElement;
+  if (first) return undefined;
   if (holder === null || !holder.classList.contains(CHILD_GAP_CLASS)) {
     return undefined;
   }
@@ -99,8 +113,6 @@ export function gapOwnerOf(
   if (ownerId === null || ownerId === undefined) return undefined;
   const container = findNode(document.nodes, ownerId);
   if (container === undefined) return undefined;
-  const view = block.ownerDocument.defaultView;
-  if (view === null) return undefined;
   // A flex or grid holder spaces with `gap`, and its children's flow margin
   // is taken off; a margin there is the child's own.
   if (spacesWithGap(view.getComputedStyle(holder).display)) return undefined;

@@ -19,6 +19,13 @@ const befores = new Set<
 >();
 const routes = vi.fn();
 
+/** The store a before-action handler is given, as far as a publish uses it. */
+interface Store {
+  writesSettled(): Promise<boolean>;
+  checkBeforeWrite(check: () => boolean): void;
+  beforeGoingLive(step: (store: Store) => Promise<void> | void): void;
+}
+
 vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => {
   const React = await import("react");
   return {
@@ -26,10 +33,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => {
     useBeforeDocumentAction: (
       handler: (
         action: string,
-        store: {
-          writesSettled(): Promise<boolean>;
-          checkBeforeWrite(check: () => boolean): void;
-        }
+        store: Store
       ) => Promise<void> | void
     ) => {
       const latest = React.useRef(handler);
@@ -37,13 +41,22 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => {
         latest.current = handler;
       });
       React.useEffect(() => {
-        const run = (action: string, checks: (() => boolean)[]) =>
-          latest.current(action, {
+        // As the gate runs a publish: the handler, then the steps it gave to
+        // run before the page goes live.
+        const run = async (action: string, checks: (() => boolean)[]) => {
+          const steps: ((store: Store) => Promise<void> | void)[] = [];
+          const store: Store = {
             writesSettled: async () => true,
             checkBeforeWrite: check => {
               checks.push(check);
             },
-          });
+            beforeGoingLive: step => {
+              steps.push(step);
+            },
+          };
+          await latest.current(action, store);
+          for (const step of steps) await step(store);
+        };
         befores.add(run);
         return () => {
           befores.delete(run);

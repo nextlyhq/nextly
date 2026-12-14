@@ -6,10 +6,12 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import type { SharedStyleReach } from "../../styles/shared-style-library";
+
 import {
   blockLookGroups,
+  blockStyleUseLine,
   lookReachWords,
-  ownLookDescription,
   siteBaseOf,
 } from "./block-look-rows";
 
@@ -234,13 +236,73 @@ describe("a look's specimen base", () => {
 });
 
 describe("the words a look's edit carries", () => {
-  it("say who the edit reaches, and what the Default chip covers", () => {
+  it("say who the edit reaches", () => {
     expect(lookReachWords({ own: true }, "Button")).toBe("every Button");
     expect(lookReachWords({ own: false }, "Button")).toBe(
       "every Button that wears it"
     );
-    expect(ownLookDescription("Button")).toBe(
-      "Default · every Button starts from this look; other looks are laid on top"
-    );
+  });
+});
+
+/** A worn style's reach on pages only, as the tab's usage read gives it. */
+const onPages = (
+  pages: number,
+  blocks: number,
+  complete = true
+): SharedStyleReach => ({
+  documents: pages,
+  byKind: { pages, components: 0, patterns: 0, layouts: 0 },
+  blocks,
+  complete,
+});
+
+describe("a block style's use line, on its card's tooltip and atop its ⋯", () => {
+  it("counts a worn style's blocks and pages", () => {
+    expect(
+      blockStyleUseLine({ own: false }, undefined, onPages(2, 6), "Button")
+    ).toBe("Used on 6 blocks on 2 pages");
+    // The open page's unsaved blocks count at once.
+    expect(
+      blockStyleUseLine(
+        { own: false },
+        { count: 1, complete: true },
+        onPages(0, 0),
+        "Button"
+      )
+    ).toBe("Used on 1 block on 1 page");
+  });
+
+  it('says "Not used" only when every count is whole and none is found', () => {
+    expect(
+      blockStyleUseLine({ own: false }, undefined, onPages(0, 0), "Button")
+    ).toBe("Not used");
+    expect(
+      blockStyleUseLine(
+        { own: false },
+        undefined,
+        onPages(0, 0, false),
+        "Button"
+      )
+    ).toBe("Not counted yet");
+  });
+
+  it('says "Not counted yet" before the site has answered', () => {
+    expect(
+      blockStyleUseLine({ own: false }, undefined, undefined, "Button")
+    ).toBe("Not counted yet");
+    expect(
+      blockStyleUseLine(
+        { own: false },
+        { count: 0, complete: true },
+        undefined,
+        "Button"
+      )
+    ).toBe("Not counted yet");
+  });
+
+  it("says a block's own style reaches every block of its type, which no count holds", () => {
+    expect(
+      blockStyleUseLine({ own: true }, undefined, onPages(2, 6), "Button")
+    ).toBe("Every button starts from this style");
   });
 });

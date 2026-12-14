@@ -90,7 +90,7 @@ export function pageBuilderSettingsSingle(): SingleConfig {
     admin: {
       hidden: true,
       description:
-        "The header & footer set pages are drawn inside when they choose none of their own. Set from the Header & footer list.",
+        "The header & footer pages are drawn inside when they choose none of their own. Set from the Header & footer list.",
     },
     hooks: {
       beforeValidate: [refuseUnmarkedWrite],
@@ -103,7 +103,7 @@ export function pageBuilderSettingsSingle(): SingleConfig {
       // regions until the repair seeds one.
       relationship({
         name: "defaultLayout",
-        label: "Default header & footer set",
+        label: "Default header & footer",
         relationTo: LAYOUTS_SLUG,
         admin: { readOnly: true },
       }),
@@ -112,7 +112,7 @@ export function pageBuilderSettingsSingle(): SingleConfig {
       // called "Site layout" is never adopted, renamed or republished.
       relationship({
         name: "seededLayout",
-        label: "Seeded header & footer set",
+        label: "Seeded header & footer",
         relationTo: LAYOUTS_SLUG,
         admin: { readOnly: true, hidden: true },
       }),

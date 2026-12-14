@@ -6,15 +6,10 @@
  * @module shared-styles-remove-unused
  */
 
-import {
-  Popover,
-  PopoverAnchor,
-  PopoverContent,
-  PopoverTrigger,
-} from "@nextlyhq/ui";
+import { Popover, PopoverTrigger } from "@nextlyhq/ui";
 import * as React from "react";
 
-import { EDITOR_WORDS } from "../../editor-words";
+import { EDITOR_WORDS } from "../../glossary/editor-words";
 import {
   isUnused,
   SHARED_STYLE_NOT_WHOLE_REMOVAL,
@@ -31,6 +26,7 @@ import { HoldReason, removeSharedStylesThrough } from "./shared-style-details";
 import type { FloorReason } from "./shared-styles-list";
 import type { SharedStylesAccess } from "./shared-styles-types";
 import { PAGE_SIZE } from "./shared-styles-types";
+import { BesidePanelAnchor, BesidePanelContent } from "./variable-popup-parts";
 
 /**
  * Why "Remove unused…" waits, or `undefined` when it need not: while some
@@ -85,43 +81,42 @@ export function RemoveUnusedHead({
   onRemoved: () => void;
 }): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
+  const head = React.useRef<HTMLDivElement>(null);
   // A locked style refuses removal, and one in code cannot be removed here.
   const candidates = rows.filter(row => !row.locked && !row.inCode);
   const shown = offered && access !== undefined && candidates.length > 0;
   const wait = removeUnusedWait(reason, held);
   return (
     <Popover open={open} onOpenChange={setOpen} modal>
-      <PopoverAnchor asChild>
-        <div className="nx-vars__group-head">
-          <h3 className="nx-vars__group-name" id="nx-shared-styles-all">
-            {EDITOR_WORDS.sharedStyles}
-          </h3>
-          {shown ? (
-            <PopoverTrigger asChild>
-              <button
-                type="button"
-                className="nx-vars__link nx-shared-styles__remove-unused"
-                disabled={wait !== undefined}
-                aria-describedby={
-                  wait === undefined ? undefined : "nx-shared-styles-withheld"
-                }
-              >
-                Remove unused&hellip;
-              </button>
-            </PopoverTrigger>
-          ) : null}
-        </div>
-      </PopoverAnchor>
+      {/* It opens beside the section's heading, just outside the panel, as
+          every Design editor does. */}
+      <BesidePanelAnchor row={head} />
+      <div className="nx-vars__group-head" ref={head}>
+        <h3 className="nx-vars__group-name" id="nx-shared-styles-all">
+          {EDITOR_WORDS.sharedStyles}
+        </h3>
+        {shown ? (
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              className="nx-vars__link nx-shared-styles__remove-unused"
+              disabled={wait !== undefined}
+              aria-describedby={
+                wait === undefined ? undefined : "nx-shared-styles-withheld"
+              }
+            >
+              Remove unused&hellip;
+            </button>
+          </PopoverTrigger>
+        ) : null}
+      </div>
       {shown && wait !== undefined && !saidInNote ? (
         <p className="nx-shared-styles__meta" id="nx-shared-styles-withheld">
           {wait}
         </p>
       ) : null}
       {shown && access !== undefined ? (
-        <PopoverContent
-          side="right"
-          align="start"
-          sideOffset={12}
+        <BesidePanelContent
           className="nx-vars-editor nx-shared-styles__editor"
           aria-label={`Remove unused ${SHARED_STYLES_WORD}`}
         >
@@ -136,7 +131,7 @@ export function RemoveUnusedHead({
             }}
             onKeep={() => setOpen(false)}
           />
-        </PopoverContent>
+        </BesidePanelContent>
       ) : null}
     </Popover>
   );

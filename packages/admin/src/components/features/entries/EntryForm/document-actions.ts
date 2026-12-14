@@ -100,6 +100,34 @@ export interface DocumentAction {
 export interface EditorDocumentAction
   extends Omit<DocumentAction, "placement"> {
   placement: EditorActionPlacement;
+  /**
+   * What holds a held Publish, as "Ready to publish?" lists it when the held
+   * press is pressed. Set only where a workflow holds publishing; any other
+   * hold says its `disabledReason` alone.
+   */
+  hold?: PublishHold;
+  /**
+   * Whether it waits on a read of the review state it acts on: drawn busy,
+   * still focusable, and running nothing until the read lands.
+   */
+  busy?: boolean;
+}
+
+/** One thing that holds Publish, with who can move it on. */
+export interface PublishHold {
+  /** What holds it: "Not approved yet", or why the review is not known. */
+  title: string;
+  /** Where the part stands, where a stage holds it. */
+  stage?: {
+    label: string;
+    /** Who it waits for, as words; null where it waits for no one. */
+    waitingFor: string | null;
+    /** When it entered the stage and when it is due, as ISO strings; null where unknown. */
+    enteredAt: string | null;
+    dueAt: string | null;
+  };
+  /** Who can move it on, as a sentence; absent where the review names no one. */
+  unblock?: string;
 }
 
 /**
@@ -185,6 +213,17 @@ export interface ReviewActionState {
    * known yet, or could not be read. Said in place of the stage it waits in.
    */
   publishReason?: string;
+  /** When the part entered its stage, and when it is due: ISO strings, null where none. */
+  enteredAt?: string | null;
+  dueAt?: string | null;
+  /** Who can move the part on, as a sentence; absent where no one is named. */
+  unblock?: string;
+  /**
+   * Whether the review state is being read again, after a save or a step:
+   * every step and Publish wait for it, busy, so none acts on parts the read
+   * is about to replace.
+   */
+  rereading?: boolean;
 }
 
 /**
@@ -312,7 +351,16 @@ function primaryAction(
   const reviewLead = reviewPrimary(state);
   if (reviewLead !== undefined) {
     return withReason(
-      { id: reviewLead.id, label: reviewLead.label, placement: "primary" },
+      {
+        id: reviewLead.id,
+        label: reviewLead.label,
+        placement: "primary",
+        // What holds a held Publish, where the workflow is what holds it: a
+        // past version on screen holds it for its own reason alone.
+        ...(blocked === undefined && reviewLead.hold !== undefined
+          ? { hold: reviewLead.hold }
+          : {}),
+      },
       blocked ?? reviewLead.reason
     );
   }
@@ -460,7 +508,21 @@ const BUILT_IN_ACTIONS: readonly ActionRule[] = [
     edits: true,
   },
   /*
-   * The one action that survives a historical view, and deliberately so.
+   * The document's id, copied whole, where the title's menu is open anyway:
+   * the panel's Details, which also offers it, sits at the panel's foot.
+   * Reading only, so it survives a historical view as the API response does.
+   */
+  {
+    id: "copy-id",
+    applies: state => state.mode === "edit",
+    label: () => "Copy ID",
+    placement: "menu",
+    group: "document",
+    mutates: false,
+    edits: false,
+  },
+  /*
+   * An action that survives a historical view, and deliberately so.
    *
    * Everything else here WRITES, and the document on screen is not the live one
    * — so a mutation would write the wrong thing. Reading what the API returns
@@ -573,9 +635,24 @@ export function documentActions(
   const reviewRows =
     state.writesRefused === true ? [] : reviewActions(state, blocked);
   const primary = primaryAction(state);
-  return primary === undefined
-    ? [...built, ...reviewRows]
-    : [primary, ...built, ...reviewRows];
+  const all =
+    primary === undefined
+      ? [...built, ...reviewRows]
+      : [primary, ...built, ...reviewRows];
+  return state.review?.rereading === true ? all.map(busyWhileRereading) : all;
+}
+
+/**
+ * An action as it stands while the review state is read again: each step, and
+ * Publish, busy until the read lands, so none acts on parts it is about to
+ * replace. Every other action (Save, the document's menu) is untouched.
+ */
+function busyWhileRereading(
+  action: EditorDocumentAction
+): EditorDocumentAction {
+  const waits =
+    action.id === "publish" || action.id.startsWith(REVIEW_STEP_ACTION_PREFIX);
+  return waits ? { ...action, busy: true } : action;
 }
 
 /**
@@ -680,6 +757,30 @@ function needsApprovalReason(review: ReviewActionState): string {
 }
 
 /**
+ * What holds Publish, from the same review state as its one-line reason, for
+ * "Ready to publish?": the review not known yet, said as that; a part in a
+ * stage an approval leaves from, not approved yet; any other stage, not
+ * submitted for review yet. Each with where the part stands and who can move
+ * it on, as the review state names them.
+ */
+function publishHoldOf(review: ReviewActionState): PublishHold {
+  if (review.publishReason !== undefined) {
+    return { title: review.publishReason };
+  }
+  const awaitsApproval = review.steps.some(step => step.kind === "approve");
+  return {
+    title: awaitsApproval ? "Not approved yet" : "Not submitted for review",
+    stage: {
+      label: review.stageLabel,
+      waitingFor: review.waitingFor,
+      enteredAt: review.enteredAt ?? null,
+      dueAt: review.dueAt ?? null,
+    },
+    ...(review.unblock === undefined ? {} : { unblock: review.unblock }),
+  };
+}
+
+/**
  * What leads where a workflow holds publishing, or undefined to leave the
  * choice to the rules every document follows:
  *
@@ -692,9 +793,14 @@ function needsApprovalReason(review: ReviewActionState): string {
  * In a stage that allows publishing the workflow says nothing, and Publish
  * leads exactly as it does without one.
  */
-function reviewPrimary(
-  state: DocumentActionState
-): { id: string; label: string; reason: string | undefined } | undefined {
+function reviewPrimary(state: DocumentActionState):
+  | {
+      id: string;
+      label: string;
+      reason: string | undefined;
+      hold?: PublishHold;
+    }
+  | undefined {
   const step = stepThatLeads(state);
   if (step !== undefined) {
     return {
@@ -708,6 +814,7 @@ function reviewPrimary(
       id: "publish",
       label: publishLabel(state),
       reason: needsApprovalReason(state.review),
+      hold: publishHoldOf(state.review),
     };
   }
   return undefined;

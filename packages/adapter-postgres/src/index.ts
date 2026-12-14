@@ -73,7 +73,7 @@ import { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { isNextBuildPhase } from "@nextlyhq/adapter-drizzle/build-phase";
 import { assertSchemaName } from "@nextlyhq/adapter-drizzle/schema-name";
 import {
-  isVercelFunction,
+  currentPoolRuntime,
   loadVercelPoolAttacher,
 } from "@nextlyhq/adapter-drizzle/serverless";
 import type {
@@ -336,16 +336,20 @@ function isSerializationFailure(error: unknown): boolean {
  *
  * An optional peer: an app outside Vercel never installs it, so the import is
  * dynamic and its failure is a warning (`loadVercelPoolAttacher`), never a
- * module that fails to load. The adapter is a server external package
- * (`withNextly`'s `serverExternalPackages`), so Node resolves this at run time;
- * the comments keep a bundler that bundles the adapter anyway from requiring
- * the package at build time. The `db-connections` subpath loads the attaching
+ * module that fails to load. The `db-connections` subpath loads the attaching
  * alone, not the package's other helpers.
+ *
+ * The specifier is a plain literal, with no `webpackIgnore` or
+ * `turbopackIgnore`, because the build's file trace has to see it. The adapter
+ * is a server external package, so a deployed function holds only the files
+ * the build traced from it. Turbopack, the default `next build` bundler since
+ * Next.js 16, honours `turbopackIgnore` when it traces an external too, so the
+ * package was left out of every function and the pool was never attached on
+ * Vercel. Where the app has not installed the package, the trace has nothing to
+ * add, the build passes, and the import fails at run time into the warning.
  */
 function loadVercelDbConnections(): Promise<unknown> {
-  return import(
-    /* webpackIgnore: true */ /* turbopackIgnore: true */ "@vercel/functions/db-connections"
-  );
+  return import("@vercel/functions/db-connections");
 }
 
 /**
@@ -521,23 +525,27 @@ export class PostgresAdapter extends DrizzleAdapter {
     }
 
     // Auto-detect provider from URL and apply defaults. Inside Vercel
-    // functions the pool size and idle timeout are the serverless ones
-    // (`getProviderDefaults`), which the config still overrides field by field
-    // in `buildPoolConfig`.
+    // functions the pool size and idle timeout are the serverless ones, and
+    // inside `next build` the wait for a connection is a build's
+    // (`getProviderDefaults`); the config still overrides each field on its
+    // own in `buildPoolConfig`.
     const url = this.config.url || "";
-    const serverless = isVercelFunction();
+    const runtime = currentPoolRuntime();
     this.detectedProvider = detectPostgresProvider(
       url,
       process.env.DB_PROVIDER
     );
     this.providerDefaults = getProviderDefaults(this.detectedProvider, {
-      serverless,
+      serverless: runtime.vercel,
+      build: runtime.build,
     });
 
     // Log detected provider for developer awareness
     if (this.config.logger?.info) {
       const source = process.env.DB_PROVIDER ? "(explicit)" : "(auto-detected)";
-      const pool = serverless ? ", Vercel pool defaults" : "";
+      const pool =
+        (runtime.vercel ? ", Vercel pool defaults" : "") +
+        (runtime.build ? ", build wait for a connection" : "");
       this.config.logger.info(
         `PostgreSQL provider: ${this.detectedProvider} ${source}${pool}`,
         {}
@@ -573,7 +581,8 @@ export class PostgresAdapter extends DrizzleAdapter {
         // fails as busy, not as an unexplained driver error.
         this.pool = reportPoolWaitTimeout(
           new Pool(poolConfig),
-          poolConfig.connectionTimeoutMillis
+          poolConfig.connectionTimeoutMillis,
+          this.config.logger
         );
 
         // Handle pool errors (background errors on idle clients)
@@ -737,6 +746,13 @@ export class PostgresAdapter extends DrizzleAdapter {
     } catch (error) {
       throw this.classifyError(error);
     }
+    // A session's connection may be ended while no statement runs on it (by the server, or by
+    // another session's `pg_terminate_backend`), and node-postgres reports that as an `error` event
+    // on the checked-out client, which has no listener while checked out: unheard, it would end the
+    // process. Heard here, the session's next statement fails with it instead, and the client is
+    // destroyed on release rather than pooled.
+    const sessionEnded = (): void => undefined;
+    client.on("error", sessionEnded);
     try {
       return await work({
         execute: async <R = unknown>(
@@ -760,6 +776,7 @@ export class PostgresAdapter extends DrizzleAdapter {
         },
       });
     } finally {
+      client.removeListener("error", sessionEnded);
       client.release(true);
     }
   }

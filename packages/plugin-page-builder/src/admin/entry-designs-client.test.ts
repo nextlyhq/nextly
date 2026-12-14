@@ -1,14 +1,14 @@
 /**
  * The words every own-design surface shares: a collection's name inside a
- * sentence, and when an own design was last edited.
+ * sentence, when an own design was last edited, and the template dialog's
+ * Article line, which names only the parts the start connects.
  */
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({}));
 
-const { editedWhen, inSentence, OWN_DESIGN_WORDS } = await import(
-  "./entry-designs-client"
-);
+const { editedWhen, inSentence, OWN_DESIGN_WORDS, TEMPLATE_CREATE_WORDS } =
+  await import("./entry-designs-client");
 
 describe("inSentence", () => {
   it("lowercases an ordinary word, and keeps a name or an acronym", () => {
@@ -52,11 +52,6 @@ describe("a template named in a sentence", () => {
     expect(OWN_DESIGN_WORDS.unpublishedWarning("Post template")).toBe(
       "Visitors still see the Post template until you publish this design."
     );
-    expect(
-      OWN_DESIGN_WORDS.noPublishedTemplate("Post", "Posts", "Post template")
-    ).toBe(
-      "The Post template isn't published yet, so this post isn't shown as a page on the site."
-    );
     expect(OWN_DESIGN_WORDS.publishedSays("Post", "Post template")).toBe(
       "Visitors see this post's own design. Changes to the Post template don't reach it."
     );
@@ -91,5 +86,31 @@ describe("editedWhen", () => {
     );
     expect(editedWhen(null, now)).toBeNull();
     expect(editedWhen("not a date", now)).toBeNull();
+  });
+});
+
+describe("the dialog's Article line", () => {
+  const says = TEMPLATE_CREATE_WORDS.articleSays;
+
+  it("names every part the start connects, in order", () => {
+    expect(says(["title", "image", "date", "body"])).toBe(
+      "Title, image, date and body, already connected"
+    );
+  });
+
+  it("names only the parts the collection's fields fill", () => {
+    expect(says(["title", "date", "body"])).toBe(
+      "Title, date and body, already connected"
+    );
+    expect(says(["image", "body"])).toBe("Image and body, already connected");
+    expect(says(["body"])).toBe("Body, already connected");
+  });
+
+  it("names every part until the site has said which", () => {
+    expect(says(null)).toBe("Title, image, date and body, already connected");
+  });
+
+  it("says Blank's line where nothing would be connected, since the start is then empty", () => {
+    expect(says([])).toBe(TEMPLATE_CREATE_WORDS.blankSays);
   });
 });

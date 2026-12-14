@@ -50,8 +50,12 @@ export function iconSpokenName(name: string): string {
  * element would restate the set's format here. `label` makes it an image with
  * that name; without one it is hidden from assistive technology, as a
  * decorative glyph or one inside a link that is named instead.
+ *
+ * Exported to the Button, which draws its icon the same way, so the two can
+ * never draw one icon differently. The blocks entry names its exports, so
+ * this stays inside the package.
  */
-function renderIconSvg(
+export function renderIconSvg(
   resolved: ResolvedIcon,
   options: { readonly label?: string; readonly className?: string } = {}
 ): ReactElement {
@@ -187,6 +191,8 @@ export const icon: BlockDefinition<IconProps, PageContext> = defineBlock({
     spacing: true,
     dimensions: true,
     border: true,
+    // A box casts a shadow, as a container's or a button's does.
+    shadow: true,
     effects: true,
     position: true,
   },

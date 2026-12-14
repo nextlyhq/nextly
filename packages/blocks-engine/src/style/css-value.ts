@@ -60,8 +60,11 @@ export {
 export { checkDimensionValue } from "./css-value-dimensions";
 export { checkColorValue } from "./css-value-colors";
 export {
+  shadowColourOpacity,
   shadowIssue,
   shadowLayerParts,
+  writeShadowColourOpacity,
+  type ShadowColourOpacity,
   type ShadowPart,
   type ShadowPartKind,
 } from "./css-value-shadow";

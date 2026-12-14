@@ -14,10 +14,19 @@ import { useEffect, useState } from "react";
 /** How often the clock moves on. */
 const CLOCK_TICK_MS = 60_000;
 
+/** How old the held time may be when the screen is drawn for another reason. */
+const REREAD_AFTER_MS = 1_000;
+
 /**
- * The time, moved on once a minute while `ticking`. Held still, with no timer,
- * while it is not: a part that shows no time keeps the screen from being drawn
- * again every minute for nothing. It reads the time at once when it starts.
+ * The time, moved on once a minute while `ticking`, and read again when the
+ * screen is drawn for another reason and the time held is a second or more
+ * old. Held still, with no timer, while it is not ticking: a part that shows
+ * no time keeps the screen from being drawn again every minute for nothing.
+ * It reads the time at once when it starts.
+ *
+ * One value is held between reads, never a fresh one at every draw: callers
+ * build query keys from it, and a key that changed at every draw would add a
+ * cache entry each time.
  */
 export function useMinuteClock(ticking = true): number {
   const [now, setNow] = useState(() => Date.now());
@@ -27,6 +36,13 @@ export function useMinuteClock(ticking = true): number {
   if (ticking !== wasTicking) {
     setWasTicking(ticking);
     if (ticking) setNow(Date.now());
+  } else if (ticking) {
+    // Drawn again between two ticks, as when a release that just ran comes
+    // back with its new state: the time held from the last tick would still
+    // be before it ran, and its time would read as still to come. Read once
+    // more, and held; the draw this causes finds it fresh and keeps it.
+    const read = Date.now();
+    if (read - now >= REREAD_AFTER_MS) setNow(read);
   }
   useEffect(() => {
     if (!ticking) return undefined;

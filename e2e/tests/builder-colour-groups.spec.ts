@@ -12,6 +12,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 import { clickBlock, openEditorWith } from "./canvas/editor-driver";
 import { canvasFrame } from "./support/canvas-frame";
+import { openDesignGroups } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { countEveryPage } from "./support/usage-count";
@@ -60,12 +61,15 @@ async function openColours(page: Page): Promise<Locator> {
       .getByRole("button", { name: "Design", exact: true })
       .click();
   }
-  await panel.getByRole("tab", { name: /^Colours/ }).click();
+  await panel.getByRole("tab", { name: /^Colors/ }).click();
+  await openDesignGroups(panel);
   return panel;
 }
 
 /** Each named group and the colours it lists, as the panel draws them. */
 async function listed(panel: Locator): Promise<string[]> {
+  // Every group open: a first visit opens only the first.
+  await openDesignGroups(panel);
   return panel
     .locator("[data-colour-group]")
     .evaluateAll(sections =>
@@ -204,15 +208,17 @@ test("colours sit in named groups an author adds to, moves between and removes, 
     }
     await expect(text).toHaveAttribute("aria-expanded", "true");
     const colour = inspector.getByRole("button", {
-      name: /^Colour for Colou?r/,
+      name: /^Color for Color/,
     });
     await colour.click();
     const options = page
-      .getByRole("listbox", { name: "Colour variables" })
+      .getByRole("listbox", { name: "Site colors" })
       .getByRole("option");
     await expect
       .poll(() => options.allTextContents())
       .toEqual([
+        // "Not set" leads; a text colour offers no "None".
+        expect.stringContaining("Not set"),
         expect.stringContaining("Background"),
         expect.stringContaining("Text"),
         expect.stringContaining("Surface"),

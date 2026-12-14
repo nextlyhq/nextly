@@ -45,7 +45,7 @@ import {
   NoticeSinkProvider,
   useNoticeQueue,
 } from "./builder-notices";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { SharedStylesPanel } from "../panels/design/shared-styles-panel";
 import { ShellActiveContext } from "./shell-active";
 import { StyleInspectorPanel } from "../inspector/style-inspector/style-inspector-panel";
@@ -334,6 +334,96 @@ describe("the queue", () => {
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     fireEvent.click(raise);
     expect(screen.getByText("Same news")).toBeTruthy();
+  });
+});
+
+describe("a notice with an action", () => {
+  function Queue({ onUndo }: { onUndo: (step: string) => void }) {
+    const notices = useNoticeQueue();
+    const changed = (step: string) =>
+      notices.raise(`Changed to ${step}`, {
+        key: "change",
+        action: { label: "Undo", run: () => onUndo(step) },
+      });
+    return (
+      <>
+        <button onClick={() => changed("A")} type="button">
+          change to A
+        </button>
+        <button onClick={() => changed("B")} type="button">
+          change to B
+        </button>
+        <BuilderNoticeRegion
+          notices={notices.notices}
+          onDismiss={notices.dismiss}
+        />
+      </>
+    );
+  }
+
+  it("offers its action beside Dismiss, and goes once it has run", () => {
+    const onUndo = vi.fn();
+    render(<Queue onUndo={onUndo} />);
+    fireEvent.click(screen.getByRole("button", { name: "change to A" }));
+    const region = screen.getByRole("status");
+    // "Changed to A · Undo": the dot is for the eye, not read.
+    expect(region.textContent).toBe("Changed to A ·UndoDismiss");
+    expect(
+      region.querySelector('[aria-hidden="true"]')?.textContent
+    ).toBe(" ·");
+
+    fireEvent.click(within(region).getByRole("button", { name: "Undo" }));
+
+    expect(onUndo).toHaveBeenCalledWith("A");
+    expect(region.textContent).toBe("");
+  });
+
+  it("replaces the one of its kind on screen, so its action answers the last step", () => {
+    const onUndo = vi.fn();
+    render(<Queue onUndo={onUndo} />);
+    fireEvent.click(screen.getByRole("button", { name: "change to A" }));
+    fireEvent.click(screen.getByRole("button", { name: "change to B" }));
+    const region = screen.getByRole("status");
+    expect(within(region).queryByText(/Changed to A/)).toBeNull();
+    expect(within(region).getAllByRole("button", { name: "Undo" })).toHaveLength(
+      1
+    );
+    fireEvent.click(within(region).getByRole("button", { name: "Undo" }));
+    expect(onUndo).toHaveBeenCalledWith("B");
+    expect(onUndo).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a notice raised with a signal", () => {
+  function Queue({ signal }: { signal: AbortSignal }) {
+    const notices = useNoticeQueue();
+    return (
+      <>
+        <button
+          onClick={() => notices.raise("Changed", { signal })}
+          type="button"
+        >
+          raise
+        </button>
+        <BuilderNoticeRegion
+          notices={notices.notices}
+          onDismiss={notices.dismiss}
+        />
+      </>
+    );
+  }
+
+  it("is withdrawn when the signal aborts, and never shown once it has", () => {
+    const controller = new AbortController();
+    render(<Queue signal={controller.signal} />);
+    fireEvent.click(screen.getByRole("button", { name: "raise" }));
+    expect(screen.getByRole("status").textContent).toContain("Changed");
+
+    act(() => controller.abort());
+    expect(screen.getByRole("status").textContent).toBe("");
+
+    fireEvent.click(screen.getByRole("button", { name: "raise" }));
+    expect(screen.getByRole("status").textContent).toBe("");
   });
 });
 

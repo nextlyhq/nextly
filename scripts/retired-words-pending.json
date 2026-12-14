@@ -1,0 +1,25 @@
+{
+  "packages/blocks-engine/src/style/site-tokens.ts": [
+    "\"{…}\" is nested too deeply, so it was not written. A token name holds at most {…} dot-separated parts.",
+    "\"{…}\" is written under more than {…} characters, so it was not written. The {…} a token is written under is at most {…} characters.",
+    "\"{…}\" is not a token name, so it was not written. A name is dot-separated words of letters, digits and dashes, like \"color.primary\".",
+    "\"{…}\" has an id that is not a token name, so it was not written. An id is dot-separated words of letters, digits and dashes, like \"color.primary\".",
+    "\"{…}\" has no light value, so it was not written. Every token needs one: it is what a reader with no mode set resolves.",
+    "\"{…}\" has a value that would load a file, so it was not written. A token holds a colour, a length, a duration, a font or a number; put an image on the block that shows it, where the site's allowed hosts still apply.",
+    "\"{…}\" and \"{…}\" both become \"{…}\", so \"{…}\" was not written. Two tokens cannot share one custom property: rename one of them, or give one a different id.",
+    "\"{…}\" is a {…} token, but its {…} value \"{…}\" {…}.{…}",
+    "It was written as given, and will do nothing where the token is used.",
+    "The selector these tokens would be written under is longer than {…} characters, so none were written."
+  ],
+  "packages/builder/src/panels/add/insert-panel-tiles.tsx": [
+    "Press to read · lift to insert"
+  ],
+  "packages/builder/src/panels/add/insert-panel.tsx": ["Insert a block"],
+  "packages/builder/src/panels/design/variable-usage-view.tsx": ["{…} look"],
+  "packages/plugin-page-builder/src/admin/editor/header-footer/region-card.tsx": [
+    "To use a different {…} in this set, choose one in ."
+  ],
+  "packages/plugin-page-builder/src/admin/variables-client.ts": [
+    "by {…}'s built-in look"
+  ]
+}

@@ -9,6 +9,7 @@ import { cn } from "@nextlyhq/ui/utils";
 import * as React from "react";
 
 import { CanvasFrameShortcuts } from "../canvas/canvas-frame-context";
+import { CanvasInputsHost } from "../canvas/canvas-inputs";
 import { FIT_ZOOM, type CanvasZoom } from "../canvas/canvas-zoom";
 import { HoveredBlockProvider } from "../canvas/hovered-block";
 import { InsertionPreviewProvider } from "../canvas/insertion-preview";
@@ -18,6 +19,8 @@ import {
   PanelFoldsContext,
   type PanelFolds,
 } from "../inspector/panel-folds-context";
+import type { DesignTab } from "../panels/design/tokens-studio";
+import { OpenDesignTabContext } from "../panels/design/variable-choice";
 import {
   browserStore,
   BUILDER_CHROME_CLASS,
@@ -27,7 +30,10 @@ import {
   MIN_SHELL_WIDTH,
   SHELL_PREFERENCES_KEY,
   type PreferenceStore,
+  type ShellPreferences,
 } from "../shell-state";
+import { StyleGuideStage } from "../style-guide/style-guide-stage";
+import { StyleGuideHost } from "../style-guide/style-guide-state";
 
 import {
   BuilderNoticeRegion,
@@ -262,19 +268,17 @@ export function BuilderShell({
     if (!loadedFromCurrentStore) return;
     if (handledPanelRequest.current === openPanelRequest.count) return;
     handledPanelRequest.current = openPanelRequest.count;
-    const { panel, view, unlessHidden = false } = openPanelRequest;
-    update(current =>
-      // The author's own hiding outranks a request the editor made itself.
-      unlessHidden && current.leftPanelHidden
-        ? current
-        : {
-            ...current,
-            leftPanel: panel,
-            leftPanelHidden: false,
-            leftPanelView: view ?? current.leftPanelView,
-          }
-    );
+    update(current => withPanelOpened(current, openPanelRequest));
   }, [openPanelRequest, update, loadedFromCurrentStore]);
+
+  // The style guide opens Design on an item's tab the way a request does.
+  const showDesignTab = React.useCallback(
+    (tab: DesignTab) =>
+      update(current =>
+        withPanelOpened(current, { panel: "design", view: tab })
+      ),
+    [update]
+  );
 
   /*
    * Applies an `editingBreakpointRequest` at most once per count, and only
@@ -582,11 +586,16 @@ export function BuilderShell({
                * what `inert` follows, and nothing here creates a containing
                * block, so the fixed-position content each overlay renders is
                * still positioned against the viewport.
+               *
+               * It is also the editor's token scope for what it holds: outside
+               * the chrome, `var(--nx-builder-panel)` and the other editor
+               * tokens resolve to nothing, and a popup painted with them (the
+               * Add picker) is see-through over the page beneath it.
                */}
               <div
                 ref={setOverlayHost}
                 data-slot="builder-overlay-host"
-                className="absolute h-0 w-0"
+                className="nx-builder-tokens absolute h-0 w-0"
               />
               {/*
                * `null` until the host mounts, which `usePortalContainer` reads
@@ -603,24 +612,45 @@ export function BuilderShell({
                     value={props.openSettingsRequest}
                   >
                     <PanelFoldsContext.Provider value={panelFolds}>
-                      <CssNamesContext.Provider value={cssNames}>
-                        <ShellRegions
-                          appliedScale={appliedScale}
-                          onZoomPick={onZoomPick}
-                          {...props}
-                          preferences={preferences}
-                          update={update}
-                          active={shellFits}
-                          loadCount={loadCount}
-                          /*
-                           * The caller's `className` stops here: the measuring wrapper
-                           * above carries it. Passing it on would apply the host's grid
-                           * area, height or border a second time, on a box nested inside
-                           * the one already carrying it.
-                           */
-                          className={undefined}
-                        />
-                      </CssNamesContext.Provider>
+                      {/* "Manage in Design › Spacing" under a field's saved
+                          values opens Design at that tab, shown if hidden. */}
+                      <OpenDesignTabContext.Provider
+                        value={
+                          // Only where the host draws Design: elsewhere the
+                          // list has no Manage row to send an author nowhere.
+                          props.availablePanels === undefined ||
+                          props.availablePanels.includes("design")
+                            ? showDesignTab
+                            : undefined
+                        }
+                      >
+                        <CssNamesContext.Provider value={cssNames}>
+                          <StyleGuideHost showTab={showDesignTab}>
+                            <ShellRegions
+                              appliedScale={appliedScale}
+                              onZoomPick={onZoomPick}
+                              {...props}
+                              preferences={preferences}
+                              update={update}
+                              active={shellFits}
+                              loadCount={loadCount}
+                              /*
+                               * The caller's `className` stops here: the measuring wrapper
+                               * above carries it. Passing it on would apply the host's grid
+                               * area, height or border a second time, on a box nested inside
+                               * the one already carrying it.
+                               */
+                              className={undefined}
+                            >
+                              {/* The canvas, which the style guide takes the
+                              place of while it is open. */}
+                              <StyleGuideStage>
+                                {props.children}
+                              </StyleGuideStage>
+                            </ShellRegions>
+                          </StyleGuideHost>
+                        </CssNamesContext.Provider>
+                      </OpenDesignTabContext.Provider>
                     </PanelFoldsContext.Provider>
                   </SettingsRequestContext.Provider>
                 </NoticeSinkProvider>
@@ -636,8 +666,10 @@ export function BuilderShell({
 /**
  * What every shell provides to everything inside it: the shortcut manager,
  * one hovered block for its panels and its canvas, so a Layers row the
- * pointer is over outlines its block on the page, and the Add panel's
- * highlighted place, which the canvas draws its insertion line at.
+ * pointer is over outlines its block on the page, the Add panel's
+ * highlighted place, which the canvas draws its insertion line at, and what
+ * the canvas draws the page with, for the views that draw the site's look
+ * away from the page.
  */
 function ShellProviders({
   children,
@@ -648,10 +680,49 @@ function ShellProviders({
     <ShortcutProvider>
       <HoveredBlockProvider>
         {/* The Add panel's highlighted place, which the canvas draws. */}
-        <InsertionPreviewProvider>{children}</InsertionPreviewProvider>
+        <InsertionPreviewProvider>
+          <CanvasInputsHost>{children}</CanvasInputsHost>
+        </InsertionPreviewProvider>
       </HoveredBlockProvider>
     </ShortcutProvider>
   );
 }
 
 export { DEFAULT_PREFERENCES };
+
+/**
+ * The view a panel request leaves showing: the one remembered where the
+ * request keeps it (no view asked for, or one of `keepViews` remembered),
+ * else the one asked for.
+ */
+/**
+ * The preferences with a requested panel open on its view: the one way a
+ * panel is opened for something other than the rail, by a host's request or
+ * by the style guide sending the author to an item in Design.
+ */
+function withPanelOpened(
+  current: ShellPreferences,
+  request: Omit<NonNullable<BuilderShellProps["openPanelRequest"]>, "count">
+): ShellPreferences {
+  const { panel, view, unlessHidden = false, keepViews } = request;
+  // The author's own hiding outranks a request the editor made itself.
+  if (unlessHidden && current.leftPanelHidden) return current;
+  return {
+    ...current,
+    leftPanel: panel,
+    leftPanelHidden: false,
+    leftPanelView: requestedView(current.leftPanelView, view, keepViews),
+  };
+}
+
+function requestedView(
+  remembered: string | null,
+  asked: string | undefined,
+  keepViews: readonly string[] | undefined
+): string | null {
+  if (asked === undefined) return remembered;
+  if (remembered !== null && keepViews?.includes(remembered) === true) {
+    return remembered;
+  }
+  return asked;
+}

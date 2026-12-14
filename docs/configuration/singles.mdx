@@ -195,15 +195,28 @@ Configure how the single appears in the admin panel via the `admin` property.
 
 | Property       | Type      | Default    | Description                                                                            |
 | -------------- | --------- | ---------- | -------------------------------------------------------------------------------------- |
-| `group`        | `string`  | None       | Sidebar group name.                                                                    |
+| `group`        | `string`  | None       | The Content menu group, written as shown (`group: "Site"`), the same setting collections use. The Content panel still lists Singles together under Singles. See [Content menu groups](/docs/configuration/collections#content-menu-groups). |
 | `icon`         | `string`  | None       | Lucide icon name (e.g. `"Settings"`, `"Menu"`, `"Home"`).                              |
 | `hidden`       | `boolean` | `false`    | Hide from sidebar navigation (still reachable via direct URL and API).                 |
 | `order`        | `number`  | `100`      | Sort order within sidebar group (lower = higher).                                      |
-| `sidebarGroup` | `string`  | None       | Custom sidebar group slug; moves the entry from its default section to a custom group. |
+| `sidebarGroup` | `string`  | None       | **Deprecated:** use `group`. A custom group's slug, still read as the Content menu group when `group` is not set. |
 | `description`  | `string`  | None       | Help text below the single title.                                                      |
 | `opensIn`      | `string`  | Main field | Experimental. See [Where a Single opens](#where-a-single-opens).                       |
 
 > **Singles do not support `useAsTitle`, `pagination`, `preview`, or admin-component overrides** — those concepts are collection-specific.
+
+### A Single's title and slug
+
+Every Single has a `title` and a `slug` column. When its `fields` declare
+neither, Nextly adds them: the title is the Single's label and the slug its
+`slug`, the editor shows the title read-only, and every save keeps both as the
+config says.
+
+A Single that declares its own top-level `title` (or `slug`) field gets no
+field of Nextly's in its place. That field is content like any other: the
+editor shows what it stores, lets you edit it, applies its own rules (such as
+`required`), and saves what you typed. Its first value is its own
+`defaultValue`, not the label.
 
 ### Where a Single opens
 
@@ -232,9 +245,9 @@ A Single's editor has a side panel that reads, top to bottom:
 2. **Status**, **Publishing** and **Language**, where the Single has drafts or languages.
 3. **Last changed**: how long ago, and who made the change, named as their account names them now and never by email. **History** opens the Single's history, where it keeps versions and you may read them.
 4. Any sections plugins add to the Single's page.
-5. **For developers**: the API address (`/admin/api/singles/<slug>`, the one "View API response" reads) and the document's ID, each with a copy button.
+5. **Details**: the API address (`/admin/api/singles/<slug>`, the one "View API response" reads) and the document's ID, each with a copy button. It is always last, and folds from its heading; the fold is remembered for each person.
 
-"For developers" takes the place of a collection entry's Details, under the same name, `details`. A plugin section placed `before: "details"` sits above it, and one placed `after: "details"` (the SEO plugin's search lines) sits straight under it, as it does under an entry's Details.
+A Single's Details is placed as a collection entry's is, under the same name, `details`. A plugin section placed `before: "details"` or `after: "details"` (the SEO plugin's search lines) sits above it, so the panel ends on Details either way. "Copy ID" in the title's menu copies the ID too.
 
 ## Access control
 

@@ -10,6 +10,7 @@ describe("createAdapter — env-driven pool config", () => {
     delete process.env.DB_POOL_MAX;
     delete process.env.DB_POOL_MIN;
     delete process.env.DB_POOL_IDLE_TIMEOUT;
+    delete process.env.DB_POOL_CONNECTION_TIMEOUT;
     delete process.env.DB_QUERY_TIMEOUT;
     delete process.env.DB_DIALECT;
     delete process.env.DATABASE_URL;
@@ -60,6 +61,28 @@ describe("createAdapter — env-driven pool config", () => {
     expect(createPostgresAdapter.mock.calls[0][0].pool.max).toBe(99);
   });
 
+  it("gives the adapter made from the environment the pool a start asks for, over DB_POOL_*", async () => {
+    // The Proxy's start in a serverless function asks for one connection,
+    // whatever the app's functions are given.
+    process.env.DB_DIALECT = "postgresql";
+    process.env.DATABASE_URL = "postgres://u:p@localhost:5432/db";
+    process.env.DB_POOL_MAX = "17";
+    process.env.DB_POOL_IDLE_TIMEOUT = "12345";
+
+    const createPostgresAdapter = vi.fn().mockReturnValue({
+      connect: vi.fn().mockResolvedValue(undefined),
+    });
+    vi.doMock("@nextlyhq/adapter-postgres", () => ({ createPostgresAdapter }));
+
+    const { createAdapterFromEnv } = await import("../factory");
+    await createAdapterFromEnv({ pool: { max: 1, idleTimeoutMs: 1000 } });
+
+    expect(createPostgresAdapter.mock.calls[0][0].pool).toMatchObject({
+      max: 1,
+      idleTimeoutMs: 1000,
+    });
+  });
+
   it("falls through to undefined when env vars are unset, letting adapter defaults apply", async () => {
     process.env.DB_DIALECT = "postgresql";
     process.env.DATABASE_URL = "postgres://u:p@localhost:5432/db";
@@ -81,7 +104,52 @@ describe("createAdapter — env-driven pool config", () => {
     expect(cfg.pool.max).toBeUndefined();
     expect(cfg.pool.min).toBeUndefined();
     expect(cfg.pool.idleTimeoutMs).toBeUndefined();
+    expect(cfg.pool.connectionTimeoutMs).toBeUndefined();
     expect(cfg.queryTimeout).toBeUndefined();
+  });
+
+  it("forwards DB_POOL_CONNECTION_TIMEOUT as the pool's wait for a connection, under an explicit one", async () => {
+    process.env.DB_DIALECT = "postgresql";
+    process.env.DATABASE_URL = "postgres://u:p@localhost:5432/db";
+    process.env.DB_POOL_CONNECTION_TIMEOUT = "40000";
+
+    const createPostgresAdapter = vi.fn().mockReturnValue({
+      connect: vi.fn().mockResolvedValue(undefined),
+    });
+    vi.doMock("@nextlyhq/adapter-postgres", () => ({ createPostgresAdapter }));
+
+    const { createAdapter, createAdapterFromEnv } = await import("../factory");
+    await createAdapterFromEnv();
+    expect(
+      createPostgresAdapter.mock.calls[0][0].pool.connectionTimeoutMs
+    ).toBe(40000);
+    // Only its own field: the others stay unset for the adapter's defaults.
+    expect(createPostgresAdapter.mock.calls[0][0].pool.max).toBeUndefined();
+
+    await createAdapter({
+      type: "postgresql",
+      pool: { connectionTimeoutMs: 12345 },
+    });
+    expect(
+      createPostgresAdapter.mock.calls[1][0].pool.connectionTimeoutMs
+    ).toBe(12345);
+  });
+
+  it("refuses a DB_POOL_CONNECTION_TIMEOUT under one second", async () => {
+    process.env.DB_DIALECT = "postgresql";
+    process.env.DATABASE_URL = "postgres://u:p@localhost:5432/db";
+    process.env.DB_POOL_CONNECTION_TIMEOUT = "500";
+    // An adapter that would connect, so only the setting can refuse.
+    vi.doMock("@nextlyhq/adapter-postgres", () => ({
+      createPostgresAdapter: vi.fn().mockReturnValue({
+        connect: vi.fn().mockResolvedValue(undefined),
+      }),
+    }));
+
+    const { createAdapterFromEnv } = await import("../factory");
+    await expect(createAdapterFromEnv()).rejects.toThrow(
+      "Invalid environment configuration"
+    );
   });
 
   it("preserves caller-supplied pool fields not covered by env vars (e.g. connectionTimeoutMs)", async () => {

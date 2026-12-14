@@ -1,26 +1,32 @@
 /*
- * Design → Type → "Site text": a row's name, its preview and its pair on one
- * line, fitted to the panel at its narrowest, 240px, with the preview the
- * part that gives way; and the row's popup: the type sizes as a list of
+ * Design → Type → "Site text": a row's name and its pair on the first line,
+ * the pair going under the name where the panel is too narrow for both, and
+ * the row's preview under them, so nothing in the row is cut at the panel's
+ * narrowest, 240px; and the row's popup: the type sizes as a list of
  * choices, a typed size and line height, and a link's colours and underline.
  * Admin tokens for every colour, so both themes follow.
  */
-.nx-site-text__row {
-  grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto;
+.nx-vars__row.nx-site-text__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 0.5rem;
 }
 
 .nx-site-text__row .nx-vars__name {
-  max-width: 5.5rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  flex: 1 1 4rem;
 }
 
+.nx-site-text__row .nx-vars__chip {
+  order: 1;
+}
+
+/* The preview on its own line under the name, in full: a long sample wraps. */
 .nx-site-text__preview {
+  order: 2;
+  flex: 1 0 100%;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   line-height: 1.25;
   color: var(--nx-foreground);
 }

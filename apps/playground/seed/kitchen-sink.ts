@@ -426,6 +426,32 @@ export const KITCHEN_SINK_DOCUMENT: BlockDocument = {
             version: 1,
             props: { label: "Get started", href: "/signup" },
           },
+          // A menu: its links in a row, one with sub-links in a dropdown.
+          {
+            id: "ks-menu",
+            type: "core/menu",
+            version: 1,
+            props: {
+              ariaLabel: "Kitchen sink menu",
+              links: [
+                { id: "ks-menu-home", label: "Home", href: "/" },
+                {
+                  id: "ks-menu-services",
+                  label: "Services",
+                  href: "/services",
+                  children: [
+                    {
+                      id: "ks-menu-repairs",
+                      label: "Repairs",
+                      href: "/repairs",
+                    },
+                    { id: "ks-menu-parts", label: "Parts", href: "/parts" },
+                  ],
+                },
+                { id: "ks-menu-contact", label: "Contact", href: "/contact" },
+              ],
+            },
+          },
           // A form is here for its controls. A host CSS reset takes away the
           // border and background a user agent draws on an input, and a control
           // with neither, on a page of the same colour, is present, focusable,

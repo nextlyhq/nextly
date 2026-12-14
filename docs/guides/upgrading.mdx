@@ -14,6 +14,133 @@ A new project, or one that has never been deployed, needs none of this: run
 
 What the upgrade moves depends on the release your site runs now.
 
+### Server calls are checked by default
+
+This applies whatever release your site runs now. Your own server code's calls to the Direct API
+(`nextly.find`, `getNextly()`, a hook's `req.nextly`) and a plugin's calls to `ctx.services` are
+now checked against your access rules unless they ask for trust. Before, a Direct API call skipped
+every rule unless it said `overrideAccess: false`, and a plugin service call naming no `user` ran
+as the system. This is a breaking change: code that relied on that trust is refused, or sees less,
+until it asks for trust.
+
+- A Direct API call that passes no `overrideAccess` is judged as the `user` it names, and one that
+  names nobody as a signed-out visitor. A visitor is judged by the built-in Public role first: a
+  read of `posts` needs the Public role to hold `read-posts`, and a create `create-posts`, or the
+  call is refused. Where the Public role holds the permission, an access rule for the operation,
+  if the collection has one, must also answer `true`. See
+  [Permissions](/docs/permissions).
+- A plugin service call that passes no `as` is judged the same way. `as: "system"` asks for the
+  plugin to act as itself.
+- `as` is `"system"`, `"user"` or `"public"`. Any other value, such as a misspelt `"sytem"`, ran as
+  the system before and is now refused with `INVALID_INPUT`, naming the option. TypeScript accepts
+  only those three; in JavaScript, check the spelling.
+- `ctx.services.users`, the media reads (`findById`, `listMedia`, the folder reads, `copyOf`,
+  `copiesOf`, `isInUse` and `readBytes`) and the history reads (`ctx.services.versions.list`, `get`,
+  `getAutosave` and `pendingEditRows`) now take the same options, where some took a request
+  context. A call that passed an empty context (`{}`) or none ran as the system, and is now a
+  signed-out visitor's: a user call or a history read is refused, and a media read sees what
+  visitors may see.
+
+  ```ts
+  // Before: ran as the system
+  await ctx.services.users.findById(id, {});
+  // After: the plugin acting as itself
+  await ctx.services.users.findById(id, { as: "system" });
+  ```
+
+  A call to `ctx.services.users` or a media read that passed a request context naming a `user`
+  also ran as the system, since those services ignored the context. It is now checked as that
+  user, so it needs `read-media`, or `read-users` unless it reads the caller's own account.
+
+  A call made as a person is judged as REST judges them, and a person's own account needs only to
+  be named, as on `/api/me`: `findById`, `hasPassword`, `updateProfile` and `changePassword` on
+  their own id. `authenticate` checks the password only and returns the account record, whoever
+  the call names; a sign-in plugin owns lockout, account state and rate limiting.
+  `ctx.services.email` is unchanged.
+
+- The Direct API's system namespaces (users, roles, permissions, field groups, API keys, releases, workflows,
+  email providers and templates, user fields and similar settings) refuse a call that names
+  nobody with `AUTH_REQUIRED`, as REST does.
+- The shared instance can no longer be trusted as a whole: `requireNextly({ overrideAccess: true })`
+  throws `INVALID_INPUT`. Trusted code passes `overrideAccess: true` on each call, or makes an
+  instance of its own with `new Nextly({ overrideAccess: true })`.
+- The shared instance can no longer act as one person for everyone: `requireNextly({ user })` and
+  `requireNextly({ actor })` throw `INVALID_INPUT`. Before, every call naming nobody, a hook's
+  `req.nextly` among them, ran with that person's grants. Pass `user` on each call made as the
+  person, or make an instance of your own with `new Nextly({ user })`.
+
+Code that needs to skip the rules says so: `overrideAccess: true` on a Direct API call,
+`as: "system"` on a plugin service call. A seed script, a background job, or a read of settings
+that visitors may not see are the usual cases.
+
+Two things are not checked, as before:
+
+- `getNextly()` also returns `userService` and `mediaService`, the core services themselves,
+  beside `adapter` and `storage`, which reach the database and the files directly. They check no
+  access: a call through them runs trusted whatever it names. For a checked call, use
+  `nextly.users` and `nextly.media`.
+- `nextly.forms` reads and submits as a signed-out visitor whatever its options say: it does not
+  pass `overrideAccess` or `user` on.
+
+After upgrading the packages, list the calls this change affects:
+
+```bash
+npx nextly codemods run checked-server-calls
+```
+
+It reads your project's source files and **changes none of them**. It lists every Direct API and
+plugin service call that may have relied on the old trusted default, each with its file and line,
+the call, and what to do: add `overrideAccess: true` (on a plugin service, `as: "system"`) if the
+call must keep bypassing access rules; otherwise leave it, and it runs as a visitor (or as the
+`user` it names). It ends with a count. **Decide each listed call before you deploy.**
+
+It does not rewrite them for you, on purpose. Whether a call was trusted cannot be read from the
+code: the shared instance, an instance of your own and the one a request carries share one type, so
+no tool can tell a call that relied on trust from one that was already checked, and adding trust to
+the second would widen what it may do. So it lists, and a person decides.
+
+It errs toward listing: a call is listed wherever it may be such a call, by its names and its
+method, including calls through a name your code gives the instance, one of its namespaces
+(`const media = nextly.media`) or a service, a hook's `req.nextly`, `deps.nextly`, a method chosen
+at run time, options it cannot read, and a `.services` call on any object. A listed call that is not Nextly's costs a look. It does not list a call whose
+options already say who it is made as (a literal `overrideAccess` or `as`, or a `principal` written
+as an object or built with `new`), nor one on a namespace the default does not judge (`access`,
+`jobs`, `notices`, `files`, `principals`, `forms`). It also lists `new Nextly(...)` whose options don't say `overrideAccess`, and
+`requireNextly(...)` defaults that now throw.
+
+What it finds is bounded on purpose. It lists a call written as a method on the shared instance, a
+name your code gives it, one of its namespaces or a plugin's services (`nextly`, `getNextly()`,
+`requireNextly()`, `req.nextly`, `deps.nextly`, `ctx.services`), and the `new Nextly(...)` and
+`requireNextly(...)` forms above. It does not follow every other way a call can be written, such as a
+method taken off the instance (`const { find } = nextly`), a namespace read through a computed key
+(`nextly["media"]`) or a shared-name method on another object whose options name no collection or
+Single (`api.find(query)`).
+
+Such a call is not left silent. When it runs and is refused because it relied on the old default,
+the error it throws says so and names the fix:
+
+```text
+Authentication required. This call names no `user` and asks for no access, so it now runs as a site
+visitor, and it was refused. Server code that must bypass access rules passes `overrideAccess: true`;
+code that acts for a person passes `user`. See
+https://nextlyhq.com/docs/guides/upgrading#server-calls-are-checked-by-default
+```
+
+A plugin service call's error names `{ as: "system" }` instead. The error's message and its log
+message carry this; what a visitor is answered with over REST stays the generic refusal. After
+upgrading, run the paths your server code takes, and search for the forms above by hand.
+
+It never reads the database, and skips `node_modules`, `.next`, `dist` and
+a package's own `build`, `out` and `coverage`. Give it files or folders after its name to limit it
+to those. It exits 0 whatever it finds, and non-zero only when it could not run; `--json` prints the
+same list for a script. The command is experimental: its name may change in a later release.
+
+Where a call serves a page anyone may see, you may prefer to leave trust off, so visitors see only
+what your rules let them.
+
+In a plugin's own tests, `createTestNextly`'s `t.nextly` stays trusted, as your test's own setup
+code. The code under test is checked: `getNextly()`, `requireNextly()` and a hook's `req.nextly`.
+
 ### From 0.0.2-alpha.78 or earlier
 
 Since 0.0.2-alpha.79, every site keeps its translatable fields per language, including a site with
@@ -84,11 +211,37 @@ builder's record fields once for every language instead: a submission's spam rea
 address, user agent, page, editor and title, and the text fields of its notification sends,
 resend requests and uploads. They describe the record, not content written in a language.
 
-`nextly migrate:create` writes the move back, as for any field that
+It also keeps the SEO plugin's bookkeeping once for every language. Releases 0.0.2-alpha.79 to
+0.0.2-alpha.81 kept those fields per language. They are keys, ids, languages, paths, kinds, states
+and times the plugin writes for itself, never words to translate. A site that upgraded through
+any of those releases with the SEO plugin has these 37 columns in `_locales` tables, and this
+release moves them back to each collection's own table:
+
+| Translations table               | Columns that move back                                                                                                            |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `dc_nx_seo_addresses_locales`    | `claim_key`, `kind`, `locale`, `path`, `holder_collection`, `holder_id`, `holder_label`                                           |
+| `dc_nx_seo_redirects_locales`    | `source_key`, `source`, `locale`, `target`, `target_key`, `origin`, `added_by`                                                    |
+| `dc_nx_seo_not_found_locales`    | `path_key`, `locale`, `path`, `asked`, `kind`, `came_from`                                                                        |
+| `dc_nx_seo_problems_locales`     | `row_key`, `kind`, `holder_collection`, `holder_id`, `locale`, `label`, `path`, `title`, `description`, `checked_at`, `marked_at` |
+| `dc_nx_seo_code_pages_locales`   | `path_key`, `path`                                                                                                                |
+| `dc_nx_seo_route_values_locales` | `page_key`, `type`, `page_id`, `language`                                                                                         |
+
+What a person writes stays per language: the SEO settings, the `seo` group on your content types,
+and the name, title, description and share image of a page with no entry (`nx_seo_code_pages`).
+
+`nextly migrate:create` writes the move back for both plugins, as for any field that
 [stops being translated](/docs/localization#when-a-field-stops-being-translated). Each field's
 default-language value becomes its value on the entity's own table. Any other language's value is
 copied to the localization archive. Then the field's column in `<table>_locales` is removed, so
-the same consent applies as below.
+the same backup and consent apply as in the steps below. Until the migration is written,
+`nextly migrate` and `nextly migrate:check` stop with
+[`SCHEMA_DRIFT`](/docs/cli/errors/schema-drift), because the configuration has changes that no
+migration records yet. Apply it before the new build serves (step 4).
+
+Several of the SEO plugin's keys are required and unique: `claim_key`, `source_key`, both
+`path_key` columns and `page_key`. `nextly migrate` checks that the default language's values
+can take the setting before it moves anything. On a site with one language they always can.
+Otherwise it refuses, names the field and how many entries are in the way, and changes nothing.
 
 ## 1. Back up the database
 
@@ -123,11 +276,12 @@ tables (`<timestamp>_upgrade.sql`), and, beside it, the files that move stored v
   file that only creates the translations table (`<timestamp>_create_localization_<slug>.sql`),
   and a unique translated field gets its per-language index
   (`<timestamp>_unique_localization_<slug>.sql`).
-- From 0.0.2-alpha.79: for each form builder collection, a file that runs before the main
-  migration and copies other languages' values to the archive
-  (`<timestamp>_archive_localization_<slug>.sql`), and one that runs after it, copies the default
-  language's value into the entity's own table, and removes the column from the translations
-  table (`<timestamp>_shared_localization_<slug>.sql`).
+- From 0.0.2-alpha.79: for each form builder collection, and each of the SEO plugin's
+  bookkeeping collections listed above, a file that runs before the main migration and copies
+  other languages' values to the archive (`<timestamp>_archive_localization_<slug>.sql`), and one
+  that runs after it, copies the default language's value into the entity's own table, and
+  removes the column from the translations table (`<timestamp>_shared_localization_<slug>.sql`).
+  For example, `<timestamp>_shared_localization_nx_seo_addresses.sql`.
 
 Because those files remove columns, `migrate:create` lists each column and asks before writing
 anything. The list says where each column's values go, for example
@@ -147,6 +301,19 @@ npx nextly migrate:create --name upgrade --non-interactive \
 
 Name exactly the columns the list shows, not a bare `--accept-data-loss`. That way, if a later
 change would remove a column you didn't expect, it is refused rather than covered.
+
+Upgrading from 0.0.2-alpha.79 to 0.0.2-alpha.81 with the SEO plugin, the list names each column
+in the table above by its translations table, for example
+`column dc_nx_seo_addresses_locales.claim_key: claim_key stops being translated in nx_seo_addresses; its other languages are kept in the archive`.
+The consent names all 37, beside any form builder columns the list shows:
+
+```bash
+npx nextly migrate:create --name upgrade --non-interactive \
+  --accept-data-loss=dc_nx_seo_addresses_locales.claim_key,dc_nx_seo_addresses_locales.kind,dc_nx_seo_addresses_locales.locale,dc_nx_seo_addresses_locales.path,dc_nx_seo_addresses_locales.holder_collection,dc_nx_seo_addresses_locales.holder_id,dc_nx_seo_addresses_locales.holder_label,dc_nx_seo_redirects_locales.source_key,dc_nx_seo_redirects_locales.source,dc_nx_seo_redirects_locales.locale,dc_nx_seo_redirects_locales.target,dc_nx_seo_redirects_locales.target_key,dc_nx_seo_redirects_locales.origin,dc_nx_seo_redirects_locales.added_by,dc_nx_seo_not_found_locales.path_key,dc_nx_seo_not_found_locales.locale,dc_nx_seo_not_found_locales.path,dc_nx_seo_not_found_locales.asked,dc_nx_seo_not_found_locales.kind,dc_nx_seo_not_found_locales.came_from,dc_nx_seo_problems_locales.row_key,dc_nx_seo_problems_locales.kind,dc_nx_seo_problems_locales.holder_collection,dc_nx_seo_problems_locales.holder_id,dc_nx_seo_problems_locales.locale,dc_nx_seo_problems_locales.label,dc_nx_seo_problems_locales.path,dc_nx_seo_problems_locales.title,dc_nx_seo_problems_locales.description,dc_nx_seo_problems_locales.checked_at,dc_nx_seo_problems_locales.marked_at,dc_nx_seo_code_pages_locales.path_key,dc_nx_seo_code_pages_locales.path,dc_nx_seo_route_values_locales.page_key,dc_nx_seo_route_values_locales.type,dc_nx_seo_route_values_locales.page_id,dc_nx_seo_route_values_locales.language
+```
+
+Pass the same `--accept-data-loss` list to `nextly migrate` in step 4. If your list differs from
+this one, use the refusal's `Next:` line, which names the columns your database holds.
 
 Commit the new files in your migrations folder, with their snapshots in `meta/`.
 

@@ -23,5 +23,13 @@ export default defineConfig({
     // what lets one file serve both the node suites and the jsdom ones — see
     // the guard it opens with.
     setupFiles: ["../../scripts/vitest-dom-setup.ts"],
+    // The admin suites here render the builder editor under jsdom, and the
+    // first test or hook in a file pays for importing its module graph. In the
+    // unit lane this package shares a 4-vCPU runner with every other package,
+    // and imports have taken 61-70% of its run there, so the 5 s test and 10 s
+    // hook defaults time out on load rather than on anything a test checks.
+    // admin (10 s) and builder (30 s) carry raised budgets for the same reason.
+    testTimeout: 15_000,
+    hookTimeout: 30_000,
   },
 });

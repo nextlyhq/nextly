@@ -55,7 +55,7 @@ function mount(
 /** Fill the two required fields the way an author would. */
 function fillRequired(title = "Hero"): void {
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: title } });
-  fireEvent.click(screen.getByRole("radio", { name: "Section" }));
+  fireEvent.click(screen.getByRole("radio", { name: "A full-width band" }));
 }
 
 describe("what the form asks for", () => {
@@ -102,7 +102,31 @@ describe("what the form asks for", () => {
     mount();
 
     expect(screen.queryByRole("radio", { name: "Page" })).toBeNull();
-    expect(screen.getByRole("radio", { name: "Section" })).toBeTruthy();
+    expect(screen.queryByRole("radio", { name: "A whole page" })).toBeNull();
+    expect(
+      screen.getByRole("radio", { name: "A full-width band" })
+    ).toBeTruthy();
+  });
+
+  it("names the sizes One block, A few blocks and A full-width band, never Section", () => {
+    mount();
+    expect(screen.getAllByRole("radio").map(radio => radio.id)).toHaveLength(3);
+    expect(
+      screen
+        .getAllByRole("radio")
+        .map(
+          radio =>
+            window.document.querySelector(`label[for="${radio.id}"]`)
+              ?.textContent
+        )
+    ).toEqual(["One block", "A few blocks", "A full-width band"]);
+    // The band's hint names a hero only: a footer is no saved section.
+    const band = screen.getByRole("radio", { name: "A full-width band" });
+    expect(
+      window.document.getElementById(
+        band.getAttribute("aria-describedby") ?? ""
+      )?.textContent
+    ).toBe("A band across the page, like a hero.");
   });
 
   it("explains every option without the author opening anything", () => {
@@ -133,7 +157,7 @@ describe("what the form asks for", () => {
 describe("what the form refuses to submit", () => {
   it("will not save without a name", () => {
     mount();
-    fireEvent.click(screen.getByRole("radio", { name: "Section" }));
+    fireEvent.click(screen.getByRole("radio", { name: "A full-width band" }));
 
     expect(
       screen
@@ -162,7 +186,7 @@ describe("what the form refuses to submit", () => {
     fireEvent.change(screen.getByLabelText("Name"), {
       target: { value: "   " },
     });
-    fireEvent.click(screen.getByRole("radio", { name: "Section" }));
+    fireEvent.click(screen.getByRole("radio", { name: "A full-width band" }));
 
     expect(
       screen

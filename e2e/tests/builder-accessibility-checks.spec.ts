@@ -95,7 +95,7 @@ async function seed(page: Page): Promise<string> {
         status: "published",
       },
     }),
-    "creating the header & footer set"
+    "creating the header & footer"
   );
   previousDefault = before;
   await makeDefault(page, set);

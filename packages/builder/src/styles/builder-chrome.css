@@ -11,6 +11,7 @@
  * - base: why the sheet is compiled and what it leaves to the design system,
  *   the Tailwind layers and source scan, the shell's box model, the editor's
  *   tokens in light, dark and high contrast.
+ * - popups: every builder popup's size limits and inner scrolling.
  * - add-panel: the top bar's density, the Add panel and its popover, the
  *   Components panel, and the text kept for assistive technology only.
  * - inspector: the inspector's region, the block card, the editing bar with
@@ -67,6 +68,8 @@
  */
 @import "./base.css";
 
+@import "./popups.css";
+
 @import "./add-panel.css";
 
 @import "./pictures.css";
@@ -88,6 +91,11 @@
 @import "./format-bar.css";
 
 @import "./variables.css";
+/* A colour's editor and the add editor: apart only for length. */
+@import "./colour-editor.css";
+@import "./variables-import.css";
+/* Paste colors: the box that reads a list of colors before adding them. */
+@import "./paste-colours.css";
 
 @import "./colour-groups.css";
 
@@ -134,6 +142,7 @@
 @import "./form-states.css";
 
 @import "./form-fields.css";
+@import "./menu-links.css";
 
 @import "./first-add.css";
 

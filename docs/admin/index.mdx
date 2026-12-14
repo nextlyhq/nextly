@@ -43,7 +43,7 @@ Singles render a single editing form at `/admin/singles/[slug]` instead of a lis
 
 ### Media Library
 
-A central media library at `/admin/media` supports drag-and-drop uploads, thumbnails, and file metadata editing. `upload` fields across all collections reference this library; uploading from inside an `upload` field writes to the same store. The default backend writes to `./public/uploads/` on local disk; configure a different storage adapter in `nextly.config.ts` to use S3, Vercel Blob, or UploadThing.
+A central media library at `/admin/media` supports drag-and-drop uploads, thumbnails, and file metadata editing. `upload` fields across all collections reference this library; uploading from inside an `upload` field writes to the same store. The default backend writes to `./.nextly/uploads/` on local disk; configure a different storage adapter in `nextly.config.ts` to use S3, Vercel Blob, or UploadThing.
 
 ### Visual Schema Builder
 
@@ -54,7 +54,7 @@ The Visual Schema Builder lets you create and edit Collections, Singles, and Fie
 The Settings inner sidebar is split into groups, each shown only when you can open something in it:
 
 - **Site.** General (site-wide settings) and Email (`/admin/settings/email`), whose tabs cover the emails your site sends, how they look and how they are sent. Email used to live at `/admin/email`; links to the old addresses redirect.
-- **People.** Users (`/admin/users`) — list, create, edit, and disable user accounts — and Roles (`/admin/security/roles`) — create roles and assign permissions to them. The setup wizard seeds a `Super Admin` role that holds every permission and assigns it to the first user. The **Fields** button on the Users page opens the user fields screen (`/admin/users/fields`), where you add extra fields to the user model. Only scalar field types are accepted on user records; see the [`users` reference](/docs/configuration/nextly-config#users) in `nextly.config.ts`.
+- **People.** Users (`/admin/users`) — list, create, edit, and disable user accounts — and Roles (`/admin/security/roles`) — create roles and assign permissions to them. The setup wizard seeds a `Super Admin` role that holds every permission and assigns it to the first user. The **Fields** button on the Users page opens the user fields screen, where you add extra fields to the user model. It lives under Builders, as User fields (`/admin/builder/user-fields`); its old address, `/admin/users/fields`, redirects there. Only scalar field types are accepted on user records; see the [`users` reference](/docs/configuration/nextly-config#users) in `nextly.config.ts`.
 - **Developers.** API Keys, Webhooks and Background Jobs.
 
 Plugin settings follow these groups.

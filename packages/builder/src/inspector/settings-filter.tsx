@@ -19,8 +19,9 @@ import * as React from "react";
 import { isElement } from "../canvas/dom-kind";
 import type { ParentArrangement } from "../styles/plain-layout";
 
+import type { BlockFamily } from "./inspector-sections";
 import {
-  filterEntries,
+  filterSettings,
   filtering,
   resultsAnnouncement,
   SETTING_TABS,
@@ -30,6 +31,7 @@ import {
   type SettingsFilter,
   type SettingTab,
 } from "./settings-index";
+import type { WidthPlace } from "./style-inspector/plain-parent-controls";
 import type { StyleSection } from "./style-inspector/style-inspector";
 
 /** The search and the toggle, and their setters. */
@@ -112,7 +114,7 @@ export function settingsMatch(
   filter: SettingsFilter
 ): SettingsMatch {
   if (!filtering(filter)) return NO_MATCH;
-  const kept = filterEntries(entries, filter);
+  const kept = filterSettings(entries, filter);
   const byTab = (key: (entry: SettingEntry) => string) =>
     new Map(
       SETTING_TABS.map(tab => [
@@ -446,6 +448,17 @@ export interface ReportedStyle {
    * Space between draws the space properties rather than CSS properties.
    */
   readonly arranges?: boolean | undefined;
+  /**
+   * What the author added from "Add CSS property" on this block, which keeps
+   * a row its family holds out of view where the author added it.
+   */
+  readonly added?: ReadonlySet<string> | undefined;
+  /** The rows kept out of view that stay where they were drawn. */
+  readonly kept?: ReadonlySet<string> | undefined;
+  /** Where the block's Width field is drawn, so a search finds it there. */
+  readonly widthPlace?: WidthPlace | undefined;
+  /** The block's family, which decides the Width choices it is found by. */
+  readonly family?: BlockFamily | undefined;
 }
 
 /**
@@ -465,7 +478,12 @@ function sectionsSignature(sections: readonly StyleSection[]): string {
     .map(
       section =>
         `${section.key}:${section.properties
-          .map(property => `${property.property}${property.set ? "+" : "-"}`)
+          // What the family keeps out of view, too: a reading of what the
+          // block draws can fold a row without changing what is set.
+          .map(
+            property =>
+              `${property.property}${property.set ? "+" : "-"}${property.tierShows ? "s" : ""}${property.folded ?? ""}`
+          )
           .join(",")}`
     )
     .join("|");
@@ -481,20 +499,24 @@ export function useReportStyle(
   shared = false,
   styles: unknown = undefined,
   parent: ParentArrangement | undefined = undefined,
-  arranges: boolean | undefined = undefined
+  arranges: boolean | undefined = undefined,
+  added: ReadonlySet<string> | undefined = undefined,
+  kept: ReadonlySet<string> | undefined = undefined,
+  widthPlace: WidthPlace | undefined = undefined,
+  family: BlockFamily | undefined = undefined
 ): void {
   const report = React.useContext(StyleReportContext);
   // Told only while the panel is filtered: unfiltered, nothing reads it, and
   // a report would draw the panel a second time for every selection.
   const on = filtering(useFilterState());
-  const latest = React.useRef({ sections, styles });
-  latest.current = { sections, styles };
+  const latest = React.useRef({ sections, styles, added, kept });
+  latest.current = { sections, styles, added, kept };
   // The target's other states and devices count too: a value there changes
   // "Also changed on" though no section shown here changes.
   const signature =
     sections === undefined || !on
       ? ""
-      : `${sectionsSignature(sections)}\u0000${JSON.stringify(styles ?? null)}`;
+      : `${sectionsSignature(sections)}\u0000${JSON.stringify(styles ?? null)}\u0000${[...(added ?? [])].join(",")}\u0000${[...(kept ?? [])].join(",")}`;
   React.useEffect(() => {
     if (report === undefined || nodeId === undefined) return;
     const now = latest.current;
@@ -507,10 +529,24 @@ export function useReportStyle(
             styles: now.styles,
             parent,
             arranges,
+            added: now.added,
+            kept: now.kept,
+            widthPlace,
+            family,
           }
         : undefined
     );
-  }, [report, nodeId, signature, on, shared, parent, arranges]);
+  }, [
+    report,
+    nodeId,
+    signature,
+    on,
+    shared,
+    parent,
+    arranges,
+    widthPlace,
+    family,
+  ]);
   React.useEffect(() => () => report?.(undefined), [report]);
 }
 

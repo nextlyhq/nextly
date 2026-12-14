@@ -60,6 +60,7 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import type { ReadCaller } from "../readable-resources";
+import { recordJobsPassStarted } from "../../../domains/health/scheduled-work-times";
 
 // Prefixed for this file: on PostgreSQL and MySQL the tables outlive a run.
 const NOTES = "nac_notes";
@@ -213,6 +214,9 @@ describe.each(getConfiguredTestDialects())(
           defineCollection({ slug: NOTES, fields: [text({ name: "title" })] }),
         ],
       });
+      // A runner that passed just now: scheduled work is running, so the
+      // digest holds only the items this file is about.
+      await recordJobsPassStarted(current.adapter);
       await refreshContentSources();
       return current;
     }
@@ -480,6 +484,9 @@ describe.each(getConfiguredTestDialects())(
           defineCollection({ slug, fields: [text({ name: "title" })] })
         ),
       });
+      // A runner that passed just now: scheduled work is running, so the
+      // digest holds only the items this file is about.
+      await recordJobsPassStarted(current.adapter);
       for (const collection of [NOTES, RETIRED]) {
         await current.nextly.create({ collection, data: { title: "One" } });
       }

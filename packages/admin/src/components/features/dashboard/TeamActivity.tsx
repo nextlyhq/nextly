@@ -8,7 +8,7 @@
  * The server answers only events about what the reader may read, so every row
  * drawn, and the one row more its `load` asks for, is one they may see.
  *
- * ## It shows a fixed page and offers no way past it
+ * ## It shows a fixed page, and "View all" opens the Activity log
  *
  * 🔴 That is the decision, not a gap. The server publishes `{ activities,
  * hasMore }` and deliberately no total -- counting the feed would mean
@@ -26,6 +26,11 @@
  * pagination affordance is the shape nothing else ships and the missing page is
  * a feature to decide on, not a link to point somewhere plausible.
  *
+ * That page is now the Activity log. "View all" opens it filtered to what the
+ * card shows, content and settings changes by people and the agents working
+ * for them, and only for a reader who may open it: the card itself keeps every
+ * reader it had.
+ *
  * @module components/features/dashboard/TeamActivity
  */
 
@@ -37,10 +42,17 @@ import type {
 } from "nextly/widget-result";
 import type React from "react";
 
+import { TeamActivityViewAll } from "@admin/components/features/activity-log/TeamActivityViewAll";
+import {
+  actorPhraseParts,
+  actorSubject,
+  agentDoorWord,
+} from "@admin/components/features/versions/history-story-attribution";
 import { FrameState } from "@admin/components/features/widgets/frame/card-state";
 import { useCollectionLabel } from "@admin/components/features/widgets/frame/collection-label";
 import {
   ListCard,
+  type ListField,
   type ListModel,
   type ListTotal,
 } from "@admin/components/features/widgets/frame/list-card";
@@ -49,7 +61,9 @@ import {
   activityFromRow,
   activityHref,
 } from "@admin/hooks/queries/useRecentActivity";
+import { useMediaQuery } from "@admin/hooks/useMediaQuery";
 import { formatRelativeTime } from "@admin/lib/dashboard";
+import { adminMediaSrc } from "@admin/lib/media-utils";
 import { useDocumentAddress } from "@admin/lib/navigation/useDocumentAddress";
 import type { Activity } from "@admin/types/dashboard/activity";
 
@@ -98,17 +112,93 @@ function repeatText(activity: Activity): string {
 }
 
 /**
- * The same as a screen reader hears it: the dot is a pause to the eye and is said as a comma,
- * "Ana updated Site style, 12 times". Nothing for a row of one save, whose title reads well.
+ * The width from which a person's row says the whole phrase in its title: Tailwind's `xl`. Below
+ * it the title keeps who acted and what they did ("Ana saved Doc 1"), and what stood behind them
+ * (on their own machine, approved in the admin) moves to the meta line, so the sentence's verb
+ * is not pushed past what the row shows. An agent's row is split at every width (`isAgentRow`).
  */
-function activitySpoken({
-  activity,
-  settings,
-}: ActivityRow): string | undefined {
+const WHOLE_PHRASE_QUERY = "(min-width: 80rem)";
+
+/** What a row's actor phrase splits into, from the one phrase builder. */
+function partsOf({ activity }: ActivityRow) {
+  return actorPhraseParts(activity.user.name, activity.attribution ?? {});
+}
+
+/**
+ * Whether an agent made the row for someone. Its title leads with the agent at every width
+ * ("Docs Agent published Spring menu"), and who it acted for goes on the line under it, so agent
+ * work reads as the agent's rather than disappearing into the person's own rows.
+ */
+function isAgentRow({ activity }: ActivityRow): boolean {
+  return Boolean(activity.attribution?.agentName);
+}
+
+/**
+ * How the card lays its rows out: `narrow` stacked rows split every phrase, below the width
+ * that holds it; a `table` (the large tier) gives the split phrase its own column, which it
+ * draws only when an agent's row is among those drawn (`howColumn`), and then splits every row,
+ * so one table never says the clauses in two places.
+ */
+interface ActivityLayout {
+  narrow: boolean;
+  table: boolean;
+  howColumn: boolean;
+}
+
+/** Whether `row`'s title holds only who acted, its clauses going to the meta line or column. */
+function isSplit(row: ActivityRow, layout: ActivityLayout): boolean {
+  return layout.narrow || (layout.table && layout.howColumn) || isAgentRow(row);
+}
+
+/**
+ * The door an agent's row came through, in words ("Command line"); nothing on any other row, and
+ * nothing where the phrase's clauses already name it: "on their own machine", or "with" the key
+ * the agent used.
+ */
+function doorWordOf(row: ActivityRow): string | undefined {
+  const attribution = row.activity.attribution;
+  if (!isAgentRow(row) || attribution?.actorIsKey === true) return undefined;
+  return agentDoorWord(attribution?.door);
+}
+
+/**
+ * What stood behind a split row's actor, in order: the phrase's clauses ("for Ana", "approved on
+ * phone"), then the door ("Command line").
+ */
+function howParts(row: ActivityRow): string[] {
+  const { clauses } = partsOf(row);
+  const door = doorWordOf(row);
+  return door === undefined ? clauses : [...clauses, door];
+}
+
+/**
+ * The same as a screen reader hears it: the dot is a pause to the eye and is said as a comma,
+ * "Ana updated Site style, 12 times". Where a stacked row's title is split, the whole sentence,
+ * clauses in place, since the meta line's clauses read badly after the title; then the door
+ * word, the collection and when, which the row's hidden text would otherwise have said. A
+ * table's cells are read on their own, so there only the count is added. Nothing for a row
+ * whose title already reads well.
+ */
+function activitySpoken(
+  row: ActivityRow,
+  layout: ActivityLayout,
+  now: number
+): string | undefined {
+  const { activity, settings } = row;
   const repeat = repeatText(activity);
-  if (repeat === "") return undefined;
+  const how = howParts(row);
+  const split = !layout.table && isSplit(row, layout) && how.length > 0;
+  if (repeat === "" && !split) return undefined;
   const subject = activitySubject(activity, settings);
-  return `${activity.user.name} ${activity.action} ${subject}, ${repeat.slice(3)}`;
+  const sentence = `${actorSubject(activity.user.name, activity.attribution ?? {})} ${activity.action} ${subject}`;
+  const counted = repeat === "" ? sentence : `${sentence}, ${repeat.slice(3)}`;
+  if (!split) return counted;
+  const where = [
+    doorWordOf(row),
+    activity.collectionLabel,
+    formatRelativeTime(activity.timestamp, now),
+  ].filter(part => part !== undefined && part !== "");
+  return [counted, ...where].join(", ");
 }
 
 /**
@@ -133,10 +223,36 @@ function activitySubject(activity: Activity, settings: boolean): string {
   return activity.target;
 }
 
-/** What a row's title says: who did what to which document, and how many times. */
-function activityTitle({ activity, settings }: ActivityRow): string {
+/**
+ * What a row's title says: who did what to which document, and how many times. A split row says
+ * only the phrase's lead ("Docs Agent saved Doc 1"), the clauses going to the meta line; an
+ * unsplit one says the actor with what stood behind them ("Ana, on their own machine,") as the
+ * sentence's subject.
+ */
+function activityTitle(row: ActivityRow, layout: ActivityLayout): string {
+  const { activity, settings } = row;
   const subject = activitySubject(activity, settings);
-  return `${activity.user.name} ${activity.action} ${subject}${repeatText(activity)}`;
+  const actor = isSplit(row, layout)
+    ? partsOf(row).lead
+    : actorSubject(activity.user.name, activity.attribution ?? {});
+  return `${actor} ${activity.action} ${subject}${repeatText(activity)}`;
+}
+
+/**
+ * The meta field a split row's clauses go to, before the collection, each its own part of the
+ * line: "for Ana · approved on phone · Command line · Posts". Nothing for a row that is not
+ * split, whose title already says them.
+ */
+function howField(layout: ActivityLayout): ListField<ActivityRow> {
+  return {
+    key: "how",
+    label: "How",
+    role: "meta",
+    present: row => {
+      const how = isSplit(row, layout) ? howParts(row) : [];
+      return how.length > 0 ? how.join(" · ") : undefined;
+    },
+  };
 }
 
 /**
@@ -149,15 +265,20 @@ function activityTitle({ activity, settings }: ActivityRow): string {
  * when it is read, and `dateTime` carries the absolute instant, so the machine-readable value is
  * exact whatever the prose says.
  */
-function activityListModel(now: number): ListModel<ActivityRow> {
+function activityListModel(
+  now: number,
+  layout: ActivityLayout
+): ListModel<ActivityRow> {
   return {
     titleLabel: "Activity",
-    titleOf: row => activityTitle(row),
-    spokenOf: row => activitySpoken(row),
+    titleOf: row => activityTitle(row, layout),
+    spokenOf: row => activitySpoken(row, layout, now),
     hrefOf: ({ href }) => href,
+    // The person's avatar, on an agent's row too: the agent acted as them, with their access,
+    // and the line under the title names them.
     leadingOf: ({ activity }) => (
       <Avatar className="size-full">
-        <AvatarImage src={activity.user.avatar} alt="" />
+        <AvatarImage src={adminMediaSrc(activity.user.avatar)} alt="" />
         {/* The initials take the page's ink, not `text-primary`: a site's brand primary sets
             that token, so 10px initials on its own 5% tint fall under 4.5:1 for many brands. */}
         <AvatarFallback className="bg-primary/5 text-foreground text-[10px] font-semibold">
@@ -165,7 +286,10 @@ function activityListModel(now: number): ListModel<ActivityRow> {
         </AvatarFallback>
       </Avatar>
     ),
+    // A table draws a column for every field, so there the clauses' column is drawn only when
+    // a row needs it; a stacked row drops a meta field it has nothing for.
     fields: [
+      ...(layout.table && !layout.howColumn ? [] : [howField(layout)]),
       {
         key: "collection",
         label: "Collection",
@@ -209,9 +333,10 @@ const EmptyState: React.FC = () => (
  *
  * It draws the "Number of entries" its reader chose, through the one list card
  * core's lists use, each row leading to the entry or Single it is about. Its `load` asks one row more than the card
- * draws, and that row is not drawn: the feed has no list to open, so the card
- * has no footer, and a footer only ever draws a link. A run of one person's
- * saves is one row.
+ * draws, and that row is not drawn: it says only that more exist, which the
+ * footer's "View all" counts for a reader who may open the Activity log. Anyone
+ * else gets no footer, since a footer only ever draws a link. A run of one
+ * person's saves is one row.
  *
  * The frame draws loading, no permission and error; an empty feed this card
  * reports itself, saying what the feed holds.
@@ -235,6 +360,10 @@ export const TeamActivityCard: React.FC<TeamActivityCardProps> = ({
 }) => {
   // A relative time is read again as time passes: the clock ticks.
   const { tier, drawn, density, now } = useListCard(settings.limit);
+  // The large tier draws a table, whose title column has the room for a person's whole phrase;
+  // stacked rows split it below the width that holds it.
+  const table = tier === "large";
+  const narrow = !useMediaQuery(WHOLE_PHRASE_QUERY) && !table;
   const labelOf = useCollectionLabel();
   // Each row opens where every other link to its document opens.
   const addressOf = useDocumentAddress();
@@ -258,15 +387,23 @@ export const TeamActivityCard: React.FC<TeamActivityCardProps> = ({
     ];
   });
   if (rows.length === 0) return <EmptyState />;
+  const howColumn = rows.slice(0, drawn).some(isAgentRow);
+  // The Activity log, filtered to what the card shows: undefined for a reader
+  // who may not open it, who then gets no footer.
   return (
-    <ListCard
-      model={activityListModel(now)}
-      rows={rows}
-      drawn={drawn}
-      total={listTotal(data)}
-      tier={tier}
-      density={density}
-    />
+    <TeamActivityViewAll>
+      {viewAllHref => (
+        <ListCard
+          model={activityListModel(now, { narrow, table, howColumn })}
+          rows={rows}
+          drawn={drawn}
+          total={listTotal(data)}
+          {...(viewAllHref === undefined ? {} : { viewAllHref })}
+          tier={tier}
+          density={density}
+        />
+      )}
+    </TeamActivityViewAll>
   );
 };
 

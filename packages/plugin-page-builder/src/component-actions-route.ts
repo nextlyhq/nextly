@@ -37,6 +37,7 @@ import {
   type BuilderOp,
   type ComponentDocument,
   type DocumentLimits,
+  type NamedClass,
 } from "@nextlyhq/blocks-engine";
 import {
   NextlyError,
@@ -168,6 +169,13 @@ export interface ComponentActionsSetup extends CompositionRouteSetup {
   readonly origins?: () => OriginStore | undefined;
   /** The site's block registry, whose nesting rules the plans follow. */
   readonly blocks: BlockRegistryReader;
+  /**
+   * The site's styles, so a detached copy keeps the block style it wore.
+   * Absent, it takes the component's own.
+   *
+   * @experimental Settles with the component style property.
+   */
+  readonly siteClasses?: () => Promise<readonly NamedClass[] | undefined>;
 }
 
 /** A stored page's address, with its field defaulted. */
@@ -211,7 +219,8 @@ export async function detachPlacement(
     at.instanceId,
     shown.definitions,
     setup.blocks.nestingSource(),
-    limits
+    limits,
+    await setup.siteClasses?.()
   );
   if (plan.problem !== undefined) throw planRefusal(plan, "detach");
 

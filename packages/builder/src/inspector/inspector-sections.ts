@@ -32,10 +32,22 @@
  * icon's position while an icon is drawn. A property holding a value always
  * shows, whatever its tier: a set value is never hidden.
  *
+ * **One standard set per block family.** On top of the tiers, a block's family
+ * keeps out of view the rows that make no sense on it ({@link FAMILY_FOLDS}):
+ * a line's corner radius and outline, empty space's padding, and on a block
+ * that holds no other blocks, its background image behind "+ Image". The
+ * family comes from what the block supports (and, for a line, from what it
+ * draws), never from its name, so a plugin block gets the same rules from its
+ * own `supports`. Nothing is removed: a row kept out of view is still added
+ * from "Add CSS property" or revealed in its section, and one holding a value
+ * is drawn in its section.
+ *
  * @module inspector-sections
  */
 
 import type { StyleGroup, StyleState } from "@nextlyhq/blocks-engine";
+
+import { POSITION_WORDS } from "../glossary/words";
 
 /** The Style tab's sections, by key. */
 export type InspectorSectionKey =
@@ -50,6 +62,13 @@ export type InspectorSectionKey =
   | "border"
   | "effects"
   | "icon"
+  | "menu"
+  | "menu-links"
+  | "menu-current"
+  | "menu-area"
+  | "menu-dropdown"
+  | "menu-button"
+  | "menu-panel"
   | "css-properties";
 
 /**
@@ -65,6 +84,11 @@ export type InspectorSectionKey =
  *   an aspect ratio sizes any box, but it is what an image is set by.
  * - `icon-drawn`: while a disclosure draws an icon (any but none), which is
  *   what a position moves.
+ * - `icon-chosen`: while the block has an icon of its own to draw (a
+ *   Button's), which is what a size and a gap are of.
+ * - `normal-state`: only while Normal is being edited, and not added in
+ *   another state either: a Menu's part rows, whose own states are rows
+ *   of their own, since a state on the Menu is the whole menu hovered.
  * - `state`: while a state other than Normal is being edited.
  * - `focus-state`: while the Focus state is being edited, `more` in every
  *   other state. An outline is mostly a focus ring, so that is where an
@@ -78,6 +102,8 @@ export type PropertyTier =
   | "more"
   | "common-on-media"
   | "icon-drawn"
+  | "icon-chosen"
+  | "normal-state"
   | "state"
   | "focus-state"
   | "content";
@@ -153,7 +179,11 @@ export const INSPECTOR_SECTIONS: readonly InspectorSectionDef[] = [
     // An image's fit and focal point first: how it fills its box is what an
     // author changes first on one. Both have an effect only on a replaced
     // element, so a box never shows them. A child's share of a Row or a Grid
-    // is in "Inside its parent".
+    // is in "Inside its parent", and so is its Width wherever that section
+    // draws one (`withoutDrawn` leaves Size's out): placed here for a style
+    // edited on its own, which has no parent to draw it under. Height stays
+    // here in every parent, with Fill / Fit / Fixed under a Row or a Grid,
+    // and the limits of both sizes are up front beside it.
     properties: [
       ["objectFit", "common"],
       ["objectPosition", "common"],
@@ -161,9 +191,9 @@ export const INSPECTOR_SECTIONS: readonly InspectorSectionDef[] = [
       ["height", "common"],
       ["minWidth", "common"],
       ["maxWidth", "common"],
+      ["minHeight", "common"],
+      ["maxHeight", "common"],
       ["aspectRatio", "common-on-media"],
-      ["minHeight", "more"],
-      ["maxHeight", "more"],
       ["overflow", "more"],
       ["boxSizing", "more"],
     ],
@@ -183,11 +213,13 @@ export const INSPECTOR_SECTIONS: readonly InspectorSectionDef[] = [
       ["lineHeight", "common"],
       ["color", "common"],
       ["textAlign", "common"],
+      // Letter spacing and Letter case up front, as in a text style's own
+      // editor: an author reaches for them as often as for the weight.
+      ["letterSpacing", "common"],
+      ["textTransform", "common"],
       // A list's own marker is chosen with "List as"; a custom one is a CSS
       // detail, added from "Add CSS property" and drawn there once set.
       ["listStyleType", "more"],
-      ["letterSpacing", "more"],
-      ["textTransform", "more"],
       ["fontStyle", "more"],
       ["textDecoration", "more"],
       ["linkColor", "more"],
@@ -235,6 +267,81 @@ export const INSPECTOR_SECTIONS: readonly InspectorSectionDef[] = [
       // Chosen in the Content tab (`accordion-icon-field.tsx`).
       ["disclosureIcon", "content"],
       ["disclosurePosition", "icon-drawn"],
+      // A Button's icon, chosen in its Content tab: its size and the space
+      // beside its text.
+      ["iconSize", "icon-chosen"],
+      ["iconGap", "icon-chosen"],
+    ],
+  },
+  // A Menu's parts, a section each, offered only by a block that draws a
+  // menu. A link's states are rows here, not the Style tab's states.
+  {
+    key: "menu",
+    label: "Menu",
+    properties: [
+      ["menuGap", "normal-state"],
+      ["menuAlign", "normal-state"],
+    ],
+  },
+  {
+    key: "menu-links",
+    label: "Links",
+    properties: [
+      ["menuLinkColor", "normal-state"],
+      ["menuLinkBackground", "normal-state"],
+      ["menuLinkHoverColor", "normal-state"],
+      ["menuLinkHoverBackground", "normal-state"],
+      ["menuLinkFocusColor", "normal-state"],
+      ["menuLinkFocusBackground", "normal-state"],
+      ["menuLinkPressedColor", "normal-state"],
+      ["menuLinkPressedBackground", "normal-state"],
+      ["menuFocusRing", "normal-state"],
+    ],
+  },
+  {
+    key: "menu-current",
+    label: "Current link",
+    properties: [
+      ["menuCurrentColor", "normal-state"],
+      ["menuCurrentBackground", "normal-state"],
+      ["menuCurrentWeight", "normal-state"],
+    ],
+  },
+  {
+    key: "menu-area",
+    label: "Current area",
+    properties: [
+      ["menuAreaColor", "normal-state"],
+      ["menuAreaBackground", "normal-state"],
+    ],
+  },
+  {
+    key: "menu-dropdown",
+    label: "Dropdown",
+    properties: [
+      ["menuDropdownBackground", "normal-state"],
+      ["menuDropdownCorners", "normal-state"],
+      ["menuDropdownShadow", "normal-state"],
+      ["menuDropdownPadding", "normal-state"],
+    ],
+  },
+  {
+    key: "menu-button",
+    label: "☰ button",
+    properties: [
+      ["menuButtonColor", "normal-state"],
+      ["menuButtonBackground", "normal-state"],
+      ["menuButtonCorners", "normal-state"],
+      ["menuButtonPadding", "normal-state"],
+    ],
+  },
+  {
+    key: "menu-panel",
+    label: "Phone menu",
+    properties: [
+      ["menuPanelColor", "normal-state"],
+      ["menuPanelBackground", "normal-state"],
+      ["menuPanelPadding", "normal-state"],
     ],
   },
   // The properties the author added, each with its own Remove, and "+ Add
@@ -255,7 +362,9 @@ export const OWN_ROW_FIELDS: readonly {
   readonly property: string;
   readonly field: string;
   readonly label: string;
-}[] = [{ property: "position", field: "zIndex", label: "Layer order" }];
+}[] = [
+  { property: "position", field: "zIndex", label: POSITION_WORDS.overlapOrder },
+];
 
 /**
  * Where a property the table does not place falls, by its engine group.
@@ -277,6 +386,8 @@ const SECTION_OF_GROUP: Readonly<Record<StyleGroup, InspectorSectionKey>> = {
   container: "layout",
   list: "typography",
   disclosure: "icon",
+  icon: "icon",
+  menu: "menu",
 };
 
 /** Where one property is placed. */
@@ -324,6 +435,8 @@ export interface TierContext {
   readonly replaced?: boolean | undefined;
   /** The disclosure icon the block draws here, if it is given one. */
   readonly disclosureIcon?: string | undefined;
+  /** Whether the block has an icon of its own chosen (a Button's). */
+  readonly iconChosen?: boolean | undefined;
   /** The state being edited. */
   readonly state: StyleState;
 }
@@ -349,6 +462,11 @@ export function tierShows(tier: PropertyTier, context: TierContext): boolean {
     // draws one.
     case "icon-drawn":
       return !UNDRAWN_ICONS.has(context.disclosureIcon ?? "");
+    // Hidden where it isn't known: a block with no icon has nothing to size.
+    case "icon-chosen":
+      return context.iconChosen === true;
+    case "normal-state":
+      return context.state === "base";
     case "state":
       return context.state !== "base";
     case "focus-state":
@@ -356,4 +474,94 @@ export function tierShows(tier: PropertyTier, context: TierContext): boolean {
     case "content":
       return false;
   }
+}
+
+/**
+ * The kind of block a block is, for which rows it shows up front, read from
+ * what it supports:
+ *
+ * - `container`: lays other blocks out (it supports Layout).
+ * - `space`: empty space, supporting Spacing and Size and nothing else: it
+ *   has a size, and space around it. A block offering Spacing alone has no
+ *   size of its own to be space with.
+ * - `line`: a line, supporting Border but neither Text nor Background, and
+ *   drawing a rule (an `<hr>`), as the canvas reads it. An embed supports the
+ *   same groups and draws a frame, or a placeholder while it has no link,
+ *   which is what tells the two apart.
+ * - `content`: every other block: text, pictures, buttons, icons.
+ */
+export type BlockFamily = "container" | "content" | "line" | "space";
+
+/** The groups an empty space supports, all of them and nothing else. */
+const SPACE_GROUPS: readonly StyleGroup[] = ["spacing", "dimensions"];
+
+/** The groups that give a block something of its own to draw. */
+const DRAWN_GROUPS: readonly StyleGroup[] = [
+  "typography",
+  "color",
+  "background",
+];
+
+/**
+ * A block's family, from the engine groups its `supports` offers and whether
+ * it draws a rule (`undefined` until the canvas has said what it draws).
+ * `undefined` where it can't be told: a block offering no group, or a
+ * line-shaped one whose drawing isn't known yet (before the canvas reads it,
+ * or in a block-style editor, which has no canvas), which shows every row as
+ * before.
+ */
+export function blockFamilyOf(
+  groups: ReadonlySet<StyleGroup>,
+  drawsRule: boolean | undefined
+): BlockFamily | undefined {
+  if (groups.size === 0) return undefined;
+  if (groups.has("layout")) return "container";
+  if (
+    groups.size === SPACE_GROUPS.length &&
+    SPACE_GROUPS.every(group => groups.has(group))
+  ) {
+    return "space";
+  }
+  const draws = DRAWN_GROUPS.some(group => groups.has(group));
+  if (groups.has("border") && !draws) {
+    if (drawsRule === undefined) return undefined;
+    return drawsRule ? "line" : "content";
+  }
+  return "content";
+}
+
+/**
+ * How a row a family keeps out of view is reached: `add`, from "Add CSS
+ * property" and "Find a setting", like a row of the `more` tier; `reveal`, by
+ * its own section's button ("+ Image"), where it then shows in place. A row
+ * to reveal that would be its section's only one shows up front instead: a
+ * section holding nothing but a button would only hide it.
+ */
+export type FamilyFold = "add" | "reveal";
+
+/**
+ * The rows each family keeps out of view until they hold a value. Everything
+ * else follows the tiers above, the same for every family.
+ */
+const FAMILY_FOLDS: Readonly<
+  Record<BlockFamily, Readonly<Record<string, FamilyFold>>>
+> = {
+  // A container's background image is often its look: shown up front.
+  container: {},
+  // A button's or a heading's background is a color or a gradient; an image
+  // is there behind "+ Image".
+  content: { background: "reveal" },
+  // A line has no box to round, and no focus to ring.
+  line: { borderRadius: "add", outline: "add" },
+  // Padding inside empty space only makes more of it: its margin is the
+  // space around it.
+  space: { padding: "add" },
+};
+
+/** Whether a block's family keeps a row out of view, and how it's reached. */
+export function familyFold(
+  family: BlockFamily | undefined,
+  property: string
+): FamilyFold | undefined {
+  return family === undefined ? undefined : FAMILY_FOLDS[family][property];
 }

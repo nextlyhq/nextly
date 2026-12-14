@@ -36,9 +36,10 @@
  */
 
 import { toOneParagraph } from "@nextlyhq/blocks-engine";
+import { registeredBlocks } from "@nextlyhq/blocks-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 
 import { useCanvasFrame } from "./canvas-frame-context";
 import {
@@ -67,6 +68,7 @@ import {
   passageOp,
   type RichPassageAddress,
 } from "./rich-passage";
+import { announcePlaceholder, placeholderWordsAt } from "./text-placeholders";
 import { editableElement, EDITING_ATTRIBUTE } from "./use-inline-text";
 
 /** What a pointer handed over with a `begin`: the element, and where it fell. */
@@ -616,6 +618,7 @@ export function useInlineRichText(
     // relies on. Only this module's own mark is this module's to remove.
     live.session.detach();
     live.element.removeAttribute(EDITING_ATTRIBUTE);
+    announcePlaceholder(live.element, undefined);
   }, []);
 
   /**
@@ -964,6 +967,16 @@ export function useInlineRichText(
         // Taken up: the session holds the words now.
         carried.current = null;
         element.setAttribute(EDITING_ATTRIBUTE, editing.prop);
+        // The gray words an empty Text shows, said to a screen reader as well.
+        announcePlaceholder(
+          element,
+          placeholderWordsAt(
+            editorRef.current.document.nodes,
+            editing.nodeId,
+            editing.prop,
+            registeredBlocks()
+          )
+        );
         session.focus(carry?.caret ?? caret);
         mounted.current = {
           session,
@@ -1106,6 +1119,7 @@ export function useInlineRichText(
         formatBar.close(live.element);
         live.session.detach();
         live.element.removeAttribute(EDITING_ATTRIBUTE);
+        announcePlaceholder(live.element, undefined);
       } else if (live !== null) {
         commit();
         /*

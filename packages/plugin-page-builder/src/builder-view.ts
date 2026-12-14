@@ -26,6 +26,11 @@ export const BUILDER_VIEW_COMPONENT =
  */
 export const SET_BUILDER_VIEW_PATH = "in-builder";
 
+/** A set's own screen in the builder, with no way back named. */
+export function setBuilderPath(collection: string, id: string): string {
+  return `/admin/collections/${encodeURIComponent(collection)}/${encodeURIComponent(id)}/${SET_BUILDER_VIEW_PATH}`;
+}
+
 /**
  * What the admin draws there: the set's header and footer around a
  * placeholder for the page, with the set's settings beside them.
@@ -127,3 +132,23 @@ export const COMPONENT_STORE_DELETE_HOST_COMPONENT =
  */
 export const DELETE_COMPONENT_REPLACEMENT_COMPONENT =
   "@nextlyhq/plugin-page-builder/admin#DeleteComponentReplacement";
+
+/**
+ * The mark each row of a linked library's admin list carries (Components,
+ * Header & footer, Collection templates), in its "Reuse" column. Declared
+ * here for the same reason.
+ */
+export const LINKED_MARK_CELL_COMPONENT =
+  "@nextlyhq/plugin-page-builder/admin#LinkedMarkCell";
+
+/** The mark each row of the Saved sections list carries, the same way. */
+export const COPY_MARK_CELL_COMPONENT =
+  "@nextlyhq/plugin-page-builder/admin#CopyMarkCell";
+
+/** The "Homepage" badge on the homepage's row of the Pages list. */
+export const HOMEPAGE_BADGE_CELL_COMPONENT =
+  "@nextlyhq/plugin-page-builder/admin#HomepageBadgeCell";
+
+/** What "Set as homepage…" opens on a row of the Pages list. */
+export const SET_HOMEPAGE_ROW_ACTION_COMPONENT =
+  "@nextlyhq/plugin-page-builder/admin#SetHomepageRowAction";

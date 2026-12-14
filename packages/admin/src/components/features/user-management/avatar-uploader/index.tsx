@@ -5,6 +5,7 @@ import { useState, type ReactElement } from "react";
 
 import { MediaPickerDialog } from "@admin/components/features/media-library/MediaPickerDialog";
 import { Pencil, X } from "@admin/components/icons";
+import { adminMediaSrc } from "@admin/lib/media-utils";
 import { cn, getInitial } from "@admin/lib/utils";
 
 export interface AvatarUploaderProps {
@@ -56,7 +57,7 @@ export function AvatarUploader({
     <div className="relative inline-block">
       <Avatar size="2xl" className={className}>
         <AvatarImage
-          src={value || undefined}
+          src={adminMediaSrc(value)}
           alt={`Profile picture for ${displayName}`}
         />
         <AvatarFallback

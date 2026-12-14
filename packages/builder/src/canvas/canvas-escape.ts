@@ -211,7 +211,7 @@ export function pressOrigin(event: Event): Element | null {
  * the page inside it is. The body holds the frame as well, and answers the
  * same through "nothing focused".
  */
-function startedOnCanvas(
+export function startedOnCanvas(
   origin: Element,
   canvasFrame: HTMLIFrameElement
 ): boolean {
@@ -224,7 +224,7 @@ function startedOnCanvas(
  * Whether a press started with nothing focused: the browser then delivers it
  * to the document's body, or to its root element where there is no body.
  */
-function startedOnNothing(origin: Element | null): boolean {
+export function startedOnNothing(origin: Element | null): boolean {
   if (origin === null) return true;
   const owner = origin.ownerDocument;
   return origin === owner.body || origin === owner.documentElement;

@@ -9,7 +9,7 @@
  * @module canvas-drawn-page
  */
 
-import type { BlockDocument } from "@nextlyhq/blocks-engine";
+import { allBlocks, type BlockDocument } from "@nextlyhq/blocks-engine";
 import {
   PageRenderer,
   registeredBlocks,
@@ -29,8 +29,10 @@ import {
 import { withConditionHiddenBlock } from "../conditions/condition-hidden-block";
 
 import { useLayoutParts, type LayoutParts } from "./canvas-layout-parts";
+import type { CanvasEditingRegion } from "./canvas-props";
 import type { CanvasRegion } from "./canvas-regions";
 import { PagePlaceholder } from "./page-placeholder";
+import { addressedDocuments, textPlaceholderRules } from "./text-placeholders";
 
 // Moved beside `revealedForCanvas`, so a reader with no React (the page
 // checks) composes the page from the same definitions; kept importable here.
@@ -140,6 +142,7 @@ export function useDrawnPage({
   applied,
   addressed,
   placeholder,
+  region,
 }: {
   regions: readonly CanvasRegion[] | undefined;
   rendered: Omit<PageRendererProps, "document" | "siteStyles"> | undefined;
@@ -159,6 +162,11 @@ export function useDrawnPage({
    * document view with no page of its own; absent, none is drawn.
    */
   placeholder?: string | undefined;
+  /**
+   * The header or footer edited in place, drawn with the editor's addresses
+   * from its own document; absent while the page is edited.
+   */
+  region?: CanvasEditingRegion | undefined;
 }): { drawn: LayoutParts | undefined; page: React.JSX.Element } {
   const drawn = useLayoutParts(regions, rendered, sheet);
   // Every conditioned block drawn, whoever the page would show it to, so the
@@ -179,6 +187,25 @@ export function useDrawnPage({
   const drawnRender = useMemo(
     () => drawnRenderOf(rendered, document, applied),
     [rendered, document, applied]
+  );
+  // The gray words empty text shows while it is edited, never stored and
+  // never on a published page (see `text-placeholders`).
+  const placeholders = useMemo(
+    () =>
+      textPlaceholderRules(
+        allBlocks(),
+        // The page, or a header or footer while it is edited in place: it is
+        // drawn from its own document, and the page under it then carries
+        // no addresses.
+        addressedDocuments(
+          { document: drawable, components: drawnRender?.definitions },
+          region === undefined
+            ? undefined
+            : { document: region.document, components: region.definitions }
+        ),
+        drawnRender?.blocks ?? registeredBlocks()
+      ),
+    [drawable, drawnRender, region]
   );
   const page = useMemo(
     () => (
@@ -204,9 +231,19 @@ export function useDrawnPage({
         {placeholder === undefined ? null : (
           <PagePlaceholder words={placeholder} />
         )}
+        {placeholders === "" ? null : <style>{placeholders}</style>}
       </BlockEnvironmentProvider>
     ),
-    [drawnRender, drawable, sheet, environment, drawn, addressed, placeholder]
+    [
+      drawnRender,
+      drawable,
+      sheet,
+      environment,
+      drawn,
+      addressed,
+      placeholder,
+      placeholders,
+    ]
   );
   return { drawn, page };
 }

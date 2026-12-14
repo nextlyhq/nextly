@@ -152,9 +152,15 @@ describe("the catch-up on main's newest commit", () => {
     expect(dispatched()).toEqual([]);
   });
 
-  it("counts a CI run whose Browser tests were cancelled as not tested", async () => {
+  it("counts a CI run with one part of its Browser tests cancelled as not tested", async () => {
+    // The other parts passing does not make up for it: the cancelled part's
+    // specs never reached a verdict.
     const browserCancelled = workflow => ({
-      jobs: WORKFLOWS[workflow].map(name => job(name, name === "Browser tests" ? "cancelled" : "success")),
+      jobs: WORKFLOWS[workflow].flatMap(name =>
+        name === "Browser tests part ("
+          ? [job(`${name}suite 1 of 3)`, "success"), job(`${name}page builder 2 of 3)`, "cancelled")]
+          : [job(name, "success")]
+      ),
     });
     const { fetchImpl, dispatched } = api(routesWith((_, id) => ({ id, event: "push", status: "completed" }), browserCancelled));
     expect(await main(env, { fetchImpl, now: NOW })).toBe(0);
@@ -253,7 +259,7 @@ describe("the jobs it reads as testing a commit", () => {
     // commit whose browser suite never reached a verdict is not tested: a red
     // browser run on main is how a broken admin first shows.
     const ci = workflowFile("ci.yml");
-    expect(WORKFLOWS["ci.yml"]).toEqual([...ci.jobs.gate.needs.map(id => listedName(ci.jobs[id])), ci.jobs.e2e.name]);
+    expect(WORKFLOWS["ci.yml"]).toEqual([...ci.jobs.gate.needs.map(id => listedName(ci.jobs[id])), listedName(ci.jobs.e2e)]);
   });
 
   it("integration.yml: every job that runs a suite, the same jobs its superseded check reads", () => {

@@ -89,7 +89,7 @@ async function designPanel(page: Page): Promise<Locator> {
 /** Design → Type → "Manage fonts…", and the screen it opens. */
 async function manageFonts(page: Page): Promise<Locator> {
   const panel = await designPanel(page);
-  await panel.getByRole("tab", { name: "Type" }).click();
+  await panel.getByRole("tab", { name: "Text" }).click();
   await panel.getByRole("button", { name: "Manage fonts…" }).click();
   const fonts = panel.getByRole("region", { name: "Fonts" });
   await expect(
@@ -170,7 +170,7 @@ test("opens over the Design panel from Type and from a font picker, with the can
   await expect(
     fonts.getByRole("heading", { name: "Fonts", level: 2 })
   ).toBeVisible();
-  await expect(panel.getByRole("tab", { name: "Type" })).toHaveCount(0);
+  await expect(panel.getByRole("tab", { name: "Text" })).toHaveCount(0);
   await expect(await block(page, HEADING)).toBeVisible();
   // The keyboard is in the screen, on its way back.
   await expect(
@@ -180,7 +180,7 @@ test("opens over the Design panel from Type and from a font picker, with the can
 
   // Back by keyboard: the Type tab again, focus on what opened the screen.
   await page.keyboard.press("Enter");
-  await expect(panel.getByRole("tab", { name: "Type" })).toHaveAttribute(
+  await expect(panel.getByRole("tab", { name: "Text" })).toHaveAttribute(
     "aria-selected",
     "true"
   );
@@ -352,7 +352,7 @@ test("a role that may not change the design sees the screen read-only, is not of
     await expect(
       view
         .getByTestId("sub-sidebar")
-        .getByRole("link", { name: "Bindings to fix" })
+        .getByRole("link", { name: "Connected fields to fix" })
     ).toBeVisible();
     await expect(
       view.getByTestId("sub-sidebar").getByRole("link", {

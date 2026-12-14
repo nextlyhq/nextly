@@ -284,8 +284,8 @@ const FIXED_GROUPS: Readonly<
     ],
     more: ["math-auto", "full-width", "full-size-kana"],
   },
-  // Cover first: the fit most images want. Original size and Shrink to fit
-  // are rarer, and wait under More.
+  // Cover first: the fit most images want. Original size and Shrink if too
+  // big are rarer, and wait under More.
   "object-fit": {
     entries: [
       { value: "cover", icon: "Crop" },
@@ -406,6 +406,35 @@ function alignedOptions(
         ...(rotated ? { rotated: true as const } : {}),
       };
     });
+}
+
+/**
+ * The icons for a Row's Spread, by choice: the blocks packed together,
+ * spread out to its ends, given equal space around, or spaced evenly. Named
+ * by lucide export, along the axis Spread takes on screen (`x` across, `y`
+ * down), the same icons `justify-content`'s values draw. Packed is drawn at
+ * the side of the screen the blocks pack to, `packedAt` (the left or top,
+ * the middle, the right or bottom), which Align or the row's own direction
+ * decides.
+ */
+export function spreadIcon(
+  spread: "packed" | "between" | "around" | "even",
+  axis: "x" | "y",
+  packedAt: "start" | "center" | "end" = "start"
+): string {
+  const along = axis === "x" ? "Horizontal" : "Vertical";
+  const packed = {
+    start: "JustifyStart",
+    center: "JustifyCenter",
+    end: "JustifyEnd",
+  } as const;
+  const shapes = {
+    packed: packed[packedAt],
+    between: "SpaceBetween",
+    around: "SpaceAround",
+    even: "DistributeCenter",
+  } as const;
+  return `Align${along}${shapes[spread]}`;
 }
 
 /**

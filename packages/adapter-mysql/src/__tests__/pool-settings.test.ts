@@ -156,6 +156,9 @@ beforeEach(() => {
         : [[], []]
     )
   );
+  // Outside `next build` unless a case says otherwise, whatever the shell
+  // running the suite has set.
+  vi.stubEnv("NEXT_PHASE", "");
 });
 
 afterEach(() => {
@@ -177,6 +180,7 @@ describe("MySQL pool outside Vercel", () => {
     expect(lastPoolOptions()).toMatchObject({
       connectionLimit: 10,
       idleTimeout: 30000,
+      connectTimeout: 15000,
       // mysql2 never closes an idle connection by itself: the adapter does,
       // and keeps `min` of them.
       maxIdle: 10,
@@ -284,7 +288,7 @@ describe("MySQL pool on Vercel", () => {
     vi.stubEnv("VERCEL", "1");
   });
 
-  it("defaults to three connections, idle ones closed after 5 s", async () => {
+  it("defaults to three connections, idle ones closed after 5 s, a 5 s wait for one", async () => {
     vi.useFakeTimers();
     const idle = idleConnections(3);
 
@@ -294,6 +298,9 @@ describe("MySQL pool on Vercel", () => {
       connectionLimit: 3,
       idleTimeout: 5000,
       maxIdle: 3,
+      // The bound on a new connection and, through `boundPoolWait`, on the
+      // wait in the queue.
+      connectTimeout: 5000,
     });
     // None kept open: min is 0 on Vercel.
     await vi.advanceTimersByTimeAsync(4_500);
@@ -325,6 +332,13 @@ describe("MySQL pool on Vercel", () => {
       connectionLimit: 3,
       idleTimeout: 15000,
       maxIdle: 3,
+    });
+
+    await connected({ url, pool: { connectionTimeoutMs: 12000 } });
+    expect(lastPoolOptions()).toMatchObject({
+      connectionLimit: 3,
+      idleTimeout: 5000,
+      connectTimeout: 12000,
     });
   });
 
@@ -362,5 +376,81 @@ describe("MySQL pool on Vercel", () => {
     expect(adapter.isConnected()).toBe(true);
     expect(logger.warn).toHaveBeenCalledTimes(1);
     expect(logger.warn.mock.calls[0]?.[0]).toContain("@vercel/functions");
+  });
+});
+
+/** Whether a wait for a connection is a build's: 30 s or more, under Next.js's 60 s page limit. */
+function expectBuildWait(waitMs: unknown): void {
+  expect(waitMs).toBeGreaterThanOrEqual(30_000);
+  expect(waitMs).toBeLessThan(60_000);
+}
+
+describe("MySQL pool inside next build on Vercel", () => {
+  beforeEach(() => {
+    vi.stubEnv("VERCEL", "1");
+    vi.stubEnv("NEXT_PHASE", "phase-production-build");
+  });
+
+  it("keeps the Vercel pool of three and waits for a connection as long as a build may", async () => {
+    vi.useFakeTimers();
+    const idle = idleConnections(3);
+
+    await connected({ url });
+
+    const options = lastPoolOptions();
+    expect(options).toMatchObject({
+      connectionLimit: 3,
+      idleTimeout: 5000,
+      maxIdle: 3,
+    });
+    // The bound on a new connection and, through `boundPoolWait`, on the
+    // wait in the queue.
+    expectBuildWait(options.connectTimeout);
+    // None kept open: min stays 0.
+    await vi.advanceTimersByTimeAsync(6_500);
+    expect(closed(idle)).toBe(3);
+  });
+
+  it("lets each pool setting the app gives replace only its own field", async () => {
+    await connected({ url, pool: { connectionTimeoutMs: 12000 } });
+    expect(lastPoolOptions()).toMatchObject({
+      connectionLimit: 3,
+      idleTimeout: 5000,
+      connectTimeout: 12000,
+    });
+
+    await connected({ url, pool: { max: 8 } });
+    expect(lastPoolOptions()).toMatchObject({
+      connectionLimit: 8,
+      idleTimeout: 5000,
+    });
+    expectBuildWait(lastPoolOptions().connectTimeout);
+
+    await connected({ url, pool: { idleTimeoutMs: 15000 } });
+    expect(lastPoolOptions()).toMatchObject({
+      connectionLimit: 3,
+      idleTimeout: 15000,
+    });
+    expectBuildWait(lastPoolOptions().connectTimeout);
+
+    vi.useFakeTimers();
+    const idle = idleConnections(3);
+    await connected({ url, pool: { min: 1 } });
+    expectBuildWait(lastPoolOptions().connectTimeout);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(closed(idle)).toBe(2);
+  });
+});
+
+describe("MySQL pool inside next build off Vercel", () => {
+  it("keeps the server's pool and waits for a connection as long as a build may", async () => {
+    vi.stubEnv("VERCEL", "");
+    vi.stubEnv("NEXT_PHASE", "phase-production-build");
+
+    await connected({ url });
+
+    const options = lastPoolOptions();
+    expect(options).toMatchObject({ connectionLimit: 10, idleTimeout: 30000 });
+    expectBuildWait(options.connectTimeout);
   });
 });

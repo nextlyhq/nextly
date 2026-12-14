@@ -2,8 +2,9 @@
 
 /**
  * The inspector's Font control: a list of what the site can draw, and nothing
- * else. Variables first, then the families with files, then the system
- * families, with no box to type a family name into.
+ * else. The site's own fonts first (Body and Headings named with the font
+ * each is), then the families with files, then the system families, under
+ * a search, each name drawn in its font, with no box to type a family into.
  */
 import type {
   FontFaceDef,
@@ -26,6 +27,7 @@ import {
   FontFamilyField,
   type FontFamilyFieldProps,
 } from "./font-family-field";
+import { CanvasTokenModeProvider } from "../../canvas/prefers-dark";
 import { InheritedValue } from "../../inspector/style-inspector/inherited-value";
 
 afterEach(cleanup);
@@ -128,14 +130,22 @@ describe("FontFamilyField", () => {
     expect(value?.hasAttribute("data-placeholder")).toBe(false);
   });
 
-  it("offers the site's variables, then its families, then the system's, and nothing to type", () => {
+  it("offers the site's own fonts, then its families, then the system's, and nothing to type", () => {
     mount();
     const list = open();
     const headings = within(list)
       .getAllByRole("group")
       .map(group => group.getAttribute("aria-label"));
-    expect(headings).toEqual(["Font variables", "On this site", "System"]);
-    expect(optionsIn(list, "Font variables")).toContain("Heading font");
+    expect(headings).toEqual([
+      "Your site's own font",
+      "On this site",
+      "System",
+    ]);
+    // The Headings font named with the font it is, not its code name.
+    expect(optionsIn(list, "Your site's own font")).toEqual([
+      "Body font (System UI)",
+      "Headings font (Georgia)",
+    ]);
     expect(optionsIn(list, "On this site")).toEqual(["Inter", "Lora"]);
     // Every generic family the engine accepts, the common ones first.
     expect(optionsIn(list, "System")).toEqual([
@@ -156,11 +166,73 @@ describe("FontFamilyField", () => {
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 
-  it("draws each family in itself", () => {
+  it("names the Body and Headings fonts with the font each is", () => {
+    mount({
+      tokens: {
+        tokens: [
+          {
+            name: "font.body",
+            kind: "fontFamily",
+            values: { light: '"Inter", sans-serif' },
+          },
+          {
+            name: "font.heading",
+            kind: "fontFamily",
+            values: { light: '"Bebas Neue", sans-serif' },
+          },
+          {
+            name: "font.accent",
+            label: "Accent",
+            kind: "fontFamily",
+            values: { light: "serif" },
+          },
+        ],
+      },
+    });
+    expect(optionsIn(open(), "Your site's own font")).toEqual([
+      "Body font (Inter)",
+      "Headings font (Bebas Neue)",
+      "Accent",
+    ]);
+  });
+
+  it("names a role with the font the canvas draws in dark mode", () => {
+    render(
+      <CanvasTokenModeProvider value="dark">
+        <FontFamilyField
+          stored={undefined}
+          tokens={{
+            tokens: [
+              {
+                name: "font.heading",
+                kind: "fontFamily",
+                values: { light: "Georgia, serif", dark: '"Lora", serif' },
+              },
+            ],
+          }}
+          faces={[INTER, LORA]}
+          fromCode={[]}
+          onCommit={vi.fn()}
+        />
+      </CanvasTokenModeProvider>
+    );
+    expect(optionsIn(open(), "Your site's own font")).toContain(
+      "Headings font (Lora)"
+    );
+  });
+
+  it("draws each family in itself, a site font through its preview-only name", () => {
     mount();
     const list = open();
     const inter = within(list).getByRole("option", { name: "Inter" });
-    expect(inter.style.fontFamily).toContain("Inter");
+    const name = inter.querySelector<HTMLElement>(".nx-font-pick__name");
+    expect(getComputedStyle(name!).fontFamily).toMatch(
+      /^"?nx-panel-font-\d+"?,/
+    );
+    const serif = within(list).getByRole("option", { name: "Serif" });
+    expect(
+      getComputedStyle(serif.querySelector(".nx-font-pick__name")!).fontFamily
+    ).toBe("serif");
     // A long name is cut with an ellipsis, so it is whole on hover.
     expect(inter.getAttribute("title")).toBe("Inter");
   });
@@ -168,7 +240,7 @@ describe("FontFamilyField", () => {
   it("stores a variable as a reference to it", () => {
     const onCommit = mount();
     fireEvent.click(
-      within(open()).getByRole("option", { name: "Heading font" })
+      within(open()).getByRole("option", { name: "Headings font (Georgia)" })
     );
     expect(onCommit).toHaveBeenCalledWith({ $token: "font.heading" });
   });
@@ -181,7 +253,9 @@ describe("FontFamilyField", () => {
 
   it("names the current choice on the control, drawn in itself", () => {
     mount({ stored: { $token: "font.heading" } });
-    expect(trigger().getAttribute("aria-label")).toBe("Font, Heading font");
+    expect(trigger().getAttribute("aria-label")).toBe(
+      "Font, Headings font (Georgia)"
+    );
     mount({ stored: '"Inter", sans-serif' });
     expect(screen.getAllByRole("button", { name: "Font, Inter" })).toHaveLength(
       1
@@ -238,7 +312,13 @@ describe("FontFamilyField", () => {
     await waitFor(() => expect(document.activeElement).toBe(trigger()));
   });
 
-  it("offers a search only once the list is long", () => {
+  it("offers a search however short the list", () => {
+    mount({ tokens: undefined, faces: [] });
+    open();
+    expect(screen.getByRole("combobox", { name: "Search fonts" })).toBeTruthy();
+  });
+
+  it("finds a family by its search", () => {
     const many = ["A", "B", "C", "D", "E"].map(
       (family, index): FontFaceDef => ({
         family: `Face ${family}`,
@@ -267,7 +347,7 @@ describe("a font variable chosen", () => {
     fireEvent.keyDown(document.body, { key: "Tab" });
     act(() => trigger().focus());
     expect((await screen.findAllByRole("tooltip"))[0]?.textContent).toBe(
-      "Font variable Heading font · Georgia, serif · --site-font-heading"
+      "Font variable Headings font (Georgia) · Georgia, serif · --site-font-heading"
     );
     fireEvent.click(screen.getByRole("button", { name: "Unlink Font" }));
     // One commit, the family as a plain value.

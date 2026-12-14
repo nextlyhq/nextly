@@ -5,16 +5,17 @@
  * over an image or a gradient is skipped and said to be. Called over stored
  * documents with no DOM.
  */
-import type {
-  AnyBlockDefinition,
-  BlockDocument,
-  BlockNode,
-  NamedClass,
-  SiteTokenSet,
+import {
+  getBlock,
+  type AnyBlockDefinition,
+  type BlockDocument,
+  type BlockNode,
+  type NamedClass,
+  type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
-import { CONTRAST_CHECK } from "./contrast-check";
+import { contrastAt, CONTRAST_CHECK } from "./contrast-check";
 import { runPageChecks } from "./page-checks";
 
 /** A site whose text and background swap in dark mode. */
@@ -155,6 +156,171 @@ describe("the contrast check", () => {
     expect(both[0]?.what).toMatch(
       /^Text contrast is too low: \d\.\d:1 \(\d\.\d:1 in dark mode\)$/
     );
+  });
+
+  describe("says which way each color should go", () => {
+    /** The advice for one text color on one section background. */
+    const advice = (color: string, background: string) =>
+      findings([
+        block("s", "core/section", { backgroundColor: background }, [
+          text("a", { color }),
+        ]),
+      ]).map(finding => finding.todo);
+
+    it("tells dark text on a near-black section to go lighter", () => {
+      // No text darker than this reads on near-black: only lighter text, or
+      // a background light enough for dark text, reaches the ratio.
+      expect(advice("rgb(23, 23, 23)", "#111827")).toEqual([
+        "Use a lighter text color, or a lighter background, for at least 4.5:1.",
+      ]);
+    });
+
+    it("tells mid-gray text on white to go darker, on a darker background", () => {
+      // White can't go lighter, and mid-gray reads on black: the background
+      // way named is the one that can reach the ratio.
+      expect(advice("#9ca3af", "#ffffff")).toEqual([
+        "Use a darker text color, or a darker background, for at least 4.5:1.",
+      ]);
+    });
+
+    it("tells mid-gray text on near-black to go lighter, on a lighter background", () => {
+      // Even black reaches only 4.3:1 under this gray; white reaches 4.8:1.
+      expect(advice("#6b7280", "#111827")).toEqual([
+        "Use a lighter text color, or a lighter background, for at least 4.5:1.",
+      ]);
+    });
+
+    it("tells light text on a light section to go darker, on a darker background", () => {
+      expect(advice("#ffffff", "#e5e7eb")).toEqual([
+        "Use a darker text color, or a darker background, for at least 4.5:1.",
+      ]);
+    });
+
+    it("asks for solid text where see-through text can't reach the ratio on any background", () => {
+      // Half-black on white is 3.9:1, and no background reaches 4.5:1 under
+      // it: only a solid color can.
+      expect(advice("rgba(0, 0, 0, 0.5)", "#ffffff")).toEqual([
+        "Use a darker, solid text color, for at least 4.5:1.",
+      ]);
+    });
+
+    it("keeps the background half for see-through text where a background can reach the ratio", () => {
+      // Mostly-white text on a pale gray reads on black.
+      expect(advice("rgba(255, 255, 255, 0.8)", "#e5e7eb")).toEqual([
+        "Use a darker, solid text color, or a darker background, for at least 4.5:1.",
+      ]);
+    });
+
+    it("names the ratio a heading needs", () => {
+      expect(
+        findings([
+          block("s", "core/section", { backgroundColor: "#111827" }, [
+            block("h", "core/heading", { color: "rgb(23, 23, 23)" }),
+          ]),
+        ]).map(finding => finding.todo)
+      ).toEqual([
+        "Use a lighter text color, or a lighter background, for at least 3:1.",
+      ]);
+    });
+
+    it("works the advice out from the dark-mode colors where only dark mode fails", () => {
+      // Muted gray reads on white, and darker text would read better there;
+      // on the dark background it fails, and only lighter text reads.
+      expect(
+        findings([text("a", { color: { $token: "color.muted" } })], TOKENS).map(
+          finding => finding.todo
+        )
+      ).toEqual([
+        "Use a lighter text color, or a lighter background, for at least 4.5:1.",
+      ]);
+    });
+
+    it("gives dark mode its own advice where its colors swap light's, at the same ratio", () => {
+      // The same two grays, text and background swapped in dark mode: one
+      // ratio, 1.9:1, in both, but opposite fixes. Told apart by the colors,
+      // not the ratio.
+      const swapped = findings(
+        [
+          text("b", {
+            color: { $token: "color.ink" },
+            backgroundColor: { $token: "color.ground" },
+          }),
+        ],
+        {
+          tokens: [
+            ...LIGHT_ONLY.tokens,
+            {
+              name: "color.ink",
+              kind: "color",
+              values: { light: "#6b7280", dark: "#9ca3af" },
+            },
+            {
+              name: "color.ground",
+              kind: "color",
+              values: { light: "#9ca3af", dark: "#6b7280" },
+            },
+          ],
+        } as SiteTokenSet
+      );
+      expect(swapped.map(finding => finding.what)).toEqual([
+        "Text contrast is too low: 1.9:1 (1.9:1 in dark mode)",
+      ]);
+      expect(swapped.map(finding => finding.todo)).toEqual([
+        "Use a darker text color, or a lighter background, for at least 4.5:1. In dark mode, use a lighter text color, or a darker background.",
+      ]);
+    });
+
+    it("gives one piece of advice where both modes fail the same way", () => {
+      // White text on a pale gray, and on a paler one in dark mode: darker
+      // text, or a darker background, fixes both.
+      const both = findings(
+        [
+          text("b", {
+            color: "#ffffff",
+            backgroundColor: { $token: "color.surface" },
+          }),
+        ],
+        {
+          tokens: [
+            ...LIGHT_ONLY.tokens,
+            {
+              name: "color.surface",
+              kind: "color",
+              values: { light: "#e5e7eb", dark: "#f3f4f6" },
+            },
+          ],
+        } as SiteTokenSet
+      );
+      expect(both.map(finding => finding.todo)).toEqual([
+        "Use a darker text color, or a darker background, for at least 4.5:1.",
+      ]);
+    });
+
+    it("gives dark mode its own advice where both fail and need opposite fixes", () => {
+      // Gray on a pale surface in light mode wants darker text; on the
+      // near-black dark value only lighter text reads.
+      const both = findings(
+        [
+          text("b", {
+            color: "#9ca3af",
+            backgroundColor: { $token: "color.surface" },
+          }),
+        ],
+        {
+          tokens: [
+            ...LIGHT_ONLY.tokens,
+            {
+              name: "color.surface",
+              kind: "color",
+              values: { light: "#e5e7eb", dark: "#6b7280" },
+            },
+          ],
+        } as SiteTokenSet
+      );
+      expect(both.map(finding => finding.todo)).toEqual([
+        "Use a darker text color, or a darker background, for at least 4.5:1. In dark mode, use a lighter text color, or a darker background.",
+      ]);
+    });
   });
 
   it("skips text over a background image or gradient, and says it was skipped", () => {
@@ -446,5 +612,121 @@ describe("the contrast check", () => {
     expect(
       findings([block("d", "core/divider", { color: "#ffffff" })])
     ).toEqual([]);
+  });
+});
+
+describe("one block judged by the page check's own rule", () => {
+  /** The page as the check reads it, from the stored blocks. */
+  function pageOf(nodes: BlockNode[], tokens: SiteTokenSet = LIGHT_ONLY) {
+    return {
+      drawn: nodes,
+      blocks: (type: string) => getBlock(type),
+      siteLooks: {},
+      tokens,
+    };
+  }
+
+  /** A finding as the check words it, without what Page checks adds to it. */
+  const verdict = (
+    finding:
+      | {
+          readonly nodeId?: string;
+          readonly part?: string;
+          readonly what: string;
+          readonly todo: string;
+        }
+      | undefined
+  ) =>
+    finding === undefined
+      ? undefined
+      : {
+          nodeId: finding.nodeId,
+          part: finding.part,
+          what: finding.what,
+          todo: finding.todo,
+        };
+
+  const darkSection = (children: BlockNode[]) =>
+    block("hero", "core/section", { backgroundColor: "#111827" }, children);
+
+  it("says whether it could read a block's colors at all", () => {
+    const styled = block("box", "core/box", undefined, [text("a")], {
+      cssClasses: "pale-card",
+    });
+    expect(contrastAt(pageOf([darkSection([styled])]), "a")?.judged).toBe(
+      false
+    );
+    expect(
+      contrastAt(pageOf([darkSection([text("b", { color: "#1f2937" })])]), "b")
+        ?.judged
+    ).toBe(true);
+  });
+
+  it("gives the finding Page checks gives, and the container that paints the background", () => {
+    const nodes = [darkSection([text("a", { color: "#1f2937" })])];
+    const at = contrastAt(pageOf(nodes), "a");
+    expect(at?.painter).toBe("hero");
+    expect(verdict(at?.finding)).toEqual(
+      verdict(findings(nodes).find(finding => finding.nodeId === "a"))
+    );
+    expect(at?.finding?.what).toMatch(/^Text contrast is too low/);
+  });
+
+  it("judges a just-landed empty block by its colors only when asked", () => {
+    // A new Text starts empty: Page checks has no words to judge yet, and
+    // only the hint asks for the colors it will draw words in.
+    const empty = block("a", "core/text", undefined, undefined, {
+      props: { text: "" },
+    });
+    const nodes = [darkSection([empty])];
+    expect(findings(nodes)).toEqual([]);
+    expect(contrastAt(pageOf(nodes), "a")?.finding).toBeUndefined();
+    expect(
+      contrastAt(pageOf(nodes), "a", { wordless: true })?.finding?.what
+    ).toMatch(/^Text contrast is too low/);
+  });
+
+  it("agrees with Page checks on every block, judged or not", () => {
+    // Text over an image, a gradient, opacity and a filter is not judged by
+    // either; readable text passes in both; low contrast fails in both.
+    const nodes = [
+      darkSection([
+        text("low", { color: "#1f2937" }),
+        text("fine", { color: "#ffffff" }),
+        text("faded", { color: "#ffffff", opacity: 0.5 }),
+        text("blurred", { color: "#ffffff", filter: "blur(1px)" }),
+      ]),
+      block("pic", "core/section", { background: { image: "/a.jpg" } }, [
+        text("over-image", { color: "#111827" }),
+      ]),
+      text("over-gradient", {
+        color: "#111827",
+        backgroundGradient: "linear-gradient(red, blue)",
+      }),
+    ];
+    const page = pageOf(nodes);
+    const fromChecks = findings(nodes);
+    for (const id of [
+      "low",
+      "fine",
+      "faded",
+      "blurred",
+      "over-image",
+      "over-gradient",
+    ]) {
+      expect(verdict(contrastAt(page, id)?.finding), id).toEqual(
+        verdict(fromChecks.find(finding => finding.nodeId === id))
+      );
+    }
+  });
+
+  it("names no painter where only the site's own background lies behind", () => {
+    const at = contrastAt(pageOf([text("a", { color: "#e5e7eb" })]), "a");
+    expect(at?.finding).toBeDefined();
+    expect(at?.painter).toBeUndefined();
+  });
+
+  it("answers nothing for a block that isn't on the page", () => {
+    expect(contrastAt(pageOf([text("a")]), "gone")).toBeUndefined();
   });
 });

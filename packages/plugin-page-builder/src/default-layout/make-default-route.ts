@@ -135,8 +135,8 @@ async function makeDefault(
   if (body.dryRun === true) {
     return respondMutation<MakeDefaultResult>(
       previous === id
-        ? "This header & footer set is already the default."
-        : "This header & footer set would become the default.",
+        ? "This header & footer is already the default."
+        : "This header & footer would become the default.",
       { defaultLayout: id, previousDefaultLayout: previous, dryRun: true, by }
     );
   }
@@ -154,7 +154,7 @@ async function makeDefault(
   });
 
   return respondMutation<MakeDefaultResult>(
-    "The default header & footer set was changed.",
+    "The default header & footer was changed.",
     {
       defaultLayout: id,
       previousDefaultLayout: previous,
@@ -246,7 +246,7 @@ async function restoreIfUnusable(
   throw NextlyError.conflict({
     reason: "state",
     message:
-      "That header & footer set stopped being published, so the default was left as it was.",
+      "That header & footer stopped being published, so the default was left as it was.",
     logContext: { reason: "make-default-raced-unpublish", layoutId: id },
   });
 }
@@ -283,7 +283,7 @@ async function requirePublishedLayout(
   throw NextlyError.conflict({
     reason: "state",
     message:
-      "Only a published header & footer set can be the default. Publish it first.",
+      "Only a published header & footer can be the default. Publish it first.",
     logContext: { reason: "make-default-unpublished", layoutId: id },
   });
 }

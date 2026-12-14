@@ -18,8 +18,8 @@ import { TooltipProvider } from "@nextlyhq/ui";
 import { RotateCcw } from "lucide-react";
 import * as React from "react";
 
-import { ChromeTooltip } from "../../chrome-tooltip";
-import type { EditorState } from "../../editor-state";
+import { ChromeTooltip } from "../../shared/chrome-tooltip";
+import type { EditorState } from "../../store/editor-state";
 import { HeldByLock } from "../held-by-lock";
 import type { PanelSection } from "../panel-section";
 import { SettingSlot } from "../settings-filter";
@@ -29,11 +29,11 @@ import {
 } from "../style-inspector/style-panel-reading";
 
 import {
-  ACCORDION_BLOCK,
   ACCORDION_ICON_WORDS,
   ACCORDION_ICONS,
   accordionIconHoldsValue,
   accordionIconOf,
+  offersFoldIcon,
   planAccordionIcon,
   planAccordionIconReset,
   type AccordionIcon,
@@ -138,7 +138,11 @@ export function accordionContentSections(
   labels: readonly string[]
 ): PanelSection[] {
   const node = findNode(context.editor.document.nodes, context.nodeId);
-  if (node?.type !== ACCORDION_BLOCK || !labels.includes(ICON_WORDS)) {
+  if (
+    node === undefined ||
+    !offersFoldIcon(node.type) ||
+    !labels.includes(ICON_WORDS)
+  ) {
     return [];
   }
   // The icon in force at the base values, where the row writes, when it

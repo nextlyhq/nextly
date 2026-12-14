@@ -36,9 +36,10 @@
 
 import { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import {
-  SERVERLESS_POOL_DEFAULTS,
-  isVercelFunction,
+  type PoolDefaults,
+  currentPoolRuntime,
   loadVercelPoolAttacher,
+  poolDefaultsFor,
 } from "@nextlyhq/adapter-drizzle/serverless";
 // F17: connect-time DB version check shared across all adapters.
 import {
@@ -308,16 +309,20 @@ const DEFAULT_POOL_CONFIG = {
  *
  * An optional peer: an app outside Vercel never installs it, so the import is
  * dynamic and its failure is a warning (`loadVercelPoolAttacher`), never a
- * module that fails to load. The adapter is a server external package
- * (`withNextly`'s `serverExternalPackages`), so Node resolves this at run time;
- * the comments keep a bundler that bundles the adapter anyway from requiring
- * the package at build time. The `db-connections` subpath loads the attaching
+ * module that fails to load. The `db-connections` subpath loads the attaching
  * alone, not the package's other helpers.
+ *
+ * The specifier is a plain literal, with no `webpackIgnore` or
+ * `turbopackIgnore`, because the build's file trace has to see it. The adapter
+ * is a server external package, so a deployed function holds only the files
+ * the build traced from it. Turbopack, the default `next build` bundler since
+ * Next.js 16, honours `turbopackIgnore` when it traces an external too, so the
+ * package was left out of every function and the pool was never attached on
+ * Vercel. Where the app has not installed the package, the trace has nothing to
+ * add, the build passes, and the import fails at run time into the warning.
  */
 function loadVercelDbConnections(): Promise<unknown> {
-  return import(
-    /* webpackIgnore: true */ /* turbopackIgnore: true */ "@vercel/functions/db-connections"
-  );
+  return import("@vercel/functions/db-connections");
 }
 
 /**
@@ -540,7 +545,8 @@ export class MySqlAdapter extends DrizzleAdapter {
       // busy past the same bound a new connection gets to open.
       boundPoolWait(
         pool.pool as unknown as QueueingPool,
-        poolConfig.connectTimeout ?? 0
+        poolConfig.connectTimeout ?? 0,
+        this.config.logger
       );
       // Cast to our Pool interface - mysql2's mixin types don't resolve properly
       this.pool = pool as unknown as Pool;
@@ -981,6 +987,9 @@ export class MySqlAdapter extends DrizzleAdapter {
         commit() {},
         rollback() {},
         dooms: () => true,
+        // No savepoint of its own, so a savepoint the context set inside it
+        // outlives it.
+        flat: true,
       })
     );
   }
@@ -1190,13 +1199,15 @@ export class MySqlAdapter extends DrizzleAdapter {
   }
 
   /**
-   * The pool defaults where this runs. Inside Vercel functions they are the
-   * serverless ones, a small pool whose idle connections close quickly, since
-   * a suspended instance keeps whatever it holds open; each setting the
-   * config gives still wins on its own.
+   * The pool defaults where this runs (`poolDefaultsFor`, as the PostgreSQL
+   * adapter asks it). Inside Vercel functions they are the serverless ones, a
+   * small pool whose idle connections close quickly, since a suspended
+   * instance keeps whatever it holds open; inside `next build` the wait for a
+   * connection is a build's, since a build prerenders many pages at once on
+   * that pool. Each setting the config gives still wins on its own.
    */
-  private poolDefaults(): { min: number; max: number; idleTimeoutMs: number } {
-    return isVercelFunction() ? SERVERLESS_POOL_DEFAULTS : DEFAULT_POOL_CONFIG;
+  private poolDefaults(): PoolDefaults {
+    return poolDefaultsFor(DEFAULT_POOL_CONFIG, currentPoolRuntime());
   }
 
   /** Which idle connections the pool built from `poolConfig` closes, and when. */
@@ -1218,9 +1229,12 @@ export class MySqlAdapter extends DrizzleAdapter {
   private buildConnectionConfig(): ConnectionOptions {
     const config: ConnectionOptions = this.buildAddressConfig();
 
+    // Inside Vercel functions the serverless wait, and inside `next build` a
+    // build's (`poolDefaults`); the queue's bound (`boundPoolWait`) is set
+    // from it too.
     config.connectTimeout =
       this.config.pool?.connectionTimeoutMs ??
-      DEFAULT_POOL_CONFIG.connectionTimeoutMs;
+      this.poolDefaults().connectionTimeoutMs;
 
     // SSL configuration
     if (this.config.ssl) {

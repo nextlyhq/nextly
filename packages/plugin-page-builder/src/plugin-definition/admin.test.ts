@@ -10,9 +10,13 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { REUSE_FAMILY_WORDS } from "@nextlyhq/builder";
+
 import { BUILDER_VIEW_PATH } from "../builder-view";
 import { BLOCKS_TYPE } from "../fields/blocksField";
 import { pageBuilder } from "../plugin";
+
+import { REUSE_COLUMN_LABEL } from "./admin";
 
 describe("the builder's document view", () => {
   const views = pageBuilder().contributes?.admin?.documentViews ?? [];
@@ -32,5 +36,113 @@ describe("the builder's document view", () => {
     expect(views[0]?.createDialog).toBe(
       "@nextlyhq/plugin-page-builder/admin#NewPageCreateDialog"
     );
+  });
+});
+
+describe("the libraries' Reuse column", () => {
+  const columns = (plugin = pageBuilder()) =>
+    (plugin.contributes?.admin?.contributions ?? []).filter(
+      contribution =>
+        contribution.kind === "column" && contribution.label === "Reuse"
+    );
+
+  it("marks Components, Header & footer and Collection templates Linked, and Saved sections Copy", () => {
+    expect(columns()).toEqual([
+      {
+        id: "nextlyhq-plugin-page-builder.reuse-linked",
+        kind: "column",
+        place: "collection.list",
+        collections: ["components", "layouts", "templates"],
+        label: "Reuse",
+        component: "@nextlyhq/plugin-page-builder/admin#LinkedMarkCell",
+      },
+      {
+        id: "nextlyhq-plugin-page-builder.reuse-copy",
+        kind: "column",
+        place: "collection.list",
+        collections: ["patterns"],
+        label: "Reuse",
+        component: "@nextlyhq/plugin-page-builder/admin#CopyMarkCell",
+      },
+    ]);
+  });
+
+  it("says the glossary's word for the column", () => {
+    expect(REUSE_COLUMN_LABEL).toBe(REUSE_FAMILY_WORDS.reuse);
+  });
+
+  it("names the collections the plugin declares, so a host's rename moves the column with them", () => {
+    // Core serves a contribution's collections under the renames of the
+    // plugin that contributes them; the column names only slugs this plugin
+    // contributes, so each one is followed.
+    const plugin = pageBuilder();
+    if (plugin.rename === undefined) throw new Error("expected rename");
+    const renamed = plugin.rename({
+      components: "site-parts",
+      patterns: "ready-sections",
+    });
+    const own = (renamed.contributes?.collections ?? []).map(
+      collection => collection.slug
+    );
+    const named = columns(renamed).flatMap(
+      column => ("collections" in column ? column.collections : []) ?? []
+    );
+    expect(named.length).toBeGreaterThan(0);
+    for (const slug of named) expect(own).toContain(slug);
+    expect(renamed.renameMap).toEqual({
+      components: "site-parts",
+      patterns: "ready-sections",
+    });
+  });
+
+  it("marks a host's own component store Linked, by its slug", () => {
+    const linked = columns(
+      pageBuilder({ componentReadiness: { collection: "site-blocks" } })
+    )[0];
+    expect(linked && "collections" in linked ? linked.collections : []).toEqual(
+      ["site-blocks", "layouts", "templates"]
+    );
+  });
+});
+
+describe("the homepage on the Pages list", () => {
+  const homepage = (plugin = pageBuilder()) =>
+    (plugin.contributes?.admin?.contributions ?? []).filter(contribution =>
+      contribution.id.includes("homepage")
+    );
+
+  it("adds a Homepage badge beside the title and Set as homepage… to the Pages list", () => {
+    expect(homepage()).toEqual([
+      expect.objectContaining({
+        kind: "column",
+        place: "collection.list",
+        collections: ["pages"],
+        label: "Homepage",
+        component: "@nextlyhq/plugin-page-builder/admin#HomepageBadgeCell",
+        beside: "title",
+      }),
+      expect.objectContaining({
+        kind: "rowAction",
+        place: "collection.list",
+        collections: ["pages"],
+        label: "Set as homepage…",
+        action: {
+          open: "@nextlyhq/plugin-page-builder/admin#SetHomepageRowAction",
+        },
+      }),
+    ]);
+  });
+
+  it("adds neither where the site's code serves /", () => {
+    expect(homepage(pageBuilder({ siteHomePage: "code" }))).toEqual([]);
+  });
+
+  it("names where the admin reads the homepage's held Delete and its Unpublish question, except where the code serves /", () => {
+    expect(pageBuilder().contributes?.admin?.views?.pages).toEqual({
+      actionHolds: { path: "/home-page/holds" },
+    });
+    expect(
+      pageBuilder({ siteHomePage: "code" }).contributes?.admin?.views?.pages
+    ).toBeUndefined();
   });
 });

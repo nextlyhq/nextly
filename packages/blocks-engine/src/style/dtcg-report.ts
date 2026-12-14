@@ -242,3 +242,38 @@ export function reportOverridden(
     )
   );
 }
+
+/**
+ * What would work, said after a value or a name an import can't use: an
+ * example of each, as an author would write them in a design tool.
+ */
+const WHAT_WOULD_WORK = "Use a name like Brand blue and a value like #1E40AF.";
+
+/** Where a token sits in the file, in the names as written: "Brand / Accent 2". */
+function writtenPath(path: readonly string[]): string {
+  return path.join(" / ");
+}
+
+/**
+ * Why a color value can't be imported, and what would work. The value is
+ * quoted when it is text, so the author can find it in the file.
+ */
+export function colourRefusal(path: readonly string[], value: unknown): string {
+  const what = typeof value === "string" ? `“${value}”` : "its value";
+  return `${writtenPath(path)}: ${what} isn't a color. ${WHAT_WOULD_WORK}`;
+}
+
+/**
+ * Why a name can't be made into a code name, and what would work: a part of
+ * it holds no letter A to Z or number to make one from, as a name written
+ * in another script may not. The example names a value
+ * only for a color, the one kind it is an example of.
+ */
+export function nameRefusal(
+  path: readonly string[],
+  part: string,
+  colour: boolean
+): string {
+  const example = colour ? WHAT_WOULD_WORK : "Use a name like Brand blue.";
+  return `${writtenPath(path)}: “${part}” has no letters A to Z or numbers to make a code name from. ${example}`;
+}

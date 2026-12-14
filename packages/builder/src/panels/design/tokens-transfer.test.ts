@@ -24,6 +24,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   applyImport,
+  colorsWithoutAGroup,
   exportDtcg,
   exportDtcgWithTheme,
   exportForFigma,
@@ -219,7 +220,7 @@ describe("what goes in", () => {
     expect(result.tokens.tokens.length).toBe(1);
     expect(result.imported).toBe(1);
     // And the loss is named rather than left for the author to notice.
-    expect(result.skipped.join(" ")).toContain("one token in that file");
+    expect(result.skipped.join(" ")).toContain("one variable in that file");
     expect(result.skipped.join(" ")).toContain("color.shared");
   });
 
@@ -249,7 +250,7 @@ describe("what goes in", () => {
     ]);
     expect(result.imported).toBe(0);
     expect(result.skipped.join(" ")).toContain(
-      "already the name of a different token"
+      "already the name of a different variable"
     );
   });
 
@@ -407,7 +408,7 @@ describe("what goes in", () => {
     expect(result.imported).toBe(1);
     expect(result.tokens.tokens.map(t => t.name)).toEqual(["taken", "usable"]);
     expect(result.skipped.join(" ")).toContain(
-      "already the name of a different token"
+      "already the name of a different variable"
     );
     // And the result the engine sees is clean.
     expect(emitTokenBlocks(result.tokens, ":root").issues).toEqual([]);
@@ -517,7 +518,10 @@ describe("what goes in", () => {
       ],
     });
     expect(made.text).toBe("");
-    expect(made.skipped.join(" ")).toContain("cannot be written to a file");
+    // In plain words, with what would work.
+    expect(made.skipped).toEqual([
+      "Nothing was exported: some variables carry another tool's data that a file can't hold, such as a value that refers to itself. Remove that data from the site's config, then export again.",
+    ]);
   });
 
   it("names a preserved extension field a file cannot hold", () => {
@@ -682,7 +686,7 @@ describe("what goes in", () => {
      *
      * A depth constant makes the test depend on the runtime's stack: too few
      * levels and nothing overflows, so the import succeeds and this fails; too
-     * many and `JSON.parse` overflows first, so the refusal is "not valid JSON"
+     * many and `JSON.parse` overflows first, so the refusal is that the file "can't be read"
      * and this fails differently. Both are intermittent CI failures about the
      * machine rather than about the code.
      *
@@ -716,12 +720,14 @@ describe("what goes in", () => {
     const notJson = importDtcg("{ this is not json", SITE);
     expect(notJson.ok).toBe(false);
     if (notJson.ok) return;
-    expect(notJson.error).toContain("not valid JSON");
+    expect(notJson.error).toBe(
+      "That file can't be read. Choose a variables file from Nextly, Figma or another design tool."
+    );
 
     const notTokens = importDtcg('{"hello":"world"}', SITE);
     expect(notTokens.ok).toBe(false);
     if (notTokens.ok) return;
-    expect(notTokens.error).toContain("No tokens in that file");
+    expect(notTokens.error).toContain("No variables in that file");
   });
 
   it("changes NOTHING when it refuses", () => {
@@ -809,7 +815,7 @@ describe("what a file can and cannot carry back out", () => {
       });
     }).not.toThrow();
     expect(made?.text).toBe("");
-    expect(made?.skipped.join(" ")).toContain("cannot be written to a file");
+    expect(made?.skipped.join(" ")).toContain("a file can't hold");
   });
 
   it("hands over NOTHING when there is no CSS to copy", () => {
@@ -989,7 +995,7 @@ describe("the export guard covers the CONVERSION too", () => {
 
     const result = exportDtcg(tokens);
     expect(result.text).toBe("");
-    expect(result.skipped.join(" ")).toContain("cannot be written to a file");
+    expect(result.skipped.join(" ")).toContain("a file can't hold");
   });
 });
 
@@ -1225,7 +1231,7 @@ describe("what the report says about a token named twice", () => {
     const said = result.skipped.join(" ");
     // Both facts are still reported: which entry was dropped for the other,
     // and that the survivor could not be imported either.
-    expect(said).toContain("dropped in favour of");
+    expect(said).toContain("dropped in favor of");
     expect(said).toContain("was not imported");
     // And nothing claims an arrival. This is the assertion that fails on the
     // wording it replaced.
@@ -2077,7 +2083,7 @@ describe("what an export says it did not write", () => {
         kind: "color",
         values: { light: "color-mix(in srgb, red, blue)" },
       })
-    ).toBe("Figma takes colours written as hex or rgb().");
+    ).toBe("Figma takes colors written as hex or rgb().");
     expect(
       why({ name: "time.slow", kind: "duration", values: { light: "slow" } })
     ).toBe("Figma takes durations in ms or s.");
@@ -2172,5 +2178,212 @@ describe("the CSS variables an author copies", () => {
     const copied = variableCss({ ...DARK, prefix: "--brand-" }).css;
     expect(copied).toContain("--brand-color-brand:");
     expect(copied).not.toContain("--site-");
+  });
+});
+
+describe("colors a file adds with no group", () => {
+  /** A site with a group of its own and a color the file names again. */
+  const KIT_SITE: SiteTokenSet = {
+    tokens: [
+      {
+        name: "brand.deep-blue",
+        label: "Deep Blue",
+        kind: "color",
+        group: "Mine",
+        values: { light: "#000080" },
+      },
+      { name: "color.ink", kind: "color", values: { light: "#111111" } },
+    ],
+  };
+  const FILE = JSON.stringify({
+    Brand: {
+      "Deep Blue": { $type: "color", $value: "#1E40AF" },
+      "Yellow 50": { $type: "color", $value: "#FFFBE0" },
+    },
+    "Accent Pink": { $type: "color", $value: "#E85C9F" },
+    "Stack M": { $type: "dimension", $value: { value: 16, unit: "px" } },
+  });
+  const plan = planImport([{ name: "kit.json", text: FILE }], KIT_SITE);
+  if (!plan.ok) throw new Error(plan.error);
+
+  it("are the colors the site doesn't have yet, with no group of their own", () => {
+    expect(colorsWithoutAGroup(plan).map(token => token.label)).toEqual([
+      "Accent Pink",
+    ]);
+  });
+
+  it("go in the group chosen, and nothing else moves or changes", () => {
+    const applied = applyImport(plan, KIT_SITE, new Map(), {
+      ungroupedInto: "Mine",
+    });
+    if (!applied.ok) throw new Error(applied.error);
+    const byName = new Map(applied.tokens.tokens.map(t => [t.name, t]));
+    expect(byName.get("accent-pink")?.group).toBe("Mine");
+    expect(byName.get("brand.yellow-50")?.group).toBe("Brand");
+    // The site's own color is updated in place: its value as the author was
+    // asked (keep or use, which an unanswered question takes), its group as
+    // it was.
+    expect(byName.get("brand.deep-blue")).toMatchObject({
+      group: "Mine",
+      values: { light: "#1e40af" },
+    });
+    expect(byName.get("color.ink")).toEqual(KIT_SITE.tokens[1]);
+    expect(byName.get("stack-m")).not.toHaveProperty("group");
+  });
+
+  it("never move a color the site has to another group", () => {
+    // Only its value differs, which is the one question asked.
+    expect(plan.conflicts.map(conflict => conflict.fields)).toEqual([
+      [{ field: "Light", mine: "#000080", imported: "#1e40af" }],
+    ]);
+  });
+
+  it("keep the site's color whole where the author keeps it", () => {
+    const applied = applyImport(
+      plan,
+      KIT_SITE,
+      new Map([["brand.deep-blue", "keep"]]),
+      { ungroupedInto: "Brand" }
+    );
+    if (!applied.ok) throw new Error(applied.error);
+    expect(
+      applied.tokens.tokens.find(t => t.name === "brand.deep-blue")
+    ).toEqual(KIT_SITE.tokens[0]);
+  });
+
+  it("are left as an import always left them where no group is chosen", () => {
+    const applied = applyImport(plan, KIT_SITE, new Map());
+    if (!applied.ok) throw new Error(applied.error);
+    expect(
+      applied.tokens.tokens.find(t => t.name === "accent-pink")
+    ).not.toHaveProperty("group");
+  });
+});
+
+describe("a color the site has, in a file that puts it in another group", () => {
+  it("is updated in place from this site's own file, keeping the site's group", () => {
+    // Another site's export names the same color in its own group, Brand.
+    const theirs: SiteTokenSet = {
+      tokens: [
+        {
+          name: "color.brand",
+          kind: "color",
+          group: "Brand",
+          values: { light: "#1e40af" },
+        },
+      ],
+    };
+    const mine: SiteTokenSet = {
+      tokens: [
+        {
+          name: "color.brand",
+          kind: "color",
+          group: "Mine",
+          values: { light: "#000080" },
+        },
+      ],
+    };
+    const plan = planImport(
+      [{ name: "variables.tokens.json", text: exported(theirs) }],
+      mine
+    );
+    if (!plan.ok) throw new Error(plan.error);
+    const applied = applyImport(plan, mine, new Map());
+    if (!applied.ok) throw new Error(applied.error);
+    expect(applied.tokens.tokens).toEqual([
+      {
+        name: "color.brand",
+        kind: "color",
+        group: "Mine",
+        values: { light: "#1e40af" },
+      },
+    ]);
+  });
+});
+
+describe("a file that can't be read", () => {
+  it("is named, with the kind of file that would work", () => {
+    const plan = planImport([{ name: "kit.json", text: "{ nope" }], SITE);
+    expect(plan.ok).toBe(false);
+    if (plan.ok) return;
+    expect(plan.error).toBe(
+      "kit.json can't be read. Choose a variables file from Nextly, Figma or another design tool."
+    );
+  });
+});
+
+describe("where the colors without a group come from", () => {
+  it("asks nothing of this site's own file, whose colors land as they always did", () => {
+    // A site whose second color sits in Brand by following the first, with
+    // no group of its own, exported and imported into another site.
+    const source: SiteTokenSet = {
+      tokens: [
+        {
+          name: "color.a",
+          kind: "color",
+          group: "Brand",
+          values: { light: "#111111" },
+        },
+        { name: "color.b", kind: "color", values: { light: "#222222" } },
+      ],
+    };
+    const plan = planImport(
+      [{ name: "variables.tokens.json", text: exported(source) }],
+      SITE
+    );
+    if (!plan.ok) throw new Error(plan.error);
+    expect(colorsWithoutAGroup(plan)).toEqual([]);
+  });
+
+  it("finds this site's own data in a theme file's inline source too", () => {
+    const source: SiteTokenSet = {
+      tokens: [
+        {
+          name: "color.a",
+          kind: "color",
+          group: "Brand",
+          values: { light: "#111111" },
+        },
+        { name: "color.b", kind: "color", values: { light: "#222222" } },
+      ],
+    };
+    const theme = {
+      version: "2025.10",
+      sets: { base: { sources: [JSON.parse(exported(source)) as unknown] } },
+      resolutionOrder: [{ $ref: "#/sets/base" }],
+    };
+    const plan = planImport(
+      [{ name: "variables.resolver.json", text: JSON.stringify(theme) }],
+      SITE
+    );
+    if (!plan.ok) throw new Error(plan.error);
+    expect(plan.added.map(token => token.name)).toEqual(["color.a", "color.b"]);
+    expect(colorsWithoutAGroup(plan)).toEqual([]);
+  });
+
+  it("puts a file's group in the site's group of the same name, however written", () => {
+    const site: SiteTokenSet = {
+      tokens: [
+        {
+          name: "color.ink",
+          kind: "color",
+          group: "Brand",
+          values: { light: "#111111" },
+        },
+      ],
+    };
+    const plan = planImport(
+      [
+        {
+          name: "kit.json",
+          text: JSON.stringify({
+            brand: { Sky: { $type: "color", $value: "#87ceeb" } },
+          }),
+        },
+      ],
+      site
+    );
+    if (!plan.ok) throw new Error(plan.error);
+    expect(plan.added.map(token => token.group)).toEqual(["Brand"]);
   });
 });

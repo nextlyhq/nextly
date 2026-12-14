@@ -8,8 +8,11 @@
  * - the bindings to fix, only while there are any, as a warning that leads to
  *   the "Bindings to fix" page; its number is the report's own count for the
  *   reader, read through the same request the dashboard card makes;
- * - the libraries the reader may read, each with its count and, for a reader
- *   who may create there, a New that opens its create page;
+ * - the libraries the reader may read, grouped by family: "Linked" for the
+ *   components, the header & footer and the collection templates, which
+ *   change everywhere they are used, and "Copies" for the saved sections,
+ *   each group explained in one line; each library with its count and, for
+ *   a reader who may create there, a New that opens its create page;
  * - the collections and Singles that have a Page Builder field, each opening
  *   its list or its edit page, or a line saying how to add one.
  *
@@ -18,6 +21,11 @@
  *
  * @module admin/overview/PageBuilderOverview
  */
+import {
+  REUSE_FAMILY_WORDS,
+  ReuseMark,
+  type ReuseFamily,
+} from "@nextlyhq/builder";
 import {
   Button,
   Card,
@@ -54,10 +62,10 @@ import {
   collectionListPath,
   entryCreatePath,
   singleEditPath,
-} from "../editor/builder-address";
+} from "../editor/mount/builder-address";
 import { navigateWithin } from "../plain-click";
 
-/** How each library is named, described and offered, and its icon. */
+/** How each library is named, described and offered, its icon and family. */
 const LIBRARY_WORDS: Readonly<
   Record<
     LibraryKind,
@@ -66,15 +74,16 @@ const LIBRARY_WORDS: Readonly<
       readonly about: string;
       readonly create: string;
       readonly icon: LucideIcon;
+      readonly family: ReuseFamily;
     }
   >
 > = {
   patterns: {
     name: "Saved sections",
-    about:
-      "Ready-made parts of a page. Insert one, then change it freely. Changes stay on that page.",
+    about: "Ready-made parts of a page. Add one, then change it freely.",
     create: "New saved section",
     icon: LayoutTemplate,
+    family: "copy",
   },
   components: {
     name: "Components",
@@ -82,13 +91,14 @@ const LIBRARY_WORDS: Readonly<
       "Built once, used on many pages. Edit it once and every page updates.",
     create: "New component",
     icon: Component,
+    family: "linked",
   },
   layouts: {
     name: "Header & footer",
-    about:
-      'The header and footer around your pages. A site can have more than one set, for example "Main" and "Landing".',
-    create: "New header & footer set",
+    about: "The header and footer around your pages.",
+    create: "New header & footer",
     icon: PanelRight,
+    family: "linked",
   },
   templates: {
     name: "Collection templates",
@@ -96,8 +106,17 @@ const LIBRARY_WORDS: Readonly<
       "The design every blog post (or other entry) uses. Edit it once for all entries.",
     create: "New collection template",
     icon: LayoutDashboard,
+    family: "linked",
   },
 };
+
+/** The order the linked libraries are listed in, then the copies. */
+const FAMILY_ORDER: readonly LibraryKind[] = [
+  "components",
+  "layouts",
+  "templates",
+  "patterns",
+];
 
 /**
  * A link that moves within the admin on a plain click. Its other attributes
@@ -117,9 +136,9 @@ function AdminLink({
   );
 }
 
-/** "1 binding to fix." or "N bindings to fix." */
+/** "1 connected field to fix." or "N connected fields to fix." */
 function bindingsSentence(count: number): string {
-  return `${count} ${count === 1 ? "binding" : "bindings"} to fix.`;
+  return `${count} ${count === 1 ? "connected field" : "connected fields"} to fix.`;
 }
 
 /**
@@ -137,7 +156,7 @@ function BindingsNotice(): JSX.Element | null {
       <div className="flex min-w-0 flex-1 flex-col gap-3 @xl/content:flex-row @xl/content:items-center">
         <AlertDescription className="min-w-0 flex-1">
           <span className="font-semibold">{bindingsSentence(count)}</span> A
-          field changed after these blocks were bound to it.
+          field changed after these blocks were connected to it.
         </AlertDescription>
         <Button asChild variant="outline" size="sm" className="self-start">
           <AdminLink href={BINDINGS_TO_FIX_PAGE_HREF}>Review</AdminLink>
@@ -220,7 +239,56 @@ function LibraryCard({
 const LIBRARY_GRID =
   "grid grid-cols-1 gap-4 @xl/content:grid-cols-2 @6xl/content:grid-cols-4";
 
-/** The libraries the reader may read, or a line saying they may read none. */
+/**
+ * One family's libraries: its mark as the heading, the one line that says
+ * what the family means, and its cards. The mark is drawn in the builder's
+ * own look, from its stylesheet's tokens.
+ */
+function Family({
+  family,
+  libraries,
+}: {
+  readonly family: ReuseFamily;
+  readonly libraries: readonly OverviewLibrary[];
+}): JSX.Element {
+  const name =
+    family === "linked" ? REUSE_FAMILY_WORDS.linked : REUSE_FAMILY_WORDS.copies;
+  return (
+    <section aria-label={name} className="flex min-w-0 flex-col gap-2.5">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+        <h2 className="nx-builder-tokens flex text-base font-semibold text-foreground">
+          <ReuseMark family={family} plural />
+        </h2>
+        <span className="text-sm text-muted-foreground">
+          {family === "linked"
+            ? REUSE_FAMILY_WORDS.linkedGroup
+            : REUSE_FAMILY_WORDS.copiesGroup}
+        </span>
+      </div>
+      <div className={family === "linked" ? LINKED_GRID : COPIES_GRID}>
+        {libraries.map(library => (
+          <LibraryCard key={library.kind} library={library} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * The two families side by side once the content area is wide enough, the
+ * linked three taking three parts of four and the copies one; one above the
+ * other on a narrow one. Laid out by the editor stylesheet, which the
+ * overview loads (`styles/editor.css`).
+ */
+const FAMILIES_ROW = "nx-pb-overview-families";
+const LINKED_GRID = "nx-pb-overview-linked";
+const COPIES_GRID = "nx-pb-overview-copies";
+
+/**
+ * The libraries the reader may read, under "Linked" and "Copies", or a line
+ * saying they may read none. A family the reader can read nothing in is not
+ * drawn.
+ */
 function Libraries({
   libraries,
 }: {
@@ -233,11 +301,19 @@ function Libraries({
       </p>
     );
   }
+  const ordered = [...libraries].sort(
+    (a, b) => FAMILY_ORDER.indexOf(a.kind) - FAMILY_ORDER.indexOf(b.kind)
+  );
+  const inFamily = (family: ReuseFamily) =>
+    ordered.filter(library => LIBRARY_WORDS[library.kind].family === family);
   return (
-    <div className={LIBRARY_GRID}>
-      {libraries.map(library => (
-        <LibraryCard key={library.kind} library={library} />
-      ))}
+    <div className={FAMILIES_ROW}>
+      {(["linked", "copy"] as const).map(family => {
+        const shown = inFamily(family);
+        return shown.length === 0 ? null : (
+          <Family key={family} family={family} libraries={shown} />
+        );
+      })}
     </div>
   );
 }
@@ -347,9 +423,7 @@ function OverviewSections({
 }): JSX.Element {
   return (
     <>
-      <Section title="Library">
-        <Libraries libraries={overview.libraries} />
-      </Section>
+      <Libraries libraries={overview.libraries} />
       <Section title="Where it is used" hint="Fields that build pages visually">
         <Uses uses={overview.usedIn} />
       </Section>

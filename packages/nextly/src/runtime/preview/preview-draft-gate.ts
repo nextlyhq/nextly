@@ -44,6 +44,63 @@ export type DraftGateRequest = Pick<
 export type PreviewDraftGateConfig = PreviewScopeReaderConfig;
 
 /**
+ * What a preview link minted to show the drafts of what its page embeds (the
+ * components it places, and the header and footer it is drawn inside) grants
+ * a route: per embedded document, whether its latest saved draft may be drawn.
+ *
+ * A question rather than a list, asked of each document the page turns out to
+ * embed, because nothing knew that list when the link was minted. The answer is
+ * the SHARER's, through the same check the page's own draft passes at every
+ * render, so a draft the sharer may not preview, or may no longer, is drawn
+ * published.
+ *
+ * @experimental
+ */
+export interface EmbeddedDraftsGrant {
+  /** Whether the draft of `id` in `collection` may be drawn in this preview. */
+  allows: (collection: string, id: string) => Promise<boolean>;
+}
+
+/** What {@link previewDraftGate} grants a request its link opens. */
+export interface PreviewDraftGrant {
+  entryId: string;
+  readAs: UserContext;
+  /**
+   * Present only on a link minted to show embedded drafts. Without it, every
+   * document the page embeds is read published, as before.
+   *
+   * @experimental
+   */
+  embeddedDrafts?: EmbeddedDraftsGrant;
+}
+
+/**
+ * Whether `sharer` may preview a document in `locale`: the question the
+ * page's own draft is asked at every render, asked of an embedded one.
+ */
+function sharerMayPreview(
+  sharer: UserContext,
+  locale: string | undefined
+): EmbeddedDraftsGrant {
+  return {
+    allows: async (collection, id) => {
+      try {
+        await assertEntryPreviewable(collection, id, sharer, {
+          // As for the page: a render ran no route gate.
+          routeAuthorized: false,
+          ...(locale === undefined ? {} : { locale }),
+        });
+        return true;
+      } catch {
+        // Refused, or the document is gone: drawn published, the same as a
+        // link that never asked.
+        return false;
+      }
+    },
+  };
+}
+
+/**
  * A `draft` hook that grants exactly what the request's preview token covers.
  *
  * Returns `{ entryId }` rather than `true`, and that is the load-bearing half.
@@ -80,9 +137,7 @@ export type PreviewDraftGateConfig = PreviewScopeReaderConfig;
  */
 export function previewDraftGate(
   config: PreviewDraftGateConfig = {}
-): (
-  request: DraftGateRequest
-) => Promise<{ entryId: string; readAs: UserContext } | false> {
+): (request: DraftGateRequest) => Promise<PreviewDraftGrant | false> {
   return async ({ collection, locale }) => {
     // The link is opened for this collection in the route's language, or not
     // at all. The entry it names is the link's own, because the route has not
@@ -130,6 +185,12 @@ export function previewDraftGate(
       return false;
     }
 
-    return { entryId: scope.entryId, readAs };
+    return {
+      entryId: scope.entryId,
+      readAs,
+      ...(render.embeddedDrafts
+        ? { embeddedDrafts: sharerMayPreview(readAs, render.locale) }
+        : {}),
+    };
   };
 }

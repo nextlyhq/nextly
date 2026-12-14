@@ -292,7 +292,7 @@ test.describe("Delete component", () => {
       name: "This component can't be deleted yet",
     });
     await expect(refused).toContainText(
-      "A header & footer set uses this component"
+      "A header & footer uses this component"
     );
     await expect(
       refused.getByRole("link", { name: layoutTitle })
@@ -315,7 +315,7 @@ test.describe("Delete component", () => {
     // A list row is a button (it opens the entry), not a `row`, so it is
     // found as the table row holding the title.
     const row = page.locator("tr", { hasText: listed.title });
-    await row.getByRole("button", { name: "Row actions", exact: true }).click();
+    await row.getByRole("button", { name: /^Actions for / }).click();
     await expect(
       page.getByRole("menuitem", { name: "Delete component…" })
     ).toBeVisible();

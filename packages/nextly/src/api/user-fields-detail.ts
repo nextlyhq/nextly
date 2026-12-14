@@ -17,6 +17,7 @@
  * @module api/user-fields-detail
  */
 
+import { actorFromAuthContext } from "../auth/request-actor";
 import { container, getService } from "../di";
 import {
   SYSTEM_READ_POLICY,
@@ -25,6 +26,7 @@ import {
 import { withSchemaChangeExcluded } from "../domains/schema/services/schema-change-exclusion";
 import { getCachedNextly } from "../init";
 import type { UserFieldDefinitionService } from "../services/users/user-field-definition-service";
+import { requireBuilderEnabled } from "../shared/builder-access";
 
 import { readJsonBody } from "./read-json-body";
 import { respondAction, respondDoc, respondMutation } from "./response-shapes";
@@ -93,7 +95,11 @@ export const GET = withErrorHandler(
  */
 export const PATCH = withErrorHandler(
   async (request: Request, context: RouteContext): Promise<Response> => {
-    await requireRouteAnyPermission(request, [
+    // A user field's definition is schema: refused wherever the schema
+    // builder is off, as its own routes are.
+    requireBuilderEnabled("update-user-field");
+    // Who is changing it, for the field's activity row.
+    const auth = await requireRouteAnyPermission(request, [
       ...SYSTEM_WRITE_POLICY.userFields.update.anyOf,
     ]);
 
@@ -128,7 +134,7 @@ export const PATCH = withErrorHandler(
         label: `update user field "${id}"`,
         issuesDdl: false,
       },
-      () => service.updateField(id, updateData)
+      () => service.updateField(id, updateData, actorFromAuthContext(auth))
     );
 
     return respondMutation("User field updated.", field);
@@ -153,7 +159,10 @@ export const PATCH = withErrorHandler(
  */
 export const DELETE = withErrorHandler(
   async (request: Request, context: RouteContext): Promise<Response> => {
-    await requireRouteAnyPermission(request, [
+    // Refused wherever the schema builder is off, as PATCH is.
+    requireBuilderEnabled("delete-user-field");
+    // Who is deleting it, for the field's activity row.
+    const auth = await requireRouteAnyPermission(request, [
       ...SYSTEM_WRITE_POLICY.userFields.delete.anyOf,
     ]);
 
@@ -170,7 +179,7 @@ export const DELETE = withErrorHandler(
         label: `delete user field "${id}"`,
         issuesDdl: false,
       },
-      () => service.deleteField(id)
+      () => service.deleteField(id, actorFromAuthContext(auth))
     );
 
     // Service returns void. Echo the deleted id (named `fieldId` to

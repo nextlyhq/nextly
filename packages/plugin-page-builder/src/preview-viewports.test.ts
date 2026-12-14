@@ -10,7 +10,10 @@ import { describe, expect, it } from "vitest";
 
 import type { BreakpointSet } from "@nextlyhq/blocks-engine";
 
-import { siteStyleViewports } from "./preview-viewports";
+import {
+  previewViewportsFromSiteStyle,
+  siteStyleViewports,
+} from "./preview-viewports";
 
 /** A set with only the fields this reader consults. */
 function set(
@@ -160,5 +163,19 @@ describe("siteStyleViewports", () => {
     // above and neither of these.
     expect(offered.find(v => v.width === 1440)?.label).toBe("Wide");
     expect(offered.find(v => v.width === 480)?.label).toBe("Narrow");
+  });
+});
+
+describe("previewViewportsFromSiteStyle", () => {
+  it("offers the built-in Tablet and Mobile to a site that states no sizes", async () => {
+    // The same sizes the canvas and the published page draw with, so a
+    // preview frame sits at a width the page has rules for.
+    const read = previewViewportsFromSiteStyle({
+      reader: () => ({ findSingle: async () => null }),
+    });
+    expect(await read()).toEqual([
+      { label: "Tablet", width: 1024 },
+      { label: "Mobile", width: 640 },
+    ]);
   });
 });

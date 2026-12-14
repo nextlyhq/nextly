@@ -12,7 +12,6 @@
  */
 import {
   BASE_BREAKPOINT,
-  breakpointContexts,
   findNode,
   type BreakpointSet,
   type NodeStyles,
@@ -24,10 +23,13 @@ import * as React from "react";
 
 import { offeredTiers } from "../../canvas/canvas-width";
 import { chainedStyleOp, COLUMNS_ROW } from "../../canvas/columns-layout";
-import type { EditorState } from "../../editor-state";
+import { GAP_WORDS } from "../../glossary/words";
+import type { EditorState } from "../../store/editor-state";
+import { compiledViewportOrder } from "../../styles/breakpoints";
 import {
   LAYOUT_CSS_NAMES,
   LAYOUT_PROPERTIES,
+  layoutAddress,
   normalBeneath,
   ownCascade,
   planAlign,
@@ -36,6 +38,7 @@ import {
   planPlain,
   planReverse,
   planRows,
+  mainStartPoint,
   planSpread,
   planStackOn,
   planWrap,
@@ -61,10 +64,15 @@ import {
 } from "../../styles/shared-style-target";
 import type { SideOrientation } from "../../styles/side-orientation";
 import { readStyleValue, type StyleAddress } from "../../styles/style-values";
+import { useChoiceLine } from "../choice-line";
 import { layoutWritesText } from "../code-hints";
 import { CssHint } from "../css-hint";
+import { useCssNames } from "../css-names-context";
 import { SegmentChoices } from "../segment-choices";
 
+import { alignGridKey } from "./align-grid-key";
+import { IconChoices } from "./icon-choice-field";
+import { spreadIcon } from "./style-alignment-icons";
 import {
   AppliedAtTier,
   BeneathAtTier,
@@ -85,17 +93,6 @@ function deviceOrder(breakpoints: BreakpointSet | undefined): string[] {
   return [BASE_BREAKPOINT, ...offeredTiers(breakpoints).map(tier => tier.id)];
 }
 
-/**
- * Every viewport tier the page's styles are written for, in their order, as
- * the engine answers it: a target's own values are read through all of them,
- * though the switcher offers one tier of each width.
- */
-function compiledOrder(breakpoints: BreakpointSet | undefined): string[] {
-  return breakpointContexts(breakpoints)
-    .filter(context => context.axis === "viewport")
-    .map(context => context.id);
-}
-
 /** The edited target's styles: the block's, or the shared style's. */
 function stylesOf(
   target: StyleTarget,
@@ -114,11 +111,11 @@ function ownAt(
 ): LayoutValues {
   const values: Partial<Record<LayoutProperty, string>> = {};
   for (const property of LAYOUT_PROPERTIES) {
+    // Stored where `layoutAddress` says: a margin side within `margin`.
     const value = readStyleValue(styles, {
       state,
       breakpoint: device,
-      property,
-      path: [],
+      ...layoutAddress(property),
     });
     if (typeof value === "string") values[property] = value;
     // A variable or token set here is a value too: kept as written, so a
@@ -159,16 +156,20 @@ function layoutTiers(
   const inForce =
     block && cascade.applied !== undefined
       ? appliedInForce(cascade.applied)
-      : ownCascade(compiledOrder(surroundings.breakpoints), own, normal);
+      : ownCascade(
+          compiledViewportOrder(surroundings.breakpoints),
+          own,
+          normal
+        );
   const beneath = beneathOf({
-    order: compiledOrder(surroundings.breakpoints),
+    order: compiledViewportOrder(surroundings.breakpoints),
     normal,
     atState: surroundings.state !== "base",
     cascade: block ? cascade.beneath : undefined,
   });
   return {
     order,
-    cascadeOrder: compiledOrder(surroundings.breakpoints),
+    cascadeOrder: compiledViewportOrder(surroundings.breakpoints),
     own,
     inForce,
     ...(beneath === undefined ? {} : { beneath }),
@@ -310,11 +311,12 @@ export function useApply(
   return writes => {
     if (writes.length === 0) return;
     const steps = writes.map(write => ({
+      // Written where it is read (`layoutAddress`): a margin side within
+      // `margin`, any other property as its own.
       address: {
         state,
         breakpoint: write.device,
-        property: write.property,
-        path: [] as string[],
+        ...layoutAddress(write.property),
       },
       value: storedForm(write.property, write.value),
     }));
@@ -387,6 +389,16 @@ function modeWrites(
 }
 const MODE_LABELS = { stack: "Stack", row: "Row", grid: "Grid" } as const;
 
+/**
+ * What each way of arranging does, in its tooltip, and under Arrange right
+ * after the author chooses it.
+ */
+const MODE_LINES = {
+  stack: "Blocks one under another.",
+  row: "Blocks side by side.",
+  grid: "Blocks in columns and rows.",
+} as const;
+
 /** What a mode writes, small, as a developer reads it. */
 function modeLine(arrange: PlainArrange): string {
   if (arrange.mode === "grid") return "display: grid";
@@ -440,7 +452,7 @@ export function useArrangeReading(
 
 /**
  * Arrange and its rows, at the top of a container's Layout section, from the
- * section's reading. `spacing` is the section's own Space between fields,
+ * section's reading. `spacing` is the section's own Gap fields,
  * drawn in the mode's order.
  */
 export function ArrangeFields({
@@ -455,10 +467,14 @@ export function ArrangeFields({
   const target = React.useContext(StyleTargetContext);
   const labelId = React.useId();
   const apply = useApply(surroundings, target);
+  const cssNamesShown = useCssNames().shown;
   const { tiers, editing, arrange } = reading;
   const unused = unusedSettings(tiers, editing);
+  // A way's line shows once the author chooses it, until another block is
+  // selected.
+  const line = useChoiceLine();
   const space = (
-    <SpaceBetween
+    <GapFields
       surroundings={surroundings}
       reading={reading}
       properties={spacing}
@@ -477,10 +493,24 @@ export function ArrangeFields({
           labels={MODE_LABELS}
           labelId={labelId}
           writes={modeWrites(tiers, editing)}
-          onChoose={mode => apply(planArrange(tiers, editing, mode))}
+          summaries={MODE_LINES}
+          onChoose={mode => {
+            line.chose();
+            apply(planArrange(tiers, editing, mode));
+          }}
         />
       </div>
-      <p className="nx-arrange__css">{modeLine(arrange)}</p>
+      {line.shown && arrange.mode !== "custom" ? (
+        <p className="nx-inspector__note" data-choice-line="">
+          {MODE_LINES[arrange.mode]}
+        </p>
+      ) : null}
+      {/* What the mode writes, as a developer reads it: only with "Show CSS
+          names", as every code name in the panel. Hover says it either way.
+          Custom's line is words, not code, so it stays. */}
+      {cssNamesShown || arrange.mode === "custom" ? (
+        <p className="nx-arrange__css">{modeLine(arrange)}</p>
+      ) : null}
       {arrange.mode === "custom" ? (
         <p className="nx-arrange__custom">
           Arrange: Custom{" · "}
@@ -497,6 +527,12 @@ export function ArrangeFields({
         arrange={arrange}
         tiers={tiers}
         editing={editing}
+        editedAs={alignGridKey(
+          surroundings.nodeId,
+          target,
+          surroundings.state,
+          editing
+        )}
         breakpoints={surroundings.breakpoints}
         apply={apply}
         space={space}
@@ -524,6 +560,7 @@ function ModeRows({
   arrange,
   tiers,
   editing,
+  editedAs,
   breakpoints,
   apply,
   space,
@@ -531,16 +568,23 @@ function ModeRows({
   arrange: PlainArrange;
   tiers: LayoutTiers;
   editing: string;
+  /** What is edited: the block or shared style, its state and device. */
+  editedAs: string;
   breakpoints: BreakpointSet | undefined;
   apply: (writes: readonly LayoutWrite[]) => void;
-  /** Space between, drawn in the mode's order. */
+  /** The gap, drawn in the mode's order. */
   space: React.JSX.Element;
 }): React.JSX.Element | null {
   if (arrange.mode === "custom") return null;
   const align = (
     <AlignGrid
+      // Its own for each block or shared style, state and device: what was
+      // said after a press elsewhere is not said here.
+      key={editedAs}
       point={arrange.align}
       onChoose={point => apply(planAlign(tiers, editing, point))}
+      movesNothing={point => alignMovesNothing(tiers, editing, point)}
+      spread={arrange.mode === "row" ? arrange.spread : undefined}
       held={
         arrange.mode === "row" && arrange.spread !== "packed"
           ? spreadAxis(arrange.stacked, tiers.flow)
@@ -584,6 +628,12 @@ function ModeRows({
       {align}
       <SpreadRow
         spread={arrange.spread}
+        axis={spreadAxis(arrange.stacked, tiers.flow)}
+        packedAt={packedSide(
+          arrange,
+          spreadAxis(arrange.stacked, tiers.flow),
+          tiers.flow
+        )}
         writes={
           Object.fromEntries(
             SPREADS.map(each => [
@@ -616,14 +666,38 @@ const X_POINTS = ["left", "center", "right"] as const;
 const Y_POINTS = ["top", "middle", "bottom"] as const;
 const POINT_NAMES: Readonly<Record<AlignY, Readonly<Record<AlignX, string>>>> =
   {
-    top: { left: "Top left", center: "Top centre", right: "Top right" },
-    middle: { left: "Middle left", center: "Centre", right: "Middle right" },
+    top: { left: "Top left", center: "Top center", right: "Top right" },
+    middle: { left: "Middle left", center: "Center", right: "Middle right" },
     bottom: {
       left: "Bottom left",
-      center: "Bottom centre",
+      center: "Bottom center",
       right: "Bottom right",
     },
   };
+
+/**
+ * Whether choosing a point would leave every value Align writes as it is in
+ * force at the edited device: read from the writes themselves, so a stretch
+ * ended by a top is a change, and a value lent by a wider device or the
+ * Normal state counts as in force.
+ */
+function alignMovesNothing(
+  tiers: LayoutTiers,
+  editing: string,
+  point: AlignPoint
+): boolean {
+  const now = tiers.inForce(editing);
+  return planAlign(tiers, editing, point).every(write =>
+    samePlace(write.value ?? undefined, now[write.property])
+  );
+}
+
+/** Two values of a place, with no value, `normal` and `stretch` one. */
+function samePlace(a: string | undefined, b: string | undefined): boolean {
+  const plain = (value: string | undefined) =>
+    value === "normal" || value === "stretch" ? undefined : value;
+  return plain(a) === plain(b);
+}
 
 /** A point's name: "Top left", "Centre", "Bottom right". */
 function pointName(point: AlignPoint): string {
@@ -638,23 +712,68 @@ function pointName(point: AlignPoint): string {
 function AlignGrid({
   point,
   onChoose,
+  movesNothing,
+  spread,
   held,
 }: {
   point: AlignPoint | undefined;
   onChoose: (point: AlignPoint | null) => void;
+  /** Whether choosing a point would change nothing in force. */
+  movesNothing: (point: AlignPoint) => boolean;
+  /** The Spread choice, for a Row. */
+  spread: Spread | undefined;
   /** The axis Spread holds, while it is on. */
   held: "x" | "y" | undefined;
 }): React.JSX.Element {
   const labelId = React.useId();
+  const noteId = React.useId();
   const points = Y_POINTS.flatMap(y => X_POINTS.map(x => ({ x, y })));
   const index =
     point === undefined
       ? -1
       : points.findIndex(each => each.x === point.x && each.y === point.y);
   const stop = index === -1 ? 0 : index;
+  // A press that tried another place only along the axis Spread holds: CSS
+  // keeps one value there, Spread's, so it moves nothing and stores nothing
+  // new, and the panel says why. Kept with the point it was pressed over,
+  // so it is said only while that point and Spread still hold.
+  const [unmoved, setUnmoved] = React.useState<{
+    readonly over: AlignPoint;
+    readonly held: "x" | "y";
+  } | null>(null);
+  // Another Spread choice, or Spread turned off or on, starts afresh: the
+  // line was about a press under the Spread chosen then.
+  const spreadNow = `${held ?? ""} ${spread ?? ""}`;
+  const [spreadBefore, setSpreadBefore] = React.useState(spreadNow);
+  if (spreadBefore !== spreadNow) {
+    setSpreadBefore(spreadNow);
+    setUnmoved(null);
+  }
+  const press = (to: AlignPoint | null) => {
+    const onlyHeldAxis =
+      to !== null &&
+      held !== undefined &&
+      point !== undefined &&
+      (held === "x" ? to.x !== point.x : to.y !== point.y) &&
+      movesNothing(to);
+    if (onlyHeldAxis && point !== undefined && held !== undefined) {
+      // Written, it would store nothing new here but could pin a value a
+      // wider device or the Normal state lends: so nothing is written.
+      setUnmoved({ over: point, held });
+      return;
+    }
+    setUnmoved(null);
+    onChoose(to);
+  };
+  const saysUnmoved =
+    unmoved !== null &&
+    unmoved.held === held &&
+    point !== undefined &&
+    unmoved.over.x === point.x &&
+    unmoved.over.y === point.y;
   const choose = (next: number) => {
     const to = points[next];
-    if (to !== undefined) onChoose(to);
+    if (to !== undefined) press(to);
   };
   const onKey = (event: React.KeyboardEvent<HTMLButtonElement>, at: number) => {
     const moves: Record<string, number> = {
@@ -681,6 +800,9 @@ function AlignGrid({
         <div
           role="radiogroup"
           aria-labelledby={labelId}
+          // While Spread is on, the note says which of a point's two places
+          // is not in use, and why.
+          aria-describedby={held === undefined ? undefined : noteId}
           className="nx-align-grid"
         >
           {points.map((each, at) => (
@@ -692,18 +814,30 @@ function AlignGrid({
               aria-label={pointName(each)}
               tabIndex={at === stop ? 0 : -1}
               className="nx-align-grid__point"
+              // The place along the axis Spread holds is not used while it is
+              // on: each point is marked so, and still chooses its other place.
+              data-not-in-use={held}
               onKeyDown={event => onKey(event, at)}
-              onClick={() => onChoose(at === index ? null : each)}
+              onClick={() => press(at === index ? null : each)}
             />
           ))}
         </div>
-        <p className="nx-inspector__note">
-          {held !== undefined
-            ? "Spread is on: it places blocks along the row."
-            : point === undefined
-              ? "Fills the width."
-              : pointName(point)}
+        <p className="nx-inspector__note" id={noteId}>
+          {held === "x"
+            ? GAP_WORDS.spreadHoldsAcross
+            : held === "y"
+              ? GAP_WORDS.spreadHoldsDown
+              : point === undefined
+                ? "Fills the width."
+                : pointName(point)}
         </p>
+        {saysUnmoved ? (
+          <p className="nx-inspector__note" role="status">
+            {unmoved?.held === "x"
+              ? GAP_WORDS.nothingMovesAcross
+              : GAP_WORDS.nothingMovesDown}
+          </p>
+        ) : null}
       </div>
     </div>
   );
@@ -717,20 +851,53 @@ function spreadWritesText(writes: readonly LayoutWrite[]): string {
     ? layoutWritesText(writes)
     : "justify-content (from Align)";
 }
+/** Spread's choices in words, said on hover and to assistive technology. */
 const SPREAD_LABELS = {
   packed: "Packed",
-  between: "Space between",
+  between: GAP_WORDS.spreadOut,
   around: "Space around",
   even: "Even",
 } as const;
 
-/** A Row's Spread along its main axis, each choice hinted by what it writes. */
+/**
+ * Where Packed puts a Row's blocks on screen along `axis`: at Align's place
+ * there, else at the row's own start (`mainStartPoint`), which the line's
+ * direction, the writing mode and Reverse order decide. `start` is the left
+ * or top.
+ */
+function packedSide(
+  arrange: {
+    readonly align: AlignPoint | undefined;
+    readonly stacked: boolean;
+    readonly reverse: boolean;
+  },
+  axis: "x" | "y",
+  flow: PlainFlow | undefined
+): "start" | "center" | "end" {
+  const point =
+    arrange.align ?? mainStartPoint(arrange.stacked, arrange.reverse, flow);
+  const at = axis === "x" ? point.x : point.y;
+  if (at === "center" || at === "middle") return "center";
+  return at === "left" || at === "top" ? "start" : "end";
+}
+
+/**
+ * A Row's Spread along its main axis: four icons, each named and hinted by
+ * what it writes, so the row's label reads in full at the panel's narrowest,
+ * where four choices in words squeezed it to a letter.
+ */
 function SpreadRow({
   spread,
+  axis,
+  packedAt,
   writes,
   onChoose,
 }: {
   spread: Spread;
+  /** The axis Spread takes on screen, which way its icons point. */
+  axis: "x" | "y";
+  /** Where Packed puts the blocks on screen, which its icon shows. */
+  packedAt: "start" | "center" | "end";
   writes: Readonly<Record<Spread, string>>;
   onChoose: (spread: Spread) => void;
 }): React.JSX.Element {
@@ -740,11 +907,14 @@ function SpreadRow({
       <span className="nx-inspector__field-name" id={labelId}>
         Spread
       </span>
-      <SegmentChoices
-        options={SPREADS}
+      <IconChoices
+        options={SPREADS.map(each => ({
+          value: each,
+          label: SPREAD_LABELS[each],
+          icon: spreadIcon(each, axis, packedAt),
+        }))}
         on={spread}
-        labels={SPREAD_LABELS}
-        labelId={labelId}
+        labelledBy={labelId}
         writes={writes}
         onChoose={onChoose}
       />
@@ -886,7 +1056,8 @@ function GridRows({
                 ? arrange.columns.min
                 : String(arrange.columns.count)
           }
-          placeholder={fit ? "12rem" : "Auto"}
+          // Emptied, either way it reads Auto: no made-up width.
+          placeholder="Auto"
           onCommit={text => {
             const columns = columnsTyped(text, fit);
             if (columns !== "refused") {
@@ -1021,7 +1192,7 @@ function UnusedLine({
 /** The space properties, in the order the rows draw them. */
 const SPACE_ORDER = ["gap", "rowGap", "columnGap"] as const;
 
-/** The properties Space between draws, out of the section's own fields. */
+/** The properties the gap draws, out of the section's own fields. */
 export const SPACE_PROPERTIES: ReadonlySet<string> = new Set(SPACE_ORDER);
 
 /** Whether styles set any space at the edited address. */
@@ -1129,7 +1300,7 @@ function sharedColumnOnSpace(
 }
 
 /**
- * The editor and target Space between writes through: in a Stack in block
+ * The editor and target the gap writes through: in a Stack in block
  * flow, ones that also write its flex column; elsewhere the panel's own.
  */
 function spaceWriters(
@@ -1152,11 +1323,11 @@ function spaceWriters(
 }
 
 /**
- * Space between: the section's own gap field, so a variable or a token works
+ * Gap: the section's own gap field, so a variable or a token works
  * as on any spacing field, named in plain words. A Grid can set rows and
  * columns apart, which writes `row-gap` and `column-gap`.
  */
-function SpaceBetween({
+function GapFields({
   surroundings,
   reading,
   properties,

@@ -5,12 +5,17 @@
  * footer", which opens the Pages panel at its Header & footer sets. A second
  * header published later changes nothing and says nothing.
  *
- * The browser tests start on a fresh database, so the site default is the
- * boot's own seed, holding the untouched starter. This spec holds the site
- * default's lock, and puts the starter back in Main when it is done, so the
- * starter's own spec still finds it there. The fill happens once per site,
- * so no later publish in the run fills Main again; and only someone's publish
- * fills, so the playground's own seeded header never does.
+ * It runs by itself, on a fresh database whose fill is still to come (every
+ * other run spends the fill as it starts, `support/claim-first-fill`), so the
+ * site default is the boot's own seed, holding the untouched starter. This
+ * spec holds the site default's lock, and puts the starter back in Main when
+ * it is done. The fill happens once per site, so no later publish in the run
+ * fills Main again; and only someone's publish fills, so the playground's own
+ * seeded header never does.
+ *
+ * Its run's dev server is started for it alone, so nothing has compiled the
+ * builder before it: a component used nowhere in particular, which fills
+ * nothing, is published in the builder first, under the hook's own limit.
  *
  * Black box like the rest of `e2e/`: no product code is imported.
  *
@@ -20,7 +25,7 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
-import { test } from "./support/test";
+import { fileAccount, test } from "./support/test";
 
 test.describe.configure({ mode: "serial", lock: [LOCK.siteDefaultLayout] });
 
@@ -29,6 +34,7 @@ const PLUGIN = `${API}/plugins/@nextlyhq/plugin-page-builder`;
 const STAMP = `${Date.now().toString(36)}${Math.round(Math.random() * 1e4)}`;
 const FIRST = `Acme header ${STAMP}`;
 const SECOND = `Second header ${STAMP}`;
+const ANYWHERE = `Anywhere component ${STAMP}`;
 
 interface Choices {
   items: {
@@ -61,16 +67,20 @@ async function defaultAreas(
   };
 }
 
-/** A draft component used as the header, holding one heading. */
-async function draftHeader(
+/**
+ * A draft component holding one heading, used as the header when `area` says
+ * so, and otherwise "Anywhere": no area, so its publish fills nothing.
+ */
+async function draftComponent(
   api: APIRequestContext,
-  title: string
+  title: string,
+  area?: "header"
 ): Promise<string> {
   const created = await api.post(`${API}/collections/components/entries`, {
     data: {
       title,
       slug: title.toLowerCase().replace(/\s+/g, "-"),
-      area: "header",
+      ...(area === undefined ? {} : { area }),
       status: "draft",
       content: {
         formatVersion: 1,
@@ -130,6 +140,31 @@ async function publishInBuilder(page: Page, id: string): Promise<void> {
 
 const headline = (title: string) => `${title} now shows on every page.`;
 
+// This run's dev server compiles each route on its first request, and no run
+// before it on the server compiled the builder: the editor, its canvas's own
+// page and the publish's routes. On a CI runner that compile took most of the
+// first test's time, and the test ran out while the publish was still being
+// answered, before the builder asked what it filled. So the builder is opened
+// and a component published once here, under the hook's own limit, first.
+// The component is used "Anywhere", which fills nothing, so the fill is still
+// to come when the first test publishes its header.
+test.beforeAll(async ({ browser }, testInfo) => {
+  testInfo.setTimeout(180_000);
+  const baseURL = testInfo.project.use.baseURL;
+  if (baseURL === undefined) throw new Error("[e2e] No baseURL configured.");
+  const context = await browser.newContext({
+    baseURL,
+    storageState: await fileAccount(baseURL, testInfo),
+  });
+  try {
+    const page = await context.newPage();
+    await gotoAdmin(page, "/");
+    await publishInBuilder(page, await draftComponent(page.request, ANYWHERE));
+  } finally {
+    await context.close();
+  }
+});
+
 test.afterAll(async ({ browser }) => {
   if (seeded === undefined) return;
   const page = await browser.newPage();
@@ -166,7 +201,7 @@ test("the first header published in the builder takes the starter's place in Mai
   const starterHeader = seeded.areas.header;
   expect(starterHeader, "Main holds the starter header").toBeTruthy();
 
-  const first = await draftHeader(page.request, FIRST);
+  const first = await draftComponent(page.request, FIRST, "header");
   await publishInBuilder(page, first);
 
   const toast = page
@@ -193,7 +228,7 @@ test("the first header published in the builder takes the starter's place in Mai
       .getByRole("button", { name: "Pages" })
   ).toHaveAttribute("aria-pressed", "true");
   await expect(
-    page.getByRole("list", { name: "Header & footer sets" })
+    page.getByRole("list", { name: "Headers & footers" })
   ).toBeVisible();
 });
 
@@ -202,7 +237,7 @@ test("a second header published later changes nothing and says nothing", async (
 }) => {
   await gotoAdmin(page, "/");
   const before = await defaultAreas(page.request);
-  const second = await draftHeader(page.request, SECOND);
+  const second = await draftComponent(page.request, SECOND, "header");
   await publishInBuilder(page, second);
   // Asked and answered: nothing was waiting, so nothing is said.
   await expect(page.getByText(/now shows on every page\./)).toBeHidden();

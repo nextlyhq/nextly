@@ -28,9 +28,9 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import { ComponentsPanel } from "./components-panel";
-import { labelNotInName } from "../../label-in-name.fixture";
+import { labelNotInName } from "../../shared/label-in-name.fixture";
 import { EditorRail } from "../../shell/editor-rail";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { InsertPanel } from "../add/insert-panel";
 import { EMPTY_SELECTION } from "../../canvas/selection";
 import type { LeftPanel } from "../../shell-state";
@@ -192,7 +192,7 @@ describe("the Components panel's list", () => {
     renderPanel({ editor: editorSpy(documentOf()) });
 
     expect(rowNames()).toEqual(["Promo card", "CTA band"]);
-    expect(described(placeButton("Promo card"))).toBe("A card.");
+    expect(described(placeButton("Promo card"))).toBe("A card. | Linked");
   });
 
   it("names each row by the name it draws, with what else it draws said after", () => {
@@ -203,7 +203,51 @@ describe("the Components panel's list", () => {
     // the row is named by the name it draws, and the rest describes it.
     expect(promo.getAttribute("aria-label")).toBeNull();
     expect(labelNotInName(promo)).toBeNull();
-    expect(described(promo)).toBe("A card.");
+    expect(described(promo)).toBe("A card. | Linked");
+  });
+
+  it("says the family once under its heading, and Linked on every row", () => {
+    registerText();
+    const used = {
+      ...PROMO,
+      usedOn: 1,
+      document: {
+        ...PROMO.document,
+        exposed: [
+          {
+            id: "f1",
+            label: "Title",
+            nodeId: "promo-root",
+            type: "text",
+            propPath: "text",
+          },
+        ],
+      } as unknown as ComponentDocument,
+    };
+    renderPanel({
+      editor: editorSpy(documentOf()),
+      components: [used, BAND],
+      componentDefinitions: lookupFor(used, BAND),
+    });
+
+    const heading = screen.getByRole("heading", { name: "Components" });
+    expect(heading.querySelector(".nx-reuse-mark")?.textContent).toBe("Linked");
+    expect(
+      screen.getByText(
+        "Linked: change one, and every page that uses it changes."
+      )
+    ).toBeTruthy();
+    const rows = [...document.querySelectorAll("[data-component-row-place]")];
+    expect(
+      rows.map(row => row.querySelector(".nx-reuse-mark")?.textContent)
+    ).toEqual(["Linked", "Linked"]);
+    // The mark describes the row; its name stays the component's.
+    expect(rowNames()).toEqual(["Promo card", "CTA band"]);
+    // Where the library counted its pages, and its properties, said after.
+    expect(described(placeButton("Promo card"))).toBe(
+      "A card. | Used on 1 page · 1 property | Linked"
+    );
+    expect(described(placeButton("CTA band"))).toBe("Linked");
   });
 
   it("narrows the list by the search, and says when nothing matches", () => {
@@ -354,7 +398,8 @@ describe("placing a component from the panel", () => {
         componentDefinitions={lookupFor(PROMO, BAND)}
       />
     );
-    fireEvent.click(screen.getByRole("option", { name: "Promo card" }));
+    // Add's tile is named with the Linked mark it draws.
+    fireEvent.click(screen.getByRole("option", { name: "Promo card, Linked" }));
 
     const opOf = (editor: typeof fromAdd) => {
       const op = editor.apply.mock.calls[0][0] as {
@@ -405,7 +450,7 @@ describe("a component with nothing in it to place", () => {
 
     const row = placeButton("Empty card");
     expect(row.closest("li")?.getAttribute("data-refused")).toBe("true");
-    expect(described(row)).toBe("Nothing in it can be placed yet.");
+    expect(described(row)).toBe("Nothing in it can be placed yet. | Linked");
     expect(screen.queryByText("This site has no components yet.")).toBeNull();
     fireEvent.click(row);
     expect(editor.apply).not.toHaveBeenCalled();
@@ -503,10 +548,13 @@ describe("dragging a component onto the canvas", () => {
       />
     );
 
-    fireEvent.pointerDown(screen.getByRole("option", { name: "Promo card" }), {
-      button: 0,
-      pointerId: 1,
-    });
+    fireEvent.pointerDown(
+      screen.getByRole("option", { name: "Promo card, Linked" }),
+      {
+        button: 0,
+        pointerId: 1,
+      }
+    );
 
     expect(beginInsertDrag).toHaveBeenCalledTimes(1);
     const entry = beginInsertDrag.mock.calls[0][1];

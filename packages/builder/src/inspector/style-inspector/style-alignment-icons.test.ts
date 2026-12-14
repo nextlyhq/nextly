@@ -10,6 +10,7 @@ import {
   alignmentGroupFor,
   drawsIcons,
   flowOf,
+  spreadIcon,
   type Flow,
 } from "./style-alignment-icons";
 
@@ -247,7 +248,7 @@ describe("choices drawn as icons whatever the flow", () => {
       "Block",
       "Flex",
       "Grid",
-      "Hidden",
+      "None (hidden)",
     ]);
     // The table and ruby modes and the two-keyword spellings are not offered;
     // a stored one still shows, as the field lists a value it does not carry.
@@ -273,7 +274,7 @@ describe("choices drawn as icons whatever the flow", () => {
     expect(group?.rest).toEqual(["math-auto", "full-width", "full-size-kana"]);
   });
 
-  it("draws object fit as Cover, Fit inside and Stretch to fill, the rest under More", () => {
+  it("draws object fit as Cover, Contain and Stretch, the rest under More", () => {
     const values = keywordsOf("objectFit");
     const group = alignmentGroupFor("object-fit", values, ROW);
     expect(icons("object-fit", values, ROW)).toEqual([
@@ -283,8 +284,8 @@ describe("choices drawn as icons whatever the flow", () => {
     ]);
     expect(group?.options.map(option => option.label)).toEqual([
       "Cover",
-      "Fit inside",
-      "Stretch to fill",
+      "Contain",
+      "Stretch",
     ]);
     expect(group?.rest).toEqual(["none", "scale-down"]);
   });
@@ -377,5 +378,44 @@ describe("flowOf", () => {
       flex: false,
       direction: "row",
     });
+  });
+});
+
+describe("a Row's Spread icons", () => {
+  it("draws each choice along the axis Spread takes", () => {
+    expect(
+      (["packed", "between", "around", "even"] as const).map(each =>
+        spreadIcon(each, "x")
+      )
+    ).toEqual([
+      "AlignHorizontalJustifyStart",
+      "AlignHorizontalSpaceBetween",
+      "AlignHorizontalSpaceAround",
+      "AlignHorizontalDistributeCenter",
+    ]);
+    expect(spreadIcon("between", "y")).toBe("AlignVerticalSpaceBetween");
+  });
+
+  it("draws Packed at the side of the screen the blocks pack to", () => {
+    expect(spreadIcon("packed", "x", "center")).toBe(
+      "AlignHorizontalJustifyCenter"
+    );
+    expect(spreadIcon("packed", "x", "end")).toBe("AlignHorizontalJustifyEnd");
+    expect(spreadIcon("packed", "y", "end")).toBe("AlignVerticalJustifyEnd");
+  });
+
+  it("draws Spread out as justify-content's own space-between", () => {
+    const between = alignmentGroupFor(
+      "justify-content",
+      JUSTIFY,
+      ROW
+    )?.options.find(option => option.value === "space-between");
+    expect(spreadIcon("between", "x")).toBe(between?.icon);
+    const down = alignmentGroupFor(
+      "justify-content",
+      JUSTIFY,
+      COLUMN
+    )?.options.find(option => option.value === "space-between");
+    expect(spreadIcon("between", "y")).toBe(down?.icon);
   });
 });

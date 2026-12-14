@@ -482,6 +482,12 @@ describe("the collection control", () => {
     ]);
   });
 
+  it("asks for the collection's name where the admin shows it, never its slug", () => {
+    expect(TYPE_SLUG_NOTE).toBe(
+      "Couldn't list the collections. Type the collection's name from its admin address, like “posts” in /admin/collections/posts, or reload the page to try again."
+    );
+  });
+
   it("falls back to typing the slug when the choices cannot be read", () => {
     // Refused, and answered without a list: neither says what may be chosen.
     for (const answer of [

@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { llmsFullTxt, llmsTxt } from "../llms-txt";
+import { llmsFullFile, llmsFullTxt, llmsTxt } from "../llms-txt";
 
 describe("llms.txt", () => {
   it("names the site, then lists each page under its type, in the order given", () => {
@@ -74,6 +74,37 @@ describe("llms.txt", () => {
     );
   });
 
+  it("writes each page's title as given, never reading it as markup again", async () => {
+    // A name already read from markup: `<Button>` is words here.
+    const title = "Using <Button>";
+    const file = llmsTxt({
+      name: "Acme",
+      entries: [
+        { section: "Pages", title, url: "https://acme.example/button" },
+      ],
+    });
+    expect(file).toContain("- [Using <Button>](https://acme.example/button)");
+    const full = await llmsFullTxt({
+      name: "Acme",
+      pages: [{ title, url: "https://acme.example/button", body: "Words." }],
+    });
+    expect(full).toContain("# Using <Button>\n\nSource:");
+  });
+
+  it("reads its pages one at a time from an async source, as each is built", async () => {
+    async function* pages() {
+      yield { title: "One", url: "https://acme.example/one", body: "First." };
+      yield { title: "Two", url: "https://acme.example/two", body: "Second." };
+    }
+    const file = await llmsFullTxt({ name: "Acme", pages: pages() });
+    expect(file).toContain(
+      "# One\n\nSource: https://acme.example/one\n\nFirst."
+    );
+    expect(file).toContain(
+      "# Two\n\nSource: https://acme.example/two\n\nSecond."
+    );
+  });
+
   it("links an address holding parentheses or spaces whole", () => {
     const file = llmsTxt({
       name: "Acme",
@@ -130,8 +161,8 @@ describe("what the site says to AI tools, and the whole site in one file", () =>
     );
   });
 
-  it("writes llms-full.txt as llms.txt's head, then every page's words under its title and address", () => {
-    const file = llmsFullTxt({
+  it("writes llms-full.txt as llms.txt's head, then every page's words under its title and address", async () => {
+    const file = await llmsFullTxt({
       name: "Acme",
       description: "Acme makes rockets.",
       intro: "Ask us anything.",
@@ -172,9 +203,9 @@ describe("what the site says to AI tools, and the whole site in one file", () =>
     );
   });
 
-  it("stops before a page that would take it past its size, and says so", () => {
+  it("stops before a page that would take it past its size, and says so", async () => {
     const body = `# Big\n\n${"word ".repeat(400)}\n`;
-    const file = llmsFullTxt({
+    const file = await llmsFullTxt({
       name: "Acme",
       maxBytes: 3000,
       listUrl: "https://acme.example/llms.txt",
@@ -194,5 +225,103 @@ describe("what the site says to AI tools, and the whole site in one file", () =>
           "The rest of the site's pages are listed in [llms.txt](https://acme.example/llms.txt)."
         )
     ).toBe(true);
+  });
+});
+
+describe("llms.txt's sections", () => {
+  it("writes the Optional section last, whatever its place, and the site's own sections after the pages', joining one of the same heading", () => {
+    const file = llmsTxt({
+      name: "Acme",
+      entries: [
+        {
+          section: "Optional",
+          title: "Old news",
+          url: "https://acme.example/old",
+        },
+        {
+          section: "Docs",
+          title: "Start",
+          url: "https://acme.example/docs/start",
+        },
+      ],
+      extraSections: [
+        {
+          heading: "Docs",
+          links: [
+            {
+              title: "API",
+              url: "https://acme.example/api",
+              notes: "Every endpoint",
+            },
+          ],
+        },
+        {
+          heading: "optional",
+          links: [{ title: "Changelog", url: "https://acme.example/changes" }],
+        },
+        {
+          heading: "Elsewhere",
+          links: [{ title: "Status", url: "https://status.acme.example/" }],
+        },
+      ],
+    });
+    expect(file).toBe(
+      [
+        "# Acme",
+        "",
+        "## Docs",
+        "",
+        "- [Start](https://acme.example/docs/start)",
+        "- [API](https://acme.example/api): Every endpoint",
+        "",
+        "## Elsewhere",
+        "",
+        "- [Status](https://status.acme.example/)",
+        "",
+        "## Optional",
+        "",
+        "- [Old news](https://acme.example/old)",
+        "- [Changelog](https://acme.example/changes)",
+        "",
+      ].join("\n")
+    );
+  });
+
+  it("names the folders with an llms.txt of their own, and a folder's file points to its own llms-full.txt", () => {
+    const site = llmsTxt({
+      name: "Acme",
+      folderFiles: [
+        { title: "Docs", url: "https://acme.example/docs/llms.txt" },
+      ],
+      entries: [],
+    });
+    expect(site).toContain(
+      "Parts of the site with an llms.txt of their own: [Docs](https://acme.example/docs/llms.txt)."
+    );
+    const folder = llmsTxt({
+      name: "Acme: Docs",
+      folder: true,
+      fullTxt: "https://acme.example/docs/llms-full.txt",
+      entries: [],
+    });
+    expect(folder).toContain(
+      "All of it in one file: [llms-full.txt](https://acme.example/docs/llms-full.txt)."
+    );
+  });
+});
+
+describe("llms-full.txt's size", () => {
+  it("says how many pages it holds, and whether it stopped short", async () => {
+    const pages = [1, 2, 3].map(n => ({
+      title: `Page ${n}`,
+      url: `https://acme.example/${n}`,
+      body: "Words. ".repeat(40),
+    }));
+    const whole = await llmsFullFile({ name: "Acme", pages });
+    expect(whole).toMatchObject({ written: 3, cut: false });
+    const cut = await llmsFullFile({ name: "Acme", pages, maxBytes: 600 });
+    expect(cut.cut).toBe(true);
+    expect(cut.written).toBeLessThan(3);
+    expect(cut.text.match(/^Source: /gm)?.length ?? 0).toBe(cut.written);
   });
 });

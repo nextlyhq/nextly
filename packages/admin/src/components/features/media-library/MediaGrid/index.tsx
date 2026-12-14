@@ -77,6 +77,7 @@ import type { Media } from "@admin/types/media";
 import type { MediaGridProps } from "@admin/types/ui/media-grid";
 
 import { MediaCard } from "../MediaCard";
+import { isOnFirstScreen } from "../MediaCard/MediaPicture";
 import { MediaLibrarySkeleton } from "../MediaLibrarySkeleton";
 
 /**
@@ -195,10 +196,12 @@ export function MediaGrid({
   // Success state: Render media grid with cards
   return (
     <div className={`${MEDIA_GRID_CLASSES} ${className}`.trim()}>
-      {media.map(item => (
+      {media.map((item, index) => (
         <MediaCard
           key={item.id}
           media={item}
+          // The first screen's pictures load at once; the rest lazily.
+          eager={isOnFirstScreen(index)}
           isSelected={selectedIds.has(item.id)}
           isCurrent={item.id === currentId}
           onSelectionChange={onSelectionChange}

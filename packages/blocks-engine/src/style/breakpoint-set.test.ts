@@ -13,7 +13,12 @@ import { describe, expect, it } from "vitest";
 
 import type { BreakpointSet } from "../document";
 
-import { authoredBreakpoints, inCascadeOrder } from "./breakpoint-set";
+import {
+  authoredBreakpoints,
+  breakpointsOrBuiltIn,
+  BUILT_IN_BREAKPOINTS,
+  inCascadeOrder,
+} from "./breakpoint-set";
 
 describe("the authored set", () => {
   it("strips a stored base row from both axes", () => {
@@ -66,5 +71,50 @@ describe("cascade order", () => {
     inCascadeOrder(defs);
 
     expect(defs.map(d => d.id)).toEqual(["a", "b"]);
+  });
+});
+
+describe("the built-in screen sizes", () => {
+  it("are Tablet at 1024 and Mobile at 640, with no container sizes", () => {
+    expect(BUILT_IN_BREAKPOINTS).toEqual({
+      viewport: [
+        { id: "tablet", label: "Tablet", maxWidth: 1024 },
+        { id: "mobile", label: "Mobile", maxWidth: 640 },
+      ],
+      container: [],
+    });
+  });
+
+  it("stand in only where a site states none, as the one shared object", () => {
+    // Identity, not equality: every surface answering for a site with none
+    // must be handed the same set, never a second spelling of it.
+    expect(breakpointsOrBuiltIn(undefined)).toBe(BUILT_IN_BREAKPOINTS);
+  });
+
+  it("never replace or merge into a set a site states", () => {
+    const own: BreakpointSet = {
+      viewport: [{ id: "phone", label: "Phone", maxWidth: 480 }],
+      container: [],
+    };
+    expect(breakpointsOrBuiltIn(own)).toBe(own);
+    // Stating an empty set is still the site's own answer.
+    const none: BreakpointSet = { viewport: [], container: [] };
+    expect(breakpointsOrBuiltIn(none)).toBe(none);
+    // A renderer's stated `null` is its "none" too, and is kept.
+    expect(breakpointsOrBuiltIn(null)).toBeNull();
+  });
+
+  it("cannot be changed by a caller holding them", () => {
+    expect(Object.isFrozen(BUILT_IN_BREAKPOINTS)).toBe(true);
+    expect(Object.isFrozen(BUILT_IN_BREAKPOINTS.viewport)).toBe(true);
+    expect(Object.isFrozen(BUILT_IN_BREAKPOINTS.viewport[0])).toBe(true);
+    expect(Object.isFrozen(BUILT_IN_BREAKPOINTS.container)).toBe(true);
+  });
+
+  it("are reachable from the package entry", async () => {
+    const entry = await import("../index");
+    expect(BUILT_IN_BREAKPOINTS).toBeDefined();
+    expect(entry.BUILT_IN_BREAKPOINTS).toBe(BUILT_IN_BREAKPOINTS);
+    expect(entry.breakpointsOrBuiltIn).toBe(breakpointsOrBuiltIn);
   });
 });

@@ -9,7 +9,7 @@
 import type { SiteTokenSet } from "@nextlyhq/blocks-engine";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import * as React from "react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { CssNamesContext } from "../css-names-context";
 import { ShadowControl } from "./shadow-control";
@@ -68,10 +68,29 @@ function layer(n: number): HTMLElement {
   return screen.getByRole("group", { name: `Layer ${n}` });
 }
 
+beforeAll(() => {
+  // The colour picker scrolls its list and captures the pointer; jsdom does
+  // neither.
+  const element = window.Element.prototype as unknown as Record<
+    string,
+    unknown
+  >;
+  element.scrollIntoView = function scrollIntoView(): void {};
+  element.hasPointerCapture = () => false;
+  element.releasePointerCapture = () => {};
+  // Radix measures its slider; jsdom has no ResizeObserver.
+  (window as unknown as Record<string, unknown>).ResizeObserver =
+    class ResizeObserver {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    };
+});
+
 describe("a layer's fields", () => {
   it.each([
-    ["X offset", "2", "2px 4px 12px rgba(0, 0, 0, 0.2)"],
-    ["Y offset", "-3", "0 -3px 12px rgba(0, 0, 0, 0.2)"],
+    ["Across", "2", "2px 4px 12px rgba(0, 0, 0, 0.2)"],
+    ["Down", "-3", "0 -3px 12px rgba(0, 0, 0, 0.2)"],
     ["Blur", "20", "0 4px 20px rgba(0, 0, 0, 0.2)"],
     ["Spread", "1", "0 4px 12px 1px rgba(0, 0, 0, 0.2)"],
   ])("%s writes the stored shadow", (label, typed, written) => {
@@ -84,7 +103,7 @@ describe("a layer's fields", () => {
   it("Colour writes the colour typed", () => {
     const onWrite = vi.fn();
     render(<Host initial={ONE} onWrite={onWrite} />);
-    const colour = within(layer(1)).getByLabelText("Colour");
+    const colour = within(layer(1)).getByLabelText("Color");
     fireEvent.change(colour, { target: { value: "#ff0000" } });
     fireEvent.keyDown(colour, { key: "Enter" });
     expect(onWrite).toHaveBeenLastCalledWith("0 4px 12px #ff0000");
@@ -93,7 +112,9 @@ describe("a layer's fields", () => {
   it("Inside draws the layer inside the box", () => {
     const onWrite = vi.fn();
     render(<Host initial={ONE} onWrite={onWrite} />);
-    fireEvent.click(within(layer(1)).getByRole("switch", { name: "Inside" }));
+    fireEvent.click(
+      within(layer(1)).getByRole("switch", { name: "Inside the block" })
+    );
     expect(onWrite).toHaveBeenLastCalledWith(`inset ${ONE}`);
   });
 
@@ -175,7 +196,7 @@ describe("Edit as CSS", () => {
     expect(onWrite).toHaveBeenLastCalledWith(typed);
     expect(
       within(layer(1))
-        .getByRole("switch", { name: "Inside" })
+        .getByRole("switch", { name: "Inside the block" })
         .getAttribute("aria-checked")
     ).toBe("true");
     expect(layer(2)).toBeDefined();
@@ -239,5 +260,219 @@ describe("what it writes", () => {
     expect(document.querySelector(".nx-css-names")?.textContent).toBe(
       "--site-shadow-card"
     );
+  });
+});
+
+describe("the sliders", () => {
+  /** A slider's thumb in the first layer, by its name. */
+  const thumb = (name: string): HTMLElement =>
+    within(layer(1)).getByRole("slider", { name });
+
+  it.each([
+    ["Across slider", "1px 4px 12px rgba(0, 0, 0, 0.2)"],
+    ["Down slider", "0 5px 12px rgba(0, 0, 0, 0.2)"],
+    ["Blur slider", "0 4px 13px rgba(0, 0, 0, 0.2)"],
+    ["Spread slider", "0 4px 12px 1px rgba(0, 0, 0, 0.2)"],
+  ])("%s moves its size's number and keeps its unit", (name, written) => {
+    const onWrite = vi.fn();
+    render(<Host initial={ONE} onWrite={onWrite} />);
+    fireEvent.keyDown(thumb(name), { key: "ArrowRight" });
+    expect(onWrite).toHaveBeenLastCalledWith(written);
+  });
+
+  it("moves a size in rem by a sixteenth, in rem", () => {
+    const onWrite = vi.fn();
+    render(<Host initial="0 0.25rem 1rem #000000" onWrite={onWrite} />);
+    fireEvent.keyDown(thumb("Down slider"), { key: "ArrowRight" });
+    expect(onWrite).toHaveBeenLastCalledWith("0 0.3125rem 1rem #000000");
+  });
+
+  it("draws a colour variable at an opacity, still through its variable", () => {
+    const onWrite = vi.fn();
+    render(
+      <Host initial="0 4px 12px var(--site-color-text)" onWrite={onWrite} />
+    );
+    const opacity = thumb("Opacity of layer 1's color");
+    expect(opacity.getAttribute("aria-valuetext")).toBe("100 percent");
+    fireEvent.keyDown(opacity, { key: "PageDown" });
+    expect(onWrite).toHaveBeenLastCalledWith(
+      "0 4px 12px color-mix(in srgb, var(--site-color-text) 90%, transparent)"
+    );
+  });
+
+  it("reads a stored opacity back onto its slider", () => {
+    render(
+      <Host initial="0 4px 12px color-mix(in srgb, var(--site-color-text) 10%, transparent)" />
+    );
+    expect(
+      thumb("Opacity of layer 1's color").getAttribute("aria-valuetext")
+    ).toBe("10 percent");
+  });
+
+  it("writes the colour whole again at 100%", () => {
+    const onWrite = vi.fn();
+    render(
+      <Host
+        initial="0 4px 12px color-mix(in srgb, #000000 95%, transparent)"
+        onWrite={onWrite}
+      />
+    );
+    fireEvent.keyDown(thumb("Opacity of layer 1's color"), { key: "End" });
+    expect(onWrite).toHaveBeenLastCalledWith("0 4px 12px #000000");
+  });
+
+  it("holds the opacity while the layer sets no colour", () => {
+    render(<Host initial="0 4px 12px" />);
+    expect(
+      thumb("Opacity of layer 1's color").getAttribute("data-disabled")
+    ).not.toBe(null);
+  });
+
+  it("keeps the layer's opacity when its colour is picked anew", () => {
+    const onWrite = vi.fn();
+    render(
+      <Host
+        initial="0 4px 12px color-mix(in srgb, #000000 10%, transparent)"
+        onWrite={onWrite}
+      />
+    );
+    const colour = within(layer(1)).getByLabelText("Color");
+    fireEvent.change(colour, { target: { value: "#ff0000" } });
+    fireEvent.keyDown(colour, { key: "Enter" });
+    expect(onWrite).toHaveBeenLastCalledWith(
+      "0 4px 12px color-mix(in srgb, #ff0000 10%, transparent)"
+    );
+  });
+});
+
+describe("a layer's Color, None and Not set", () => {
+  /** Opens the first layer's colour picker. */
+  const openPicker = (): HTMLElement => {
+    fireEvent.click(
+      within(layer(1)).getByRole("button", { name: /^Color for layer 1/ })
+    );
+    return screen.getByRole("listbox", { name: "Site colors" });
+  };
+
+  it("None stores no colour to draw, transparent", () => {
+    const onWrite = vi.fn();
+    render(<Host initial={ONE} onWrite={onWrite} />);
+    fireEvent.click(
+      within(openPicker()).getByRole("option", { name: "None (transparent)" })
+    );
+    expect(onWrite).toHaveBeenLastCalledWith("0 4px 12px transparent");
+  });
+
+  it("Not set stores no colour at all, so the layer takes the one it inherits", () => {
+    const onWrite = vi.fn();
+    render(<Host initial={ONE} onWrite={onWrite} />);
+    fireEvent.click(
+      within(openPicker()).getByRole("option", { name: /^Not set/ })
+    );
+    expect(onWrite).toHaveBeenLastCalledWith("0 4px 12px");
+  });
+
+  it("reads a stored colour at an opacity back from Edit as CSS", () => {
+    const onWrite = vi.fn();
+    render(<Host initial={ONE} onWrite={onWrite} />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit as CSS" }));
+    const typed =
+      "0 2px 6px color-mix(in srgb, var(--site-color-text) 10%, transparent)";
+    enter(screen.getByRole("textbox", { name: "Shadow as CSS" }), typed);
+    expect(onWrite).toHaveBeenLastCalledWith(typed);
+    expect(
+      within(layer(1))
+        .getByRole("slider", { name: "Opacity of layer 1's color" })
+        .getAttribute("aria-valuetext")
+    ).toBe("10 percent");
+  });
+});
+
+describe("the sliders, at their edges", () => {
+  const thumb = (name: string): HTMLElement =>
+    within(layer(1)).getByRole("slider", { name });
+
+  it("a key's step writes once and leaves no preview open or thumb held", () => {
+    const onPreview = vi.fn();
+    const onCommit = vi.fn();
+    render(
+      <ShadowControl
+        label="Shadow"
+        value={ONE}
+        tokens={TOKENS}
+        readOnly={false}
+        onCommit={onCommit}
+        onPreview={onPreview}
+      />
+    );
+    onPreview.mockClear();
+    fireEvent.keyDown(thumb("Blur slider"), { key: "ArrowRight" });
+    // Whatever a key's step says to the preview, it ends with none open.
+    const previews = onPreview.mock.calls.map(([css]) => css);
+    expect(previews.filter(css => css !== null)).toEqual([]);
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(onCommit).toHaveBeenLastCalledWith("0 4px 13px rgba(0, 0, 0, 0.2)");
+    // The thumb shows the stored size, not a held drag: a second step moves
+    // on from it.
+    fireEvent.keyDown(thumb("Blur slider"), { key: "ArrowRight" });
+    expect(onCommit).toHaveBeenLastCalledWith("0 4px 13px rgba(0, 0, 0, 0.2)");
+  });
+
+  it("shows a size typed beyond its usual reach, and steps from it by one", () => {
+    const onWrite = vi.fn();
+    render(<Host initial="0 4px 200px #000000" onWrite={onWrite} />);
+    const blur = thumb("Blur slider");
+    expect(blur.getAttribute("aria-valuetext")).toBe("200px");
+    fireEvent.keyDown(blur, { key: "ArrowLeft" });
+    expect(onWrite).toHaveBeenLastCalledWith("0 4px 199px #000000");
+  });
+
+  it("moves a size in REM, spelled in capitals, by a sixteenth", () => {
+    const onWrite = vi.fn();
+    render(<Host initial="0 0.25REM 1rem #000000" onWrite={onWrite} />);
+    fireEvent.keyDown(thumb("Down slider"), { key: "ArrowRight" });
+    expect(onWrite).toHaveBeenLastCalledWith("0 0.3125REM 1rem #000000");
+  });
+
+  it("steps a size typed beyond its reach back out after stepping it in", () => {
+    const onWrite = vi.fn();
+    render(<Host initial="0 4px 200px #000000" onWrite={onWrite} />);
+    fireEvent.keyDown(thumb("Blur slider"), { key: "ArrowLeft" });
+    expect(onWrite).toHaveBeenLastCalledWith("0 4px 199px #000000");
+    fireEvent.keyDown(thumb("Blur slider"), { key: "ArrowRight" });
+    expect(onWrite).toHaveBeenLastCalledWith("0 4px 200px #000000");
+  });
+
+  it("moves a negative size", () => {
+    const onWrite = vi.fn();
+    render(<Host initial="-2px 4px 12px #000000" onWrite={onWrite} />);
+    fireEvent.keyDown(thumb("Across slider"), { key: "ArrowRight" });
+    expect(onWrite).toHaveBeenLastCalledWith("-1px 4px 12px #000000");
+  });
+
+  it("holds a size in a unit with no reach, which keeps its number field", () => {
+    render(<Host initial="0 4px 2vh #000000" />);
+    expect(thumb("Blur slider").getAttribute("data-disabled")).not.toBe(null);
+    expect(thumb("Down slider").getAttribute("data-disabled")).toBe(null);
+  });
+
+  it("drops the opacity where the colour picked is None", () => {
+    const onWrite = vi.fn();
+    render(
+      <Host
+        initial="0 4px 12px color-mix(in srgb, #000000 10%, transparent)"
+        onWrite={onWrite}
+      />
+    );
+    fireEvent.click(
+      within(layer(1)).getByRole("button", { name: /^Color for layer 1/ })
+    );
+    fireEvent.click(
+      within(screen.getByRole("listbox", { name: "Site colors" })).getByRole(
+        "option",
+        { name: "None (transparent)" }
+      )
+    );
+    expect(onWrite).toHaveBeenLastCalledWith("0 4px 12px transparent");
   });
 });

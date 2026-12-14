@@ -28,8 +28,10 @@ const PLUGIN = `${API}/plugins/@nextlyhq/plugin-page-builder`;
 const STAMP = `${Date.now().toString(36)}${Math.round(Math.random() * 1e4)}`;
 const SET_TITLE = `Foursight ${STAMP}`;
 const SET_HEADER = `Set header ${STAMP}`;
-const HEADER_WORDS = `This page shows two headers: the site header (${SET_TITLE}) and a header block on the page.`;
-const FOOTER_WORDS = `This page shows two footers: the site footer (${SET_TITLE}) and a footer block on the page.`;
+const HEADER_WORDS =
+  "This page shows two headers: the site header and a header block on the page.";
+const FOOTER_WORDS =
+  "This page shows two footers: the site footer and a footer block on the page.";
 
 interface Seeded {
   ownBlocks: string;
@@ -175,7 +177,7 @@ async function seed(page: Page): Promise<Seeded> {
         status: "published",
       },
     }),
-    "creating the header & footer set"
+    "creating the header & footer"
   );
   previousDefault = before;
   await makeDefault(page, set);

@@ -20,7 +20,7 @@
  * export default defineConfig({
  *   storage: [
  *     localStorage({
- *       basePath: './public/uploads',
+ *       basePath: './.nextly/uploads',
  *       baseUrl: '/uploads',
  *       collections: { media: true }
  *     })
@@ -32,14 +32,18 @@
 import type { StoragePlugin } from "../types";
 
 import { LocalStorageAdapter } from "./local-adapter";
-import type { LocalStorageConfig } from "./local-types";
+import {
+  DEFAULT_LOCAL_UPLOADS_DIR,
+  LEGACY_LOCAL_UPLOADS_DIR,
+  type LocalStorageConfig,
+} from "./local-types";
 
 /**
  * Create a local disk storage plugin for Nextly.
  *
- * Files are stored on the local filesystem and served via Next.js
- * static file serving. Best for development — use cloud storage
- * (S3, Vercel Blob, Uploadthing) for production.
+ * Files are stored on the local filesystem, outside `public/`, and served
+ * by Nextly's uploads route. For one server with a disk that persists;
+ * serverless hosts need cloud storage (S3, Vercel Blob, Uploadthing).
  *
  * @param config - Local storage configuration
  * @returns A StoragePlugin that MediaStorage can register
@@ -55,10 +59,17 @@ export function localStorage(config: LocalStorageConfig): StoragePlugin {
     };
   }
 
-  const adapter = new LocalStorageAdapter({
-    basePath: config.basePath ?? "./public/uploads",
-    baseUrl: config.baseUrl ?? "/uploads",
-  });
+  // A folder given is used as given. Left out, the default folder outside
+  // `public/`, reading the one a site used before until its files move.
+  const adapter = new LocalStorageAdapter(
+    config.basePath === undefined
+      ? {
+          basePath: DEFAULT_LOCAL_UPLOADS_DIR,
+          baseUrl: config.baseUrl ?? "/uploads",
+          previousBasePath: LEGACY_LOCAL_UPLOADS_DIR,
+        }
+      : { basePath: config.basePath, baseUrl: config.baseUrl ?? "/uploads" }
+  );
 
   return {
     name: "local-storage",

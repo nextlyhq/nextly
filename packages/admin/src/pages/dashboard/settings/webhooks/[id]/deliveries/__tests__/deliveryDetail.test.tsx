@@ -87,6 +87,36 @@ describe("DeliveryDetailContent", () => {
     ).toBeTruthy();
   });
 
+  it("says why a delivery the site's environment kept from being sent was not sent, as no error", () => {
+    useDelivery.mockReturnValue({
+      data: {
+        ...DELIVERY,
+        status: "not-sent",
+        attemptCount: 0,
+        lastStatusCode: null,
+        lastLatencyMs: null,
+        lastError: "Not sent: webhooks are off on local sites",
+        nextAttemptAt: null,
+        lastResponseSnippet: null,
+        attempts: [],
+      },
+      isLoading: false,
+      isError: false,
+    });
+    render(<DeliveryDetailContent webhookId="wh_1" deliveryId="dlv_1" />);
+
+    expect(screen.getByText("Not sent")).toBeInTheDocument();
+    expect(screen.getByText("Reason")).toBeInTheDocument();
+    expect(
+      screen.getByText("Webhooks are off on local sites")
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Last error")).not.toBeInTheDocument();
+    // Nothing reads as waiting for an attempt that will not come.
+    expect(screen.getByText("None: it was not sent")).toBeInTheDocument();
+    expect(screen.getByText("None: it was not sent.")).toBeInTheDocument();
+    expect(screen.queryByText(/yet/)).not.toBeInTheDocument();
+  });
+
   it("scopes the attempt counter to the current cycle without hiding prior history", () => {
     // A redelivery resets attemptCount to 0 for the new cycle but keeps the
     // attempt history. The counter is labelled "this cycle" so 0 is not a

@@ -90,6 +90,13 @@ export interface PagesCollectionOptions {
   previewPath?: string;
 
   /**
+   * Where a published page is served on the site, as a `{field}` template:
+   * the address its canonical link and the sitemap name, and the one its
+   * address claims hold. Absent, the collection declares none.
+   */
+  publicAddress?: string;
+
+  /**
    * The viewport widths this collection's preview offers.
    *
    * Ignored without a `previewPath`, because there is no preview to offer them
@@ -125,7 +132,7 @@ export interface PagesCollectionOptions {
 export function pagesCollection(
   options: PagesCollectionOptions = {}
 ): CollectionConfig {
-  const { previewPath, breakpoints, validateLayout } = options;
+  const { previewPath, publicAddress, breakpoints, validateLayout } = options;
 
   return defineCollection({
     slug: PAGES_SLUG,
@@ -134,6 +141,11 @@ export function pagesCollection(
     // extends every content type, such as one adding SEO fields, reaches
     // them as it reaches the site's own collections.
     siteContent: true,
+    // Where its pages are served, declared as a site declares its own
+    // types': every reader of a page's address (its canonical link, the
+    // sitemap, the site-wide record of who holds each address) reads it the
+    // same way it reads a site's own collection.
+    ...(publicAddress === undefined ? {} : { publicAddress }),
     // A page's address may sit beneath another (`docs/getting-started`),
     // each part normalised as a one-part address is. A rule about the stored
     // value only, outside the schema, so an existing site migrates nothing
@@ -160,8 +172,7 @@ export function pagesCollection(
         label: "Header & footer",
         relationTo: LAYOUTS_SLUG,
         admin: {
-          description:
-            "Leave empty to use the site's default header & footer set.",
+          description: "Leave empty to use the site's default header & footer.",
           hidden: true,
         },
         // A function, so it is no part of the stored schema: adding it changes

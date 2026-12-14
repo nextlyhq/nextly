@@ -36,7 +36,10 @@ describe("a library tile", () => {
     render(<MediaCard media={media()} />);
     const image = screen.getByRole("img", { name: "Coastline at dusk" });
 
-    expect(image).toHaveAttribute("src", "/uploads/thumb_coast.jpg");
+    expect(image).toHaveAttribute(
+      "src",
+      "/admin/api/media/file/uploads/thumb_coast.jpg"
+    );
     // Fitted, not filled: a fitted thumbnail and an older square one both
     // show whole inside the tile's square.
     expect(image).toHaveClass("object-contain", "h-full", "w-full");

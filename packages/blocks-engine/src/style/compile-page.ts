@@ -110,7 +110,14 @@ import {
 } from "./node-class";
 import { OVERLAY_PREFIX, OVERLAY_RESET } from "./overlay";
 import { paddingPresetStyles } from "./padding-preset";
-import { partRouting } from "./part-routing";
+import {
+  layoutRoutesOf,
+  layoutRoutingFor,
+  partRouting,
+  routedFlowChildren,
+  routedSelectors,
+  routingFor,
+} from "./part-routing";
 import { type CssRule, serializeRules } from "./serialize";
 import { SITE_TEXT_ROOT } from "./site-text";
 import type { StyleTraceEntry } from "./style-trace";
@@ -384,6 +391,9 @@ export function compilePageCss(
             trace,
             mayFetchUrl,
             weightlessAnchor: defaultsAnchor,
+            // A part that lays out the children takes the type's own
+            // arranging too, so its own look's Row reaches them.
+            routing: layoutRoutingFor(routing, type),
             linksNarrowing: typeLinksNarrowing(containers, type),
           }
         )
@@ -504,13 +514,22 @@ export function compilePageCss(
     // The type AND the marker, so the marker alone switches the gap off.
     const container = `${typeClass}.${CHILD_GAP_CLASS}`;
     flowGaps.set(type, flow.declarations);
+    // A part that takes the root's `display` holds the blocks it lays out
+    // (an Accordion item's body), so their space is written there too; the
+    // root's own children stay spaced as they were.
+    const routes = layoutRoutesOf(routing, type);
+    const laidOut = routedFlowChildren(container, "", routes);
+    const spacedIn = routedSelectors(typeClass, "", routes);
     rules.push(
       {
-        selector: `${defaultsAnchor} :where(${container} ${FLOW_CHILDREN})`,
+        selector: `${defaultsAnchor} :where(${[
+          `${container} ${FLOW_CHILDREN}`,
+          ...laidOut,
+        ].join(", ")})`,
         declarations: flow.declarations,
       },
       {
-        selector: `${defaultsAnchor} :where(${typeClass})`,
+        selector: `${defaultsAnchor} :where(${[typeClass, ...spacedIn].join(", ")})`,
         declarations: spaced.declarations,
       },
       // A block whose own default lays it out as flex or grid spaces its
@@ -524,7 +543,8 @@ export function compilePageCss(
         contexts,
         defaultsAnchor,
         tokenPrefix,
-        stateSelectorsOfCompile
+        stateSelectorsOfCompile,
+        routes
       )
     );
   }
@@ -534,10 +554,17 @@ export function compilePageCss(
   // class times every container type. Read from the same bounded node walk
   // and the same per-node cap the class list on an element is built from.
   const classWearers = new Map<string, Set<string>>();
+  // And every type each class is worn by, so a part that lays out its own
+  // block's children takes a class's layout only where that block wears it.
+  const classTypes = new Map<string, Set<string>>();
   for (const { node } of nodes) {
-    if (!flowGaps.has(node.type) || !Array.isArray(node.classes)) continue;
+    if (!Array.isArray(node.classes)) continue;
     for (const id of node.classes.slice(0, MAX_CLASSES_PER_NODE)) {
       if (typeof id !== "string") continue;
+      const types = classTypes.get(id) ?? new Set<string>();
+      types.add(node.type);
+      classTypes.set(id, types);
+      if (!flowGaps.has(node.type)) continue;
       const wearers = classWearers.get(id) ?? new Set<string>();
       wearers.add(node.type);
       classWearers.set(id, wearers);
@@ -730,7 +757,13 @@ export function compilePageCss(
           previewStates,
           trace,
           mayFetchUrl,
-          routing,
+          routing: routingFor(
+            routing,
+            // A look reaches its own block type alone.
+            isLook(cls) && typeof cls.blockType === "string"
+              ? new Set([cls.blockType])
+              : (classTypes.get(cls.id) ?? new Set<string>())
+          ),
           linksNarrowing: classLinksNarrowing(
             containers,
             cls.id,
@@ -754,7 +787,8 @@ export function compilePageCss(
           contexts,
           defaultsAnchor,
           tokenPrefix,
-          stateSelectorsOfCompile
+          stateSelectorsOfCompile,
+          layoutRoutesOf(routing, type)
         )
       );
     }
@@ -824,7 +858,7 @@ export function compilePageCss(
           trace,
           mayFetchUrl,
           previewStates,
-          routing,
+          routing: routingFor(routing, new Set([node.type])),
           linksNarrowing: nodeLinksNarrowing(containers, node.id),
         }
       ),
@@ -852,7 +886,8 @@ export function compilePageCss(
         flowGaps.has(node.type) ? contexts : [],
         defaultsAnchor,
         tokenPrefix,
-        stateSelectorsOfCompile
+        stateSelectorsOfCompile,
+        layoutRoutesOf(routing, node.type)
       ),
     ];
     // Held out of the sheet when the node can be pruned at read time. Serialized on its own, so
@@ -1213,7 +1248,7 @@ function starredLookRules(
           previewStates: about.previewStates,
           trace: about.trace,
           mayFetchUrl: about.mayFetchUrl,
-          routing: about.routing,
+          routing: routingFor(about.routing, new Set([type])),
           linksNarrowing: typeLinksNarrowing(about.containers, type),
         }
       ),
@@ -1244,6 +1279,7 @@ function starredLayoutRules(
     about.contexts,
     about.defaultsAnchor,
     about.tokenPrefix,
-    about.stateSelectors
+    about.stateSelectors,
+    layoutRoutesOf(about.routing, type)
   );
 }

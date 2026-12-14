@@ -22,38 +22,41 @@ import { containerRootTag } from "@nextlyhq/blocks-react";
 import { Switch } from "@nextlyhq/ui";
 import * as React from "react";
 
-import type { EditorState } from "../editor-state";
 import type { BuilderOp } from "../op-vocabulary";
+import type { EditorState } from "../store/editor-state";
 
 import { BUILT_IN_WRITES } from "./code-hints";
 import { CssHint } from "./css-hint";
 
 /**
- * The containers the mark is offered on, and whether each may render a link
- * (an `<a>` root while linked).
+ * The containers the mark is offered on. Each draws its root as the tag its
+ * author picks, a linked one too, whose link is drawn inside it.
  */
-const MARKABLE: Readonly<Record<string, { linkable: boolean }>> = {
-  "core/section": { linkable: false },
-  "core/box": { linkable: true },
-  "core/card": { linkable: true },
-  "core/columns": { linkable: false },
-  "core/column": { linkable: false },
-  "core/accordion": { linkable: false },
-  "core/gallery": { linkable: false },
-};
+const MARKABLE: ReadonlySet<string> = new Set([
+  "core/section",
+  "core/box",
+  "core/card",
+  "core/columns",
+  "core/column",
+  "core/accordion",
+  "core/gallery",
+  // The two containers that draw what a query or an entry holds: a
+  // Collection list on the tag its author picks, an Entry content on a div.
+  "core/collection-loop",
+  "core/entry-content",
+]);
 
 /** The tags Google reads `data-nosnippet` on that a container may render. */
 const READ_ON: ReadonlySet<string> = new Set(["section", "div"]);
 
 /** Whether the mark is offered on `node`: a container. */
 export function offersNeverQuote(node: Pick<BlockNode, "type">): boolean {
-  return Object.hasOwn(MARKABLE, node.type);
+  return MARKABLE.has(node.type);
 }
 
 /** Whether Google reads the mark on the element `node` renders as its root. */
 function readByGoogle(node: BlockNode): boolean {
-  const linkable = MARKABLE[node.type]?.linkable ?? false;
-  return READ_ON.has(containerRootTag(node.props, linkable));
+  return READ_ON.has(containerRootTag(node.props));
 }
 
 /**

@@ -27,15 +27,11 @@ const LIBRARIES = [
 
 /** Each library's card on the overview: its name and its one line. */
 const OVERVIEW_LINES: ReadonlyArray<readonly [string, string, string]> = [
-  [
-    "layouts",
-    "Header & footer",
-    'The header and footer around your pages. A site can have more than one set, for example "Main" and "Landing".',
-  ],
+  ["layouts", "Header & footer", "The header and footer around your pages."],
   [
     "patterns",
     "Saved sections",
-    "Ready-made parts of a page. Insert one, then change it freely. Changes stay on that page.",
+    "Ready-made parts of a page. Add one, then change it freely.",
   ],
   [
     "components",
@@ -89,17 +85,24 @@ test("sits right after Forms, and opens the overview and its panel", async ({
     page.getByRole("heading", { level: 1, name: "Page Builder" })
   ).toBeVisible();
 
-  // The overview's libraries, each with its count.
-  const library = page.getByRole("region", { name: "Library" });
-  for (const kind of ["patterns", "components", "layouts", "templates"]) {
+  // The overview's libraries, under Linked and Copies, each with its count.
+  const linked = page.getByRole("region", { name: "Linked" });
+  const copies = page.getByRole("region", { name: "Copies" });
+  for (const kind of ["components", "layouts", "templates"]) {
     await expect(
-      library
+      linked
         .getByTestId(`overview-library-${kind}`)
         .getByTestId("overview-library-count")
     ).toHaveText(/^\d+$/);
   }
+  await expect(
+    copies
+      .getByTestId("overview-library-patterns")
+      .getByTestId("overview-library-count")
+  ).toHaveText(/^\d+$/);
   // A super-admin may create in each, so each offers New.
-  await expect(library.getByRole("link", { name: /^New / })).toHaveCount(4);
+  await expect(linked.getByRole("link", { name: /^New / })).toHaveCount(3);
+  await expect(copies.getByRole("link", { name: /^New / })).toHaveCount(1);
   // The playground's Pages declare a Page Builder field.
   await expect(
     page
@@ -119,7 +122,7 @@ test("sits right after Forms, and opens the overview and its panel", async ({
   await expect(
     panel
       .getByRole("group", { name: "Checks" })
-      .getByRole("link", { name: /^Bindings to fix(: \d+.*)?$/ })
+      .getByRole("link", { name: /^Connected fields to fix(: \d+.*)?$/ })
   ).toBeVisible();
 });
 
@@ -127,13 +130,18 @@ test("names each library once, in the panel and on the overview", async ({
   page,
 }) => {
   await gotoAdmin(page, OVERVIEW);
-  const library = page.getByRole("region", { name: "Library" });
+  const families = [
+    page.getByRole("region", { name: "Linked" }),
+    page.getByRole("region", { name: "Copies" }),
+  ];
   for (const [kind, name, line] of OVERVIEW_LINES) {
-    const card = library.getByTestId(`overview-library-${kind}`);
+    const card = page.getByTestId(`overview-library-${kind}`);
     await expect(card.getByRole("link", { name, exact: true })).toBeVisible();
     await expect(card.locator("p")).toHaveText(line);
   }
-  await expect(library).not.toContainText(OLD_NAMES);
+  for (const family of families) {
+    await expect(family).not.toContainText(OLD_NAMES);
+  }
 
   const libraryGroup = page
     .getByTestId("sub-sidebar")
@@ -162,7 +170,7 @@ test("leaves the Plugins panel without the Page Builder's items", async ({
   await expect(panel.getByText("Plugins", { exact: true })).toBeVisible();
   // The control: the panel lists something besides its heading.
   await expect(panel.getByRole("link").first()).toBeVisible();
-  for (const label of [...LIBRARIES, "Bindings to fix"]) {
+  for (const label of [...LIBRARIES, "Connected fields to fix"]) {
     await expect(
       panel.getByRole("link", { name: new RegExp(`^${label}\\b`) })
     ).toHaveCount(0);

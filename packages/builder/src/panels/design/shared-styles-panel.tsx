@@ -50,6 +50,7 @@ import { Input } from "@nextlyhq/ui";
 import { Search } from "lucide-react";
 import * as React from "react";
 
+import { StyleGuideLooks } from "../../style-guide/style-guide-state";
 import {
   BLOCK_STYLE_WORDS,
   blockStyleActionsOf,
@@ -66,12 +67,18 @@ import {
   type SharedStyleRow,
 } from "../../styles/shared-style-library";
 
-import { lookKeyOf, type BlockLookGroup } from "./block-look-rows";
+import {
+  lookKeyOf,
+  sameLook,
+  SHARED_LOOK_TYPE,
+  type BlockLookGroup,
+} from "./block-look-rows";
 import { BlockLooksGroup } from "./block-looks-group";
 import { ShowMore, withOpenRow } from "./panel-actions";
 import {
   ReachChip,
   StyleRow,
+  type RowEditing,
   type TilePaint,
   usePaint,
 } from "./shared-style-row";
@@ -415,6 +422,9 @@ export function SharedStylesPanel({
 
   return (
     <div className="nx-vars nx-shared-styles" {...readOnlyMark(readOnly)}>
+      {/* The style guide's click on a block style or a shared style opens
+          it in the style editor, as its card's or its row's Edit does. */}
+      <StyleGuideLooks looks={looks} />
       <SearchBox
         ref={search}
         query={query}
@@ -511,6 +521,7 @@ export function SharedStylesPanel({
                 paint={paint}
                 open={openId === row.id}
                 onOpenChange={openedOrClosed(setOpenId, row.id)}
+                editing={rowEditing(looks, row.id, blockStyles, setIssue)}
               />
             ))}
           </StyleList>
@@ -523,6 +534,37 @@ export function SharedStylesPanel({
       </div>
     </div>
   );
+}
+
+/** Why a shared style can't be copied: the tab offers no class write. */
+const SHARED_STYLE_COPY_HELD = "Shared styles can't be copied here.";
+
+/**
+ * How a shared style row opens its style in the style editor, and makes a
+ * copy of it through the one copy every style's menu makes; nothing while
+ * the host offers no style editor, so the row opens its details as before.
+ */
+function rowEditing(
+  looks: PanelLookEditing | undefined,
+  id: string,
+  actions: BlockStyleActions | undefined,
+  setIssue: (issue: Issue | null) => void
+): RowEditing | undefined {
+  if (looks === undefined) return undefined;
+  const key = { id, blockType: SHARED_LOOK_TYPE };
+  return {
+    onEdit: () => looks.onEdit(key),
+    editing: sameLook(key, looks.editing),
+    ...(actions === undefined
+      ? { held: SHARED_STYLE_COPY_HELD }
+      : {
+          onDuplicate: () => {
+            void actions.duplicate(id).then(made => {
+              if (!made.ok) setIssue({ id, reason: made.reason });
+            });
+          },
+        }),
+  };
 }
 
 /** A row's name: the one it is being renamed to while that is stored. */

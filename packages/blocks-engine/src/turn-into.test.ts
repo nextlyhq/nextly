@@ -55,6 +55,7 @@ const DEFINITIONS: ReadonlyMap<string, AnyBlockDefinition> = new Map(
       editor: { label: "Words" },
       props: { words: { type: "text" }, note: { type: "text" } },
       supports: { color: true, typography: true },
+      mayBeDisabled: true,
       converters: {
         "test/title": TO_TITLE,
         "test/passage": TO_PASSAGE,
@@ -103,6 +104,7 @@ const DEFINITIONS: ReadonlyMap<string, AnyBlockDefinition> = new Map(
       editor: { label: "Passage" },
       props: { passage: { type: "richText" } },
       supports: { color: true, typography: true, spacing: true },
+      mayBeDisabled: true,
     }),
     definition({
       name: "test/framed",
@@ -199,6 +201,24 @@ describe("planTurnInto", () => {
     });
     // The passage takes both, so every style stays.
     expect(planned(WORDS, "test/passage").op.node.styles).toEqual(WORDS.styles);
+  });
+
+  it("keeps the Disabled state only on a block that may be disabled", () => {
+    const disabled: BlockNode = {
+      ...WORDS,
+      styles: {
+        base: { desktop: { color: "#c00" } },
+        disabled: { desktop: { color: "#777" } },
+      },
+    };
+    // The title can't be disabled: its Disabled values would never match,
+    // and saving would refuse them.
+    expect(planned(disabled, "test/title").op.node.styles).toEqual({
+      base: { desktop: { color: "#c00" } },
+    });
+    expect(planned(disabled, "test/passage").op.node.styles).toEqual(
+      disabled.styles
+    );
   });
 
   it("keeps a binding where the new prop shows the same kind of value", () => {

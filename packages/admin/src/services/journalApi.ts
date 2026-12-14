@@ -1,9 +1,16 @@
-// F10 PR 5 — admin-side wire types + API client for the journal endpoint.
-// Mirrors the server-side `JournalRowApi` shape from
-// `packages/nextly/src/domains/schema/journal/read-journal.ts`.
+/**
+ * The schema journal's read, `GET /api/schema/journal`, for the Schema
+ * changes page under Builders: the recent schema changes, newest first, a
+ * page at a time. Mirrors the route's answer
+ * (`packages/nextly/src/api/schema-journal.ts`, its rows from
+ * `domains/schema/journal/read-journal.ts`).
+ *
+ * @module services/journalApi
+ */
 
 import { protectedApi } from "@admin/lib/api/protectedApi";
 
+/** What a change was to: a collection, a Single, a field group, or all. */
 export type JournalScope =
   | { kind: "collection"; slug: string }
   | { kind: "single"; slug: string }
@@ -11,19 +18,29 @@ export type JournalScope =
   | { kind: "global"; slug?: string }
   | { kind: "fresh-push" };
 
-export interface JournalSummary {
-  added: number;
-  removed: number;
-  renamed: number;
-  changed: number;
+/** Which way a change came: a Schema Builder save, code, or `db:sync`. */
+export type JournalEvent = "ui_save" | "dev_push" | "db_sync";
+
+/**
+ * Who made a change: a person, or an API key by its maker. `standing` is what
+ * the read of users found: the person (`name` null where they set none), no
+ * one by that id (`deleted`), or nothing, the read having failed (`unknown`).
+ */
+export interface JournalAppliedBy {
+  kind: "person" | "apiKey";
+  name: string | null;
+  standing: "found" | "deleted" | "unknown";
 }
 
 export interface JournalRow {
   id: string;
   source: "ui" | "code";
-  status: "in_progress" | "success" | "failed" | "aborted";
+  event: JournalEvent;
+  /** `interrupted`: still open past the bound System health reads it as running for. */
+  status: "in_progress" | "interrupted" | "success" | "failed" | "aborted";
   scope: JournalScope | null;
-  summary: JournalSummary | null;
+  /** Null where no request made the change, and on rows from before people were recorded. */
+  appliedBy: JournalAppliedBy | null;
   startedAt: string;
   endedAt: string | null;
   durationMs: number | null;
@@ -36,16 +53,15 @@ export interface JournalListResponse {
   hasMore: boolean;
 }
 
-export interface ListJournalParams {
+interface ListJournalParams {
   limit?: number;
+  /** Only changes started before this instant (ISO 8601): the next page. */
   before?: string;
 }
 
 export const journalApi = {
-  // The schema-journal handler emits a cursor-style
-  // `{ rows, hasMore }` body — respondList would need synthetic
-  // total/page/totalPages this query never produces — so we type the
-  // fetcher generic with the bare JournalListResponse shape.
+  // A cursor read answers `{ rows, hasMore }`: it has no total or page count
+  // for the list envelope to carry.
   list: (params: ListJournalParams = {}): Promise<JournalListResponse> => {
     const search = new URLSearchParams();
     if (params.limit !== undefined) search.set("limit", String(params.limit));

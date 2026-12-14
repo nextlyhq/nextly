@@ -213,8 +213,9 @@ function row(page: Page, title: string) {
 }
 
 /** Add's tile for a component. */
+/** A component's tile in Add, named by its title and the Linked mark it draws. */
 function tile(page: Page, title: string) {
-  return page.getByRole("option", { name: title, exact: true });
+  return page.getByRole("option", { name: `${title}, Linked`, exact: true });
 }
 
 async function selectHeading(page: Page): Promise<void> {

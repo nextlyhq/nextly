@@ -12,6 +12,8 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { SAVED_SECTION_SIZES } from "../saved-section-sizes";
+import { PATTERN_GRANULARITIES } from "../library-contract";
 import { pageBuilder } from "../plugin";
 
 import { LAYOUT_AREAS } from "./areas";
@@ -169,6 +171,20 @@ describe("a Layout points at real components", () => {
       fieldsOf(layoutsCollection()).map(field => field.name)
     ).not.toContain("header");
   });
+
+  it("draws the rows as a Header picker and a Footer picker, named Header & footer, never Areas", () => {
+    // The stored rows stay as above; only the form's control changes.
+    const field = areasField() as
+      | (DeclaredField & {
+          label?: string;
+          admin?: { component?: string };
+        })
+      | undefined;
+    expect(field?.label).toBe("Header & footer");
+    expect(field?.admin?.component).toBe(
+      "@nextlyhq/plugin-page-builder/admin#LayoutAreasField"
+    );
+  });
 });
 
 describe("the area vocabulary is declared once", () => {
@@ -224,7 +240,7 @@ describe("a Layout fills each area once", () => {
         ],
         { data: {}, req: {} }
       )
-    ).toBe("Two rows both fill the header area");
+    ).toBe("The header is chosen twice");
   });
 
   it("accepts one row per area", () => {
@@ -263,6 +279,33 @@ describe("a published pattern can always be classified", () => {
     // indistinguishable from one whose author simply has not answered.
     expect(named(fieldsOf(patternsCollection()), "granularity")?.required).toBe(
       true
+    );
+  });
+
+  it("keeps every stored size valid, each named as the save dialog names it, never by its stored value", () => {
+    const field = named(fieldsOf(patternsCollection()), "granularity") as
+      | (DeclaredField & {
+          options?: { value?: string; label?: string }[];
+          admin?: { component?: string };
+        })
+      | undefined;
+    // All four stored values stay options, so a stored page saves unchanged.
+    expect(field?.options?.map(option => option.value)).toEqual([
+      ...PATTERN_GRANULARITIES,
+    ]);
+    expect(field?.options?.map(option => option.label)).toEqual(
+      PATTERN_GRANULARITIES.map(value => SAVED_SECTION_SIZES[value].label)
+    );
+    expect(field?.options?.map(option => option.label)).toEqual([
+      "One block",
+      "A few blocks",
+      "A full-width band",
+      "A whole page",
+    ]);
+    // The form's control offers the dialog's three, and a stored page only
+    // to the row holding it.
+    expect(field?.admin?.component).toBe(
+      "@nextlyhq/plugin-page-builder/admin#SavedSectionSizeField"
     );
   });
 });

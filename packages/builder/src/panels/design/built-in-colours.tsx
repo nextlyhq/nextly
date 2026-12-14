@@ -19,7 +19,7 @@
  * @module built-in-colours
  */
 import { tokenIdentity, type SiteTokenSet } from "@nextlyhq/blocks-engine";
-import { Checkbox, Label } from "@nextlyhq/ui";
+import { Label, Switch } from "@nextlyhq/ui";
 import * as React from "react";
 
 import { hiddenColours } from "./colour-usage";
@@ -27,8 +27,8 @@ import { usageState, type VariablesAccess } from "./variable-usage";
 import { useVariableUsage } from "./variable-usage-view";
 
 /** The setting's label and hint, word for word. */
-const LABEL = "Show built-in colours";
-const HINT = "Hidden colours still work where core blocks use them";
+const LABEL = "Show built-in colors";
+const HINT = "Hidden colors still work where core blocks use them";
 
 /** No colour hidden. */
 const NONE: ReadonlySet<string> = new Set();
@@ -137,7 +137,8 @@ export function useHiddenReadAgain(
 }
 
 /**
- * The checkbox that ends the Colours tab, with its hint. A site setting:
+ * The switch at the Colours tab's foot, with its hint: a switch, since the
+ * setting takes effect at once rather than with a later save. A site setting:
  * the change goes to the site's variables, for every author, and is saved
  * at once by the commit it is handed.
  */
@@ -155,13 +156,16 @@ export function BuiltInColoursSetting({
   return (
     <div className="nx-built-in-colours">
       <div className="nx-built-in-colours__line">
-        <Checkbox
+        <Switch
           id={id}
+          // A target at least 24 by 24, as a checkbox's is: the track itself
+          // is under 19px tall.
+          className="relative before:absolute before:left-1/2 before:top-1/2 before:h-6 before:w-8 before:-translate-x-1/2 before:-translate-y-1/2 before:content-['']"
           checked={builtInColoursShown(tokens)}
           disabled={readOnly}
           aria-describedby={`${id}-hint`}
           onCheckedChange={checked =>
-            onChange(withBuiltInColoursShown(tokens, checked === true))
+            onChange(withBuiltInColoursShown(tokens, checked))
           }
         />
         <Label htmlFor={id} className="nx-built-in-colours__label">

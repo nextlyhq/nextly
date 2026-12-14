@@ -51,7 +51,7 @@ const PLACE_LABEL: Readonly<Record<string, string>> = {
   pages: "Page",
   components: "Component",
   patterns: "Saved section",
-  layouts: "Header & footer set",
+  layouts: "Header & footer",
   entries: "Entry",
   singles: "Single",
 };
@@ -129,18 +129,20 @@ function BindingsTable({
   return (
     <div className="overflow-x-auto rounded-lg border border-border bg-card">
       <table className="w-full border-collapse text-sm">
-        <caption className="sr-only">Bindings to fix</caption>
+        <caption className="sr-only">Connected fields to fix</caption>
         <thead>
           <tr className="border-b border-border text-left">
-            {["Document", "Block", "Bound to", "What changed"].map(heading => (
-              <th
-                key={heading}
-                scope="col"
-                className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-foreground"
-              >
-                {heading}
-              </th>
-            ))}
+            {["Document", "Block", "Connected to", "What changed"].map(
+              heading => (
+                <th
+                  key={heading}
+                  scope="col"
+                  className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-foreground"
+                >
+                  {heading}
+                </th>
+              )
+            )}
             <th scope="col" className="px-4 py-3">
               <span className="sr-only">Open</span>
             </th>
@@ -205,11 +207,11 @@ function AllFit(): JSX.Element {
   return (
     <div className="rounded-lg border border-border bg-card px-6 py-16 text-center">
       <p className="text-base font-medium text-foreground">
-        Every binding fits its field.
+        Every connected field fits.
       </p>
       <p className="mt-1 text-sm text-muted-foreground">
-        When a field, a Single or a block changes so a binding no longer fits,
-        it shows up here.
+        When a field, a Single or a block changes so a connection no longer
+        fits, it shows up here.
       </p>
     </div>
   );
@@ -224,11 +226,11 @@ function NotCheckedYet({ checking }: { checking: boolean }): JSX.Element {
   return (
     <div className="rounded-lg border border-border bg-card px-6 py-16 text-center">
       <p className="text-base font-medium text-foreground">
-        {checking ? "Checking every binding…" : "Not checked yet."}
+        {checking ? "Checking every connected field…" : "Not checked yet."}
       </p>
       <p className="mt-1 text-sm text-muted-foreground">
-        Any binding that no longer fits its field shows up here as soon as the
-        check finds it.
+        Any connection that no longer fits its field shows up here as soon as
+        the check finds it.
       </p>
     </div>
   );
@@ -280,7 +282,7 @@ function ReportBody({
       <Tabs value={place} onValueChange={onPlace}>
         {/* Scrolling sideways on a narrow screen, where every place's tab
             together is wider than the report. */}
-        <TabsList aria-label="Show bindings in" scrollable>
+        <TabsList aria-label="Show connected fields in" scrollable>
           <TabsTrigger value="all">
             All
             <span className="ml-1.5 text-muted-foreground">
@@ -351,18 +353,18 @@ export function BindingsToFixPage(): JSX.Element {
   }, [page, lastPage]);
   return (
     <div className="min-h-[calc(100vh-4rem)] w-full max-w-full px-4 py-6 @sm/content:px-6 @sm/content:py-8 @2xl/content:px-8">
-      <PageBuilderBreadcrumb page="Bindings to fix" />
+      <PageBuilderBreadcrumb page="Connected fields to fix" />
       <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
         <div>
           <h1 className="text-xl font-semibold tracking-tight">
-            Bindings to fix
+            Connected fields to fix
           </h1>
           <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-            A field, a Single or a block changed after these were bound, so none
-            of them shows what it reads: visitors see its fallback, the block’s
-            own value or nothing, as each row says, on the published page or in
-            a draft not yet published. Open one to bind it to another field or
-            unbind it.
+            A field, a Single or a block changed after these were connected, so
+            none of them shows what it reads: visitors see its fallback, the
+            block’s own value or nothing, as each row says, on the published
+            page or in a draft not yet published. Open one to connect it to
+            another field or disconnect it.
           </p>
         </div>
         {meta === undefined ? null : (

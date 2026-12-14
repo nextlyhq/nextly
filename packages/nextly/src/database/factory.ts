@@ -100,6 +100,7 @@ function mergedAdapterConfig(
       max: settings.DB_POOL_MAX,
       min: settings.DB_POOL_MIN,
       idleTimeoutMs: settings.DB_POOL_IDLE_TIMEOUT,
+      connectionTimeoutMs: settings.DB_POOL_CONNECTION_TIMEOUT,
     }),
     queryTimeout: overEnvDefaults(
       { value: (explicit as { queryTimeout?: number }).queryTimeout },
@@ -289,11 +290,20 @@ export async function createAdapterFromEnv(
    * `db.postgres.schema` is the first: it comes from `nextly.config.ts`, not
    * from an env var, and the adapter is the thing that has to apply it.
    */
-  options?: { schema?: string; readOnly?: boolean }
+  options?: {
+    schema?: string;
+    readOnly?: boolean;
+    /**
+     * Pool settings a start asks for, each winning over its `DB_POOL_*`
+     * variable, as the Proxy's start in a serverless function does.
+     */
+    pool?: BaseAdapterConfig["pool"];
+  }
 ): Promise<DrizzleAdapter> {
   return createAdapter({
     ...(options?.schema !== undefined ? { schema: options.schema } : {}),
     ...(options?.readOnly === true ? { readOnly: true } : {}),
+    ...(options?.pool !== undefined ? { pool: options.pool } : {}),
   });
 }
 

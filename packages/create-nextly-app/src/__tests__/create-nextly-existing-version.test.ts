@@ -45,10 +45,9 @@ vi.mock("@clack/prompts", () => ({
   text: vi.fn(),
   confirm: vi.fn(async () => true),
 }));
-vi.mock("@nextlyhq/telemetry", () => ({
-  capture: vi.fn(),
-  classifyError: () => "unknown",
-}));
+vi.mock("@nextlyhq/telemetry", async () =>
+  (await import("./clack-recorder")).telemetry()
+);
 vi.mock("../utils/detect", async importOriginal => ({
   ...(await importOriginal<typeof import("../utils/detect")>()),
   detectProject: vi.fn(async () => ({
@@ -253,4 +252,33 @@ describe("an existing app with no Nextly package", () => {
       expect.anything(),
     ]);
   });
+
+  // `--host` reaches an existing app through the plan's answers, as `--db`
+  // does: on Vercel with PostgreSQL the app gets @vercel/functions, so the
+  // adapter can keep a function alive until its idle connections close.
+  it.each([
+    ["vercel", true],
+    ["server", false],
+  ] as const)(
+    "with --host %s and PostgreSQL, adds @vercel/functions: %s",
+    async (host, added) => {
+      vi.stubEnv("DATABASE_URL", "");
+      await withPackageJson();
+
+      await createNextly({
+        cwd: app,
+        defaults: true,
+        // No connection string: a placeholder goes to .env, untested.
+        planAnswers: { host, db: "postgres" },
+      });
+
+      const adds = installs().map(([, args]) => args as string[]);
+      // The run reached the install of Nextly's packages either way.
+      expect(adds.flat()).toContain(`nextly@${release}`);
+      expect(
+        adds.some(args => args.some(a => a.startsWith("@vercel/functions@")))
+      ).toBe(added);
+      vi.unstubAllEnvs();
+    }
+  );
 });

@@ -61,7 +61,7 @@ interface DrawnCard {
   top: number;
   width: number;
   height: number;
-  /** Its content's height, unstretched by its row (`contentHeights`). */
+  /** Its content's height, unstretched by its row (`drawnCards`). */
   natural: number;
   /** The empty room under its body's content while unstretched: none for a card fitted to it. */
   slack: number;
@@ -139,8 +139,13 @@ async function areaWidth(page: Page): Promise<number> {
 async function drawnCards(page: Page, held?: Layout): Promise<DrawnCard[]> {
   const layout = held ?? (await readLayout(page));
   const sizes = new Map(layout.placements.map(p => [p.id, p]));
-  const boxes = await page.locator(CELLS).evaluateAll(cells =>
-    cells.map(cell => {
+  // Each cell's box and its content's height in one script, so no frame is painted between
+  // them: a card whose answer changes between two reads (Team activity takes in this file's own
+  // layout writes as they are recorded) would be measured at one height and its content at
+  // another.
+  const boxes = await page.locator(CELLS).evaluateAll(cells => {
+    const elements = cells as HTMLElement[];
+    const drawn = elements.map(cell => {
       const box = cell.getBoundingClientRect();
       return {
         placementId: cell.getAttribute("data-placement-id") ?? "",
@@ -151,46 +156,18 @@ async function drawnCards(page: Page, held?: Layout): Promise<DrawnCard[]> {
         overflow: cell.scrollWidth - cell.clientWidth,
         overflowDown: cell.scrollHeight - cell.clientHeight,
       };
-    })
-  );
-  const natural = await contentHeights(page);
-  return boxes
-    .filter(box => box.width > 0 && box.height > 0)
-    .map(box => {
-      const stored = sizes.get(box.placementId);
-      if (stored === undefined) {
-        throw new Error(`no stored placement ${box.placementId}`);
-      }
-      return {
-        ...box,
-        natural: natural.get(box.placementId)?.height ?? 0,
-        slack: natural.get(box.placementId)?.slack ?? 0,
-        widgetId: stored.widgetId,
-        w: stored.w,
-        h: stored.h,
-      };
     });
-}
-
-/**
- * Each drawn cell's content height, by placement: the height it takes when it is not stretched
- * to its row (`align-self: start`), and the empty room left under its body's content then, which
- * a card drawn at a stored height rather than its content's would show. Measured with every cell
- * so and then put back in one go, so no frame is painted between.
- */
-async function contentHeights(
-  page: Page
-): Promise<Map<string, { height: number; slack: number }>> {
-  const pairs = await page.locator(CELLS).evaluateAll(cells => {
-    const elements = cells as HTMLElement[];
+    // The height each takes when it is not stretched to its row (`align-self: start`), and the
+    // empty room left under its body's content then, which a card drawn at a stored height
+    // rather than its content's would show. Every cell so, then put back in one go.
     const before = elements.map(cell => cell.style.alignSelf);
     for (const cell of elements) cell.style.alignSelf = "start";
-    const measured = elements.map(cell => {
+    const natural = elements.map(cell => {
       const body = cell.querySelector<HTMLElement>(
         '[data-testid="widget-card-body"]'
       );
-      // A wrapper laid out as if absent (`display: contents`) has no box of its own: its children
-      // are read in its place.
+      // A wrapper laid out as if absent (`display: contents`) has no box of its own: its
+      // children are read in its place.
       const boxed = (element: Element): Element[] =>
         getComputedStyle(element).display === "contents"
           ? [...element.children].flatMap(boxed)
@@ -202,17 +179,31 @@ async function contentHeights(
         body === null || bottoms.length === 0
           ? 0
           : body.getBoundingClientRect().bottom - Math.max(...bottoms);
-      return [
-        cell.getAttribute("data-placement-id") ?? "",
-        { height: cell.getBoundingClientRect().height, slack },
-      ] as const;
+      return { natural: cell.getBoundingClientRect().height, slack };
     });
     elements.forEach((cell, index) => {
       cell.style.alignSelf = before[index] ?? "";
     });
-    return measured;
+    return drawn.map((box, index) => ({
+      ...box,
+      natural: natural[index]?.natural ?? 0,
+      slack: natural[index]?.slack ?? 0,
+    }));
   });
-  return new Map(pairs);
+  return boxes
+    .filter(box => box.width > 0 && box.height > 0)
+    .map(box => {
+      const stored = sizes.get(box.placementId);
+      if (stored === undefined) {
+        throw new Error(`no stored placement ${box.placementId}`);
+      }
+      return {
+        ...box,
+        widgetId: stored.widgetId,
+        w: stored.w,
+        h: stored.h,
+      };
+    });
 }
 
 /** The columns a card of `w` spans on a dashboard `area` wide, as the bands state them. */

@@ -15,7 +15,14 @@
 import type { DOMAttributes, JSX, ReactNode } from "react";
 import { useId } from "react";
 
+import { ChevronDown } from "@admin/components/icons";
 import { cn } from "@admin/lib/utils";
+
+/** A section an author can fold: whether it is open, and how to change it. */
+export interface PanelSectionFold {
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+}
 
 export function PanelSection({
   title,
@@ -24,6 +31,7 @@ export function PanelSection({
   focusTarget,
   flush = false,
   containedEvents,
+  fold,
   children,
 }: {
   title: string;
@@ -56,9 +64,16 @@ export function PanelSection({
     DOMAttributes<HTMLElement>,
     "onSubmit" | "onReset" | "onClickCapture" | "onKeyDownCapture"
   >;
+  /**
+   * Makes the heading a button that folds the section to its heading alone
+   * and opens it again, as the caller keeps it. Absent, the section is always
+   * open.
+   */
+  fold?: PanelSectionFold;
   children: ReactNode;
 }): JSX.Element {
   const headingId = useId();
+  const bodyId = useId();
   const focusable =
     focusTarget === undefined ? {} : { tabIndex: -1, [focusTarget]: "" };
   return (
@@ -81,13 +96,42 @@ export function PanelSection({
       <h3
         id={headingId}
         className={cn(
-          "mb-2.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground",
+          "text-xs font-semibold uppercase tracking-wider text-muted-foreground",
+          // A folded section is its heading alone, with no space under it.
+          fold?.open === false ? "mb-0" : "mb-2.5",
           titleHidden && "sr-only"
         )}
       >
-        {title}
+        {fold === undefined ? (
+          title
+        ) : (
+          // The heading's own words name the button, and its state says
+          // whether the section is open, as a disclosure does.
+          <button
+            type="button"
+            aria-expanded={fold.open}
+            aria-controls={bodyId}
+            onClick={() => fold.onOpenChange(!fold.open)}
+            className="flex w-full items-center justify-between gap-2 rounded-sm text-left uppercase focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {title}
+            <ChevronDown
+              aria-hidden="true"
+              className={cn(
+                "h-3.5 w-3.5 shrink-0 transition-transform",
+                !fold.open && "-rotate-90"
+              )}
+            />
+          </button>
+        )}
       </h3>
-      {collapsesWhenEmpty ? (
+      {fold !== undefined ? (
+        // Folded, the heading stands alone; the body stays mounted, so what
+        // it holds is kept, and leaves the reading order while hidden.
+        <div id={bodyId} hidden={!fold.open}>
+          {children}
+        </div>
+      ) : collapsesWhenEmpty ? (
         <div data-panel-section-body="">{children}</div>
       ) : (
         children

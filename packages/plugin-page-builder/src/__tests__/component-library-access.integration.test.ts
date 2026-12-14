@@ -119,7 +119,9 @@ describe.each(getConfiguredTestDialects())(
     beforeAll(async () => {
       t = await createTestNextly({
         ...(dialect === "sqlite" ? {} : { dialect }),
-        plugins: [pageBuilder()],
+        // A site drawing its header and footer in code: its library holds
+        // only the components the cases make, no starter header or footer.
+        plugins: [pageBuilder({ siteHeaderFooter: "code" })],
       });
       const direct = t.nextly as unknown as Direct;
 

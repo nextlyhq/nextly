@@ -5,6 +5,7 @@ import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
 import { useState, type JSX } from "react";
 
 import { QUERY_GC_TIME, QUERY_STALE_TIME } from "@admin/constants/query";
+import { setAdminQueryClient } from "@admin/lib/api/admin-query-client";
 import { shouldRetryMutation } from "@admin/lib/api/mutation-retry";
 import { shouldRetryQuery } from "@admin/lib/api/query-retry";
 
@@ -93,7 +94,7 @@ export function QueryProvider({
     // The first thing the admin does in the browser: its startup request, so
     // what every screen asks for first is on its way before any screen asks.
     beginAdminStartup();
-    return new QueryClient({
+    const client = new QueryClient({
       defaultOptions: {
         queries: {
           staleTime: QUERY_STALE_TIME,
@@ -107,7 +108,15 @@ export function QueryProvider({
         },
       },
     });
+    return client;
   });
+  // Readable outside React too, so a route's first read, started as the route
+  // is preloaded, fills the same cache its screen then reads. Registered here,
+  // from the client React keeps, and not inside the initializer: in Strict
+  // Mode React calls an initializer twice and keeps the first result, so the
+  // initializer's last call would register a client no screen reads. During
+  // render, so it is in place before any child resolves a route.
+  setAdminQueryClient(queryClient);
 
   return (
     <QueryClientProvider client={queryClient}>

@@ -122,7 +122,7 @@ async function seed(api: APIRequestContext): Promise<Seeded> {
         status: "published",
       },
     }),
-    "creating the header & footer set"
+    "creating the header & footer"
   );
   const sections = SECTION_TITLES.map((_, i) => `s${i + 1}`);
   const pageId = await idOf(
@@ -233,10 +233,18 @@ for (const width of [1280, 1440]) {
         expect(pageSpill).toBeLessThanOrEqual(0);
       }
 
-      // "Open in builder" is wholly on screen once scrolled to vertically.
+      // "Open in builder" is wholly on screen once scrolled to vertically:
+      // to the window's middle, so a sub-pixel position at its edge is not
+      // read as cut off. Scrolled to again until it is: the picture above it
+      // grows to the page's own height as the page's images and fonts arrive,
+      // which can move the button after a scroll made while they loaded.
       const button = openInBuilder(page);
-      await button.scrollIntoViewIfNeeded();
-      await expect(button).toBeInViewport({ ratio: 1 });
+      await expect(async () => {
+        await button.evaluate(element =>
+          element.scrollIntoView({ block: "center" })
+        );
+        await expect(button).toBeInViewport({ ratio: 1, timeout: 1_000 });
+      }).toPass({ timeout: 15_000 });
       expect(await rightOf(button)).toBeLessThanOrEqual(Math.round(column) + 1);
       // Where the panel stands beside the fields, nothing of the card runs
       // under it; where it floats over them it is the panel's to cover.
@@ -396,7 +404,7 @@ test("a new post the form's rules refuse stays on the form, with the errors show
     .getByRole("textbox", { name: "Title", exact: true });
   // The form's own refusal, naming the field.
   await expect(page.getByText("Please fix the following errors")).toBeVisible();
-  await expect(page.getByText("This field is required").first()).toBeVisible();
+  await expect(page.getByText("Title is required.").first()).toBeVisible();
   await expect(title).toHaveValue("");
   await expect(page).toHaveURL(/\/admin\/collections\/posts\/create$/);
   // Still the form, still offering the way in.

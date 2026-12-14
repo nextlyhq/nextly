@@ -139,7 +139,7 @@ describe("turnIntoOffers", () => {
   it("says a binding the new block cannot show is removed", () => {
     const bound = text({ bindings: { text: { $bind: "title" } } });
     const [toRichText, toHeading] = turnIntoOffers(page(bound), "t1");
-    expect(toRichText?.note).toBe("Its bound field is removed");
+    expect(toRichText?.note).toBe("Its connected field is removed");
     // A Heading shows the field's words, so its binding moves with it.
     expect(toHeading?.note).toBe("Bold and links are removed");
   });

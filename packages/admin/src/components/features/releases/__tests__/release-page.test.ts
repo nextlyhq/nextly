@@ -37,10 +37,17 @@ describe("releaseWhenLine", () => {
     expect(line.time?.scheduled?.zone).toBe("America/New_York");
   });
 
-  it("says a stopped release was due, and a draft is not scheduled", () => {
+  it("says a stopped release was due, or is due where its time is still ahead, and a draft is not scheduled", () => {
+    // Stopped early, before its time: that time is still to come.
     expect(releaseWhenLine({ ...base, state: "blocked" }, KARACHI).lead).toBe(
-      "Was due"
+      "Due"
     );
+    expect(
+      releaseWhenLine(
+        { ...base, state: "blocked", scheduledAt: "2026-10-13T14:00:00.000Z" },
+        KARACHI
+      ).lead
+    ).toBe("Was due");
     expect(releaseWhenLine({ ...base, state: "draft" }, KARACHI)).toEqual({
       lead: "Not scheduled yet",
       time: null,
@@ -114,6 +121,33 @@ describe("readinessHeadline", () => {
       tone: "stopped",
       detail: "1 needs a fix. Once fixed, schedule it again.",
     });
+  });
+
+  it("says an overdue release missed its time, and what can be done", () => {
+    expect(
+      readinessHeadline({ state: "scheduled" }, 2, READY, "overdue")
+    ).toMatchObject({
+      tone: "stopped",
+      lead: "This release missed its time and hasn't gone live.",
+      detail: "Publish it now, or reschedule it.",
+    });
+    expect(
+      readinessHeadline(
+        { state: "scheduled" },
+        2,
+        { ...READY, hard: [finding("m1")] },
+        "overdue"
+      )
+    ).toMatchObject({
+      tone: "stopped",
+      detail: "1 needs a fix. Once fixed, publish it now or reschedule it.",
+    });
+  });
+
+  it("reads a scheduled release not yet due as its readiness alone", () => {
+    expect(
+      readinessHeadline({ state: "scheduled" }, 2, READY, "scheduled")
+    ).toMatchObject({ tone: "ready", lead: "All 2 ready." });
   });
 });
 

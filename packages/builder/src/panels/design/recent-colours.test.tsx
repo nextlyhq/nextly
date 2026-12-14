@@ -8,7 +8,12 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import * as React from "react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { RecentColoursStore, useRecentColours } from "./recent-colours";
+import {
+  RecentColoursStore,
+  rememberColour,
+  useRecentChoices,
+  useRecentColours,
+} from "./recent-colours";
 import type { PreferenceStore } from "../../shell-state";
 
 afterEach(cleanup);
@@ -117,5 +122,66 @@ describe("Recent colours", () => {
     const { result } = renderHook(() => useRecentColours());
     act(() => result.current[1]("#123456"));
     expect(result.current[0]).toEqual([]);
+  });
+});
+
+describe("Recent choices, the site's colours among them", () => {
+  it("remembers a site colour as the variable, so it stays connected", () => {
+    const store = memory();
+    const { result } = renderHook(() => useRecentChoices(), {
+      wrapper: withStore(store),
+    });
+    act(() => rememberColour(store, "#ff0000"));
+    act(() => rememberColour(store, { $token: "color.brand" }));
+    act(() => rememberColour(store, { $token: "color.accent" }));
+    expect(result.current).toEqual([
+      { $token: "color.accent" },
+      { $token: "color.brand" },
+      "#ff0000",
+    ]);
+  });
+
+  it("keeps eight in all, site colours and raw ones together, each once", () => {
+    const store = memory();
+    const { result } = renderHook(() => useRecentChoices(), {
+      wrapper: withStore(store),
+    });
+    for (let index = 0; index < 6; index += 1) {
+      act(() => rememberColour(store, `#00000${index}`));
+    }
+    act(() => rememberColour(store, { $token: "color.a" }));
+    act(() => rememberColour(store, { $token: "color.b" }));
+    act(() => rememberColour(store, { $token: "color.c" }));
+    act(() => rememberColour(store, { $token: "color.a" }));
+    expect(result.current).toHaveLength(8);
+    expect(result.current.slice(0, 3)).toEqual([
+      { $token: "color.a" },
+      { $token: "color.c" },
+      { $token: "color.b" },
+    ]);
+  });
+
+  it("reads back the list a reload left in the store", () => {
+    const store = memory('["variable:color.brand","#00ff00"]');
+    const { result } = renderHook(() => useRecentChoices(), {
+      wrapper: withStore(store),
+    });
+    expect(result.current).toEqual([{ $token: "color.brand" }, "#00ff00"]);
+  });
+
+  it("leaves a site colour out where only a raw colour can be held", () => {
+    const store = memory('["variable:color.brand","#00ff00"]');
+    const { result } = renderHook(() => useRecentColours(), {
+      wrapper: withStore(store),
+    });
+    expect(result.current[0]).toEqual(["#00ff00"]);
+  });
+
+  it("reads nothing but a colour or a variable from the store", () => {
+    const store = memory('["variable:","var(--x)","currentcolor","#123"]');
+    const { result } = renderHook(() => useRecentChoices(), {
+      wrapper: withStore(store),
+    });
+    expect(result.current).toEqual(["#123"]);
   });
 });

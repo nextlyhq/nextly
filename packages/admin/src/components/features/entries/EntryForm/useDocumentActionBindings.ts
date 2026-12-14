@@ -25,6 +25,7 @@ import {
 } from "react";
 
 import { useDocumentHistory } from "@admin/components/features/versions/document-history-context";
+import { REVIEW_REREADING } from "@admin/hooks/queries/useReviewState";
 import type { RestoreOutcome } from "@admin/hooks/useAutosaveRecovery";
 import { useCan } from "@admin/hooks/useCan";
 import { useLocalization } from "@admin/hooks/useLocalization";
@@ -42,6 +43,7 @@ import {
   type ActionRecovery,
   type ContributedAction,
 } from "./DocumentActionBar";
+import { useCopyIdAction } from "./DocumentIdCopy";
 import { effectiveEntryStatus, everPublishedOnRecord } from "./entry-address";
 import type {
   DeleteOutcome,
@@ -61,6 +63,7 @@ type BuiltInActionId =
   | "save"
   | "publish"
   | "duplicate"
+  | "copy-id"
   | "view-api"
   | "discard-draft"
   | "discard-changes"
@@ -100,6 +103,17 @@ export type DocumentActionOverrides = Partial<
 
 /** A handler whose work is stored, and which says how that went. */
 type StoringHandler = () => void | Promise<DocumentActionOutcome>;
+
+/**
+ * Publish's handler, handed the steps that run right before the language on
+ * screen goes live (`StoreReadiness.beforeGoingLive`). A handler that defers
+ * them (`publishDefersGoingLive`) runs them itself, right before it publishes
+ * the language on screen, and never where it publishes nothing; any other
+ * finds them run already.
+ */
+type PublishHandler = (
+  goingLive: GoingLive
+) => void | Promise<DocumentActionOutcome>;
 
 /**
  * The storing handlers an editor's actions run: one per intent, every one
@@ -205,6 +219,13 @@ export interface DocumentActionBindingsInput {
    */
   actionOverrides?: DocumentActionOverrides;
   /**
+   * The question Unpublish asks, in a plugin's words for this document, in
+   * place of the admin's own; absent, the admin asks its own.
+   */
+  unpublishQuestion?:
+    | { readonly title: string; readonly text: string }
+    | undefined;
+  /**
    * The form's current values, unsaved edits included, which a contributed
    * action is told when it is chosen.
    */
@@ -219,7 +240,13 @@ export interface DocumentActionBindingsInput {
   onSaveDraft?: StoringHandler;
   /** Publish — `handleSubmit('publish')`. Used in create mode and when
    *  promoting a draft to published. */
-  onPublish?: StoringHandler;
+  onPublish?: PublishHandler;
+  /**
+   * Whether `onPublish` runs the going-live steps itself, right before it
+   * publishes the language on screen: a Publish that may store the work and
+   * ask what goes live instead, where those steps are not asked.
+   */
+  publishDefersGoingLive?: boolean;
   /** Save changes — `handleSubmit('save-changes')`. Used when editing a
    *  published entry on a NON-drafts collection; submits dirty fields with
    *  status="published" so the lifecycle stays the same. */
@@ -480,6 +507,20 @@ export type BeforeDocumentAction = (
   store: StoreReadiness
 ) => void | Promise<void>;
 
+/**
+ * @experimental A step run right before the work goes live, given the store
+ * it runs before (see `StoreReadiness.beforeGoingLive`). Throwing refuses the
+ * action with the error's message; an `AbortError` cancels it.
+ */
+export type GoingLiveStep = (store: StoreReadiness) => void | Promise<void>;
+
+/**
+ * Runs the going-live steps a store's handlers gave, as the store runs its
+ * handlers: what the action comes to where one refused or cancelled it, or
+ * null to go ahead, with nothing awaited between its answer and the write.
+ */
+export type GoingLive = () => Promise<DocumentActionOutcome | null>;
+
 /** What a before-action handler may ask of the store it runs before. */
 export interface StoreReadiness {
   /**
@@ -502,6 +543,20 @@ export interface StoreReadiness {
    * @experimental
    */
   checkBeforeWrite(check: () => boolean): void;
+  /**
+   * Gives the store a step to run right before the language on screen goes
+   * live, and only then: after every handler where the action publishes it
+   * at once, and inside a Publish that first stores the work and decides,
+   * right before it publishes, so the step judges what is stored. A Publish
+   * that stores the work and asks what goes live instead runs no step: the
+   * question of what goes live is asked there. Steps run in the order given,
+   * each with a store of its own run, whose `checkBeforeWrite` checks are
+   * made right before the write; one finding the work changed runs every
+   * step again.
+   *
+   * @experimental
+   */
+  beforeGoingLive(step: GoingLiveStep): void;
 }
 
 const CANCELLED: DocumentActionOutcome = {
@@ -635,6 +690,7 @@ export function useDocumentActionBindings({
   onSubmit,
   onSaveDraft,
   onPublish,
+  publishDefersGoingLive = false,
   onSaveChanges,
   onSaveWorkingDraft,
   onUnpublish,
@@ -658,6 +714,8 @@ export function useDocumentActionBindings({
   // document in this language.
   const gate = useStoringGate(storingScope(collectionSlug, entry, locale));
   const { storing } = gate;
+  // "Copy ID" in the title's menu: the panel button's own copy.
+  const copyId = useCopyIdAction(entry?.id);
 
   const unpublishConfirmation = useActionConfirmation(
     () => stored(onUnpublish),
@@ -775,9 +833,11 @@ export function useDocumentActionBindings({
     runSave,
     onSubmit,
     onPublish,
+    publishDefersGoingLive,
     storing,
     onDuplicate,
     onViewApi,
+    onCopyId: copyId,
     discardDraft: offeredIf(showDiscardDraft, discardDraftConfirmation.request),
     onCancel: leavingDeliberately(onCancel, leaveWithoutWarning),
     unpublish: offeredIf(
@@ -1144,6 +1204,15 @@ function runAction(
       message: reason,
     });
   }
+  // A step or Publish waiting on the review state's re-read runs nothing,
+  // from a shortcut or a plugin's view as from its own control.
+  if (action.busy === true) {
+    return Promise.resolve({
+      ok: false,
+      reason: "busy",
+      message: REVIEW_REREADING,
+    });
+  }
   // The built-in performer when this id is still the built-in action; a
   // contribution that took the id runs its own control, which says nothing
   // back beyond having run.
@@ -1283,10 +1352,12 @@ function builtInPerformers(host: {
   hasStatus: boolean;
   runSave: StoringHandler | undefined;
   onSubmit: (() => Promise<SubmitOutcome>) | undefined;
-  onPublish: StoringHandler | undefined;
+  onPublish: PublishHandler | undefined;
+  publishDefersGoingLive: boolean;
   storing: StoringGate["storing"];
   onDuplicate: (() => void) | undefined;
   onViewApi: (() => void) | undefined;
+  onCopyId: () => void;
   discardDraft: (() => Promise<DocumentActionOutcome>) | undefined;
   onCancel: (() => void) | undefined;
   unpublish: (() => Promise<DocumentActionOutcome>) | undefined;
@@ -1316,9 +1387,12 @@ function builtInPerformers(host: {
       "publish",
       onPublish === undefined
         ? undefined
-        : storing("publish", () => stored(onPublish)),
+        : storing("publish", goingLive => stored(() => onPublish(goingLive)), {
+            defersGoingLive: host.publishDefersGoingLive,
+          }),
     ],
     ["duplicate", doneAfter(host.onDuplicate)],
+    ["copy-id", doneAfter(host.onCopyId)],
     ["view-api", doneAfter(host.onViewApi)],
     ["discard-draft", host.discardDraft],
     ["discard-changes", doneAfter(host.onCancel)],
@@ -1386,6 +1460,8 @@ export function refusalReasons({
       publish: writeReason ?? invalidReason,
       // Duplicating WRITES a new document, so it is withheld too.
       duplicate: writeReason,
+      // Copying the id reads it, as viewing the API response does.
+      "copy-id": undefined,
       "view-api": undefined,
       "discard-draft": writeReason,
       "discard-changes": busyReason,

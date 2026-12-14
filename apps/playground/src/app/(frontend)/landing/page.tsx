@@ -5,7 +5,7 @@
  * one: there is exactly one landing page and its address is fixed, so nothing
  * about it is looked up by slug.
  *
- * What it adds beside `(frontend)/page.tsx` is a publish lifecycle, which is
+ * What it adds beside the Homepage Single (`lib/homepage-single.ts`) is a publish lifecycle, which is
  * what makes it the route where draft preview is demonstrable — the home page
  * has no Draft/Published split, so it has no pending state to show a reviewer.
  *
@@ -14,6 +14,7 @@
 import { createBlockResolver } from "@nextlyhq/blocks-react";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 import { createSinglePage } from "@nextlyhq/blocks-react/next";
+import { pageBuilderLayouts } from "@nextlyhq/plugin-page-builder";
 import { previewSingleDraftGate } from "nextly/runtime";
 
 import {
@@ -48,6 +49,11 @@ const { SinglePage, generateMetadata } = createSinglePage({
   blocks: createBlockResolver(coreBlocks),
   styleContext: SITE_STYLE_CONTEXT,
   siteStyles: SITE_STYLES,
+  // Drawn inside the site's default header and footer, as every page is. A
+  // Single has no picker of its own: it follows the default, and draws as
+  // before while the site has none. Read through the same reader as the
+  // Single, so the default comes from the same instance.
+  layouts: pageBuilderLayouts({ nextly: siteReader }),
   metadata: singleMetadata,
 });
 

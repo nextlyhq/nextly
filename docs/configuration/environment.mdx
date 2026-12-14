@@ -55,19 +55,21 @@ Source: `packages/nextly/src/shared/lib/env.ts`.
 | `DB_POOL_MAX`                | No                                                                        | See below    | Max connections in the pool. Min: 1.                                                                                                                                                                                                           |
 | `DB_POOL_MIN`                | No                                                                        | `0`          | Min connections the pool keeps open however long they are idle. Min: 0. The pool does not open connections ahead of demand to reach it.                                                                                                        |
 | `DB_POOL_IDLE_TIMEOUT`       | No                                                                        | See below    | Idle connection timeout in milliseconds. Min: 1000.                                                                                                                                                                                            |
+| `DB_POOL_CONNECTION_TIMEOUT` | No                                                                        | See below    | How long a request waits for a free connection, and a new connection gets to open, in milliseconds. Min: 1000.                                                                                                                                 |
 | `DB_QUERY_TIMEOUT`           | No                                                                        | `15000`      | Query timeout in milliseconds. Min: 1000.                                                                                                                                                                                                      |
 | `DB_HEALTHCHECK_INTERVAL_MS` | No                                                                        | `30000`      | Health-check interval in milliseconds. Min: 1000.                                                                                                                                                                                              |
 | `DB_SNAKE_CASE`              | No                                                                        | `false`      | Use `snake_case` for database column names instead of `camelCase`.                                                                                                                                                                             |
 
-Unset, the pool settings come from the adapter. `DB_POOL_MAX`, `DB_POOL_MIN` and `DB_POOL_IDLE_TIMEOUT` each replace only their own setting, and a `pool` passed to the adapter in code replaces them:
+Unset, the pool settings come from the adapter. `DB_POOL_MAX`, `DB_POOL_MIN`, `DB_POOL_IDLE_TIMEOUT` and `DB_POOL_CONNECTION_TIMEOUT` each replace only their own setting, and a `pool` passed to the adapter in code replaces them:
 
-| Where the app runs                            | Pool max                        | Pool min | Idle timeout              |
-| --------------------------------------------- | ------------------------------- | -------- | ------------------------- |
-| A server, PostgreSQL                          | `10` (`5` on Neon and Supabase) | `0`      | `30000` (`10000` on Neon) |
-| A server, MySQL                               | `10`                            | `0`      | `30000`                   |
-| Vercel (`VERCEL` is set), PostgreSQL or MySQL | `3`                             | `0`      | `5000`                    |
+| Where the app runs                            | Pool max                        | Pool min | Idle timeout              | Wait for a connection     |
+| --------------------------------------------- | ------------------------------- | -------- | ------------------------- | ------------------------- |
+| A server, PostgreSQL                          | `10` (`5` on Neon and Supabase) | `0`      | `30000` (`10000` on Neon) | `15000` (`20000` on Neon) |
+| A server, MySQL                               | `10`                            | `0`      | `30000`                   | `15000`                   |
+| Vercel (`VERCEL` is set), PostgreSQL or MySQL | `3`                             | `0`      | `5000`                    | `5000` (`20000` on Neon)  |
+| `next build`, anywhere                        | as where it runs                | `0`      | as where it runs          | `45000`                   |
 
-On Vercel a suspended function instance keeps the connections it holds open, so the pool is small and closes idle connections quickly. See [Database connections on Vercel](/docs/guides/deployment#database-connections-on-vercel).
+On Vercel a suspended function instance keeps the connections it holds open, so the pool is small and closes idle connections quickly. During `next build` many pages prerender at once on that pool, so a read waits longer for a connection there. See [Database connections on Vercel](/docs/guides/deployment#database-connections-on-vercel).
 
 ### Connection-string formats
 
@@ -86,9 +88,10 @@ DATABASE_URL=file:./dev.db
 
 ## Runtime
 
-| Variable   | Required | Default       | Description                                                                                        |
-| ---------- | -------- | ------------- | -------------------------------------------------------------------------------------------------- |
-| `NODE_ENV` | No       | `development` | Runtime environment: `development`, `production`, or `test`. Affects production-only checks below. |
+| Variable    | Required | Default       | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ----------- | -------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NODE_ENV`  | No       | `development` | Runtime environment: `development`, `production`, or `test`. Affects production-only checks below. `next dev` and `next start` set it; a script run outside Next.js leaves it unset unless you set it. Unset, the validated settings read `development`, but a start applies schema changes to existing tables only when the variable itself is `development`: unset or `test`, a start still creates a table that is missing, and changes no table already there, so a changed definition stays pending until `nextly migrate`.              |
+| `NEXTLY_AI` | No       | —             | `@experimental` Set to `off` to turn AI off where the site is deployed. Read once at start, and wins over the config's `ai` setting: no config value turns AI back on, nor does anything in the admin. AI's settings are kept. A site whose config lists a plugin that provides AI, such as `@nextlyhq/ai`, still starts while it's set, with that plugin quiet, as is any plugin that needs AI: none of their start-up or request code runs, and their settings and data are kept. The start's log names the variable and each quiet plugin. |
 
 ---
 
@@ -221,23 +224,23 @@ reason.
 
 ## Storage (per-adapter)
 
-The default storage backend is **local disk** under `./public/uploads/`. No env vars are needed for default storage.
+The default storage backend is **local disk** under `./.nextly/uploads/`. No env vars are needed for default storage.
 
 Cloud adapters are opt-in. The variables below are read **by the adapter packages**, not by the central env schema, so they only need to exist when you actually configure that adapter in `nextly.config.ts`. Nothing else (env-validation, etc.) checks for them.
 
 ### S3 / S3-compatible — `@nextlyhq/storage-s3`
 
-Works with AWS S3, Cloudflare R2, MinIO, and DigitalOcean Spaces. The plugin accepts these values directly; the env-var names below are the conventional ones used in our examples (and what your `nextly.config.ts` typically references with `process.env.X`).
+Works with Amazon S3 and S3-compatible services (Cloudflare R2, DigitalOcean Spaces, Supabase Storage, self-hosted servers). The plugin accepts these values directly; the env-var names below are the conventional ones used in our examples (and what your `nextly.config.ts` typically references with `process.env.X`).
 
-| Variable                | Required  | Description                                                                |
-| ----------------------- | --------- | -------------------------------------------------------------------------- |
-| `S3_BUCKET`             | Yes       | Bucket name.                                                               |
-| `AWS_REGION`            | Yes       | AWS region (e.g. `us-east-1`). Use `auto` for Cloudflare R2.               |
-| `AWS_ACCESS_KEY_ID`     | Yes       | Access key ID.                                                             |
-| `AWS_SECRET_ACCESS_KEY` | Yes       | Secret access key.                                                         |
-| `S3_ENDPOINT`           | Sometimes | Custom endpoint URL. Required for R2 and MinIO.                            |
-| `S3_PUBLIC_URL`         | No        | Public URL prefix (e.g. `https://pub-xxxx.r2.dev` for R2 or a CDN domain). |
-| `S3_FORCE_PATH_STYLE`   | No        | Set `true` for MinIO and other path-style providers.                       |
+| Variable                | Required  | Description                                                            |
+| ----------------------- | --------- | ---------------------------------------------------------------------- |
+| `S3_BUCKET`             | Yes       | Bucket name.                                                           |
+| `S3_REGION`             | Yes       | Region (e.g. `us-east-1`). Use `auto` for Cloudflare R2.               |
+| `AWS_ACCESS_KEY_ID`     | Yes       | Access key ID.                                                         |
+| `AWS_SECRET_ACCESS_KEY` | Yes       | Secret access key.                                                     |
+| `S3_ENDPOINT`           | Sometimes | Custom endpoint URL. Required for R2 and self-hosted servers.          |
+| `S3_PUBLIC_URL`         | Sometimes | Public URL prefix. Required for R2 and self-hosted servers.            |
+| `S3_FORCE_PATH_STYLE`   | No        | Set `true` for path-style providers, such as most self-hosted servers. |
 
 ```typescript title="nextly.config.ts"
 import { s3Storage } from "@nextlyhq/storage-s3";
@@ -245,7 +248,7 @@ import { s3Storage } from "@nextlyhq/storage-s3";
 storage: [
   s3Storage({
     bucket: process.env.S3_BUCKET!,
-    region: process.env.AWS_REGION!,
+    region: process.env.S3_REGION!,
     accessKeyId: process.env.AWS_ACCESS_KEY_ID!,
     secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY!,
     endpoint: process.env.S3_ENDPOINT,
@@ -363,7 +366,9 @@ NEXT_PUBLIC_APP_URL=https://your-domain.com
 BLOB_READ_WRITE_TOKEN=vercel_blob_rw_xxxxxxxxxxxx
 ```
 
-### Development with S3-compatible storage (MinIO)
+### Development with a local S3 server
+
+The Nextly repository's `docker-compose.yml` runs a local S3-compatible server for development (`docker compose --profile with-s3 up -d s3 s3-init`). It listens on `localhost:9000` and creates a `nextly-media` bucket that anyone can read. These variables point the S3 adapter at it, and `S3_PUBLIC_URL` makes file URLs use the bucket's local address:
 
 ```bash
 # Database
@@ -374,13 +379,14 @@ DATABASE_URL=postgresql://postgres:postgres@localhost:5432/nextly_dev
 NEXTLY_SECRET=dev-secret-minimum-32-characters-long-replace-in-production
 NEXT_PUBLIC_APP_URL=http://localhost:3000
 
-# Storage (MinIO)
-S3_BUCKET=nextly-dev
-AWS_REGION=us-east-1
-AWS_ACCESS_KEY_ID=minioadmin
-AWS_SECRET_ACCESS_KEY=minioadmin
+# Storage (the local S3 server's dev-only defaults)
+S3_BUCKET=nextly-media
+S3_REGION=us-east-1
+AWS_ACCESS_KEY_ID=nextly-dev
+AWS_SECRET_ACCESS_KEY=nextly-dev-secret
 S3_ENDPOINT=http://localhost:9000
 S3_FORCE_PATH_STYLE=true
+S3_PUBLIC_URL=http://localhost:9000/nextly-media
 ```
 
 ## Next steps

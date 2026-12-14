@@ -194,7 +194,7 @@
 
 .nx-page-start__add:focus-visible,
 .nx-page-start__saved:focus-visible,
-.nx-page-start__tile:focus-visible,
+.nx-page-start__tile:has(.nx-page-start__tile-button:focus-visible),
 .nx-page-inserters__add:focus-visible {
   outline: 2px solid var(--nx-ring);
   outline-offset: 2px;
@@ -208,7 +208,44 @@
 
 .nx-page-start__starters {
   display: grid;
+  justify-items: center;
   gap: 0.5rem;
+}
+
+/*
+ * The one line the starter pages fold behind: a quiet text button with a
+ * chevron that says it opens, in the select blue, which keeps its contrast
+ * as small text on the panel in light and dark (the accent is a fill a brand
+ * may set too light to read).
+ */
+.nx-page-start__more {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 1.75rem;
+  padding: 0 0.25rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--nx-builder-select);
+  font:
+    500 0.8125rem/1 var(--font-sans, system-ui),
+    sans-serif;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.nx-page-start__more:hover {
+  text-decoration: underline;
+}
+
+.nx-page-start__more:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 2px;
+}
+
+.nx-page-start__more > svg {
+  flex: none;
 }
 
 /*
@@ -241,11 +278,42 @@
   width: min(9.25rem, 100%);
 }
 
+/*
+ * A tile is a box holding its picture and its button, the button covering it:
+ * its `::after` is laid over the whole tile, so a press anywhere on the tile
+ * is the button's, and the tile draws the button's focus ring. The picture
+ * is beside the button rather than in it, and takes no pointer.
+ */
 .nx-page-start__tile {
+  position: relative;
   flex-direction: column;
   justify-content: flex-start;
   width: 100%;
   padding: 0.5rem;
+}
+
+.nx-page-start__tile-button {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: center;
+  cursor: inherit;
+  pointer-events: auto;
+}
+
+.nx-page-start__tile-button::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-sm);
+}
+
+/* The tile draws the ring, around the whole of it. */
+.nx-page-start__tile-button:focus-visible {
+  outline: none;
 }
 
 /*
@@ -255,7 +323,7 @@
  * reason under them are in the muted text at full strength, so the words that
  * say why keep their contrast in both themes.
  */
-.nx-page-start__tile[aria-disabled="true"] {
+.nx-page-start__tile[data-unavailable] {
   border-style: dashed;
   color: var(--nx-builder-text-muted);
   cursor: not-allowed;
@@ -275,8 +343,16 @@
   grid-area: 1 / 1;
 }
 
+.nx-page-start__tile-picture,
+.nx-page-start__tile-thumb {
+  pointer-events: none;
+}
+
 .nx-page-start__tile-thumb {
   display: block;
+}
+
+.nx-page-start__tile[data-unavailable] .nx-page-start__tile-thumb {
   opacity: 0.35;
 }
 
@@ -335,6 +411,9 @@
 @media (forced-colors: active) {
   .nx-page-start__add {
     border-color: ButtonText;
+  }
+  .nx-page-start__more {
+    color: LinkText;
   }
   .nx-page-start[data-drop-target] {
     outline-color: Highlight;
@@ -489,6 +568,20 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/*
+ * A box too narrow for "Add a block" (an empty Box beside others in a Row,
+ * at the canvas's zoom) keeps its "+" alone rather than a cut-off "A…": the
+ * button's name still says what it does and where.
+ */
+.nx-empty-container-appenders__button {
+  container-type: inline-size;
+}
+@container (max-width: 8rem) {
+  .nx-empty-container-appenders__words {
+    display: none;
+  }
 }
 
 /* No ground of its own on hover: the overlay over the whole box says it,

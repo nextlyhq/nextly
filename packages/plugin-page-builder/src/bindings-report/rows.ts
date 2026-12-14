@@ -29,6 +29,14 @@ import {
   type ReadRef,
 } from "../fields/binding-judgement";
 
+/**
+ * The version of how a document's bindings are judged for the report. Part
+ * of the report's fingerprint, so raising it checks every document once on
+ * every site, replacing the rows an earlier judgement wrote.
+ */
+// 2: a collection template is judged against the collection it draws.
+export const BINDING_REPORT_JUDGEMENT = 2;
+
 /** What a visitor sees where a broken binding is. */
 export type BindingReportShows =
   | { readonly kind: "fallback"; readonly value: unknown }

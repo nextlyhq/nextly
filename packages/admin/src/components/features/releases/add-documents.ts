@@ -1,8 +1,9 @@
 /**
- * What the Add documents picker decides about the documents it lists: which
- * one may be picked for the chosen action and, where one may not, the reason
- * said beside it; and, once an add has landed, which linked documents to
- * offer next.
+ * What the Add documents picker decides about the documents it lists: the
+ * chips that narrow it to one collection or to the Singles, the state each
+ * document is in, which one may be picked for the chosen action and, where
+ * one may not, the reason said beside it; and, once an add has landed, which
+ * linked documents to offer next.
  *
  * Pure, so each answer is one a test can hold.
  *
@@ -24,7 +25,117 @@ export interface PickerDocument {
   /** The collection's plural name, or the Single's label. */
   scopeLabel: string;
   status: "draft" | "published" | null;
+  /**
+   * Whether it holds changes not yet published. `null` while a collection's
+   * check of its listed rows has not answered, or could not; left out for a
+   * Single, whose read does not say and which is never checked.
+   */
+  pendingChange?: boolean | null;
 }
+
+/** A collection or Single the picker lists documents from, as a chip sees it. */
+interface ChipScope {
+  kind: "collection" | "single";
+  slug: string;
+  label: string;
+}
+
+/**
+ * What one chip narrows the picker to: everything, one collection, or the
+ * Singles. The Singles share one chip because each is a single document, so
+ * a chip of its own would narrow the list to one row.
+ */
+export type ScopeChip =
+  | { kind: "all" }
+  | { kind: "collection"; slug: string }
+  | { kind: "singles" };
+
+/** A chip as the picker draws it. */
+export interface PickerChip {
+  /** Unique among the chips, for React and for the chosen one's identity. */
+  key: string;
+  label: string;
+  chip: ScopeChip;
+}
+
+/** The chip the picker opens on: every collection and Single. */
+export const ALL_SCOPES: ScopeChip = { kind: "all" };
+
+/**
+ * The chips over the list: All, then each collection given in its order, then
+ * one for the Singles where any is given. The scopes given are those the
+ * reader may act on, so a collection they may not publish or unpublish has
+ * no chip.
+ */
+export function scopeChips(scopes: readonly ChipScope[]): PickerChip[] {
+  const chips: PickerChip[] = [
+    { key: "all", label: "All collections", chip: ALL_SCOPES },
+  ];
+  for (const scope of scopes) {
+    if (scope.kind !== "collection") continue;
+    chips.push({
+      key: `collection:${scope.slug}`,
+      label: scope.label,
+      chip: { kind: "collection", slug: scope.slug },
+    });
+  }
+  if (scopes.some(scope => scope.kind === "single")) {
+    chips.push({ key: "singles", label: "Singles", chip: { kind: "singles" } });
+  }
+  return chips;
+}
+
+/** Whether the chip holds a scope, so its documents are listed under it. */
+export function chipHolds(
+  chip: ScopeChip,
+  scope: Pick<ChipScope, "kind" | "slug">
+): boolean {
+  switch (chip.kind) {
+    case "all":
+      return true;
+    case "collection":
+      return scope.kind === "collection" && scope.slug === chip.slug;
+    case "singles":
+      return scope.kind === "single";
+  }
+}
+
+/** One chip's key, to tell which of the drawn chips is the chosen one. */
+export function chipKey(chip: ScopeChip): string {
+  return chip.kind === "collection" ? `collection:${chip.slug}` : chip.kind;
+}
+
+/** A document's state as its chip says it, in words and a tone beside them. */
+export interface DocumentState {
+  label: "Draft" | "Changed" | "Published";
+  tone: "default" | "warning" | "success";
+}
+
+/**
+ * A listed document's state: Draft, Published, or Changed for a published
+ * document whose changes are not live yet. A published document whose check
+ * has not answered says nothing yet rather than "Published", which may be
+ * untrue; a Single, never checked, reads as its status says. `null` where
+ * there is nothing to say.
+ */
+export function documentState(document: PickerDocument): DocumentState | null {
+  if (document.status === "draft") return { label: "Draft", tone: "default" };
+  if (document.status !== "published") return null;
+  if (document.pendingChange === null) return null;
+  return document.pendingChange === true
+    ? { label: "Changed", tone: "warning" }
+    : { label: "Published", tone: "success" };
+}
+
+/**
+ * The sheet's frame: the whole width of a phone, and from the first breakpoint
+ * up about 560 px from the right, with the release still in view beside it.
+ * Held here, beside the picker's other answers, so the stand-in drawn while
+ * the sheet's code loads takes the same frame and nothing moves when the
+ * sheet replaces it.
+ */
+export const ADD_DOCUMENTS_SHEET_FRAME =
+  "flex w-full max-w-full flex-col gap-0 p-0 sm:w-[35rem] sm:max-w-[35rem]";
 
 /** One document's key, the same for a picked row, a member and a link. */
 export function documentKey(document: {

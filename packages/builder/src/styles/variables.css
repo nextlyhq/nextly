@@ -176,7 +176,37 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
   min-height: 24px;
+}
+
+/* What a folded group shows of what it holds, between its name and its ⋯:
+   a strip of a color group's swatches, or a short line in words. */
+.nx-vars__group-strip {
+  display: flex;
+  flex: 1;
+  min-width: 24px;
+  height: 12px;
+  overflow: hidden;
+  border: 1px solid var(--nx-border);
+  border-radius: calc(var(--radius-sm) - 1px);
+}
+
+.nx-vars__group-strip-swatch {
+  flex: 1;
+  background: var(--nx-swatch, transparent);
+}
+
+.nx-vars__group-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 10.5px;
+  color: var(--nx-muted-foreground);
 }
 
 .nx-vars__group-name {
@@ -227,6 +257,38 @@
   flex: 1;
   min-width: 0;
   border-bottom: 0;
+}
+
+/* A variable's row: its preview, then its name and value as one block that
+   wraps, so neither is cut. The name takes the room there is and the value
+   follows it; where both do not fit, the value goes under the name. */
+.nx-vars__row[data-variable-key] {
+  grid-template-columns: 22px minmax(0, 1fr);
+}
+
+.nx-vars__words {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 0.5rem;
+  min-width: 0;
+}
+
+/* The name keeps room for about two lines of a long name before its value
+   joins it on the line; narrower, the value goes under it. */
+.nx-vars__words > .nx-vars__name {
+  flex: 1 1 9rem;
+}
+
+/* A colour's value: its hex, quiet beside the name, or the expression a
+   hex cannot say (color-mix(…)), which wraps within the row. */
+.nx-vars__hex {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--nx-muted-foreground);
 }
 
 .nx-vars__row:hover,
@@ -282,10 +344,17 @@
   color: var(--nx-builder-destructive-text);
 }
 
+/* A name wraps onto a second line, and only past two is it cut: the row's
+   tooltip says it whole. */
 .nx-vars__name {
+  display: -webkit-box;
+  min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
 }
 
 /* A row's kind beside its name, said only when another row shares the name:
@@ -350,12 +419,15 @@
   background: var(--nx-card);
 }
 
+/* A value in full: one that is longer than the row wraps inside its chip
+   rather than being cut. */
 .nx-vars__chip {
-  max-width: 6rem;
+  /* Kept whole where the row has room for it: it moves under its bar
+     before it breaks, and breaks only when longer than the row itself. */
+  min-width: min(100%, max-content);
+  max-width: 100%;
   padding: 0 4px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 10.5px;
   line-height: 16px;
@@ -398,6 +470,48 @@
 
 .nx-vars__menu {
   min-width: 11rem;
+}
+
+/* A Design ⋯ menu's item: its icon, its words, and while it cannot be used,
+   the reason under them; Remove in the danger color. */
+.nx-vars__menu-item {
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.nx-vars__menu-icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--nx-muted-foreground);
+}
+
+.nx-vars__menu-words {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.nx-vars__menu-reason {
+  font-size: var(--text-xs);
+  line-height: 1.35;
+  color: var(--nx-muted-foreground);
+}
+
+.nx-vars__menu-item[data-danger],
+.nx-vars__menu-item[data-danger] .nx-vars__menu-icon {
+  color: var(--nx-builder-destructive-text);
+}
+
+/* A row's tooltip: its whole name, then how widely it is used. */
+.nx-vars__tip {
+  display: flex;
+  flex-direction: column;
+  max-width: 15rem;
+  overflow-wrap: anywhere;
+}
+
+.nx-vars__tip-name {
+  font-weight: 600;
 }
 
 /* The ⋯ menu's design token export: its name, with the format beside it as
@@ -507,12 +621,7 @@
   color: var(--nx-foreground);
 }
 
-/* "Fluid…" under a size, and its two sizes in place while it is open. */
-.nx-vars-editor__fluid {
-  align-self: flex-start;
-  font-size: var(--text-xs);
-}
-
+/* A fluid size's two sizes, the sentence and "Change range". */
 .nx-fluid {
   display: grid;
   gap: 0.5rem;
@@ -521,20 +630,55 @@
   border-radius: var(--radius-sm);
 }
 
-.nx-fluid__sizes {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 0.375rem 0.5rem;
+/* A size's Fluid: its two sizes, the sentence and "Change range", in the
+   flow of the editor under the Fixed / Fluid switch, with no box of its
+   own. */
+.nx-fluid--set {
+  padding: 0;
+  border: 0;
 }
 
-/* The site's fluid range: two widths, in the Type tab and from "Fluid…". */
+/* Two sizes or two widths side by side, each a label over its number. */
+.nx-fluid__sizes,
 .nx-fluid__range {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 0.375rem 0.5rem;
-  margin-bottom: 0.5rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 0.5rem;
+}
+
+.nx-fluid__size,
+.nx-fluid__width {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+/* A number with its unit, px, inside the field's right end. */
+.nx-fluid__px {
+  position: relative;
+  display: block;
+}
+
+.nx-fluid__px input {
+  padding-right: 1.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.nx-fluid__unit {
+  position: absolute;
+  top: 50%;
+  right: 0.5rem;
+  transform: translateY(-50%);
+  font-size: var(--text-xs);
+  color: var(--nx-muted-foreground);
+  pointer-events: none;
+}
+
+/* What a width is about ("About a phone"), under its field. */
+.nx-fluid__hint {
+  font-size: var(--text-xs);
+  color: var(--nx-muted-foreground);
 }
 
 .nx-fluid__range > .nx-fluid__said {
@@ -542,14 +686,131 @@
 }
 
 .nx-fluid__range-link {
-  align-self: flex-start;
+  justify-self: start;
   font-size: var(--text-xs);
+}
+
+/* The screen sizes "Change range" opens beside the editor. */
+.nx-fluid__range-popup {
+  width: 16rem;
+  padding: 0.75rem;
 }
 
 .nx-fluid__said {
   margin: 0;
   font-size: var(--text-xs);
   color: var(--nx-muted-foreground);
+}
+
+/* A size's "Fixed / Fluid" switch, on one line with its heading. */
+.nx-size-modes {
+  gap: 0.375rem;
+}
+
+.nx-size-modes__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.nx-size-modes__switch {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* A fluid value no editor made: what it is, and its smallest and largest. */
+.nx-size-modes__custom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.5rem;
+  margin: 0;
+  padding: 0.375rem 0.5rem;
+  border: 1px dashed var(--nx-border);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  color: var(--nx-foreground);
+}
+
+.nx-size-modes__range {
+  color: var(--nx-muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The Text tab's "Screen sizes for fluid text": its two widths, the bar
+   from phone to laptop, and the lines under it. */
+/* Folded, the box's two widths stay whole ("360 → 1280px"): its long name
+   is the part that wraps. */
+.nx-fluid-box .nx-vars__group-name {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.nx-fluid-box .nx-vars__group-summary {
+  flex: 0 0 auto;
+}
+
+.nx-fluid-box__body {
+  display: grid;
+  gap: 0.625rem;
+  padding: 0.625rem;
+  border: 1px solid var(--nx-border);
+  border-radius: var(--radius-md, 0.5rem);
+  background: var(--nx-background);
+}
+
+.nx-fluid-box__bar {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: var(--text-xs);
+  color: var(--nx-muted-foreground);
+}
+
+.nx-fluid-box__end {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.nx-fluid-box__track {
+  flex: 1;
+  min-width: 1.5rem;
+  height: 6px;
+  /* The admin's small radius, as the spacing bars use: a pill at this
+     height. */
+  border-radius: var(--radius-sm);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--nx-info-solid) 25%, transparent),
+    var(--nx-info-solid)
+  );
+}
+
+.nx-fluid-box__line,
+.nx-fluid-box__example {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+
+.nx-fluid-box__line {
+  color: var(--nx-muted-foreground);
+}
+
+.nx-fluid-box__example {
+  padding-top: 0.5rem;
+  border-top: 1px dashed var(--nx-border);
+  color: var(--nx-foreground);
+}
+
+.nx-fluid-box__example b {
+  font-weight: 600;
 }
 
 /* What a built-in variable is for, under its name. */
@@ -564,26 +825,88 @@
    held to the row's room, before its value. */
 .nx-vars__tail {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.375rem;
+  gap: 0.25rem 0.375rem;
   min-width: 0;
 }
 
+/* A spacing's bar: one px for each px of the value, up to 72px, solid to a
+   fluid value's smallest and faded to its largest, and the longer mark at
+   the end of a value too long for the row. */
 .nx-vars__bar {
+  display: inline-flex;
   flex: none;
-  max-width: 3rem;
-  height: 6px;
-  background: var(--nx-muted-foreground);
-  opacity: 0.55;
+  align-items: center;
+  height: 8px;
 }
 
-/* A radius's preview: a square wearing that radius on its corners. */
-.nx-vars__radius {
-  width: 14px;
-  height: 14px;
-  border: 1.5px solid var(--nx-muted-foreground);
-  border-right-color: transparent;
-  border-bottom-color: transparent;
+.nx-vars__bar-solid,
+.nx-vars__bar-faded {
+  display: block;
+  height: 8px;
+  background: var(--nx-info-solid);
+}
+
+.nx-vars__bar-solid {
+  border-start-start-radius: var(--radius-sm);
+  border-end-start-radius: var(--radius-sm);
+}
+
+.nx-vars__bar-faded {
+  opacity: 0.35;
+}
+
+.nx-vars__bar-longer {
+  margin-inline-start: 2px;
+  font: 600 10px/1 var(--font-mono, ui-monospace, monospace);
+  color: var(--nx-info-solid);
+}
+
+/* A radius's preview: one corner wearing the radius, or a pill. */
+.nx-vars__corner {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-top: 2px solid var(--nx-info-solid);
+  border-left: 2px solid var(--nx-info-solid);
+}
+
+.nx-vars__corner[data-pill] {
+  width: 20px;
+  height: 12px;
+  border: 2px solid var(--nx-info-solid);
+  /* Round ends at any size: the admin's corner, many times over. */
+  border-radius: calc(var(--radius-sm) * 100);
+}
+
+/* A shadow's preview: a small card wearing it. */
+.nx-vars__shadow-card {
+  display: block;
+  width: 18px;
+  height: 13px;
+  border: 1px solid var(--nx-border);
+  border-radius: var(--radius-sm);
+  background: var(--nx-card);
+}
+
+/* The content width against the screen's: the screen as a track, and the
+   content's share of it centred in it, as a page centres its content. */
+.nx-vars__width {
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+  width: 60px;
+  height: 8px;
+  border-radius: var(--radius-sm);
+  background: var(--nx-border);
+}
+
+.nx-vars__width-content {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-sm);
+  background: var(--nx-info-solid);
 }
 
 /* ☀ or ☾ before "Light" or "Dark", muted beside the words. */
@@ -591,10 +914,6 @@
   margin-inline-end: 0.25rem;
   vertical-align: -1px;
   color: var(--nx-muted-foreground);
-}
-
-.nx-vars-editor__contrast-line .nx-vars-editor__mode-icon {
-  margin-inline-end: 0;
 }
 
 /* "Code name: --site-…", Copy at its end, the rename note under it. */
@@ -638,49 +957,6 @@
 
 .nx-vars-editor__usage > .nx-vars-editor__status {
   margin-inline-end: 0;
-}
-
-/* Contrast with Background and Text: each a name over its light and dark
-   lines, the ratio in figures of one width so the two lines read down. */
-.nx-vars-editor__contrast {
-  display: grid;
-  gap: 0.375rem;
-  padding-top: 0.5rem;
-  border-top: 1px solid var(--nx-border);
-}
-
-.nx-vars-editor__contrast-pair {
-  display: grid;
-  gap: 0.125rem;
-  font-size: 11px;
-}
-
-.nx-vars-editor__contrast-name {
-  color: var(--nx-muted-foreground);
-}
-
-.nx-vars-editor__contrast-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 0.25rem;
-}
-
-.nx-vars-editor__ratio {
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-}
-
-/* The admin's red TEXT token, not its fill: the fill read about 3.7:1 as this
-   small bold ratio on the popover, and the text token holds 6.4:1 in the light
-   theme and 9.6:1 in the dark one. */
-.nx-vars-editor__contrast-line[data-band="Low contrast"]
-  .nx-vars-editor__ratio {
-  color: var(--nx-danger-text);
-}
-
-.nx-vars-editor__same-dark {
-  color: var(--nx-muted-foreground);
 }
 
 .nx-vars-editor__mono {

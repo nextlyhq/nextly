@@ -4,7 +4,7 @@
  * Fields, SEO, Code, the Code tab with the page's own CSS box); Site settings
  * → Code with the site's CSS box open; a post's entry header (its document bar and address
  * chip) and Details; a Single's side panel (what it is, Last changed, "Shown
- * on (from the builder)", For developers); and the dashboard's Continue card
+ * on (from the builder)", Details); and the dashboard's Continue card
  * with its Pinned and Recent groups. And the polite announcements of copying
  * an address and of a pin, which a screen reader says without interrupting.
  *
@@ -101,7 +101,7 @@ for (const theme of THEMES) {
     const visits: Array<[string, readonly (string | RegExp)[]]> = [
       [
         `/collections/pages/${pageId}/builder?field=content`,
-        ["General", "Fields", "Code"],
+        ["General", "More details", "Code"],
       ],
       [`/collections/seo-pages/${seoId}/builder?field=body`, [/^SEO\b/]],
     ];
@@ -199,9 +199,7 @@ for (const theme of THEMES) {
     await expect(
       panel.getByRole("region", { name: "Shown on (from the builder)" })
     ).toBeVisible({ timeout: 30_000 });
-    await expect(
-      panel.getByRole("region", { name: "For developers" })
-    ).toBeVisible();
+    await expect(panel.getByRole("region", { name: "Details" })).toBeVisible();
     await expectNoAxeViolations(page, {
       include: '[data-testid="document-panel-sections"]',
     });

@@ -94,6 +94,8 @@ function answer(
       templateAllowed: true,
       mayCreateTemplate: false,
       mayGiveDesign: true,
+      servedBySite: null,
+      address: "/blog",
       entry: options.entry ?? null,
       templatesCollection: "templates",
       names: { singular: "Post", plural: "Posts" },

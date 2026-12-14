@@ -53,7 +53,9 @@ export type StyleGroup =
   | "position"
   | "container"
   | "list"
-  | "disclosure";
+  | "disclosure"
+  | "icon"
+  | "menu";
 
 /** A group and the label an editor shows for it. */
 export interface StyleGroupDef {
@@ -80,6 +82,12 @@ export const STYLE_GROUP_DEFS: readonly StyleGroupDef[] = [
   { key: "container", label: "Container queries" },
   { key: "list", label: "List" },
   { key: "disclosure", label: "Disclosure icon" },
+  // A button's own icon: its size and the space beside its label. Offered
+  // only by a block that draws one beside its text (a Button).
+  { key: "icon", label: "Icon" },
+  // A Menu's parts: its links and their states, the current link and area,
+  // a dropdown, the ☰ button and the phone panel. Offered only by a Menu.
+  { key: "menu", label: "Menu" },
 ];
 
 export const STYLE_GROUPS: readonly StyleGroup[] = STYLE_GROUP_DEFS.map(

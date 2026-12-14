@@ -200,12 +200,16 @@ describe.each(getConfiguredTestDialects())(
       });
       const act = (action: Record<string, unknown>) =>
         post(cookie, ["templates", "actions"], { action });
+      const created = await act({ kind: "create-template", collection: HOST });
+      expect(created.status).toBe(200);
+      // A create makes a draft: published on its own.
       expect(
         (
           await act({
-            kind: "create-template",
-            collection: HOST,
-            publish: true,
+            kind: "publish-template",
+            id: String(
+              (created.body.item as { template?: { id?: string } }).template?.id
+            ),
           })
         ).status
       ).toBe(200);
@@ -248,12 +252,15 @@ describe.each(getConfiguredTestDialects())(
       const made = await act({
         kind: "create-template",
         collection: HOST,
-        publish: true,
       });
       expect(made.status).toBe(200);
       const template = (made.body.item as { template?: { id?: string } })
         .template?.id;
       expect(typeof template).toBe("string");
+      // A create makes a draft: published on its own.
+      expect(
+        (await act({ kind: "publish-template", id: template })).status
+      ).toBe(200);
       const article = await t.nextly.create({
         collection: HOST,
         data: { title: "Hello world", slug: "hello-world" },

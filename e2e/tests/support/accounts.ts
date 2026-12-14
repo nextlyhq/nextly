@@ -30,7 +30,7 @@ import {
 /** Typed by the admin for the new user; replaced at first sign-in. */
 const TEMPORARY_PASSWORD = "Temporary-Pass-1";
 /** Must differ from the temporary one, or the change is refused as a reuse. */
-const OWN_PASSWORD = "Own-Password-2";
+export const OWN_PASSWORD = "Own-Password-2";
 
 /** A signed-in session, as a browser context or request context opens with. */
 export type StorageState = Awaited<ReturnType<BrowserContext["storageState"]>>;

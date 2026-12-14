@@ -5,6 +5,7 @@ import { useCallback, useState, useMemo } from "react";
 
 import * as Icons from "@admin/components/icons";
 import { Database } from "@admin/components/icons";
+import { RailSearchButton } from "@admin/components/shared/command-palette/PaletteSearchButton";
 import { SIDEBAR_NAVIGATION } from "@admin/constants/navigation";
 import {
   useBranding,
@@ -15,6 +16,10 @@ import {
   NAV_COLLECTIONS_PARAMS,
   useCollections,
 } from "@admin/hooks/queries/useCollections";
+import {
+  useContentMenuCollections,
+  useContentMenuSingles,
+} from "@admin/hooks/queries/useContentMenu";
 import {
   NAV_SINGLES_PARAMS,
   useSingles,
@@ -36,6 +41,7 @@ import { pluginSettingsLinks } from "@admin/lib/plugins/plugin-settings-permissi
 import { pluginSlug } from "@admin/lib/plugins/plugin-slug";
 import { resolvePluginIcon } from "@admin/lib/plugins/resolve-plugin-icon";
 import type { ApiCollection } from "@admin/types/entities";
+import type { AdminCapabilities } from "@admin/types/permissions";
 
 import { useSuppressedChrome } from "../ChromeSuppression";
 
@@ -142,6 +148,53 @@ function railEntryNavigates(entry: {
   return entry.href !== "#" && !staysOnPage;
 }
 
+/**
+ * Whether the rail offers the Collections and Singles sections, decided by the Content menu's own
+ * read, the one its panel draws: whole, and without the types declared internal. The general
+ * lists still answer a plugin's internal collection or Single, so a reader who may read only that
+ * one would otherwise get an entry that opens an empty panel. Each `…Loading` is what the rail
+ * waits on for its entry: the general list (which the rest of the rail reads) and this read.
+ */
+function useContentSections(inputs: {
+  capabilities: AdminCapabilities;
+  contentAnswerPending: boolean;
+  collectionsLoading: boolean;
+  singlesLoading: boolean;
+  placementOf: (collection: ApiCollection) => string | undefined;
+}): {
+  collections: boolean;
+  singles: boolean;
+  collectionsLoading: boolean;
+  singlesLoading: boolean;
+} {
+  const collections = useContentMenuCollections();
+  const singles = useContentMenuSingles();
+  const listedCollections = useMemo(
+    () => filterCollectionItems(collections.data ?? [], inputs.capabilities),
+    [collections.data, inputs.capabilities]
+  );
+  const listedSingles = useMemo(
+    () => filterSingleItems(singles.data ?? [], inputs.capabilities),
+    [singles.data, inputs.capabilities]
+  );
+  return {
+    collections: hasCollectionsSectionHelper(inputs.capabilities, {
+      isPending: inputs.contentAnswerPending || collections.isLoading,
+      isError: collections.isError,
+      permittedCollections: listedCollections,
+      placementOf: inputs.placementOf,
+    }),
+    singles:
+      inputs.capabilities.canViewCollections &&
+      (inputs.contentAnswerPending ||
+        singles.isLoading ||
+        singles.isError ||
+        listedSingles.some(single => !single.admin?.hidden)),
+    collectionsLoading: inputs.collectionsLoading || collections.isLoading,
+    singlesLoading: inputs.singlesLoading || singles.isLoading,
+  };
+}
+
 interface DualSidebarProps {
   isMobile?: boolean;
 }
@@ -215,17 +268,10 @@ export function DualSidebar({
   // Fetch data for automatic navigation. The shared params keep these on the
   // cache entries the browser tab's title reads its labels from, so naming a
   // collection or Single in the tab costs no request of its own.
-  const {
-    data: collectionsData,
-    isLoading: isCollectionsLoading,
-    isError: isCollectionsError,
-  } = useCollections(NAV_COLLECTIONS_PARAMS);
+  const { data: collectionsData, isLoading: isCollectionsLoading } =
+    useCollections(NAV_COLLECTIONS_PARAMS);
 
-  const {
-    data: singlesData,
-    isLoading: isSinglesLoading,
-    isError: isSinglesError,
-  } = useSingles(NAV_SINGLES_PARAMS);
+  const { isLoading: isSinglesLoading } = useSingles(NAV_SINGLES_PARAMS);
 
   const pluginMetadata = branding?.plugins;
 
@@ -233,11 +279,6 @@ export function DualSidebar({
     const allCollections = collectionsData?.items ?? [];
     return filterCollectionItems(allCollections, capabilities);
   }, [collectionsData?.items, capabilities]);
-
-  const permittedSingles = useMemo(() => {
-    const allSingles = singlesData?.items ?? [];
-    return filterSingleItems(allSingles, capabilities);
-  }, [singlesData?.items, capabilities]);
 
   // Bound to this render's metadata rather than reimplemented: the rail's
   // visibility and the panel's contents must agree about where a collection
@@ -257,19 +298,15 @@ export function DualSidebar({
   // list: a list that failed would otherwise keep them pending for good.
   const contentAnswerPending = !isHydrated || content.isLoading;
 
-  const hasCollectionsSection = hasCollectionsSectionHelper(capabilities, {
-    isPending: contentAnswerPending || isCollectionsLoading,
-    isError: isCollectionsError,
-    permittedCollections,
+  const contentSections = useContentSections({
+    capabilities,
+    contentAnswerPending,
+    collectionsLoading: isCollectionsLoading,
+    singlesLoading: isSinglesLoading,
     placementOf: getCollectionPlacement,
   });
-
-  const hasSinglesSection =
-    capabilities.canViewCollections &&
-    (contentAnswerPending ||
-      isSinglesLoading ||
-      isSinglesError ||
-      permittedSingles.some(single => !single.admin?.hidden));
+  const hasCollectionsSection = contentSections.collections;
+  const hasSinglesSection = contentSections.singles;
 
   // Shown while the grants are still resolving, like the rest of the rail. The
   // alternative flashes: an entry appearing a moment after the page settles
@@ -397,8 +434,8 @@ export function DualSidebar({
       hydrated: isHydrated,
       permissionsLoading: isPermissionsLoading,
       contentAnswerPending,
-      collectionsLoading: isCollectionsLoading,
-      singlesLoading: isSinglesLoading,
+      collectionsLoading: contentSections.collectionsLoading,
+      singlesLoading: contentSections.singlesLoading,
     });
     return {
       items: settledRailItems(filteredMenuItems, isMenuItemShown, pending),
@@ -411,8 +448,8 @@ export function DualSidebar({
     isHydrated,
     isPermissionsLoading,
     contentAnswerPending,
-    isCollectionsLoading,
-    isSinglesLoading,
+    contentSections.collectionsLoading,
+    contentSections.singlesLoading,
   ]);
 
   const activeCategory = useMemo(
@@ -558,6 +595,7 @@ export function DualSidebar({
         // The rail's foot: the reader's Inbox and account menu, the same on
         // every page.
         foot={<RailAccount className="mt-4 shrink-0" />}
+        search={<RailSearchButton />}
       >
         {rail.items.map(item => {
           const href = resolveItemHref(item);

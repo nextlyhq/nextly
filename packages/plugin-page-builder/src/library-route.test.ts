@@ -1298,3 +1298,157 @@ describe("the component tier", () => {
     expect(library.meta).toEqual({ count: 0, truncated: false });
   });
 });
+
+describe("how widely each component is used", () => {
+  const row = (id: string) => ({
+    id,
+    title: `Component ${id}`,
+    content: { formatVersion: 1, kind: "component", nodes: [] },
+  });
+  /** A library of `ids`, each found by its by-id read. */
+  const library = (ids: readonly string[]) =>
+    componentContext({
+      pages: [ids.map(row)],
+      byId: Object.fromEntries(ids.map(id => [id, row(id)])),
+    });
+
+  it("says the pages using each component, asking for every component at once", async () => {
+    const { ctx } = library(["hero", "card", "footer"]);
+    const usageOf = vi.fn(async (ids: readonly string[]) => {
+      void ids;
+      return new Map([
+        ["hero", { count: 4, complete: true }],
+        ["card", { count: 0, complete: true }],
+        ["footer", { count: 1, complete: true }],
+      ]);
+    });
+
+    const read = await readComponentLibrary({ ...ctx, usageOf });
+
+    expect(usageOf).toHaveBeenCalledTimes(1);
+    expect([...(usageOf.mock.calls[0]?.[0] ?? [])].sort()).toEqual([
+      "card",
+      "footer",
+      "hero",
+    ]);
+    expect(
+      Object.fromEntries(read.items.map(item => [item.id, item.usedOn]))
+    ).toEqual({ hero: 4, card: 0, footer: 1 });
+  });
+
+  it("says nothing for a count that is only a floor, rather than a number too small", async () => {
+    const { ctx } = library(["hero", "card"]);
+    const read = await readComponentLibrary({
+      ...ctx,
+      usageOf: async () =>
+        new Map([
+          ["hero", { count: 200, complete: false }],
+          ["card", { count: 2, complete: true }],
+        ]),
+    });
+    const hero = read.items.find(item => item.id === "hero");
+    expect(hero !== undefined && "usedOn" in hero).toBe(false);
+    expect(read.items.find(item => item.id === "card")?.usedOn).toBe(2);
+  });
+
+  it("leaves every row as it was where the count can't be read, or none is offered", async () => {
+    const { ctx } = library(["hero"]);
+    const failed = await readComponentLibrary({
+      ...ctx,
+      usageOf: async () => {
+        throw new Error("index unavailable");
+      },
+    });
+    expect(failed.items).toEqual([
+      {
+        id: "hero",
+        title: "Component hero",
+        document: { formatVersion: 1, kind: "component", nodes: [] },
+      },
+    ]);
+    // A fresh library: the first read used up this one's listing, and a
+    // library with no rows would pass this for having none.
+    const none = await readComponentLibrary(library(["hero"]).ctx);
+    expect(none.items.map(item => item.id)).toEqual(["hero"]);
+    expect("usedOn" in (none.items[0] ?? {})).toBe(false);
+  });
+
+  /** A component whose document carries `filler` characters. */
+  const heavy = (filler: number) => ({
+    id: "big",
+    title: "Component big",
+    content: {
+      formatVersion: 1,
+      kind: "component",
+      nodes: [
+        {
+          id: "n",
+          type: "acme/text",
+          version: 1,
+          props: { text: "x".repeat(filler) },
+        },
+      ],
+    },
+  });
+  /** The library of the big component and a small one. */
+  const nearCeiling = (filler: number) =>
+    componentContext({
+      pages: [[heavy(filler), row("small")]],
+      byId: { big: heavy(filler), small: row("small") },
+    }).ctx;
+  const wire = (value: unknown) =>
+    Buffer.byteLength(JSON.stringify(value), "utf8");
+  /**
+   * The filler that, without counts, leaves the answer five bytes under the
+   * ceiling with both rows in it.
+   */
+  const fillerFiveUnder = async () => {
+    const probe = 1_000_000;
+    const probed = await readComponentLibrary(nearCeiling(probe));
+    expect(probed.items).toHaveLength(2);
+    const filler = probe + (MAX_LIBRARY_BYTES - wire(probed)) - 5;
+    const uncounted = await readComponentLibrary(nearCeiling(filler));
+    expect(uncounted.items).toHaveLength(2);
+    expect(wire(uncounted)).toBe(MAX_LIBRARY_BYTES - 5);
+    return filler;
+  };
+
+  it("keeps the answer within the budget once the counts are on its rows", async () => {
+    // The counts are read after every row is admitted, so a row the budget
+    // let in at its last bytes would carry the answer over the ceiling once
+    // its count was written on it, unless the count's bytes are charged.
+    const filler = await fillerFiveUnder();
+    const read = await readComponentLibrary({
+      ...nearCeiling(filler),
+      usageOf: async () =>
+        new Map([
+          ["big", { count: 123_456, complete: true }],
+          ["small", { count: 2, complete: true }],
+        ]),
+    });
+
+    // Liveness: a row still arrives, carrying its count. Which rows fit is
+    // the accounting's business, so no exact list is pinned.
+    expect(read.items.length).toBeGreaterThan(0);
+    expect(read.items.every(item => item.usedOn !== undefined)).toBe(true);
+    expect(wire(read)).toBeLessThanOrEqual(MAX_LIBRARY_BYTES);
+    expect(read.meta.truncated).toBe(true);
+  });
+
+  it("cuts nothing for counts that are not written, as while the index is not whole", async () => {
+    // Room set aside for every count before the counts are read would cut
+    // this library, which fits whole once no count is written on it.
+    const filler = await fillerFiveUnder();
+    const read = await readComponentLibrary({
+      ...nearCeiling(filler),
+      usageOf: async () =>
+        new Map([
+          ["big", { count: 3, complete: false }],
+          ["small", { count: 2, complete: false }],
+        ]),
+    });
+    expect(read.items.map(item => item.id)).toEqual(["big", "small"]);
+    expect(read.meta.truncated).toBe(false);
+    expect(wire(read)).toBeLessThanOrEqual(MAX_LIBRARY_BYTES);
+  });
+});

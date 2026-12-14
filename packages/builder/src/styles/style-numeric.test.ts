@@ -23,6 +23,7 @@ import {
   unitChoicesFor,
   withDefaultUnit,
   withUnit,
+  pxReadingOf,
 } from "./style-numeric";
 
 /** One catalog entry, as the array actually stores them. */
@@ -535,5 +536,18 @@ describe("a line height that reads as pixels", () => {
     for (const value of ["4", "1.5", "0", "-6", "20px", "150%", "calc(20px)"]) {
       expect(lineHeightAsPixels(value), value).toBeUndefined();
     }
+  });
+});
+
+describe("a rem or em length read out in px", () => {
+  it("reads as people say a number: whole from 10 up, one decimal below", () => {
+    expect(pxReadingOf("2.25rem", "rem")).toBe("36");
+    expect(pxReadingOf("2.99998rem", "rem")).toBe("48");
+    expect(pxReadingOf("0.405", "em")).toBe("6.5");
+  });
+
+  it("says nothing for a unit that is not read out", () => {
+    expect(pxReadingOf("12px", "px")).toBeUndefined();
+    expect(pxReadingOf("50%", "%")).toBeUndefined();
   });
 });

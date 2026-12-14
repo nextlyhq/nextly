@@ -211,6 +211,26 @@ export function copyVersionOf(originalPath: string): string {
  */
 const MEDIA_ROUTE_BASE = "/api/media";
 
+/**
+ * The address an item's own file is served at (`/api/media/<id>/raw`),
+ * naming the file's current version as a copy's address does. A replaced
+ * file is stored under a new key, so its version, and with it this address,
+ * changes: the route keeps an answer at this address for a year, and a
+ * browser or CDN holding the old file is never asked for it again.
+ *
+ * Built where the address is used, from the item as it is read then. A
+ * version stored with a reference would name the file it was stored with,
+ * and go on naming it after a replace.
+ *
+ * @experimental
+ */
+export function mediaRawAddress(item: {
+  id: string;
+  filename: string;
+}): string {
+  return `${MEDIA_ROUTE_BASE}/${item.id}/raw?v=${copyVersionOf(item.filename)}`;
+}
+
 /** The address a copy of `item` at `width` is asked for at. */
 export function mediaCopyAddress(
   item: { id: string; filename: string },

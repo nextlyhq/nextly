@@ -71,7 +71,10 @@ vi.mock("@admin/context/providers/BrandingProvider", async importOriginal => ({
   >()),
   useBranding: () => ({ contributions: meta.contributions }),
 }));
-vi.mock("@admin/hooks/useDashboardUser", () => ({
+// The module's other exports stay real: the account page reads the person's
+// interface language through the same query key.
+vi.mock("@admin/hooks/useDashboardUser", async importOriginal => ({
+  ...(await importOriginal<typeof import("@admin/hooks/useDashboardUser")>()),
   useDashboardUser: () => ({ user: { id: SIGNED_IN }, isLoading: false }),
 }));
 vi.mock("@admin/hooks/useCan", () => ({ useCan: () => true }));
@@ -79,15 +82,24 @@ vi.mock("@admin/hooks/useCanRequest", async importOriginal => ({
   ...(await importOriginal<typeof import("@admin/hooks/useCanRequest")>()),
   useCanRequest: () => true,
 }));
-vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
-  // A reader allowed everything, whose answer is in.
-  useCurrentUserPermissions: () => ({
-    hasPermission: () => true,
-    canAccessCollection: () => true,
-    content: { isPlaceholder: false, hasAnswer: true },
-    retry: vi.fn(),
-  }),
-}));
+vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => {
+  const real =
+    await importOriginal<
+      typeof import("@admin/hooks/useCurrentUserPermissions")
+    >();
+  // Everything, as the product derives it for a super-admin.
+  const capabilities = real.buildCapabilities([], true, undefined);
+  return {
+    // A reader allowed everything, whose answer is in.
+    useCurrentUserPermissions: () => ({
+      capabilities,
+      hasPermission: () => true,
+      canAccessCollection: () => true,
+      content: { isPlaceholder: false, hasAnswer: true },
+      retry: vi.fn(),
+    }),
+  };
+});
 vi.mock("@admin/hooks/useLocalization", () => ({
   useLocalization: () => ({
     enabled: false,
@@ -345,7 +357,7 @@ const SHOWN: Record<Kind, () => Promise<void>> = {
   rowAction: async () => {
     const user = userEvent.setup();
     await user.click(
-      screen.getAllByRole("button", { name: "Row actions" })[0]!
+      screen.getAllByRole("button", { name: /^Actions for / })[0]!
     );
     const menu = await screen.findByRole("menu");
     expect(

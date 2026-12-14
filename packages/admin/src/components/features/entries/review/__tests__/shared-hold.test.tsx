@@ -6,7 +6,14 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
-import { render, screen, waitFor, within } from "@admin/__tests__/utils";
+import {
+  act,
+  createTestQueryClient,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@admin/__tests__/utils";
 import type { VersionMeta } from "@admin/services/versionApi";
 import type { PartReview, ReviewStateAnswer } from "@admin/types/workflows";
 
@@ -61,6 +68,8 @@ function waiting(code: string | null, reviewedVersionNo: number): PartReview {
     stageLabel: "In review",
     stageColour: null,
     publishable: false,
+    reviewStage: true,
+    removedStage: null,
     enteredAt: null,
     enteredBy: null,
     assignee: null,
@@ -186,5 +195,33 @@ describe("the shared fields' approval and their version under review", () => {
       expect(screen.getByTestId("approve-all")).toHaveTextContent("free")
     );
     expect(document.querySelector('[data-review-part=""]')).not.toBeNull();
+  });
+});
+
+describe("the shared fields' approval while the review state is read again", () => {
+  it("is not judged against a history that moved on ahead of the review state, which a save does", async () => {
+    // Before the save: the version under review is English v9, which the
+    // reviewer sees. The save records English v10; the history is read
+    // again with it, and the review state's read, which names v10, is held.
+    answering(9, [saved(9, "en"), saved(8, "en")]);
+    const queryClient = createTestQueryClient();
+    render(<Probe />, { queryClient });
+    await waitFor(() =>
+      expect(screen.getByTestId("header")).toHaveTextContent("free")
+    );
+    fetchSpy.mockReturnValue(new Promise(() => undefined));
+    listSpy.mockResolvedValue({
+      items: [saved(10, "en"), saved(9, "en")],
+      meta: {},
+    });
+    act(() => {
+      void queryClient.invalidateQueries();
+    });
+    await waitFor(() => expect(listSpy).toHaveBeenCalledTimes(2));
+    // The steps wait, busy, for the read; the newer history is not taken
+    // as a version hidden from the reviewer meanwhile.
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(screen.getByTestId("header")).toHaveTextContent("free");
+    expect(screen.getByTestId("approve-all")).toHaveTextContent("free");
   });
 });

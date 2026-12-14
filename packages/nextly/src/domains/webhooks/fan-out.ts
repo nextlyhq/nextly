@@ -17,9 +17,18 @@
  * @module domains/webhooks/fan-out
  */
 
-import type { SelectOptions } from "@nextlyhq/adapter-drizzle/types";
+import type {
+  SelectOptions,
+  WhereClause,
+  WhereCondition,
+} from "@nextlyhq/adapter-drizzle/types";
 
+import { storedInstant } from "../auth/api-key-expiry-notice";
+
+import { ENDPOINT_OFF_ERROR } from "./delivery-policy";
+import type { DeliveryRowsWriter } from "./failure-run";
 import { matchesFilter, matchesSubscribedTypes } from "./filter";
+import { WEBHOOK_EVENT_WILDCARD } from "./types";
 import type { WebhookEndpoint, WebhookEvent } from "./types";
 
 /** Default number of un-fanned events a single `fanOutDueEvents` call claims. */
@@ -270,4 +279,328 @@ export async function fanOutDueEvents(deps: FanOutDeps): Promise<FanOutResult> {
   }
 
   return { eventsProcessed, deliveriesCreated };
+}
+
+/** Events read per statement while missed events are worked out. */
+const MISSED_EVENTS_PAGE = 500;
+/** Ids per statement: SQLite's lowest per-statement parameter limit is 999. */
+const ID_CHUNK = 500;
+
+/**
+ * The time an endpoint switched off by the site missed events in: from its
+ * switch-off, until it was turned back on (`null` while it is still off).
+ */
+export interface MissedEventsWindow {
+  from: Date;
+  until: Date | null;
+}
+
+/** The reads missed events need (satisfied by the adapter and its transaction). */
+export interface MissedEventsReader {
+  select<T = unknown>(table: string, options?: SelectOptions): Promise<T[]>;
+}
+
+/**
+ * One event an endpoint missed: by id, and the delivery row that was ended
+ * because the endpoint was off, where there is one. A resend sends that row
+ * again; an event with none gets a new one.
+ */
+export interface MissedEvent {
+  eventId: string;
+  deliveryId: string | null;
+}
+
+/** A delivery of a page's events to the endpoint, as missed events read it. */
+interface EndedDelivery {
+  id: string;
+  eventId: string;
+  status: string;
+  lastError: string | null;
+  updatedAt: unknown;
+}
+
+/**
+ * Whether this delivery was ended because the endpoint was off, inside the
+ * window: failed with the disabled reason no earlier than the switch-off and,
+ * once it was turned back on, no later than that.
+ */
+function endedWhileOff(
+  row: Pick<EndedDelivery, "status" | "lastError" | "updatedAt">,
+  window: MissedEventsWindow
+): boolean {
+  if (row.status !== "failed" || row.lastError !== ENDPOINT_OFF_ERROR) {
+    return false;
+  }
+  const at = storedInstant(row.updatedAt);
+  return (
+    at !== null &&
+    at.getTime() >= window.from.getTime() &&
+    (window.until === null || at.getTime() <= window.until.getTime())
+  );
+}
+
+/**
+ * The events an endpoint switched off by the site missed: the one definition
+ * the missed count, the resend offer and the resend itself read.
+ *
+ * Two kinds, both still in the outbox (so within their retention):
+ *
+ * - a delivery to it that was ended because it was off, in the window: one
+ *   queued or retrying when it was switched off, or one a fan-out that read
+ *   the endpoints before the switch-off made afterwards;
+ * - an event with no delivery to it at all, fanned out (or still to be) from
+ *   the switch-off on and, once it was turned back on, fanned out no later
+ *   than that, which its subscription and filter match. Fan-out passes over
+ *   an endpoint that is off, so such an event is one it would have received.
+ *
+ * The window's edges are judged by the delivery rows and the fan-out time,
+ * never by when an event was recorded: an event recorded before the
+ * switch-off but fanned out after it was missed, and one fanned out after the
+ * endpoint was turned back on got an ordinary delivery.
+ *
+ * The events are read page by page in the order (created, id), narrowed in
+ * the database to the endpoint's event types; only an endpoint with a filter
+ * has each payload read to apply it.
+ */
+export async function missedEvents(
+  db: MissedEventsReader,
+  endpoint: WebhookEndpoint,
+  window: MissedEventsWindow
+): Promise<MissedEvent[]> {
+  const missed = new Map<string, MissedEvent>();
+  for (const event of await deliveriesEndedWhileOff(db, endpoint.id, window)) {
+    missed.set(event.eventId, event);
+  }
+  for (const eventId of await undeliveredWindowEvents(db, endpoint, window)) {
+    missed.set(eventId, { eventId, deliveryId: null });
+  }
+  return [...missed.values()];
+}
+
+/** The endpoint's deliveries ended because it was off, inside the window. */
+async function deliveriesEndedWhileOff(
+  db: MissedEventsReader,
+  webhookId: string,
+  window: MissedEventsWindow
+): Promise<MissedEvent[]> {
+  const rows = await db.select<EndedDelivery>("nextly_webhook_deliveries", {
+    columns: ["id", "eventId", "status", "lastError", "updatedAt"],
+    where: {
+      and: [
+        { column: "webhookId", op: "=", value: webhookId },
+        { column: "status", op: "=", value: "failed" },
+        { column: "lastError", op: "=", value: ENDPOINT_OFF_ERROR },
+      ],
+    },
+  });
+  return rows
+    .filter(row => endedWhileOff(row, window))
+    .map(row => ({ eventId: String(row.eventId), deliveryId: String(row.id) }));
+}
+
+/** Where a key in the (created, id) order lies: the last event of a page. */
+interface EventKey {
+  createdAt: Date;
+  id: string;
+}
+
+/**
+ * The window's events the endpoint could have received, narrowed in the
+ * database: fanned out (or still to be) from the switch-off on and, once it
+ * was turned back on, no later than that; recorded no earlier than the
+ * endpoint; of its event types; after `after` in the (created, id) order.
+ */
+function windowEventsWhere(
+  endpoint: WebhookEndpoint,
+  window: MissedEventsWindow,
+  types: readonly string[] | null,
+  after: EventKey | null
+): WhereClause {
+  const conditions: Array<WhereClause | WhereCondition> = [
+    {
+      or: [
+        { column: "createdAt", op: ">=", value: window.from },
+        { column: "fannedOutAt", op: ">=", value: window.from },
+      ],
+    },
+    // Fan-out never sends an endpoint an event from before it.
+    { column: "createdAt", op: ">=", value: endpoint.createdAt },
+  ];
+  if (window.until !== null) {
+    // Recorded or fanned out by the time it was turned back on. One recorded
+    // while it was off but fanned out after, by a pass that read it as off,
+    // got no delivery and is missed; one that got an ordinary delivery is
+    // left out by that delivery, whichever came first.
+    conditions.push({
+      or: [
+        { column: "createdAt", op: "<=", value: window.until },
+        { column: "fannedOutAt", op: "<=", value: window.until },
+      ],
+    });
+  }
+  if (types !== null) {
+    conditions.push({ column: "type", op: "IN", value: [...types] });
+  }
+  if (after !== null) {
+    conditions.push({
+      or: [
+        { column: "createdAt", op: ">", value: after.createdAt },
+        {
+          and: [
+            { column: "createdAt", op: "=", value: after.createdAt },
+            { column: "id", op: ">", value: after.id },
+          ],
+        },
+      ],
+    });
+  }
+  return { and: conditions };
+}
+
+/**
+ * The window's events the endpoint's subscription and filter match that have
+ * no delivery to it, read a page at a time. Only an endpoint with a filter
+ * has each payload read to apply it.
+ */
+async function undeliveredWindowEvents(
+  db: MissedEventsReader,
+  endpoint: WebhookEndpoint,
+  window: MissedEventsWindow
+): Promise<string[]> {
+  const types = endpoint.eventTypes.includes(WEBHOOK_EVENT_WILDCARD)
+    ? null
+    : endpoint.eventTypes;
+  if (types !== null && types.length === 0) return [];
+  const found: string[] = [];
+  let after: EventKey | null = null;
+  for (;;) {
+    const page: Array<EventRow & { createdAt: Date }> = await db.select<
+      EventRow & { createdAt: Date }
+    >("nextly_events", {
+      columns: [
+        "id",
+        "createdAt",
+        ...(endpoint.filter === null ? [] : ["payload"]),
+      ],
+      where: windowEventsWhere(endpoint, window, types, after),
+      orderBy: [
+        { column: "createdAt", direction: "asc" },
+        { column: "id", direction: "asc" },
+      ],
+      limit: MISSED_EVENTS_PAGE,
+    });
+    const matching = page
+      .filter(event => matchesEndpoint(endpoint, event))
+      .map(event => String(event.id));
+    const delivered = await eventsWithDeliveries(db, endpoint.id, matching);
+    found.push(...matching.filter(id => !delivered.has(id)));
+    const last = page[page.length - 1];
+    if (page.length < MISSED_EVENTS_PAGE || last === undefined) return found;
+    after = { createdAt: last.createdAt, id: String(last.id) };
+  }
+}
+
+/**
+ * Whether an event read for the window matches the endpoint: its types were
+ * matched in the database, so only a filter is left to apply, through the
+ * same targeting fan-out uses.
+ */
+function matchesEndpoint(endpoint: WebhookEndpoint, event: EventRow): boolean {
+  if (endpoint.filter === null) return true;
+  const envelope = parseEnvelope(event.payload);
+  return (
+    envelope !== null &&
+    // Matched as if it were on: its being off is why the events were missed.
+    selectDeliveryTargets([{ ...endpoint, enabled: true }], envelope).length > 0
+  );
+}
+
+/** Of these events, the ones with a delivery row to this endpoint. */
+async function eventsWithDeliveries(
+  db: MissedEventsReader,
+  webhookId: string,
+  eventIds: readonly string[]
+): Promise<Set<string>> {
+  const found = new Set<string>();
+  for (let at = 0; at < eventIds.length; at += ID_CHUNK) {
+    const rows = await db.select<{ eventId: string }>(
+      "nextly_webhook_deliveries",
+      {
+        columns: ["eventId"],
+        where: {
+          and: [
+            { column: "webhookId", op: "=", value: webhookId },
+            {
+              column: "eventId",
+              op: "IN",
+              value: eventIds.slice(at, at + ID_CHUNK),
+            },
+          ],
+        },
+      }
+    );
+    for (const row of rows) found.add(String(row.eventId));
+  }
+  return found;
+}
+
+/**
+ * Send these missed events to the endpoint once, due now, in `tx`: a
+ * delivery that was ended because the endpoint was off is sent again (the
+ * unique (webhook, event) index allows no second row), and an event with no
+ * delivery gets a new one. Returns how many were queued.
+ */
+export async function resendMissedEvents(
+  tx: DeliveryRowsWriter & {
+    insertMany(
+      table: string,
+      data: Record<string, unknown>[]
+    ): Promise<unknown>;
+  },
+  webhookId: string,
+  missed: readonly MissedEvent[],
+  now: Date,
+  newId: () => string = () => crypto.randomUUID()
+): Promise<number> {
+  const rearm = missed.flatMap(event =>
+    event.deliveryId === null ? [] : [event.deliveryId]
+  );
+  for (let at = 0; at < rearm.length; at += ID_CHUNK) {
+    // As a redelivery re-arms a delivery: due now, its attempts reset, its
+    // history kept. Only a row still ended because the endpoint was off: one
+    // a person has redelivered since, which a worker may hold, is left to it.
+    await tx.update(
+      "nextly_webhook_deliveries",
+      {
+        status: "pending",
+        next_attempt_at: now,
+        attempt_count: 0,
+        locked_by: null,
+        locked_until: null,
+        updated_at: now,
+      },
+      {
+        and: [
+          { column: "webhookId", op: "=" as const, value: webhookId },
+          {
+            column: "id",
+            op: "IN" as const,
+            value: rearm.slice(at, at + ID_CHUNK),
+          },
+          { column: "status", op: "=" as const, value: "failed" },
+          { column: "lastError", op: "=" as const, value: ENDPOINT_OFF_ERROR },
+        ],
+      }
+    );
+  }
+  const rows = missed
+    .filter(event => event.deliveryId === null)
+    .map(event => deliveryRow(newId(), webhookId, event.eventId, now));
+  for (let i = 0; i < rows.length; i += DELIVERY_INSERT_CHUNK) {
+    await tx.insertMany(
+      "nextly_webhook_deliveries",
+      rows.slice(i, i + DELIVERY_INSERT_CHUNK)
+    );
+  }
+  return missed.length;
 }

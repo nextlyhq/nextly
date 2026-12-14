@@ -181,7 +181,7 @@ describe("a variable's value previews as it is edited", () => {
     render(<Hosted heard={heard} valueOf={brandOf} />);
     const editor = await open(/^Brand/);
     const swatch = within(editor).getByRole("button", {
-      name: "Pick the light colour",
+      name: "Pick the light color",
     });
     fireEvent.click(swatch);
     // The surface's arrow keys move it as a drag does, one report a move.
@@ -288,7 +288,7 @@ describe("a variable's value previews as it is edited", () => {
     const heard: Heard[] = [];
     render(<Hosted heard={heard} valueOf={lightOf("shadow.raised")} />);
     const editor = await open(/^Raised/);
-    const colour = within(editor).getByRole("textbox", { name: "Colour" });
+    const colour = within(editor).getByRole("textbox", { name: "Color" });
 
     fireEvent.change(colour, { target: { value: "#ff" } });
     fireEvent.change(colour, { target: { value: "#ff0000" } });

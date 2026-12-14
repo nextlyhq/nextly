@@ -124,6 +124,19 @@ export interface IndexSpec {
    * indexes would find the right number and the wrong ones.
    */
   expression?: string;
+  /**
+   * PostgreSQL's access method, where it is not the default B-tree: `hash`,
+   * for an equality-only lookup on a column with no length bound. A B-tree
+   * entry must fit about a third of a page (2,704 bytes), so a longer value
+   * fails the write that stores it; a hash index keeps a fixed-size hash of
+   * any value. PostgreSQL builds one on a single column and never as unique.
+   * MySQL and SQLite ignore it.
+   *
+   * Not part of an index's identity (`indexKey`): introspection reads an
+   * index's keys, not its method, so keying on it would plan the index again
+   * on every push.
+   */
+  method?: "hash";
 }
 
 /**

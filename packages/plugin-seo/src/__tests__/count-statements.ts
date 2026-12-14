@@ -204,6 +204,14 @@ export async function statementsOf(
   return recording.statements;
 }
 
+/**
+ * The statements the count under way has recorded so far, in order: what
+ * was sent while a held statement waits.
+ */
+export function statementsSoFar(): string[] {
+  return [...recording.statements];
+}
+
 /** The statements among `statements` that change a row. */
 export function writesAmong(statements: readonly string[]): string[] {
   return statements.filter(sql =>

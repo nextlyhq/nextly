@@ -25,6 +25,7 @@ import type {
   DocumentLimits,
 } from "@nextlyhq/blocks-engine";
 import {
+  COMPONENT_INSTANCE_TYPE,
   DOCUMENT_VERDICT_CODES,
   slotAdmits,
   validateDocument,
@@ -60,15 +61,15 @@ export interface BlocksValidationOptions {
  * engine never reads storage, so core validates against whatever set it is
  * handed. The plugin factory passes the config-supplied set in per call; a
  * caller with no set falls back to `siteBreakpoints()` with nothing, which is
- * the empty set — and against an empty set the engine treats a document's
- * breakpoint reference as a warning rather than an error, so an unwired
- * caller stays permissive rather than wrong.
+ * the built-in screen sizes the canvas draws a site stating none at. An
+ * unknown breakpoint reference is a warning rather than an error, so an
+ * unwired caller stays permissive rather than wrong.
  *
  * Fallen back to through `site-style` rather than a set declared here,
  * because the editor canvas compiles its stylesheet against the same one
- * answer. Two declarations agree while both are empty and diverge the day one
- * gains a breakpoint, leaving the canvas drawing a layout this validator
- * rejects — each side internally consistent, so neither looks wrong.
+ * answer. Two declarations diverge the day one gains a breakpoint, leaving
+ * the canvas drawing a layout this validator rejects — each side internally
+ * consistent, so neither looks wrong.
  */
 
 /** What a field accepts when it says nothing, from the one statement of it. */
@@ -393,7 +394,35 @@ function disallowedBlockIssues(
     {
       path,
       code: "DISALLOWED_BLOCK_TYPE",
-      message: `${label} does not accept ${[...disallowed].sort().join(", ")}. Accepted: ${accepted}.`,
+      message: disallowedMessage(label, disallowed, accepted),
     },
   ];
+}
+
+/**
+ * The refusal of `disallowed` in a field accepting `accepted`, in words.
+ *
+ * A placed component is named as one, and the message says how to accept
+ * them: `core/*` stays exact and does not admit a placed component, whose
+ * type is the engine's own (`nextly/component-instance`), so a field meant to
+ * hold components lists it, as a block editor's list of allowed blocks names
+ * reusable blocks by their own type.
+ */
+function disallowedMessage(
+  label: string,
+  disallowed: ReadonlySet<string>,
+  accepted: string
+): string {
+  const blocks = [...disallowed]
+    .filter(type => type !== COMPONENT_INSTANCE_TYPE)
+    .sort();
+  if (!disallowed.has(COMPONENT_INSTANCE_TYPE)) {
+    return `${label} does not accept ${blocks.join(", ")}. Accepted: ${accepted}.`;
+  }
+  const named =
+    blocks.length === 0
+      ? "placed components"
+      : `${blocks.join(", ")} or placed components`;
+  const them = blocks.length === 0 ? "them" : "placed components";
+  return `${label} does not accept ${named}. Accepted: ${accepted}. To accept ${them}, add "${COMPONENT_INSTANCE_TYPE}" to the field's blocks.allow.`;
 }

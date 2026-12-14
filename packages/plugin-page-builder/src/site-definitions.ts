@@ -64,6 +64,8 @@ export async function siteDefinitionsOfDocument(
     // Capped and resolved as the compiler reads the library, so a page may
     // reference exactly the classes it applies.
     classIds: referableClassIds(style.classes ?? []),
+    // The library itself, which a copy's block style is worn from.
+    classes: style.classes ?? [],
     // The ones its stylesheet is emitted under.
     breakpointIds: new Set(
       breakpointContexts(siteBreakpoints(style)).map(context => context.id)

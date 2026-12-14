@@ -89,7 +89,11 @@ export interface RewriteDirectApi extends LayoutGuardDirectApi {
   }): Promise<unknown>;
   /** The field-group registry's definitions, a page at a time, as the system. */
   fieldGroups: {
-    find(args: { limit?: number; offset?: number }): Promise<{
+    find(args: {
+      limit?: number;
+      offset?: number;
+      overrideAccess?: boolean;
+    }): Promise<{
       items: readonly { slug: string; fields?: unknown }[];
       meta: { total: number; hasNext: boolean };
     }>;
@@ -596,7 +600,7 @@ async function layoutsNaming(site: RewriteSite): Promise<LeftHost[]> {
     left.push({
       host: { kind: "collection", slug: site.layouts, path: ["areas"] },
       reason: "unreadable",
-      detail: "There are too many header & footer sets to check them all.",
+      detail: "There are too many headers & footers to check them all.",
     });
   }
   return left;

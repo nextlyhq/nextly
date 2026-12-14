@@ -10,12 +10,33 @@
  * @module next-entry-paths
  */
 import { isPlainRecord } from "@nextlyhq/blocks-engine";
-import { servedAddress, LIST_PAGE_SEGMENT, slugToPath } from "nextly/runtime";
-import type { NextlyContentReader, RequestLanguage } from "nextly/runtime";
+import { entryTitleField, readableTitleText } from "nextly/config";
+import {
+  cachedFind,
+  LIST_PAGE_SEGMENT,
+  nextlyTags,
+  releaseBoundedRevalidate,
+  servedAddress,
+  slugToPath,
+} from "nextly/runtime";
+import type {
+  NextlyContentReader,
+  RequestLanguage,
+  requireNextly,
+} from "nextly/runtime";
 
 import { AHEAD_BATCH_SIZE, rowsById } from "./blocks/list-batch";
+import { idsByCollection, matchedRows } from "./blocks/menu-links";
 import type { QueryBudget, ReadClaim } from "./context";
+import {
+  claimEach,
+  MANY_PATHS_BATCH_READS,
+  OWN_RESOLVER_LINK_READS,
+  slugLinkReads,
+  VISITOR_BATCH_READS,
+} from "./link-reads";
 import type { BlocksPageConfig } from "./next-page-config";
+import { publicReaderFor } from "./next-readers";
 
 /**
  * Percent-encode a slug path, keeping its `/` separators.
@@ -74,12 +95,56 @@ export interface EntryPathReads {
     refs: readonly { readonly collection: string; readonly id: string }[],
     claim: ReadClaim
   ) => Promise<boolean>;
+  /**
+   * Many links with their entries' titles, as a visitor reads the entries:
+   * what `PageContext.resolveEntryLinks` answers. In the order asked.
+   */
+  readonly links: (
+    refs: readonly EntryRef[],
+    claim?: ReadClaim
+  ) => Promise<readonly (EntryLink | null)[]>;
+}
+
+/** A reference to one entry. */
+interface EntryRef {
+  readonly collection: string;
+  readonly id: string;
+}
+
+/** Where a link to an entry goes, and the entry's title. */
+export interface EntryLink {
+  readonly path: string;
+  readonly title?: string;
 }
 
 /** A filter as the route's trusted reader takes it. */
 type RouteWhere = NonNullable<
   Parameters<NextlyContentReader["find"]>[0]["where"]
 >;
+
+/**
+ * What the slug resolver's reads keep of an answer: each row's id and slug,
+ * and how many rows matched.
+ */
+interface SlugRows {
+  readonly items: Record<string, unknown>[];
+  readonly meta?: { readonly total?: number };
+}
+
+/** `found` as {@link SlugRows}: each row's id and `slugField` alone. */
+function slugRowsOf(
+  found: { readonly items: readonly unknown[]; readonly meta?: unknown },
+  slugField: string
+): SlugRows {
+  const items = found.items.map(item =>
+    isPlainRecord(item)
+      ? { id: item.id, [slugField]: item[slugField] }
+      : // Kept as a row no link can be matched to, as it was read.
+        { id: undefined }
+  );
+  const total = isPlainRecord(found.meta) ? found.meta.total : undefined;
+  return typeof total === "number" ? { items, meta: { total } } : { items };
+}
 
 /** A link whose path waits on the ownership checks. */
 interface LinkCandidate {
@@ -113,6 +178,350 @@ export function linkLanguageOf(
 }
 
 /**
+ * A site resolver's addresses for entries the visitor read already found,
+ * many in one read, without that resolver reading the entries again: the
+ * content route registers one beside its `resolveEntryPath`, whose own read
+ * of an entry is the visitor read `links` makes once per batch. A resolver
+ * registered with none is asked for each link, as `resolve` asks it.
+ */
+type ServedPathsOf = (
+  collection: string,
+  ids: readonly string[],
+  locale: string | undefined
+) => Promise<ReadonlyMap<string, string | null>>;
+
+const servedPaths = new WeakMap<object, ServedPathsOf>();
+
+/**
+ * `resolve`, with the addresses it gives many entries the visitor may read
+ * once that read is made: kept beside the function, so the route config's
+ * public shape is unchanged.
+ */
+export function withServedPaths<T extends object>(
+  resolve: T,
+  servedPathsOf: ServedPathsOf
+): T {
+  servedPaths.set(resolve, servedPathsOf);
+  return resolve;
+}
+
+/** The Direct API instance a route reads through by default. */
+type DirectApi = ReturnType<typeof requireNextly>;
+
+/**
+ * Where the Direct API instance keeps collection definitions: named against
+ * its type, so a rename there fails to compile here.
+ */
+const DEFINITIONS: keyof DirectApi = "collectionsHandler";
+
+/** The handler's read of one definition, named against its type too. */
+const READ_DEFINITION: keyof DirectApi["collectionsHandler"] = "getCollection";
+
+/**
+ * The definition of `collection` as the instance holds it (its schema, not
+ * its entries), or `undefined` for a reader that is not a Nextly instance
+ * (a site's own stand-in), a collection it does not know, or a read that
+ * fails. Asked of the value as it is, since the route's reader type names
+ * only its reads.
+ */
+async function definitionOf(
+  reader: NextlyContentReader,
+  collection: string
+): Promise<unknown> {
+  const handler: unknown = Reflect.get(reader, DEFINITIONS);
+  if (typeof handler !== "object" || handler === null) return undefined;
+  const get: unknown = Reflect.get(handler, READ_DEFINITION);
+  if (typeof get !== "function") return undefined;
+  const asked: Parameters<DirectApi["collectionsHandler"]["getCollection"]>[0] =
+    { collectionName: collection };
+  const result: unknown = await Reflect.apply(get, handler, [asked]);
+  if (typeof result !== "object" || result === null) return undefined;
+  return Reflect.get(result, "success") === true
+    ? (Reflect.get(result, "data") as unknown)
+    : undefined;
+}
+
+/** What a collection's definition says names its entries. */
+interface DeclaredNaming {
+  readonly useAsTitle: string | null;
+  readonly fields: readonly string[];
+}
+
+/** A definition's `admin.useAsTitle` and its top-level field names. */
+function namingIn(record: unknown): DeclaredNaming | null {
+  if (typeof record !== "object" || record === null) return null;
+  const admin: unknown = Reflect.get(record, "admin");
+  const nominated: unknown =
+    typeof admin === "object" && admin !== null
+      ? Reflect.get(admin, "useAsTitle")
+      : undefined;
+  const declared: unknown = Reflect.get(record, "fields");
+  const fields = Array.isArray(declared)
+    ? declared.flatMap((field: unknown) => {
+        const name: unknown =
+          typeof field === "object" && field !== null
+            ? Reflect.get(field, "name")
+            : undefined;
+        return typeof name === "string" && name !== "" ? [name] : [];
+      })
+    : [];
+  return {
+    useAsTitle: typeof nominated === "string" ? nominated : null,
+    fields,
+  };
+}
+
+/**
+ * The field that names `collection`'s entries, by core's own rule
+ * (`entryTitleField`: the nominated `useAsTitle`, else the conventional
+ * names the admin falls back to), asked of the collection's definition:
+ * `{ declared: true }`, with the field where there is one. The definition is
+ * the schema, not entries, so no visitor access is asked of this read.
+ * Cached on a public route under the collection's tags.
+ *
+ * `{ declared: false }` where the reader holds no definitions or the read
+ * fails: the rule is then asked of the fields of the rows the visitor read.
+ */
+async function declaredTitleField(
+  reader: NextlyContentReader,
+  config: BlocksPageConfig,
+  isPublic: boolean,
+  collection: string
+): Promise<{ readonly declared: boolean; readonly field?: string }> {
+  const read = async (): Promise<DeclaredNaming | null> =>
+    namingIn(await definitionOf(reader, collection));
+  const declared = await (async () => {
+    if (!isPublic) return await read();
+    return await cachedFind(read, {
+      tags: nextlyTags(collection),
+      keyParts: [
+        "nextly-entry-title-field",
+        config.cacheScope ?? "",
+        collection,
+      ],
+      revalidate: await releaseBoundedRevalidate(config.revalidate),
+    });
+  })().catch(() => null);
+  if (declared === null) return { declared: false };
+  const field = entryTitleField(
+    declared.useAsTitle ?? undefined,
+    declared.fields
+  );
+  return field === undefined ? { declared: true } : { declared: true, field };
+}
+
+/**
+ * Of the entries asked for, those a visitor may read, each with its title
+ * (absent where the entry has none), by its kept key: read as the public
+ * reads them (published only, the collection's read access applied, hidden
+ * fields left out), one read per collection per batch, each claimed before
+ * it is made. An entry missing from the answer, or in a batch whose read was
+ * refused or failed, is one no link is drawn to.
+ *
+ * Only the id and the title field are read where the definition names the
+ * field, so a page's whole content is never read to name its link. A read
+ * of a title field the visitor may not see is refused whole, so it is asked
+ * again for the ids alone: those links are drawn, untitled.
+ */
+async function visibleEntries(args: {
+  readonly config: BlocksPageConfig;
+  readonly isPublic: boolean;
+  readonly reader: NextlyContentReader;
+  readonly refs: readonly EntryRef[];
+  readonly take: () => boolean;
+}): Promise<Map<string, string | undefined>> {
+  const { config, isPublic, reader, refs, take } = args;
+  const visible = new Map<string, string | undefined>();
+  const rows = visitorRows(config, take);
+  for (const [collection, ids] of idsByCollection(refs)) {
+    const naming = await declaredTitleField(
+      reader,
+      config,
+      isPublic,
+      collection
+    );
+    for (const chunk of chunked([...ids], AHEAD_BATCH_SIZE)) {
+      const read = await titledRowsOf(rows, collection, chunk, naming);
+      if (read === "spent") return visible;
+      for (const [id, title] of read) {
+        visible.set(entryKey(collection, id), title);
+      }
+    }
+  }
+  return visible;
+}
+
+/** One claimed visitor read of `chunk`'s rows, or `spent` once refused. */
+type VisitorRows = (
+  collection: string,
+  chunk: readonly string[],
+  select: readonly string[] | undefined
+) => Promise<
+  | "spent"
+  | {
+      readonly items: readonly Readonly<Record<string, unknown>>[];
+      readonly meta?: unknown;
+    }
+  | undefined
+>;
+
+/** The visitor's reads of entries by id, each claimed before it is made. */
+function visitorRows(
+  config: BlocksPageConfig,
+  take: () => boolean
+): VisitorRows {
+  const publicReader = publicReaderFor(
+    config,
+    config.locale,
+    config.revalidate
+  );
+  return async (collection, chunk, select) => {
+    if (!take()) return "spent";
+    return await publicReader
+      .find({
+        collection,
+        filters: [{ field: "id", op: "in", value: [...chunk] }],
+        limit: chunk.length,
+        ...(select === undefined ? {} : { select: [...select] }),
+      })
+      .catch(() => undefined);
+  };
+}
+
+/**
+ * The ids of `chunk` the visitor read, each with its title: the id and the
+ * declared title field selected, asked again for the ids alone where the
+ * visitor may not read that field; every field, and the rule asked of them,
+ * where no definition names one. Rows that cannot be matched to the ids
+ * asked (an `afterRead` hook that rewrites or drops ids) settle nothing, so
+ * each id is then read on its own and its one row taken as its answer, as
+ * a link's own address read is.
+ */
+async function titledRowsOf(
+  rows: VisitorRows,
+  collection: string,
+  chunk: readonly string[],
+  naming: { readonly declared: boolean; readonly field?: string }
+): Promise<"spent" | Map<string, string | undefined>> {
+  const read = await titledRead(rows, collection, chunk, naming);
+  if (read === "spent") return "spent";
+  const matched = matchedRows(read.items, read.total, chunk);
+  if (matched !== undefined) return titlesOf(matched, naming, read.field);
+  const titled = new Map<string, string | undefined>();
+  for (const id of chunk) {
+    const one = await titledRowsOf(rows, collection, [id], naming);
+    if (one === "spent") return "spent";
+    for (const [found, title] of one) titled.set(found, title);
+  }
+  return titled;
+}
+
+/**
+ * One visitor read of `chunk`, the title field selected where the
+ * definition names one, asked again without it where the visitor may not
+ * read that field; with the field the rows carry.
+ */
+async function titledRead(
+  rows: VisitorRows,
+  collection: string,
+  chunk: readonly string[],
+  naming: { readonly declared: boolean; readonly field?: string }
+): Promise<
+  | "spent"
+  | {
+      readonly items: readonly Readonly<Record<string, unknown>>[];
+      readonly total: number | undefined;
+      readonly field: string | undefined;
+    }
+> {
+  let field = naming.field;
+  const select = (named: string | undefined) =>
+    naming.declared
+      ? ["id", ...(named === undefined ? [] : [named])]
+      : undefined;
+  let found = await rows(collection, chunk, select(field));
+  if (found === undefined && field !== undefined) {
+    field = undefined;
+    found = await rows(collection, chunk, select(field));
+  }
+  if (found === "spent") return "spent";
+  const total = isPlainRecord(found?.meta) ? found.meta.total : undefined;
+  return {
+    items: found?.items ?? [],
+    total: typeof total === "number" ? total : undefined,
+    field,
+  };
+}
+
+/** Each matched row's title, by the field `naming` names or the rule. */
+function titlesOf(
+  matched: ReadonlyMap<string, Readonly<Record<string, unknown>>>,
+  naming: { readonly declared: boolean },
+  field: string | undefined
+): Map<string, string | undefined> {
+  const titled = new Map<string, string | undefined>();
+  for (const [id, item] of matched) {
+    const named = naming.declared
+      ? field
+      : entryTitleField(undefined, Object.keys(item));
+    titled.set(
+      id,
+      named === undefined ? undefined : readableTitleText(item[named])
+    );
+  }
+  return titled;
+}
+
+/**
+ * The addresses of `refs` by their kept keys, asked of `many` in batches
+ * per collection, each claimed before it is made; once one is refused, the
+ * rest have none, as a link refused its read has none.
+ */
+async function servedPathsIn(
+  refs: readonly EntryRef[],
+  many: (
+    collection: string,
+    ids: readonly string[]
+  ) => Promise<ReadonlyMap<string, string | null>>,
+  take: () => boolean
+): Promise<Map<string, string | null>> {
+  const paths = new Map<string, string | null>();
+  for (const [collection, ids] of idsByCollection(refs)) {
+    for (const chunk of chunked([...ids], AHEAD_BATCH_SIZE)) {
+      if (!take()) return paths;
+      const served = await many(collection, chunk).catch(
+        () => new Map<string, string | null>()
+      );
+      for (const id of chunk) {
+        paths.set(entryKey(collection, id), served.get(id) ?? null);
+      }
+    }
+  }
+  return paths;
+}
+
+/**
+ * Each link of `refs` the visitor may read, at the address `pathOf` gives
+ * it, with its entry's title; `null` for the rest. In the order asked.
+ */
+async function titledLinks(
+  refs: readonly EntryRef[],
+  visible: ReadonlyMap<string, string | undefined>,
+  pathOf: (ref: EntryRef) => Promise<string | null>
+): Promise<(EntryLink | null)[]> {
+  return await Promise.all(
+    refs.map(async ref => {
+      const key = entryKey(ref.collection, ref.id);
+      if (!visible.has(key)) return null;
+      const path = await pathOf(ref).catch(() => null);
+      if (path === null) return null;
+      const title = visible.get(key);
+      return title === undefined ? { path } : { path, title };
+    })
+  );
+}
+
+/**
  * Resolve a referenced entry to the address it is served at in the
  * request's language: read in that language, and formed by the rule the
  * route serves its own addresses by (`servedAddress`), so a German page
@@ -128,6 +537,12 @@ export function entryPathResolver(
   budget: QueryBudget,
   language: RequestLanguage
 ): EntryPathReads {
+  // Read in the request's language, so a localized slug is the one this
+  // language's page is found by, and a title the one its visitor reads.
+  const inLanguage =
+    language.locale === undefined
+      ? config
+      : { ...config, locale: language.locale };
   if (config.resolveEntryPath) {
     const custom = config.resolveEntryPath;
     // Charged against the budget like the built-in path. A custom resolver is
@@ -136,26 +551,61 @@ export function entryPathResolver(
     // would bound the resolver we wrote and leave unbounded the one a site
     // supplies, which is the wrong way round. It takes one reference, so it
     // has no batch.
+    const resolve: EntryPathReads["resolve"] = async (
+      collection,
+      id,
+      claim
+    ) => {
+      if (
+        !claimEach(budget, OWN_RESOLVER_LINK_READS, { ...claim, kind: "link" })
+      ) {
+        return null;
+      }
+      return custom(collection, id, language.locale);
+    };
+    const servedPathsOf = servedPaths.get(custom);
     return {
-      resolve: async (collection, id, claim) => {
-        if (!budget.take({ ...claim, kind: "link" })) return null;
-        return custom(collection, id, language.locale);
-      },
+      resolve,
       // Nothing is read ahead, so the reads ahead stop here: each of these
       // links reads as it is drawn, before a later block's read.
       ahead: () => Promise.resolve(false),
+      links: async (refs, claim) => {
+        const visible = await visibleEntries({
+          config: inLanguage,
+          isPublic,
+          reader,
+          refs,
+          take: () =>
+            claimEach(budget, VISITOR_BATCH_READS, { ...claim, kind: "link" }),
+        });
+        // Any other resolver reads each link as `resolve` does, one claimed
+        // read apiece.
+        if (servedPathsOf === undefined) {
+          return await titledLinks(refs, visible, ({ collection, id }) =>
+            resolve(collection, id, claim)
+          );
+        }
+        // The visitor read above was the entries' read, so a resolver that
+        // says where many entries it found are served is asked only that:
+        // one more claimed read per batch, whatever the batch's length.
+        const paths = await servedPathsIn(
+          refs.filter(({ collection, id }) =>
+            visible.has(entryKey(collection, id))
+          ),
+          (collection, ids) => servedPathsOf(collection, ids, language.locale),
+          () =>
+            claimEach(budget, MANY_PATHS_BATCH_READS, {
+              ...claim,
+              kind: "link",
+            })
+        );
+        return await titledLinks(refs, visible, ({ collection, id }) =>
+          Promise.resolve(paths.get(entryKey(collection, id)) ?? null)
+        );
+      },
     };
   }
-  const paths = slugPathResolver(
-    // Read in the request's language, so a localized slug is the one this
-    // language's page is found by.
-    language.locale === undefined
-      ? config
-      : { ...config, locale: language.locale },
-    isPublic,
-    reader,
-    budget
-  );
+  const paths = slugPathResolver(inLanguage, isPublic, reader, budget);
   // One answer per path for the render: every link to one entry names it.
   const formed = new Map<string, Promise<string>>();
   const served = (path: string): Promise<string> => {
@@ -166,12 +616,39 @@ export function entryPathResolver(
     }
     return address;
   };
+  const resolve: EntryPathReads["resolve"] = async (collection, id, claim) => {
+    const path = await paths.resolve(collection, id, claim);
+    return path === null ? null : await served(path);
+  };
   return {
-    resolve: async (collection, id, claim) => {
-      const path = await paths.resolve(collection, id, claim);
-      return path === null ? null : await served(path);
-    },
+    resolve,
     ahead: paths.ahead,
+    links: async (refs, claim) => {
+      const routed = refs.filter(({ collection }) =>
+        config.collections.includes(collection)
+      );
+      const visible = await visibleEntries({
+        config: inLanguage,
+        isPublic,
+        reader,
+        refs: routed,
+        take: () =>
+          claimEach(budget, VISITOR_BATCH_READS, { ...claim, kind: "link" }),
+      });
+      // The paths of the ones a visitor may read, in batches as a list's
+      // links are, then each answered from them: the route's own ownership
+      // checks decide the address, the visitor read only whether a link is
+      // drawn and what it is named.
+      await paths.ahead(
+        routed.filter(({ collection, id }) =>
+          visible.has(entryKey(collection, id))
+        ),
+        claim ?? {}
+      );
+      return await titledLinks(refs, visible, ({ collection, id }) =>
+        resolve(collection, id, claim)
+      );
+    },
   };
 }
 
@@ -188,7 +665,7 @@ function slugPathResolver(
   isPublic: boolean,
   reader: NextlyContentReader,
   budget: QueryBudget
-): EntryPathReads {
+): Pick<EntryPathReads, "resolve" | "ahead"> {
   const slugField = config.slugField ?? "slug";
   const routeCollections = [...new Set(config.collections)];
   // A route mounted behind the app's own auth (`draft: true`) serves drafts
@@ -218,10 +695,43 @@ function slugPathResolver(
   // `find` rather than `findByID`, because the lifecycle scope has to be
   // applied BY THE READER: judging a returned `status` property would treat
   // an ordinary string field named `status` as the lifecycle column.
+  //
+  // Cached on a public route under the collection's tags, as the title
+  // field's read is: under Cache Components a page is prerendered, and a
+  // prerender refuses a read outside the cache that takes the current time,
+  // as the reader's does for the releases it applies. A Menu asks for the
+  // page's own address on every page it is on, so without the cache a public
+  // page holding one could not be built. The cache keeps only what these
+  // reads ask of the rows (their ids, their slugs and the count), never an
+  // entry's other fields.
   const routeFind = async (
     collection: string,
     // Taken from the reader's own signature rather than restated, so a filter
     // this package builds cannot drift from the one the reader accepts.
+    where: NonNullable<Parameters<NextlyContentReader["find"]>[0]["where"]>,
+    limit: number
+  ): Promise<SlugRows> => {
+    const read = async () =>
+      slugRowsOf(await trustedFind(collection, where, limit), slugField);
+    if (!isPublic) return await read();
+    return await cachedFind(read, {
+      tags: nextlyTags(collection),
+      keyParts: [
+        "nextly-entry-path-rows",
+        config.cacheScope ?? "",
+        config.locale ?? "",
+        scope,
+        String(overrideAccess),
+        slugField,
+        collection,
+        JSON.stringify(where),
+        String(limit),
+      ],
+      revalidate: await releaseBoundedRevalidate(config.revalidate),
+    });
+  };
+  const trustedFind = async (
+    collection: string,
     where: NonNullable<Parameters<NextlyContentReader["find"]>[0]["where"]>,
     limit: number
   ) =>
@@ -356,7 +866,7 @@ function slugPathResolver(
    * collection the route searches before it.
    */
   const linkReads = (collection: string): number =>
-    3 + earlierThan(collection).length;
+    slugLinkReads(routeCollections, collection);
 
   /**
    * How many stored rows match, as the database counts them: the count is

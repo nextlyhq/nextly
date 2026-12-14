@@ -41,7 +41,6 @@ import {
   Input,
   Popover,
   PopoverAnchor,
-  PopoverContent,
   PopoverTrigger,
   Textarea,
 } from "@nextlyhq/ui";
@@ -49,8 +48,16 @@ import { ChevronDown, Database, ExternalLink, Unlink } from "lucide-react";
 import * as React from "react";
 
 import type { UnbindAnswer } from "../composition-actions";
+import {
+  CONNECT_WORDS,
+  MESSAGE_WORDS,
+  connectToAField,
+  disconnectKeeping,
+  settingConnectedTo,
+} from "../glossary/words";
 import type { ContentServices } from "../inspector/content/content-controls";
 import { propLabel, type EditableProp } from "../inspector/inspector";
+import { BuilderPopoverContent } from "../popups/builder-popover";
 
 import {
   boundField,
@@ -200,15 +207,15 @@ function BindButton({
           ref={trigger}
           type="button"
           className="nx-binding-row__bind"
-          aria-label={`Bind ${name} to a field`}
-          title={`Bind ${name} to a field`}
+          aria-label={connectToAField(name)}
+          title={connectToAField(name)}
           disabled={disabled || clearHeld(document, nodeId, clearsLocked)}
           data-open={open ? "" : undefined}
         >
           <Database aria-hidden="true" size={14} />
         </button>
       </PopoverTrigger>
-      <PopoverContent
+      <BuilderPopoverContent
         align="end"
         className="nx-binding-popover"
         // The bound chip replaces this button, so focus is handed to it once
@@ -253,7 +260,7 @@ function BindButton({
             onBound();
           }}
         />
-      </PopoverContent>
+      </BuilderPopoverContent>
     </Popover>
   );
 }
@@ -336,7 +343,7 @@ function fallbackShownWhen(
   const one = item?.one ?? found;
   // A path's names joined with "›" read badly inside a sentence.
   if (one === undefined || field.includes("›")) {
-    return "Shown when the bound field has no image.";
+    return CONNECT_WORDS.imageFallbackShown;
   }
   const article = /^[aeiou]/i.test(one) ? "an" : "a";
   return `Shown when ${article} ${one} has no ${field.toLowerCase()}.`;
@@ -474,9 +481,7 @@ function useUnbind(args: {
     const now = latest.current;
     const still = findNode(now.nodes, nodeId)?.bindings?.[prop.name];
     if (!sameJsonValue(still, binding)) {
-      args.onRefused(
-        "The binding changed while the unbind was planned. Unbind it again."
-      );
+      args.onRefused(MESSAGE_WORDS.connectionChanged);
       return;
     }
     const op = unbindOp(now, nodeId, prop.name, plan.kept);
@@ -514,7 +519,7 @@ async function planOf(
   try {
     return await services?.planUnbind?.(ask);
   } catch {
-    return { refusal: "The unbind could not be planned. Try again." };
+    return { refusal: MESSAGE_WORDS.disconnectFailed };
   }
 }
 
@@ -669,7 +674,7 @@ function ChipMenuItems({
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={onUnbind}>
             <Unlink aria-hidden="true" size={14} />
-            Unbind, keep the {propName.toLowerCase()}
+            {disconnectKeeping(propName)}
           </DropdownMenuItem>
         </>
       ) : null}
@@ -735,7 +740,7 @@ function ChipWithMenu({
           />
         </DropdownMenuContent>
       </DropdownMenu>
-      <PopoverContent
+      <BuilderPopoverContent
         align="end"
         className="nx-binding-popover"
         // Anchored, not triggered, so Radix has no trigger to give focus back
@@ -748,7 +753,7 @@ function ChipWithMenu({
         }}
       >
         {picker(() => setChanging(false))}
-      </PopoverContent>
+      </BuilderPopoverContent>
     </Popover>
   );
 }
@@ -821,7 +826,7 @@ function BoundField({
         <ChipWithMenu
           chip={{
             id: `${nodeId}:${prop.name}`,
-            label: `${name}: bound to ${whole}`,
+            label: settingConnectedTo(name, whole),
             whole,
             field: names.field,
             source: names.source,

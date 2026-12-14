@@ -65,7 +65,7 @@ vi.mock("@nextlyhq/ui", async importOriginal => {
   return { ...real, AccordionItem };
 });
 
-import { useEditorState, type EditorState } from "../editor-state";
+import { useEditorState, type EditorState } from "../store/editor-state";
 import { InspectorPanel } from "./inspector-panel";
 import type { BlockInspectorResolver } from "./inspector-panel";
 

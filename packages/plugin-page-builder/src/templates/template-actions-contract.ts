@@ -11,12 +11,18 @@
  * @experimental Settles when collection templates ship.
  * @module templates/template-actions-contract
  */
-import type { TemplateAction } from "@nextlyhq/builder/ops";
+import type { TemplateAction, TemplateStart } from "@nextlyhq/builder/ops";
 import type { PaginationMeta } from "@nextlyhq/plugin-sdk";
 
 import type { ActionBy } from "../component-actions-contract";
 
-export type { TemplateAction };
+export type { TemplateAction, TemplateStart };
+
+/**
+ * One part of the Article start a collection's field fills: its title, its
+ * first image, its first date, and its body.
+ */
+export type ArticlePart = "title" | "image" | "date" | "body";
 
 /** Where the template actions are served, under the plugin's route prefix. */
 export const TEMPLATE_ACTIONS_ROUTE_PATH = "/templates/actions";
@@ -76,6 +82,11 @@ export interface TemplateCollectionChoice {
   readonly slug: string;
   /** Its plural name where it has one, else its name, else its slug. */
   readonly label: string;
+  /**
+   * What one of its entries is called, else its slug: the words that name
+   * one entry, "Design how each event looks".
+   */
+  readonly singular: string;
 }
 
 /**
@@ -110,6 +121,35 @@ export interface TemplateSummary {
   readonly address?: string | null;
 }
 
+/**
+ * What publishing a collection's template reaches, as its dry run found it,
+ * counting only the entries the caller may read.
+ */
+export interface TemplatePublishReach {
+  /** Whether the template has never been published before. */
+  readonly first: boolean;
+  /**
+   * On a first publish, the published entries the publish gives a page at
+   * the collection's address; on a later one, the entries the template draws
+   * (every entry without a published own design of its own), drafts included.
+   */
+  readonly entries: number;
+  /** Where the collection's entries are served, or null for nowhere yet. */
+  readonly address: string | null;
+  /**
+   * The address the template itself stores, as the publish leaves it, or
+   * null for none: what a form holding an unsaved address is compared with.
+   */
+  readonly storedAddress: string | null;
+  /** Whether the caller may set that address. */
+  readonly mayManageRouting: boolean;
+  /** What one entry is called, and many: "Post", "Posts". */
+  readonly singular: string;
+  readonly plural: string;
+  /** On a first publish, one entry given a page and where: the example line. */
+  readonly example?: { readonly title: string; readonly path: string };
+}
+
 /** What a template action answers. */
 export interface TemplateActionResult {
   readonly dryRun: boolean;
@@ -118,6 +158,24 @@ export interface TemplateActionResult {
   readonly template?: TemplateSummary;
   /** Why the site would refuse the action, in its own words; empty when it would not. */
   readonly refusals: readonly string[];
+  /**
+   * For a `create-template`: what the template starts, or would start, from:
+   * as asked, else Article where the collection has a title field, else
+   * Blank. A dry run answers it, so a client offers the same default.
+   */
+  readonly start?: TemplateStart;
+  /**
+   * For a `create-template`: the parts the collection's Article start
+   * connects to its fields, in the order the dialog names them, whichever
+   * start is asked. A part whose field the collection lacks is left out.
+   */
+  readonly connects?: readonly ArticlePart[];
+  /**
+   * For a dry run of `publish-template` on a collection's template: what the
+   * publish reaches, from the same write, so the number the author is asked
+   * about is the number that happens.
+   */
+  readonly publishing?: TemplatePublishReach;
   /**
    * For an applied `set-template-address`: how many of the collection's
    * entries wait for an address another document holds, unserved until it

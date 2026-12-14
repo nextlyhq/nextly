@@ -11,6 +11,7 @@ import { container } from "../di/container";
 import type { ResolvedAuditRetentionConfig } from "../domains/audit/retention-config";
 import type { PermissionSeedService } from "../domains/auth/services/permission-seed-service";
 import type { RBACAccessControlService } from "../domains/auth/services/rbac-access-control-service";
+import type { EntryUpdateJudgement } from "../domains/collections/services/collection-mutation-service";
 import type { PublishPartsRequest } from "../domains/collections/services/publish-parts";
 import { DynamicCollectionService } from "../domains/dynamic-collections";
 import { collectionMetadataFetcher } from "../domains/dynamic-collections/services/collection-metadata-fetcher";
@@ -21,6 +22,8 @@ import {
   type LocalizationSource,
   localizationNow,
 } from "../domains/i18n/localization-source";
+import type { SuggestionAcceptance } from "../domains/i18n/pipeline/acceptance";
+import type { TranslationQueueWorkFilter } from "../domains/i18n/translation-queue-states";
 import { releaseVisibilityFor } from "../domains/releases/release-visibility";
 import { MetaRetentionGate } from "../domains/retention/gate";
 import {
@@ -35,7 +38,7 @@ import {
 import type { FieldSources } from "../domains/versions/restored-from";
 import type { WebhookFastDrainScheduler } from "../domains/webhooks/after-drain";
 import type { ResolvedWebhookRetentionConfig } from "../domains/webhooks/retention-config";
-import { shownWorkflowSummary } from "../domains/workflows/stage-presentation";
+import { schemaReadWorkflow } from "../domains/workflows/stage-presentation";
 import type {
   RichTextOutputFormat,
   RichTextStyles,
@@ -44,6 +47,7 @@ import type { CacheRevalidator } from "../revalidation/types";
 import type { FieldDefinition } from "../schemas/dynamic-collections";
 import type { ValidationIssue } from "../shared/lib/entry-validation";
 import type { HiddenFieldPaths } from "../shared/lib/filterable-fields";
+import { onWrittenOf, withOnWritten } from "../shared/lib/on-written";
 import type { DatabaseInstance } from "../types/database-operations";
 
 import { CollectionFileManager } from "./collection-file-manager";
@@ -403,8 +407,21 @@ export class CollectionsHandler {
    */
   judgeEntryUpdate(
     params: Parameters<CollectionEntryService["judgeEntryUpdate"]>[0]
-  ) {
+  ): Promise<EntryUpdateJudgement> {
     return this.entryService.judgeEntryUpdate(params);
+  }
+
+  /**
+   * Whether this user may update each of these entries of one collection, and
+   * the same of each row once a transaction has locked it, read together: the
+   * one-entry ask's answers, keyed by id. See the mutation service.
+   *
+   * @experimental
+   */
+  judgeEntriesUpdate(
+    params: Parameters<CollectionEntryService["judgeEntriesUpdate"]>[0]
+  ): Promise<Map<string, EntryUpdateJudgement>> {
+    return this.entryService.judgeEntriesUpdate(params);
   }
 
   /**
@@ -646,6 +663,8 @@ export class CollectionsHandler {
      * keeps this collection's content out of the outbox and every delivery.
      */
     webhooks?: boolean;
+    /** The review workflow it names, by slug. Absent means none. */
+    workflow?: string;
     fields: FieldDefinition[];
     createdBy?: string;
   }) {
@@ -755,11 +774,16 @@ export class CollectionsHandler {
       Object.assign(data, draftSplitResponseFields(draftSplit));
       // The workflow that holds the collection's publishing, so the editor
       // knows before a document exists that it cannot be created as
-      // published, and leads a new one with Save draft. `null` where none is
-      // attached.
-      data.workflow = await shownWorkflowSummary(
-        "collection",
-        typeof data.slug === "string" ? data.slug : ""
+      // published, and leads a new one with Save draft (`null` where none is
+      // attached); and the one its definition file names that this start could
+      // not use, so the Schema Builder warns of it: as every schema read says
+      // them (`schemaReadWorkflow`).
+      Object.assign(
+        data,
+        await schemaReadWorkflow(
+          "collection",
+          typeof data.slug === "string" ? data.slug : ""
+        )
       );
     }
 
@@ -786,6 +810,8 @@ export class CollectionsHandler {
       revalidate?: boolean;
       /** Toggle webhook recording. Honoured when defined; undefined leaves it unchanged. */
       webhooks?: boolean;
+      /** The review workflow it names, by slug; null removes it, undefined leaves it. */
+      workflow?: string | null;
       fields?: FieldDefinition[];
     }
   ) {
@@ -897,6 +923,8 @@ export class CollectionsHandler {
     sourceLocales?: boolean;
     /** `"all"`: attach every language's values beside the read's own (`_allLocales`). */
     translations?: "all";
+    /** The translation queue's own condition; see the query service. */
+    translationQueueFilter?: TranslationQueueWorkFilter;
     /** Arbitrary data passed to hooks via context */
     context?: Record<string, unknown>;
     /** The HTTP request behind this operation, when one produced it. */
@@ -1043,6 +1071,8 @@ export class CollectionsHandler {
     wholeDocumentFallback?: boolean;
     /** Attach `_details`; see `CollectionQueryService.getEntry`. */
     details?: boolean;
+    /** See `CollectionEntryService.getEntry`. @internal */
+    otherLanguagesAskedAlone?: boolean;
   }) {
     return this.entryService.getEntry(params);
   }
@@ -1210,6 +1240,12 @@ export class CollectionsHandler {
        */
       restoredFrom?: FieldSources;
       /**
+       * The suggestion this write accepts (see `pipeline/acceptance`).
+       *
+       * @internal
+       */
+      acceptance?: SuggestionAcceptance;
+      /**
        * Set when this write restores a version: held as the working draft, and
        * refused where the document cannot hold one rather than written live.
        */
@@ -1225,26 +1261,34 @@ export class CollectionsHandler {
     body: Record<string, unknown>
   ) {
     return this.entryService.updateEntry(
-      {
-        ...this.resolveUserParam(params),
-        locale: params.locale,
-        actor: params.actor,
-        disableRevalidate: params.disableRevalidate,
-        // Named explicitly rather than left to the spread above, because this
-        // facade rebuilds the params object field by field: anything not named
-        // here survives only by passing through `resolveUserParam`'s rest, and
-        // a silently dropped lineage marker would leave a restore
-        // indistinguishable from an ordinary edit.
-        sourceVersionNo: params.sourceVersionNo,
-        // Named for the same reason: dropped, a restore's fields would record
-        // no source.
-        restoredFrom: params.restoredFrom,
-        // Named for the same reason: dropped, a restore could write live.
-        requireHeldDraft: params.requireHeldDraft,
-        // The API-key scope gates the publish transition; naming it explicitly
-        // (like sourceVersionNo) keeps it from being silently dropped.
-        authenticatedScope: params.authenticatedScope,
-      },
+      withOnWritten(
+        {
+          ...this.resolveUserParam(params),
+          locale: params.locale,
+          actor: params.actor,
+          disableRevalidate: params.disableRevalidate,
+          // Named explicitly rather than left to the spread above, because this
+          // facade rebuilds the params object field by field: anything not named
+          // here survives only by passing through `resolveUserParam`'s rest, and
+          // a silently dropped lineage marker would leave a restore
+          // indistinguishable from an ordinary edit.
+          sourceVersionNo: params.sourceVersionNo,
+          // Named for the same reason: dropped, a restore's fields would record
+          // no source.
+          restoredFrom: params.restoredFrom,
+          // Named for the same reason: dropped, an accepted suggestion would be
+          // recorded as typed, and stay open.
+          acceptance: params.acceptance,
+          // Named for the same reason: dropped, a restore could write live.
+          requireHeldDraft: params.requireHeldDraft,
+          // The API-key scope gates the publish transition; naming it explicitly
+          // (like sourceVersionNo) keeps it from being silently dropped.
+          authenticatedScope: params.authenticatedScope,
+        },
+        // Carried over for the same reason: dropped, an accepted suggestion
+        // would stay open, and an upload's row would not be written.
+        onWrittenOf(params)
+      ),
       body,
       params.depth
     );

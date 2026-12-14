@@ -8,6 +8,8 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { flag, option } from "../admin-speed/playground.mjs";
+
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.resolve(HERE, "..", "..");
 const PLAYGROUND = path.join(ROOT, "apps", "playground");
@@ -22,12 +24,8 @@ export const SECRET =
 /** Where the results, the statement log and any failure's screenshot go. */
 export const OUT_DIR = path.join(ROOT, "e2e", ".playwright", "builder-speed");
 
-const argv = process.argv.slice(2);
-export const flag = name => argv.includes(`--${name}`);
-export const option = name => {
-  const i = argv.indexOf(`--${name}`);
-  return i === -1 ? undefined : argv[i + 1];
-};
+// The command line is read as the admin speed check reads it.
+export { flag, option };
 
 export const RATE = Number(option("rate") ?? 4);
 export const SAMPLES = Number(option("samples") ?? 10);

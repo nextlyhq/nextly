@@ -23,15 +23,29 @@ const request = vi.hoisted(() => ({
   draftMode: false as boolean | "outside a request",
 }));
 
-vi.mock("next/headers", () => ({
-  draftMode: async () => {
-    if (request.draftMode === "outside a request") {
-      // What Next throws when no request is in scope, as in a build's scan.
-      throw new Error("`draftMode` was called outside a request scope.");
-    }
-    return { isEnabled: request.draftMode };
-  },
-}));
+vi.mock("../../next-api", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../next-api")>();
+  return {
+    ...actual,
+    // `isDraftModeRequest` loads next/headers through this seam; every other
+    // next/* entry stays the installed Next.js.
+    loadNextModule: (...args: Parameters<typeof actual.loadNextModule>) =>
+      args[0] === "next/headers"
+        ? {
+            draftMode: async () => {
+              if (request.draftMode === "outside a request") {
+                // What Next throws when no request is in scope, as in a
+                // build's scan.
+                throw new Error(
+                  "`draftMode` was called outside a request scope."
+                );
+              }
+              return { isEnabled: request.draftMode };
+            },
+          }
+        : actual.loadNextModule(...args),
+  };
+});
 
 afterEach(() => {
   request.draftMode = false;

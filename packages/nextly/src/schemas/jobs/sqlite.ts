@@ -11,7 +11,10 @@
 import type { BuildColumns } from "drizzle-orm";
 import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
 
-import { NEXTLY_JOBS_INDEXES, sqliteIndexes } from "../_internal/core-indexes";
+import {
+  NEXTLY_JOBS_INDEXES,
+  sqliteIndexes,
+} from "../_internal/core-indexes-sqlite";
 
 import type { JobState } from "./types";
 
@@ -41,6 +44,13 @@ export function nextlyJobsSqliteColumns() {
     lockedUntil: integer("locked_until", { mode: "timestamp" }),
 
     lastError: text("last_error"),
+
+    // See `./postgres.ts`: a running job's cancel mark, and the list of
+    // person actions as JSON text.
+    cancelRequestedAt: integer("cancel_requested_at", { mode: "timestamp" }),
+    personActions: text("person_actions"),
+    // See `./postgres.ts`.
+    releasedDedupeKey: text("released_dedupe_key"),
 
     createdAt: integer("created_at", { mode: "timestamp" })
       .$defaultFn(() => new Date())

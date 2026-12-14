@@ -18,7 +18,7 @@ import {
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { useEditorState, type EditorState } from "../editor-state";
+import { useEditorState, type EditorState } from "../store/editor-state";
 
 import { useInlineText, type UseInlineTextResult } from "./use-inline-text";
 
@@ -232,5 +232,28 @@ describe("Backspace in a list item", () => {
     expect(event.defaultPrevented).toBe(false);
     expect(itemsNow()).toEqual(["One", "Two"]);
     expect(inline?.editing?.prop).toBe(item(1));
+  });
+});
+
+describe("an item emptied while it is typed into", () => {
+  /** Type into the item, as the browser reports it. */
+  function typed(index: number, html: string): void {
+    act(() => {
+      element(index).innerHTML = html;
+      element(index).dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  it("is marked as holding no words, so its placeholder shows again, and the mark goes with the edit", () => {
+    open(["One"], 0);
+    expect(element(0).hasAttribute("data-nx-edited-empty")).toBe(false);
+    // Deleting the last letter leaves the browser's `<br>`: no words.
+    typed(0, "<br>");
+    expect(element(0).hasAttribute("data-nx-edited-empty")).toBe(true);
+    typed(0, "O");
+    expect(element(0).hasAttribute("data-nx-edited-empty")).toBe(false);
+    typed(0, "<br>");
+    press(0, "Escape");
+    expect(element(0).hasAttribute("data-nx-edited-empty")).toBe(false);
   });
 });

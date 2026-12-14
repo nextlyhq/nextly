@@ -238,6 +238,49 @@ describe("detaching a placement", () => {
     expect(item.component).toEqual({ id: "card", title: "Card" });
   });
 
+  it("keeps the block style the copy wore, read from the site's styles", async () => {
+    const { ctx } = contextOver();
+    const chip: ComponentDocument = {
+      ...CARD,
+      nodes: [{ ...heading("title", "News"), classes: ["dark"] }],
+      exposed: [
+        {
+          id: "look",
+          label: "Style",
+          nodeId: "title",
+          propPath: "blockStyle",
+          type: "style",
+        },
+      ],
+    };
+    const look = (id: string) => ({
+      id,
+      slug: id,
+      orderIndex: 0,
+      styles: {},
+      blockType: "core/heading",
+    });
+    const active = page([
+      placement("p", "card", { overrides: { look: "yellow" } }),
+    ]);
+    const item = await itemOf<DetachResult>(
+      await detachPlacement(
+        request({ document: active, instanceId: "p" }),
+        ctx,
+        {
+          blocks,
+          reads: readsOver({
+            shown: { card: card(chip) },
+            published: { card: card(chip) },
+          }),
+          siteClasses: async () => [look("dark"), look("yellow")],
+        }
+      )
+    );
+    const after = applyOps(active, item.pageOps as BuilderOp[]).document;
+    expect(after.nodes[0]?.classes).toEqual(["yellow"]);
+  });
+
   it("detaches what the canvas shows, and says the component has unpublished changes", async () => {
     const { ctx } = contextOver();
     const reads = readsOver({

@@ -13,15 +13,16 @@
  * @module admin/bindings-report/BindingsToFixChip
  */
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
-import type { LeftPanel } from "@nextlyhq/builder";
+import { CONNECT_WORDS, type LeftPanel } from "@nextlyhq/builder";
 import type { EditorState } from "@nextlyhq/builder/shell";
+import { BuilderPopoverContent } from "@nextlyhq/builder/shell";
 import { navigateTo } from "@nextlyhq/plugin-sdk/admin";
-import { Popover, PopoverContent, PopoverTrigger } from "@nextlyhq/ui";
+import { Popover, PopoverTrigger } from "@nextlyhq/ui";
 import { AlertTriangle, ArrowRight, MousePointer2 } from "lucide-react";
 import { useState, type JSX } from "react";
 
 import { BINDINGS_TO_FIX_PAGE_HREF } from "../../bindings-report/contract";
-import { revealWhileSettling } from "../editor/use-open-at-section";
+import { revealWhileSettling } from "../editor/mount/use-open-at-section";
 import { navigateWithin } from "../plain-click";
 
 import { useBindingsToFix } from "./client";
@@ -84,7 +85,7 @@ export function BindingsToFixChip({
     // the canvas narrows, until the author takes over.
     if (canvas !== null) revealWhileSettling(canvas, nodeId);
   };
-  const label = `${String(rows.length)} ${rows.length === 1 ? "binding" : "bindings"} to fix`;
+  const label = `${String(rows.length)} ${rows.length === 1 ? "connected field" : "connected fields"} to fix`;
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -93,23 +94,23 @@ export function BindingsToFixChip({
           {label}
         </button>
       </PopoverTrigger>
-      <PopoverContent
+      <BuilderPopoverContent
         align="start"
         // Within the screen whatever its size: never wider than the viewport
         // allows, never taller than the room Radix measures below the chip,
         // with the list scrolling between its heading and its footer.
         className="flex max-h-[var(--radix-popover-content-available-height)] w-[min(400px,calc(100vw-2rem))] flex-col p-0"
-        aria-label="Bindings to fix on this page"
+        aria-label={`${CONNECT_WORDS.toFix} on this page`}
       >
         <div className="flex-none px-4 pb-2.5 pt-3.5">
           <h2 className="text-sm font-semibold text-foreground">
             {rows.length === 1
-              ? "1 binding no longer fits"
-              : `${String(rows.length)} bindings no longer fit`}
+              ? "1 connected field no longer fits"
+              : `${String(rows.length)} connected fields no longer fit`}
           </h2>
           <p className="mt-1 text-[13px] leading-snug text-muted-foreground">
-            Until you bind each again or unbind it, visitors see what its row
-            says: its fallback, the block’s own value or nothing.
+            Until you reconnect or disconnect each one, visitors see what its
+            row says: its fallback, the block’s own value or nothing.
           </p>
         </div>
         <ul className="min-h-0 flex-1 overflow-y-auto">
@@ -149,11 +150,11 @@ export function BindingsToFixChip({
             }
             className="inline-flex items-center gap-1.5 font-medium text-foreground hover:underline"
           >
-            All bindings to fix
+            All {CONNECT_WORDS.toFix.toLowerCase()}
             <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
           </a>
         </div>
-      </PopoverContent>
+      </BuilderPopoverContent>
     </Popover>
   );
 }

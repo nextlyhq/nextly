@@ -1,5 +1,5 @@
 /**
- * "Show built-in colours" at the end of the Colours tab, in the browser.
+ * "Show built-in colours", a switch at the Colours tab's foot, in the browser.
  *
  * - Turned off on a site where only Primary is used, the Colours list and a
  *   block's colour picker show Primary, marked "Built-in", and the site's
@@ -19,23 +19,19 @@ import {
   type Page,
 } from "@playwright/test";
 
-import {
-  clickBlock,
-  OPEN_BUILDER_ACTION,
-  openEditorWith,
-  PAGE_BUILDER_CARD,
-} from "./canvas/editor-driver";
-import { gotoAdmin } from "./support/admin";
+import { block, clickBlock } from "./canvas/editor-driver";
+import { gotoAdmin, type Theme } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
+import { createPage, openBuilder } from "./support/builder-chrome";
 import { signInAsLimitedUser } from "./support/limited-user";
+import { openDesignGroups } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { countEveryPage, writeHeaders } from "./support/usage-count";
 
-test.describe.configure({ lock: [LOCK.homepage, LOCK.siteStyle] });
+test.describe.configure({ lock: [LOCK.siteStyle] });
 
 const SITE_STYLE = "/admin/api/singles/site-style";
-const HOMEPAGE = "/admin/api/singles/homepage";
 const PAGES = "/admin/api/collections/pages/entries";
 
 /** The site's own colour, beside the built-in ones. */
@@ -58,7 +54,7 @@ const BUILT_INS: Readonly<Record<string, string>> = {
   "color.muted": "Muted text",
 };
 
-/** The homepage's one block, coloured Primary: the site's one use of one. */
+/** The page's one block, coloured Primary: the site's one use of one. */
 const NODES = [
   {
     id: "built-in-text",
@@ -69,8 +65,8 @@ const NODES = [
   },
 ];
 
-const SETTING = "Show built-in colours";
-const HINT = "Hidden colours still work where core blocks use them";
+const SETTING = "Show built-in colors";
+const HINT = "Hidden colors still work where core blocks use them";
 
 interface StoredSet {
   tokens?: unknown[];
@@ -101,19 +97,34 @@ async function seedTokens(page: Page, tokens: unknown): Promise<void> {
 }
 
 /**
- * The site with its own colour and the homepage using Primary, counted, so
- * the usage the list reads is whole.
+ * The site with its own colour and a page using Primary, counted, so the
+ * usage the list reads is whole; the page's id.
+ *
+ * The page goes without the site's header and footer: the starter ones a new
+ * site has use Text, Background, Surface, Border and Muted text, and a colour
+ * the open page's header or footer uses stays listed while the others are
+ * hidden.
  */
-async function seed(page: Page): Promise<void> {
+async function seed(page: Page): Promise<string> {
   await seedTokens(page, { tokens: [OWN] });
-  const stored = await page.request.patch(HOMEPAGE, {
-    data: {
-      layout: { formatVersion: 1, kind: "page", nodes: NODES },
-      _overwrite: true,
-    },
+  const { id } = await createPage(page.request, {
+    title: "Built-in colours",
+    nodes: NODES,
   });
-  expect(stored.ok(), `seeding the homepage: ${stored.status()}`).toBe(true);
   await countEveryPage(page.request);
+  return id;
+}
+
+/** The builder open on the seeded page, its block drawn. */
+async function openSeeded(
+  page: Page,
+  id: string,
+  theme: Theme = "light"
+): Promise<void> {
+  await openBuilder(page, id, { width: 1280, height: 720, theme });
+  await expect(await block(page, "built-in-text")).toBeVisible({
+    timeout: 30_000,
+  });
 }
 
 /**
@@ -157,12 +168,17 @@ async function openColours(page: Page): Promise<Locator> {
       .getByRole("button", { name: "Design", exact: true })
       .click();
   }
-  await panel.getByRole("tab", { name: /^Colours/ }).click();
+  await panel.getByRole("tab", { name: /^Colors/ }).click();
+  await openDesignGroups(panel);
   return panel;
 }
 
-/** The colour rows the Colours tab lists, by the name shown. */
-function listed(panel: Locator): Promise<string[]> {
+/**
+ * The colour rows the Colours tab lists, by the name shown, every group
+ * opened first: a first visit opens only the first.
+ */
+async function listed(panel: Locator): Promise<string[]> {
+  await openDesignGroups(panel);
   return panel
     .locator('[data-group="colours"] .nx-vars__row .nx-vars__name')
     .allTextContents();
@@ -180,8 +196,8 @@ async function offered(page: Page): Promise<string[]> {
     await text.click();
   }
   await expect(text).toHaveAttribute("aria-expanded", "true");
-  await inspector.getByRole("button", { name: /^Colour for Colou?r/ }).click();
-  const list = page.getByRole("listbox", { name: "Colour variables" });
+  await inspector.getByRole("button", { name: /^Color for Color/ }).click();
+  const list = page.getByRole("listbox", { name: "Site colors" });
   await expect(list).toBeVisible();
   const options = await list.getByRole("option").allTextContents();
   await page.keyboard.press("Escape");
@@ -209,19 +225,19 @@ test("turned off where only Primary is used, the list and a block's picker show 
     "read-site-style",
     "update-site-style",
   ]);
+  let seeded: string | undefined;
   let created: string | undefined;
   try {
-    await seed(page);
+    seeded = await seed(page);
     await onlyPrimaryUsed(page.context());
     await onlyPrimaryUsed(second.context);
     const hiddenNames = Object.values(BUILT_INS).filter(
       name => name !== "Primary"
     );
 
-    await page.setViewportSize({ width: 1280, height: 720 });
-    await openEditorWith(page, NODES, "built-in-text");
+    await openSeeded(page, seeded);
     const panel = await openColours(page);
-    const setting = panel.getByRole("checkbox", { name: SETTING });
+    const setting = panel.getByRole("switch", { name: SETTING });
     await expect(setting).toHaveAttribute("aria-checked", "true");
     await expect(setting).toHaveAccessibleDescription(HINT);
     // The control: on, every built-in colour is listed and offered.
@@ -231,7 +247,7 @@ test("turned off where only Primary is used, the list and a block's picker show 
     expect(namedIn(await offered(page), hiddenNames)).toEqual(hiddenNames);
 
     await (await openColours(page))
-      .getByRole("checkbox", { name: SETTING })
+      .getByRole("switch", { name: SETTING })
       .click();
     await expect(setting).toHaveAttribute("aria-checked", "false");
     // Saved at once, with no other step.
@@ -263,6 +279,8 @@ test("turned off where only Primary is used, the list and a block's picker show 
       data: {
         title: "Built-in colours, second author",
         slug: `built-in-colours-second-${Date.now()}`,
+        // Without the site's header and footer, as the seeded page is.
+        noHeaderFooter: true,
         content: {
           formatVersion: 1,
           kind: "page",
@@ -289,12 +307,15 @@ test("turned off where only Primary is used, the list and a block's picker show 
       timeout: 30_000,
     });
     const theirs = await openColours(view);
-    await expect(
-      theirs.getByRole("checkbox", { name: SETTING })
-    ).toHaveAttribute("aria-checked", "false");
+    await expect(theirs.getByRole("switch", { name: SETTING })).toHaveAttribute(
+      "aria-checked",
+      "false"
+    );
     await expect.poll(() => listed(theirs)).toEqual(["Primary", "Own accent"]);
   } finally {
-    if (created !== undefined) await page.request.delete(`${PAGES}/${created}`);
+    for (const id of [seeded, created]) {
+      if (id !== undefined) await page.request.delete(`${PAGES}/${id}`);
+    }
     await second.context.close();
     await seedTokens(page, before);
   }
@@ -303,14 +324,14 @@ test("turned off where only Primary is used, the list and a block's picker show 
 test("is reached and changed with the keyboard alone", async ({ page }) => {
   test.setTimeout(240_000);
   const before = await storedTokens(page.request);
+  let seeded: string | undefined;
   try {
-    await seed(page);
-    await page.setViewportSize({ width: 1280, height: 720 });
-    await openEditorWith(page, NODES, "built-in-text");
+    seeded = await seed(page);
+    await openSeeded(page, seeded);
     const panel = await openColours(page);
-    const setting = panel.getByRole("checkbox", { name: SETTING });
-    // Tab from the add row that ends the list reaches the setting.
-    await panel.getByRole("button", { name: "Add colour" }).last().focus();
+    const setting = panel.getByRole("switch", { name: SETTING });
+    // Tab from the foot's "Add color" reaches the setting.
+    await panel.getByRole("button", { name: "Add color" }).last().focus();
     for (let step = 0; step < 6; step += 1) {
       if (await setting.evaluate(box => box === document.activeElement)) break;
       await page.keyboard.press("Tab");
@@ -324,6 +345,7 @@ test("is reached and changed with the keyboard alone", async ({ page }) => {
     await expect(setting).toHaveAttribute("aria-checked", "true");
     await expect.poll(() => storedShown(page.request)).toBe(true);
   } finally {
+    if (seeded !== undefined) await page.request.delete(`${PAGES}/${seeded}`);
     await seedTokens(page, before);
   }
 });
@@ -333,22 +355,15 @@ test("at the panel's narrowest it fits, in light and dark, and passes the access
 }) => {
   test.setTimeout(300_000);
   const before = await storedTokens(page.request);
+  let seeded: string | undefined;
   try {
-    await seed(page);
+    seeded = await seed(page);
     await onlyPrimaryUsed(page.context());
     // Hidden, so the "Built-in" mark is drawn and scanned too.
     await seedTokens(page, { tokens: [OWN], builtInColoursShown: false });
     for (const theme of ["light", "dark"] as const) {
-      await page.setViewportSize({ width: 1280, height: 720 });
       await page.emulateMedia({ reducedMotion: "reduce" });
-      await openEditorWith(page, NODES, "built-in-text");
-      if (theme === "dark") {
-        await gotoAdmin(page, "/singles/homepage", "dark");
-        await page
-          .locator(PAGE_BUILDER_CARD)
-          .getByRole("link", { name: OPEN_BUILDER_ACTION })
-          .click();
-      }
+      await openSeeded(page, seeded, theme);
       const panel = await openColours(page);
       const divider = page.getByRole("separator", { name: "Panel and canvas" });
       await divider.focus();
@@ -356,12 +371,12 @@ test("at the panel's narrowest it fits, in light and dark, and passes the access
       await expect
         .poll(async () => Math.round((await panel.boundingBox())?.width ?? 0))
         .toBeLessThanOrEqual(240);
-      const setting = panel.getByRole("checkbox", { name: SETTING });
+      const setting = panel.getByRole("switch", { name: SETTING });
       await setting.scrollIntoViewIfNeeded();
       await expect(setting).toBeVisible();
       await expect(panel.getByText(HINT)).toBeVisible();
       await expect(panel.getByText("Built-in", { exact: true })).toBeVisible();
-      // The checkbox's target is at least 24 by 24.
+      // The switch's target is at least 24 by 24.
       const target = await setting.evaluate(element => {
         const before = getComputedStyle(element, "::before");
         return {
@@ -402,6 +417,7 @@ test("at the panel's narrowest it fits, in light and dark, and passes the access
       });
     }
   } finally {
+    if (seeded !== undefined) await page.request.delete(`${PAGES}/${seeded}`);
     await seedTokens(page, before);
   }
 });
@@ -421,16 +437,7 @@ test("a role that may read Design but not change it sees the setting and can't c
   ]);
   let created: string | undefined;
   try {
-    await seed(page);
-    const made = await page.request.post(PAGES, {
-      data: {
-        title: "Built-in colours read-only",
-        slug: `built-in-colours-read-only-${Date.now()}`,
-        content: { formatVersion: 1, kind: "page", nodes: NODES },
-      },
-    });
-    expect(made.ok(), await made.text()).toBe(true);
-    created = ((await made.json()) as { item: { id: string } }).item.id;
+    created = await seed(page);
     const view = await reader.context.newPage();
     await view.setViewportSize({ width: 1440, height: 900 });
     await gotoAdmin(
@@ -441,7 +448,7 @@ test("a role that may read Design but not change it sees the setting and can't c
       timeout: 30_000,
     });
     const panel = await openColours(view);
-    const setting = panel.getByRole("checkbox", { name: SETTING });
+    const setting = panel.getByRole("switch", { name: SETTING });
     await expect(setting).toHaveAttribute("aria-checked", "true");
     await expect(setting).toBeDisabled();
 

@@ -29,7 +29,7 @@ import type { BreakpointContext, BreakpointSet } from "@nextlyhq/blocks-engine";
 import { breakpointContexts } from "@nextlyhq/blocks-engine";
 import type { PreviewViewport } from "nextly/config";
 
-import type { SiteStyleData } from "./site-style";
+import { siteBreakpoints, type SiteStyleData } from "./site-style";
 import { loadSiteStyle, type SiteStyleReader } from "./site-style-storage";
 
 /**
@@ -163,6 +163,8 @@ export function previewViewportsFromSiteStyle(args: {
       nextly,
       ...(args.defaults === undefined ? {} : { defaults: args.defaults }),
     });
-    return siteStyleViewports(style.breakpoints);
+    // The site's sizes as the canvas and the published page read them, the
+    // built-in ones for a site stating none.
+    return siteStyleViewports(siteBreakpoints(style));
   };
 }

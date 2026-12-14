@@ -1,0 +1,24 @@
+---
+title: OPERATION_LIVE_DATABASE_REFUSED
+description: "A command from the operation list was asked to work on a database that is not on this machine, outside a deploy pipeline and without `--site`, so it was refused before anything was read or changed."
+---
+
+## Cause
+
+A command from the operation list was asked to work on a database that is not on this machine, outside a deploy pipeline and without `--site`, so it was refused before anything was read or changed.
+
+On this machine, a command from the operation list acts as the project's local owner, the person `nextly whoami` names, against a database on this machine. A live site is reached only through its command door, as the person signed in there, or from its deploy pipeline. `DATABASE_URL` named a database elsewhere, so the run was refused before it connected, and ended with exit code 2.
+
+## Fix
+
+- To work on the live site: this version of Nextly can't reach a saved site's command door yet, so `--site <name>` ends with [`OPERATION_DOOR_NOT_AVAILABLE`](/docs/cli/errors/operation-door-not-available). Work on a copy on this machine meanwhile.
+- To work on your own copy, point `DATABASE_URL` at a database on this machine and run the command again.
+
+## Example
+
+```text
+✗ `nextly media orphans` would work on db.example.com:5432/shop · PostgreSQL, which is not on this machine. Nothing was read or changed.
+  Why:  On this machine a command acts as its local owner, on a database on this machine; a live site is reached only through its command door, as the person signed in there, or from its deploy pipeline.
+  Next: Point DATABASE_URL at a database on this machine, then run `nextly media orphans` again. Reaching the live site with `--site <name>` needs its command door, which this version of Nextly does not have yet.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-live-database-refused  (OPERATION_LIVE_DATABASE_REFUSED)
+```

@@ -148,7 +148,9 @@ const rowOf = (page: Page, title: string) =>
 
 /** The labels in `title`'s row menu, read and then closed. */
 async function rowMenu(page: Page, title: string): Promise<string[]> {
-  await rowOf(page, title).getByRole("button", { name: "Row actions" }).click();
+  await rowOf(page, title)
+    .getByRole("button", { name: /^Actions for / })
+    .click();
   const menu = page.getByRole("menu");
   await expect(menu).toBeVisible();
   const labels = (await menu.getByRole("menuitem").allTextContents()).map(
@@ -174,15 +176,17 @@ for (const theme of ["light", "dark"] as const satisfies readonly Theme[]) {
     await expect(page.getByTestId("document-bar")).toBeVisible();
     const sections = await panelSections(page);
     // Every one of the panel's own sections a post draws, in its own order:
-    // a post has a status and is not localized, so Status, Publishing and
-    // Details, with no Language. And the fixture's straight after Details,
-    // where it was placed.
+    // a post has a status and is not localized, so Status and Details, with
+    // no Language, and no Publishing, which is drawn only while the post is
+    // scheduled. The panel ends on Details, so the fixture, placed after it,
+    // is drawn straight above it instead.
     const own = ["Status", "Publishing", "Language", "Details"];
     expect(
       sections.filter(name => own.includes(name)),
       sections.join(", ")
-    ).toEqual(["Status", "Publishing", "Details"]);
-    expect(sections[sections.indexOf("Details") + 1]).toBe("Fixture");
+    ).toEqual(["Status", "Details"]);
+    expect(sections.at(-1)).toBe("Details");
+    expect(sections[sections.indexOf("Details") - 1]).toBe("Fixture");
     const tabs = page.getByRole("tablist");
     const tabNames = (await tabs.getByRole("tab").allTextContents()).map(name =>
       name.trim()
@@ -257,7 +261,7 @@ for (const theme of ["light", "dark"] as const satisfies readonly Theme[]) {
     await gotoAdmin(page, "/collections/posts", theme);
 
     await rowOf(page, DRAFT_TITLE)
-      .getByRole("button", { name: "Row actions" })
+      .getByRole("button", { name: /^Actions for / })
       .click();
     await page.getByRole("menuitem", { name: "Fixture: inspect" }).click();
 

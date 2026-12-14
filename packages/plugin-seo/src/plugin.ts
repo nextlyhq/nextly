@@ -8,6 +8,7 @@
  * @module plugin
  */
 import { createRequire } from "node:module";
+import { resolve } from "node:path";
 
 import {
   definePlugin,
@@ -24,6 +25,7 @@ import {
   type PluginRoute,
   type Secret,
 } from "@nextlyhq/plugin-sdk";
+import { z } from "zod";
 
 import {
   CATCH_UP_TRANSACTION_BOUNDS,
@@ -47,6 +49,7 @@ import {
 } from "./address-record/store";
 import { BULK_PAGE } from "./bulk/contract";
 import { bulkRoutes } from "./bulk/route";
+import { readCodeListing } from "./code-pages/code-listing";
 import { codePagesCollection } from "./code-pages/collection";
 import {
   keepCodeRoutes,
@@ -54,10 +57,15 @@ import {
 } from "./code-pages/connections";
 import { PAGES_PAGE, PAGES_PAGE_HREF } from "./code-pages/contract";
 import { codePageRoutes } from "./code-pages/route";
-import { readCodeBuild, type CodeRoute } from "./code-pages/routes";
+import { readCodeBuild, type ReadCodeRoutes } from "./code-pages/routes";
+import {
+  statedAddressesOf,
+  type CodeAddressesOption,
+} from "./code-pages/stated";
 import { codeAddressOf } from "./code-pages/store";
 import {
   indexNowKeyProxyHandler,
+  indexNowKeyRoutes,
   watchForIndexNow,
 } from "./connections/indexnow";
 import { INDEXNOW_HOST } from "./connections/indexnow-send";
@@ -69,13 +77,19 @@ import {
 import { CONNECTION_SECRETS, connectionSettings } from "./connections/store";
 import { watchContentDates } from "./content-dates/hooks";
 import { startFingerprintUpgrade } from "./content-dates/upgrade";
+import { withFeedLinks } from "./feeds/head";
+import {
+  checkedFeeds,
+  type CheckedFeed,
+  type FeedOption,
+} from "./feeds/options";
 import { defaultSeoFields } from "./fields";
 import { importRoutes } from "./import/route";
 import { withLanguageLinks } from "./languages/head";
 import { notFoundCollection } from "./not-found/collection";
 import { moveLoggedRows } from "./not-found/log";
 import { keepSeoContext } from "./not-found/report";
-import { plainCopyProxyHandler } from "./outputs/ai-outputs";
+import { plainCopyProxyHandler, plainCopyRoute } from "./outputs/ai-outputs";
 import { withCopyLink } from "./outputs/copy-link";
 import { listPages, type ListedPagesService } from "./outputs/listing";
 import type { AiCrawlerChoice } from "./outputs/robots";
@@ -120,8 +134,10 @@ import {
   redirectsProxyHandler,
   type GoneAnswerOptions,
 } from "./redirects/proxy-handler";
+import { proxySeenNotes } from "./redirects/proxy-seen";
 import { redirectRoutes } from "./redirects/routes";
 import { PAGE_BUILDER_PLUGIN } from "./resolver/design-level";
+import type { TitleFields } from "./resolver/own-name";
 import type { SiteRules } from "./resolver/page-levels";
 import { seoPageMetadata, type ReadRules } from "./resolver/provider";
 import { withSeoOff } from "./resolver/seo-off";
@@ -129,6 +145,7 @@ import { routeValuesCollection } from "./route-values/collection";
 import { withRouteValues } from "./route-values/record";
 import { seoSchema, seoSchemaPlugin } from "./schema/definition";
 import { seoExtendClauses, seoTypesOf, type SeoTypes } from "./seo-types";
+import { aiFilesPreviewRoute } from "./settings/ai-files-route";
 import {
   contentTypesRoute,
   settingsDocumentRoute,
@@ -160,8 +177,10 @@ import {
   withSocialCard,
   type SocialCardOptions,
 } from "./social/card";
+import { shareCardRoute } from "./social/card-route";
 import { shareImageRoute } from "./social/route";
 import { decideStanding, stagingGuard } from "./staging/guard";
+import { keepStartWork, lastStartWork } from "./start-work";
 import { withStructuredData } from "./structured-data/provider";
 import {
   checkedTypeRules,
@@ -367,12 +386,62 @@ export interface SeoPluginOptions {
    */
   pagePermissions?: boolean;
   /**
+   * @experimental The field each content type's pages are named from, by
+   * the type's key: a collection's slug, or `"single:<slug>"`. A field's
+   * name, or a dotted path into a group (`"hero.heading"`). The page's own
+   * name is what `{Title}` stands for in a title pattern, what structured
+   * data names the page, and what llms.txt, llms-full.txt and plain-text
+   * copies list it as.
+   *
+   * Without it a type's pages are named from the field its admin names its
+   * entries by (`admin.useAsTitle`), else `title`, `name` or `heading`. A
+   * Single's `title` that Nextly keeps for it, filled from its label ("Blog
+   * Page"), names its page only where nothing else does: the title its
+   * route gives it comes first.
+   *
+   * ```ts
+   * seoPlugin({
+   *   titleFields: { "single:blog": "hero.heading", posts: "headline" },
+   * });
+   * ```
+   */
+  titleFields?: Record<string, string>;
+  /**
    * @experimental Where `next build` writes, relative to the app's
    * directory: `.next` unless the app's `next.config` sets `distDir`. The
    * pages the site's routes render from their own code are read from it,
    * for Pages and the sitemap.
    */
   nextBuildDir?: string;
+  /**
+   * @experimental Pages built in code that no build names, and the Markdown
+   * a page built in code's plain-text copy is made of, by route as Next.js
+   * names it, route groups left out. A route's params, as its
+   * `generateStaticParams` would name them, list its pages in the sitemap,
+   * llms.txt and Pages: for a route rendered on demand, such as one whose
+   * pages come from a database. Stating a route says it calls
+   * `seoMetadata`. A `markdown` function makes the copy of any page the
+   * route serves, from its address and params; the plugin adds the front
+   * matter. Params missing a part of the route list no page, with a
+   * warning.
+   *
+   * ```ts
+   * seoPlugin({
+   *   codeAddresses: {
+   *     "/products/[slug]": async () =>
+   *       (await products()).map(product => ({ slug: product.slug })),
+   *     "/docs/[[...slug]]": {
+   *       params: () => source.generateParams(),
+   *       markdown: ({ params }) => docsMarkdown(params.slug),
+   *     },
+   *   },
+   * });
+   * ```
+   *
+   * A page a production build rendered with `seoMetadata` needs no entry
+   * here: the build records it, in the database, for the running site.
+   */
+  codeAddresses?: CodeAddressesOption;
   /**
    * @experimental The address of the site's own page to show for an address
    * made Gone on SEO › Redirects, such as `"/gone"`. The Proxy reads that
@@ -400,6 +469,38 @@ export interface SeoPluginOptions {
    * ```
    */
   searchConsole?: { clientId: string; clientSecret: string | Secret<string> };
+  /**
+   * @experimental The site's RSS 2.0 feeds, by name: where each is served,
+   * what it is made from and how many of the newest items it holds. A
+   * source is a collection's slug, whose published pages the sitemap lists
+   * and the public may read, or a function giving items built in code.
+   *
+   * ```ts
+   * seoPlugin({
+   *   collections: ["posts"],
+   *   baseUrl: "https://example.com",
+   *   feeds: {
+   *     blog: { path: "/blog/feed.xml", title: "Example blog", sources: ["posts"] },
+   *     changelog: {
+   *       path: "/changelog/feed.xml",
+   *       sources: [async () => (await releases()).map(release => ({
+   *         id: `release:${release.version}`,
+   *         title: release.title,
+   *         url: `/changelog#${release.version}`,
+   *         published: release.date,
+   *       }))],
+   *     },
+   *   },
+   * });
+   * ```
+   *
+   * A feed is served at `/feed.xml` or `feed.xml` in one folder, which
+   * `withNextly` sends to the plugin where the site serves nothing there.
+   * Every page's head links `/feed.xml`; a feed elsewhere is linked from its
+   * listing page (its `link`, its folder by default) and the pages it is
+   * made from, unless `everyPage` says otherwise. llms.txt names each feed.
+   */
+  feeds?: Record<string, FeedOption>;
 }
 
 /**
@@ -505,7 +606,8 @@ function subsetOf(
  */
 function rulesReader(
   options: { hiddenTypes?: readonly string[] },
-  types: Pick<SeoTypes, "keys">
+  types: Pick<SeoTypes, "keys">,
+  titleFields: TitleFields | undefined
 ): ReadRules {
   const hiddenTypes = [...new Set(options.hiddenTypes ?? [])];
   return async (ctx, locale) => {
@@ -521,8 +623,37 @@ function rulesReader(
       ...(saved.hiddenTypes === undefined && hiddenTypes.length > 0
         ? { hiddenTypes }
         : {}),
+      ...(titleFields === undefined ? {} : { titleFields }),
     };
   };
+}
+
+/** A field's name, or a dotted path into groups: what `titleFields` names. */
+const TITLE_FIELD_PATH = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/;
+
+/** The `titleFields` option, checked when the site starts. */
+const titleFieldsSchema = z.record(
+  z.string().trim().min(1),
+  z.string().regex(TITLE_FIELD_PATH, "a field's name, or a dotted path")
+);
+
+/**
+ * The `titleFields` option, checked, so a misspelled path fails when the
+ * site starts rather than leaving a type named as before in silence.
+ */
+function titleFieldsOf(
+  option: SeoPluginOptions["titleFields"]
+): TitleFields | undefined {
+  if (option === undefined) return undefined;
+  const parsed = titleFieldsSchema.safeParse(option);
+  if (!parsed.success) {
+    throw new Error(
+      `seoPlugin: titleFields must map each content type's key to a field's name or a dotted path (${parsed.error.issues
+        .map(issue => `${issue.path.join(".")}: ${issue.message}`)
+        .join("; ")})`
+    );
+  }
+  return parsed.data;
 }
 
 /** What the sitemap lists, for the problem checks; nothing where it is off. */
@@ -547,15 +678,39 @@ function sitemapConfig(
 }
 
 /**
- * The configured origin, `{ origin }`, where the sitemap is served and a
- * baseUrl is set; nothing otherwise, so a baseUrl is checked only where the
- * sitemap, which robots.txt names by it, is served.
+ * The configured origin, `{ origin }`, wherever a baseUrl is set: the
+ * plain-text copies, llms.txt and IndexNow name the site by it whether or not
+ * the sitemap is served. An invalid baseUrl throws only where the sitemap,
+ * which robots.txt names by it, is served; with the sitemap off it is left
+ * out, as no baseUrl would be, so an environment's stray value never blocks
+ * boot.
  */
 function configuredOrigin(
   options: SeoPluginOptions,
   sitemap: RootFilesConfig["sitemap"]
 ): { origin?: string } {
-  return sitemap !== undefined && options.baseUrl !== undefined
+  if (options.baseUrl === undefined) return {};
+  if (sitemap !== undefined) {
+    return { origin: resolveBaseOrigin(options.baseUrl) };
+  }
+  try {
+    return { origin: resolveBaseOrigin(options.baseUrl) };
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * The configured origin, `{ origin }`, that the site's feeds and the links
+ * to them name it by, wherever a feed is named and a baseUrl set, whether or
+ * not the sitemap is served: a feed is read from anywhere, often through a
+ * proxy that asks at an internal host, and names the site's own addresses.
+ */
+function feedOrigin(
+  options: SeoPluginOptions,
+  feeds: readonly CheckedFeed[]
+): { origin?: string } {
+  return feeds.length > 0 && options.baseUrl !== undefined
     ? { origin: resolveBaseOrigin(options.baseUrl) }
     : {};
 }
@@ -573,13 +728,15 @@ function rootFilesConfig(
     readStructuredDataRules: ReadStructuredDataRules;
   },
   collections: readonly string[] | undefined,
-  codeRoutes: () => readonly CodeRoute[]
+  code: Pick<RootFilesConfig, "codeRoutes" | "codeMarkdown" | "feeds">
 ): RootFilesConfig {
   const sitemap = sitemapConfig(options, collections);
+  const { origin: feedSite } = feedOrigin(options, code.feeds ?? []);
   return {
     ...configuredOrigin(options, sitemap),
     ...readers,
-    codeRoutes,
+    ...code,
+    ...(feedSite === undefined ? {} : { feedOrigin: feedSite }),
     ...(sitemap === undefined ? {} : { sitemap }),
     ...(options.robots === false
       ? {}
@@ -599,9 +756,9 @@ function siteFileRoutes(
     readStructuredDataRules: ReadStructuredDataRules;
   },
   collections: readonly string[] | undefined,
-  codeRoutes: () => readonly CodeRoute[]
+  code: Pick<RootFilesConfig, "codeRoutes" | "codeMarkdown" | "feeds">
 ): PluginRoute[] {
-  const config = rootFilesConfig(options, readers, collections, codeRoutes);
+  const config = rootFilesConfig(options, readers, collections, code);
   const routes = rootFileRoutes(config);
   const { sitemap } = config;
   if (sitemap !== undefined) {
@@ -625,7 +782,7 @@ function ownRulesCheckRoute(
   readers: {
     readRules: ReadRules;
     readStructuredDataRules: ReadStructuredDataRules;
-    codeRoutes: () => readonly CodeRoute[];
+    codeRoutes: ReadCodeRoutes;
     sitemapSubset: readonly string[] | undefined;
   }
 ): PluginRoute {
@@ -680,6 +837,11 @@ function codeBrandOption(options: SeoPluginOptions): StructuredDataBrand {
   return JSON.parse(
     JSON.stringify(options.structuredData?.brand ?? {})
   ) as StructuredDataBrand;
+}
+
+/** The People the options give, as a plain JSON copy like the brand's. */
+function codePeopleOption(options: SeoPluginOptions): unknown {
+  return JSON.parse(JSON.stringify(options.structuredData?.people ?? []));
 }
 
 /** Every built-in preset role, by slug. */
@@ -797,10 +959,14 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
   const types = seoTypesOf(options);
 
   const sitemapSubset = subsetOf(options.sitemap, types);
-  const readRules = rulesReader(options, types);
+  // The field each type's pages are named from, where the site chooses one.
+  const titleFields = titleFieldsOf(options.titleFields);
+  const readRules = rulesReader(options, types, titleFields);
   // The addresses redirects hold, kept for the Proxy and dropped whenever a
   // redirect saved here commits.
   const redirectKeys = heldRedirectKeys();
+  // Notes that the Proxy runs, for every handler the plugin gives it.
+  const proxySeen = proxySeenNotes();
   // The pages the site's routes render from their own code, read from the
   // build each time they are asked for, so a new deploy is read as it is.
   const codeBuild = () =>
@@ -809,19 +975,40 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
         ? {}
         : { buildDir: options.nextBuildDir }
     );
-  const codeRoutes = () => codeBuild().routes;
+  // Where the build is, where `next build` writes its id.
+  const buildDir = () =>
+    resolve(process.cwd(), options.nextBuildDir ?? ".next");
+  // What the site states in its options, checked here so a mistyped route
+  // fails when the site starts.
+  const stated = statedAddressesOf(options.codeAddresses);
+  // The site's feeds, checked here so a mistyped address or source fails
+  // when the site starts.
+  const feeds = checkedFeeds(options.feeds);
+  // Every page built in code the running site has: what its build files
+  // name, what the build being served recorded, and what the options state.
+  const codeListing = (ctx: PluginContext) =>
+    readCodeListing(ctx, { build: codeBuild, buildDir, stated });
+  const codeRoutes: ReadCodeRoutes = async ctx =>
+    (await codeListing(ctx)).routes;
   // The site's configured origin, where the sitemap is served and a baseUrl
   // is set, for every output that names the site's addresses.
   const siteOrigin = configuredOrigin(
     options,
     sitemapConfig(options, sitemapSubset)
   );
+  // The origin the feeds and the links to them name the site by.
+  const feedSiteOrigin = feedOrigin(options, feeds);
   // What the plain-text copies are served and linked by: the Proxy that
   // answers them and the head that links them make one decision.
   const plainCopies = {
     readRules,
-    // A page built in code is copied too, from the page as it renders.
+    // A page built in code is copied too, from the Markdown the options
+    // give for it, else from the page as it renders.
     codeRoutes,
+    // The pages the build's files name, which the Proxy reads before
+    // anything has started.
+    builtRoutes: () => codeBuild().routes,
+    codeMarkdown: stated.markdownAt,
     ...siteOrigin,
     ...(sitemapSubset === undefined ? {} : { collections: sitemapSubset }),
   };
@@ -834,7 +1021,8 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
   // Checked here, so a misspelled type or detail fails when the site starts.
   const readStructuredDataRules = rulesFromOptions(
     options.baseUrl,
-    options.structuredData
+    options.structuredData,
+    titleFields
   );
   const readSocialCardRules = socialCardFromSettings(
     socialCardRulesFromOptions(options.baseUrl, options.socialCard)
@@ -857,7 +1045,8 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
   // structured data, worked out from that same answer and the settings'
   // brand facts, with the plugin's options where the settings say nothing;
   // the home page also carries the verification codes the settings hold,
-  // and, where plain-text copies are on, a listed page links its copy.
+  // and, where plain-text copies are on, a listed page links its copy, and
+  // each page links the site's feeds it is one of.
   // What the site's routes are answered, and what the check of what search
   // engines received compares each page with.
   // A page of a type whose SEO is switched off is answered nothing, so its
@@ -867,22 +1056,26 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
     withVerification(
       withSeoOff(
         ctx,
-        withCopyLink(
+        withFeedLinks(
           ctx,
-          withStructuredData(
+          withCopyLink(
             ctx,
-            withSocialCard(
+            withStructuredData(
               ctx,
-              withLanguageLinks(
+              withSocialCard(
                 ctx,
-                seoPageMetadata(ctx, readRules),
-                readRules
+                withLanguageLinks(
+                  ctx,
+                  seoPageMetadata(ctx, readRules),
+                  readRules
+                ),
+                readSocialCardRules
               ),
-              readSocialCardRules
+              structuredDataFromSettings(readStructuredDataRules)
             ),
-            structuredDataFromSettings(readStructuredDataRules)
+            plainCopies
           ),
-          plainCopies
+          { feeds, readRules, ...feedSiteOrigin }
         ),
         readRules
       ),
@@ -1011,12 +1204,15 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
     // and redirects answer before the page is served. Only a redirect
     // answers, so the order changes nothing a visitor gets.
     // A page's plain-text copy and the IndexNow key, once switched on, are
-    // answered here too, each at its own address only.
+    // answered here too, each at its own address only: a copy's `.md`
+    // address by sending it to the copy route, which reads what it needs.
+    // Each notes that the Proxy runs, through one note-taker, so a Proxy
+    // running any of them is seen, whatever it is matched for.
     proxy: [
-      stagingGuard(readRules),
-      redirectsProxyHandler(redirectKeys, undefined, goneAnswer),
-      plainCopyProxyHandler(plainCopies),
-      indexNowKeyProxyHandler({ readRules, ...siteOrigin }),
+      stagingGuard(readRules, proxySeen),
+      redirectsProxyHandler(redirectKeys, undefined, goneAnswer, proxySeen),
+      plainCopyProxyHandler(plainCopies, proxySeen),
+      indexNowKeyProxyHandler({ readRules, ...siteOrigin }, proxySeen),
     ],
     // The optional connections' own state, their credentials sealed: core
     // encrypts each secret path and never returns it to the admin.
@@ -1058,6 +1254,9 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
         // where the settings hold none of their own. Every one is public
         // already: each page's structured data states it.
         brand: codeBrandOption(options),
+        // The People the options give, which the People tab shows while
+        // the settings list none: public too, as each page names them.
+        people: codePeopleOption(options),
       },
       // The section's menu, in the order the section is used: where it
       // stands, its pages, what to fix, its redirects, its rules. Each
@@ -1146,6 +1345,9 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
   routes.push(
     // The Connections tab's reads, and Search Console's sign-in.
     ...searchConsoleRoutes({ readRules, client: googleClient, ...siteOrigin }),
+    // The IndexNow key file at the site's root, which needs no Proxy, and the
+    // Connections tab's check that it answers.
+    ...indexNowKeyRoutes({ readRules, ...siteOrigin }),
     ...siteFileRoutes(
       options,
       {
@@ -1153,12 +1355,27 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
         readStructuredDataRules: problemChecks.readers.readStructuredDataRules,
       },
       sitemapSubset,
-      codeRoutes
+      // The llms files link a page's copy where its Markdown is given, and
+      // name the site's feeds.
+      {
+        codeRoutes,
+        codeMarkdown: stated.markdownAt,
+        feeds,
+      }
     ),
+    // Each page's plain-text copy at its `.md` address, which the Proxy
+    // rewrites there, so its reads run beside the site's database.
+    plainCopyRoute(plainCopies),
     shareImageRoute(options.baseUrl),
+    // The cards a page's own picture is served as where networks would not
+    // show the picture in full, cut when first fetched.
+    shareCardRoute(options.baseUrl),
     // What the settings screen reads: the types SEO is added to, and which
     // Single holds the settings.
-    contentTypesRoute(types),
+    contentTypesRoute(types, titleFields),
+    // The groups llms.txt lists, and llms.txt as the choices being edited
+    // would write it.
+    aiFilesPreviewRoute({ ...plainCopies, feeds }),
     // Which sitemap pages the own robots.txt rules being typed would block.
     ownRulesCheckRoute(options, {
       readRules,
@@ -1197,7 +1414,7 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
     // entry's SEO.
     ...codePageRoutes({
       readRules,
-      build: codeBuild,
+      build: codeListing,
       origin: () =>
         options.baseUrl === undefined
           ? undefined
@@ -1223,6 +1440,7 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
       readBrand: ctx => readBrandFacts(ctx),
       readSetupWaiting: setupWaiting,
       importSetup,
+      codeListing,
     })
   );
 
@@ -1313,7 +1531,7 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
       registerSeoPageChecks(ctx, problemChecks);
       // Each saved page's sitemap date moved only where its content changed.
       watchContentDates(ctx, types);
-      keepCodeRoutes(codeRoutes);
+      keepCodeRoutes({ read: codeRoutes, buildDir });
       // Changed pages noted for IndexNow, told once they settle.
       stopIndexNow = watchForIndexNow(ctx, { readRules, ...siteOrigin }, types);
     },
@@ -1322,17 +1540,18 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
     // forget the catch-up's fingerprint, so the first start after the
     // install records them. A full uninstall drops the record instead.
     //
-    // Each first waits for the catch-up under way: the command that runs the
-    // hook boots the app for it, which starts one, and tears that boot down
-    // once the hook returns. Left running, the catch-up would read services
-    // the teardown has taken away, store its fingerprint after the hook
-    // forgot it, or write to a record an uninstall is dropping.
+    // Each first waits for the start's background work, the catch-up under
+    // way among it: the command that runs the hook boots the app for it,
+    // which starts the work, and tears that boot down once the hook returns.
+    // Left running, the work would read services the teardown has taken
+    // away, store the catch-up's fingerprint after the hook forgot it, or
+    // write to a record an uninstall is dropping.
     async onInstall(ctx) {
-      await lastCatchUp();
+      await lastStartWork();
       await forgetCatchUpFingerprint(ctx);
     },
     async onUninstall(ctx, { keepData }) {
-      await lastCatchUp();
+      await lastStartWork();
       if (keepData) await forgetCatchUpFingerprint(ctx);
     },
     async destroy() {
@@ -1349,23 +1568,31 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
       // process answers any save, or a page could take an address the
       // collection says another holds. One read once it has moved.
       await recordReady(ctx);
+      // The start's background work runs one part after another, never side
+      // by side: on a serverless host the pool holds three connections, or
+      // one in the Proxy's function, and parts running together would take
+      // every one of them while the admin's first requests wait for one.
+      //
       // Started, not awaited: it waits for the boot to finish, and brings the
       // record up to date with content saved while the plugin was absent or
-      // addresses a deploy moved.
-      void startCatchUp(ctx);
-      // Started, not awaited, for the same reason: the content fingerprints
-      // an earlier release kept, brought up to date while the field group
-      // rows they were taken from are as they were, so a save that rewrites
-      // them does not move a page's date. One read once that is done.
-      void startFingerprintUpgrade(ctx);
-      // The not-found log an earlier version kept in a collection, moved to
-      // the plugin's table; one count once there is nothing left to move.
+      // addresses a deploy moved. First, as the outputs wait for it.
+      const catchUp = startCatchUp(ctx);
+      // Started, not awaited, for the same reason, once the catch-up has
+      // settled: the content fingerprints an earlier release kept, brought up
+      // to date while the field group rows they were taken from are as they
+      // were, so a save that rewrites them does not move a page's date. One
+      // read once that is done.
+      const upgrade = startFingerprintUpgrade(ctx, catchUp);
+      // Then the not-found log an earlier version kept in a collection, moved
+      // to the plugin's table; one count once there is nothing left to move.
       // Bounded as the catch-up's are: it runs unawaited, and a function
       // frozen with one of its transactions open must not keep that
       // transaction's locks.
-      void ctx.db
-        .withTransactionBounds(CATCH_UP_TRANSACTION_BOUNDS, () =>
-          moveLoggedRows(ctx)
+      const moved = upgrade
+        .then(() =>
+          ctx.db.withTransactionBounds(CATCH_UP_TRANSACTION_BOUNDS, () =>
+            moveLoggedRows(ctx)
+          )
         )
         .catch((error: unknown) => {
           ctx.logger.error(
@@ -1395,15 +1622,21 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
         }
       );
       // Decided once, the first time the plugin starts on a site: whether a
-      // site with no production address known is kept out of search.
-      void decideStanding(ctx).catch((error: unknown) => {
-        ctx.logger.error(
-          "The SEO plugin could not record the site's standing",
-          {
-            error,
-          }
-        );
-      });
+      // site with no production address known is kept out of search. Last
+      // of the start's background work, one part at a time.
+      // Kept, so a hook that tears the boot down waits for all of it.
+      keepStartWork(
+        moved
+          .then(() => decideStanding(ctx))
+          .catch((error: unknown) => {
+            ctx.logger.error(
+              "The SEO plugin could not record the site's standing",
+              {
+                error,
+              }
+            );
+          })
+      );
     },
   });
 }

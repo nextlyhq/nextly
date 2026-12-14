@@ -2,7 +2,7 @@
  * S3 Storage Types
  *
  * Type definitions for the @nextly/storage-s3 package.
- * Supports AWS S3 and S3-compatible services (Cloudflare R2, MinIO, DigitalOcean Spaces).
+ * Supports AWS S3 and S3-compatible services (Cloudflare R2, DigitalOcean Spaces, self-hosted servers).
  *
  * @packageDocumentation
  */
@@ -21,7 +21,7 @@ import type {
  * S3 storage adapter configuration.
  *
  * Extends the base storage plugin config with S3-specific options.
- * Supports AWS S3 and S3-compatible services like Cloudflare R2, MinIO, and DigitalOcean Spaces.
+ * Supports AWS S3 and S3-compatible services like Cloudflare R2, DigitalOcean Spaces, and self-hosted servers.
  *
  * @example AWS S3
  * ```typescript
@@ -49,15 +49,17 @@ import type {
  * })
  * ```
  *
- * @example MinIO (self-hosted)
+ * @example Self-hosted S3-compatible server
  * ```typescript
  * s3Storage({
  *   bucket: 'my-bucket',
  *   region: 'us-east-1',
- *   accessKeyId: process.env.MINIO_ACCESS_KEY!,
- *   secretAccessKey: process.env.MINIO_SECRET_KEY!,
+ *   accessKeyId: process.env.AWS_ACCESS_KEY_ID!,
+ *   secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY!,
  *   endpoint: 'http://localhost:9000',
  *   forcePathStyle: true,
+ *   // Without publicUrl, file URLs point at Amazon S3, not the endpoint.
+ *   publicUrl: 'http://localhost:9000/my-bucket',
  *   collections: { media: true }
  * })
  * ```
@@ -68,6 +70,17 @@ export interface S3StorageConfig extends StoragePluginConfig {
 
   /** Collections this plugin handles. */
   collections: Record<string, boolean | CollectionStorageConfig>;
+
+  /**
+   * Make this bucket the home of every collection of private files that no
+   * storage plugin lists in its `collections`, such as a plugin's own, in
+   * place of the local private folder. For a bucket with no `publicUrl`; only
+   * one storage plugin may say so.
+   *
+   * @default false
+   * @experimental
+   */
+  defaultForPrivateFiles?: boolean;
 
   /**
    * S3 bucket name.
@@ -108,14 +121,14 @@ export interface S3StorageConfig extends StoragePluginConfig {
 
   /**
    * Custom endpoint for S3-compatible services.
-   * Required for Cloudflare R2, MinIO, DigitalOcean Spaces, etc.
+   * Required for Cloudflare R2, DigitalOcean Spaces, self-hosted servers, etc.
    *
    * @example Cloudflare R2
    * ```typescript
    * endpoint: `https://${accountId}.r2.cloudflarestorage.com`
    * ```
    *
-   * @example MinIO
+   * @example Self-hosted server on this machine
    * ```typescript
    * endpoint: 'http://localhost:9000'
    * ```
@@ -133,7 +146,7 @@ export interface S3StorageConfig extends StoragePluginConfig {
    * When true: `https://endpoint/bucket/key`
    * When false: `https://bucket.endpoint/key`
    *
-   * Required for MinIO and some S3-compatible services.
+   * Required for most self-hosted servers and some other S3-compatible services.
    *
    * @default false
    */

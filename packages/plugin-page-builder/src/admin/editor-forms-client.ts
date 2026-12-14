@@ -44,9 +44,10 @@ let keptFor: string | null = null;
 let watchingReturns = false;
 
 /**
- * Drop everything kept each time the editor's tab is shown again. Watched
- * from the first read, never on the server; the editor's own reads on a
- * return come after, as they run once React draws again.
+ * Drop everything kept each time the editor's tab is shown again, or the
+ * author moves to another admin screen. Watched from the first read, never
+ * on the server; the editor's own reads on a return come after, as they run
+ * once React draws again.
  */
 function watchReturns(): void {
   if (watchingReturns || typeof document === "undefined") return;
@@ -54,6 +55,13 @@ function watchReturns(): void {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") kept.clear();
   });
+  // A move to another admin screen in the same tab, such as the form's own
+  // editor, and back: a form may have been changed there. Where the browser
+  // offers the Navigation API; without it, the kept while still ends it.
+  const navigation: unknown = Reflect.get(globalThis, "navigation");
+  if (navigation instanceof EventTarget) {
+    navigation.addEventListener("navigate", () => kept.clear());
+  }
 }
 
 /**

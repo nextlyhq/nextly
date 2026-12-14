@@ -2,8 +2,9 @@
  * Core's System health card, declared with `defineWidget` as a plugin
  * declares its own, for super-admins only: the Nextly version and whether it
  * is the newest in its channel, the environment, the database and whether its
- * connection is encrypted, migrations, storage, email and background jobs;
- * with the runtime and plugins for its Details. One module per widget;
+ * connection is encrypted, migrations, storage, email, background jobs and
+ * whether scheduled work is running; with the runtime and plugins for its
+ * Details. One module per widget;
  * `core-widgets/index.ts` lists them in their order.
  *
  * ## Only a super-admin is told it exists
@@ -30,6 +31,9 @@
  */
 
 import { NextlyError } from "../../../errors/nextly-error";
+import type { SearchDefault } from "../../environments/defaults";
+import type { SiteEnvironment } from "../../environments/environments";
+import type { HeldReasonView } from "../../environments/held/reason";
 import type {
   DatabaseHealth,
   EmailHealth,
@@ -37,12 +41,14 @@ import type {
   LatestVersion,
   PluginHealth,
   RuntimeHealth,
+  ScheduledWorkHealth,
 } from "../../health/health-types";
 import {
   defineWidget,
   type WidgetReadServices,
 } from "../declaration/define-widget";
 import { processHeld } from "../process-held";
+import type { WidgetScope } from "../widget-scope";
 
 import { CORE_WIDGET_ID } from "./ids";
 
@@ -60,6 +66,23 @@ export interface SystemHealthData {
    * deployment (`admin.environment.label`), when it gives one.
    */
   environment: { production: boolean; label?: string };
+  /**
+   * Whether the site is held, and why (`environments/held`): a danger item
+   * while it is. Null when it could not be read, never read as not held.
+   *
+   * @experimental
+   */
+  held: { held: false } | { held: true; reason: HeldReasonView } | null;
+  /**
+   * What search engines are told on this site, by its environment: the
+   * environment and its search default, from the environment service. Null
+   * when it could not be read. Whether the site's Proxy sends it is read by
+   * the admin from the site's own home page, since only an answer the Proxy
+   * gives shows it.
+   *
+   * @experimental
+   */
+  search: { environment: SiteEnvironment; indexing: SearchDefault } | null;
   /** The database, its round trip, and whether its connection is encrypted. */
   database: DatabaseHealth;
   migrations: {
@@ -94,16 +117,33 @@ export interface SystemHealthData {
   email: EmailHealth | null;
   /** Background jobs by state; `null` when they could not be counted. */
   jobs: JobsHealth | null;
+  /**
+   * Whether scheduled work is running: late, not running or fine, when the
+   * last pass started and how many releases were missed; `null` when it could
+   * not be read.
+   */
+  scheduledWork: ScheduledWorkHealth | null;
   /** Node, Next.js and React, for Details. */
   runtime: RuntimeHealth;
   /** Each plugin by name and version, for Details. */
   plugins: PluginHealth[];
 }
 
+/**
+ * What one System health read is handed besides its caller: the card's
+ * signal, and, from a dashboard batch, the batch's instant and the work its
+ * core cards share, so a fact Needs attention reads too is read once.
+ */
+export interface SystemHealthReadOptions {
+  signal: AbortSignal;
+  now?: Date;
+  scope?: WidgetScope;
+}
+
 /** The System health read for the caller a card's read services were bound for. */
 type SystemHealthRead = (
   services: WidgetReadServices,
-  opts: { signal: AbortSignal }
+  opts: SystemHealthReadOptions
 ) => Promise<SystemHealthData>;
 
 /**
@@ -132,7 +172,7 @@ export function provideSystemHealth(read: SystemHealthRead): void {
  */
 export async function readSystemHealth(
   services: WidgetReadServices,
-  opts: { signal: AbortSignal }
+  opts: SystemHealthReadOptions
 ): Promise<SystemHealthData> {
   const read = provided.read;
   if (read === undefined) {
@@ -156,6 +196,8 @@ const HEALTHY: SystemHealthData = {
   version: "0.0.2-alpha.66",
   latest: { status: "latest", version: "0.0.2-alpha.66" },
   environment: { production: true },
+  held: { held: false },
+  search: { environment: "production", indexing: "normal" },
   database: {
     dialect: "postgresql",
     serverVersion: "17.2",
@@ -168,6 +210,11 @@ const HEALTHY: SystemHealthData = {
   storage: { status: "ok", type: "s3" },
   email: { provider: "Resend" },
   jobs: { queued: 2, running: 0, failed: 0 },
+  scheduledWork: {
+    level: "none",
+    lastPassStartedAt: "2026-10-30T07:58:00.000Z",
+    missedReleases: 0,
+  },
   ...PREVIEW_DETAILS,
 };
 
@@ -176,6 +223,8 @@ const WITH_PROBLEMS: SystemHealthData = {
   version: "0.0.2-alpha.66",
   latest: { status: "unknown" },
   environment: { production: true },
+  held: { held: false },
+  search: { environment: "production", indexing: "normal" },
   database: {
     dialect: "postgresql",
     serverVersion: "17.2",
@@ -194,6 +243,11 @@ const WITH_PROBLEMS: SystemHealthData = {
   },
   email: { provider: null },
   jobs: { queued: 2, running: 0, failed: 3 },
+  scheduledWork: {
+    level: "not-running",
+    lastPassStartedAt: null,
+    missedReleases: 1,
+  },
   ...PREVIEW_DETAILS,
 };
 
@@ -203,7 +257,7 @@ export const systemHealthWidget = defineWidget({
   icon: "Shield",
   title: "System health",
   description:
-    "Versions, database, migrations, storage, email and jobs. For super-admins.",
+    "Versions, database, migrations, storage, email, jobs and scheduled work. For super-admins.",
   // Half the width by default: a fact's name, its value and a chip or a
   // "How to fix" fit on one line. A third at the least, two thirds at the
   // most. Heights fit the content; `h` is kept for stored layouts.
@@ -212,7 +266,8 @@ export const systemHealthWidget = defineWidget({
     min: { w: 4, h: 2 },
     max: { w: 8, h: 4 },
   },
-  load: ({ services, signal }) => readSystemHealth(services, { signal }),
+  load: ({ services, signal, now, scope }) =>
+    readSystemHealth(services, { signal, now, scope }),
   view: { component: "core#SystemHealth" },
   // Never empty: its lines are the answer whatever they say.
   isEmpty: () => false,

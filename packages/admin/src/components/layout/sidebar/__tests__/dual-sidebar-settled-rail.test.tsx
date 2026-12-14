@@ -5,7 +5,7 @@
  * reach: whether the sidebar DRAWS by that rule. A sidebar that computed the settled entries and
  * went on drawing every entry it shows while loading would leave every rule test green.
  */
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import type React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -45,7 +45,12 @@ const EVERYTHING: Partial<AdminCapabilities> = {
 };
 
 /** What the content answer says once in: the reader may read Posts. */
-const CONTENT_ANSWER = { posts: { canRead: true } };
+// The reader may read `posts` and a plugin's internal `form-uploads`, as an editor may.
+const CONTENT_ANSWER = {
+  posts: { canRead: true },
+  "form-uploads": { canRead: true },
+  "plugin-state": { canRead: true },
+};
 
 vi.mock("@nextlyhq/ui", () => ({
   Tooltip: ({ children }: { children: React.ReactNode }) => <>{children}</>,
@@ -55,6 +60,8 @@ vi.mock("@nextlyhq/ui", () => ({
   TooltipContent: () => null,
   // The rail's neutral shapes for entries not decided yet.
   Skeleton: () => <span data-testid="skeleton" />,
+  // An Apple machine, so the rail's Search reads "Search (⌘K)".
+  detectApplePlatform: () => true,
 }));
 vi.mock("@admin/components/shared/ThemeAwareLogo", () => ({
   ThemeAwareLogo: () => null,
@@ -74,8 +81,10 @@ vi.mock("../SubSidebarPanel", () => ({ SubSidebarPanel: () => null }));
 // The rail's foot (Inbox and account menu) has its own tests; these read the
 // rail's entries.
 vi.mock("../RailAccount", () => ({ RailAccount: () => null }));
+/** The page the sidebar is drawn beside; the dashboard unless a case says otherwise. */
+let routedPath = "/admin";
 vi.mock("@admin/hooks/useRouter", () => ({
-  useRouter: () => ({ pathname: "/admin", route: null, isHydrated: true }),
+  useRouter: () => ({ pathname: routedPath, route: null, isHydrated: true }),
 }));
 vi.mock("@admin/hooks/useSidebarNavigation", () => ({
   useSidebarNavigation: () => ({ isActive: () => false }),
@@ -114,12 +123,33 @@ vi.mock("@admin/hooks/useSidebarContentLists", () => ({
   useSidebarCollectionList: () => ({ items: [], data: undefined }),
   useSidebarSingleList: () => ({ items: [], hasArrived: false }),
 }));
+// What each read answers: the general collections list, and the Content menu's read, which
+// leaves out the types declared internal. The rail's Content entry follows the second.
+const lists = vi.hoisted(() => ({
+  general: [{ name: "posts", admin: {} }] as { name: string; admin: object }[],
+  contentMenu: [{ name: "posts", admin: {} }] as {
+    name: string;
+    admin: object;
+  }[],
+  generalSingles: [] as { slug: string; admin: object }[],
+  contentMenuSingles: [] as { slug: string; admin: object }[],
+}));
 vi.mock("@admin/hooks/queries/useCollections", () => ({
   NAV_COLLECTIONS_PARAMS: {},
   useCollections: () => ({
-    data: answers.contentLoading
-      ? undefined
-      : { items: [{ name: "posts", admin: {} }] },
+    data: answers.contentLoading ? undefined : { items: lists.general },
+    isLoading: answers.contentLoading,
+    isError: false,
+  }),
+}));
+vi.mock("@admin/hooks/queries/useContentMenu", () => ({
+  useContentMenuCollections: () => ({
+    data: answers.contentLoading ? undefined : lists.contentMenu,
+    isLoading: answers.contentLoading,
+    isError: false,
+  }),
+  useContentMenuSingles: () => ({
+    data: answers.contentLoading ? undefined : lists.contentMenuSingles,
     isLoading: answers.contentLoading,
     isError: false,
   }),
@@ -127,13 +157,18 @@ vi.mock("@admin/hooks/queries/useCollections", () => ({
 vi.mock("@admin/hooks/queries/useSingles", () => ({
   NAV_SINGLES_PARAMS: {},
   useSingles: () => ({
-    data: answers.contentLoading ? undefined : { items: [] },
+    data: answers.contentLoading ? undefined : { items: lists.generalSingles },
     isLoading: answers.contentLoading,
     isError: false,
   }),
 }));
 
 import { DualSidebar } from "../DualSidebar";
+import { RailColumn } from "../RailColumn";
+import {
+  isPaletteOpen,
+  setPaletteOpen,
+} from "@admin/components/shared/command-palette/palette-store";
 
 const railLabels = () =>
   Array.from(
@@ -143,7 +178,12 @@ const railLabels = () =>
 
 afterEach(() => {
   vi.clearAllMocks();
+  lists.general = [{ name: "posts", admin: {} }];
+  lists.contentMenu = [{ name: "posts", admin: {} }];
+  lists.generalSingles = [];
+  lists.contentMenuSingles = [];
   siteLocales = localesOf("en", "fr");
+  routedPath = "/admin";
 });
 
 describe("DualSidebar's rail while its answers arrive", () => {
@@ -251,12 +291,127 @@ describe("DualSidebar's rail while its answers arrive", () => {
   });
 });
 
+describe("the rail's Content entry and internal collections", () => {
+  it("offers no Content entry to a reader whose only readable collection is internal", () => {
+    answers = {
+      workspacePending: false,
+      permissionsLoading: false,
+      contentLoading: false,
+    };
+    // The general list still answers the plugin's internal collection; the Content menu's read
+    // leaves it out, so the panel would open empty.
+    lists.general = [{ name: "form-uploads", admin: {} }];
+    lists.contentMenu = [];
+    render(<DualSidebar />);
+    expect(railLabels()).toContain("Media Library");
+    expect(railLabels()).not.toContain("Content");
+  });
+
+  it("offers no Content entry to a reader whose only readable Single is internal", () => {
+    answers = {
+      workspacePending: false,
+      permissionsLoading: false,
+      contentLoading: false,
+    };
+    lists.general = [];
+    lists.contentMenu = [];
+    // The general Singles list still answers the plugin's internal Single; the Content menu's
+    // read leaves it out.
+    lists.generalSingles = [{ slug: "plugin-state", admin: {} }];
+    lists.contentMenuSingles = [];
+    render(<DualSidebar />);
+    expect(railLabels()).toContain("Media Library");
+    expect(railLabels()).not.toContain("Content");
+  });
+
+  it("offers the Content entry to a reader with a Single the Content menu lists", () => {
+    answers = {
+      workspacePending: false,
+      permissionsLoading: false,
+      contentLoading: false,
+    };
+    lists.general = [];
+    lists.contentMenu = [];
+    lists.generalSingles = [{ slug: "plugin-state", admin: {} }];
+    lists.contentMenuSingles = [{ slug: "plugin-state", admin: {} }];
+    render(<DualSidebar />);
+    expect(railLabels()).toContain("Content");
+  });
+});
+
 describe("the entries DualSidebar's rail offers", () => {
   const ALL_IN: Answers = {
     workspacePending: false,
     permissionsLoading: false,
     contentLoading: false,
   };
+
+  it("lights no entry on the person's own account page, which belongs to none", () => {
+    answers = ALL_IN;
+    const lit = () =>
+      Array.from(
+        document.querySelectorAll('aside nav [data-active="true"]'),
+        node => node.getAttribute("aria-label")
+      );
+    // The positive control: on the dashboard its entry is the one lit, so the
+    // case below can't pass by the rail marking nothing anywhere.
+    const { unmount } = render(<DualSidebar />);
+    expect(lit()).toEqual(["Dashboard"]);
+    unmount();
+
+    routedPath = "/admin/account";
+    render(<DualSidebar />);
+    expect(railLabels()).toEqual(
+      expect.arrayContaining(["Dashboard", "Settings"])
+    );
+    expect(lit()).toEqual([]);
+  });
+
+  it("puts Search under the logo, above the entries, and it opens the palette", () => {
+    answers = ALL_IN;
+    render(<DualSidebar />);
+    const rail = document.querySelector("aside");
+    const logo = rail?.querySelector(":scope > a");
+    const search = rail?.querySelector('button[aria-label="Search (⌘K)"]');
+    const nav = rail?.querySelector("nav");
+    expect(logo && search && nav).toBeTruthy();
+    // Logo, then Search, then the entries, in reading and Tab order.
+    expect(
+      logo!.compareDocumentPosition(search!) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(
+      search!.compareDocumentPosition(nav!) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    // Not one of the entries: it opens the palette and selects nothing.
+    expect(nav!.contains(search!)).toBe(false);
+    expect(isPaletteOpen()).toBe(false);
+    fireEvent.click(search!);
+    expect(isPaletteOpen()).toBe(true);
+    setPaletteOpen(false);
+  });
+
+  it("keeps Search's place while the rail is an outline, so nothing moves when it settles", () => {
+    // The loading outline passes no Search; the settled rail does. Both hold
+    // the same box under the logo, so the entries below never jump down.
+    const outline = render(
+      <RailColumn settled={false} foot={null}>
+        {null}
+      </RailColumn>
+    );
+    const outlineSlot = document.querySelector("[data-rail-search-slot]");
+    expect(outlineSlot).not.toBeNull();
+    const outlineClass = outlineSlot!.className;
+    expect(outlineClass).toContain("h-11");
+    outline.unmount();
+    render(
+      <RailColumn settled foot={null} search={<button type="button" />}>
+        {null}
+      </RailColumn>
+    );
+    expect(document.querySelector("[data-rail-search-slot]")?.className).toBe(
+      outlineClass
+    );
+  });
 
   it("offers Releases in the main menu, beside Media", () => {
     answers = ALL_IN;

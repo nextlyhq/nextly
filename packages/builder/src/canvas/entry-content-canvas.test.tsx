@@ -105,6 +105,17 @@ function noteOf(
   return canvas.noteFor(field);
 }
 
+/** The note the drawn block says while it names no field yet. */
+function unsetNoteOf(
+  previewed: PreviewedEntry,
+  collection: PreviewedCollection
+) {
+  const canvas = drawing(previewed, collection).render?.context
+    ?.entryContentCanvas;
+  if (canvas === undefined) throw new Error("no canvas member");
+  return canvas.noteFor(undefined);
+}
+
 describe("the previewed entry's own content on the canvas", () => {
   it("draws the entry's editor values for the field, drafts included, and stores nothing", () => {
     const drawn = drawing(entry({ body }));
@@ -212,6 +223,65 @@ describe("the canvas's notes in Entry content's place", () => {
   it("never calls a field removed while the collection's fields are not known (the control)", () => {
     const unknown: PreviewedCollection = { ...POSTS, blocksFields: undefined };
     expect(noteOf(entry({}), unknown).tone).toBe("muted");
+  });
+});
+
+describe("the note for a collection with no Page Builder field", () => {
+  /** Posts whose bodies are rich text: no Page Builder field at all. */
+  const RICH_POSTS: PreviewedCollection = {
+    ...POSTS,
+    blocksFields: [],
+    richTextFields: [
+      { name: "content", label: "Content" },
+      { name: "summary", label: "Summary" },
+    ],
+  };
+
+  it("says how to show a rich-text body, and offers to put one in its place", () => {
+    expect(unsetNoteOf(entry({}), RICH_POSTS)).toEqual({
+      tone: "failed",
+      words:
+        "Posts have no Page Builder field. To show a rich-text body, add a Rich text block and connect it to Content.",
+      action: {
+        kind: "use-rich-text",
+        label: "Replace with Rich text connected to Content",
+      },
+    });
+  });
+
+  it("says the same while no entry is previewed", () => {
+    expect(
+      unsetNoteOf({ kind: "none", reason: "empty" }, RICH_POSTS).action
+    ).toEqual({
+      kind: "use-rich-text",
+      label: "Replace with Rich text connected to Content",
+    });
+  });
+
+  it("says only that there is none, with nothing to press, where there is no rich-text field either", () => {
+    const bare: PreviewedCollection = {
+      ...RICH_POSTS,
+      richTextFields: [],
+    };
+    expect(unsetNoteOf(entry({}), bare)).toEqual({
+      tone: "failed",
+      words: "Posts have no Page Builder field.",
+    });
+  });
+
+  it("offers nothing while the rich-text fields are not known", () => {
+    const { richTextFields: _unknown, ...notKnown } = RICH_POSTS;
+    expect(unsetNoteOf(entry({}), notKnown)).toEqual({
+      tone: "failed",
+      words: "Posts have no Page Builder field.",
+    });
+  });
+
+  it("asks for a field where the collection has a Page Builder field (the control)", () => {
+    expect(unsetNoteOf(entry({}), POSTS)).toEqual({
+      tone: "muted",
+      words: "Choose the field this shows.",
+    });
   });
 });
 

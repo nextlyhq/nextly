@@ -18,6 +18,7 @@
  *
  * @module settings-index
  */
+import { industryWordsFor, saysWord } from "../glossary/industry-words";
 
 /** The panel's three tabs. */
 export type SettingTab = "content" | "style" | "advanced";
@@ -68,8 +69,10 @@ const SYNONYMS: readonly (readonly string[])[] = [
   ["colour", "color"],
   ["corners", "radius", "rounded"],
   ["z-index", "layer order", "stacking"],
-  // Not "rel" alone: it is the start of "Relative", Position's choice.
-  ["nofollow", "link relationship"],
+  // Not "rel" alone: it is the start of "Relative", Position's choice. The
+  // field's label is "Tell search engines"; "link relationship" is what the
+  // HTML calls it, and still finds it.
+  ["nofollow", "tell search engines", "link relationship"],
   ["hide", "hide on", "visible on"],
   ["padding", "spacing"],
   ["margin", "spacing"],
@@ -121,8 +124,15 @@ function findableBy(entry: SettingEntry): readonly string[] {
 export function entryMatches(entry: SettingEntry, query: string): boolean {
   if (compact(query) === "") return true;
   const wanted = searchedFor(query);
-  return findableBy(entry).some(text =>
-    wanted.some(word => text.includes(word))
+  return (
+    findableBy(entry).some(text => wanted.some(word => text.includes(word))) ||
+    // An industry word finds the plain word it names, said as whole words:
+    // "z-index" finds Overlap order, and "insert" no Padding.
+    industryWordsFor(query).some(word =>
+      [entry.label, entry.sectionLabel, ...entry.options].some(text =>
+        saysWord(text, word)
+      )
+    )
   );
 }
 
@@ -132,7 +142,7 @@ export function filtering(filter: SettingsFilter): boolean {
 }
 
 /** The entries a filter keeps, in the panel's order. */
-export function filterEntries(
+export function filterSettings(
   entries: readonly SettingEntry[],
   filter: SettingsFilter
 ): SettingEntry[] {

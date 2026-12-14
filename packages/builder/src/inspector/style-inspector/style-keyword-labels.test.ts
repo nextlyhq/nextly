@@ -7,7 +7,7 @@
 import { STYLE_CATALOG } from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
-import { keywordLabel, menuKeywords } from "./style-keyword-labels";
+import { keywordLabel, menuGroups, menuKeywords } from "./style-keyword-labels";
 
 /** Every keyword the catalog offers, by the CSS property it is read for. */
 function catalogKeywords(): { property: string; words: readonly string[] }[] {
@@ -42,11 +42,30 @@ describe("a style keyword's words", () => {
   it("names the keywords an author meets in human words", () => {
     expect(keywordLabel("display", "inline-flex")).toBe("Inline flex");
     expect(keywordLabel("display", "flow-root")).toBe("Contain floats");
-    expect(keywordLabel("position", "static")).toBe("Normal flow");
-    expect(keywordLabel("object-fit", "scale-down")).toBe("Shrink to fit");
+    expect(keywordLabel("position", "static")).toBe("Default");
+    expect(keywordLabel("object-fit", "scale-down")).toBe("Shrink if too big");
     expect(keywordLabel("background-repeat", "no-repeat")).toBe("Don't repeat");
     expect(keywordLabel("list-style-type", "upper-roman")).toBe("I, II, III");
     expect(keywordLabel("overflow", "auto")).toBe("Scroll when needed");
+  });
+
+  it("names a picture's fit, hidden display, cut-off overflow and a still background as the panel's words", () => {
+    expect(
+      ["cover", "contain", "fill", "none", "scale-down"].map(word =>
+        keywordLabel("object-fit", word)
+      )
+    ).toEqual([
+      "Cover",
+      "Contain",
+      "Stretch",
+      "Original size",
+      "Shrink if too big",
+    ]);
+    expect(keywordLabel("display", "none")).toBe("None (hidden)");
+    expect(keywordLabel("overflow", "hidden")).toBe("Cut off");
+    expect(keywordLabel("background-attachment", "fixed")).toBe(
+      "Stays put while scrolling"
+    );
   });
 
   it("names an entrance animation's effects and starts as decided", () => {
@@ -178,5 +197,58 @@ describe("the keywords a menu offers", () => {
       "block",
       "flex",
     ]);
+  });
+});
+
+describe("a line style menu's rarer styles, under More", () => {
+  const BORDER = [
+    "none",
+    "hidden",
+    "solid",
+    "dashed",
+    "dotted",
+    "double",
+    "groove",
+    "ridge",
+    "inset",
+    "outset",
+  ];
+
+  it("puts Solid, Dashed, Dotted, Double and None first, the old ones after", () => {
+    expect(menuGroups("border-style", BORDER)).toEqual({
+      first: ["solid", "dashed", "dotted", "double", "none"],
+      more: ["groove", "ridge", "inset", "outset", "hidden"],
+    });
+  });
+
+  it("keeps an outline's focus ring with the common ones", () => {
+    const outline = BORDER.filter(each => each !== "hidden").concat("auto");
+    expect(menuGroups("outline-style", outline).first).toEqual([
+      "solid",
+      "dashed",
+      "dotted",
+      "double",
+      "none",
+      "auto",
+    ]);
+  });
+
+  it("leads with a stored keyword neither list names, and keeps its spelling", () => {
+    const offered = menuKeywords("border-style", BORDER, "INHERIT");
+    const { first, more } = menuGroups("border-style", offered);
+    expect(first[0]).toBe("INHERIT");
+    expect(first.length + more.length).toBe(offered.length);
+    // A stored spelling of a listed one takes its place.
+    expect(
+      menuGroups("border-style", menuKeywords("border-style", BORDER, "Groove"))
+        .more
+    ).toContain("Groove");
+  });
+
+  it("leaves other menus whole and in their order", () => {
+    expect(menuGroups("display", ["block", "flex"])).toEqual({
+      first: ["block", "flex"],
+      more: [],
+    });
   });
 });

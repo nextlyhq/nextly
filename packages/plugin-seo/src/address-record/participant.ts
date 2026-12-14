@@ -418,12 +418,13 @@ export function addressRecord(ctx: PluginContext): PublicAddressParticipant {
   /**
    * Leave a permanent redirect from each address `update`'s page let go of
    * to the address it holds now in the same language, as a save of a moved
-   * page would want. None where the page holds nothing in that language now,
-   * or where another page holds the old address once every claim stands: the
-   * redirect's own claim is refused there, which is also why two pages
-   * swapping addresses in one batch make none. A
-   * redirect that cannot be saved fails the save, naming the address, so the
-   * page keeps its old one.
+   * page would want, by the rule a deploy's move follows too
+   * (`movedRedirect`: none from a language's home root, nor where the page
+   * holds nothing in that language now). None where another page holds the
+   * old address once every claim stands either: the redirect's own claim is
+   * refused there, which is also why two pages swapping addresses in one
+   * batch make none. A redirect that cannot be saved fails the save, naming
+   * the address, so the page keeps its old one.
    */
   async function redirectReleased(
     transaction: Transaction,

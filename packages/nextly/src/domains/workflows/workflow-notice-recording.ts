@@ -14,27 +14,27 @@
  *
  * The notice's email job is queued beside it only where the site sends email (core's email
  * service is registered and configured) and the trigger's switch in the workflow's settings is not
- * off. The bell's notice is recorded either way.
+ * off. The notice in the person's Inbox is recorded either way.
  *
  * Everything the transaction cannot ask without a second connection is read on the pool first
  * ({@link prepareNoticeTelling}): whether the notices table exists, whether email is sent, the
  * workflows' settings and the collections' names.
  *
  * @module domains/workflows/workflow-notice-recording
- * @experimental Until the notices feature is complete.
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import { container } from "../../di/container";
 import { entryHeadingSource } from "../../lib/entry-heading";
+import { documentSubjectId } from "../../services/lib/document-notices";
 import type { CollectionRegistryService } from "../collections/services/collection-registry-service";
 import type { ContentEventActor } from "../content-events/actor";
-import type { EmailService } from "../email/services/email-service";
 import { appLocalization } from "../i18n/configured-locales";
 import { enqueueNoticeEmail } from "../notices/notice-email";
 import { registeredNoticeKind, type NoticeKind } from "../notices/notice-kinds";
 import type { NoticesService } from "../notices/notices-service";
+import { siteSendsEmail } from "../notices/site-sends-email";
 import { VersionsRepository } from "../versions/versions-repository";
 
 import {
@@ -42,7 +42,6 @@ import {
   type ReviewDocument,
 } from "./review-state-repository";
 import {
-  documentSubjectId,
   WORKFLOW_APPROVED_NOTICE,
   WORKFLOW_ASSIGNED_NOTICE,
   WORKFLOW_CHANGES_REQUESTED_NOTICE,
@@ -126,12 +125,6 @@ async function readyNotices(): Promise<NoticesService | null> {
   return (await service.ready()) ? service : null;
 }
 
-/** Whether the site sends email: core's service registered, and a provider set up. */
-async function sendsEmail(): Promise<boolean> {
-  if (!container.has("emailService")) return false;
-  return container.get<EmailService>("emailService").isConfigured();
-}
-
 /**
  * Who acted, as a notice stores them: a key as a key, and nobody by name. A person is kept by
  * their account's id alone ({@link actorUserIdOf}) and named when the notice is shown, so an
@@ -199,7 +192,7 @@ export async function prepareNoticeTelling(
     accountable: caller.accountable,
     actor: actorName(caller.event),
     actorUserId: actorUserIdOf(caller.event),
-    sendsEmail: await sendsEmail(),
+    sendsEmail: await siteSendsEmail(),
     emails: await emailSwitches(
       adapter,
       documents.map(document => document.workflow)
@@ -326,17 +319,21 @@ async function tellOne(
       // The part, its review cycle and its new revision: each part's move is its own occurrence.
       occurrence: JSON.stringify([notice.part, cycle, notice.revision]),
       data: await dataOf(tx, telling, notice),
+      // Whom the act counts as: the notices service tells nobody of their own.
+      actor: telling.accountable,
     },
     tx
   );
   // Only the call that created the notice queues its email, so one notice has one.
   if (!recorded.created || recorded.id === null) return;
   if (!emailsFor(telling, notice)) return;
+  // Queued as the kind's timing says: an hour on, sent only if still unread then.
   await enqueueNoticeEmail(
     tx,
     WORKFLOW_NOTICE_EMAIL_JOB,
     recorded.id,
-    new Date()
+    new Date(),
+    KIND_OF[notice.trigger]
   );
 }
 

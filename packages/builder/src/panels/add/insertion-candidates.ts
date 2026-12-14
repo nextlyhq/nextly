@@ -77,6 +77,52 @@ export interface InsertionOptions {
   readonly slots?: SlotSource;
   /** What kind of block is being added; a content block when absent. */
   readonly role?: EntryRole;
+  /**
+   * The place the author chose with the Add panel's switch: inside the
+   * selected block, or after it. Absent, the default rule decides. Ignored
+   * where an explicit place (`at`, `after`, `inside`) was given.
+   */
+  readonly place?: PlaceChoice;
+}
+
+/**
+ * The two places a click may take with a block that holds blocks selected:
+ * inside it, at the end, or after it. There is no "before".
+ */
+export type PlaceChoice = "inside" | "after";
+
+/** The place Alt (Option on a Mac) adds to: the one the switch does not show. */
+export function otherPlace(choice: PlaceChoice): PlaceChoice {
+  return choice === "inside" ? "after" : "inside";
+}
+
+/**
+ * Which half of the switch a place is: inside the selected block, or after
+ * it (after a block around it counts as after: it is where "After it" goes
+ * when the nearer places refuse the block).
+ */
+export function choiceOf(
+  candidate: InsertionCandidate,
+  selectedId: string
+): PlaceChoice {
+  return candidate.kind === "inside" && candidate.insideId === selectedId
+    ? "inside"
+    : "after";
+}
+
+/**
+ * Whether the selected block holds blocks (has a region a block can go in),
+ * empty or not: the selection the Add panel offers Inside and After for.
+ */
+export function holdsBlocks(
+  document: BlockDocument,
+  selectedId: string | null,
+  slots: SlotSource | undefined
+): boolean {
+  return (
+    selectedId !== null &&
+    insideCandidates(document, selectedId, slots).length > 0
+  );
 }
 
 /**
@@ -97,6 +143,12 @@ export interface InsertionOptions {
  *   holds blocks: after it, then after each block around it, and inside it
  *   only last, for a block that belongs only there (a Column in Columns).
  * - A selection that holds no blocks: after it, then outward.
+ * - A selection that holds blocks but has none in it yet: inside it first,
+ *   whatever the block, then as above. A Section or saved section keeps the
+ *   band rule even then.
+ * - A place the author chose (`place`): inside the selection only, or its
+ *   places after, outward (for a band nested in another block, after the
+ *   top-level block).
  *
  * Which place a given block takes is {@link insertionFor}'s question, asked
  * of the placement rule: the first that accepts it.
@@ -106,6 +158,24 @@ export function insertionCandidates(
   selectedId: string | null,
   options: InsertionOptions = {}
 ): InsertionCandidate[] {
+  const explicit = explicitPlaces(document, options);
+  if (explicit !== undefined) return explicit;
+  const end: InsertionCandidate = {
+    kind: "document-end",
+    at: { index: document.nodes.length },
+    target: { kind: "root" },
+  };
+  if (selectedId === null) return [end];
+  const after = afterCandidates(document, selectedId);
+  if (after.length === 0) return [end];
+  return selectionPlaces(document, selectedId, after, options);
+}
+
+/** The places an explicit choice names (a gap, a block's "+"), if one was made. */
+function explicitPlaces(
+  document: BlockDocument,
+  options: InsertionOptions
+): InsertionCandidate[] | undefined {
   if (options.at !== undefined) return explicitCandidates(document, options.at);
   if (options.after !== undefined) {
     const location = locateNode(document.nodes, options.after);
@@ -118,26 +188,64 @@ export function insertionCandidates(
   if (options.inside !== undefined) {
     return insideCandidates(document, options.inside, options.slots);
   }
-  const end: InsertionCandidate = {
-    kind: "document-end",
-    at: { index: document.nodes.length },
-    target: { kind: "root" },
-  };
-  if (selectedId === null) return [end];
-  const after = afterCandidates(document, selectedId);
-  if (after.length === 0) return [end];
-  const outermost = after.at(-1);
-  if (
-    options.role === "band" &&
-    after.length > 1 &&
-    outermost?.target.kind === "root"
-  ) {
-    return [outermost];
-  }
+  return undefined;
+}
+
+/** The places around a selection, in the order this kind of block tries them. */
+function selectionPlaces(
+  document: BlockDocument,
+  selectedId: string,
+  after: InsertionCandidate[],
+  options: InsertionOptions
+): InsertionCandidate[] {
+  const band = bandPlaces(after, options.role);
   const inside = insideCandidates(document, selectedId, options.slots);
-  return (options.role ?? "content") === "content"
+  if (options.place === "inside") return inside;
+  if (options.place === "after") return band ?? after;
+  if (band !== undefined) return band;
+  return insideFirst(document, selectedId, inside, options.role)
     ? [...inside, ...after]
     : [...after, ...inside];
+}
+
+/**
+ * Where a band goes with the selection nested in another block: after the
+ * top-level block only, so a band never lands inside a band by default.
+ * Nothing for any other block, or for a selection at the top level.
+ */
+function bandPlaces(
+  after: readonly InsertionCandidate[],
+  role: EntryRole | undefined
+): InsertionCandidate[] | undefined {
+  const outermost = after.at(-1);
+  return role === "band" &&
+    after.length > 1 &&
+    outermost?.target.kind === "root"
+    ? [outermost]
+    : undefined;
+}
+
+/**
+ * Whether the places inside the selection are tried first: always for a
+ * content block, and for any other block but a band when the selection holds
+ * blocks and has none in it yet, so an empty container takes it inside where
+ * it accepts it. A band keeps its own rule, so a Section beside an empty one
+ * stays a sibling.
+ */
+function insideFirst(
+  document: BlockDocument,
+  selectedId: string,
+  inside: readonly InsertionCandidate[],
+  role: EntryRole | undefined
+): boolean {
+  if ((role ?? "content") === "content") return true;
+  if (role === "band" || inside.length === 0) return false;
+  return holdsNothing(findNode(document.nodes, selectedId));
+}
+
+/** Whether a block holds no blocks in any of its regions. */
+function holdsNothing(node: BlockNode | undefined): boolean {
+  return Object.values(node?.slots ?? {}).every(held => held.length === 0);
 }
 
 /**

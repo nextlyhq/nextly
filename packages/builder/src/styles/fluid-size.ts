@@ -13,6 +13,8 @@
  */
 import type { FluidRangeWidths, FluidSizes } from "@nextlyhq/blocks-engine";
 
+import { FLUID_READING_WORDS } from "../glossary/editor-words";
+
 /**
  * The CSS pixels a root-relative length is at the browser's default size.
  *
@@ -85,6 +87,46 @@ export function pxAtWidth(value: string, width: number): number | undefined {
   return Math.max(min, Math.min(preferred, max));
 }
 
+/**
+ * How a text preview's size follows the size it previews: `ceiling` is the
+ * size no preview reaches, and a size of `half` draws at half of it. A curve
+ * rather than a cap, so a larger size always previews larger, however large,
+ * and every preview still fits its row; `floor` keeps the smallest readable.
+ */
+export interface PreviewCurve {
+  readonly ceiling: number;
+  readonly half: number;
+  readonly floor: number;
+}
+
+/** A Default text row's sample, drawn on a line of its own. */
+export const SAMPLE_CURVE: PreviewCurve = { ceiling: 40, half: 24, floor: 11 };
+
+/** A type size's "Aa", drawn in the row's lead. */
+export const SPECIMEN_CURVE: PreviewCurve = {
+  ceiling: 24,
+  half: 16,
+  // Low enough that ordinary small sizes (12px, 13px) stay apart.
+  floor: 8,
+};
+
+/**
+ * The px a text preview is drawn at: the size measured at the canvas's
+ * `width`, a fluid size included, then put on the curve, so previews keep
+ * the order of the sizes they preview. `undefined` for a size that cannot be
+ * measured.
+ */
+export function previewTextPx(
+  value: string,
+  width: number,
+  curve: PreviewCurve
+): number | undefined {
+  const px = pxAtWidth(value, width);
+  if (px === undefined || px <= 0) return undefined;
+  const drawn = (curve.ceiling * px) / (px + curve.half);
+  return Math.round(Math.max(curve.floor, drawn) * 10) / 10;
+}
+
 /** A fluid length's range, from its clamp's bounds; `undefined` otherwise. */
 export function fluidRange(value: string): FluidRange | undefined {
   const clamp = CLAMP.exec(value.trim());
@@ -119,3 +161,45 @@ export function nearestFluidSizes(
     ? undefined
     : { small: Math.round(small), large: Math.round(large) };
 }
+
+/**
+ * A measured or computed number the way people say it: whole from 10 up,
+ * with one decimal below 10 ("48", "6.5", never "47.9997"), and no "-0".
+ * One reading for every number the panel shows that it did not take from
+ * what an author typed.
+ */
+export function readableNumber(value: number): string {
+  const rounded =
+    Math.abs(value) >= 9.95 ? Math.round(value) : Math.round(value * 10) / 10;
+  return String(Object.is(rounded, -0) ? 0 : rounded);
+}
+
+/** A fluid value in brief ("32 → 48 px") and in full, for its tooltip. */
+export interface FluidReading {
+  readonly short: string;
+  readonly full: string;
+}
+
+/**
+ * A fluid length the way people say it: its size on small screens and on
+ * large ones, "32 → 48 px", and in full, "32 px on small screens, growing to
+ * 48 px on large ones". Read where the clamp actually comes to, far below
+ * and far above any screen size, so a bound the clamp never reaches is never
+ * said, and the small screen's size comes first whichever way it grows.
+ * `undefined` for a plain length or a clamp it cannot read.
+ */
+export function fluidReading(value: string): FluidReading | undefined {
+  if (fluidRange(value) === undefined) return undefined;
+  const narrow = pxAtWidth(value, 0);
+  const wide = pxAtWidth(value, FAR_WIDE);
+  if (narrow === undefined || wide === undefined) return undefined;
+  const small = readableNumber(narrow);
+  const large = readableNumber(wide);
+  return {
+    short: FLUID_READING_WORDS.short(small, large),
+    full: FLUID_READING_WORDS.full(small, large, narrow > wide),
+  };
+}
+
+/** A page width past any screen size, where a fluid length is at its end. */
+const FAR_WIDE = 100_000;

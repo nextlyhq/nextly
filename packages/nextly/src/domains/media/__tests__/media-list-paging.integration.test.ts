@@ -39,7 +39,7 @@ describe.each(getConfiguredTestDialects())(
 
     beforeAll(async () => {
       t = await createTestNextly(dialect === "sqlite" ? {} : { dialect });
-      nextly = new Nextly();
+      nextly = new Nextly({ overrideAccess: true });
       for (let n = 0; n < FILES; n += 1) {
         const file = await nextly.media.upload({
           file: {

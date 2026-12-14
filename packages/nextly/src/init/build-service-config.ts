@@ -141,6 +141,13 @@ export function buildServiceConfig(
       serviceConfig.jobs = nextlyConfig.jobs;
     }
 
+    // The workflows the app lists for the Schema Builder to offer, forwarded like the job types:
+    // without them a Builder collection naming one falls back to no workflow at runtime, and a
+    // listed `review` loses to the built-in one.
+    if (!serviceConfig.workflows && nextlyConfig?.workflows) {
+      serviceConfig.workflows = nextlyConfig.workflows;
+    }
+
     // What the app lists plugins for, derived from its config by the same
     // function the CLI uses, so the boot and the CLI refuse alike. Left
     // unset without a config: nothing is listed then.
@@ -289,6 +296,12 @@ export function buildServiceConfig(
       nextlyConfig?.webhookAuditEnabled !== undefined
     ) {
       serviceConfig.webhookAuditEnabled = nextlyConfig.webhookAuditEnabled;
+    }
+
+    // The AI setting, carried so the boot records the AI lock from it; left
+    // behind here, `ai: "off"` would validate and leave AI on.
+    if (serviceConfig.ai === undefined && nextlyConfig?.ai !== undefined) {
+      serviceConfig.ai = nextlyConfig.ai;
     }
 
     // What the configuration wrote of the deprecated per-language storage setting, which chooses

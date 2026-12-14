@@ -36,7 +36,7 @@ const PLACE_LABEL: Readonly<Record<string, string>> = {
   pages: "Page",
   components: "Component",
   patterns: "Saved section",
-  layouts: "Header & footer set",
+  layouts: "Header & footer",
   entries: "Entry",
   singles: "Single",
 };
@@ -73,7 +73,7 @@ export function BindingsToFixCard({
         role="alert"
         className="flex h-full flex-col items-center justify-center gap-3 px-4 text-center text-sm text-muted-foreground"
       >
-        The bindings to fix couldn’t be read.
+        The connected fields to fix couldn’t be read.
         <Button variant="outline" size="sm" onClick={report.refetch}>
           Try again
         </Button>
@@ -83,8 +83,8 @@ export function BindingsToFixCard({
   return (
     <div className="flex h-full flex-col">
       <p className="px-4 pb-2 text-sm text-muted-foreground">
-        A field or block changed after these were bound. Each shows its fallback
-        until it’s fixed.
+        A field or block changed after these were connected. Each shows its
+        fallback until it’s fixed.
       </p>
       <Widget.List
         rows={rows}

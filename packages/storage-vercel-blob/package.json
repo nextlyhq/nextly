@@ -1,6 +1,6 @@
 {
   "name": "@nextlyhq/storage-vercel-blob",
-  "version": "0.0.2-alpha.81",
+  "version": "0.0.2-alpha.88",
   "description": "Vercel Blob storage adapter for Nextly",
   "license": "MIT",
   "type": "module",
@@ -28,10 +28,10 @@
     "clean": "rimraf dist"
   },
   "engines": {
-    "node": "^22.12.0 || >=24.0.0"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "dependencies": {
-    "@vercel/blob": "^2.0.0"
+    "@vercel/blob": "^2.9.0"
   },
   "devDependencies": {
     "@nextlyhq/tsconfig": "workspace:*",

@@ -219,9 +219,12 @@ describe.each(getConfiguredTestDialects())(
       const made = await act(cookie, {
         kind: "create-template",
         collection: "posts",
-        publish: true,
       });
-      return (made.body.item as TemplateActionResult).template?.id ?? "";
+      const id = (made.body.item as TemplateActionResult).template?.id ?? "";
+      // A create makes a draft: published on its own.
+      const published = await act(cookie, { kind: "publish-template", id });
+      expect(published.status).toBe(200);
+      return id;
     }
 
     async function designs(t: TestNextly): Promise<Record<string, unknown>[]> {

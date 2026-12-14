@@ -76,6 +76,9 @@ async function seedPlacements(page: Page, tag: string) {
   const pageId = await created(page, PAGES, {
     title: `Placements ${tag}`,
     slug: `placements-${tag}`,
+    // Without the site's header and footer, whose links arrive after the
+    // page's blocks and move them down under a click aimed at one.
+    noHeaderFooter: true,
     content: {
       formatVersion: 1,
       kind: "page",
@@ -122,7 +125,12 @@ async function blocksClip(
 }
 
 async function more(page: Page, verb: RegExp): Promise<void> {
-  await page.getByRole("button", { name: "More actions" }).click();
+  // The block toolbar's, on the canvas: the top bar has a "More actions" of
+  // its own, for the editor, which opens a different menu.
+  await page
+    .getByTestId("canvas")
+    .getByRole("button", { name: "More actions" })
+    .click();
   await page.getByRole("menuitem", { name: verb }).click();
 }
 
@@ -238,6 +246,7 @@ test.describe("detach, duplicate and update a pattern", () => {
     const earlierId = await created(page, PAGES, {
       title: `Earlier ${tag}`,
       slug: `earlier-${tag}`,
+      noHeaderFooter: true,
       content: {
         formatVersion: 1,
         kind: "page",

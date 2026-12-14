@@ -69,12 +69,20 @@ const NODE_CLASS = nodeClassName(NODE_ID);
  * would silently widen from the one value that earned it to everything beside
  * it.
  *
- * Empty, and that is the ratchet: no core block needs one, so any entry is a
- * deliberate act with an argument attached. A geometry the compiler cannot
- * express would be a fair entry; a colour, a spacing or a border would not,
- * because those are exactly what an author reaches for a control to change.
+ * That is the ratchet: any entry is a deliberate act with an argument
+ * attached. A geometry the compiler cannot express would be a fair entry; a
+ * colour, a spacing or a border would not, because those are exactly what an
+ * author reaches for a control to change.
+ *
+ * - `core/menu`, `min-block-size`: only on the box a Menu with no links draws
+ *   where an author is looking, never on a page a visitor is served. While it
+ *   holds no links the block's own rules are left out of the stylesheet
+ *   (`rendersNothing`), so there is no style control for the inline height to
+ *   beat, and without it the box has no height to see or click.
  */
-const ALLOWED: ReadonlyMap<string, ReadonlySet<string>> = new Map();
+const ALLOWED: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ["core/menu", new Set(["min-block-size"])],
+]);
 
 /**
  * Every block this file expects to inspect.
@@ -101,6 +109,7 @@ const EXPECTED_BLOCKS = [
   "core/icon",
   "core/image",
   "core/list",
+  "core/menu",
   "core/quote",
   "core/rich-text",
   "core/section",

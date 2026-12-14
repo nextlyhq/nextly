@@ -1,47 +1,62 @@
 /**
- * F10 PR 5 — TanStack Query hook for the schema journal endpoint.
- *
- * Powers the NotificationBell + Dropdown. Fetches recent applies from
- * `GET /api/schema/journal`. Refetch on window focus is OFF here
- * because the bell's `useUnreadCount` hook drives the refresh on
- * `visibilitychange` instead — that gives precise control over when
- * the badge math re-runs (and avoids redundant duplicate fetches).
+ * The schema journal as the Schema changes page reads it: the recent schema
+ * changes, newest first, a page at a time, each next page the changes
+ * started before the last one shown ("Load more").
  *
  * @module hooks/queries/useJournal
  */
 
-import type { UseQueryResult } from "@tanstack/react-query";
-import { useQuery } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  type InfiniteData,
+  type UseInfiniteQueryResult,
+} from "@tanstack/react-query";
 
 import {
   journalApi,
   type JournalListResponse,
-  type ListJournalParams,
 } from "@admin/services/journalApi";
 
-export const JOURNAL_QUERY_KEY = ["schema", "journal"] as const;
+const JOURNAL_QUERY_KEY = ["schema", "journal"] as const;
 
-// Default page size for the journal queries. Single source of truth
-// shared by the bell (badge math + first-page fetch) and the dropdown
-// (load-more cursor) so they can never diverge on page size.
-export const JOURNAL_PAGE_SIZE = 20;
+/** How many changes a page shows. */
+const JOURNAL_PAGE_SIZE = 20;
 
-export function useJournal(
-  params: ListJournalParams = {},
-  /** Whether to read it at all: the journal is a super-admin's, and only where the builder runs. */
-  options: { enabled?: boolean } = {}
-): UseQueryResult<JournalListResponse, Error> {
-  return useQuery<JournalListResponse, Error>({
-    enabled: options.enabled ?? true,
-    queryKey: [
-      ...JOURNAL_QUERY_KEY,
-      params.limit ?? JOURNAL_PAGE_SIZE,
-      params.before ?? null,
-    ],
-    queryFn: () => journalApi.list(params),
-    staleTime: 10_000,
-    gcTime: 5 * 60 * 1000,
-    retry: 1,
-    refetchOnWindowFocus: false,
+/**
+ * Where the page after `last` starts: before its oldest change, while the
+ * read says there are more.
+ */
+function nextJournalCursor(last: JournalListResponse): string | undefined {
+  if (!last.hasMore) return undefined;
+  return last.rows[last.rows.length - 1]?.startedAt;
+}
+
+export function useJournal(): UseInfiniteQueryResult<
+  InfiniteData<JournalListResponse, string | null>,
+  Error
+> {
+  return useInfiniteQuery<
+    JournalListResponse,
+    Error,
+    InfiniteData<JournalListResponse, string | null>,
+    readonly unknown[],
+    string | null
+  >({
+    queryKey: [...JOURNAL_QUERY_KEY, "pages", JOURNAL_PAGE_SIZE],
+    initialPageParam: null,
+    queryFn: ({ pageParam }) =>
+      journalApi.list({
+        limit: JOURNAL_PAGE_SIZE,
+        ...(pageParam ? { before: pageParam } : {}),
+      }),
+    getNextPageParam: last => nextJournalCursor(last),
+    // Always stale, so each visit to the page reads again: a save made in the
+    // Schema Builder since, on another of the admin's pages, is shown. The
+    // admin's default keeps answers fresh for minutes, which would serve the
+    // list from before the save.
+    staleTime: 0,
+    // The provider turns focus refetch off app-wide; on here, so a save made
+    // in another tab shows when this one is looked at again.
+    refetchOnWindowFocus: true,
   });
 }

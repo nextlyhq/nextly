@@ -2,9 +2,10 @@
 
 How long the page builder makes an author wait, measured in a real browser on
 the playground's production build with the processor slowed 4×, and held to
-the budgets in `budgets.mjs`. The `Builder speed` workflow runs it on every
-pull request that touches `builder`, `blocks-react`, `blocks-engine`,
-`plugin-page-builder`, the playground or this check.
+the budgets in `budgets.mjs`. The `Builder speed` workflow runs it on a push to
+`main` and nightly on `dev`, and on a pull request that touches `builder`,
+`blocks-react`, `blocks-engine`, `plugin-page-builder`, the playground or this
+check when it carries the `ci:advisory-checks` label.
 
 ```sh
 pnpm build                                         # the packages, first

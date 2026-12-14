@@ -31,7 +31,11 @@ import {
 import { BuilderFieldSettings } from "../../BuilderFieldSettings";
 import type { BuilderField } from "../../types";
 import { FormPreview } from "../FormPreview";
-import { Outline, type OutlineCallbacks } from "../Outline";
+import {
+  Outline,
+  PreviewBesideContext,
+  type OutlineCallbacks,
+} from "../Outline";
 
 // Under the admin's own storage prefix, as the builder's fold keys are: the
 // device memory keeps interface preferences only under the admin's keys.
@@ -75,34 +79,37 @@ function renderOutline(
     selectedId?: string | null;
     readOnly?: boolean;
     on?: ReturnType<typeof callbacks>;
+    previewBeside?: boolean;
   } = {}
 ) {
   const on = options.on ?? callbacks(options.readOnly);
   const nodes = options.nodes ?? fixtureOutline(options.readOnly);
   const view = render(
     <DndContext>
-      <Outline
-        kind="collection"
-        nodes={nodes}
-        systemFields={[]}
-        errors={
-          new Map([
-            [
-              "f-cta-kind",
-              {
-                kind: "no-options" as const,
-                message:
-                  'Select/Radio field "kind" must have at least one option',
-              },
-            ],
-          ])
-        }
-        foldKey={FOLD_KEY}
-        selectedId={options.selectedId ?? null}
-        readOnly={options.readOnly ?? false}
-        callbacks={on}
-        renderPreview={() => <p>The preview</p>}
-      />
+      <PreviewBesideContext.Provider value={options.previewBeside ?? false}>
+        <Outline
+          kind="collection"
+          nodes={nodes}
+          systemFields={[]}
+          errors={
+            new Map([
+              [
+                "f-cta-kind",
+                {
+                  kind: "no-options" as const,
+                  message:
+                    'Select/Radio field "kind" must have at least one option',
+                },
+              ],
+            ])
+          }
+          foldKey={FOLD_KEY}
+          selectedId={options.selectedId ?? null}
+          readOnly={options.readOnly ?? false}
+          callbacks={on}
+          renderPreview={() => <p>The preview</p>}
+        />
+      </PreviewBesideContext.Provider>
     </DndContext>
   );
   return { on, nodes, ...view };
@@ -369,7 +376,8 @@ describe("the outline of the nested fixture", () => {
 describe("a read-only row", () => {
   const CHANGING = [
     "Add a field inside",
-    "Add a field after",
+    "Add field above",
+    "Add field below",
     "Move up",
     "Move down",
     "Duplicate",
@@ -428,7 +436,7 @@ describe("a read-only row", () => {
     renderOutline({ readOnly: true });
     const items = await menuOf("title");
     for (const action of CHANGING) expect(items).not.toContain(action);
-    expect(screen.queryByRole("button", { name: "+ Add field" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add field here" })).toBeNull();
   });
 
   it("shows its settings in the panel without letting them change", () => {
@@ -442,7 +450,7 @@ describe("a read-only row", () => {
         fieldId={node.id}
         savedFieldIds={new Set()}
         readOnly={false}
-        docked
+        opensAs="docked"
         readOnlyReason={node.readOnly}
         fallbackPlacement={nodePlacement(node, byId, nodes)}
         onOpenFieldGroup={vi.fn()}
@@ -471,7 +479,7 @@ describe("a read-only row", () => {
         fieldId="f-meta-rating"
         savedFieldIds={new Set()}
         readOnly={false}
-        docked
+        opensAs="docked"
         onFieldChange={vi.fn()}
         onFieldDelete={vi.fn()}
         onClose={vi.fn()}
@@ -587,7 +595,7 @@ describe("the form preview", () => {
     const twoColumns = () =>
       [
         ...document.querySelectorAll<HTMLElement>(
-          "[style*='grid-template-columns']"
+          "[style*='--field-row-columns']"
         ),
       ].filter(grid => grid.children.length === 2);
 
@@ -626,6 +634,37 @@ describe("the form preview", () => {
       screen.getByRole("button", { name: "Show the outline" })
     );
     expect(screen.getByRole("tree")).toBeInTheDocument();
+  });
+
+  it("sits beside the list when the window has room, the list still there", async () => {
+    renderOutline({ previewBeside: true });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Preview the form" })
+    );
+    const column = screen.getByRole("region", { name: "What editors see" });
+    expect(column).toHaveTextContent("The preview");
+    expect(column).toHaveStyle({ width: "360px" });
+    // The board's preview shows widths side by side, so the narrow column
+    // keeps the form's fields at their widths rather than stacking them.
+    expect(column).toHaveAttribute("data-form-widths", "always");
+    expect(screen.getByRole("tree")).toBeInTheDocument();
+    // No way back is needed: the list never went.
+    expect(
+      screen.queryByRole("button", { name: "Back to the fields" })
+    ).toBeNull();
+  });
+
+  it("takes the list's place without room, and Back to the fields returns to it", async () => {
+    renderOutline({ previewBeside: false });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Preview the form" })
+    );
+    expect(screen.queryByRole("tree")).toBeNull();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Back to the fields" })
+    );
+    expect(screen.getByRole("tree")).toBeInTheDocument();
+    expect(screen.queryByText("The preview")).toBeNull();
   });
 });
 

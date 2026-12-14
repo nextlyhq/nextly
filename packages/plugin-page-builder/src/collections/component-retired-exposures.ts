@@ -71,8 +71,8 @@ export function componentRetiredCollection(): CollectionConfig {
   return defineCollection({
     slug: COMPONENT_RETIRED_SLUG,
     labels: {
-      singular: "Retired component field",
-      plural: "Retired component fields",
+      singular: "Retired component property",
+      plural: "Retired component properties",
     },
     // Bookkeeping the plugin writes when a component is published, never
     // authored. `internal` keeps it out of the admin's navigation; the access
@@ -117,7 +117,7 @@ export function componentRetiredCollection(): CollectionConfig {
     webhooks: false,
     admin: {
       description:
-        "Fields removed from components. Maintained automatically when a component is published.",
+        "Properties removed from components. Maintained automatically when a component is published.",
     },
     timestamps: false,
   });

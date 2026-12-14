@@ -13,7 +13,7 @@ import {
   type NamedClass,
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
-import { Toaster } from "@nextlyhq/ui";
+import { Toaster, toast } from "@nextlyhq/ui";
 import {
   act,
   cleanup,
@@ -24,7 +24,15 @@ import {
   within,
 } from "@testing-library/react";
 import * as React from "react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import type { EditClasses } from "../../styles/block-style-actions";
 import type { CatalogueFamilyView, FontCatalogue } from "./font-catalogue-view";
@@ -143,6 +151,17 @@ afterEach(() => {
   cleanup();
 });
 
+// A toast closing when the file ends removes itself 200 ms later
+// (sonner's `TIME_BEFORE_UNMOUNT`), after the test environment is gone, and
+// React's state update then reads a `window` that no longer exists. Every
+// toast is dismissed and given that time while the environment is still here.
+afterAll(async () => {
+  act(() => {
+    toast.dismiss();
+  });
+  await act(() => new Promise(resolve => setTimeout(resolve, 250)));
+});
+
 beforeAll(() => {
   const element = window.Element.prototype as unknown as Record<
     string,
@@ -222,7 +241,7 @@ describe("importing a file with text styles and the site's design data", () => {
     const also = within(preview).getByRole("heading", {
       name: "Also in the file",
     });
-    expect(also.parentElement?.textContent).toContain("Site text: Body");
+    expect(also.parentElement?.textContent).toContain("Default text: Body");
     expect(also.parentElement?.textContent).toContain(
       "Fluid sizes grow from 320px to 1440px wide"
     );
@@ -422,7 +441,7 @@ describe("importing a file with text styles and the site's design data", () => {
     fireEvent.click(within(preview).getByRole("button", { name: "Import" }));
     expect(
       await screen.findByText(
-        "The text styles weren't imported, so neither was Site text."
+        "The text styles weren't imported, so neither was Default text."
       )
     ).toBeDefined();
     expect(await screen.findByText("Imported 3 variables.")).toBeDefined();
@@ -476,7 +495,7 @@ describe("importing a file with text styles and the site's design data", () => {
     fireEvent.click(within(preview).getByRole("button", { name: "Import" }));
     expect(
       await screen.findByText(
-        "Only some of the variables were saved, so the text styles and Site text weren't imported."
+        "Only some of the variables were saved, so the text styles and Default text weren't imported."
       )
     ).toBeDefined();
     expect(
