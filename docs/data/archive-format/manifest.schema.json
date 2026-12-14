@@ -88,24 +88,9 @@
             "database": {
               "type": "string",
               "enum": ["postgresql", "mysql", "sqlite"]
-            },
-            "siteId": {
-              "anyOf": [
-                { "type": "string", "maxLength": 255 },
-                { "type": "null" }
-              ]
-            },
-            "environment": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "enum": ["local", "staging", "production"]
-                },
-                { "type": "null" }
-              ]
             }
           },
-          "required": ["database", "siteId", "environment"],
+          "required": ["database"],
           "additionalProperties": false
         },
         "schemaHash": {
@@ -680,24 +665,9 @@
             "database": {
               "type": "string",
               "enum": ["postgresql", "mysql", "sqlite"]
-            },
-            "siteId": {
-              "anyOf": [
-                { "type": "string", "maxLength": 255 },
-                { "type": "null" }
-              ]
-            },
-            "environment": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "enum": ["local", "staging", "production"]
-                },
-                { "type": "null" }
-              ]
             }
           },
-          "required": ["database", "siteId", "environment"],
+          "required": ["database"],
           "additionalProperties": false
         },
         "schemaHash": {

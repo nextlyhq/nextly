@@ -28,12 +28,10 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { HEADER_FOOTER_WORDS, PROPERTY_WORDS } from "@nextlyhq/builder";
+import { PROPERTY_WORDS } from "@nextlyhq/builder";
 import { parseSource, walk } from "@nextlyhq/module-specifiers/parse-source";
 import type { Node as AstNode } from "oxc-parser";
 import { describe, expect, it } from "vitest";
-
-import { NEW_PAGE_WORDS } from "./new-page/new-page-words";
 
 const PACKAGES = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -112,7 +110,9 @@ const DECIDED: readonly { word: string | RegExp; file: string }[] = [
     word: "New {…}",
     file: "plugin-page-builder/src/admin/new-page/new-page-words.ts",
   },
-  ...["Create and open builder", "Start from", "Blank", "Address"].map(
+  // The New page dialog asks only the title: the page URL is a hint, named
+  // as the page editor names it, and the button says what it makes.
+  ...["Create page", "Page URL", "change it any time in Page settings"].map(
     word => ({
       word,
       file: "plugin-page-builder/src/admin/new-page/new-page-words.ts",
@@ -376,12 +376,6 @@ describe("the entry and settings screens' words", () => {
       .filter(text => BANNED.some(rule => rule.test(text)))
       .map(text => ({ file, text }))
   );
-
-  it("names the header & footer with the editor's word, read from its glossary", () => {
-    expect(NEW_PAGE_WORDS.headerFooter).toBe(
-      HEADER_FOOTER_WORDS.headerAndFooter
-    );
-  });
 
   it("names the page's other fields More details, read from its glossary", () => {
     // "Fields" means a content field only; the tab is drawn from the

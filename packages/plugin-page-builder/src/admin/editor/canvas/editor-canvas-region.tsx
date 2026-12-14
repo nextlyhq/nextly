@@ -379,7 +379,9 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
                   onSelect={editor.select}
                   hidden={dragging}
                 />
-                <DropIndicator target={drag.target} />
+                {/* The line, and the row a drag from Add carries at the
+                    pointer beside it. */}
+                <DropIndicator target={drag.target} preview={drag.preview} />
                 <DropRefusal drag={drag} document={editor.document} />
                 {/*
                   Suppressed for the duration of a drag. The bar would otherwise

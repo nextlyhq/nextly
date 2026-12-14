@@ -310,6 +310,22 @@ describe("the link group", () => {
     expect(screen.getByLabelText("Label")).toBeDefined();
   });
 
+  it("heads each collection's pages with the collection's name as it was typed", async () => {
+    // A collection's name is the site's, not the picker's own label: it takes
+    // the typed-name style (no capitals), as a colour group's heading does.
+    mount("acme/heading", {}, { findLinkTargets: targetsService() });
+    await typeInto("pric");
+    const heading = document.getElementById(
+      within(screen.getByRole("listbox"))
+        .getByRole("group", { name: "Landing pages" })
+        .getAttribute("aria-labelledby") ?? ""
+    );
+    expect(heading?.textContent).toBe("Landing pages");
+    expect(heading?.classList.contains("nx-vars__group-name--typed")).toBe(
+      true
+    );
+  });
+
   it("chooses with the keyboard: arrows move, Enter writes the page's path", async () => {
     const editor = mount(
       "acme/heading",
@@ -562,6 +578,17 @@ describe("the link's popup, which keeps what is typed however it closes", () => 
       fireEvent.pointerDown(document.body);
     });
     expect(written(editor)).toEqual({ href: "https://example.com" });
+  });
+
+  it("writes nothing when a stored address is opened and left untouched, even one it would spell otherwise", async () => {
+    // A bare domain stored before addresses were completed: opening the
+    // popup and leaving it must not rewrite it as "https://example.com".
+    const editor = mount("acme/heading", { href: "example.com" }, undefined);
+    await openAndSettle();
+    act(() => {
+      fireEvent.pointerDown(document.body);
+    });
+    expect(editor.apply).not.toHaveBeenCalled();
   });
 
   it("writes nothing for words left in the search: a search, not an address", async () => {

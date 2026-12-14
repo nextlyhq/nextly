@@ -94,6 +94,7 @@ import {
   useCanvasFrame,
   type CanvasFrame,
 } from "./canvas-frame-context";
+import { insertDragPreview } from "./drag-preview";
 import {
   collectRegions,
   movingSubtree,
@@ -430,14 +431,22 @@ export function useCanvasDrag({
       );
 
       const committed = drag.switchState.committed;
+      const target =
+        committed === null ? null : (drag.targets.get(committed) ?? null);
+      // The refusal is NOT held to the threshold. It says why the region under
+      // the pointer refuses the block, and delaying that would leave the
+      // sentence describing a region the pointer has left.
+      const refusal = resolution.kind === "refused" ? resolution.refusal : null;
       setState({
         ...drawnSubject(drag),
-        target:
-          committed === null ? null : (drag.targets.get(committed) ?? null),
-        // The refusal is NOT held to the threshold. It says why the region under
-        // the pointer refuses the block, and delaying that would leave the
-        // sentence describing a region the pointer has left.
-        refusal: resolution.kind === "refused" ? resolution.refusal : null,
+        target,
+        refusal,
+        // The row a palette drag carries, at the pointer in the space the
+        // line is placed in, only while the block has somewhere to land.
+        preview: insertDragPreview(drag.subject, pointer.content, {
+          target,
+          refused: refusal !== null,
+        }),
       });
     },
     [switchPx]
@@ -909,6 +918,8 @@ export function useCanvasDrag({
           blockName: entry.blockName,
           makeNode,
           onInserted: entry.onInserted,
+          // What the row looks like, drawn at the pointer while it aims.
+          ...(entry.shown === undefined ? {} : { shown: entry.shown }),
         },
         origin: canvasContentPoint(pressed.x, pressed.y, root),
         originClient: pressed,

@@ -100,6 +100,9 @@ import {
   consoleLogger,
   type Logger as ServiceLogger,
 } from "../../shared/types";
+// Types only: the program hands this module its context factory, so this
+// module adds no runtime import of the program that registers it.
+import type { CommandContext, GlobalOptions } from "../context";
 import {
   databaseTarget,
   databaseText,
@@ -119,9 +122,6 @@ import {
   userRoleUnsupported,
 } from "../errors/areas/commands";
 import { heldOnThisMachine } from "../local-owner/choice-store";
-// Types only: the program hands this module its context factory, so this
-// module adds no runtime import of the program that registers it.
-import type { CommandContext, GlobalOptions } from "../program";
 import {
   createCliAdapter,
   openDryRunAdapter,
@@ -840,10 +840,16 @@ function printSignInLink(
       : `${email} has no password yet: here is a new sign-in link. The one printed before no longer works.`
   );
   if (created) logger.info(usageDataLine(details.shareUsageData));
+  const url = firstAdminLinkUrl(link.token, env);
+  // With no address configured the link is a path: say where to open it
+  // rather than guess the address the site is served on.
+  const where = url.startsWith("/")
+    ? "open this path on the address the site is served on, the one `next dev` or your host shows,"
+    : "open this link";
   logger.info(
-    `Start the site, then open this link before ${link.expiresAt.toISOString()} to set the password, then sign in with it. It works once.`
+    `Start the site, then ${where} before ${link.expiresAt.toISOString()} to set the password, then sign in with it. It works once.`
   );
-  console.log(firstAdminLinkUrl(link.token, env));
+  console.log(url);
 }
 
 /**

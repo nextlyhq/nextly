@@ -124,7 +124,7 @@ vi.mock("./plugin-lifecycle-runner", async () => {
 });
 
 // `../program` imports every command; `add` needs only its context factory.
-vi.mock("../program", async () => ({
+vi.mock("../context", async () => ({
   createContext: (await import("../context")).createContext,
 }));
 

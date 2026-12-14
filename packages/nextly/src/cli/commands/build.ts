@@ -41,6 +41,7 @@ import type { FieldGroupConfig } from "../../field-groups/config/types";
 import { assertValidFieldGroupConfig } from "../../field-groups/config/validate-field-group";
 import type { SingleConfig } from "../../singles/config/types";
 import { assertValidSingleConfig } from "../../singles/config/validate-single";
+import { createContext, type CommandContext } from "../context";
 import { projectPath, reportDryRun, type DryRunChange } from "../dry-run";
 import { exitWithError, type CliError } from "../errors";
 import {
@@ -51,7 +52,6 @@ import {
   buildStrictWarnings,
   type BuildDeclarationIssue,
 } from "../errors/areas/commands";
-import { createContext, type CommandContext } from "../program";
 import {
   createCliAdapter,
   openDryRunAdapter,
