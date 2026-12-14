@@ -27,7 +27,6 @@
 "@nextlyhq/module-specifiers": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
-"@nextlyhq/mcp": patch
 ---
 
 `npx create-nextly-app` on a terminal now asks its questions in four sections and shows every answer on one review screen before anything is made.

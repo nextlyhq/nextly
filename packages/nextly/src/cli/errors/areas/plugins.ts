@@ -342,6 +342,14 @@ export const PLUGIN_CODES = defineCodes({
     cause:
       "`nextly plugins add` found no installed package by the name it was given.",
   },
+  PLUGIN_SHORT_NAME_UNKNOWN: {
+    cause:
+      "A plugin was named by a short name that is not in the catalogue of Nextly's own plugins, and a short name is never looked up on npm.",
+  },
+  PLUGIN_NAME_UNREADABLE: {
+    cause:
+      "A plugin was named by something that is neither a name to look up (a short name or a package name, with an optional version) nor a folder, git or web address.",
+  },
   PLUGIN_DECLARATION_INVALID: {
     cause:
       "The `nextly.plugin` declaration in a package's package.json cannot be read, or names an export that makes no plugin.",
@@ -996,6 +1004,48 @@ export function pluginPackageNotInstalled(pkg: string): CliError {
     what: `No installed package is named "${pkg}".`,
     why: "The package is read from the project's node_modules once it is installed, and it is not there. A folder or a git address is installed under the name in its own package.json.",
     next: `Install it, or give the name it is installed under, then run \`nextly plugins add ${pkg} --skip-install\`.`,
+  });
+}
+
+/**
+ * A short name the catalogue of Nextly's own plugins does not hold. It is
+ * refused rather than looked up on npm, where anyone could have published a
+ * package by that word. `nearest` holds the official short names nearest it,
+ * a likely misspelling, which are offered by name and never installed in its
+ * place; with none near, the person is pointed to the search.
+ */
+export function pluginShortNameUnknown(
+  name: string,
+  nearest: readonly string[] = [],
+  version?: string
+): CliError {
+  const quoted = nearest.map(near => `"${near}"`);
+  // The version given with the miss is kept in the command suggested.
+  const at = version === undefined ? "" : `@${version}`;
+  const next =
+    nearest.length === 0
+      ? `Run \`nextly plugins search ${name}\` to find plugins that match, each with the command that adds it.`
+      : nearest.length === 1
+        ? `Did you mean ${quoted[0]}? Run \`nextly plugins add ${nearest[0]}${at}\`.`
+        : `Did you mean ${quoted.slice(0, -1).join(", ")} or ${quoted[quoted.length - 1]}? Run \`nextly plugins add\` with the one you meant.`;
+  return new CliError("PLUGIN_SHORT_NAME_UNKNOWN", {
+    what: `No Nextly plugin is called "${name}".`,
+    why: "A short name is looked up only in the catalogue of Nextly's own plugins, never on npm, so a package published under that word cannot stand in for one of them. Nothing was changed.",
+    next,
+  });
+}
+
+/**
+ * A name given for a plugin that is neither a name to look up nor a folder,
+ * git or web address: an alias such as `seo@npm:other`, or a word npm would
+ * still read as a registry package. It is refused rather than passed on, so
+ * no word reaches npm by that road.
+ */
+export function pluginNameUnreadable(given: string): CliError {
+  return new CliError("PLUGIN_NAME_UNREADABLE", {
+    what: `"${given}" is not a plugin name Nextly can read.`,
+    why: "A plugin is named by its short name, its package name (with a version if you like), or a folder, git or web address. Anything else is refused rather than looked up on npm. Nothing was changed.",
+    next: "Name it by its short name (`seo`), by its package name (`@acme/nextly-seo` or `nextly-plugin-seo`, optionally `@1.2.0`), or by its folder, git or web address. An `npm:` alias isn't read.",
   });
 }
 

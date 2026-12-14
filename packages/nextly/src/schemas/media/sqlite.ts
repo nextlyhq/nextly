@@ -17,6 +17,7 @@ import type { BuildColumns } from "drizzle-orm";
 import { sqliteTable, integer, text, index } from "drizzle-orm/sqlite-core";
 
 import { MEDIA_INDEXES, sqliteIndexes } from "../_internal/core-indexes-sqlite";
+import { sqliteTagList } from "../_internal/sqlite-tag-list";
 import { sqliteTimestamp } from "../_internal/sqlite-timestamp";
 import { users } from "../users/sqlite";
 
@@ -49,7 +50,8 @@ export function mediaColumns() {
     // Metadata
     altText: text("alt_text"),
     caption: text("caption"),
-    tags: text("tags"), // SQLite stores JSON as TEXT
+    // A list of tags, kept as JSON text: SQLite has no array type.
+    tags: sqliteTagList("tags"),
 
     // Folder organization (null for root/unorganized files)
     // Note: FK reference uses arrow function for forward reference since mediaFolders is defined later

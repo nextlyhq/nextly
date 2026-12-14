@@ -13,11 +13,12 @@ const ROOT = path.resolve(
 /*
  * The command as a contributor starts it, on a Node that strips no types.
  *
- * `engines` allows Node 22.12, which runs no TypeScript without a flag, so
- * every module the command loads must be JavaScript. Node 24 strips types by
- * default and would hide a `.ts` import; turning that off here reproduces the
- * older Node on whichever one runs the tests. Vitest transforms TypeScript
- * itself, so only a separate process can see this.
+ * Every Node `engines` allows strips types by default, but only syntax it can
+ * erase: an enum or a parameter property in a `.ts` module still fails to
+ * load, and `--no-experimental-strip-types` turns stripping off altogether.
+ * Every module the command loads is JavaScript, so it loads either way, and
+ * turning stripping off here is what makes a `.ts` import visible. Vitest
+ * transforms TypeScript itself, so only a separate process can see this.
  */
 describe("the visual check's entry, on a Node without type stripping", () => {
   it("loads and prints its usage", () => {

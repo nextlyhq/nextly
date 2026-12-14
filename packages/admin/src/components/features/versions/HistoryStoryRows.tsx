@@ -213,10 +213,13 @@ export function VersionStoryRow(props: VersionStoryRowProps): JSX.Element {
           onClick={() => onSelect(versionNo)}
           className={cn(
             "grid w-full min-w-0 gap-0.5 rounded-md px-2.5 py-2 text-left text-[13px] leading-[18px] hover:bg-accent/60",
-            // The secondary text reads in the foreground colour on the
-            // selected row: the muted colour falls short of contrast on it.
+            // The whole row reads in the accent's own foreground: neither the
+            // muted colour nor the page's foreground reaches contrast on the
+            // fill once a brand recolours the accent. The ink paired with the
+            // accent is the one picked to read on it, by the theme and by the
+            // brand stylesheet alike.
             active &&
-              "bg-accent shadow-[inset_2px_0_0_var(--nx-foreground)] [&_.text-muted-foreground]:text-foreground"
+              "bg-accent text-accent-foreground hover:bg-accent! shadow-[inset_2px_0_0_var(--nx-foreground)] [&_.text-foreground]:text-accent-foreground [&_.text-muted-foreground]:text-accent-foreground"
           )}
         >
           <VersionRowBody {...props} />

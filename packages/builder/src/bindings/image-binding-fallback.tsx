@@ -39,7 +39,7 @@ import {
   type FoundMedia,
   type MediaPickerProps,
 } from "../inspector/content/content-controls";
-import { BuilderPopoverContent } from "../popups/builder-popover";
+import { BlockPopoverContent } from "../popups/block-popover";
 import { graphemesOf } from "../shared/graphemes";
 
 /** What an image's Fallback row is given. */
@@ -197,7 +197,7 @@ export function ImageBindingFallback({
           </div>
         </PopoverAnchor>
         {searchMedia === undefined ? null : (
-          <BuilderPopoverContent
+          <BlockPopoverContent
             align="end"
             className="nx-binding-popover nx-library-pick"
           >
@@ -211,7 +211,7 @@ export function ImageBindingFallback({
               }}
               onBrowse={Picker === undefined ? undefined : openDialog}
             />
-          </BuilderPopoverContent>
+          </BlockPopoverContent>
         )}
       </Popover>
       <BrowseDialog
