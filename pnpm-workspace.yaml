@@ -67,16 +67,16 @@ overrides:
   # 10.1.4 is the first past the address-parser advisories (GHSA-8c8m-p3m8-cjg8
   # and others); nextly's optional peer asks for the same range.
   "nodemailer": "^10.2.1"
-  "next": "^16.4.2"
-  "@next/swc-darwin-arm64": "^16.4.2"
-  "@next/swc-darwin-x64": "^16.4.2"
-  "@next/swc-linux-arm64-gnu": "^16.4.2"
-  "@next/swc-linux-arm64-musl": "^16.4.2"
-  "@next/swc-linux-x64-gnu": "^16.4.2"
-  "@next/swc-linux-x64-musl": "^16.4.2"
-  "@next/swc-win32-arm64-msvc": "^16.4.2"
-  "@next/swc-win32-x64-msvc": "^16.4.2"
-  "eslint-config-next": "^16.4.2"
+  "next": "^16.5.1"
+  "@next/swc-darwin-arm64": "^16.5.1"
+  "@next/swc-darwin-x64": "^16.5.1"
+  "@next/swc-linux-arm64-gnu": "^16.5.1"
+  "@next/swc-linux-arm64-musl": "^16.5.1"
+  "@next/swc-linux-x64-gnu": "^16.5.1"
+  "@next/swc-linux-x64-musl": "^16.5.1"
+  "@next/swc-win32-arm64-msvc": "^16.5.1"
+  "@next/swc-win32-x64-msvc": "^16.5.1"
+  "eslint-config-next": "^16.5.1"
   # Vitest 5's bundler, held to 7.x. 7.3.8 is the first 7.x past
   # GHSA-p4f5-76q4-ffq7, remote code execution through a dev server reachable
   # beyond localhost; 7.3.7 was the first past GHSA-587h-7wmj-h5pm and the
@@ -112,7 +112,7 @@ overrides:
   # 1.2.2 is the first past GHSA-68fv-2mgg-jv7q, a denial of service from an
   # indexed source map.
   "source-map-js": "^1.2.2"
-  "sharp": "^0.35.5"
+  "sharp": "^0.35.6"
   "ajv@6": "^6.14.0"
   "ajv@>=7": "^8.18.0"
   "postcss": "^8.5.23"
