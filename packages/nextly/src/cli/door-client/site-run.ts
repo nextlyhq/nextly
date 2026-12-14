@@ -27,6 +27,7 @@ import { z } from "zod";
 
 import type { DiscoveryDocument } from "../../api/command-door/discovery/document";
 import { RISK_LEVELS } from "../../operations/definition";
+import { isOperationJob, type OperationJob } from "../../operations/long/job";
 import { getCoreVersion } from "../../plugins/core-version";
 import { freshSignIn } from "../commands/login-renew";
 import {
@@ -310,37 +311,44 @@ export function liveLine(site: Pick<ReachedSite, "saved" | "caller">): string {
   return `● LIVE ${host} · ${who}`;
 }
 
-/** A run's answer from the door, for a run that went ahead, was planned or is held. */
-const RunAnswerSchema = z.object({
-  status: z.enum(["done", "planned", "held"]),
-  exitCode: z.number().int().min(0).max(255),
-  result: z.unknown().optional(),
-  plan: z
-    .object({
-      id: z.string().max(100),
-      fingerprint: z.string().max(200),
-      level: z.enum(RISK_LEVELS),
-      steps: z.array(z.string().max(2000)).max(500),
-      triggers: z
-        .array(
-          z.object({
-            kind: z.enum(["webhook", "email", "search"]),
-            count: z.number().int().min(0).optional(),
-            detail: z.string().max(500).optional(),
-          })
-        )
-        .max(500),
-    })
-    .optional(),
-  approval: z
-    .object({
-      id: z.string().max(100),
-      link: z.string().max(2048),
-      expiresAt: z.string().max(64),
-      state: z.literal("waiting"),
-    })
-    .optional(),
-});
+/**
+ * A run's answer from the door, for a run that went ahead, was planned, is held, or started a
+ * long operation's background run, whose job it hands back.
+ */
+const RunAnswerSchema = z
+  .object({
+    status: z.enum(["done", "planned", "held", "started"]),
+    exitCode: z.number().int().min(0).max(255),
+    result: z.unknown().optional(),
+    plan: z
+      .object({
+        id: z.string().max(100),
+        fingerprint: z.string().max(200),
+        level: z.enum(RISK_LEVELS),
+        steps: z.array(z.string().max(2000)).max(500),
+        triggers: z
+          .array(
+            z.object({
+              kind: z.enum(["webhook", "email", "search"]),
+              count: z.number().int().min(0).optional(),
+              detail: z.string().max(500).optional(),
+            })
+          )
+          .max(500),
+      })
+      .optional(),
+    approval: z
+      .object({
+        id: z.string().max(100),
+        link: z.string().max(2048),
+        expiresAt: z.string().max(64),
+        state: z.literal("waiting"),
+      })
+      .optional(),
+    job: z.custom<OperationJob>(isOperationJob).optional(),
+  })
+  // A started run is followed by its ID, so its answer always carries its job.
+  .refine(answer => answer.status !== "started" || answer.job !== undefined);
 
 /**
  * How a run on a site ended, as the door answered: its exit code, its

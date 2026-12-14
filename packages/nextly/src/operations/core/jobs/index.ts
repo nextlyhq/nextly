@@ -30,6 +30,7 @@ import { NextlyError } from "../../../errors/nextly-error";
 import { DATA_RUN_STATES } from "../../../schemas/data-runs/types";
 import {
   defineOperation,
+  type Door,
   type OperationContext,
   type OperationDefinition,
   type OperationEffects,
@@ -214,11 +215,12 @@ function listed(job: OperationJob): Partial<OperationJob> {
 /** The run with this ID as the doors report it, or the answer that none is to be found. */
 async function jobById(
   runs: OperationRunsContext,
-  id: string
+  id: string,
+  door: Door
 ): Promise<OperationJob> {
   const run = await runs.record.get(id);
   if (run === null) throw NextlyError.notFound({ logContext: { runId: id } });
-  return jobOf(run, runs.longOperation(run.kind));
+  return jobOf(run, runs.longOperation(run.kind), door);
 }
 
 /** The lines `jobs get`, `cancel` and `resume` print for one run. */
@@ -337,7 +339,7 @@ const jobsListOperation = defineOperation({
     const page = found.slice(0, limit);
     const items = await Promise.all(
       page.map(async run =>
-        picked(listed(await jobOf(run, undefined)), input.fields)
+        picked(listed(await jobOf(run, undefined, context.door)), input.fields)
       )
     );
     const last = page.at(-1);
@@ -393,7 +395,10 @@ const jobsGetOperation = defineOperation({
   source: { kind: "core" },
   stability: "experimental",
   run: async (context, input) =>
-    picked(await jobById(runsOf(context), input.id), input.fields),
+    picked(
+      await jobById(runsOf(context), input.id, context.door),
+      input.fields
+    ),
   text: job => jobLines(job),
 });
 
@@ -446,7 +451,7 @@ const jobsCancelOperation = defineOperation({
   run: async (context, input) => {
     const runs = runsOf(context);
     const run = await runs.record.cancel(input.id);
-    return jobOf(run, runs.longOperation(run.kind));
+    return jobOf(run, runs.longOperation(run.kind), context.door);
   },
   text: job => jobLines(job),
 });
@@ -491,7 +496,7 @@ const jobsResumeOperation = defineOperation({
   run: async (context, input) => {
     const runs = runsOf(context);
     const run = await resumeRun(runs.record, input.id, context.door);
-    return jobOf(run, runs.longOperation(run.kind));
+    return jobOf(run, runs.longOperation(run.kind), context.door);
   },
   text: job => jobLines(job),
 });

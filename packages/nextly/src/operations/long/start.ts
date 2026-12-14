@@ -11,7 +11,7 @@
  * @experimental
  */
 import { NextlyError } from "../../errors/nextly-error";
-import type { OperationRunInput } from "../definition";
+import type { Door, OperationRunInput } from "../definition";
 import type { ListedOperation } from "../list";
 
 import { jobOf, type OperationJob } from "./job";
@@ -54,6 +54,8 @@ export interface StartBackgroundRun {
   readonly startedBy: string | null;
   /** The fingerprint of the plan the run went ahead on, where it had one. */
   readonly planDigest: string | null;
+  /** The door the run was started through, which its job is reported to. */
+  readonly door: Door;
 }
 
 /**
@@ -80,5 +82,5 @@ export async function startBackgroundRun(
     startedBy: start.startedBy,
     planDigest: start.planDigest,
   });
-  return jobOf(run, start.operation);
+  return jobOf(run, start.operation, start.door);
 }

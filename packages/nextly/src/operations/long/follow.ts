@@ -35,5 +35,6 @@ export async function followRun(
   options: DriveOptions = {}
 ): Promise<FollowEnd> {
   const end = await driveRun(deps, runId, options);
-  return { kind: end.kind, job: await jobOf(end.run, long) };
+  // Followed only from the person's own machine, which drives the run's passes here.
+  return { kind: end.kind, job: await jobOf(end.run, long, "local") };
 }

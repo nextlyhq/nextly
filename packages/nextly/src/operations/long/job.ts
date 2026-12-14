@@ -18,6 +18,7 @@ import {
 } from "../../domains/data/runs/run-kinds";
 import { NextlyError } from "../../errors/nextly-error";
 import type { DataRunState } from "../../schemas/data-runs/types";
+import type { Door } from "../definition";
 import type { ListedOperation } from "../list";
 
 /** One thing a run counts: how many are done, and how many there are, where it knows. */
@@ -133,15 +134,31 @@ async function resultOf(
   });
 }
 
+/** What a failed run's job says of its failure on any door but the person's own machine. */
+const BACKGROUND_RUN_FAILED_MESSAGE = "The background run failed.";
+
 /**
- * `run` as the doors report it, its result in the output shape of `long`, the long operation that
+ * What a failed run's job says of its failure through `door`. A run's stored failure is the
+ * thrown message of its step, which can carry a driver's words, table names or rejected values:
+ * it is told on the person's own machine, whose site and logs they already hold, and kept on the
+ * site's record for every other door, which is told a fixed message.
+ */
+function failureMessageOf(run: DataRunView, door: Door): string {
+  return door === "local" && run.error !== null
+    ? run.error
+    : BACKGROUND_RUN_FAILED_MESSAGE;
+}
+
+/**
+ * `run` as `door` reports it, its result in the output shape of `long`, the long operation that
  * started it, where the door's list has it.
  *
  * @experimental
  */
 export async function jobOf(
   run: DataRunView,
-  long: ListedOperation | undefined
+  long: ListedOperation | undefined,
+  door: Door
 ): Promise<OperationJob> {
   const counts = countsOf(run.counts);
   const progress = progressOf(run.stage, counts);
@@ -165,7 +182,7 @@ export async function jobOf(
       ? {
           failure: {
             code: BACKGROUND_RUN_FAILED_CODE,
-            message: run.error ?? "The background run failed.",
+            message: failureMessageOf(run, door),
           },
         }
       : {}),

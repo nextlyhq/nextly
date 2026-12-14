@@ -649,6 +649,35 @@ describe("the command door's runs", () => {
     expect(runs.get).toHaveBeenCalledWith("run-1");
   });
 
+  it("tells a failed run's stored failure only as a fixed message through the site door", async () => {
+    // A step's thrown message, as a driver words it: table names and a rejected value.
+    const stored =
+      'duplicate key value violates unique constraint "nextly_posts_pkey": Key (id)=(p-41) already exists';
+    const failed = {
+      ...queuedStubRun(),
+      state: "failed" as const,
+      error: stored,
+    };
+    const runs = { ...runRecord(), get: vi.fn(() => Promise.resolve(failed)) };
+    const door = await doorAt("full", {
+      core: [stubExportOperation, ...JOBS_OPERATIONS],
+      runs,
+    });
+    const read = await door.call("POST", bearer(door.signIn), undefined, {
+      operation: "jobs.get",
+      input: { id: "run-1" },
+    });
+    expect(read.status).toBe(200);
+    const text = await read.text();
+    expect(JSON.parse(text)).toMatchObject({
+      result: {
+        state: "failed",
+        failure: { message: "The background run failed." },
+      },
+    });
+    expect(text).not.toContain("nextly_posts_pkey");
+  });
+
   it("answers an operation without the site door exactly as an unknown ID", async () => {
     const door = await doorAt("full");
     const local = await door.call("POST", bearer(door.signIn), undefined, {

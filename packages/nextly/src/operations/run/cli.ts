@@ -715,6 +715,8 @@ async function savedSiteOutcome(
       ...(answer.approval === undefined
         ? {}
         : { approval: { ...answer.approval } }),
+      // A long operation's run started on the site: its ID, to follow it there.
+      ...(answer.job === undefined ? {} : { job: documentJobOf(answer.job) }),
     };
   } catch (error) {
     return {
@@ -762,12 +764,16 @@ async function bootedFor<T>(
   return value;
 }
 
-/** What a person reads of a background run started and not waited for: its ID, and how to follow it. */
-function startedLines(id: string): string[] {
+/**
+ * What a person reads of a background run started and not waited for: its ID, and how to follow
+ * it, on the saved site `site` where it was started there.
+ */
+function startedLines(id: string, site: string | undefined): string[] {
+  const where = site === undefined ? "" : ` --site ${site}`;
   return [
     `Runs in the background as ${id}.`,
-    `  Check it:  nextly jobs get ${id}`,
-    `  Cancel it: nextly jobs cancel ${id}`,
+    `  Check it:  nextly jobs get ${id}${where}`,
+    `  Cancel it: nextly jobs cancel ${id}${where}`,
   ];
 }
 
@@ -845,7 +851,7 @@ function outcomeText(
     ) {
       // Started and not waited for (`--no-wait`): how to follow it, since there is no result yet.
       // A run that ended with no result is done, and is told as done.
-      return startedLines(outcome.job.id);
+      return startedLines(outcome.job.id, outcome.target?.site?.name);
     }
     return doneLines(operation, outcome.result, style, run);
   };

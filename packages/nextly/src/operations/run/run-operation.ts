@@ -758,6 +758,7 @@ async function startedRun(
       input,
       startedBy: personIdOf(context.access),
       planDigest: context.plan?.fingerprint ?? null,
+      door: context.door,
     });
     return ended("started", { job, ...withPlan(context.plan) });
   } catch (error) {
