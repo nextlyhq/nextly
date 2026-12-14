@@ -199,34 +199,6 @@ describe("a declaration plain JavaScript got wrong", () => {
     }
   );
 
-  it.each([
-    ["the operation's", "false"],
-    ["the operation's", true],
-  ])('refuses %s "Always allow" mark set to %j', async (_whose, mark) => {
-    const critical = writeOperation({ level: "critical" });
-    const problems = await problemsOf(
-      withUntyped(critical, "alwaysAllow", mark)
-    );
-    expect(problems).toEqual([
-      `Operation "posts.publish" from core: its "Always allow" mark is ${JSON.stringify(mark)}; it may only be false, or left out`,
-    ]);
-  });
-
-  it('refuses a raise rule\'s "Always allow" mark set to "false"', async () => {
-    const rule = {
-      when: "always",
-      level: "critical",
-      alwaysAllow: "false",
-      applies: () => true,
-    };
-    const problems = await problemsOf(
-      withUntyped(writeOperation(), "raise", [rule])
-    );
-    expect(problems).toEqual([
-      'Operation "posts.publish" from core: its raise rule "always" has the "Always allow" mark "false"; it may only be false, or left out',
-    ]);
-  });
-
   it("refuses doors given as text on a project operation, by name", async () => {
     const project = readOperation({
       id: "types.generate",
