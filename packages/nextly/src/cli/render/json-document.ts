@@ -101,7 +101,18 @@ export interface DocumentApproval {
 /** A long operation's background run. */
 export interface DocumentJob {
   id: string;
-  state: "running" | "done" | "failed";
+  /**
+   * The run's state, as its record names it: `done`, `failed` and `cancelled` end a run, and the
+   * others (`queued`, `running`, `paused`, `waiting_for_approval`) mean it is not over.
+   */
+  state:
+    | "running"
+    | "done"
+    | "failed"
+    | "queued"
+    | "paused"
+    | "waiting_for_approval"
+    | "cancelled";
   /** How far along it is, from 0 to 1, where the run can tell. */
   progress: number | null;
 }
