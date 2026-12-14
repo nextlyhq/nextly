@@ -45,11 +45,11 @@ import { keyPath, sealedValuesOf } from "./sealing";
 import { createKeyStore } from "./store";
 
 const SLOW = 180_000;
-const SAVED_KEY = "sk-saved-here-7d41c9e2b8a05f3a";
-const SERVER_KEY = "sk-on-the-server-0b9e66d1c3f2a817";
-const NEWER_KEY = "sk-saved-again-later-4c2d8a71f09e9e21";
-const FIRST_SECRET = "the-first-site-secret-0123456789abcdef0123";
-const OTHER_SECRET = "another-site-secret-entirely-abcdef0123456789";
+const SAVED_KEY = "sk-saved-here-in-plain-words";
+const SERVER_KEY = "sk-on-the-server-in-plain-words";
+const NEWER_KEY = "sk-saved-again-later-in-plain-words";
+const FIRST_SECRET = "the-first-site-secret-written-in-plain-words";
+const OTHER_SECRET = "another-site-secret-also-written-in-plain-words";
 const PREFIX = ["plugins", "@nextlyhq", "plugin-ai"];
 const TASK = { owner: "@test/media", name: "alt-text" };
 
