@@ -224,9 +224,17 @@ export function pairOutcomeHeldInJson(
       to,
       valuesOf(from, to).flatMap(value => {
         const held = asHeldInJson(value);
+        // Judged as the save reads it back from the JSON (`itemOf`, where a date is its ISO text),
+        // and asked whether the old field holds it as the value it was, before that reading.
         return held === undefined
           ? []
-          : [{ value: itemOf(from, held), stored: JSON.stringify(held) }];
+          : [
+              {
+                value: itemOf(from, held),
+                stored: JSON.stringify(held),
+                own: value,
+              },
+            ];
       }),
       heldInJson(from, to)
     )
@@ -251,18 +259,19 @@ function markOfPair(
 
 /**
  * The mark over `values`, those of them a field of `from` holds: those the rules keep for the type
- * itself. None of them held means no value is judged, so nothing says every value is kept. With `read`,
- * a value kept or changed whose stored writing is not what `to` reads is one no save rewrites, which
- * may be lost.
+ * itself, asked of `own` where a value is judged in another reading than the field holds it (a
+ * date held in JSON reads back as its text, which the rules would rewrite as a date). None of them
+ * held means no value is judged, so nothing says every value is kept. With `read`, a value kept or
+ * changed whose stored writing is not what `to` reads is one no save rewrites, which may be lost.
  */
 function outcomeOver(
   from: FieldTypeOnDialect,
   to: FieldTypeOnDialect,
-  values: readonly { value: OldValue; stored?: string }[],
+  values: readonly { value: OldValue; stored?: string; own?: OldValue }[],
   read?: StoredAsRead
 ): PairOutcome {
   const held = values.filter(
-    ({ value }) => judgeValue(from, from, value).outcome === "kept"
+    ({ value, own }) => judgeValue(from, from, own ?? value).outcome === "kept"
   );
   if (held.length === 0) return "may-lose";
   // Every held value is judged, then the pair takes the worst mark any of them earns.

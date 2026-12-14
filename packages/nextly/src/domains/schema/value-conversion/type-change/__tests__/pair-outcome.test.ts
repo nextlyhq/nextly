@@ -76,7 +76,8 @@ describe.each(DIALECTS)("the mark of a type change (%s)", dialect => {
     const held = (
       from: string,
       to: string,
-      fromExtra: Partial<FieldDefinition> = {}
+      fromExtra: Partial<FieldDefinition> = {},
+      toExtra: Partial<FieldDefinition> = {}
     ) => {
       const typed = (type: string, extra: Partial<FieldDefinition> = {}) =>
         fieldTypeInJson(
@@ -84,8 +85,27 @@ describe.each(DIALECTS)("the mark of a type change (%s)", dialect => {
           dialect,
           "collection"
         );
-      return pairOutcomeHeldInJson(typed(from, fromExtra), typed(to));
+      return pairOutcomeHeldInJson(typed(from, fromExtra), typed(to, toExtra));
     };
+
+    // JSON keeps a date as its ISO writing, which reads back as a text: the mark judges it as the
+    // save does (`collectNestedTypeChange`), so a text keeps the writing as it stands, and rich text,
+    // which reads no plain text as a document, may lose it.
+    it("judges a date as the save reads it: kept by a text, may lose as rich text", () => {
+      expect(held("date", "text")).toBe("keeps");
+      expect(held("date", "textarea")).toBe("keeps");
+      expect(held("date", "richText")).toBe("may-lose");
+    });
+
+    // A document and a list are each held in a JSON writing of their own, which the same type reads
+    // back unchanged; one JSON could not hold would leave no value judged, which marks may-lose.
+    it("keeps every value of rich text changed to itself", () => {
+      expect(held("richText", "richText")).toBe("keeps");
+    });
+
+    it("keeps every value of a list changed to itself", () => {
+      expect(held("text", "text", several, several)).toBe("keeps");
+    });
 
     it("a change that would rewrite every value it holds may lose them", () => {
       expect(held("number", "text")).toBe("may-lose");
