@@ -11,7 +11,11 @@
  *
  * @module colours-tab-foot
  */
-import type { SiteToken, SiteTokenSet } from "@nextlyhq/blocks-engine";
+import {
+  tokenIdentity,
+  type SiteToken,
+  type SiteTokenSet,
+} from "@nextlyhq/blocks-engine";
 import { ClipboardPaste } from "lucide-react";
 import * as React from "react";
 
@@ -132,7 +136,10 @@ export function usePinnedAdd<Folds extends FoldsHost>(
   add: OnAddTo,
   commitFrom: (key: string) => (next: SiteTokenSet) => void,
   /** Writes an added variable and opens it, selected; see `useOpenVariable`. */
-  openAdded: (made: { tokens: SiteTokenSet; at: number }) => void,
+  openAdded: (
+    made: { tokens: SiteTokenSet; at: number },
+    from: HTMLElement | null
+  ) => void,
   /**
    * The header's: the group last opened or added to, kept there so Paste
    * colors and an import start on it, and the group a paste added to.
@@ -145,9 +152,16 @@ export function usePinnedAdd<Folds extends FoldsHost>(
   readonly onAdd: (added: PinnedAdd) => void;
   /** The tab's pinned Add color. */
   readonly onPinnedAdd: (added: PinnedAdd) => void;
+  /**
+   * The row a group's own Add color added last, drawn even past its list's
+   * page: added at the end of a long group, it would not mount, and focus
+   * would not find it.
+   */
+  readonly added: string | null;
 } {
   const { noteGroup: setLast, pastes } = colours;
   const folds = useNotedFolds(hosted, setLast);
+  const [kept, setKept] = React.useState<string | null>(null);
   // A paste's group opens once, so its new colours are in view; the tab
   // drawn again later leaves the groups as the author left them.
   const latest = React.useRef({ folds, take: colours.takePasted });
@@ -173,13 +187,16 @@ export function usePinnedAdd<Folds extends FoldsHost>(
       add(what, from, group);
     },
     onAdd: added => {
+      const token = added.tokens.tokens[added.at];
       commitFrom(COLOUR_ADD_KEY)(added.tokens);
+      if (token !== undefined) setKept(tokenIdentity(token));
       shown(added.group);
     },
     onPinnedAdd: added => {
-      openAdded(added);
+      openAdded(added, added.from);
       shown(added.group);
     },
+    added: kept,
   };
 }
 

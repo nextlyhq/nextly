@@ -496,6 +496,7 @@ function VariablesView({
                 usage,
                 held,
                 fresh,
+                added: pinned.added,
                 forget,
                 search,
                 focus,
@@ -649,6 +650,8 @@ interface RowsHost {
   readonly held: string | null;
   /** The row just added or copied, never saved, while its editor is open. */
   readonly fresh: string | null;
+  /** The row a group's own Add color added last; see `usePinnedAdd`. */
+  readonly added: string | null;
   /** Focuses a row once it is drawn, wherever it is drawn now. */
   readonly focus: (key: string) => void;
   /** The built-in colours the site hides, left out with any group they empty. */
@@ -741,7 +744,7 @@ function VariableGroups({
                   searching={searching}
                   folds={folds}
                   readOnly={rows.readOnly}
-                  kept={[rows.openKey, moved]}
+                  kept={[rows.openKey, moved, rows.added]}
                   onAdd={onAdd}
                   named={section.named}
                   part={section.part}
@@ -1133,8 +1136,8 @@ function Group({
   folds: GroupFolds | undefined;
   readOnly: boolean;
   /**
-   * The rows drawn even past the page: the one whose editor is open, and
-   * the one just moved.
+   * The rows drawn even past the page: the one whose editor is open, the
+   * one just moved, and the one a group's own Add color just added.
    */
   kept: readonly (string | null)[];
   onAdd: OnAddTo;

@@ -33,6 +33,8 @@ export interface PinnedAdd {
   readonly tokens: SiteTokenSet;
   readonly at: number;
   readonly group: string | undefined;
+  /** The "+ Add color" pressed, where focus goes back when no row takes it. */
+  readonly from: HTMLElement | null;
 }
 
 /** What every Add color in the view adds with, handed down by the view. */
@@ -174,7 +176,7 @@ export function ColourAdd({
                   ? `${name} added`
                   : `${name} added to ${group}`
               );
-              onAdd({ ...made, group });
+              onAdd({ ...made, group, from: button.current });
               setOpen(false);
             }}
           />

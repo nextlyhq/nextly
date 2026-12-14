@@ -70,11 +70,13 @@ const SITE: SiteTokenSet = {
 /** The panel on the Colours tab, under a host that keeps what it writes. */
 function Host({
   onChange,
+  site = SITE,
 }: {
   onChange: (next: SiteTokenSet) => void;
+  site?: SiteTokenSet;
 }): React.JSX.Element {
-  const latest = React.useRef(SITE);
-  const [set, setSet] = React.useState(SITE);
+  const latest = React.useRef(site);
+  const [set, setSet] = React.useState(site);
   return (
     <TokensPanel
       tokens={set}
@@ -273,6 +275,76 @@ describe("after an add", () => {
     expect(
       row()?.closest("[data-colour-group]")?.getAttribute("data-colour-group")
     ).toBe("Brand");
+  });
+});
+
+describe("after an add, where its row is not drawn", () => {
+  /** Adds "Accent" from the button named, and waits for the form to go. */
+  const addFrom = async (button: string): Promise<void> => {
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    const form = await screen.findByRole("dialog", { name: "Add a color" });
+    fireEvent.change(within(form).getByLabelText("Name"), {
+      target: { value: "Accent" },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: "Add color" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Add a color" })).toBeNull()
+    );
+  };
+  const row = (): HTMLElement | null =>
+    document.querySelector<HTMLElement>('[data-variable-key="color.accent"]');
+
+  it("puts focus back on the pinned Add color once the editor of a colour the search hides is closed", async () => {
+    render(<Host onChange={vi.fn()} />);
+    fireEvent.change(
+      screen.getByRole("searchbox", { name: "Search variables" }),
+      { target: { value: "Brand" } }
+    );
+    await addFrom("Add color");
+    // Shown, marked new, while its editor is open, though the search
+    // doesn't match it.
+    const editor = await screen.findByRole("dialog", { name: "Edit Accent" });
+    await waitFor(() =>
+      expect(editor.contains(document.activeElement)).toBe(true)
+    );
+    fireEvent.keyDown(document.activeElement as HTMLElement, {
+      key: "Escape",
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Edit Accent" })).toBeNull()
+    );
+    // The search hides its row now, so focus goes back to what added it.
+    expect(row()).toBeNull();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Add color" })
+      )
+    );
+  });
+
+  it("draws a group's added colour past the group's first page, and focuses it", async () => {
+    // Brand holds a full page, so a colour added at its end is past it.
+    const full: SiteTokenSet = {
+      tokens: [
+        ...Array.from({ length: 50 }, (_, index) => ({
+          name: `color.brand-${index + 1}`,
+          kind: "color" as const,
+          group: "Brand",
+          values: { light: "#1d2b6b" },
+        })),
+        ...SITE.tokens.slice(1),
+      ],
+    } as SiteTokenSet;
+    render(<Host onChange={vi.fn()} site={full} />);
+    expect(
+      document.querySelectorAll('[data-colour-group="Brand"] .nx-vars__row')
+    ).toHaveLength(50);
+    await addFrom("Add color to Brand");
+    await waitFor(() => expect(row()).not.toBeNull());
+    expect(
+      row()?.closest("[data-colour-group]")?.getAttribute("data-colour-group")
+    ).toBe("Brand");
+    await waitFor(() => expect(document.activeElement).toBe(row()));
   });
 });
 
