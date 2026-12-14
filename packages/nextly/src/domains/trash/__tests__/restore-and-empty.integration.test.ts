@@ -259,6 +259,40 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(stillEnded.some(e => e.endsSubject)).toBe(true);
   });
 
+  it("announces in process the document the restore wrote, not what a later read gives", async () => {
+    const t = await boot(dialect);
+    const id = await post(t, "announced", "published");
+    await t.nextly.delete({ collection: POSTS, id });
+    // A read after the restore answers something else, as a save since or a
+    // read hook would: the announcement is not to be taken from it.
+    const handler = t.getService("collectionsHandler" as never) as unknown as {
+      getEntry(args: unknown): Promise<unknown>;
+    };
+    const later = vi.spyOn(handler, "getEntry").mockResolvedValue({
+      success: true,
+      data: { id, title: "Read later", slug: "read-later" },
+    });
+    const announced: { data?: Record<string, unknown> }[] = [];
+    const listen = (event: { payload: unknown }) => {
+      announced.push(event.payload as { data?: Record<string, unknown> });
+    };
+    getEventBus().on(`collection.${POSTS}.created`, listen);
+
+    try {
+      await restoreOf(t, { id });
+    } finally {
+      getEventBus().off(`collection.${POSTS}.created`, listen);
+      later.mockRestore();
+    }
+
+    expect(announced).toHaveLength(1);
+    expect(announced[0].data).toMatchObject({
+      title: "Hello",
+      slug: "announced",
+      status: "draft",
+    });
+  });
+
   it("a published entry comes back as a draft, announced in process as created", async () => {
     const t = await boot(dialect);
     const id = await post(t, "live", "published");

@@ -54,10 +54,12 @@ import {
 import {
   operationLiveDatabaseRefused,
   operationNeedsPerson,
+  operationOutsideProject,
 } from "../errors/areas/operations";
 import type { ResolvedPerson } from "../local-owner/person";
 import { runGateAnswer } from "../local-owner/setup-only";
 import { createContext, type CommandContext } from "../program";
+import { projectOutsideRun } from "../project-folder";
 import { createCliAdapter } from "../utils/adapter";
 import { databaseEnvOrThrow } from "../utils/command-prerequisites";
 import { loadConfig } from "../utils/config-loader";
@@ -190,6 +192,17 @@ async function withTrashAs<T>(
   dryRun: boolean,
   work: (trash: TrashAsPerson) => Promise<T>
 ): Promise<T> {
+  // The database settings were read in the folder the run was run in: from
+  // another project's, its configuration would work on this folder's
+  // database. Refused before anything is read, as the run path refuses it.
+  const outside = projectOutsideRun(context.options.cwd);
+  if (outside !== undefined) {
+    throw operationOutsideProject(
+      command.split(" "),
+      outside.project,
+      outside.ranIn
+    );
+  }
   refuseLiveDatabase(command);
   const loaded = await loadConfig({
     // Reads the app's entities: with no configuration file it refuses rather
@@ -253,13 +266,15 @@ async function withTrashAs<T>(
 
 /**
  * The exit status a trash command ends `error` with: 2 for a refusal that
- * names something to fix first (a database not on this machine, no person
+ * names something to fix first (another project's folder, a database not on
+ * this machine, no person
  * to act as, the gate's refusals, a permission the person lacks), else 1.
  */
 function exitStatusOf(error: unknown): 1 | 2 {
   if (
     error instanceof CliError &&
     (error.code === "OPERATION_LIVE_DATABASE_REFUSED" ||
+      error.code === "OPERATION_OUTSIDE_PROJECT" ||
       error.code === "OPERATION_NEEDS_PERSON")
   ) {
     return 2;

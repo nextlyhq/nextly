@@ -82,6 +82,23 @@ function targetKey(slug: string, id: string): string {
   return `${slug}\u0000${id}`;
 }
 
+/**
+ * Whether `value`, a relation as a document holds it (its target's id, or
+ * the target itself, with its id), names a target of `slug` gone now.
+ */
+export function namesGoneTarget(
+  value: unknown,
+  slug: string,
+  gone: ReadonlySet<string>
+): boolean {
+  const id = idHeld(
+    typeof value === "object" && value !== null
+      ? (value as { id?: unknown }).id
+      : value
+  );
+  return id !== undefined && gone.has(targetKey(slug, id));
+}
+
 /** The ids the kept rows hold in relation columns, by target collection. */
 function targetIdsHeld(
   stored: TrashedEntry,

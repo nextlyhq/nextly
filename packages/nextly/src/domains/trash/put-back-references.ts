@@ -22,7 +22,11 @@ import { COMPANION_PARENT_COLUMN } from "../i18n/companion-columns";
 import { fieldsStoredOnRow } from "../schema/services/field-column-descriptor";
 
 import type { CapturedField } from "./capture-entry";
-import { singleRelationTarget, tolerantly } from "./capture-incoming";
+import {
+  otherLinksOf,
+  singleRelationTarget,
+  tolerantly,
+} from "./capture-incoming";
 
 /** What putting references back needs of the database. */
 export type ReferencesDb = Pick<
@@ -144,8 +148,9 @@ async function putBackOneIncoming(
     incoming.sourceTable,
     incoming.sourceIds
   );
+  const unchanged = await linksUnchangedSince(tx, incoming, present, entryId);
   for (const sourceId of incoming.sourceIds) {
-    if (!present.has(sourceId)) continue;
+    if (!unchanged.has(sourceId)) continue;
     await insertLink(tx, db, {
       table: incoming.table,
       sourceColumn: incoming.sourceColumn,
@@ -154,7 +159,32 @@ async function putBackOneIncoming(
       targetId: entryId,
     });
   }
-  return incoming.sourceIds.length - present.size;
+  return incoming.sourceIds.length - unchanged.size;
+}
+
+/**
+ * Those of `present` whose links in the junction are as the delete left
+ * them: what else each linked then (`othersBySource`), exactly. One an
+ * editor gave other links since keeps them as set, and its link to the
+ * entry is not put back. A record kept before that was recorded puts back
+ * every one still there.
+ */
+async function linksUnchangedSince(
+  tx: TransactionContext,
+  incoming: Extract<KeptIncoming, { kind: "links" }>,
+  present: ReadonlySet<string>,
+  entryId: string
+): Promise<Set<string>> {
+  const kept = incoming.othersBySource;
+  if (kept === undefined) return new Set(present);
+  const now = await otherLinksOf(tx, incoming, [...present], entryId);
+  const same = (a: readonly string[], b: readonly string[]) =>
+    a.length === b.length && a.every((id, at) => id === b[at]);
+  return new Set(
+    [...present].filter(id =>
+      same(now.get(id) ?? [], [...(kept[id] ?? [])].sort())
+    )
+  );
 }
 
 /** How many rows of a statement's answer `n` counts. */

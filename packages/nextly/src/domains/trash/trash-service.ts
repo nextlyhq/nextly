@@ -339,29 +339,23 @@ async function collectionOf(
 /**
  * The in-process `collection.<slug>.created` event of a committed restore,
  * as a create announces one, so what reacted to the delete (a search index,
- * say) learns the entry is back. Its data is the entry as a trusted read
- * gives it now. Best-effort, as every collection event is: a failure never
- * reaches the restore's caller.
+ * say) learns the entry is back. Its data is the document the restore wrote,
+ * detached from its transaction, as a create announces its own: never a
+ * later read, which a save since or a read hook could make another document.
+ * Best-effort, as every collection event is: a failure never reaches the
+ * restore's caller.
  */
-async function announceRestored(
+function announceRestored(
   collection: string,
   id: string,
+  document: Record<string, unknown>,
   user: UserContext | undefined
-): Promise<void> {
+): void {
   try {
-    const read = await getService("collectionsHandler").getEntry({
-      collectionName: collection,
-      entryId: id,
-      depth: 0,
-      overrideAccess: true,
-    });
-    if (!read.success || read.data === null || read.data === undefined) {
-      return;
-    }
     getEventBus().emit(`collection.${collection}.created`, {
       collection,
       id,
-      data: structuredClone(read.data),
+      data: document,
       user: user === undefined ? null : structuredClone(user),
     });
   } catch {
@@ -999,7 +993,7 @@ export async function restoreFor(
   // Each entity holding a reference to the entry, looked up once for both
   // the restore and the invalidation after it.
   const sources = sourceLookup();
-  const result = await restoreTrashedEntry(
+  const { result, document } = await restoreTrashedEntry(
     {
       adapter: adapter(),
       collectionOf,
@@ -1035,7 +1029,9 @@ export async function restoreFor(
         releases.revalidateReleases(changed.map(release => release.releaseId))
       );
     }
-    await announceRestored(result.collection, result.id, caller.user);
+    if (document !== undefined) {
+      announceRestored(result.collection, result.id, document, caller.user);
+    }
     await invalidateTouchedSources(kept?.stored.incoming ?? [], sources);
   }
   return result;
@@ -1063,7 +1059,14 @@ export async function emptyTrashFor(
     adapter(),
     await emptySelectionFor(caller, query)
   );
-  return labelsAnswered(caller, removed);
+  // The removal has committed: a failure judging the labels never turns it
+  // into an error its caller could not retry. Each label it could not judge
+  // is left out instead.
+  try {
+    return await labelsAnswered(caller, removed);
+  } catch {
+    return removed.map(item => ({ ...item, label: null }));
+  }
 }
 
 /**

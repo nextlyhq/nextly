@@ -233,6 +233,34 @@ describe.each(getConfiguredTestDialects())(
       }
     });
 
+    it("never fails an emptying that removed entries: the labels it cannot judge are left out", async () => {
+      const t = await boot(dialect);
+      const admin = await superAdminUser(t, "trashrules-admin");
+      const id = await trashedPost(t);
+      // Judging labels reads the field groups; that read fails once the
+      // records are removed.
+      const groups = t.getService(
+        "fieldGroupRegistryService" as never
+      ) as unknown as { getAllComponents(): Promise<unknown[]> };
+      const spy = vi
+        .spyOn(groups, "getAllComponents")
+        .mockRejectedValue(new Error("the registry is unavailable"));
+      try {
+        const { item } = await t.nextly.trash.empty({
+          collection: POSTS,
+          user: { id: admin },
+          overrideAccess: false,
+        });
+        // What was removed is answered, with no label it could not judge.
+        expect(
+          item.removed.map(record => [record.itemId, record.label])
+        ).toEqual([[id, null]]);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await labelsFor(t, { overrideAccess: true })).toEqual({});
+    });
+
     it("is left out once its field is hidden", async () => {
       const t = await boot(dialect);
       const admin = await superAdminUser(t, "trashrules-admin");

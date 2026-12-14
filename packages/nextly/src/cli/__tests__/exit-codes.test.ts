@@ -58,7 +58,9 @@ const OWN: Record<string, string[]> = {
       [
         // The trash commands' own refusal, before the local owner rule's.
         ...(name.startsWith("trash ")
-          ? ["2 refused: a database not on this machine"]
+          ? [
+              "2 refused: a database not on this machine, or --cwd naming another project",
+            ]
           : []),
         "2 refused on a database on this machine: no administrator yet, or the person it acts as can no longer act or may not do this",
       ],

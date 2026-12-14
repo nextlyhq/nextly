@@ -54,7 +54,11 @@ import {
 } from "../schema/services/field-column-descriptor";
 import type { SupportedDialect } from "../schema/services/runtime-schema-generator";
 
-import { captureIncoming, type FieldGroupDefinition } from "./capture-incoming";
+import {
+  captureIncoming,
+  currentReadLock,
+  type FieldGroupDefinition,
+} from "./capture-incoming";
 import { keepRow } from "./kept-values";
 import { keepLanguageRevisions } from "./language-revisions";
 
@@ -234,7 +238,7 @@ async function linksOf(
     // The junction is not a registered table, so it is read with a built
     // statement, as the relationship service reads it.
     const rows = await tx.queryStatement<Record<string, unknown>>(
-      sql`SELECT ${sql.identifier(targetColumn)} AS target_id FROM ${sql.identifier(table)} WHERE ${sql.identifier(sourceColumn)} = ${input.entryId} ORDER BY ${sql.identifier("created_at")}, ${sql.identifier("id")}`
+      sql`SELECT ${sql.identifier(targetColumn)} AS target_id FROM ${sql.identifier(table)} WHERE ${sql.identifier(sourceColumn)} = ${input.entryId} ORDER BY ${sql.identifier("created_at")}, ${sql.identifier("id")}${currentReadLock(tx)}`
     );
     if (rows.length === 0) continue;
     links.push({

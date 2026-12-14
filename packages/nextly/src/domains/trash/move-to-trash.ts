@@ -14,6 +14,7 @@ import { randomUUID } from "node:crypto";
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import type { RequestActor } from "../../auth/request-actor";
+import { lockingReads } from "../../database/locking-reads";
 import { getService } from "../../di/service-access";
 import { TRASH_TABLE } from "../../schemas/trash";
 import type { FieldGroupRegistryService } from "../field-groups/services/field-group-registry-service";
@@ -136,16 +137,22 @@ export async function moveEntryToTrash(
     "fieldGroupRegistryService"
   );
   const fieldGroups = await registry.getAllDefinitionsOn(tx.getDrizzle());
-  const captured = await captureEntry(tx, {
-    collection: input.collection,
-    tableName: input.tableName,
-    entryId: input.entryId,
-    fields: input.fields,
-    fieldGroupTables: fieldGroups.map(group => group.tableName),
-    fieldGroups,
-    tableExists: table => db.tableExistsThrough(tx, table),
-    dialect: db.getCapabilities().dialect,
-  });
+  // The rows as they stand now, which the delete removes: on MySQL a plain
+  // read answers from the transaction's first snapshot, and would keep an
+  // older copy than the one deleted if a save committed since.
+  const captured = await captureEntry(
+    lockingReads(tx, db.getCapabilities().dialect),
+    {
+      collection: input.collection,
+      tableName: input.tableName,
+      entryId: input.entryId,
+      fields: input.fields,
+      fieldGroupTables: fieldGroups.map(group => group.tableName),
+      fieldGroups,
+      tableExists: table => db.tableExistsThrough(tx, table),
+      dialect: db.getCapabilities().dialect,
+    }
+  );
   if (captured === undefined) return { trashed: false };
   const trashedAt = input.now ?? new Date();
   const trashId = randomUUID();

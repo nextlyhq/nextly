@@ -59,6 +59,13 @@ export type KeptIncoming =
       /** The other entries' table, and their ids. */
       sourceTable: string;
       sourceIds: string[];
+      /**
+       * What else each of them linked in the junction, by its id, as the
+       * delete left it: a restore puts a link back only where they link
+       * exactly that still, so a set an editor replaced since stays as they
+       * set it. Absent on a record kept before it was.
+       */
+      othersBySource?: Record<string, string[]>;
       /** The entity and field that held the links, checked again on restore. */
       source?: IncomingSource;
     }

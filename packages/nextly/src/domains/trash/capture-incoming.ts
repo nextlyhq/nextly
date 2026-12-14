@@ -18,8 +18,9 @@
  * @module domains/trash/capture-incoming
  */
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 
+import { readsUnderLock } from "../../database/locking-reads";
 import { missingSchemaObject } from "../../database/missing-column";
 import { STORAGE_FORMAT } from "../../schemas/storage-format";
 import type {
@@ -150,6 +151,43 @@ function sourceOf(source: RegistryRow, field: string): IncomingSource {
 }
 
 /** The junction rows from other entries of `source` to the entry. */
+/** The most ids one statement of {@link otherLinksOf} names. */
+const LINK_CHUNK = 200;
+
+/**
+ * What each of `sourceIds` links in a junction besides `entryId`, by its
+ * id, each list sorted: a source linking nothing else has an empty one. The
+ * one reading of a source's links the capture keeps and a restore compares
+ * against, so the two are read alike.
+ */
+export async function otherLinksOf(
+  tx: TransactionContext,
+  junction: { table: string; sourceColumn: string; targetColumn: string },
+  sourceIds: readonly string[],
+  entryId: string
+): Promise<Map<string, string[]>> {
+  const links = new Map<string, string[]>(sourceIds.map(id => [id, []]));
+  const source = sql.identifier(junction.sourceColumn);
+  const target = sql.identifier(junction.targetColumn);
+  for (let at = 0; at < sourceIds.length; at += LINK_CHUNK) {
+    const ids = sourceIds.slice(at, at + LINK_CHUNK);
+    const rows = await tx.queryStatement<{
+      source_id: unknown;
+      target_id: unknown;
+    }>(
+      sql`SELECT ${source} AS source_id, ${target} AS target_id FROM ${sql.identifier(junction.table)} WHERE ${source} IN (${sql.join(
+        ids.map(id => sql`${id}`),
+        sql`, `
+      )}) AND ${target} <> ${entryId}${currentReadLock(tx)}`
+    );
+    for (const row of rows) {
+      links.get(String(row.source_id))?.push(String(row.target_id));
+    }
+  }
+  for (const list of links.values()) list.sort();
+  return links;
+}
+
 async function incomingLinks(
   tx: TransactionContext,
   source: RegistryRow,
@@ -166,16 +204,26 @@ async function incomingLinks(
   // Read as the relationship service reads a junction: it is not a
   // registered table.
   const rows = await tx.queryStatement<{ source_id: unknown }>(
-    sql`SELECT ${sql.identifier(sourceColumn)} AS source_id FROM ${sql.identifier(table)} WHERE ${sql.identifier(targetColumn)} = ${target.entryId}`
+    sql`SELECT ${sql.identifier(sourceColumn)} AS source_id FROM ${sql.identifier(table)} WHERE ${sql.identifier(targetColumn)} = ${target.entryId}${currentReadLock(tx)}`
   );
   if (rows.length === 0) return undefined;
+  const sourceIds = rows.map(row => String(row.source_id));
+  // What else each source links, so a restore can tell a set an editor
+  // replaced since from one the delete alone changed.
+  const others = await otherLinksOf(
+    tx,
+    { table, sourceColumn, targetColumn },
+    sourceIds,
+    target.entryId
+  );
   return {
     kind: "links",
     table,
     sourceColumn,
     targetColumn,
     sourceTable: source.tableName,
-    sourceIds: rows.map(row => String(row.source_id)),
+    sourceIds,
+    othersBySource: Object.fromEntries(others),
     source: sourceOf(source, String(field.name)),
   };
 }
@@ -190,7 +238,7 @@ async function incomingOwnRows(
   // A built statement, as a junction is read: a column the table does not
   // have is then the database's own answer, which `tolerantly` knows.
   const rows = await tx.queryStatement<{ id: unknown }>(
-    sql`SELECT ${sql.identifier("id")} AS id FROM ${sql.identifier(source.tableName)} WHERE ${sql.identifier(name)} = ${entryId}`
+    sql`SELECT ${sql.identifier("id")} AS id FROM ${sql.identifier(source.tableName)} WHERE ${sql.identifier(name)} = ${entryId}${currentReadLock(tx)}`
   );
   return rows.map(row => String(row.id));
 }
@@ -210,12 +258,22 @@ async function incomingLanguageRows(
   const companion = `${source.tableName}${STORAGE_FORMAT.companionSuffix}`;
   if (!(await tableExists(companion))) return [];
   const rows = await tx.queryStatement<{ parent: unknown; locale: unknown }>(
-    sql`SELECT ${sql.identifier(COMPANION_PARENT_COLUMN)} AS parent, ${sql.identifier("_locale")} AS locale FROM ${sql.identifier(companion)} WHERE ${sql.identifier(name)} = ${entryId}`
+    sql`SELECT ${sql.identifier(COMPANION_PARENT_COLUMN)} AS parent, ${sql.identifier("_locale")} AS locale FROM ${sql.identifier(companion)} WHERE ${sql.identifier(name)} = ${entryId}${currentReadLock(tx)}`
   );
   return rows.map(row => ({
     parent: String(row.parent),
     locale: String(row.locale),
   }));
+}
+
+/**
+ * The lock a built statement of the capture ends with: a shared lock where
+ * the transaction is a locking view (`lockingReads`, on MySQL), so the rows
+ * it reads are those standing now, as the view's own reads are; none
+ * elsewhere, where every read is current already.
+ */
+export function currentReadLock(tx: TransactionContext): SQL {
+  return readsUnderLock(tx.getDrizzle()) ? sql` FOR SHARE` : sql``;
 }
 
 /** The savepoint a read of another collection runs under. */
@@ -238,7 +296,15 @@ export async function tolerantly<T>(
     tx.rollbackToSavepoint === undefined ||
     tx.releaseSavepoint === undefined
   ) {
-    return read();
+    // No savepoints (TiDB's, through the MySQL adapter): a failed statement
+    // there undoes only itself, so the same failures are passed over
+    // without one, and the transaction goes on.
+    try {
+      return await read();
+    } catch (error) {
+      if (missingSchemaObject(error) === undefined) throw error;
+      return undefined;
+    }
   }
   await tx.savepoint(SAVEPOINT);
   try {

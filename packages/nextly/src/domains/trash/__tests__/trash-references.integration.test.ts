@@ -870,6 +870,63 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     });
   });
 
+  it("carries in its created event a field group's relation emptied where the restore emptied it", async () => {
+    const t = await boot(dialect);
+    await endpoint(t);
+    const badge = await make(t, TAGS, { title: "Badge" });
+    const id = await make(t, PAGES, {
+      title: "Badged",
+      slug: "badged-event",
+      meta: { note: "n", badge },
+    });
+    await t.nextly.delete({ collection: PAGES, id });
+    await t.nextly.delete({ collection: TAGS, id: badge });
+    await emptyOf(t, { collection: TAGS });
+
+    await restoreOf(t, { id });
+
+    const [event] = (await recorded(t, "entry.created", id)).filter(
+      e => e.restoredFrom === "trash"
+    );
+    const meta = (event.data as { meta?: Record<string, unknown> }).meta;
+    expect(meta).toMatchObject({ note: "n" });
+    expect(meta?.badge ?? null).toBeNull();
+  });
+
+  it("keeps in its created event a translated relation emptied in another language only", async () => {
+    const t = await boot(dialect);
+    await endpoint(t);
+    const kept = await make(t, PAGES, { title: "Kept", slug: "kept-en" });
+    const gone = await make(t, PAGES, { title: "Gone", slug: "gone-de" });
+    const note = await make(t, LNOTES, { title: "Note", page: kept });
+    await t.nextly.update({
+      collection: LNOTES,
+      id: note,
+      locale: "de",
+      data: { title: "Notiz", page: gone, _overwrite: true },
+    } as never);
+    await t.nextly.delete({ collection: LNOTES, id: note });
+    await t.nextly.delete({ collection: PAGES, id: gone });
+    await emptyOf(t, { collection: PAGES });
+
+    const result = await restoreOf(t, { id: note });
+
+    // Emptied in German, where its target is gone; English still holds it.
+    expect(result).toMatchObject({
+      restored: true,
+      notPutBack: { relationsCleared: ["page"] },
+    });
+    const [event] = (await recorded(t, "entry.created", note)).filter(
+      e => e.restoredFrom === "trash"
+    );
+    const page = (event.data as { page?: unknown }).page;
+    expect(
+      typeof page === "object" && page !== null
+        ? String((page as { id: unknown }).id)
+        : page
+    ).toBe(kept);
+  });
+
   it("leaves out a reference whose field is gone since, and an entry whose collection was made again", async () => {
     const t = await boot(dialect);
     const id = await make(t, PAGES, { title: "Kept", slug: "kept" });
@@ -1264,6 +1321,56 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect((await trashed(t, id)).stored.tables.length).toBeGreaterThan(0);
   });
 
+  it("refuses, writing nothing, more than one kept row of a field group in a slot that holds one now", async () => {
+    const t = await boot(dialect);
+    const id = await make(t, PAGES, {
+      title: "Grouped",
+      slug: "two-in-one-slot",
+      meta: { note: "kept" },
+    });
+    await t.nextly.delete({ collection: PAGES, id });
+    const [row] = await t.adapter.select<{ id: string; stored: unknown }>(
+      TRASH_TABLE,
+      { where: { and: [{ column: "itemId", op: "=", value: id }] } }
+    );
+    const stored = (
+      typeof row.stored === "string" ? JSON.parse(row.stored) : row.stored
+    ) as TrashedEntry;
+    // Kept while `meta` held a list of the group, made one group since: two
+    // rows under one parent and field, of which a read of the slot shows one.
+    await t.adapter.update(
+      TRASH_TABLE,
+      {
+        stored: {
+          ...stored,
+          tables: stored.tables.map(kept => {
+            const grouped = kept.rows.find(
+              keptRow => "_parent_field" in keptRow
+            );
+            return grouped === undefined
+              ? kept
+              : {
+                  ...kept,
+                  rows: [
+                    ...kept.rows,
+                    { ...grouped, id: { t: "value", v: randomUUID() } },
+                  ],
+                };
+          }),
+        },
+      },
+      { and: [{ column: "id", op: "=", value: row.id }] }
+    );
+
+    const refused = await restoreOf(t, { id }).then(
+      () => undefined,
+      (error: unknown) => (NextlyError.is(error) ? error.statusCode : error)
+    );
+
+    expect(refused).toBe(409);
+    expect((await trashed(t, id)).stored.tables.length).toBeGreaterThan(0);
+  });
+
   it("refuses, writing nothing, a field group kept under a field that holds no such group now", async () => {
     const t = await boot(dialect);
     const id = await make(t, PAGES, {
@@ -1629,6 +1736,26 @@ describe.each(getConfiguredTestDialects())("many-to-many on %s", dialect => {
     await restoreOf(t, { id: tag });
 
     expect(await tagsOf(t, post)).toEqual([tag]);
+  });
+
+  it("leaves another entry's links as an editor set them while the entry was in the trash, and counts the one not put back", async () => {
+    const { t, tag, post } = await linked();
+    const other = String(
+      (await t.nextly.create({ collection: BTAGS, data: { label: "other" } }))
+        .item.id
+    );
+    await t.nextly.delete({ collection: BTAGS, id: tag });
+    // The post's tags replaced while the tag was in the trash.
+    await t.nextly.update({
+      collection: BPOSTS,
+      id: post,
+      data: { tags: [other], _overwrite: true },
+    } as never);
+
+    const result = await restoreOf(t, { id: tag });
+
+    expect(await tagsOf(t, post)).toEqual([other]);
+    expect(result).toMatchObject({ restored: true, notPutBack: { links: 1 } });
   });
 
   it("puts back the restored entry's own many-to-many links", async () => {

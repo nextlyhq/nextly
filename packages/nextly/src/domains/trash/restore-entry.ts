@@ -72,6 +72,7 @@ import {
   clearGone,
   goneTargets,
   incomingStillHolding,
+  namesGoneTarget,
   relationColumnsOf,
   targetSlugsOf,
   type EntityFieldsOf,
@@ -614,27 +615,80 @@ function groupSlugsOf(field: {
   return slugs;
 }
 
+/** The field groups a field holds, and whether it holds one row of them. */
+interface GroupSlot {
+  slugs: Set<string>;
+  /**
+   * Neither repeatable nor holding several kinds of group: a read of the
+   * slot shows one row per parent, as the field-group reads decide it.
+   */
+  single: boolean;
+}
+
 /**
  * The field groups each field in `fields` holds, by field name, inside
  * unnamed containers too; a field that holds no group holds none.
  */
-function groupsHeldIn(
-  fields: readonly RestoreField[]
-): Map<string, Set<string>> {
-  const held = new Map<string, Set<string>>();
+function groupsHeldIn(fields: readonly RestoreField[]): Map<string, GroupSlot> {
+  const held = new Map<string, GroupSlot>();
   const walk = (list: readonly unknown[]) => {
     for (const field of list) {
       if (typeof field !== "object" || field === null) continue;
-      const { name, fields: nested } = field as {
+      const {
+        name,
+        fields: nested,
+        repeatable,
+        components,
+      } = field as {
         name?: unknown;
         fields?: unknown;
+        repeatable?: unknown;
+        components?: unknown;
       };
-      if (typeof name === "string") held.set(name, groupSlugsOf(field));
+      if (typeof name === "string") {
+        held.set(name, {
+          slugs: groupSlugsOf(field),
+          single:
+            repeatable !== true &&
+            !(Array.isArray(components) && components.length > 0),
+        });
+      }
       if (Array.isArray(nested)) walk(nested);
     }
   };
   walk(fields);
   return held;
+}
+
+/**
+ * Counts a kept row of a field group in a slot that holds one row: a second
+ * under the same parent, field and language (kept while the slot held a
+ * list) is refused, since a read of the slot would show one of them and the
+ * other would be lost once the trash record is gone.
+ */
+function countInSingleSlot(
+  counted: Map<string, number>,
+  row: KeptRow,
+  slot: { parent: string; field: string; table: string },
+  trashId: string
+): void {
+  const key = [
+    slot.parent,
+    textOf(keptColumn(row, "_parent_id")),
+    slot.field,
+    textOf(keptColumn(row, "_locale")),
+  ].join("\u0000");
+  const seen = (counted.get(key) ?? 0) + 1;
+  counted.set(key, seen);
+  if (seen < 2) return;
+  throw NextlyError.conflict({
+    message: `This entry kept more than one "${slot.field}" field group, which holds one now (changed since the delete), so it cannot be restored as it was. It stays in the trash.`,
+    logContext: {
+      trashId,
+      table: slot.table,
+      reason: "restore-fields-changed",
+    },
+  });
 }
 
 /**
@@ -656,28 +710,49 @@ function refuseGroupRowsPlacedElsewhere(
   );
   fieldsOf.set(collection.tableName, collection.fields);
   const slugOf = new Map(groups.map(group => [group.tableName, group.slug]));
-  const held = new Map<string, Map<string, Set<string>>>();
+  // Each parent's slots, read once, however many rows it holds.
+  const held = new Map<string, Map<string, GroupSlot>>();
+  const slotsOf = (parent: string) => {
+    const fields = fieldsOf.get(parent);
+    if (fields !== undefined && !held.has(parent)) {
+      held.set(parent, groupsHeldIn(fields));
+    }
+    return held.get(parent);
+  };
+  const counted = new Map<string, number>();
   for (const kept of record.stored.tables) {
     const slug = slugOf.get(kept.table);
     if (slug === undefined) continue;
     for (const row of kept.rows) {
       const parent = textOf(keptColumn(row, "_parent_table"));
       const field = textOf(keptColumn(row, "_parent_field"));
-      const fields = fieldsOf.get(parent);
-      if (fields !== undefined && !held.has(parent)) {
-        held.set(parent, groupsHeldIn(fields));
-      }
-      if (held.get(parent)?.get(field)?.has(slug) === true) continue;
-      throw NextlyError.conflict({
-        message: `A field group of this entry was kept under "${field}", which no longer holds that group (renamed, removed or changed since the delete), so it cannot be restored as it was. It stays in the trash.`,
-        logContext: {
-          trashId,
-          table: kept.table,
-          reason: "restore-fields-changed",
-        },
-      });
+      const slot = slotsOf(parent)?.get(field);
+      const at = { parent, field, table: kept.table };
+      refuseRowNotHeld(slot, slug, at, trashId);
+      if (slot?.single === true) countInSingleSlot(counted, row, at, trashId);
     }
   }
+}
+
+/**
+ * Refuses a kept field-group row whose slot no longer holds its group: the
+ * field renamed, removed, or made another kind of field or group since.
+ */
+function refuseRowNotHeld(
+  slot: GroupSlot | undefined,
+  slug: string,
+  at: { field: string; table: string },
+  trashId: string
+): void {
+  if (slot?.slugs.has(slug) === true) return;
+  throw NextlyError.conflict({
+    message: `A field group of this entry was kept under "${at.field}", which no longer holds that group (renamed, removed or changed since the delete), so it cannot be restored as it was. It stays in the trash.`,
+    logContext: {
+      trashId,
+      table: at.table,
+      reason: "restore-fields-changed",
+    },
+  });
 }
 
 /** Whether a kept version row is a recovery point (an autosave). */
@@ -742,8 +817,7 @@ async function selectTolerantly<T>(
  * Every kept row of the entry put back, each as {@link rowToPutBack} gives
  * it, with each relation to a target gone since emptied, and then each
  * language's counter, changer and change time, which its rows were put back
- * without. Answers the fields emptied: in any row, and in the entry's own
- * row or its rows per language, which the restore's event shows.
+ * without. Answers the fields emptied, in any row.
  */
 async function putBackEntryRows(
   tx: TransactionContext,
@@ -754,11 +828,9 @@ async function putBackEntryRows(
     columns: RelationColumns;
     gone: ReadonlySet<string>;
   }
-): Promise<{ cleared: Set<string>; clearedOwn: Set<string> }> {
+): Promise<{ cleared: Set<string> }> {
   const companion = `${collection.tableName}${STORAGE_FORMAT.companionSuffix}`;
-  const shown = new Set([collection.tableName, companion]);
   const cleared = new Set<string>();
-  const clearedOwn = new Set<string>();
   for (const kept of record.stored.tables) {
     await putBackTable(
       tx,
@@ -776,7 +848,6 @@ async function putBackEntryRows(
           asked.gone
         )) {
           cleared.add(field);
-          if (shown.has(kept.table)) clearedOwn.add(field);
         }
         return back;
       })
@@ -788,7 +859,7 @@ async function putBackEntryRows(
     companion,
     record.stored.languageRevisions ?? []
   );
-  return { cleared, clearedOwn };
+  return { cleared };
 }
 
 /**
@@ -1144,15 +1215,73 @@ function documentAsRestored(
   record: TrashRecord,
   restored: {
     lifecycle: boolean;
-    cleared: readonly string[];
+    collection: RestoreCollection;
+    groups: readonly RestoreFieldGroup[];
+    columns: RelationColumns;
+    gone: ReadonlySet<string>;
   }
 ): Record<string, unknown> {
   const document = { ...record.stored.document };
   if (restored.lifecycle && document.status === PUBLISHED) {
     document.status = DRAFT;
   }
-  for (const field of restored.cleared) document[field] = null;
-  return document;
+  // Each relation whose target is gone emptied, read from the document
+  // itself, in its own language: a relation emptied in another language's
+  // row only is still held here, and one in a field group is emptied where
+  // the group's row was.
+  const ownTargets = restored.columns.get(restored.collection.tableName);
+  const clearedOwn =
+    ownTargets === undefined
+      ? document
+      : clearedCopy(document, ownTargets, restored.gone);
+  for (const [name, slot] of groupsHeldIn(restored.collection.fields)) {
+    for (const slug of slot.slugs) {
+      const table = restored.groups.find(
+        group => group.slug === slug
+      )?.tableName;
+      const targets =
+        table === undefined ? undefined : restored.columns.get(table);
+      const value = clearedOwn[name];
+      clearedOwn[name] = Array.isArray(value)
+        ? value.map(each => withGoneCleared(each, targets, restored.gone))
+        : withGoneCleared(value, targets, restored.gone);
+    }
+  }
+  return clearedOwn;
+}
+
+/**
+ * `value`, an object of a document, with each relation of `targets` (field
+ * name to target collection) whose target is gone emptied; anything else, or
+ * where there are no such relations, as it is.
+ */
+function withGoneCleared(
+  value: unknown,
+  targets: ReadonlyMap<string, string> | undefined,
+  gone: ReadonlySet<string>
+): unknown {
+  if (
+    targets === undefined ||
+    typeof value !== "object" ||
+    value === null ||
+    Array.isArray(value)
+  ) {
+    return value;
+  }
+  return clearedCopy(value as Record<string, unknown>, targets, gone);
+}
+
+/** A copy of `record` with each relation of `targets` whose target is gone emptied. */
+function clearedCopy(
+  record: Record<string, unknown>,
+  targets: ReadonlyMap<string, string>,
+  gone: ReadonlySet<string>
+): Record<string, unknown> {
+  const copy: Record<string, unknown> = { ...record };
+  for (const [field, slug] of targets) {
+    if (namesGoneTarget(copy[field], slug, gone)) copy[field] = null;
+  }
+  return copy;
 }
 
 /**
@@ -1260,6 +1389,15 @@ export async function restorePreflight(
 }
 
 /**
+ * What a restore did: its answer, and, where it restored, the document it
+ * wrote as its created event carries it, for the in-process announcement.
+ */
+export interface RestoreOutcome {
+  result: RestoreEntryResult;
+  document?: Record<string, unknown>;
+}
+
+/**
  * Restore the trashed entry `input.trashId`. Refuses a record that is not in
  * the trash, and one whose collection is gone or stores its entries in
  * another table now; answers the conflicts, writing nothing, where a unique
@@ -1268,7 +1406,7 @@ export async function restorePreflight(
 export async function restoreTrashedEntry(
   deps: RestoreDeps,
   input: RestoreEntryInput
-): Promise<RestoreEntryResult> {
+): Promise<RestoreOutcome> {
   // Every refusal that does not depend on the write, before anything is.
   const {
     record: first,
@@ -1322,13 +1460,15 @@ export async function restoreTrashedEntry(
     );
     if (conflicts.length > 0) {
       return {
-        restored: false,
-        conflicts: conflictsAnswered(
-          record.scopeSlug,
-          conflicts,
-          collection.fields,
-          new Set(sensitiveFieldPaths(eventFields))
-        ),
+        result: {
+          restored: false,
+          conflicts: conflictsAnswered(
+            record.scopeSlug,
+            conflicts,
+            collection.fields,
+            new Set(sensitiveFieldPaths(eventFields))
+          ),
+        },
       };
     }
     // Out of every release that would publish it: it comes back a draft for
@@ -1342,13 +1482,10 @@ export async function restoreTrashedEntry(
       slug: record.scopeSlug,
       id: record.itemId,
     });
-    const { cleared, clearedOwn } = await putBackEntryRows(
-      tx,
-      deps,
-      record,
-      collection,
-      { columns, gone }
-    );
+    const { cleared } = await putBackEntryRows(tx, deps, record, collection, {
+      columns,
+      gone,
+    });
     // And the references kept in a JSON list whose target is gone since,
     // put back as they were and counted.
     const linksLeftOut =
@@ -1386,6 +1523,13 @@ export async function restoreTrashedEntry(
     // transaction, so it is recorded exactly when the entry is back. The
     // document was kept without its sensitive values.
     // Every language and the shared fields came back, as a create's do.
+    const document = documentAsRestored(record, {
+      lifecycle: collection.lifecycle,
+      collection,
+      groups,
+      columns,
+      gone,
+    });
     await withWriteParts(WHOLE_DOCUMENT, () =>
       recordMutationEvent(tx, {
         type: "entry.created",
@@ -1394,10 +1538,7 @@ export async function restoreTrashedEntry(
           collection: record.scopeSlug,
           id: record.itemId,
         },
-        data: documentAsRestored(record, {
-          lifecycle: collection.lifecycle,
-          cleared: [...clearedOwn],
-        }),
+        data: document,
         previous: null,
         fields: eventFields,
         actor: input.actor,
@@ -1405,18 +1546,22 @@ export async function restoreTrashedEntry(
       })
     );
     return {
-      restored: true,
-      collection: record.scopeSlug,
-      id: record.itemId,
-      ...(linksLeftOut > 0 || cleared.size > 0 || takenOut.length > 0
-        ? {
-            notPutBack: {
-              links: linksLeftOut,
-              relationsCleared: [...cleared],
-              releases: takenOut,
-            },
-          }
-        : {}),
-    } as const;
+      result: {
+        restored: true,
+        collection: record.scopeSlug,
+        id: record.itemId,
+        ...(linksLeftOut > 0 || cleared.size > 0 || takenOut.length > 0
+          ? {
+              notPutBack: {
+                links: linksLeftOut,
+                relationsCleared: [...cleared],
+                releases: takenOut,
+              },
+            }
+          : {}),
+      },
+      // Detached, for what is announced once the restore has committed.
+      document: structuredClone(document),
+    };
   });
 }
