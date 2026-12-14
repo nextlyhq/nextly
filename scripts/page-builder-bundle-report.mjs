@@ -45,6 +45,7 @@ import {
 } from "../packages/admin/scripts/bundle-report.mjs";
 import {
   mappedSegments,
+  mapSources,
   readOutput,
 } from "../packages/admin/scripts/check-consumer-bundle.mjs";
 
@@ -270,7 +271,7 @@ export function sourceLengths(code, map) {
   const lengths = new Map();
   segments.forEach(({ at, source }, index) => {
     const end = segments[index + 1]?.at ?? code.length;
-    const name = map.sources[source].replace(
+    const name = source.replace(
       /^turbopack:\/\/\/\[project\]\//,
       ""
     );
@@ -442,7 +443,7 @@ export function readStylesheets(nextDir, paths) {
     );
     return {
       path,
-      sources: (map.sources ?? []).map(source =>
+      sources: mapSources(map).map(source =>
         source.replace(/^turbopack:\/\/\/\[project\]\//, "")
       ),
     };

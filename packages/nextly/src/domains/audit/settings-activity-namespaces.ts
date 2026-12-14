@@ -38,6 +38,7 @@
  */
 
 import type { OPERATION_RUN_ACTIVITY_COLLECTION } from "../../operations/run/activity";
+import type { AI_ACCESS_ACTIVITY_COLLECTION } from "../command-door/ai-access-activity";
 import type { EMAIL_DELIVERY_ACTIVITY_COLLECTION } from "../email/address-search-activity";
 import type { EMAIL_PROVIDER_ACTIVITY_COLLECTION } from "../email/provider-activity";
 import type { EMAIL_TEMPLATE_ACTIVITY_COLLECTION } from "../email/template-activity";
@@ -74,7 +75,8 @@ export type SettingsActivityNamespace =
   | typeof SCHEMA_ACTIVITY_COLLECTION
   | typeof SYSTEM_RUN_ACTIVITY_COLLECTION
   | typeof BACKGROUND_JOB_ACTIVITY_COLLECTION
-  | typeof OPERATION_RUN_ACTIVITY_COLLECTION;
+  | typeof OPERATION_RUN_ACTIVITY_COLLECTION
+  | typeof AI_ACCESS_ACTIVITY_COLLECTION;
 
 /** The field names a settings change touched, which every namespace may carry. */
 const CHANGED_FIELDS = "changedFields";
@@ -249,6 +251,17 @@ export const SETTINGS_ACTIVITY_KINDS = {
     type: "data",
     label: "Operation runs",
     facts: ["operation", "plan", "outcome", "level", "reason"],
+    readWith: "read-settings",
+  },
+  // One row per change of the site's AI access setting: who changed it, and
+  // the level it moved `from` and `to`, each one of the four levels' ids
+  // (`off`, `read-only`, `drafts`, `full`). Under "Agents and AI access", and
+  // read by whoever may read the site's settings, as the usage-data switch's
+  // rows are.
+  "ai-access": {
+    type: "agents",
+    label: "AI access",
+    facts: ["from", "to", CHANGED_FIELDS],
     readWith: "read-settings",
   },
 } as const satisfies Record<

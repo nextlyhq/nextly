@@ -27,7 +27,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 While scheduled work is late or not running, the admin now says so where it matters. Settings › Background Jobs shows the warning with when the queue last ran (or that it never has), Run now, which runs one jobs pass at once, and a link to the setup guide. Releases and each scheduled document say "this won't go out on time", with "Ask an administrator to fix it" for people who can't, and both schedule dialogs say so before you confirm, without stopping you. None can be dismissed; each goes away once a pass leaves nothing due, and none shows under `next dev`. Nothing is stored and no setting changes.

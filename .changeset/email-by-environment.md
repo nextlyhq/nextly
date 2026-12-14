@@ -27,7 +27,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 A local site, and a staging site such as a Vercel preview, no longer email real people (`@experimental`). A local site writes every email to the log, whatever provider is set up, and Email › Activity shows it as "Written to the log (local site)". A staging site sends every email, staff's own included, through its provider to one test inbox, addressed to it alone with the intended recipients named at the top of the message, and writes to the log while no test inbox is set. Production sends as before. Email › Sending and every test send, a provider's test included, say which rule applies. On upgrade, a site run with `next dev` on a database on its own machine is `local`, so email Mailpit used to catch there is now written to the server log; a config setting that changes an environment's email for one site comes in a later release. Sites booted by `createTestNextly` are production unless the test sets `NEXTLY_ENV` before the boot.

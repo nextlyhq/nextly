@@ -10,7 +10,7 @@
  * @module components/features/environments/held-banner-model
  */
 
-import { isRecord } from "../dashboard/answer-guards";
+import { isRecord, isText } from "../dashboard/answer-guards";
 
 import {
   askLine,
@@ -52,9 +52,16 @@ function waitingOf(value: unknown): HeldWaiting[] {
     typeof item.count === "number" &&
     Number.isInteger(item.count) &&
     item.count >= 0
-      ? [{ kind: item.kind, count: item.count }]
+      ? [{ kind: item.kind, count: item.count, ...wordsOf(item.words) }]
       : []
   );
+}
+
+/** A declared kind's words, one and many, where the answer gives them as text. */
+function wordsOf(value: unknown): { words?: { one: string; other: string } } {
+  return isRecord(value) && isText(value.one) && isText(value.other)
+    ? { words: { one: value.one, other: value.other } }
+    : {};
 }
 
 /** How the site was started, where the answer says, read defensively. */

@@ -101,7 +101,7 @@ async function existingApp(): Promise<string> {
   // A supported Next.js, so the run gets past the framework version check.
   await writeFile(
     path.join(app, "package.json"),
-    JSON.stringify({ dependencies: { next: "16.4.2" } })
+    JSON.stringify({ dependencies: { next: "16.5.1" } })
   );
   await writeFile(
     path.join(app, "src/app/page.tsx"),

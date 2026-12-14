@@ -27,7 +27,6 @@
 "@nextlyhq/module-specifiers": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
-"@nextlyhq/mcp": patch
 ---
 
 Only a release published to npm sends anonymous usage data to Nextly's production project. Every other build, such as one built from Nextly's own repository, packed or linked from it, sends to the test project, and no setting can send it to production.

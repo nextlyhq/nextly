@@ -23,6 +23,13 @@ const read = (fields: Record<string, unknown>) =>
     nextly: { ...BASE, ...fields },
   });
 
+/** The author's reading: strict, refusing a key the format does not name. */
+const readStrictly = (fields: Record<string, unknown>) =>
+  readPluginPackageDeclaration(
+    { name: "@acme/seo", nextly: { ...BASE, ...fields } },
+    { unknownKeys: "refuse" }
+  );
+
 describe("a declaration in format 1", () => {
   it("holds its format, the Nextly versions and the databases", () => {
     expect(read({})).toEqual({ kind: "declared", declaration: BASE });
@@ -287,8 +294,8 @@ describe("a declaration in format 1", () => {
       "nextly.displayName",
     ],
     ["a field it does not know", { tier: "official" }, "nextly"],
-  ])("refuses %s", (_, fields, path) => {
-    const reading = read(fields);
+  ])("the author's reading refuses %s", (_, fields, path) => {
+    const reading = readStrictly(fields);
     expect(reading.kind).toBe("invalid");
     const problems = reading.kind === "invalid" ? reading.problems : [];
     // At the field, or under it: a union or a record names the member or key
@@ -314,8 +321,53 @@ describe("a declaration in format 1", () => {
   });
 });
 
+describe("that the plugin sends email", () => {
+  /**
+   * An optional key added after format 1 keeps the format: the declaration
+   * stays format 1, and a Nextly that does not know the key reads the rest.
+   */
+  it("is read in format 1, with why, and a declaration without it is read as before", () => {
+    const sendsEmail = { reason: "your forms need it" };
+    expect(read({ sendsEmail })).toEqual({
+      kind: "declared",
+      declaration: { ...BASE, sendsEmail },
+    });
+    expect(read({})).toEqual({ kind: "declared", declaration: BASE });
+  });
+
+  it.each<[string, unknown]>([
+    ["no reason", {}],
+    ["an empty reason", { reason: " " }],
+    ["a yes on its own", true],
+  ])("refuses the email key with %s", (_name, sendsEmail) => {
+    expect(read({ sendsEmail }).kind).toBe("invalid");
+  });
+
+  it("reads past a key the email key does not hold, which the author's reading refuses", () => {
+    const sendsEmail = { reason: "x", to: "admins" };
+    expect(read({ sendsEmail })).toEqual({
+      kind: "declared",
+      declaration: { ...BASE, sendsEmail: { reason: "x" } },
+    });
+    expect(
+      readPluginPackageDeclaration(
+        { nextly: { ...BASE, sendsEmail } },
+        { unknownKeys: "refuse" }
+      ).kind
+    ).toBe("invalid");
+  });
+
+  it("reads a format after 1 as newer", () => {
+    expect(read({ format: 2 })).toEqual({
+      kind: "newer-format",
+      format: 2,
+      core: BASE.core,
+    });
+  });
+});
+
 describe("the declaration's JSON Schema", () => {
-  it("describes every field the format holds", () => {
+  it("describes every field the format holds, and refuses any other", () => {
     const schema = pluginPackageDeclarationJsonSchema() as {
       properties: Record<string, unknown>;
       required: string[];
@@ -340,12 +392,14 @@ describe("the declaration's JSON Schema", () => {
         "liveSwitch",
         "plugin",
         "plugins",
+        "sendsEmail",
         "singles",
         "steps",
         "tables",
       ].sort()
     );
     expect(schema.required.sort()).toEqual(["core", "databases", "format"]);
+    // The author's editor is held to the strict format, as the author's check is.
     expect(schema.additionalProperties).toBe(false);
   });
 });

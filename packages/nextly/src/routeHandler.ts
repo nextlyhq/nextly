@@ -38,6 +38,7 @@ import {
 import { actorFromAuthContext } from "@nextly/auth/request-actor";
 import type { DispatchRequest } from "@nextly/services/dispatcher";
 
+import { getAIAccess, updateAIAccess } from "./api/ai-access";
 import { getAIStatus } from "./api/ai-status";
 import {
   listApiKeys,
@@ -76,6 +77,12 @@ import {
   renewLock,
 } from "./api/document-lock";
 import { getHeldSite } from "./api/environment-held";
+import {
+  discardHeldSendRoute,
+  getEnvironmentSettings,
+  releaseHeldSendRoute,
+  updateTestInbox,
+} from "./api/environment-settings";
 import { buildErrorResponse } from "./api/error-response";
 import { handleFileRoute } from "./api/file-routes";
 import {
@@ -469,6 +476,8 @@ export const DIRECT_DISPATCH_SERVICES: ReadonlySet<string> = new Set<string>([
   "generalSettings",
   // The usage-data switch (`/api/usage-data`).
   "usageData",
+  // The AI access setting (`/api/ai-access`).
+  "aiAccess",
   // Whether the site is held (`/api/environment/held`).
   "environment",
   "languages",
@@ -549,6 +558,37 @@ async function handleGeneralSettingsRequest(
  * two paths are told apart by the parsed method, then each takes one verb;
  * the bare path keeps the switch's two.
  */
+/** The environment routes, each by its path's method and the verb it serves. */
+async function handleEnvironmentRequest(
+  req: Request,
+  httpMethod: string,
+  method: string | undefined,
+  routeParams: Record<string, string> | undefined
+): Promise<Response> {
+  switch (method) {
+    case "getEnvironmentSettings":
+      return httpMethod === "GET"
+        ? getEnvironmentSettings(req)
+        : methodNotAllowed(req, ["GET"]);
+    case "updateTestInbox":
+      return httpMethod === "PATCH"
+        ? updateTestInbox(req)
+        : methodNotAllowed(req, ["PATCH"]);
+    case "releaseHeldSend":
+    case "discardHeldSend": {
+      if (httpMethod !== "POST") return methodNotAllowed(req, ["POST"]);
+      const id = routeParams?.id ?? "";
+      return method === "releaseHeldSend"
+        ? releaseHeldSendRoute(req, id)
+        : discardHeldSendRoute(req, id);
+    }
+    default:
+      return httpMethod === "GET"
+        ? getHeldSite(req)
+        : methodNotAllowed(req, ["GET"]);
+  }
+}
+
 async function handleUsageDataRequest(
   req: Request,
   httpMethod: string,
@@ -569,6 +609,25 @@ async function handleUsageDataRequest(
       return getUsageData(req);
     case "PATCH":
       return updateUsageData(req);
+    default:
+      return methodNotAllowed(req, ["GET", "PATCH"]);
+  }
+}
+
+/**
+ * Delegate an AI access request to its handler, which manages its own auth
+ * and body (`/api/ai-access`, @experimental): GET reads the setting and
+ * PATCH changes it.
+ */
+async function handleAIAccessRequest(
+  req: Request,
+  httpMethod: string
+): Promise<Response> {
+  switch (httpMethod) {
+    case "GET":
+      return getAIAccess(req);
+    case "PATCH":
+      return updateAIAccess(req);
     default:
       return methodNotAllowed(req, ["GET", "PATCH"]);
   }
@@ -1942,12 +2001,17 @@ async function serveServiceRequest(
     return handleUsageDataRequest(req, httpMethod, method);
   }
 
-  // ==================== HELD SITE DIRECT DISPATCH ====================
-  // Owns its auth (requireAuthentication) and is read-only.
+  // ==================== AI ACCESS DIRECT DISPATCH ====================
+  // Owns its auth and its body, and takes its two verbs only.
+  if (service === "aiAccess") {
+    return handleAIAccessRequest(req, httpMethod);
+  }
+
+  // ==================== ENVIRONMENT DIRECT DISPATCH ====================
+  // The held banner's answer and Settings › Environments; each route owns its
+  // auth (`api/environment-held`, `api/environment-settings`).
   if (service === "environment") {
-    return httpMethod === "GET"
-      ? getHeldSite(req)
-      : methodNotAllowed(req, ["GET"]);
+    return handleEnvironmentRequest(req, httpMethod, method, routeParams);
   }
 
   // ==================== DASHBOARD DIRECT DISPATCH ====================
