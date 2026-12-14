@@ -134,9 +134,10 @@ describe("the brand's stylesheet", () => {
       primaryHover: sent("primary-hover"),
     });
     expect(css).toContain(`--nx-primary-hover: ${sent("primary-hover")};`);
-    // Not sent, it is not written, and the theme's own stays in force.
-    expect(brandingCss({ primary: sent("primary") })).not.toContain(
-      "--nx-primary-hover"
+    // Not sent, the fill itself: the theme's own hover mixes the brand
+    // toward its label, under 4.5:1 for this one.
+    expect(brandingCss({ primary: sent("primary") })).toContain(
+      `--nx-primary-hover: ${sent("primary")};`
     );
   });
 });

@@ -100,8 +100,10 @@ for (const theme of THEMES) {
     // The click left the pointer on the button: read its fill at rest first,
     // so the hover below is known to have painted a different one.
     await page.mouse.move(1, 1);
-    await expect.poll(settledFill).not.toBeNull();
-    const atRest = await settledFill();
+    let atRest: string | null = null;
+    await expect
+      .poll(async () => (atRest = await settledFill()))
+      .not.toBeNull();
     await create.hover();
     await expect
       .poll(async () => {
