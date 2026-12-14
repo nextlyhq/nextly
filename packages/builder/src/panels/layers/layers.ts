@@ -353,8 +353,12 @@ export interface LayerNode {
    * works") or its place among the blocks of its type beside it ("Section
    * 4"), so rows of one type are told apart. Layers' own: the trail, the
    * toolbar and the messages keep the label. See `rowNameOf`.
+   *
+   * Always set by {@link layersOf}. Optional because the shape is published
+   * and a host may build rows of its own, which predate it: read it through
+   * {@link rowNameShown}, which falls back to the label.
    */
-  readonly rowLabel: string;
+  readonly rowLabel?: string;
   /**
    * The name the author gave, when they gave one: what a rename starts from.
    * The label falls back to the type or the component's title, which is not
@@ -950,6 +954,14 @@ export interface LayerSearch {
   readonly expand: readonly string[];
 }
 
+/**
+ * What a Layers row reads: its row name, or, for a row built without one
+ * (a host's own), its label.
+ */
+export function rowNameShown(node: LayerNode): string {
+  return node.rowLabel ?? node.label;
+}
+
 /** Whether a row itself answers the query. */
 function matches(node: LayerNode, needle: string): boolean {
   // The type as well as the label, because an author who knows a block as
@@ -958,7 +970,7 @@ function matches(node: LayerNode, needle: string): boolean {
   // heading it reads included.
   return (
     node.label.toLowerCase().includes(needle) ||
-    node.rowLabel.toLowerCase().includes(needle) ||
+    rowNameShown(node).toLowerCase().includes(needle) ||
     node.type.toLowerCase().includes(needle)
   );
 }

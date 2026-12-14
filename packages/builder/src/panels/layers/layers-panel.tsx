@@ -142,6 +142,7 @@ import {
   type SlotRow,
   layersOf,
   pathTo,
+  rowNameShown,
   UNNAMED_COMPONENT,
   type ComponentTitleOf,
   type LayerNode,
@@ -462,7 +463,7 @@ function rowOf(node: LayerNode, view: RowView): TreeNode {
   if (node.slotRows !== undefined) {
     return {
       id: node.id,
-      textValue: node.rowLabel,
+      textValue: rowNameShown(node),
       label: <LayerRow node={node} view={view} />,
       children: node.slotRows.map(row => slotRow(node, row, view)),
     };
@@ -473,7 +474,7 @@ function rowOf(node: LayerNode, view: RowView): TreeNode {
     // beside it. Typeahead matches what an author would type, and a row whose
     // searchable text included "Locked" would be reachable by typing a word
     // that is not its name.
-    textValue: node.rowLabel,
+    textValue: rowNameShown(node),
     label: <LayerRow node={node} view={view} />,
     // Omitted for a block that holds nothing: the tree draws a twisty and an
     // open/closed state for any row given a children list, empty or not, and
@@ -514,7 +515,7 @@ function LayerRow({
         <FieldsOfDocument.Provider value={true}>
           <RenameField
             id={node.id}
-            label={node.rowLabel}
+            label={rowNameShown(node)}
             name={node.name}
             onDone={name => view.onRenamed(node.id, name)}
           />
@@ -524,7 +525,11 @@ function LayerRow({
           every paragraph is "Text" — so it is the one stable way to find a
           given block's row, the Layers counterpart of the canvas's
           `data-nx-node`. */
-        <RowName id={node.id} label={node.rowLabel} copyText={node.copyText} />
+        <RowName
+          id={node.id}
+          label={rowNameShown(node)}
+          copyText={node.copyText}
+        />
       )}
       <ComponentTag node={node} />
       <EntryContentRowFact facts={view.entryContent.get(node.id)} />
@@ -744,7 +749,8 @@ function hiddenAround(
         hiddenOnDevice(node.visibility, device.breakpoints, device.id)
       );
     });
-  return around[around.length - 1]?.rowLabel;
+  const holder = around[around.length - 1];
+  return holder === undefined ? undefined : rowNameShown(holder);
 }
 
 /**

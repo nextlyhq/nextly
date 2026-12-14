@@ -30,6 +30,7 @@ import {
   regionsTo,
   slotRowsIn,
   type ComponentTitleOf,
+  type LayerNode,
   type LayersDevice,
 } from "./layers";
 
@@ -1130,6 +1131,23 @@ describe("filterLayers", () => {
 
   it("returns nothing when nothing matches", () => {
     expect(filterLayers(tree(), "zzz").roots).toEqual([]);
+  });
+
+  it("searches rows a host built itself, which carry no row name", () => {
+    // The tree's shape is published: a host may build its own rows and
+    // search them, and a row with no row name of its own reads its label.
+    const own: LayerNode = {
+      id: "h",
+      type: "core/heading",
+      label: "Welcome",
+      component: false,
+      locked: false,
+      conditional: false,
+      breakpointHidden: false,
+      children: [],
+    };
+    expect(filterLayers([own], "welcome").roots.map(n => n.id)).toEqual(["h"]);
+    expect(filterLayers([own], "zzz").roots).toEqual([]);
   });
 });
 
