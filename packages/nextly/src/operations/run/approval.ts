@@ -9,8 +9,9 @@
  * permissions, which the run path checked first), and in a deploy the
  * deployment runs its short list of schema operations. Anything else needs
  * rules this version does not have, and is refused rather than let through:
- * what may run through a site's command door or a chat app, reads included,
- * depends on the site's AI access setting, which those rules will bring.
+ * a chat app's runs, reads included. A site's command door passes rules of
+ * its own, which hold its runs to the site's AI access setting
+ * (`api/command-door/run`).
  *
  * @module operations/run/approval
  * @experimental
@@ -40,8 +41,6 @@ export interface ApprovalQuestion {
   readonly caller: "person" | "deployment" | "none";
   /** This run's level: the declared one, raised by its input and target. */
   readonly level: RiskLevel;
-  /** Whether "Always allow" may cover this run. */
-  readonly alwaysAllow: boolean;
   readonly effects: OperationEffects;
   readonly triggers: readonly OperationTrigger[];
   /** The plan's ID, or null for a read that has no plan. */

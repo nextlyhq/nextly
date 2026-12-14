@@ -581,6 +581,30 @@ export class NextlyError extends Error {
   }
 
   /**
+   * An agent's run refused because it is above what the site's AI access
+   * level lets agents run. The message names the level, what it lets agents
+   * run, the run's own level and where the level is changed: the agent's
+   * caller authenticated with a credential of this site, and the level is
+   * what they would ask an owner to change.
+   */
+  static aiAccessLevelExceeded(opts: {
+    /** The level's name as a person reads it: "Read only". */
+    setting: string;
+    /** What it lets agents run: "reads and drafts". */
+    agentsMayRun: string;
+    /** The command the run is of: "nextly posts publish". */
+    command: string;
+    /** The run's own level: "change". */
+    level: string;
+  }): NextlyError {
+    return new NextlyError({
+      code: "AI_ACCESS_LEVEL_EXCEEDED",
+      publicMessage: `This site's AI access is ${opts.setting}, which lets agents run ${opts.agentsMayRun}, and this run of \`${opts.command}\` is a ${opts.level}. Nothing was changed. Someone who manages AI access can change the level in Settings › AI › Access.`,
+      logContext: { setting: opts.setting, level: opts.level },
+    });
+  }
+
+  /**
    * A cookie-authenticated write refused because its origin or CSRF token did
    * not check out. The public message names no detail of which check failed;
    * that goes to the log through `logMessage`.

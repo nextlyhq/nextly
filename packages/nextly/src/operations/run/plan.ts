@@ -22,7 +22,7 @@ import { fingerprintOf } from "./fingerprint";
 /** The part of an operation a plan is made from. */
 type Planned = Pick<
   ListedOperation,
-  "id" | "version" | "level" | "alwaysAllow" | "raise" | "effects"
+  "id" | "version" | "level" | "raise" | "effects"
 >;
 
 const TRIGGER_KINDS: ReadonlySet<string> = new Set([
@@ -137,7 +137,7 @@ export function makePlan(
       ...(draft.version === undefined ? {} : { version: draft.version }),
     })
   );
-  const { level, alwaysAllow } = levelForRun(op, {
+  const { level } = levelForRun(op, {
     input,
     target: read.target,
   });
@@ -145,7 +145,6 @@ export function makePlan(
     id: uuidV7(),
     fingerprint,
     level,
-    alwaysAllow,
     effects: op.effects,
     ...read,
   });
