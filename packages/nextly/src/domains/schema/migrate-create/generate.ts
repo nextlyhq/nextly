@@ -237,6 +237,10 @@ import {
   type GenerateScope,
 } from "./scope";
 import {
+  withoutUnrecordedCollations,
+  withUnrecordedCollations,
+} from "./snapshot-collations";
+import {
   EMPTY_SNAPSHOT,
   loadLatestSnapshot,
   newestSnapshotName,
@@ -1157,8 +1161,16 @@ export async function planRun(requested: GenerateArgs) {
     desiredSnapshot
   );
 
-  // 3. Diff.
-  let operations = diffSnapshots(previousSnapshot, desiredSnapshot);
+  // 3. Diff. A snapshot written before collations were recorded is read as
+  // holding the table's default, so a column that must now compare exactly
+  // (MySQL's slug) is moved by the first ordinary file after the upgrade. A
+  // record-only run changes nothing, so it reads the snapshot as it is.
+  let operations = diffSnapshots(
+    args.recordSnapshot === true
+      ? previousSnapshot
+      : withUnrecordedCollations(previousSnapshot, desiredSnapshot),
+    desiredSnapshot
+  );
   // The drops a companion file makes are stripped below; the refusal of an undeclared language
   // names them as the moves they are, so it reads the diff as it stands here.
   const diffed = operations;
@@ -1358,7 +1370,9 @@ export async function generateMigration(
   ];
   const record: Omit<MigrationPair, "sqlContent"> = {
     startedFrom: startOf(previous),
-    written,
+    // Without the collations the starting snapshot never recorded, so the
+    // next ordinary file still moves those columns.
+    written: withoutUnrecordedCollations(written, previousSnapshot),
     contributions: stream.contributions,
     entities: settingsRecord,
     permissions: permissionRecord,

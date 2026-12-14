@@ -77,7 +77,8 @@ import type {
   PluginRouteContext,
   PluginRoutePermissionScope,
 } from "@nextlyhq/plugin-sdk";
-import { respondMutation, slugify } from "nextly";
+import { slugify } from "@nextlyhq/plugin-sdk/routing";
+import { respondMutation } from "nextly";
 import { NextlyError } from "nextly/errors";
 
 import { PATTERNS_SLUG, patternsCollection } from "./collections/patterns";
@@ -318,7 +319,10 @@ function asStored(
  * fourth rule that agrees with the others only until one of them moves.
  *
  * **A derivation can legitimately produce nothing, and that is not an edge
- * case.** `slugify` keeps `[a-z0-9]` and replaces everything else, so a title
+ * case.** It uses `slugify`'s Latin-only rule (`letters: "latin"`), since the
+ * slug is an identity rather than an address and two titles in one script
+ * must not collide on it: that rule keeps `[a-z0-9]` and replaces everything
+ * else, so a title
  * written in a script it cannot transliterate comes back empty — measured,
  * `"見出しセクション"`, `"Заголовок"` and `"Πρότυπο"` all yield `""`. On a
  * Japanese or Russian site that is EVERY pattern, and an empty slug is refused
@@ -331,7 +335,8 @@ function asStored(
  * whose titles both derive to nothing never collide, where two titled "Hero" do.
  */
 function derivedSlug(title: unknown): string {
-  const derived = typeof title === "string" ? slugify(title) : "";
+  const derived =
+    typeof title === "string" ? slugify(title, { letters: "latin" }) : "";
   return derived === ""
     ? `pattern-${crypto.randomUUID().slice(0, 8)}`
     : derived;

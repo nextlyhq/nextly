@@ -39,6 +39,15 @@ export function pageUrlHint(path: string): string {
   return `${NEW_PAGE_WORDS.pageUrl}: ${path} · ${NEW_PAGE_WORDS.changeLater}`;
 }
 
+/**
+ * Said beside the address where the title leaves nothing to make it from,
+ * naming the address the page will get (`/page`, or `/page-2` where that
+ * is taken).
+ */
+export function fallbackWords(path: string): string {
+  return `This page will use ${path}. You can edit the address.`;
+}
+
 /** Said under the hint where the URL made from the title is in use. */
 export function movedOnWords(wanted: string, slug: string): string {
   return `${wanted} is in use, so this page gets ${slug}.`;
