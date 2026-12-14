@@ -30,6 +30,7 @@ import {
 function op(...command: string[]): BuiltOperation {
   return {
     id: command.join("."),
+    version: 1,
     command,
     summary: `Run ${command.join(" ")}`,
     doors: ["local"],

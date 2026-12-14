@@ -39,22 +39,27 @@ export function enableDevReload(): void {
   es.addEventListener("schema-reload", () => window.location.reload());
 }
 
-export const BASE_URL: string =
-  typeof window !== "undefined"
-    ? `${window.location.origin}/admin/api`
-    : "http://localhost:3000/admin/api"; // SSR fallback
+/**
+ * Where this admin's API answers, relative to the origin: the one spelling of
+ * it, which {@link BASE_URL} is built from.
+ *
+ * A surface that NAMES an endpoint has to name the one the admin actually
+ * calls. Any second spelling is a path that looks authoritative and points
+ * somewhere else: the generated app mounts the handler at
+ * `/admin/api/[[...params]]`, so a plausible `/api/...` is a URL nothing serves.
+ */
+export const API_PATH_PREFIX = "/admin/api";
 
 /**
- * The path half of {@link BASE_URL} — where this admin's API answers, relative
- * to the origin.
- *
- * Derived from `BASE_URL` rather than written out again, because a surface
- * that NAMES an endpoint has to name the one the admin actually calls. Any
- * second spelling is a path that looks authoritative and points somewhere
- * else: the generated app mounts the handler at `/admin/api/[[...params]]`,
- * so a plausible `/api/...` is a URL nothing serves.
+ * The admin API's address: on the page, the origin it was served from; on the
+ * server, the path alone. A site has no one fixed address to guess, and a
+ * server-side call made with the path fails where it is made rather than
+ * reaching whatever happens to answer on another host or port.
  */
-export const API_PATH_PREFIX: string = new URL(BASE_URL).pathname;
+export const BASE_URL: string =
+  typeof window !== "undefined"
+    ? `${window.location.origin}${API_PATH_PREFIX}`
+    : API_PATH_PREFIX;
 
 type ApiSuccess<T> = {
   success: true;

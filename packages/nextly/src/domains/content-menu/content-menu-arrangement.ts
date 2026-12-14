@@ -21,11 +21,13 @@
  * - **Plugins.** A plugin's types (a row whose `source` is `plugin:<name>`)
  *   are listed in one group of the plugin's own, after everything else, when
  *   the plugin is placed in Collections or Singles. A plugin placed anywhere
- *   else (its own rail item, or the Plugins section) lists its collections
- *   there, so they are left out here; its Singles, which no such place lists,
- *   are arranged as the site's own, as the admin always listed them. A row
- *   naming a plugin the configuration no longer declares is arranged as the
- *   site's own too, so nothing the reader may read is lost.
+ *   else (its own rail item, or the Plugins section) lists there the
+ *   collections it marks `admin.isPlugin`, so those are left out here. Its
+ *   other collections and its Singles, which no such place lists, are
+ *   arranged as the site's own, so a plugin's content collection (a page
+ *   builder's Pages) is listed under Content like any other. A row naming a
+ *   plugin the configuration no longer declares is arranged as the site's
+ *   own too, so nothing the reader may read is lost.
  * - **Hidden.** A type marked `admin.hidden` is not listed.
  *
  * @module domains/content-menu/content-menu-arrangement
@@ -123,18 +125,22 @@ function declarationRank(
 
 /**
  * How a plugin's row is listed: in the plugin's own group (`own`), left out
- * (`omit`: a collection of a plugin placed elsewhere, listed there), or as
- * the site's own (`site`: no plugin, a plugin no longer declared, or a Single
- * of a plugin placed elsewhere, which no other place lists).
+ * (`omit`: a collection of a plugin placed elsewhere that the plugin's place
+ * lists, the ones marked `admin.isPlugin`, as the admin's plugin panels list
+ * only those), or as the site's own (`site`: no plugin, a plugin no longer
+ * declared, or a type of a plugin placed elsewhere that no other place lists).
  */
 function pluginRole(
   plugin: string | null,
   kind: ContentMenuItem["kind"],
+  listedByPlugin: boolean,
   inContent: ReadonlyMap<string, boolean>
 ): "own" | "omit" | "site" {
   const placement = plugin === null ? undefined : inContent.get(plugin);
   if (placement === true) return "own";
-  if (placement === false && kind === "collection") return "omit";
+  if (placement === false && kind === "collection" && listedByPlugin) {
+    return "omit";
+  }
   return "site";
 }
 
@@ -148,7 +154,12 @@ function placeRow(
   const admin = isRecord(row.admin) ? row.admin : {};
   if (slug === null || admin.hidden === true) return null;
   const plugin = pluginOf(row.source);
-  const role = pluginRole(plugin, kind, context.inContent);
+  const role = pluginRole(
+    plugin,
+    kind,
+    admin.isPlugin === true,
+    context.inContent
+  );
   if (role === "omit") return null;
   return {
     item: { kind, slug },

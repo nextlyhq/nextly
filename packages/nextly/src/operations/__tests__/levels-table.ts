@@ -16,22 +16,97 @@ import type { ListedOperation } from "../list";
 
 export interface LevelsRow {
   readonly level: RiskLevel;
-  readonly alwaysAllow: boolean;
-  /**
-   * Each rule that raises the level, in declared order: the level it raises
-   * to, and whether "Always allow" may still cover such a run.
-   */
-  readonly raises: readonly {
-    readonly level: RiskLevel;
-    readonly alwaysAllow: boolean;
-  }[];
+  /** Each rule that raises the level, in declared order: the level it raises to. */
+  readonly raises: readonly { readonly level: RiskLevel }[];
   readonly effects: OperationEffects;
   readonly doors: readonly Door[];
   readonly chatExposed: boolean;
 }
 
-/** Core's rows, by operation ID. Empty while core's list is. */
-export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {};
+/** Removes nothing, changes nothing more when run twice, reaches nothing outside, spends no AI. */
+const PLAIN = {
+  destroys: false,
+  idempotent: true,
+  outside: false,
+  spendsAi: false,
+} as const;
+
+/** Core's rows, by operation ID. */
+export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
+  // Lists the project's commands: reads its configuration and Nextly's declarations only.
+  "commands.list": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local"],
+    chatExposed: false,
+  },
+  // Reports versions, configuration and target: reads the project's files only.
+  info: {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local"],
+    chatExposed: false,
+  },
+  // Saves a site in the project's file, after reading the site's discovery document over the
+  // network; \`sites remove\` puts it back. A second run with the same name is refused.
+  "sites.add": {
+    level: "change",
+    raises: [],
+    effects: { ...PLAIN, idempotent: false, outside: true },
+    doors: ["local"],
+    chatExposed: false,
+  },
+  // Lists the project's saved sites: reads only the project's file.
+  "sites.list": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local"],
+    chatExposed: false,
+  },
+  // Removes a saved site from the project's file; \`sites add\` puts it back.
+  "sites.remove": {
+    level: "change",
+    raises: [],
+    effects: { ...PLAIN, destroys: true, idempotent: false },
+    doors: ["local"],
+    chatExposed: false,
+  },
+  // Says whether this machine sends usage data: reads only the environment and its setting.
+  "telemetry.status": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local"],
+    chatExposed: false,
+  },
+  // Turn this machine's usage data on or off: the other one puts it back.
+  "telemetry.enable": {
+    level: "change",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local"],
+    chatExposed: false,
+  },
+  "telemetry.disable": {
+    level: "change",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local"],
+    chatExposed: false,
+  },
+  // Replaces the anonymous ID for good, so it destroys, and each run makes a new one; undo can't
+  // bring the old ID back, so it is critical.
+  "telemetry.reset": {
+    level: "critical",
+    raises: [],
+    effects: { ...PLAIN, destroys: true, idempotent: false },
+    doors: ["local"],
+    chatExposed: false,
+  },
+};
 
 /**
  * The operations that may run in a deploy pipeline, stated a second time and
@@ -69,13 +144,23 @@ export const MAINTENANCE_ROWS: readonly string[] = [
 ];
 
 /**
- * Project work, touching files in the project and no site data: types,
- * migration files, schema pull, widgets and adding plugins.
+ * Project work, touching files in the project, or this machine's own
+ * settings, and no site data: types, migration files, schema pull, widgets,
+ * adding plugins and the usage-data setting.
  */
 export const PROJECT_ROWS: readonly string[] = [
+  "commands.list",
+  "info",
   "migrations.create",
   "plugins.add",
   "schema.pull",
+  "sites.add",
+  "sites.list",
+  "sites.remove",
+  "telemetry.disable",
+  "telemetry.enable",
+  "telemetry.reset",
+  "telemetry.status",
   "types.check",
   "types.generate",
   "widgets.new",
@@ -96,11 +181,7 @@ export function levelsTableProblems(
     }
     const actual: LevelsRow = {
       level: op.level,
-      alwaysAllow: op.alwaysAllow,
-      raises: (op.raise ?? []).map(rule => ({
-        level: rule.level,
-        alwaysAllow: rule.alwaysAllow !== false,
-      })),
+      raises: (op.raise ?? []).map(rule => ({ level: rule.level })),
       effects: { ...op.effects },
       doors: [...op.doors].sort(),
       chatExposed: op.chatExposed,

@@ -25,6 +25,8 @@
  * @module domains/preview/site-url
  */
 
+import { addressSources, requestAddress } from "../../auth/csrf/known-address";
+import { currentRequest } from "../../hooks/request-scope";
 import { env } from "../../lib/env";
 import { asNavigableUrl } from "../collections/services/preview-url-resolver";
 
@@ -38,7 +40,12 @@ import { asNavigableUrl } from "../collections/services/preview-url-resolver";
  * the WHATWG parser does. A link built from either is copied to a clipboard and
  * pasted into an address bar.
  *
- * `null` when neither answers, which callers report rather than paper over: a
+ * Neither set, the address the editor's request came in on answers, but only
+ * when the site has said it is its own (`auth/csrf/known-address`): a link is
+ * sent to someone else, so a forged or unknown `Host` never becomes its
+ * address.
+ *
+ * `null` when none answers, which callers report rather than paper over: a
  * link to nowhere is worse than no link, because it looks like it worked.
  */
 export function resolvePreviewSiteUrl(
@@ -54,5 +61,10 @@ export function resolvePreviewSiteUrl(
     const parsed = asNavigableUrl(trimmed);
     if (parsed !== null) return parsed.toString();
   }
-  return null;
+  const request = currentRequest();
+  if (request === undefined) return null;
+  const address = requestAddress(request, addressSources());
+  return address.known
+    ? (asNavigableUrl(address.origin)?.toString() ?? null)
+    : null;
 }

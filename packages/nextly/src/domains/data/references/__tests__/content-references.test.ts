@@ -537,6 +537,125 @@ describe("plugin field types", () => {
   });
 });
 
+describe("a plugin field type holding a block document", () => {
+  // The plugin's shape names what only the plugin can tell: the component a
+  // placement places. Everything else in the document is core's to read.
+  const placed: PluginReferenceShapes = new Map([
+    [
+      "blocks",
+      {
+        visit: (value, at) => {
+          const document = value as {
+            nodes: Array<{ props: Record<string, unknown> }>;
+          };
+          let moved = false;
+          const nodes = document.nodes.map(node => {
+            const id = node.props.componentId;
+            if (typeof id !== "string") return node;
+            const next = at({ collection: "components", id });
+            if (next === undefined) return node;
+            moved = true;
+            return { ...node, props: { ...node.props, componentId: next } };
+          });
+          return moved ? { ...document, nodes } : value;
+        },
+      },
+    ],
+  ]);
+  const fields = [f({ type: "blocks", name: "content" })];
+  const content = {
+    formatVersion: 1,
+    assets: { mediaIds: [A] },
+    nodes: [
+      {
+        id: NODE_ID,
+        type: "image",
+        props: { src: "/uploads/b.png", image: A },
+        bindings: { image: { $bind: "cover", fallback: "/uploads/fall.jpg" } },
+      },
+      {
+        id: "n2",
+        type: "button",
+        props: { entryCollection: "posts", entryId: C },
+      },
+      { id: "n3", type: "component-instance", props: { componentId: B } },
+    ],
+    settings: {
+      seo: { image: { $bind: "cover", fallback: "/uploads/share.png" } },
+      styles: { base: { base: { background: { url: "/uploads/bg.jpg" } } } },
+    },
+  };
+
+  it("lists what core reads in a block document, then the shape's own, each once", () => {
+    expect(
+      listContentReferences(fields, { content }, { pluginShapes: placed })
+    ).toEqual([
+      { kind: "link", fieldPath: "content", collection: "media", id: A },
+      { kind: "address", fieldPath: "content", url: "/uploads/b.png" },
+      { kind: "link", fieldPath: "content", collection: "media", id: A },
+      { kind: "address", fieldPath: "content", url: "/uploads/fall.jpg" },
+      { kind: "link", fieldPath: "content", collection: "posts", id: C },
+      { kind: "address", fieldPath: "content", url: "/uploads/bg.jpg" },
+      { kind: "address", fieldPath: "content", url: "/uploads/share.png" },
+      { kind: "link", fieldPath: "content", collection: "components", id: B },
+    ]);
+  });
+
+  it("rewrites both: an image's address and media, a button's entry, the fallbacks and styles, and the component", () => {
+    const next = rewriteContentReferences(
+      fields,
+      { content },
+      mapOf(["media", "posts", "components"], {
+        "/uploads/b.png": "/files/b.png",
+        "/uploads/fall.jpg": "/files/fall.jpg",
+        "/uploads/share.png": "/files/share.png",
+        "/uploads/bg.jpg": "/files/bg.jpg",
+      }),
+      { pluginShapes: placed }
+    );
+    expect(next.content).toEqual({
+      formatVersion: 1,
+      assets: { mediaIds: [NEW_A] },
+      nodes: [
+        {
+          id: NODE_ID,
+          type: "image",
+          props: { src: "/files/b.png", image: NEW_A },
+          bindings: {
+            image: { $bind: "cover", fallback: "/files/fall.jpg" },
+          },
+        },
+        {
+          id: "n2",
+          type: "button",
+          props: { entryCollection: "posts", entryId: NEW_C },
+        },
+        {
+          id: "n3",
+          type: "component-instance",
+          props: { componentId: NEW_B },
+        },
+      ],
+      settings: {
+        seo: { image: { $bind: "cover", fallback: "/files/share.png" } },
+        styles: { base: { base: { background: { url: "/files/bg.jpg" } } } },
+      },
+    });
+  });
+
+  it("leaves a value that is no block document to the shape alone", () => {
+    // An address-looking string under `url` is the plugin's to call one.
+    const value = { nodes: [{ props: { url: "/uploads/x.png" } }] };
+    expect(
+      listContentReferences(
+        fields,
+        { content: value },
+        { pluginShapes: placed }
+      )
+    ).toEqual([]);
+  });
+});
+
 describe("a document's own field declared to hold ids", () => {
   const formId: PreparedReferenceShape = {
     visit: (value, at) =>

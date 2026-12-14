@@ -34,7 +34,9 @@ export default defineConfig({
 
 While `enabled` is `false`, the default, the plugin contributes no route at all. Turned on, the
 endpoint answers at `/admin/api/mcp` in a scaffolded project (pass `path` to move it), on the
-hostname of `NEXT_PUBLIC_APP_URL` unless you name `allowedHosts`. The package README covers the
+hostname of `NEXT_PUBLIC_APP_URL` unless you name `allowedHosts`. With no app URL set, it answers
+on the hostnames in `NEXTLY_ALLOWED_ORIGINS` and Vercel's own addresses, else on `localhost`
+only, never on every host. The package README covers the
 address checks and the protocol revisions it serves.
 
 ## The tools
