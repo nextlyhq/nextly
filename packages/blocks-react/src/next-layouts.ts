@@ -79,13 +79,17 @@ export interface BlocksLayoutsProvider {
     layout?: string;
     /** The switch for no header or footer. Defaults to `noHeaderFooter`. */
     noHeaderFooter?: string;
-    /** The component the page names for its header. Defaults to `header`. */
+    /**
+     * The component the page names for its header. Unset, the route reads no
+     * header choice off the page: a collection that never had the field
+     * (a post with a `header` image) keeps drawing what it drew.
+     */
     header?: string;
-    /** The page's None for its header. Defaults to `noHeader`. */
+    /** The page's None for its header. Unset, no None is read. */
     noHeader?: string;
-    /** The component the page names for its footer. Defaults to `footer`. */
+    /** The component the page names for its footer. Unset, none is read. */
     footer?: string;
-    /** The page's None for its footer. Defaults to `noFooter`. */
+    /** The page's None for its footer. Unset, no None is read. */
     noFooter?: string;
   };
 }
@@ -208,11 +212,16 @@ function pageParts(
   // A Single chooses nothing: it follows the site, part by part.
   if (DEFAULT_ONLY.has(provider)) return {};
   const fields = provider.pageFields ?? {};
+  // Read only the fields the provider names: these names are common words, and
+  // a collection that means something else by them (a `header` image, a
+  // `noFooter` checkbox of its own) must keep drawing what it drew.
+  const named = (name: string | undefined): unknown =>
+    name === undefined ? undefined : entry[name];
   return {
-    header: layoutRelationId(entry[fields.header ?? "header"]),
-    noHeader: entry[fields.noHeader ?? "noHeader"] === true,
-    footer: layoutRelationId(entry[fields.footer ?? "footer"]),
-    noFooter: entry[fields.noFooter ?? "noFooter"] === true,
+    header: layoutRelationId(named(fields.header)),
+    noHeader: named(fields.noHeader) === true,
+    footer: layoutRelationId(named(fields.footer)),
+    noFooter: named(fields.noFooter) === true,
   };
 }
 

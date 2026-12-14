@@ -271,9 +271,13 @@ async function addPartPages(
     .filter(layout => layout.components.some(id => components.has(id)))
     .map(layout => layout.id);
 
-  const defaultLayout = await sources.defaultLayout();
+  // Asked together: both come from the settings, which one read answers.
+  const [defaultLayout, siteParts] = await Promise.all([
+    sources.defaultLayout(),
+    sources.siteParts(),
+  ]);
   const defaults = sitePartDefaults(
-    await sources.siteParts(),
+    siteParts,
     defaultLayout !== null && sets.has(defaultLayout)
       ? { id: defaultLayout, regions: sets.get(defaultLayout) ?? [] }
       : null
@@ -373,6 +377,19 @@ export function sitePageReachSources(
   args: SitePageReachArgs
 ): PageReachSources {
   const { nextly, slugs } = args;
+  // The default Layout and each part's default come from the same settings
+  // document, asked for together: one read answers both. Shared within that
+  // turn only, so a later count reads the settings afresh.
+  let settingsRead: ReturnType<typeof readLayoutSettings> | undefined;
+  const settings = (): ReturnType<typeof readLayoutSettings> => {
+    if (settingsRead !== undefined) return settingsRead;
+    const started = readLayoutSettings(nextly, slugs);
+    settingsRead = started;
+    queueMicrotask(() => {
+      if (settingsRead === started) settingsRead = undefined;
+    });
+    return started;
+  };
   return {
     documentsUsingEach: args.documentsUsingEach,
     componentsCollection: args.componentsCollection,
@@ -413,9 +430,8 @@ export function sitePageReachSources(
       });
       return { layouts, complete: read.complete };
     },
-    defaultLayout: async () =>
-      (await readLayoutSettings(nextly, slugs)).defaultLayout,
-    siteParts: async () => (await readLayoutSettings(nextly, slugs)).parts,
+    defaultLayout: async () => (await settings()).defaultLayout,
+    siteParts: async () => (await settings()).parts,
     publishedComponents: ids =>
       publishedComponentIds(nextly, args.componentsCollection, ids),
     pagesChoosing: async (layoutIds, includeDefault, components) => {

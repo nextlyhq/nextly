@@ -12,6 +12,7 @@
 import type { StoredSiteParts } from "@nextlyhq/blocks-engine";
 
 import { LAYOUTS_SLUG } from "./collections/layouts";
+import { PAGE_PART_NONE_FIELDS } from "./default-layout/part-fields";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "./default-layout/settings-single";
 import {
   readLayoutSettings,
@@ -54,6 +55,17 @@ export interface PageBuilderLayoutsProvider {
   readonly readPartDefaults: () => Promise<StoredSiteParts>;
   readonly singles: readonly string[];
   readonly collection: string;
+  /**
+   * Where the page builder's pages store each part's choice. The route reads
+   * these only because they are named here, so a collection of another
+   * plugin's keeps whatever it means by a `header` field.
+   */
+  readonly pageFields: {
+    readonly header: string;
+    readonly noHeader: string;
+    readonly footer: string;
+    readonly noFooter: string;
+  };
 }
 
 /**
@@ -87,8 +99,10 @@ export function pageBuilderLayouts(
   const settings = options.settingsSingle ?? PAGE_BUILDER_SETTINGS_SLUG;
   const layouts = options.layoutsCollection ?? LAYOUTS_SLUG;
   // The route asks for the default Layout and each part's default together,
-  // and both come from the same settings document: one read in flight
-  // answers both, rather than reading the Single twice per render.
+  // in the same turn, and both come from the same settings document: one read
+  // answers both, rather than reading the Single twice per render. It is
+  // shared within that turn only: a render that starts later reads afresh, so
+  // it never joins a read that began before a settings write it should see.
   let inFlight: Promise<LayoutSettings> | undefined;
   const readSettings = (): Promise<LayoutSettings> => {
     inFlight ??= (async () => {
@@ -100,15 +114,24 @@ export function pageBuilderLayouts(
         options.nextly ??
         (await (await import("@nextlyhq/plugin-sdk")).getCachedNextly());
       return await readLayoutSettings(nextly, { layouts, settings });
-    })().finally(() => {
-      inFlight = undefined;
+    })();
+    const started = inFlight;
+    queueMicrotask(() => {
+      if (inFlight === started) inFlight = undefined;
     });
-    return inFlight;
+    return started;
   };
   return {
     readDefault: async () => (await readSettings()).defaultLayout,
     readPartDefaults: async () => (await readSettings()).parts,
     singles: [settings],
     collection: layouts,
+    // The component a part names is stored under the part's own name.
+    pageFields: {
+      header: "header",
+      noHeader: PAGE_PART_NONE_FIELDS.header,
+      footer: "footer",
+      noFooter: PAGE_PART_NONE_FIELDS.footer,
+    },
   };
 }
