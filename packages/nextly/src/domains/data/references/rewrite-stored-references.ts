@@ -100,6 +100,7 @@ import type { PluginReferenceShapes } from "./plugin-reference-shapes";
 import {
   mappedId,
   mappedIdInAnyCollection,
+  mappedReference,
   MEDIA_COLLECTION,
   movesAddress,
   type ReferenceMap,
@@ -789,13 +790,53 @@ async function assertMovedAddressesAreNotHeld(pass: Pass): Promise<void> {
       },
       limit: 1,
     });
-    if (held.length > 0) {
-      throw NextlyError.conflict({
-        reason: "state",
-        message:
-          "These references can't be rewritten: an address the import moves still belongs to a media item on this site, whose own links would move with it.",
-        logContext: { id: String(held[0].id) },
+    if (held.length > 0) refuseHeldAddress(String(held[0].id));
+  }
+  await assertMovedOriginsAreNotHeld(pass);
+}
+
+/** Refuse a map that moves an address a media item on this site holds. */
+function refuseHeldAddress(id: string): never {
+  throw NextlyError.conflict({
+    reason: "state",
+    message:
+      "These references can't be rewritten: an address the import moves still belongs to a media item on this site, whose own links would move with it.",
+    logContext: { id },
+  });
+}
+
+/** How many of this site's media records on a moved site one read checks. */
+const ORIGIN_PAGE = 100;
+
+/**
+ * Refuses, before anything is read for the rewrite, a map whose moved site
+ * holds one of this site's own media records: the record would stay where it
+ * is while every link to it moved to the new site, where no file was put.
+ * Read by the origin's prefix a page at a time, each row then asked whether
+ * the map moves its address, as the rewrite would (`mappedReference`), so a
+ * prefix the database matches loosely (a `_`, a case) decides nothing alone.
+ */
+async function assertMovedOriginsAreNotHeld(pass: Pass): Promise<void> {
+  for (const origin of pass.map.origins?.keys() ?? []) {
+    for (let offset = 0; ; offset += ORIGIN_PAGE) {
+      const rows = await pass.deps.db.select<Row>(MEDIA_TABLE, {
+        columns: ["id", "url"],
+        where: { and: [{ column: "url", op: "LIKE", value: `${origin}%` }] },
+        orderBy: [{ column: "id", direction: "asc" }],
+        limit: ORIGIN_PAGE,
+        offset,
       });
+      const held = rows.find(
+        row =>
+          typeof row.url === "string" &&
+          mappedReference(pass.map, {
+            kind: "address",
+            fieldPath: "",
+            url: row.url,
+          }) !== undefined
+      );
+      if (held !== undefined) refuseHeldAddress(String(held.id));
+      if (rows.length < ORIGIN_PAGE) break;
     }
   }
 }

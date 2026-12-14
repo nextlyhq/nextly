@@ -12,6 +12,10 @@ import { NextlyError } from "../../../errors/nextly-error";
 import { richText } from "../../../collections/fields/helpers";
 import { rewriteContentReferences } from "../../data/references/content-references";
 import {
+  rewriteStoredReferences,
+  type RewriteDb,
+} from "../../data/references/rewrite-stored-references";
+import {
   copyReferenceMap,
   rewriteSettingAddresses,
   type CopiedMedia,
@@ -371,6 +375,102 @@ describe("the addresses a copy moves", () => {
         },
       },
     });
+  });
+
+  it("joins an address's own query to the one the target's address carries", () => {
+    const map = copyReferenceMap(
+      [
+        {
+          source: { url: "/uploads/icons.svg" },
+          target: { url: "https://blob.example/icons.svg?download=1" },
+        },
+      ],
+      { source: null, target: null }
+    );
+    const stored = {
+      body: {
+        root: {
+          type: "root",
+          children: [{ type: "image", src: "/uploads/icons.svg?v=123#star" }],
+        },
+      },
+    };
+    expect(
+      rewriteContentReferences([richText({ name: "body" })], stored, map)
+    ).toEqual({
+      body: {
+        root: {
+          type: "root",
+          children: [
+            {
+              type: "image",
+              src: "https://blob.example/icons.svg?download=1&v=123#star",
+            },
+          ],
+        },
+      },
+    });
+  });
+
+  it("refuses to rewrite when one of the target's own media records is on the source's site", async () => {
+    const map = copyReferenceMap(
+      [{ source: { url: "/uploads/a.png" }, target: { url: "/media/a.png" } }],
+      ORIGINS
+    );
+    /** A database holding one media record at `url`, and nothing else. */
+    const holding = (url: string) =>
+      ({
+        select: (
+          table: string,
+          options: {
+            where?: {
+              and?: { column?: string; op?: string; value?: unknown }[];
+            };
+            offset?: number;
+          } = {}
+        ) => {
+          if (table !== "media" || (options.offset ?? 0) > 0) {
+            return Promise.resolve([]);
+          }
+          const [condition] = options.where?.and ?? [];
+          const prefix = String(condition?.value ?? "").replace(/%$/, "");
+          const rows = [{ id: "m-own", url }];
+          if (condition?.op === "LIKE") {
+            return Promise.resolve(
+              rows.filter(row => row.url.startsWith(prefix))
+            );
+          }
+          if (condition?.op === "IN") {
+            return Promise.resolve(
+              rows.filter(row =>
+                (condition.value as string[]).includes(row.url)
+              )
+            );
+          }
+          return Promise.resolve([]);
+        },
+        update: () => Promise.resolve([]),
+      }) as unknown as RewriteDb;
+    const rewrite = (url: string) =>
+      rewriteStoredReferences(
+        {
+          db: holding(url),
+          site: { collections: [], singles: [], fieldGroups: [] },
+          maxParamsPerQuery: 100,
+        },
+        map
+      );
+    let refusal: unknown;
+    try {
+      await rewrite("https://harborcafe.com/uploads/target-owned.png");
+    } catch (error) {
+      refusal = error;
+    }
+    expect(NextlyError.isCode(refusal, "CONFLICT")).toBe(true);
+    // The control: a record of the target's on another site stops nothing.
+    await expect(
+      rewrite("https://elsewhere.example/uploads/target-owned.png")
+    ).resolves.toEqual({ changedRows: {} });
   });
 
   it("pairs only what the records hold when neither site's address is known", () => {

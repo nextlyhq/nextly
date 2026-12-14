@@ -437,6 +437,20 @@ describe("what a copy's content needs of the target's schema", () => {
     ).toEqual([]);
   });
 
+  it("reads a level's fields by the walk their storage uses, any container that only lays fields out included", () => {
+    const row = (fields: unknown[]) =>
+      schema({
+        collections: [entity("posts", [{ type: "row", fields }])],
+      });
+    expect(
+      schemaGaps({
+        copy: row([TITLE, SUBTITLE]),
+        target: row([TITLE]),
+        carried: POSTS_ONLY,
+      })
+    ).toEqual([{ kind: "collection", slug: "posts", field: "subtitle" }]);
+  });
+
   it("refuses an archive that carries content its own schema doesn't describe", () => {
     let refusal: unknown;
     try {

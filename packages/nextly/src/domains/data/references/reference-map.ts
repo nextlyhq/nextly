@@ -146,9 +146,29 @@ function namedAddress(map: ReferenceMap, url: string): string | undefined {
   for (const at of [url.indexOf("#"), url.search(/[?#]/)]) {
     if (at <= 0) continue;
     const base = map.addresses?.get(url.slice(0, at));
-    if (base !== undefined) return `${base}${url.slice(at)}`;
+    if (base !== undefined) return withSuffix(base, url.slice(at));
   }
   return undefined;
+}
+
+/**
+ * `base` with the query and fragment `suffix` carried: a query joined to one
+ * `base` already has (`?download=1&v=2`, never `?download=1?v=2`), and the
+ * fragment last, the carried one in place of any `base` had.
+ */
+function withSuffix(base: string, suffix: string): string {
+  const split = (address: string): [string, string] => {
+    const at = address.indexOf("#");
+    return at === -1
+      ? [address, ""]
+      : [address.slice(0, at), address.slice(at)];
+  };
+  const [own, ownFragment] = split(base);
+  const [query, fragment] = split(suffix);
+  const params = query.startsWith("?") ? query.slice(1) : "";
+  const joined =
+    params === "" ? own : `${own}${own.includes("?") ? "&" : "?"}${params}`;
+  return `${joined}${fragment === "" ? ownFragment : fragment}`;
 }
 
 /**

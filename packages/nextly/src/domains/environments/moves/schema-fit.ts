@@ -41,6 +41,7 @@ import {
 } from "../../field-groups/storage/field-group-field-type";
 import { relationHoldsReferenceList } from "../../schema/field-rules";
 import {
+  fieldsStoredOnRow,
   numberFieldStoresFractions,
   relationStorageShape,
 } from "../../schema/services/field-column-descriptor";
@@ -193,26 +194,19 @@ function shapeOf(
 }
 
 /**
- * Every named field at one level, by name, with a nameless group's fields
- * read at the level that holds it, as the group stores them on its row.
+ * Every named field at one level, by name: the fields stored on that level's
+ * row, read by the walk the columns and the stored-reference rewrite read
+ * (`fieldsStoredOnRow`), so a container that only lays fields out is read
+ * the same way here as where the values are stored.
  */
 function namedFields(
   fields: readonly unknown[],
   inFieldGroup: boolean
 ): Map<string, FieldShape> {
   const out = new Map<string, FieldShape>();
-  for (const each of fields) {
+  for (const each of fieldsStoredOnRow(fields)) {
     const shape = shapeOf(each, inFieldGroup);
-    if (shape === undefined) continue;
-    if (shape.name === undefined) {
-      if (shape.type === "group") {
-        for (const [name, inner] of namedFields(shape.fields, inFieldGroup)) {
-          out.set(name, inner);
-        }
-      }
-      continue;
-    }
-    out.set(shape.name, shape);
+    if (shape?.name !== undefined) out.set(shape.name, shape);
   }
   return out;
 }
