@@ -153,8 +153,8 @@
       "compiled": 6
     },
     "docs/guides/media-storage.mdx": {
-      "samples": 17,
-      "compiled": 11
+      "samples": 16,
+      "compiled": 10
     },
     "docs/guides/private-files.mdx": {
       "samples": 6,
@@ -444,10 +444,6 @@
       "samples": 4,
       "compiled": 1
     },
-    "packages/storage-uploadthing/README.md": {
-      "samples": 1,
-      "compiled": 1
-    },
     "packages/storage-vercel-blob/README.md": {
       "samples": 1,
       "compiled": 1
@@ -569,7 +565,7 @@
     },
     "docs/guides/media-storage.mdx": {
       "uninstalled #0 error TS2307: Cannot find module '@nextly-config' or its corresponding type declarations.": 1,
-      "reader-file #12 error TS2307: Cannot find module '../../../nextly.config' or its corresponding type declarations.": 1
+      "reader-file #11 error TS2307: Cannot find module '../../../nextly.config' or its corresponding type declarations.": 1
     },
     "docs/plugins/admin-ui.mdx": {
       "uninstalled #34 error TS2307: Cannot find module '@acme/nextly-plugin-reports' or its corresponding type declarations.": 1,

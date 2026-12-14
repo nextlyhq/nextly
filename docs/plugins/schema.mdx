@@ -337,7 +337,10 @@ data.
 
 When you remove a plugin from `defineConfig({ plugins })`, its contributed tables become
 **orphans** — present in the database, but no longer claimed by any registered plugin.
-Nextly does **not** auto-drop them (your data is never deleted behind your back). Use the
+Nextly does **not** auto-drop them (your data is never deleted behind your back). Its
+collections and Singles can still be read, but every write to them is refused until the
+plugin is added back, because the access rules, hooks and validation that guarded them
+left with the plugin. Use the
 `prune` CLI to review and remove them:
 
 ```bash
