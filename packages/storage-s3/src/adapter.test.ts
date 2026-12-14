@@ -239,7 +239,7 @@ describe("S3StorageAdapter.read", () => {
 
   it("REFUSES an oversized body when the store reported no length at all", async () => {
     /*
-     * `ContentLength` is optional in the SDK response, and MinIO/R2 and other
+     * `ContentLength` is optional in the SDK response, and R2 and other
      * compatible services may omit it or report it wrongly — so a preflight
      * check against metadata fails OPEN exactly where an unusual backend is
      * involved. The cap is counted against bytes that actually arrive.

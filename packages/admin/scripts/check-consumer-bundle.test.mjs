@@ -21,6 +21,7 @@ import {
   LEXICAL_PRODUCTION_TEXT,
   PLUGIN_PAGE_KEY,
   PLUGIN_PAGE_MARK,
+  conditionPairs,
   consumerFindings,
   developmentTexts,
   lexicalDevelopmentTexts,
@@ -728,15 +729,67 @@ describe("developmentTexts", () => {
     expect(texts.get("indexPath: root is not a parent of child")).toBe(
       "lexical"
     );
-    // @lexical/extension is not named by the admin: lexical's packages depend on it.
+    // @lexical/html is not named by the admin: lexical's packages depend on
+    // it, so it is found only by following their own dependencies.
     for (const name of [
       "lexical",
       "@lexical/list",
       "@lexical/table",
       "@lexical/extension",
+      "@lexical/html",
     ]) {
       expect(from).toContain(name);
     }
+  });
+});
+
+describe("conditionPairs", () => {
+  it("pairs each development build with its production build from the exports map, once", () => {
+    // Shaped as Lexical publishes since 0.51: `.js` builds, every subpath
+    // also exported under a `.js` alias naming the same files.
+    const exportsField = {
+      ".": {
+        types: "./dist/index.d.ts",
+        development: "./dist/Lexical.dev.js",
+        production: "./dist/Lexical.prod.js",
+        default: "./dist/Lexical.js",
+      },
+      "./Extension": {
+        development: "./dist/LexicalExtension.dev.js",
+        production: "./dist/LexicalExtension.prod.js",
+      },
+      "./Extension.js": {
+        development: "./dist/LexicalExtension.dev.js",
+        production: "./dist/LexicalExtension.prod.js",
+      },
+      // Nested under another condition, as other packages write theirs.
+      "./nested": {
+        import: {
+          development: "./dist/Nested.dev.js",
+          production: "./dist/Nested.prod.js",
+        },
+      },
+      // A subpath with only one of the two conditions has no pair to compare.
+      "./only-default": { default: "./dist/Only.js" },
+    };
+    expect(conditionPairs(exportsField)).toEqual([
+      {
+        development: "./dist/Lexical.dev.js",
+        production: "./dist/Lexical.prod.js",
+      },
+      {
+        development: "./dist/LexicalExtension.dev.js",
+        production: "./dist/LexicalExtension.prod.js",
+      },
+      {
+        development: "./dist/Nested.dev.js",
+        production: "./dist/Nested.prod.js",
+      },
+    ]);
+  });
+
+  it("finds nothing in a package with no exports map", () => {
+    expect(conditionPairs(undefined)).toEqual([]);
   });
 });
 
