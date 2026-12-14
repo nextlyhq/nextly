@@ -32,6 +32,10 @@ import type { BaseAdapterConfig } from "@nextlyhq/adapter-drizzle/types";
 
 import { validatePostgresSchema } from "../domains/schema/services/postgres-schema";
 import { env, readPoolSettings } from "../lib/env";
+import {
+  MISSING_DATABASE_URL_ADVICE,
+  schemaDatabaseUrl,
+} from "../shared/lib/database-url";
 
 import { loadDialectTables } from "./dialect-tables";
 
@@ -212,12 +216,12 @@ export async function createAdapter(
 ): Promise<DrizzleAdapter> {
   // Determine adapter type from config or environment
   const type = config?.type ?? detectAdapterType();
-  const url = config?.url ?? env.DATABASE_URL;
+  const url = config?.url ?? environmentConnectionUrl();
 
   // Validate DATABASE_URL requirement (SQLite can use default path)
   if (!url && type !== "sqlite") {
     throw new Error(
-      "DATABASE_URL environment variable is required for PostgreSQL and MySQL"
+      `A database URL is required for PostgreSQL and MySQL. ${MISSING_DATABASE_URL_ADVICE}`
     );
   }
 
@@ -261,6 +265,27 @@ export async function createAdapter(
   ]);
   await adapter.connect();
   return adapter;
+}
+
+/**
+ * The URL the app's adapter connects with where none is handed in.
+ *
+ * The app's URL (`env.DATABASE_URL`, which holds `POSTGRES_URL` where only
+ * that is set), so app traffic goes through the provider's pooler where its
+ * URL is a pooled one. In development the app applies schema changes itself:
+ * the Schema Builder runs its migration files, and a changed configuration is
+ * pushed. That work holds a session across statements, which a
+ * transaction-mode pooler does not keep, so there the app connects with the
+ * direct URL paired with its own (`schemaDatabaseUrl`), as `nextly migrate`
+ * does. Everywhere else, `next build` and `next start` included, the app
+ * changes no schema.
+ */
+function environmentConnectionUrl(): string | undefined {
+  // Read first: it validates the environment, so a missing or malformed URL is
+  // refused with the environment's own message.
+  const appUrl = env.DATABASE_URL;
+  if (env.NODE_ENV !== "development") return appUrl;
+  return schemaDatabaseUrl(process.env)?.url ?? appUrl;
 }
 
 /**
@@ -375,11 +400,11 @@ export function validateDatabaseEnv(): { valid: boolean; errors: string[] } {
     );
   }
 
-  // DATABASE_URL is required for PostgreSQL and MySQL (SQLite can use default)
+  // DATABASE_URL is required for PostgreSQL and MySQL (SQLite can use default).
+  // `env.DATABASE_URL` holds POSTGRES_URL's value where only that is set.
   if (dialect && dialect !== "sqlite" && !url) {
     errors.push(
-      `DATABASE_URL is required for ${dialect}. ` +
-        "Please set DATABASE_URL environment variable with your connection string."
+      `A database URL is required for ${dialect}. ${MISSING_DATABASE_URL_ADVICE}`
     );
   }
 

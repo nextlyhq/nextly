@@ -5,7 +5,6 @@ import { Alert, AlertDescription, Button, Input } from "@nextlyhq/ui";
 import type { JSX } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { FormProvider, useForm } from "react-hook-form";
-import { z } from "zod";
 
 import {
   OFFER_RETRY_AFTER_MS,
@@ -39,6 +38,7 @@ import { apiErrorMessage, type ApiError } from "@admin/lib/api/parseApiError";
 import type { ActionResponse } from "@admin/lib/api/response-types";
 import { landingAfterSignIn } from "@admin/lib/auth/return-address";
 import { rememberSignedInHere } from "@admin/lib/device-memory/device-memory";
+import { emailCheck, z } from "@admin/lib/forms/form-zod";
 
 import {
   AuthUiExtras,
@@ -52,13 +52,17 @@ import { useChallengeFlow } from "./use-resume-login";
 const formSchema = z.object({
   email: z
     .string()
-    .min(1, "Email is required")
-    .email("Please enter a valid email address")
-    .trim(),
+    .check(
+      z.minLength(1, "Email is required"),
+      emailCheck("Please enter a valid email address"),
+      z.trim()
+    ),
   password: z
     .string()
-    .min(1, "Password is required")
-    .min(8, "Password must be at least 8 characters"),
+    .check(
+      z.minLength(1, "Password is required"),
+      z.minLength(8, "Password must be at least 8 characters")
+    ),
 });
 
 /**

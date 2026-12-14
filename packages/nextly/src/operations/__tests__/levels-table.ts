@@ -1,6 +1,6 @@
 /**
- * The expected level, the levels its inputs raise it to, effects, doors and
- * chat mark of every core operation,
+ * The expected level, the levels its inputs raise it to, effects, doors,
+ * chat mark and person-only mark of every core operation,
  * one row each. A test holds the list to this table, so a level changed by
  * accident, an operation added without a row, or a row left behind for one
  * removed fails it.
@@ -21,6 +21,8 @@ export interface LevelsRow {
   readonly effects: OperationEffects;
   readonly doors: readonly Door[];
   readonly chatExposed: boolean;
+  /** Whether it is an act kept for a person, refused to agents and keys. */
+  readonly personOnly: boolean;
 }
 
 /** Removes nothing, changes nothing more when run twice, reaches nothing outside, spends no AI. */
@@ -40,6 +42,7 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     effects: PLAIN,
     doors: ["local"],
     chatExposed: false,
+    personOnly: false,
   },
   // Reports versions, configuration and target: reads the project's files only.
   info: {
@@ -48,6 +51,7 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     effects: PLAIN,
     doors: ["local"],
     chatExposed: false,
+    personOnly: false,
   },
   // Saves a site in the project's file, after reading the site's discovery document over the
   // network; \`sites remove\` puts it back. A second run with the same name is refused.
@@ -57,6 +61,7 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     effects: { ...PLAIN, idempotent: false, outside: true },
     doors: ["local"],
     chatExposed: false,
+    personOnly: false,
   },
   // Lists the project's saved sites: reads only the project's file.
   "sites.list": {
@@ -65,6 +70,7 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     effects: PLAIN,
     doors: ["local"],
     chatExposed: false,
+    personOnly: false,
   },
   // Removes a saved site from the project's file; \`sites add\` puts it back.
   "sites.remove": {
@@ -73,6 +79,7 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     effects: { ...PLAIN, destroys: true, idempotent: false },
     doors: ["local"],
     chatExposed: false,
+    personOnly: false,
   },
   // Says whether this machine sends usage data: reads only the environment and its setting.
   "telemetry.status": {
@@ -81,6 +88,7 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     effects: PLAIN,
     doors: ["local"],
     chatExposed: false,
+    personOnly: false,
   },
   // Lists Nextly's own plugins from the catalogue it ships and whether each fits: reads only the
   // catalogue, the project's configuration and the database setting, and reaches no network. Not
@@ -99,6 +107,7 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     effects: PLAIN,
     doors: ["local"],
     chatExposed: false,
+    personOnly: false,
   },
   "telemetry.disable": {
     level: "change",
@@ -106,6 +115,7 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     effects: PLAIN,
     doors: ["local"],
     chatExposed: false,
+    personOnly: false,
   },
   // Replaces the anonymous ID for good, so it destroys, and each run makes a new one; undo can't
   // bring the old ID back, so it is critical.
@@ -115,6 +125,7 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     effects: { ...PLAIN, destroys: true, idempotent: false },
     doors: ["local"],
     chatExposed: false,
+    personOnly: false,
   },
 };
 
@@ -196,6 +207,7 @@ export function levelsTableProblems(
       effects: { ...op.effects },
       doors: [...op.doors].sort(),
       chatExposed: op.chatExposed,
+      personOnly: op.personOnly === true,
     };
     const expected: LevelsRow = {
       ...row,
