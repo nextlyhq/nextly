@@ -68,10 +68,20 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   writePluginRoute: async () => undefined,
 }));
 
-const { SiteSettingsDialog, SiteSettingsTabs, NO_GUARD } = await import(
+const { SiteSettingsDialog, SiteSettingsTabs } = await import(
   "./settings-site"
 );
 const { usePluginRoute } = await import("@nextlyhq/plugin-sdk/admin");
+
+/** A guard that guards nothing, as a screen with nothing to close has. */
+const NO_GUARD = {
+  setEditing: () => {},
+  setSaving: () => {},
+  setEditingCode: () => {},
+  setSavingCode: () => {},
+  setEditingGeneral: () => {},
+  setSavingGeneral: () => {},
+};
 
 const breakpoints = {
   value: SET,

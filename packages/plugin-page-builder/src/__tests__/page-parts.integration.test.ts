@@ -268,7 +268,11 @@ describe.each(getConfiguredTestDialects())(
             footer: { kind: "component", id: ids.newFooter },
           }),
         }),
-        { self: { collections: {}, singles: {} }, logger: { warn: () => {} } },
+        {
+          self: { collections: {}, singles: {} },
+          caller: { can: async () => true },
+          logger: { warn: () => {} },
+        },
         t.nextly
       );
       expect(answer.status).toBe(200);

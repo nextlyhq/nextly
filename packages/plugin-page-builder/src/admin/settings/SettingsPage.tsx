@@ -15,7 +15,7 @@ import {
   usePluginClientConfig,
   usePluginRoute,
 } from "@nextlyhq/plugin-sdk/admin";
-import { useMemo, type JSX } from "react";
+import { useEffect, useMemo, useState, type JSX } from "react";
 
 import {
   PAGE_BUILDER_PLUGIN_NAME,
@@ -27,12 +27,41 @@ import { readSiteStyleRecord } from "../../site-style-record";
 import { useBreakpointWriter } from "../editor/design/site-style-breakpoints";
 import { PLUGIN_SOURCE } from "../editor/mount/stored-document";
 import {
-  NO_GUARD,
   SiteSettingsTabs,
+  type SettingsGuard,
 } from "../editor/site-settings/settings-site";
 import { PageBuilderBreadcrumb } from "../page-breadcrumb";
 
 import { SETTINGS_INTRO, SETTINGS_TITLE } from "./settings-words";
+
+/**
+ * The page's guard: while any tab holds a draft, leaving the page (a reload,
+ * closing the tab) asks first, as the browser asks.
+ */
+function useUnsavedGuard(): SettingsGuard {
+  const [drafts, setDrafts] = useState<Record<string, boolean>>({});
+  const unsaved = Object.values(drafts).some(Boolean);
+  useEffect(() => {
+    if (!unsaved) return;
+    const ask = (event: BeforeUnloadEvent): void => event.preventDefault();
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [unsaved]);
+  return useMemo(() => {
+    const note = (tab: string) => (editing: boolean) =>
+      setDrafts(held =>
+        held[tab] === editing ? held : { ...held, [tab]: editing }
+      );
+    return {
+      setEditing: note("screenSizes"),
+      setSaving: () => {},
+      setEditingCode: note("code"),
+      setSavingCode: () => {},
+      setEditingGeneral: note("general"),
+      setSavingGeneral: () => {},
+    };
+  }, []);
+}
 
 /** Page Builder → Settings. */
 export function PageBuilderSettingsPage(): JSX.Element {
@@ -49,6 +78,7 @@ export function PageBuilderSettingsPage(): JSX.Element {
     staleTime: 0,
   });
   const saveBreakpoints = useBreakpointWriter(configSiteStyle);
+  const guard = useUnsavedGuard();
   return (
     <div className="min-h-[calc(100vh-4rem)] w-full max-w-full px-4 py-6 @sm/content:px-6 @sm/content:py-8 @2xl/content:px-8">
       <PageBuilderBreadcrumb page={SETTINGS_TITLE} />
@@ -72,7 +102,7 @@ export function PageBuilderSettingsPage(): JSX.Element {
             // No canvas here to follow a change: the read is asked again.
             refresh: site.refetch,
           }}
-          guard={NO_GUARD}
+          guard={guard}
           // A page has nothing to close; a step's "Close" leaves it as it is.
           onClose={() => {}}
         />

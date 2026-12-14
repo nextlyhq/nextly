@@ -858,6 +858,12 @@ describe("Settings, as the host's dialog", () => {
     const { handed, renderSettings } = settingsHost();
     renderShell({ renderSettings, openSettingsRequest: { count: 1 } });
     expect(handed.at(-1)).toMatchObject({ open: true, openedBy: "request" });
+    // The item opened nothing, so it is not shown pressed.
+    expect(
+      screen
+        .getByRole("button", { name: "Settings" })
+        .getAttribute("aria-pressed")
+    ).toBe("false");
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     // Closing keeps what opened it, so the host closes the same dialog.
     expect(handed.at(-1)).toMatchObject({ open: false, openedBy: "request" });

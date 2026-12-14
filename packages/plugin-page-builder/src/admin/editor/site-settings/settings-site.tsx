@@ -254,16 +254,6 @@ export interface SettingsGuard {
   setSavingGeneral: (saving: boolean) => void;
 }
 
-/** A guard that guards nothing, for a screen with nothing to close. */
-export const NO_GUARD: SettingsGuard = {
-  setEditing: () => {},
-  setSaving: () => {},
-  setEditingCode: () => {},
-  setSavingCode: () => {},
-  setEditingGeneral: () => {},
-  setSavingGeneral: () => {},
-};
-
 /**
  * Closing Settings while a tab holds a draft asks first, since closing takes
  * the draft away. While a save is in flight it does not close: the write

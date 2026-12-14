@@ -106,13 +106,20 @@ const PARTS = ["header", "footer"] as const;
  */
 async function saveChanges(
   changes: Draft,
-  setHomePage: (id: string) => Promise<unknown>
+  setHomePage: (id: string) => Promise<unknown>,
+  /** The settings' version the pickers were read at. */
+  version: string | undefined
 ): Promise<Draft> {
   const request: SitePartsRequest = {
     ...(changes.header === undefined ? {} : { header: changes.header }),
     ...(changes.footer === undefined ? {} : { footer: changes.footer }),
   };
-  if (Object.keys(request).length > 0) await saveSiteParts(request);
+  if (Object.keys(request).length > 0) {
+    // With the version read, so a change saved since refuses this one.
+    await saveSiteParts(
+      version === undefined ? request : { ...request, version }
+    );
+  }
   if (changes.homepage === undefined) return {};
   // Undefined is a refusal, which the hook has already reported.
   const chosen = await setHomePage(changes.homepage);
@@ -144,7 +151,7 @@ export function GeneralTab({
   const save = async (): Promise<void> => {
     setSaving(true);
     try {
-      const left = await saveChanges(changes, setHomePage);
+      const left = await saveChanges(changes, setHomePage, parts.data?.version);
       parts.refetch();
       setDraft(left);
       if (Object.keys(left).length === 0) toast.success(GENERAL_SAVED);

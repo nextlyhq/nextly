@@ -7,13 +7,17 @@
  *
  * ## What a save checks before it writes
  *
- * A part named by a component must name a component that exists and is
- * published now: the site's default is drawn on every page that follows it,
- * and a draft would draw nothing there. None is always accepted.
+ * 1. That the caller may also update and publish components: the site's
+ *    default is drawn on every page that follows it, so choosing it puts a
+ *    component live site-wide, as make-default asks of a Layout.
+ * 2. That a part named by a component names one that exists and is
+ *    published now: a draft would draw nothing there. None is always
+ *    accepted.
  *
  * Both parts are written in one marked write of the settings Single, made
- * from the read the check was made on, so a change saved in between refuses
- * the write rather than being overwritten.
+ * from the version the General tab read (`version`), or else this request's
+ * own read, so a change saved since refuses the write rather than being
+ * overwritten.
  *
  * ## After it writes
  *
@@ -63,6 +67,8 @@ export interface SitePartsRouteContext {
     collections: Record<string, string | undefined>;
     singles: Record<string, string | undefined>;
   };
+  /** Who asks: a save needs the rights to update and publish components. */
+  caller: { can(action: string, resource: string): Promise<boolean> } | null;
   logger: { warn(message: string, meta?: Record<string, unknown>): void };
 }
 
@@ -104,9 +110,16 @@ const Choice = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("none") }),
 ]);
 
-/** The save's body: one part or both, nothing else. */
+/**
+ * The save's body: one part or both, and the settings' version the screen
+ * read them at; nothing else.
+ */
 const SitePartsBody = z
-  .strictObject({ header: Choice.optional(), footer: Choice.optional() })
+  .strictObject({
+    header: Choice.optional(),
+    footer: Choice.optional(),
+    version: z.string().min(1).optional(),
+  })
   .refine(body => body.header !== undefined || body.footer !== undefined);
 
 type SitePartsBodyValue = z.infer<typeof SitePartsBody>;
@@ -207,6 +220,7 @@ export async function readSiteParts(
   return {
     header,
     footer,
+    ...(settings.rev === undefined ? {} : { version: settings.rev }),
     options: {
       header: withChosen(headerOptions ?? [], header, titles),
       footer: withChosen(footerOptions ?? [], footer, titles),
@@ -298,8 +312,11 @@ export async function saveSiteParts(
   ctx: SitePartsRouteContext,
   nextly: SitePartsDirectApi
 ): Promise<Response> {
-  const body = await readBody(req);
   const slugs = slugsOf(ctx);
+  // Preconditions first: nothing below runs for a caller who may not put a
+  // component live.
+  await requireComponentPublisher(ctx, slugs.components);
+  const body = await readBody(req);
   const ids = namedIds(body);
   requirePublished(
     body,
@@ -310,7 +327,14 @@ export async function saveSiteParts(
     {},
     ...namedParts(body).map(part => fieldsFor(part, body[part] ?? null))
   ) as Record<string, string | boolean | null>;
-  await writeLayoutSettings(nextly, slugs, before, data);
+  // From the version the screen read, where it sent one, so a change saved
+  // since it read refuses this write.
+  await writeLayoutSettings(
+    nextly,
+    slugs,
+    body.version === undefined ? before : { ...before, rev: body.version },
+    data
+  );
   await restoreIfUnpublished(nextly, slugs, ctx, { body, before, ids });
   return respondMutation<SitePartsRead>(
     "Site header and footer saved.",
@@ -343,7 +367,33 @@ async function restoreIfUnpublished(
     part =>
       JSON.stringify(storedChoice(latest, part)) === JSON.stringify(body[part])
   );
-  if (stillOurs) {
+  const restored =
+    stillOurs && (await putBack(nextly, slugs, latest, before, parts));
+  ctx.logger.warn(
+    "[page-builder] a component was unpublished while it was being made a site default; the save was refused",
+    { restored }
+  );
+  throw NextlyError.conflict({
+    reason: "state",
+    message:
+      "That component stopped being published, so the site header and footer were left as they were.",
+    logContext: { reason: "site-part-raced-unpublish" },
+  });
+}
+
+/**
+ * Write `parts` back as `before` held them, from `latest`. A change saved in
+ * between refuses it; that newer change then owns the parts, and the
+ * refusal is answered as the race it is, not as this write's failure.
+ */
+async function putBack(
+  nextly: SitePartsDirectApi,
+  slugs: PartsSlugs,
+  latest: LayoutSettings,
+  before: LayoutSettings,
+  parts: readonly PagePart[]
+): Promise<boolean> {
+  try {
     await writeLayoutSettings(
       nextly,
       slugs,
@@ -353,16 +403,30 @@ async function restoreIfUnpublished(
         ...parts.map(part => fieldsFor(part, storedChoice(before, part)))
       ) as Record<string, string | boolean | null>
     );
+    return true;
+  } catch {
+    return false;
   }
-  ctx.logger.warn(
-    "[page-builder] a component was unpublished while it was being made a site default; the save was refused",
-    { restored: stillOurs }
-  );
-  throw NextlyError.conflict({
-    reason: "state",
-    message:
-      "That component stopped being published, so the site header and footer were left as they were.",
-    logContext: { reason: "site-part-raced-unpublish" },
+}
+
+/**
+ * Refuse a caller who may not update and publish components: choosing the
+ * site's header or footer puts a component live on every page.
+ */
+async function requireComponentPublisher(
+  ctx: SitePartsRouteContext,
+  components: string
+): Promise<void> {
+  const { caller } = ctx;
+  if (
+    caller !== null &&
+    (await caller.can("update", components)) &&
+    (await caller.can("publish", components))
+  ) {
+    return;
+  }
+  throw NextlyError.forbidden({
+    logContext: { reason: "site-parts-needs-component-publish" },
   });
 }
 

@@ -15,7 +15,8 @@ import { openSiteSettings } from "./support/settings-doors";
 import { storeSiteBreakpoints } from "./support/site-breakpoints";
 import { test } from "./support/test";
 
-// The site's breakpoints are stored and cleared here.
+// The site's breakpoints are stored and cleared here. The homepage is only
+// read, and no spec chooses another.
 test.describe.configure({ lock: [LOCK.siteStyle], timeout: 180_000 });
 
 const ENTRIES = "/admin/api/collections/pages/entries";

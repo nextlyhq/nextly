@@ -24,6 +24,7 @@ import {
 
 import { canvasRoot } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { openPageSettings } from "./support/settings-doors";
 import { test } from "./support/test";
 
 const API = "/admin/api";
@@ -174,11 +175,22 @@ test.describe("a site that draws its header and footer in code", () => {
       .soft(page.getByRole("region", { name: "Header & footer" }))
       .toHaveCount(0);
 
-    // Page settings: no menu on General.
-    await railButton(page, "Settings").click();
-    const settings = page.getByRole("dialog", { name: /^Page settings · / });
-    await expect(settings).toBeVisible();
+    // Page settings, from the right panel: no menu on General.
+    const settings = await openPageSettings(page);
     expect.soft(await menuShows(settings), "Page settings' menu").toBe(false);
+    await page.keyboard.press("Escape");
+
+    // The site's Settings, from the gear: no header or footer picker, and
+    // the line saying why.
+    await railButton(page, "Settings").click();
+    const site = page.getByRole("dialog", { name: "Settings", exact: true });
+    await expect(site).toBeVisible();
+    await expect
+      .soft(site.getByRole("combobox", { name: /^Site (header|footer)$/ }))
+      .toHaveCount(0);
+    await expect
+      .soft(site.getByText("This site draws its header and footer in code."))
+      .toBeVisible();
     await page.keyboard.press("Escape");
 
     // The entry page: no menu.

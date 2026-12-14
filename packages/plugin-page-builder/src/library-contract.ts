@@ -882,6 +882,11 @@ export interface SitePartOption {
 export interface SitePartsRead {
   readonly header: SitePartChoice | null;
   readonly footer: SitePartChoice | null;
+  /**
+   * The settings' version as read, which a save made from this read sends
+   * back; absent where they were never stored.
+   */
+  readonly version?: string;
   readonly options: {
     readonly header: readonly SitePartOption[];
     readonly footer: readonly SitePartOption[];
@@ -892,6 +897,8 @@ export interface SitePartsRead {
 export interface SitePartsRequest {
   readonly header?: SitePartChoice;
   readonly footer?: SitePartChoice;
+  /** The version the parts were read at, so a newer save refuses this one. */
+  readonly version?: string;
 }
 
 /** Where Settings' Site tab reads what it shows and what this caller may change. */

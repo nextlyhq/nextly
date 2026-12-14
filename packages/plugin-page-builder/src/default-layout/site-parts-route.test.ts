@@ -25,8 +25,10 @@ interface Component {
   published: boolean;
 }
 
+/** A caller who may update and publish components, as a save needs. */
 const CTX: SitePartsRouteContext = {
   self: { collections: {}, singles: {} },
+  caller: { can: async () => true },
   logger: { warn: () => {} },
 };
 
@@ -165,6 +167,46 @@ describe("saving the site's header and footer", () => {
       )
     ).rejects.toThrow(/published/);
     expect(writes).toHaveLength(0);
+  });
+
+  it("refuses a caller who may not publish components, before it reads or writes anything", async () => {
+    const { nextly, writes } = site(HEADERS);
+    const asked: string[] = [];
+    const editor: SitePartsRouteContext = {
+      ...CTX,
+      caller: {
+        can: async (action, resource) => {
+          asked.push(`${action}-${resource}`);
+          return action !== "publish";
+        },
+      },
+    };
+    await expect(
+      saveSiteParts(put({ header: { kind: "none" } }), editor, nextly)
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(asked).toEqual(["update-components", "publish-components"]);
+    expect(writes).toHaveLength(0);
+  });
+
+  it("refuses a save made from an older read, keeping the newer change", async () => {
+    const { nextly, writes, stored } = site(HEADERS, { defaultHeader: "h1" });
+    const read = await readSiteParts(CTX, nextly);
+    expect(read.version).toBe("1");
+    // Someone else saves the header first.
+    await saveSiteParts(
+      put({ header: { kind: "component", id: "h2" }, version: read.version }),
+      CTX,
+      nextly
+    );
+    await expect(
+      saveSiteParts(
+        put({ header: { kind: "none" }, version: read.version }),
+        CTX,
+        nextly
+      )
+    ).rejects.toThrow("stale");
+    expect(writes).toHaveLength(1);
+    expect(stored()).toMatchObject({ defaultHeader: "h2" });
   });
 
   it("refuses a body that names neither part, or anything else", async () => {

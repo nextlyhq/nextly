@@ -214,7 +214,12 @@ const KeptRailAndDialogs = React.memo(function RailAndDialogsKept({
         onHelp={openHelp}
         {...(renderSettings === undefined
           ? {}
-          : { settingsOpen: settings.open, onSettings: openSettings })}
+          : {
+              // Pressed only for what the item itself opened: a request may
+              // open another part of the host's settings.
+              settingsOpen: settings.open && settingsOpenedBy === "rail",
+              onSettings: openSettings,
+            })}
       />
       <KeptHelpDialog
         open={help.open}
