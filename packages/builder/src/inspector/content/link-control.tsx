@@ -50,6 +50,7 @@ import * as React from "react";
 import { LINK_WORDS, offerAsTheLink } from "../../glossary/words";
 import { BlockPopoverContent } from "../../popups/block-popover";
 import type { EditorState } from "../../store/editor-state";
+import { FieldRow } from "../field-row";
 import { HeldByLock } from "../held-by-lock";
 import {
   lockViewOf,
@@ -71,6 +72,7 @@ import {
   relTokens,
   relWith,
   keepTyped,
+  newTabValue,
   withChanges,
   type LinkChanges,
   type LinkGroup,
@@ -1221,23 +1223,6 @@ function RelFlag({
   );
 }
 
-/**
- * What the new-tab switch stores. Off clears the target rather than storing
- * `_self`: the same tab is what a link does with none. Unless the block's
- * own default is a new tab, which a cleared target falls back to: then off
- * is stored as `_self`, or it would not stay off.
- */
-function newTabValue(
-  on: boolean,
-  target: string,
-  props: readonly EditableProp[]
-): string | undefined {
-  if (on) return "_blank";
-  const fallsBackToNewTab =
-    props.find(prop => prop.name === target)?.defaultValue === "_blank";
-  return fallsBackToNewTab ? "_self" : undefined;
-}
-
 /** A field drawn as it is, where the inspector offers no binding controls. */
 const asDrawn: BindableWrapper = (_name, field) => field;
 
@@ -1424,8 +1409,14 @@ export function LinkGroupField({
       {(bindable ?? asDrawn)(
         group.link,
         <HeldByLock reasonId={destinationWritable ? undefined : reasonId}>
-          <div className="nx-inspector__field" data-content-control="link">
-            <Label htmlFor={id}>{label}</Label>
+          {/* A link is a wide value: its label above, the field the row's
+              width under it. */}
+          <FieldRow
+            type="above"
+            label={label}
+            htmlFor={id}
+            data-content-control="link"
+          >
             <LinkControl
               id={id}
               label={label}
@@ -1459,14 +1450,17 @@ export function LinkGroupField({
               }}
             />
             <LinkHint id={hintId} hint={hint} />
-          </div>
+          </FieldRow>
         </HeldByLock>,
         bindOptions(group, destination, writable, bound)
       )}
       {!linked || group.target === undefined ? null : (
         <HeldByLock reasonId={held(group.target)}>
-          <div className="nx-inspector__field" data-content-control="checkbox">
-            <Label htmlFor={tabId}>Open in a new tab</Label>
+          <FieldRow
+            label="Open in a new tab"
+            htmlFor={tabId}
+            data-content-control="checkbox"
+          >
             <Switch
               id={tabId}
               disabled={!writable(group.target)}
@@ -1478,7 +1472,7 @@ export function LinkGroupField({
                 onCommitMany({ [target]: newTabValue(on, target, props) });
               }}
             />
-          </div>
+          </FieldRow>
         </HeldByLock>
       )}
       {!linked || group.rel === undefined ? null : (

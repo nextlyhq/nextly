@@ -645,7 +645,7 @@ export const INDUSTRY_KEYWORDS: Readonly<
 };
 
 /**
- * A Menu's words in the right panel and Layers. "Show ☰ menu on", "Never" and
+ * A Menu's words in the right panel and Layers. "Collapse at", "Never" and
  * "All screen sizes" are the Menu's own setting and choice labels, read from
  * its block; a screen size is called by the site's own name for it.
  */
