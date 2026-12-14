@@ -1,12 +1,15 @@
 /**
  * Adding colours in the browser.
  *
- * - Every named group ends with its own "+ Add color": pressed in the first,
- *   a middle and the last group, the new colour lands last in that group
- *   with its editor open, and all three are where they were after a reload.
- * - The pinned "+ Add color" at the tab's foot opens the add editor: a name,
+ * - Every named group ends with its own "+ Add color", which opens the one
+ *   Add color form started on that group: pressed in the first, a middle
+ *   and the last group, nothing is added until the form's "Add color", the
+ *   new colour then lands last in that group, and all three are where they
+ *   were after a reload.
+ * - The pinned "+ Add color" at the tab's foot opens the same form: a name,
  *   a chosen group and "Different color in dark mode" make a colour with a
- *   dark value in that group, and one Undo takes it back.
+ *   dark value in that group, its contrast one badge, and one Undo takes it
+ *   back.
  * - The pinned add works from the keyboard alone.
  */
 import { expect, type Locator, type Page } from "@playwright/test";
@@ -97,24 +100,35 @@ async function listed(panel: Locator): Promise<[string, string[]][]> {
     );
 }
 
-/** Adds from a group's own row, names the colour, and closes its editor. */
+/**
+ * Adds from a group's own row: its form, started on that group, adds
+ * nothing until its "Add color", which adds the colour named.
+ */
 async function addInto(
   page: Page,
   panel: Locator,
   group: string,
   name: string
 ) {
+  // Read from the page itself: the open form hides the panel from roles.
+  const rows = panel.locator(".nx-vars__row");
+  const before = await rows.count();
   await panel
     .getByRole("button", { name: `Add color to ${group}`, exact: true })
     .click();
-  const editor = page.getByRole("dialog", { name: "Edit New colour" });
-  await expect(editor).toBeVisible();
-  const field = editor.getByLabel("Name", { exact: true });
+  const form = page.getByRole("dialog", { name: "Add a color" });
+  await expect(form).toBeVisible();
+  await expect(form.getByRole("combobox", { name: /^Group, / })).toHaveText(
+    group
+  );
+  const field = form.getByLabel("Name", { exact: true });
   await expect(field).toBeFocused();
   await field.fill(name);
-  await field.press("Enter");
-  await page.keyboard.press("Escape");
-  await expect(editor).toBeHidden();
+  // Nothing added yet: as many rows as before, and no "New colour".
+  await expect(rows).toHaveCount(before);
+  await expect(panel.getByText("New colour")).toHaveCount(0);
+  await form.getByRole("button", { name: "Add color", exact: true }).click();
+  await expect(form).toBeHidden();
 }
 
 test("each group's own Add color adds at its end, kept across a reload", async ({
@@ -175,7 +189,11 @@ test("the pinned Add color adds to the chosen group with a dark value, and one U
       .getByRole("switch", { name: "Different color in dark mode" })
       .click();
     await expect(editor.getByLabel("Dark", { exact: true })).toBeVisible();
-    await expect(editor.getByRole("table", { name: "Contrast" })).toBeVisible();
+    // The contrast is one badge, its details on hover.
+    const badge = editor.getByRole("button", { name: /^Contrast/ });
+    await expect(badge).toBeVisible();
+    await badge.hover();
+    await expect(page.getByRole("tooltip")).toContainText("On background");
     await editor
       .getByRole("button", { name: "Add color", exact: true })
       .click();

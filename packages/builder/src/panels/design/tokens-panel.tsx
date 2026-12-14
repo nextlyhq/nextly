@@ -49,6 +49,7 @@ import { createPortal } from "react-dom";
 
 import { useCanvasTokenModeAt } from "../../canvas/prefers-dark";
 
+import { ColourAddContext, GroupColourAdd } from "./colour-add";
 import { ColourCleanUp, type CleanUpColours } from "./colour-cleanup";
 import {
   ColourGroupHead,
@@ -466,52 +467,63 @@ function VariablesView({
             onCleanUp: hosted.onCleanUp,
           }}
         >
-          <VariableGroups
-            shown={shown}
-            searching={searching}
-            folds={pinned.folds}
-            onAdd={pinned.addTo}
-            rows={rowsHostOf({
+          {/* What each named group's own Add color adds with, as the
+              tab's pinned one does. */}
+          <ColourAddContext.Provider
+            value={{
               tokens,
-              mode,
-              readOnly,
-              openKey,
-              supplied,
-              toggle,
-              commitFrom,
-              duplicate,
-              usage,
-              held,
-              fresh,
-              forget,
-              search,
-              focus,
-              hidden,
-              marksBuiltIn,
-              starter: {
-                starter: hosted.starter,
-                usedOnPage: hosted.usedOnPage,
-                currentTokens,
-                onChange,
-              },
-            })}
-            foot={
-              <ColourSelectionFoot>
-                <ColoursTabFoot
-                  groups={groups}
-                  tokens={tokens}
-                  current={() => currentTokens() ?? tokens}
-                  readOnly={readOnly}
-                  searching={searching}
-                  suppliedOf={identity => suppliedFor(supplied, identity)}
-                  startGroup={pinned.startGroup}
-                  colours={header.colours}
-                  onSetting={commitFrom(BUILT_IN_COLOURS_KEY)}
-                  onAdd={pinned.onAdd}
-                />
-              </ColourSelectionFoot>
-            }
-          />
+              current: () => currentTokens() ?? tokens,
+              suppliedOf: identity => suppliedFor(supplied, identity),
+              onAdd: pinned.onAdd,
+            }}
+          >
+            <VariableGroups
+              shown={shown}
+              searching={searching}
+              folds={pinned.folds}
+              onAdd={pinned.addTo}
+              rows={rowsHostOf({
+                tokens,
+                mode,
+                readOnly,
+                openKey,
+                supplied,
+                toggle,
+                commitFrom,
+                duplicate,
+                usage,
+                held,
+                fresh,
+                forget,
+                search,
+                focus,
+                hidden,
+                marksBuiltIn,
+                starter: {
+                  starter: hosted.starter,
+                  usedOnPage: hosted.usedOnPage,
+                  currentTokens,
+                  onChange,
+                },
+              })}
+              foot={
+                <ColourSelectionFoot>
+                  <ColoursTabFoot
+                    groups={groups}
+                    tokens={tokens}
+                    current={() => currentTokens() ?? tokens}
+                    readOnly={readOnly}
+                    searching={searching}
+                    suppliedOf={identity => suppliedFor(supplied, identity)}
+                    startGroup={pinned.startGroup}
+                    colours={header.colours}
+                    onSetting={commitFrom(BUILT_IN_COLOURS_KEY)}
+                    onAdd={pinned.onAdd}
+                  />
+                </ColourSelectionFoot>
+              }
+            />
+          </ColourAddContext.Provider>
         </ColourSelectionScope>
       </ViewBody>
     </div>
@@ -1307,6 +1319,11 @@ function GroupEnd({
   // With no colour yet there is no named group, and the tab's foot is where
   // a first colour is added: no second "Add color" beside it.
   if (group === "colours" && named === undefined) return null;
+  // A named group of colours opens the one Add color form, started on it,
+  // rather than adding a "New colour" at once.
+  if (group === "colours" && named !== undefined) {
+    return <GroupColourAdd group={named.name} />;
+  }
   // Named for the group of colours it ends, else for the list's heading.
   return <AddRows group={group} onAdd={onAdd} into={named?.name ?? into} />;
 }

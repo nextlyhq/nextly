@@ -179,7 +179,7 @@ function colours(count: number) {
   };
 }
 
-test("+ Add color keeps the search and the list's place, and opens the new colour beside its row with its name focused", async ({
+test("+ Add color keeps the search and the list's place, and opens the Add color form beside it with its name focused", async ({
   page,
 }) => {
   // Thirty colours seeded and read back, then restored: slow on a busy
@@ -208,11 +208,13 @@ test("+ Add color keeps the search and the list's place, and opens the new colou
   );
   await add.click();
 
-  const editor = page.getByRole("dialog", { name: "Edit New colour" });
-  await expect(editor).toBeVisible();
-  await expect(editor.getByLabel("Name", { exact: true })).toBeFocused();
+  // The one Add color form, beside the add row, with its name focused;
+  // nothing is added until its own "Add color".
+  const form = page.getByRole("dialog", { name: "Add a color" });
+  await expect(form).toBeVisible();
+  await expect(form.getByLabel("Name", { exact: true })).toBeFocused();
   // The search is kept, and the list did not jump back to its top. Read
-  // by its field: the open editor hides the rest from the tree.
+  // by its field: the open form hides the rest from the tree.
   await expect(page.locator('input[aria-label="Search Design"]')).toHaveValue(
     "many"
   );
@@ -222,29 +224,25 @@ test("+ Add color keeps the search and the list's place, and opens the new colou
         scrolled
     )
   ).toBeLessThan(80);
-  // The new row is the group's last, marked New, in view, and the editor
-  // opens beside it.
-  const added = panel.locator(".nx-vars__item").last();
-  await expect(added.locator(".nx-vars__name")).toContainText("New colour");
-  await expect(added.locator(".nx-vars__new")).toHaveText("New");
-  await expect(added).toBeInViewport();
-  const rowBox = await added.boundingBox(BOUNDED);
-  const box = await editor.boundingBox(BOUNDED);
+  // Beside the add row, which is in view, and wholly in the window.
+  const addBox = await add.boundingBox(BOUNDED);
+  const box = await form.boundingBox(BOUNDED);
   const view = page.viewportSize();
-  if (rowBox === null || box === null || view === null) {
+  if (addBox === null || box === null || view === null) {
     throw new Error("[e2e] no box");
   }
-  expect(box.x).toBeGreaterThanOrEqual(rowBox.x + rowBox.width - 1);
-  expect(box.y).toBeLessThanOrEqual(rowBox.y + rowBox.height);
-  expect(box.y + box.height).toBeGreaterThanOrEqual(rowBox.y);
+  expect(box.x).toBeGreaterThanOrEqual(addBox.x + addBox.width - 1);
+  expect(box.y).toBeLessThanOrEqual(addBox.y + addBox.height);
+  expect(box.y + box.height).toBeGreaterThanOrEqual(addBox.y);
   expect(box.y + box.height).toBeLessThanOrEqual(view.height);
-  // Closed, so the new colour is saved and the panel is at rest before
-  // the variables are put back.
+  // Escape adds nothing: the same thirty rows, and no "New colour".
   await page.keyboard.press("Escape");
-  await expect(editor).toBeHidden();
+  await expect(form).toBeHidden();
+  await expect(panel.locator(".nx-vars__row")).toHaveCount(30);
+  await expect(panel.getByText("New colour")).toHaveCount(0);
 });
 
-test("a new colour's code name follows each keystroke of its name, and a saved one keeps its code name on rename", async ({
+test("a new colour's code name comes from the name it is added with, and a saved one keeps its code name on rename", async ({
   page,
 }) => {
   test.setTimeout(180_000);
@@ -262,32 +260,15 @@ test("a new colour's code name follows each keystroke of its name, and a saved o
       .getByRole("button", { name: /^Add color to / })
       .last()
       .click();
-    const editor = page.getByRole("dialog", { name: "Edit New colour" });
-    await expect(editor).toBeVisible();
+    const form = page.getByRole("dialog", { name: "Add a color" });
+    await expect(form).toBeVisible();
     const code = page.locator(".nx-vars-editor .nx-vars-editor__code code");
-    await expect(code).toHaveText("--site-color-new-colour");
-    const name = page.locator(".nx-vars-editor").getByLabel("Name", {
-      exact: true,
-    });
+    const name = form.getByLabel("Name", { exact: true });
     await expect(name).toBeFocused();
-    // Each key, read back before the next: the code name follows.
-    for (const [typed, expected] of [
-      ["T", "--site-color-t"],
-      ["i", "--site-color-ti"],
-      ["d", "--site-color-tid"],
-      ["e", "--site-color-tide"],
-    ] as const) {
-      await page.keyboard.type(typed);
-      await expect(code).toHaveText(expected);
-    }
-    await expect(
-      page
-        .locator(".nx-vars-editor")
-        .getByText(/^Stays the same when you rename/)
-    ).toHaveCount(0);
-    // Closed, it is saved under that code name.
-    await page.keyboard.press("Escape");
-    await expect(page.locator(".nx-vars-editor")).toHaveCount(0);
+    await page.keyboard.type("Tide");
+    // Added under a code name made from the name typed.
+    await form.getByRole("button", { name: "Add color", exact: true }).click();
+    await expect(form).toBeHidden();
     await expect.poll(() => storedNames(page)).toContain("color.tide=Tide");
 
     // Renamed once saved: the code name stays, and the editor says why.

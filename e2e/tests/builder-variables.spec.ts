@@ -126,30 +126,27 @@ test("a new variable with a dark value is kept, and the sheet applies it on a da
     await openEditorWith(page, NODES, "variables-text");
     await openDesign(page);
 
-    // "+" opens the new variable's editor with focus on its name.
-    const added = styleWrite(page);
+    // A group's "+ Add color" opens the one Add color form with focus on
+    // its name; nothing is written until the form's own "Add color", which
+    // makes the colour, named, with both values, in one write.
     await page
       .getByRole("button", { name: /^Add color to / })
       .last()
       .click();
-    await added;
-    await expect(
-      page.getByRole("dialog", { name: "Edit New colour" })
-    ).toBeVisible();
-    // Addressed without its name from here, since naming it renames it.
-    const editor = page.getByRole("dialog");
-    const name = editor.getByLabel("Name", { exact: true });
+    const form = page.getByRole("dialog", { name: "Add a color" });
+    await expect(form).toBeVisible();
+    const name = form.getByLabel("Name", { exact: true });
     await expect(name).toBeFocused();
-    await commit(page, name, "Sea");
-    await commit(page, editor.getByLabel("Light", { exact: true }), LIGHT);
-    const darkAdded = styleWrite(page);
-    await editor.getByRole("button", { name: "Add dark value" }).click();
-    await darkAdded;
-    await commit(page, editor.getByLabel("Dark", { exact: true }), DARK);
-    // Closing names its code after the label it was given.
-    const named = styleWrite(page);
-    await page.keyboard.press("Escape");
-    await named;
+    await name.fill("Sea");
+    await form.getByLabel("Light", { exact: true }).fill(LIGHT);
+    await form
+      .getByRole("switch", { name: "Different color in dark mode" })
+      .click();
+    await form.getByLabel("Dark", { exact: true }).fill(DARK);
+    const added = styleWrite(page);
+    await form.getByRole("button", { name: "Add color", exact: true }).click();
+    await added;
+    await expect(form).toBeHidden();
 
     const row = () =>
       page.getByRole("button", {

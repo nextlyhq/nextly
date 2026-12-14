@@ -1,7 +1,8 @@
 /*
  * A colour's editor and the add editor, beyond the editor's own rules in
  * variables.css: the large swatch beside the name, contrast as a table by
- * Light and Dark, and the add editor's preview, switch and actions. Apart
+ * Light and Dark in a colour's editor and as one badge in the add editor,
+ * and the add editor's preview, switch and actions. Apart
  * from variables.css only for that file's length.
  */
 
@@ -109,4 +110,80 @@
   gap: 0.5rem;
   padding-top: 0.5rem;
   border-top: 1px solid var(--nx-border);
+}
+
+/* The add editor's colour field, with its contrast badge at the end of the
+   field's label line, where the label leaves the line empty. */
+.nx-colour-add__value {
+  position: relative;
+}
+
+.nx-colour-add__value > .nx-colour-badge {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
+/* The contrast badge: a small pill, green where the colour passes, amber
+   for large text only, red where it is low; the admin's TEXT tokens on their
+   own surfaces, readable in light and dark. A button, so keyboard focus
+   reaches its tooltip. */
+.nx-colour-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--nx-border);
+  border-radius: 999px;
+  background: var(--nx-muted);
+  color: var(--nx-foreground);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.nx-colour-badge[data-verdict="Readable as text"] {
+  border-color: var(--nx-success-border);
+  background: var(--nx-success-surface);
+  color: var(--nx-success-text);
+}
+
+.nx-colour-badge[data-verdict="Large text only"] {
+  border-color: var(--nx-warning-border);
+  background: var(--nx-warning-surface);
+  color: var(--nx-warning-text);
+}
+
+.nx-colour-badge[data-verdict="Low contrast"] {
+  border-color: var(--nx-danger-border);
+  background: var(--nx-danger-surface);
+  color: var(--nx-danger-text);
+}
+
+.nx-colour-badge:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 1px;
+}
+
+/* The badge's tooltip: each use's name, then a line per mode. */
+.nx-colour-badge__details {
+  display: grid;
+  gap: 0.375rem;
+  max-inline-size: 16rem;
+}
+
+.nx-colour-badge__use {
+  display: grid;
+  gap: 0.0625rem;
+}
+
+.nx-colour-badge__use-name {
+  font-weight: 600;
+}
+
+.nx-colour-badge__line {
+  font-variant-numeric: tabular-nums;
 }

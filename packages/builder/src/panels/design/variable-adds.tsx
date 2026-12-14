@@ -1,9 +1,9 @@
 /**
  * How a variable is added from the Design panel: the add rows each list ends
- * with ("+ Add colour", "+ Add spacing"…), each adding one kind or, for the
- * other values, offering a short menu of kinds, and an empty group's line;
- * and the add editor the Colours tab's pinned "Add color" opens, which makes
- * a colour in the group the author chooses as one change. Kept beside the
+ * with ("+ Add spacing"…), each adding one kind or, for the other values,
+ * offering a short menu of kinds, and an empty group's line; and the one
+ * Add color form every "Add color" opens (`colour-add.tsx`), which makes a
+ * colour in the group the author chooses as one change. Kept beside the
  * variables view, which draws them.
  *
  * @module variable-adds
@@ -27,10 +27,8 @@ import {
 import { Plus } from "lucide-react";
 import * as React from "react";
 
-import {
-  ColourContrastTable,
-  contrastPartnersOf,
-} from "./colour-contrast-table";
+import { ColourContrastBadge } from "./colour-contrast-badge";
+import { contrastPartnersOf } from "./colour-contrast-table";
 import { inColourGroup } from "./colour-groups";
 import {
   addVariable,
@@ -112,11 +110,10 @@ export type OnAdd = (what: NewVariable, from: HTMLElement | null) => void;
 
 /**
  * A group's add rows, at the end of its list. Given `into`, each row is
- * named for it too: the named group of colours it ends ("Add color to
- * Brand"), or the list's own heading where a group holds a second list
- * ("Add spacing to Spacing steps"). Rows reading the same, the Colours
- * tab's own "Add color" among them, are then told apart by assistive
- * technology.
+ * named for it too: the list's own heading where a group holds a second
+ * list ("Add spacing to Spacing steps"), so rows reading the same are told
+ * apart by assistive technology. A named group of colours ends with the
+ * Add color form's own button instead (`colour-add.tsx`).
  */
 export function AddRows({
   group,
@@ -137,7 +134,7 @@ export function AddRows({
   );
 }
 
-/** "+ Add colour": a button for one kind, a menu for several. */
+/** "+ Add spacing": a button for one kind, a menu for several. */
 function AddRow({
   spec,
   onAdd,
@@ -255,11 +252,12 @@ function startColour(tokens: SiteTokenSet): string {
 }
 
 /**
- * The add editor: a preview of the colour, its name, the group it joins
- * (starting on the one handed in), its Light value and, with "Different
- * color in dark mode" on, its Dark one, its contrast, then Cancel and "Add
- * color". Nothing is written until "Add color". Why a value can't be used
- * is said under the field it is about, and goes once that field changes.
+ * The Add color form: a preview of the colour, its name, the group it joins
+ * (starting on the one handed in), its Light value with its contrast as one
+ * badge, and, with "Different color in dark mode" on, its Dark value, then
+ * Cancel and "Add color". Nothing is written until "Add color". Why a value
+ * can't be used is said under the field it is about, and goes once that
+ * field changes.
  */
 export function ColourAddEditor({
   tokens,
@@ -370,20 +368,29 @@ export function ColourAddEditor({
           </Select>
         </div>
       )}
-      <ColourValue
-        label="Light"
-        value={light}
-        readOnly={false}
-        refusedBy={reasonFor("light")}
-        onPreview={text => {
-          setShownLight(text);
-        }}
-        onCommit={value => {
-          setLight(value);
-          clear("light");
-        }}
-        mode="light"
-      />
+      {/* The colour with its contrast as one badge, at the end of the
+          field's label line: the ratios are in the badge's tooltip, where
+          a table here crowded the narrow form. */}
+      <div className="nx-colour-add__value">
+        <ColourValue
+          label="Light"
+          value={light}
+          readOnly={false}
+          refusedBy={reasonFor("light")}
+          onPreview={text => {
+            setShownLight(text);
+          }}
+          onCommit={value => {
+            setLight(value);
+            clear("light");
+          }}
+          mode="light"
+        />
+        <ColourContrastBadge
+          colour={{ light: lightNow, dark: darkNow }}
+          partners={contrastPartnersOf(undefined, tokens, suppliedOf)}
+        />
+      </div>
       <div className="nx-colour-add__switch">
         <Switch
           id={`${id}-dark`}
@@ -415,10 +422,6 @@ export function ColourAddEditor({
           mode="dark"
         />
       )}
-      <ColourContrastTable
-        colour={{ light: lightNow, dark: darkNow }}
-        partners={contrastPartnersOf(undefined, tokens, suppliedOf)}
-      />
       {refused === undefined ? null : (
         <p className="nx-vars-editor__issue" id={issueId} role="status">
           {refused.issue}

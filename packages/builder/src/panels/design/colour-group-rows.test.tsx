@@ -402,10 +402,8 @@ describe("a group's fold, kept by its name", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Add color to Accents" })
     );
-    const added = await screen.findByRole("dialog", {
-      name: "Edit New colour",
-    });
-    fireEvent.keyDown(added, { key: "Escape" });
+    const added = await screen.findByRole("dialog", { name: "Add a color" });
+    fireEvent.click(within(added).getByRole("button", { name: "Add color" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: /^Accents, \d+$/ }));
     fireEvent.click(screen.getByRole("button", { name: /^Brand, \d+$/ }));
@@ -760,11 +758,20 @@ describe("a new group's Add color", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Add color to Accents" })
     );
-    await screen.findByRole("dialog", { name: "Edit New colour" });
+    // The Add color form, started on that group.
+    const form = await screen.findByRole("dialog", { name: "Add a color" });
+    expect(
+      within(form).getByRole("combobox", { name: /^Group, / }).textContent
+    ).toBe("Accents");
+    fireEvent.change(within(form).getByLabelText("Name"), {
+      target: { value: "Sea" },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: "Add color" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(listed()).toEqual([
       "Brand: Brand, Accent",
       "Text and surfaces: Text, Muted",
-      "Accents: New colour",
+      "Accents: Sea",
     ]);
   });
 });
