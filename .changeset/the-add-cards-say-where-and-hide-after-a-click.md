@@ -26,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 An Add panel tile's hover card now always says where the block would land ("Goes after Heading, inside Hero"), following the Inside / After switch and the Alt key exactly as the click and the canvas line do. A tile that can't go here says why in the warning amber. Clicking a tile, or choosing it with Enter, hides its card at once, and it stays hidden until the pointer moves to another tile, so the card no longer sits over the block just added.

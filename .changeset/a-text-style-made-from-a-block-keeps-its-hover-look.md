@@ -26,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 A text style made from a block keeps the hover (and other state) looks of the text style the block wore wherever the block's own values didn't hide them, and the block keeps its own narrower value where the new style couldn't keep the order. Picking another text style, or None, while the new one is saved is no longer undone by it.

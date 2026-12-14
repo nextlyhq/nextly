@@ -26,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 The `nextly` command line acts as a real person on a database on your machine, rather than with trusted access. By default that is the earliest-created active super-admin; `nextly whoami --set <email>` chooses someone else for this project and database. The choice is kept in your own Nextly settings folder (the `local-owners` folder, one file per project and database), never in the project, so `git status` stays clean and each teammate acts as themselves. All of this is experimental.

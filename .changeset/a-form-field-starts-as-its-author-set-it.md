@@ -26,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 A Forms plugin form placed with the Form block now starts each field as its author set it. A dropdown or radio list starts on its default choice, checkboxes are ticked and a text field is filled; before, every default was dropped on the page. A dropdown's empty first choice reads the field's placeholder ("Select a location") instead of always "Choose…", and a dropdown stored with `startEmpty: false` has no empty choice and starts on its default, or its first option. A consent box is never ticked for the visitor. Forms saved before this look exactly as they did.

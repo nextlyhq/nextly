@@ -26,7 +26,6 @@
 "@nextlyhq/module-specifiers": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
-"@nextlyhq/mcp": patch
 ---
 
 More of the site's changes of state are now recorded, each in the same transaction as the

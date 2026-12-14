@@ -26,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 A preset holding an answer it does not know is now refused as "holds an answer it doesn't know", not "holds a answer".

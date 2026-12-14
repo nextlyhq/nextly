@@ -26,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 A button style can carry an icon, so "Primary with arrow" is one style. In Design › Styles › Button, a style's editor sets its Icon and Place in Style › Icon, above Size and Gap, and the style's sample shows it. Every Button wearing the style shows its icon, on the canvas, in a preview and on the published page, unless the Button sets its own icon, which wins, or turns on its new "No icon" (shown under Icon while its style carries one). Changing a style's icon and saving it shows the new icon on every published page whose buttons wear the style, as any style change does. Duplicating a style keeps its icon, and the files that carry a component, pattern or Layout to another site carry its styles' icons too. Button styles without an icon, and the Buttons wearing them, render exactly as before.

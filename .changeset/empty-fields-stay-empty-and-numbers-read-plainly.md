@@ -26,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 Empty fields in the builder's settings panel stay empty, and numbers read the way people say them. An empty size field no longer shows a made-up example such as "16px". Where a value reaches it from elsewhere, it shows that value with where it comes from, inside the field. A Button's inherited text size reads "Same as the text around it · 16 px". Measured sizes are rounded ("48", "6.5"), and a fluid value reads "32 → 48 px" in the spacing presets, the saved-values list and the bound chip, with the full sentence in its tooltip. Letter spacing starts in em, the Effects ranges read in full ("0 to 10,000"), and Background's own color row is "Color".

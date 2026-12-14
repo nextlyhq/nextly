@@ -26,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 `create-nextly-app --from <label>` accepts the label a copied install command carries, naming the nextlyhq.com page it was copied from, such as `npx create-nextly-app --from quickstart`. Only a label on a fixed list is kept (`home`, `quickstart`, `installation`, `docs`, `blog`, `llms`, `readme`); anything else, an email address or a URL included, is recorded as `other`, and no `--from` as `none`. The label goes only into the anonymous `install_started` usage event. It is never printed, never written into the new project, never saved in a preset, and the command a `--json` result shows leaves `--from` out. `--no-telemetry` and `--dry-run` send nothing, the label included.

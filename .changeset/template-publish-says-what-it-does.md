@@ -26,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 Publishing a collection template now asks first, saying what it does. The first time, it says how many published posts get pages at the collection's address, with one as an example. Later, it says how many posts the changes show on, drafts included. Where the collection has no address yet, it says posts won't get pages until one is set, and who can set it. The numbers come from the publish's own dry run, counted among the posts the publisher may read: `publish-template`'s dry-run answer gains `publishing` (`@experimental`). The Entry content block is now described as "Where each entry's own Page Builder content appears."

@@ -26,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 Saving a form in the Form Builder (its fields, options or labels), publishing, unpublishing, closing or deleting it now shows at once on every published page that places it in a Form block, its header and footer included, with no need to save those pages again. Before, a page kept the old form for about a minute, or until the page itself was saved. A form provider names the cache tags a change to a form expires with the new optional `cacheTags(ref)`, and `entryIdTag` is now exported from `nextly` and `@nextlyhq/plugin-sdk` (both experimental). In the page editor, a form picked in a Form block is also read afresh after moving to another admin screen and back.

@@ -26,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 `@nextlyhq/eslint-plugin`'s `no-experimental-sdk` rule now flags `BlockReplacedContent`, the experimental `@nextlyhq/plugin-sdk/blocks` type for what a block's `replacedContent` says. The rule's list of experimental names had not been regenerated when the type was added, so an import of it went unflagged.

@@ -26,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 Every site now knows whether it is in `local`, `staging` or `production` (experimental). The environment is decided once at start-up: from `NEXTLY_ENV`, else from Vercel's own signal (`VERCEL_ENV`: a preview is `staging`), else from where the database is: on this machine, `local` under `next dev` and `production` under `next start`; anywhere else, `production`. The start-up log names the environment and where it came from.

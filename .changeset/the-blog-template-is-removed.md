@@ -26,7 +26,6 @@
 "@nextlyhq/module-specifiers": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
-"@nextlyhq/mcp": patch
 ---
 
 The Blog template is removed from `create-nextly-app`. Every start (Blank and Plugin) now comes

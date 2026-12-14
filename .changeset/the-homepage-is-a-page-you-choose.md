@@ -26,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 The homepage is a page you choose (experimental). Any published page can be set as the site's homepage, from "Set as homepage…" in the builder's Pages panel or the admin's Pages list, or from Site settings' new Homepage menu; each asks first. The site's content route (`createContentPage`/`createPublicContentPage` over `pageBuilderContent()`, in an optional catch-all) serves it at `/` (and `/<locale>` in each other language) inside its header and footer, with everything a page has, and its own address answers with a permanent redirect there; links to it name `/`. The homepage is pinned first in the Pages panel with a house, carries a Homepage badge beside its title in the Pages list, and its Page settings show its address as `/`, then its own address. It can't be deleted ("This is the homepage. Set another homepage first."); unpublishing it asks first and keeps it the homepage. The route's new `home.fallback` (and `home.metadata`) is what `/` shows while there is no homepage. A site that serves `/` from its own code sets `pageBuilder({ siteHomePage: "code" })`. Server code reads and sets it through the plugin's `homePage` service.

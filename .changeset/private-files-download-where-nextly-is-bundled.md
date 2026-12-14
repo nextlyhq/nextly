@@ -1,6 +1,5 @@
 ---
 "nextly": patch
-"@nextlyhq/mcp": patch
 "create-nextly-app": patch
 "@nextlyhq/admin": patch
 "@nextlyhq/admin-css": patch

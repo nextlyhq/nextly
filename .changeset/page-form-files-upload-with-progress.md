@@ -26,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 A form placed on a page now uploads each file as it is picked, where JavaScript runs. Each file shows its progress and can be removed, or tried again after a failed connection, before the form is sent. A send made while a file still uploads waits for it, and its button says so. The form then sends the uploaded files instead of their bytes. A file the site refuses (its type, its size, or a site that cannot keep visitors' files) shows the reason beside it, and the form is not sent until the visitor removes it.

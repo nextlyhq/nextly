@@ -26,7 +26,6 @@
 "@nextlyhq/module-specifiers": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
-"@nextlyhq/mcp": patch
 ---
 
 The plugin lint rule that warns on experimental plugin SDK surfaces now knows the site view a plugin reads its environment from: `PluginSiteView`, `PluginSiteReading`, `SiteEnvironment`, and the context's `site` and `startMode`. Using them gives the same experimental warning as other surfaces that may still change.

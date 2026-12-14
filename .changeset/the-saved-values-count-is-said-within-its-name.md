@@ -26,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 A size field's saved-values button shows its count as its text, with the ◇ before it drawn as a mark, so its name, "Saved spacing: 4", holds what it shows and a voice user can say what they see.

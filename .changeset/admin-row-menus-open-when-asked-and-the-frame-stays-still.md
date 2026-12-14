@@ -26,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 The admin does less work on every screen. A list's row action menu is built when it is first opened rather than for every row up front, with the same button, name and keyboard access (Enter, Space and Arrow Down open it; Escape gives focus back). Moving between admin screens no longer re-draws the frame many times over: the admin keeps one router for all of its parts, which re-renders only when the address really changes; the frame re-renders only when the chrome a screen hides changes; and the host app's page re-rendering stops at the admin's root. The top bar and the frame now draw once for each change of screen, and not at all when a screen's data arrives. Nothing on screen looks or behaves differently.

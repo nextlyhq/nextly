@@ -26,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 `@nextlyhq/blocks-react` now exports `BlockReplacedContent`, the type of the experimental `replacedContent` hint on a block definition, beside the other block-definition types it re-exports. A block author on blocks-react alone can name it.

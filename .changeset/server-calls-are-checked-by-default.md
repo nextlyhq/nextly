@@ -26,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 Server calls are now checked by default. A Direct API call (`nextly.find`, `getNextly()`, a hook's `req.nextly`) that passes no `overrideAccess`, and a plugin's `ctx.services` call that passes no `as`, are judged by your access rules: as the `user` they name, or as a signed-out visitor when they name nobody, exactly as a REST request with no session is. Before, a Direct API call skipped every rule unless it said `overrideAccess: false`, and a plugin service call naming no `user` ran as the system. Code that must skip the rules asks for it: `overrideAccess: true` on a Direct API call, `as: "system"` on a plugin service call.

@@ -26,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 While `next build` prerenders pages, the PostgreSQL and MySQL adapters now wait up to 45 seconds for a free database connection on Vercel and elsewhere, where a build on Vercel waited 5 seconds. Next.js prerenders several pages at once on each build worker's small pool, so reads queued past 5 seconds and production builds on Vercel failed at random with `NEXTLY_POOL_WAIT_TIMEOUT` ("Waited 5000 ms for a database connection"). The pool keeps its size (3 connections on Vercel), functions serving requests keep the 5-second wait, and a database that refuses connections still fails the build with the database-unavailable error. The new `DB_POOL_CONNECTION_TIMEOUT` variable (milliseconds, at least 1000) sets the wait without code, like `pool.connectionTimeoutMs`, and replaces only that setting. A `staticGenerationMaxConcurrency` setting added to `next.config` to work around those failures should no longer be needed.

@@ -26,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 People who may change a site's "Share anonymous usage data" switch can now be told once, per person, when a release sends more: `GET /api/usage-data/notice` says which notice version is owed to the person asking, and `POST /api/usage-data/notice/dismiss` keeps that they dismissed it, so it comes back only when a later release adds more. Only signed-in people who may change general settings can use either route (API keys and agent passes are refused), dismissing must come from the site's own pages, nothing is owed while the switch is off or locked, and a site first set up on a release is not told that release's notice as news. Both routes are experimental. No notice is owed yet, because sites send nothing yet; it appears from the release that starts sending. Nothing is sent.
