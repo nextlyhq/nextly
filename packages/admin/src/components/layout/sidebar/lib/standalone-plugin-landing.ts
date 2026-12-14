@@ -75,7 +75,7 @@ export function standalonePluginDestination(
  * 2. else the first collection its panel lists for the reader
  *    (`standalonePluginCollections`), so a hidden collection, one the reader
  *    may not read, or one the panel lists further down is never the one opened;
- * 3. else the first of `items`, the plugin's menu items as the caller lists
+ * 3. else the first link of `items` (`firstLink`), the plugin's menu items as the caller lists
  *    them for the reader, already filtered by their permissions and ordered;
  * 4. else `undefined`: nothing of the plugin's opens for the reader.
  *
@@ -101,7 +101,18 @@ export function pluginLanding(
     return buildRoute(ROUTES.COLLECTION_ENTRIES, { slug: collection.name });
   }
 
-  return items[0]?.to;
+  return firstLink(items);
+}
+
+/**
+ * The address the first of `items` links to, as the menu draws it: a branch's
+ * first child, since a branch is a button that opens its children rather than
+ * a link to its own address; any other item's own address. The items are
+ * listed for the reader already, so the address opens for them.
+ */
+function firstLink(items: readonly PluginMenuItemMeta[]): string | undefined {
+  const [first] = items;
+  return first?.children?.[0]?.to ?? first?.to;
 }
 
 /**

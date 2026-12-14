@@ -55,6 +55,50 @@ describe("resolveVisibleMenuItems", () => {
     ]);
   });
 
+  /**
+   * A branch is drawn as a button that opens its children, not as a link to
+   * its own address, so its children decide whether it is listed: a branch
+   * whose own page refuses the reader stays while one of its children opens.
+   * Left with no child, it would be drawn as a link to its own page, so then
+   * that page decides.
+   */
+  it("keeps a branch whose own page is refused while a child opens, and drops it when none does", () => {
+    const plugins = [
+      {
+        name: "tools",
+        collections: [],
+        pages: [
+          {
+            path: "secret",
+            component: "x#Secret",
+            requiredPermission: "read-secret",
+          },
+          { path: "open", component: "x#Open" },
+        ],
+        menu: [
+          {
+            label: "Reports",
+            to: "/admin/plugins/tools/secret",
+            children: [
+              { label: "Open child", to: "/admin/plugins/tools/open" },
+            ],
+          },
+          {
+            label: "Locked",
+            to: "/admin/plugins/tools/secret",
+            children: [
+              { label: "Locked child", to: "/admin/plugins/tools/secret" },
+            ],
+          },
+        ],
+      },
+    ] satisfies PluginMetadata[];
+
+    const items = resolveVisibleMenuItems(plugins, () => false);
+    expect(items.map(i => i.label)).toEqual(["Reports"]);
+    expect(items[0].children?.map(c => c.label)).toEqual(["Open child"]);
+  });
+
   it("flattens menus from all plugins and sorts by order (default 100)", () => {
     const plugins = [
       {

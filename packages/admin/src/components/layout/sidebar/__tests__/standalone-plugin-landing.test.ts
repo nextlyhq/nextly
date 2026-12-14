@@ -274,6 +274,22 @@ describe("standalonePluginLanding", () => {
     );
   });
 
+  it("goes to a branch's first child it may open, not the branch's own page that refuses the reader", () => {
+    const branch = plugin({
+      collections: [],
+      menu: [
+        {
+          label: "Admin",
+          to: "/admin/plugins/forms/settings",
+          children: [{ label: "Reports", to: "/admin/plugins/forms/reports" }],
+        },
+      ],
+    });
+    expect(standalonePluginLanding(branch, reader([]))).toBe(
+      "/admin/plugins/forms/reports"
+    );
+  });
+
   it("opens the panel when there is nothing to go to", () => {
     expect(
       standalonePluginLanding(

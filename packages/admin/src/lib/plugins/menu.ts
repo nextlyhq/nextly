@@ -70,6 +70,11 @@ export function resolveVisibleMenuItems(
  * names one of the plugin's own pages (`pluginPageOpensFor`): a menu shows a
  * plugin's page only to people the page's own permission lets in, whatever
  * the item itself asks, and a place grants nothing.
+ *
+ * A branch is drawn as a button that opens its children, not as a link to its
+ * own address, so it stays while one of its children opens, whatever its own
+ * page says. Left with no child, it is drawn as a link to its own page, so
+ * then that page decides, as for a leaf.
  */
 function linksThatOpen(
   plugin: PluginMetadata,
@@ -77,10 +82,15 @@ function linksThatOpen(
   can: (permission: string) => boolean
 ): PluginMenuItemMeta[] {
   return items.flatMap(item => {
+    const children =
+      item.children === undefined
+        ? undefined
+        : linksThatOpen(plugin, item.children, can);
+    if (children !== undefined && children.length > 0) {
+      return [{ ...item, children }];
+    }
     if (!pluginPageOpensFor(plugin, item.to, can)) return [];
-    return item.children
-      ? [{ ...item, children: linksThatOpen(plugin, item.children, can) }]
-      : [item];
+    return [children === undefined ? item : { ...item, children }];
   });
 }
 
