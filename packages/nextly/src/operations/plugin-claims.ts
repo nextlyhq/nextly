@@ -88,9 +88,15 @@ function standsAlone(words: readonly string[]): boolean {
   return words.length === 1 && !words[0].includes(":");
 }
 
-/** The nouns core's operations lead with, and every noun core keeps for itself. */
-function coreNounCheck(core: readonly unknown[]): (noun: string) => boolean {
-  const nouns = new Set<string>();
+/**
+ * The nouns core's operations lead with, the words core's own commands lead
+ * with (`commandWords`), and every noun the command grammar keeps for core.
+ */
+function coreNounCheck(
+  core: readonly unknown[],
+  commandWords: ReadonlySet<string>
+): (noun: string) => boolean {
+  const nouns = new Set<string>(commandWords);
   for (const op of core) {
     if (typeof op !== "object" || op === null) continue;
     for (const { words } of claimedWords(op as OperationDefinition)) {
@@ -183,7 +189,8 @@ function nounOwners(plugins: readonly PluginClaims[]) {
 
 /**
  * Every problem with what the plugins' operations claim, given core's
- * operations: a command of one word, a noun core keeps or another plugin
+ * operations and the words core's own commands lead with
+ * (`cli/core-command-words.ts`): a command of one word, a noun core keeps or another plugin
  * holds, a verb Nextly makes for the plugin's own collection, and a permission
  * the plugin does not declare. Each names the operation and the plugin.
  * Operations that are not objects, and words that are not text, are refused
@@ -193,9 +200,10 @@ function nounOwners(plugins: readonly PluginClaims[]) {
  */
 export function pluginClaimProblems(
   core: readonly unknown[],
-  plugins: readonly PluginClaims[]
+  plugins: readonly PluginClaims[],
+  commandWords: ReadonlySet<string>
 ): string[] {
-  const isCore = coreNounCheck(core);
+  const isCore = coreNounCheck(core, commandWords);
   const holderOf = nounOwners(plugins);
   const problems: string[] = [];
   for (const plugin of plugins) {

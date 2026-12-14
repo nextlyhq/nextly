@@ -321,6 +321,19 @@ function runnable(
 }
 
 /**
+ * The words core's own commands lead with, for judging the plugins' nouns:
+ * read from the command line's program only when a plugin lists operations,
+ * so a list of core's alone loads none of it.
+ */
+async function coreCommandWordsFor(
+  claims: readonly PluginClaims[]
+): Promise<ReadonlySet<string>> {
+  if (claims.every(claim => claim.operations.length === 0)) return new Set();
+  const { coreCommandWords } = await import("../cli/core-command-words");
+  return coreCommandWords();
+}
+
+/**
  * Checks every declaration and assembles the list, or refuses with every
  * problem found, each naming the operation and where it came from.
  *
@@ -340,7 +353,11 @@ export async function assembleOperationList(
     ...(await operationListProblems(contributions)),
     // What each plugin's operations claim: their nouns, beside core's and
     // the other plugins', and the permissions they need.
-    ...pluginClaimProblems(Array.isArray(core) ? core : [], plugins.claims),
+    ...pluginClaimProblems(
+      Array.isArray(core) ? core : [],
+      plugins.claims,
+      await coreCommandWordsFor(plugins.claims)
+    ),
   ];
   // Agent tool names are judged across the whole list, so two operations that
   // would answer to one name are refused, naming both. They are judged once
