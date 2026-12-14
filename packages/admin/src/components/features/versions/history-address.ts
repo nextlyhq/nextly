@@ -17,13 +17,15 @@
  * @module components/features/versions/history-address
  */
 
+// This module imports nothing of the version comparison (`version-pairing`,
+// `version-search-params`): the shell every route shares reads its keys
+// through `useUnsavedChanges`, so whatever it imports ships on every page.
+// The "Compared with" choice, which needs the comparison's reader, lives in
+// `compared-with-address.ts`, loaded only with the history panel.
 import { useCallback, useEffect, useState } from "react";
 
 import { useSearchParams } from "@admin/hooks/useSearchParams";
 import { setSearchParams } from "@admin/lib/navigation";
-
-import { PREVIOUS_BASELINE } from "./version-pairing";
-import { readFromParam, type ComparisonFrom } from "./version-search-params";
 
 /** The key that says the history panel is open. */
 export const HISTORY_PARAM = "history";
@@ -32,9 +34,11 @@ export const VERSION_PARAM = "version";
 /**
  * The key that names what the chosen version is compared with: a baseline's
  * name (`draft`, `published`, …) or a version's number. Absent, it is
- * compared with the version before it.
+ * compared with the version before it. Read and written by
+ * `useComparedWithAddress`; cleared here when the version or the panel
+ * changes.
  */
-const COMPARE_PARAM = "compare";
+export const COMPARE_PARAM = "compare";
 /**
  * Set by the comparison page's "Restore…": opens the restore list for the
  * version the address names, once, in the editor that takes the values. `1`
@@ -193,44 +197,4 @@ export function useHistoryAddress(available = true): HistoryAddress {
     setOpen,
     setVersion,
   };
-}
-
-/** What the version on screen is compared with, as the address holds it. */
-export interface ComparedWithAddress {
-  /**
-   * The baseline chosen: a baseline's name or a version's number;
-   * `PREVIOUS_BASELINE`, the version before it, where the address names none.
-   */
-  compare: ComparisonFrom;
-  setCompare: (next: ComparisonFrom) => void;
-}
-
-/**
- * The "Compared with" choice of a past version, kept in the address so a
- * reload or a copied link compares with the same baseline. Read as any
- * comparison's start is (`readFromParam`): the address is untrusted, and a
- * value that is neither a baseline's name nor a version's number is the
- * default. Written in place, as choosing a version is, so Back leaves the
- * history rather than walking through every baseline looked at.
- *
- * Held in local state as well, set the moment it is chosen, so the bar
- * answers the choice without waiting for the router.
- */
-export function useComparedWithAddress(): ComparedWithAddress {
-  const params = useSearchParams();
-  const addressCompare =
-    readFromParam(params[COMPARE_PARAM]) ?? PREVIOUS_BASELINE;
-  const [compare, setCompareState] = useState<ComparisonFrom>(addressCompare);
-  useEffect(() => setCompareState(addressCompare), [addressCompare]);
-  const setCompare = useCallback((next: ComparisonFrom) => {
-    setCompareState(next);
-    setSearchParams(
-      {
-        // The default leaves the address as a version opened from the list.
-        [COMPARE_PARAM]: next === PREVIOUS_BASELINE ? null : String(next),
-      },
-      { replace: true }
-    );
-  }, []);
-  return { compare, setCompare };
 }
