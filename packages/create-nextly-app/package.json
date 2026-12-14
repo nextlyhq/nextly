@@ -1,6 +1,6 @@
 {
   "name": "create-nextly-app",
-  "version": "0.0.2-alpha.87",
+  "version": "0.0.2-alpha.88",
   "description": "CLI to scaffold Nextly in your Next.js project",
   "license": "MIT",
   "type": "module",
@@ -46,7 +46,7 @@
     "dotenv-expand": "10.0.0",
     "execa": "^9.6.0",
     "fs-extra": "^11.3.0",
-    "mysql2": "^3.23.1",
+    "mysql2": "^3.26.5",
     "pg": "^8.16.3",
     "picocolors": "^1.1.1",
     "picomatch": "^4.0.5",

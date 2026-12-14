@@ -85,7 +85,7 @@ export function sourcesStillRestored(
  * so both sides are compared in this form: compared as they arrive, an
  * unchanged restored date would lose its source.
  */
-function storedForm(value: unknown): unknown {
+export function storedForm(value: unknown): unknown {
   return value === undefined
     ? undefined
     : (JSON.parse(JSON.stringify(value)) as unknown);

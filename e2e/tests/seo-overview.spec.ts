@@ -205,10 +205,14 @@ test("an address not found is redirected from the Overview, the redirect saved f
   baseURL,
 }) => {
   await settle(page, { setupStep: 3 });
-  const missing = `/seo-overview-gone-${run}`;
-  // Asked for on the site, as a visitor would: the content route that
-  // answers it not found logs it (`notFoundLogged`). Its status is the
+  // Asked for on the site, as a visitor would, under `/preview/blocks`: that
+  // content route answers each request itself, so its `notFoundLogged` logs
+  // the miss with Cache Components on or off. The site root's route is
+  // public and cached, and logs a miss only under Cache Components: without
+  // them it renders an address once and keeps the answer, as
+  // tests/production/seo-not-found-log.spec.ts holds. Its status is the
   // playground's to answer, so only the log is read.
+  const missing = `/preview/blocks/seo-overview-gone-${run}`;
   await page.request.get(`${baseURL}${missing}`);
 
   const card = page.getByRole("region", { name: "Not found, last 7 days" });

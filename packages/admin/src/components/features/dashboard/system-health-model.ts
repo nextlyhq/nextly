@@ -1,8 +1,8 @@
 /**
  * What the System health card draws, read from its `load` answer: one status
- * line, then nine facts (Nextly, Environment, Database, Connection,
- * Migrations, Storage, Email, Background jobs, Scheduled work), each with its
- * value, a status
+ * line, then its facts (Nextly, Environment, Database, Connection,
+ * Migrations, Storage, Email, Search off production, Background jobs,
+ * Scheduled work), each with its value, a status
  * chip where it has one, and what to do about a problem; and, for Details, the
  * runtime and the plugins.
  *
@@ -16,9 +16,11 @@
  * machine in production, scheduled work that isn't running (a scheduled
  * release missed), and a held site. **Warnings:** a connection whose encryption could not be
  * read, background jobs that failed in the last 24 hours, scheduled work that
- * is late, and no email provider in production, where the site sends its
- * password resets and invitations. An available update, a slow database, queued jobs and a fact
- * that could not be read are shown and never counted.
+ * is late, no email provider in production, where the site sends its
+ * password resets and invitations, and off production a site whose pages
+ * don't ask search engines to stay away (its Proxy isn't installed). An
+ * available update, a slow database, queued jobs and a fact that could not be
+ * read or is still being checked are shown and never counted.
  *
  * Every fact is read from the answer defensively: the answer reaches the
  * browser as plain JSON, and a fact this admin cannot read says "Couldn't
@@ -28,7 +30,11 @@
 import { adminHref } from "@admin/constants/routes";
 import { formatRelativeTime } from "@admin/lib/dashboard";
 
-import { heldHealthDetail, parseHeldReason } from "../environments/held-words";
+import {
+  heldHealthDetail,
+  isHeldEnvironment,
+  parseHeldReason,
+} from "../environments/held-words";
 
 import { isRecord, isText } from "./answer-guards";
 
@@ -41,6 +47,8 @@ export interface HealthAction {
   href: string;
   /** Opens outside the admin, in a new tab: the documentation. */
   external?: true;
+  /** Drawn with an arrow that says it opens outside the admin. */
+  icon?: "external";
 }
 
 /** Which fact a row is. */
@@ -52,6 +60,7 @@ export type HealthFactId =
   | "migrations"
   | "storage"
   | "email"
+  | "search"
   | "jobs"
   | "scheduledWork";
 
@@ -93,6 +102,18 @@ export const ENCRYPTION_DOCS =
 /** Where setting up a runner, and the two levels, are explained. */
 export const SCHEDULED_WORK_DOCS =
   "https://nextlyhq.com/docs/jobs#when-scheduled-work-stops";
+
+/** Where adding the site's Proxy is explained. */
+export const PROXY_DOCS =
+  "https://nextlyhq.com/docs/plugins/proxy#wire-the-proxy-once";
+
+/**
+ * What a page of the site was found to tell search engines, read by the card
+ * from the site itself (`use-search-check`): `noindex` (they are asked to
+ * stay away), `indexable` (they aren't), still `checking`, or `unread` where
+ * the page could not be asked.
+ */
+export type SearchCheck = "checking" | "noindex" | "indexable" | "unread";
 
 /** The Environment fact's note when whether the site is held could not be read. */
 export const HELD_UNREAD = "Couldn't check whether the site is held";
@@ -390,6 +411,68 @@ function emailFact(data: Record<string, unknown>): HealthFact {
 }
 
 /**
+ * Whether the answer says search engines are asked to stay away from this
+ * site (off production), so the card asks a page of it whether they are; or
+ * `null` where what they are told could not be read. The one rule both the
+ * Search fact and the page check go by.
+ */
+export function searchKeptOut(data: unknown): boolean | null {
+  const search = isRecord(data) ? data.search : undefined;
+  if (search === null) return null;
+  return (
+    isRecord(search) &&
+    (search.indexing === "noindex" || search.indexing === "noindex-no-sitemap")
+  );
+}
+
+const ADD_PROXY: HealthAction = {
+  label: "Add the Proxy",
+  href: PROXY_DOCS,
+  external: true,
+  icon: "external",
+};
+
+/**
+ * The Search line, drawn off production only: hidden from search engines
+ * where a page of the site asks them to stay away, else a warning that pages
+ * can be indexed because the site's Proxy isn't installed, with how to add
+ * it. Still checking is only said; a page that could not be asked, or a
+ * search answer that could not be read, is couldn't check, never all well.
+ */
+function searchFact(
+  data: Record<string, unknown>,
+  check: SearchCheck | undefined
+): HealthFact | undefined {
+  const keptOut = searchKeptOut(data);
+  if (keptOut === null) return unread("search", "Search");
+  if (!keptOut) return undefined;
+  switch (check) {
+    case "noindex":
+      return fact("search", "Search", "Hidden from search engines", {
+        chip: OK_CHIP,
+      });
+    case "indexable": {
+      const search = isRecord(data.search) ? data.search : {};
+      const site =
+        isHeldEnvironment(search.environment) &&
+        search.environment !== "production"
+          ? `this ${search.environment} site`
+          : "this site";
+      return fact("search", "Search", "Pages can be indexed", {
+        chip: { label: "Warning", tone: "warning" },
+        detail: `The site's Proxy isn't installed, so pages of ${site} don't tell search engines to stay away.`,
+        actions: [ADD_PROXY],
+        warnings: 1,
+      });
+    }
+    case "unread":
+      return unread("search", "Search");
+    default:
+      return fact("search", "Search", "Checking…");
+  }
+}
+
+/**
  * The background jobs line: how many wait, and how many failed in the last
  * 24 hours, which is a warning. Queued jobs are only said.
  */
@@ -467,14 +550,20 @@ function scheduledWorkFact(
   }
 }
 
-/** The card's facts, in their order, from whatever the answer holds. */
+/**
+ * The card's facts, in their order, from whatever the answer holds, and what
+ * a page of the site was found to tell search engines, where the card asked
+ * one (`searchKeptOut`).
+ */
 export function systemHealthFacts(
   data: unknown,
-  now: number = Date.now()
+  now: number = Date.now(),
+  search?: SearchCheck
 ): HealthFact[] {
   const answer = isRecord(data) ? data : {};
   const database = isRecord(answer.database) ? answer.database : {};
   const connection = connectionFact(database);
+  const searched = searchFact(answer, search);
   return [
     versionFact(answer),
     environmentFact(answer),
@@ -483,6 +572,7 @@ export function systemHealthFacts(
     migrationsFact(answer),
     storageFact(answer, now),
     emailFact(answer),
+    ...(searched === undefined ? [] : [searched]),
     jobsFact(answer),
     scheduledWorkFact(answer, now),
   ];
