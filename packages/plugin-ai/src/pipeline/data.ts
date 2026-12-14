@@ -1,6 +1,6 @@
 import type { AIProviderRunRequest } from "nextly/ai-contract";
 
-import { targetNotAnEntry } from "./errors";
+import { runHasNoReader, targetNotAnEntry } from "./errors";
 import { declaredFieldsToSend, rulesFor, withoutHeldBack } from "./never-send";
 import type { CollectionFacts, PipelineSite } from "./site";
 import type { PipelineRun, PipelineTask, RunData } from "./types";
@@ -14,18 +14,18 @@ const NO_COLLECTION: CollectionFacts = {
 };
 
 /**
- * Refuses a run whose task reads an entry's fields but which names no one
- * entry (a Single, or a whole collection): there is no entry to read them
- * from, and sending the input alone would be a different run than the task
- * declares. A precondition, so it comes before anything is read or sent.
+ * Refuses a run whose task reads content but which came with no reader for
+ * it (trusted server code, which names no one to read as): nothing can be
+ * read as anyone, and sending the input alone would be a different run than
+ * the task declares. A precondition, so it comes before anything is read or
+ * sent.
  */
 export function checkTarget(
   task: PipelineTask,
   request: AIProviderRunRequest
 ): void {
-  const target = request.target;
-  if (task.reads.length > 0 && target !== null && target.id === undefined) {
-    throw targetNotAnEntry(`${task.owner}/${task.name}`, target.collection);
+  if (task.reads.length > 0 && request.content === undefined) {
+    throw runHasNoReader(request);
   }
 }
 
@@ -56,8 +56,17 @@ export async function gatherData(
     : withoutHeldBack(run.request.input, [], rules, "input");
   const leftOut = [...input.leftOut];
   const reads = run.task.reads;
-  if (target === null || target.id === undefined || reads.length === 0) {
+  if (target === null || reads.length === 0) {
     return { content: { input: input.value }, leftOut };
+  }
+  // A run with no id names a Single, read as one; a collection named without
+  // an entry has no one entry to read, and is refused before anything is
+  // read or sent.
+  if (target.id === undefined && facts.exists) {
+    throw targetNotAnEntry(
+      `${run.task.owner}/${run.task.name}`,
+      target.collection
+    );
   }
 
   const { send, leftOut: heldBack } = declaredFieldsToSend(reads, rules);
@@ -67,7 +76,7 @@ export async function gatherData(
   const entry =
     send.length === 0
       ? null
-      : await site.readEntry(run.request, target.collection, target.id);
+      : await site.readTarget(run.request, target.collection, target.id);
   const fields: Record<string, unknown> = {};
   for (const field of send) {
     if (entry === null || !Object.prototype.hasOwnProperty.call(entry, field)) {
@@ -85,7 +94,11 @@ export async function gatherData(
   return {
     content: {
       input: input.value,
-      entry: { collection: target.collection, id: target.id, fields },
+      entry: {
+        collection: target.collection,
+        ...(target.id === undefined ? {} : { id: target.id }),
+        fields,
+      },
     },
     leftOut,
   };

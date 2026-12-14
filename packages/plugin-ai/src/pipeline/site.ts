@@ -1,10 +1,7 @@
-import {
-  NextlyError,
-  type AuthUser,
-  type PluginContext,
-} from "@nextlyhq/plugin-sdk";
+import { NextlyError, type PluginContext } from "@nextlyhq/plugin-sdk";
 import type { AIProviderRunRequest } from "nextly/ai-contract";
 
+import { runHasNoReader } from "./errors";
 import {
   holdsSubmissions,
   USERS_COLLECTION,
@@ -30,15 +27,17 @@ export interface CollectionFacts {
  */
 export interface PipelineSite {
   /**
-   * The entry a run is about, read for the run's caller, with its related
-   * entries as their ids (depth 0) and nothing populated; null when there is
-   * none. The one place a run reads content, so how the caller is judged is
-   * decided here alone.
+   * What a run is about, read through the reader core hands the run, judged
+   * as the run's caller (the person, their key's scope, their claims): one
+   * entry by its id, with its related entries as their ids (depth 0), or the
+   * Single `collection` names when there is no id. Null when there is no such
+   * entry. The one place a run reads content; a run with no reader (trusted
+   * server code, which names no caller) reads nothing.
    */
-  readEntry(
+  readTarget(
     request: AIProviderRunRequest,
     collection: string,
-    id: string
+    id: string | undefined
   ): Promise<Record<string, unknown> | null>;
   neverSend(): Promise<readonly NeverSendField[]>;
   collectionFacts(collection: string): Promise<CollectionFacts>;
@@ -46,27 +45,6 @@ export interface PipelineSite {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** Whether an account read back has what a read made as its person needs. */
-function isAuthUser(value: unknown): value is AuthUser {
-  return (
-    isRecord(value) &&
-    typeof value["id"] === "string" &&
-    typeof value["email"] === "string"
-  );
-}
-
-/** The person's account as a read is made as them, or none when it is gone. */
-async function personOf(
-  ctx: PluginContext,
-  personId: string
-): Promise<AuthUser | null> {
-  const user: unknown = await ctx.services.users.findById(personId, {
-    as: "system",
-  });
-  if (!isAuthUser(user)) return null;
-  return { id: user.id, email: user.email, name: user.name ?? null };
 }
 
 /** The dotted paths of the password-typed fields in `fields`, at any depth. */
@@ -91,46 +69,25 @@ function blockFields(blocks: unknown): unknown[] {
     : [];
 }
 
-/**
- * The person a read is made as: the run's person, judged as their own
- * account, or the system for trusted server code, as core let it run.
- */
-async function readerOf(
-  ctx: PluginContext,
-  request: AIProviderRunRequest
-): Promise<{ as: "system" } | { as: "user"; user: AuthUser }> {
-  if (request.personId === null) return { as: "system" };
-  const user = await personOf(ctx, request.personId);
-  if (user === null) {
-    throw NextlyError.forbidden({
-      logContext: { reason: "ai-run-person-gone" },
-    });
-  }
-  return { as: "user", user };
-}
-
 /** The site a run reads from, over the plugin's context at its start. */
 export function siteOf(ctx: PluginContext): PipelineSite {
   const store = createNeverSendStore(ctx.db);
   return {
-    readEntry: async (request, collection, id) => {
-      // As the person, so the collection's and its fields' read rules judge
-      // what reaches the run as theirs.
-      const as = await readerOf(ctx, request);
-      // People's accounts are core's own, read through its user service
-      // with the same check (`read-users`, or the person's own account).
-      if (collection === USERS_COLLECTION) {
-        const user: unknown = await ctx.services.users.findById(id, as);
-        return isRecord(user) ? user : null;
+    readTarget: async (request, collection, id) => {
+      const content = request.content;
+      if (content === undefined) throw runHasNoReader(request);
+      if (id === undefined) {
+        const single: unknown = await content.findSingle(collection);
+        return isRecord(single) ? single : null;
       }
-      // Depth 0: a relationship goes as the related entry's id, never as the
-      // entry itself, whose fields (a user's email among them) the task
-      // never declared.
-      const found = await ctx.services.collections.listEntries(
-        collection,
-        { where: { id: { equals: id } }, depth: 0, pagination: { limit: 1 } },
-        as
-      );
+      // Depth 0, which the reader's list takes: a relationship goes as the
+      // related entry's id, never as the entry itself, whose fields (a
+      // user's email among them) the task never declared.
+      const found = await content.listEntries(collection, {
+        where: { id: { equals: id } },
+        depth: 0,
+        pagination: { limit: 1 },
+      });
       const entry: unknown = found.data[0];
       return isRecord(entry) ? entry : null;
     },

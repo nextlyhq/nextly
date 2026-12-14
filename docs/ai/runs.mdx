@@ -15,9 +15,9 @@ Every run of an AI task, whoever starts it (a button in the admin, the command l
 4. **The cache.** An earlier answer to the same request can answer at no cost.
 5. **The request** is built in two parts (below).
 6. **The call** to the model the task's role is mapped to, with a time limit and at most two retries.
-7. **The result** is handed where the task says.
-8. **The record** of the run: what ran, on which model, what it used and how it ended. It holds no content, prompt or answer.
-9. **The check.** Nextly checks the answer against the shape the task declares before anyone gets it; an answer that doesn't match is never used, and the run is recorded as failed with what it cost.
+7. **The check.** Nextly's own check of the answer against the shape the task declares, right after the model answers. An answer that doesn't match is never kept or handed on, and the run fails with what it cost recorded.
+8. **The result** is handed where the task says.
+9. **The record** of the run: what ran, on which model, what it used and how it ended. It holds no content, prompt or answer.
 
 ## What a model is sent
 
@@ -30,7 +30,7 @@ The instruction part also gives the shape the answer must have, as Nextly descri
 
 ## What is never sent
 
-A run sends the run's own input and, when it is about one entry, only the fields of that entry its task declares. The entry is read as the person the run is for, with its relationships as the related entries' ids, never the related entries themselves. Whatever a task declares, these are never sent, from the entry or from the input, at any depth (inside groups, repeaters, components and blocks too):
+A run sends the run's own input and, when it is about one entry, only the fields of that entry its task declares. The entry is read as the run's caller, judged as their own read of it would be (their API key's narrower scope and their sign-in's claims included), with its relationships as the related entries' ids, never the related entries themselves. Whatever a task declares, these are never sent, from the entry or from the input, at any depth (inside groups, repeaters, components and blocks too):
 
 - passwords, keys and tokens: a field of the password type, and any field whose name has a word such as password, pwd, pass, secret, token, key, API key, credential, OTP, PIN, hash, salt, session, cookie, signature, auth or bearer in it (`stripeKey`, `passwordHash` and `sessionId` are held back; `keywords` and `monkey` are not);
 - email addresses: any field named as one (`email`, `e_mail`, `e-mail`, `contactEmail`);
@@ -45,7 +45,7 @@ Someone with "Manage AI settings" sets the never-send list with `PUT /never-send
 { "fields": [{ "collection": "patients", "field": "profile.diagnosis" }] }
 ```
 
-A task that reads an entry's fields runs on one entry: a run on a Single, or on a collection with no entry named, is refused with [`AI_TARGET_NOT_AN_ENTRY`](/docs/cli/errors/ai-target-not-an-entry) before anything is read or sent.
+A task that reads fields runs on one entry or on a Single: a run on a collection with no entry named is refused with [`AI_TARGET_NOT_AN_ENTRY`](/docs/cli/errors/ai-target-not-an-entry), and a run as trusted server code, which names no one to read as, with [`AI_RUN_HAS_NO_READER`](/docs/cli/errors/ai-run-has-no-reader), both before anything is read or sent. Nextly's reader doesn't read people's accounts yet, so a task can't read fields of the `users` collection.
 
 ## Time limits and retries
 
@@ -58,7 +58,8 @@ A run that fails writes nothing, and ends with a plain message naming the provid
 | Code                                                                            | When                                                                               |
 | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | [`AI_TASK_NOT_DESCRIBED`](/docs/cli/errors/ai-task-not-described)               | Nextly gave the run no description of its task: `nextly` is older than the package |
-| [`AI_TARGET_NOT_AN_ENTRY`](/docs/cli/errors/ai-target-not-an-entry)             | the task reads an entry's fields, and the run names no one entry                   |
+| [`AI_TARGET_NOT_AN_ENTRY`](/docs/cli/errors/ai-target-not-an-entry)             | the task reads an entry's fields, and the run names a collection without an entry  |
+| [`AI_RUN_HAS_NO_READER`](/docs/cli/errors/ai-run-has-no-reader)                 | the task reads content, and the run was started as trusted server code             |
 | [`AI_PROVIDER_REFUSED`](/docs/cli/errors/ai-provider-refused)                   | the provider refused the key or the request                                        |
 | [`AI_PROVIDER_TIMED_OUT`](/docs/cli/errors/ai-provider-timed-out)               | every try ran past its time limit                                                  |
 | [`AI_PROVIDER_UNREACHABLE`](/docs/cli/errors/ai-provider-unreachable)           | the provider couldn't be reached                                                   |

@@ -1,9 +1,9 @@
 /**
  * Codes for an AI task's run that ended without a result: the task came
- * without its description or named no entry to read, the provider refused
- * it, took too long, couldn't be reached or failed, the model's answer
- * wasn't in the task's shape, or the task keeps its result somewhere the
- * site can't write yet.
+ * without its description, named no entry to read or no one to read as, the
+ * provider refused it, took too long, couldn't be reached or failed, the
+ * model's answer wasn't in the task's shape, or the task keeps its result
+ * somewhere the site can't write yet.
  *
  * The AI package's run pipeline throws each as a `NextlyError` under the
  * same code, so a run started from the admin, an agent or the command line
@@ -51,11 +51,20 @@ export const AI_CODES = defineCodes({
   },
   AI_TARGET_NOT_AN_ENTRY: {
     cause:
-      "An AI task that reads the fields of one entry was run on a Single or a whole collection, naming no entry, so there was nothing to read and nothing was sent to a model.",
+      "An AI task that reads the fields of one entry was run on a whole collection, naming no entry, so there was nothing to read and nothing was sent to a model.",
     from: from(
       "AI_TARGET_NOT_AN_ENTRY",
-      "The task declares the fields it reads, and the AI package reads them from the one entry a run names. A run that names a Single, or a collection without an entry, gives it none to read.",
-      "Run the task on one entry: name the entry's id with its collection."
+      "The task declares the fields it reads, and the AI package reads them from the one entry, or the Single, a run names. A run that names a collection without an entry gives it none to read.",
+      "Run the task on one entry: name the entry's id with its collection, or name a Single."
+    ),
+  },
+  AI_RUN_HAS_NO_READER: {
+    cause:
+      "An AI task that reads content was run as trusted server code, which names no one to read the content as, so nothing was read or sent to a model.",
+    from: from(
+      "AI_RUN_HAS_NO_READER",
+      "A run reads content as its caller, judged as that person's or API key's own read would be. Trusted server code names no caller, so a task that reads content has no one to read it as.",
+      "Run the task as a person, or with an API key, that may read what it reads."
     ),
   },
   AI_RESULT_TARGET_UNAVAILABLE: {

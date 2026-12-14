@@ -300,7 +300,7 @@ describe("a never-send list that can't be read", () => {
 });
 
 describe("a run about no one entry", () => {
-  it("is refused when its task reads fields, before anything is read or sent", async () => {
+  it("is refused when its task reads fields of a collection named without an entry, before anything is read or sent", async () => {
     const fetch = transport(() =>
       Promise.resolve(completion('{"alt":"A red bicycle."}'))
     );
@@ -309,12 +309,62 @@ describe("a run about no one entry", () => {
     const refused = await rejection(
       pipelineRunner(runtimeOver(fetch), { site, tracer: noTracer }).run({
         ...requestFor(task),
-        target: { collection: "settings" },
+        target: { collection: "posts" },
       })
     );
     expect(refused).toMatchObject({ code: "AI_TARGET_NOT_AN_ENTRY" });
     expect(fetch.bodies).toHaveLength(0);
     expect(site.reads).toEqual([]);
+  });
+
+  it("reads a Single, which the site has as no collection, by its slug", async () => {
+    const fetch = transport(() =>
+      Promise.resolve(completion('{"alt":"A red bicycle."}'))
+    );
+    const site = siteWith(
+      { "site-settings": { title: "Ride on", body: "Every day." } },
+      [],
+      { "site-settings": { exists: false } }
+    );
+    await pipelineRunner(runtimeOver(fetch), { site, tracer: noTracer }).run({
+      ...requestFor(altTextTask()),
+      target: { collection: "site-settings" },
+    });
+    expect(site.reads).toEqual(["site-settings"]);
+    expect(JSON.stringify(fetch.bodies)).toContain("Ride on");
+  });
+});
+
+describe("a run with no reader", () => {
+  it("is refused when its task reads content, reading and sending nothing", async () => {
+    const fetch = transport(() =>
+      Promise.resolve(completion('{"alt":"A red bicycle."}'))
+    );
+    const site = siteWith({ "posts/p1": { title: "x" } });
+    const { content: _reader, ...trusted } = requestFor(altTextTask());
+    const refused = await rejection(
+      pipelineRunner(runtimeOver(fetch), { site, tracer: noTracer }).run({
+        ...trusted,
+        personId: null,
+      })
+    );
+    expect(refused).toMatchObject({ code: "AI_RUN_HAS_NO_READER" });
+    expect(fetch.bodies).toHaveLength(0);
+    expect(site.reads).toEqual([]);
+  });
+
+  it("runs a task that reads nothing, on its input alone", async () => {
+    const fetch = transport(() =>
+      Promise.resolve(completion('{"alt":"A red bicycle."}'))
+    );
+    const { content: _reader, ...trusted } = requestFor(
+      altTextTask({ reads: [] })
+    );
+    const outcome = await pipelineRunner(runtimeOver(fetch), {
+      site: siteWith({}),
+      tracer: noTracer,
+    }).run({ ...trusted, personId: null });
+    expect(outcome.output).toEqual({ alt: "A red bicycle." });
   });
 });
 

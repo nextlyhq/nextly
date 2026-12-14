@@ -206,7 +206,9 @@ function taskPlugin(): PluginDefinition {
           "author",
           "contact",
         ]),
-        task("user-card", "fast", ["name", "email"]),
+        // A person's email alone: held back before anything is read, as the
+        // run's reader doesn't read people's accounts.
+        task("user-card", "fast", ["email"]),
         task("submission-summary", "fast", ["message"]),
         task("visitor-summary", "fast", ["message"]),
         // Reads no field: what it sends is its input alone.
@@ -226,10 +228,16 @@ function taskPlugin(): PluginDefinition {
         task("locked-out", "vision", ["title"]),
         task("slow", "image", ["title"]),
         task("gone", "embedding", ["title"]),
+        task("draft-note", "fast", ["title", "draftNote"]),
+        task("single-summary", "fast", ["motto"]),
       ],
     },
   });
 }
+
+/** Seen only by a caller who may edit posts: a field rule. */
+const editorsOnly = ({ permissions }: { permissions?: readonly string[] }) =>
+  (permissions ?? []).includes("update-posts");
 
 const POSTS = {
   slug: "posts",
@@ -240,6 +248,11 @@ const POSTS = {
     })),
     { name: "author", type: "relationship" as const, relationTo: "users" },
     {
+      name: "draftNote",
+      type: "text" as const,
+      access: { read: editorsOnly },
+    },
+    {
       name: "contact",
       type: "group" as const,
       fields: ["contactEmail", "city", "phone"].map(name => ({
@@ -249,6 +262,15 @@ const POSTS = {
     },
   ],
   grants: { presets: ["admin", "editor", "author", "viewer"] as const },
+};
+
+/** The site's Single, read by slug. */
+const SITE_SETTINGS = {
+  slug: "site-settings",
+  fields: [
+    { name: "motto", type: "text" as const },
+    { name: "internalNote", type: "text" as const },
+  ],
 };
 
 const SUBMISSIONS = {
@@ -319,6 +341,7 @@ describe.each(getConfiguredTestDialects())(
       site = await createTestNextly({
         ...(dialect === "sqlite" ? {} : { dialect }),
         collections: [POSTS, SUBMISSIONS],
+        singles: [SITE_SETTINGS],
         seedPublic: true,
         plugins: [
           taskPlugin(),
@@ -397,6 +420,7 @@ describe.each(getConfiguredTestDialects())(
         password: NEVER_SENT.password,
         apiKey: NEVER_SENT.apiKey,
         notes: NEVER_SENT.notes,
+        draftNote: "an-editors-only-draft-note",
         author: ownerId,
         contact: {
           contactEmail: NEVER_SENT.contactEmail,
@@ -456,11 +480,12 @@ describe.each(getConfiguredTestDialects())(
       name: string,
       collection: string,
       id: string | undefined,
-      input: Record<string, unknown> = { hint: "for the gallery" }
+      input: Record<string, unknown> = { hint: "for the gallery" },
+      as: Record<string, unknown> = { user: { id: ownerId } }
     ) {
       return site.nextly.ai
         .run({
-          user: { id: ownerId },
+          ...as,
           task: { owner: OWNER, name },
           input,
           target: id === undefined ? { collection } : { collection, id },
@@ -592,6 +617,84 @@ describe.each(getConfiguredTestDialects())(
     );
 
     it(
+      "reads as the run's caller: an API key narrower than its person can't read a field the person can",
+      async () => {
+        const editorId = await personWith(site, "editor-person", [
+          "use-ai",
+          "read-posts",
+          "update-posts",
+        ]);
+        const before = models.received.length;
+        // The person, who may edit posts, reads the editors-only field.
+        expect(
+          (
+            await run("draft-note", "posts", postId, undefined, {
+              user: { id: editorId },
+            })
+          ).code
+        ).toBeNull();
+        expect(JSON.stringify(models.received.at(-1)?.body)).toContain(
+          "an-editors-only-draft-note"
+        );
+        // The same person through a key that may only read posts doesn't.
+        expect(
+          (
+            await run("draft-note", "posts", postId, undefined, {
+              user: { id: editorId },
+              actor: {
+                actorType: "apiKey",
+                permissions: ["use-ai", "read-posts"],
+              },
+            })
+          ).code
+        ).toBeNull();
+        expect(models.received.length).toBe(before + 2);
+        const asKey = JSON.stringify(models.received.at(-1)?.body);
+        expect(asKey).toContain("Spring ride");
+        expect(asKey).not.toContain("an-editors-only-draft-note");
+      },
+      SLOW
+    );
+
+    it(
+      "reads a Single named by its slug",
+      async () => {
+        await site.nextly.updateSingle({
+          overrideAccess: true,
+          slug: "site-settings",
+          data: {
+            motto: "Ride every day",
+            internalNote: "undeclared",
+            _overwrite: true,
+          },
+        } as never);
+        const before = models.received.length;
+        expect(
+          (await run("single-summary", "site-settings", undefined)).code
+        ).toBeNull();
+        expect(models.received.length).toBe(before + 1);
+        const sent = JSON.stringify(models.received.at(-1)?.body);
+        expect(sent).toContain("Ride every day");
+        expect(sent).not.toContain("undeclared");
+      },
+      SLOW
+    );
+
+    it(
+      "refuses a task that reads content on a trusted run, which names no one to read as",
+      async () => {
+        const before = models.received.length;
+        expect(
+          await run("describe", "posts", postId, undefined, {
+            overrideAccess: true,
+          })
+        ).toMatchObject({ output: null, code: "AI_RUN_HAS_NO_READER" });
+        expect(models.received.length).toBe(before);
+      },
+      SLOW
+    );
+
+    it(
       "refuses a task that reads fields on a run about no one entry, sending nothing",
       async () => {
         const before = models.received.length;
@@ -649,7 +752,6 @@ describe.each(getConfiguredTestDialects())(
         }
         // What may be sent was.
         expect(everything).toContain("Spring ride");
-        expect(everything).toContain("Owner");
 
         // The record: how many fields each run left out, never which values.
         // describe: password, apiKey, notes, contact.contactEmail and
@@ -693,6 +795,22 @@ describe.each(getConfiguredTestDialects())(
         );
         expect(eventsOf("hijackable", from)).toMatchObject([
           { result: "failed", model: "big", tokensIn: 5, tokensOut: 3 },
+        ]);
+        // Core's own check, called by the pipeline right after the answer,
+        // refused it: the run's span says so, and nothing was kept or written.
+        expect(
+          tracer.spans.filter(
+            span =>
+              span.name === "ai.run" &&
+              span.attributes["nextly.ai.task.name"] === "hijackable"
+          )
+        ).toMatchObject([
+          {
+            attributes: {
+              "nextly.ai.result": "failed",
+              "error.type": "AI_ANSWER_UNUSABLE",
+            },
+          },
         ]);
       },
       SLOW

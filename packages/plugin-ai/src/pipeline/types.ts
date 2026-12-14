@@ -41,7 +41,8 @@ export interface RunData {
     readonly input: unknown;
     readonly entry?: {
       readonly collection: string;
-      readonly id: string;
+      /** Absent for a Single. */
+      readonly id?: string;
       readonly fields: Readonly<Record<string, unknown>>;
     };
   };
@@ -84,12 +85,24 @@ export interface ModelAnswer {
 
 /**
  * The model's answer as the pipeline hands it on: read as JSON where it is
- * JSON, and not yet checked. Core checks it against the task's output shape
- * before anyone gets it.
+ * JSON, and whether core's check of the task's output shape passed it. An
+ * unchecked answer (a run with no check to call) is only ever handed back to
+ * the caller, for core to check at the end: never written or kept.
  */
 export interface HandedAnswer {
   readonly answer: unknown;
+  readonly checked: boolean;
 }
+
+/**
+ * What core's check said of the model's answer: it fits the task's output
+ * shape (with the output as the shape parsed it), it doesn't, or there was
+ * no check to call.
+ */
+export type AnswerCheck =
+  | { readonly verdict: "passed"; readonly output: unknown }
+  | { readonly verdict: "refused" }
+  | { readonly verdict: "unavailable" };
 
 /**
  * How a run ended, as the pipeline saw it: `answered` when it handed an
@@ -150,7 +163,9 @@ export interface PipelineSteps {
     request: ModelRequest,
     span: Span
   ): Promise<ModelAnswer>;
-  /** Keeps an answer for a later run of the same input. */
+  /** Core's check of the answer against the task's output shape. */
+  check(run: PipelineRun, answer: ModelAnswer): Promise<AnswerCheck>;
+  /** Keeps an answer that passed core's check, for a later run of the same input. */
   cacheKeep(
     run: PipelineRun,
     prepared: Prepared,

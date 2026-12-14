@@ -10,6 +10,7 @@ import type { AIModelRole } from "nextly/ai-contract";
 export const AI_RUN_CODES = [
   "AI_TASK_NOT_DESCRIBED",
   "AI_TARGET_NOT_AN_ENTRY",
+  "AI_RUN_HAS_NO_READER",
   "AI_RESULT_TARGET_UNAVAILABLE",
   "AI_PROVIDER_REFUSED",
   "AI_PROVIDER_TIMED_OUT",
@@ -28,6 +29,7 @@ type AIRunCode = (typeof AI_RUN_CODES)[number];
 const STATUS: Record<AIRunCode, number> = {
   AI_TASK_NOT_DESCRIBED: 503,
   AI_TARGET_NOT_AN_ENTRY: 400,
+  AI_RUN_HAS_NO_READER: 400,
   AI_RESULT_TARGET_UNAVAILABLE: 503,
   AI_PROVIDER_REFUSED: 502,
   AI_PROVIDER_TIMED_OUT: 504,
@@ -131,8 +133,8 @@ export function taskNotDescribed(task: string): NextlyError {
 }
 
 /**
- * The task reads an entry's fields, and the run names no one entry: a Single
- * or a whole collection.
+ * The task reads an entry's fields, and the run names a collection without
+ * an entry in it.
  */
 export function targetNotAnEntry(
   task: string,
@@ -140,8 +142,23 @@ export function targetNotAnEntry(
 ): NextlyError {
   return aiRunError(
     "AI_TARGET_NOT_AN_ENTRY",
-    `The AI task "${task}" reads the fields of one entry, and this run names "${collection}" without one, so there was nothing to read. Run it on one entry. Nothing was sent to a model.`,
+    `The AI task "${task}" reads the fields of one entry, and this run names "${collection}" without one, so there was nothing to read. Run it on one entry, or on a Single. Nothing was sent to a model.`,
     { task, collection }
+  );
+}
+
+/**
+ * The task reads content, and the run came with no reader for it: trusted
+ * server code started it, which names no one to read as.
+ */
+export function runHasNoReader(request: {
+  readonly task: { readonly owner: string; readonly name: string };
+}): NextlyError {
+  const task = `${request.task.owner}/${request.task.name}`;
+  return aiRunError(
+    "AI_RUN_HAS_NO_READER",
+    `The AI task "${task}" reads content, and this run names no one to read it as: it was started as trusted server code. Run it as a person or with an API key. Nothing was read or sent to a model.`,
+    { task }
   );
 }
 

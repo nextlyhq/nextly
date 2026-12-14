@@ -19,6 +19,7 @@
     "ai-provider-timed-out",
     "ai-provider-unreachable",
     "ai-result-target-unavailable",
+    "ai-run-has-no-reader",
     "ai-target-not-an-entry",
     "ai-task-not-described",
     "approvals-not-available",

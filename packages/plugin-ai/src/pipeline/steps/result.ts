@@ -28,14 +28,13 @@ export function checkResultTarget(task: PipelineTask): void {
 }
 
 /**
- * The result step: hands the answer where the task says. This step runs
- * BEFORE core checks the answer against the task's output shape (core checks
- * it only once the pipeline hands it back), so the answer here is unchecked.
- * For the caller that is safe: it is handed back as the model gave it, and
- * core refuses it there if it doesn't fit. A step that writes a suggestion or
- * a draft must first check the answer against the task's declared output
- * (`run.task.output`) itself, and write nothing that fails; it writes as the
- * person, and never publishes. Nothing is written yet.
+ * The result step: hands the answer where the task says. The answer it sees
+ * has passed core's own check of the task's output shape
+ * (`request.checkAnswer`); an answer the check refuses never reaches it. The
+ * one exception is a run with no check to call (a task core holds no
+ * declaration for), whose answer goes back to the caller only, for core to
+ * check at the end, and is never written. A suggestion or a draft would be
+ * written here, as the person, and never published. Nothing is written yet.
  */
 export function handResult(
   _run: PipelineRun,

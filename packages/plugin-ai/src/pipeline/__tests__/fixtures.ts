@@ -5,7 +5,11 @@
  */
 import { secret } from "@nextlyhq/plugin-sdk";
 import { INVALID_SPAN_CONTEXT, trace, type Tracer } from "@opentelemetry/api";
-import type { AIProviderRunRequest, AITaskRef } from "nextly/ai-contract";
+import type {
+  AIProviderRunRequest,
+  AIRunContentReader,
+  AITaskRef,
+} from "nextly/ai-contract";
 
 import { resolveOptions } from "../../options";
 import { pipelinePendingRunner } from "../../provider";
@@ -147,6 +151,14 @@ export function altTextTask(
   };
 }
 
+/** A content reader for runs whose site is a fixture: every read refused. */
+const unreadable: AIRunContentReader = {
+  listEntries: () => Promise.reject(new Error("read through the site")),
+  findEntryById: () => Promise.reject(new Error("read through the site")),
+  count: () => Promise.reject(new Error("read through the site")),
+  findSingle: () => Promise.reject(new Error("read through the site")),
+};
+
 /**
  * What core hands over for one admitted run of `task` on `posts/p1`: the
  * task's ref and its declaration, as core describes the task to a provider.
@@ -165,6 +177,11 @@ export function requestFor(
   return {
     task: ref,
     declaration,
+    // Core's reader and check, as a run core admitted carries them: the
+    // fixture site never reads through the reader, and the check passes
+    // every answer.
+    content: unreadable,
+    checkAnswer: output => Promise.resolve(output),
     input,
     target: { collection: "posts", id: "p1" },
     personId: "person-1",
@@ -173,7 +190,8 @@ export function requestFor(
 }
 
 /**
- * A site holding `entries` by `collection/id`, the never-send list given (or
+ * A site holding `entries` by `collection/id` (a Single by its slug), the
+ * never-send list given (or
  * a list that can't be read), and what it records of each collection: by
  * default, a collection it has, with no password fields, holding no
  * submissions.
@@ -186,9 +204,11 @@ export function siteWith(
   const reads: string[] = [];
   return {
     reads,
-    readEntry: (_request, collection, id) => {
-      reads.push(`${collection}/${id}`);
-      return Promise.resolve(entries[`${collection}/${id}`] ?? null);
+    // A Single is held under its slug alone.
+    readTarget: (_request, collection, id) => {
+      const at = id === undefined ? collection : `${collection}/${id}`;
+      reads.push(at);
+      return Promise.resolve(entries[at] ?? null);
     },
     neverSend: () =>
       neverSend instanceof Error

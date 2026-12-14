@@ -38,13 +38,13 @@ function codeOf(error: unknown): string {
  * 5. the cache, which may answer at no cost;
  * 6. the request, in its instruction and data parts;
  * 7. the call, with a time limit and at most two retries;
- * 8. the answer, read and kept for a later run;
+ * 8. core's check of the answer against the task's shape, then keeping it
+ *    for a later run when it passed;
  * 9. the result, handed where the task says;
  * 10. the record, however the run ended.
  *
- * The answer is checked against the task's shape once, by core, after the
- * pipeline hands it back: a run whose answer doesn't match fails there with
- * what it cost, and nothing is handed on.
+ * An answer core's check refuses reaches neither the cache nor the result:
+ * it goes back with what it cost, and core fails the run.
  *
  * Each step is a function in `steps`, so a step filled in later takes the
  * same place. A run refused before it was gathered is recorded as refused; one
@@ -123,8 +123,25 @@ export async function runPipeline(
     const answer = await steps.call(run, request, span);
     usage = answer.usage;
     provider = answer.answeredBy.provider;
-    const handed = { answer: answer.answer };
-    await steps.cacheKeep(run, prepared, handed, answer);
+    const verdict = await steps.check(run, answer);
+    const handed = {
+      answer: answer.answer,
+      checked: verdict.verdict === "passed",
+    };
+    if (verdict.verdict === "refused") {
+      // Nothing is written or kept. The answer goes back with what it cost,
+      // and core's own check of the output fails the run there, its cost on
+      // the run's usage event.
+      await record("failed", "AI_ANSWER_UNUSABLE");
+      return {
+        output: answer.answer,
+        usage: withLeftOut(usage, leftOutFields),
+      };
+    }
+    // Only an answer core's check passed is kept for a later run.
+    if (verdict.verdict === "passed") {
+      await steps.cacheKeep(run, prepared, handed, answer);
+    }
     const output = await steps.result(run, handed);
     await record("answered", null);
     return { output, usage: withLeftOut(usage, leftOutFields) };

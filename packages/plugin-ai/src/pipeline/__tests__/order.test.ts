@@ -1,7 +1,8 @@
 /**
  * A run takes its steps in one order: permissions and budgets before anything
  * is read or sent, the cache before the request is built, the call, the
- * result, and the record last; the answer's shape is core's to check, after.
+ * check of the answer by core's own check, the cache's keep, the result, and
+ * the record last.
  * Every step is a stub here that notes its name, so the order is what the
  * pipeline itself does, and a step filled in later takes the same place.
  */
@@ -33,7 +34,10 @@ const RUN: PipelineRun = {
   startedAt: 0,
 };
 
-const HANDED: HandedAnswer = { answer: { alt: "A red bicycle." } };
+const HANDED: HandedAnswer = {
+  answer: { alt: "A red bicycle." },
+  checked: true,
+};
 
 /** Every step as a stub noting its name; `overrides` changes what one does. */
 function recording(overrides: Partial<PipelineSteps> = {}): {
@@ -68,6 +72,8 @@ function recording(overrides: Partial<PipelineSteps> = {}): {
         },
         answeredBy: { provider: "box", model: "m1", tested: "untested" },
       }),
+    check: () =>
+      Promise.resolve({ verdict: "passed", output: { alt: "A red bicycle." } }),
     cacheKeep: () => Promise.resolve(),
     result: (_run, handed) => Promise.resolve(handed.answer),
     usage: record => {
@@ -86,7 +92,7 @@ function recording(overrides: Partial<PipelineSteps> = {}): {
 }
 
 describe("the order a run takes its steps in", () => {
-  it("checks, gathers, looks in the cache, builds, calls, keeps the answer, hands the result and records, in that order", async () => {
+  it("checks, gathers, looks in the cache, builds, calls, checks the answer with core, keeps it, hands the result and records, in that order", async () => {
     const { steps, taken, records } = recording();
     const outcome = await runPipeline(RUN, steps, noTracer);
 
@@ -98,6 +104,7 @@ describe("the order a run takes its steps in", () => {
       "cacheLook",
       "request",
       "call",
+      "check",
       "cacheKeep",
       "result",
       "usage",

@@ -5,6 +5,7 @@ import { pipelinePendingRunner } from "../provider";
 import type { AIRunner, AIRuntime } from "../runtime";
 
 import { CALL_LIMITS, callModel, type CallLimits } from "./call";
+import { checkWithCore } from "./check";
 import { checkTarget, gatherData } from "./data";
 import { taskNotDescribed } from "./errors";
 import { buildRequest } from "./request";
@@ -56,6 +57,7 @@ export function pipelineSteps(
     request: (run, prepared) => buildRequest(run.task, prepared),
     call: (run, request, span) =>
       callModel(runtime, run, request, limits, tracer, span),
+    check: checkWithCore,
     cacheKeep: (run, prepared, handed, answer) =>
       keepInCache(run, prepared, handed, answer, deps),
     result: (run, handed) => handResult(run, handed, deps),
