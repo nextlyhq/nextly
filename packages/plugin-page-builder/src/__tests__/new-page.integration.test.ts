@@ -273,15 +273,9 @@ describe.each(getConfiguredTestDialects())(
         headerFooter: true,
         mayUpdate: true,
       });
-      // The page builder's own starter pages, offered on every site that
-      // does not hide them.
-      expect(facts.starters.map(starter => starter.id)).toEqual([
-        "landing",
-        "about",
-        "contact",
-        "pricing",
-        "coming-soon",
-      ]);
+      // None of the page builder's own starter pages: they are off unless
+      // the site turns them on, and this site registers none of its own.
+      expect(facts.starters).toEqual([]);
 
       const second = await created(
         await ask("POST", PAGES_ROUTE_PATH, editor, {

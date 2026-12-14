@@ -1,15 +1,19 @@
 "use client";
 
 /**
- * The New page dialog's body: Type (where the builder offers more than one
- * kind of page), Title, Address, Header & footer, Start from, a line saying
- * how the page is saved, then Cancel and "Create and open builder".
+ * The New page dialog's body: Title, the page URL made from it as a hint,
+ * then Cancel and "Create page". A page is made from its title alone: the
+ * URL follows the title and is changed later in Page settings, the header
+ * and footer are the site's, as for any page that chooses none, and the
+ * page starts empty, ready in the page editor.
  *
- * Nothing is created until the primary button is pressed (or Enter in Title
- * or Address presses it): leaving a field does nothing, and Escape or Cancel
- * closes without creating. A refusal keeps the dialog open with everything
- * typed: a taken address under Address, a field the page also needs named
- * with the server's words, anything else above the buttons.
+ * Nothing is created until "Create page" is pressed (or Enter in Title):
+ * leaving the field does nothing, and Escape or Cancel closes without
+ * creating. The button can always be pressed, so a missing title is said
+ * where it is missing, on the Title field, which takes focus; nothing under
+ * the button. A refusal keeps the dialog open with the title typed: a
+ * refusal of the title on Title, a field the page also needs named with the
+ * server's words, anything else above the buttons.
  *
  * @module admin/new-page/new-page-form
  */
@@ -18,33 +22,27 @@ import {
   navigateTo,
   validationIssues,
 } from "@nextlyhq/plugin-sdk/admin";
+import { Button, Input, Label } from "@nextlyhq/ui";
 import {
-  Button,
-  Input,
-  Label,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@nextlyhq/ui";
-import { useEffect, useId, useRef, useState, type JSX } from "react";
-import { useForm } from "react-hook-form";
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type JSX,
+  type RefObject,
+} from "react";
 
 import {
   pageSlugOfTitle,
-  pageSlugOfTyped,
   type CreatedPageItem,
   type CreatePageRequest,
   type NewPageFacts,
 } from "../../pages-write-contract";
 import { entryCreatePath } from "../editor/mount/builder-address";
-import { NewPageLayoutPicker } from "../page-layout";
 import { createPage } from "../pages-client";
 
-import { NewPageAddressField } from "./new-page-address";
 import { useNewPageFacts } from "./new-page-facts";
-import { NewPageStarters } from "./new-page-starters";
+import { NewPageUrlHint } from "./new-page-url";
 import { fieldWords, NEW_PAGE_WORDS } from "./new-page-words";
 
 /** What the author answered when the page on screen holds unsaved work. */
@@ -62,10 +60,8 @@ export interface UnsavedWorkAsk {
 }
 
 export interface NewPageFormProps {
-  /** The collection the page is made in, at first. */
+  /** The collection the page is made in. */
   readonly collection: string;
-  /** Whether to offer "Type" where more than one collection opens in the builder. */
-  readonly offerType?: boolean;
   /** The page on screen's unsaved work, where there is any to ask about. */
   readonly unsaved?: UnsavedWorkAsk;
   readonly onCancel: () => void;
@@ -80,20 +76,16 @@ export interface NewPageFormProps {
   readonly onHoldsNoPages?: () => void;
 }
 
-/** The fields the dialog draws itself, whose refusals it shows in place. */
-const OWN_FIELDS = new Set([
-  "title",
-  "slug",
-  "layout",
-  "noHeaderFooter",
-  "starter",
-  "collection",
-]);
+/**
+ * The fields a create names that are the dialog's own rather than the
+ * page's other fields: the title it asks for, and the URL and collection it
+ * makes the page with.
+ */
+const OWN_FIELDS = new Set(["title", "slug", "collection"]);
 
 /** A refused create, sorted by where the dialog shows each part. */
 interface Refusal {
   readonly title?: string;
-  readonly address?: string;
   /** Fields the dialog doesn't ask for, each with the server's words. */
   readonly fields: readonly { path: string; message: string }[];
   /** Anything else: the server's reason, above the buttons. */
@@ -112,21 +104,17 @@ function refusalOf(error: unknown): Refusal {
       general: apiErrorMessage(error, "Couldn't create the page."),
     };
   }
-  const at = (path: string) =>
-    issues.find(issue => issue.path === path)?.message;
-  const fields = issues
-    .filter(issue => !OWN_FIELDS.has(issue.path.split(".")[0] ?? ""))
-    .map(issue => ({ path: issue.path, message: issue.message }));
-  const own = issues.filter(issue =>
-    OWN_FIELDS.has(issue.path.split(".")[0] ?? "")
+  const own = (issue: { path: string }) =>
+    OWN_FIELDS.has(issue.path.split(".")[0] ?? "");
+  const fields = issues.filter(issue => !own(issue));
+  // The title is said on Title; the URL and the collection have no field
+  // here, so what is said of them goes above the buttons.
+  const title = issues.find(issue => issue.path === "title")?.message;
+  const elsewhere = issues.filter(
+    issue => own(issue) && issue.path !== "title"
   );
-  const shownInPlace = new Set(["title", "slug"]);
-  const elsewhere = own.filter(issue => !shownInPlace.has(issue.path));
-  const title = at("title");
-  const address = at("slug");
   return {
     ...(title === undefined ? {} : { title }),
-    ...(address === undefined ? {} : { address }),
     fields,
     ...(elsewhere.length === 0
       ? {}
@@ -169,38 +157,6 @@ const SHEET_BELOW_600 = `@media (max-width: 599.98px) {
   }
 }`;
 
-/** The header & footer choice, as the dialog's own small form holds it. */
-interface LayoutValues {
-  layout: string | null;
-  noHeaderFooter: boolean;
-}
-
-/** What a create is made from, as the form holds it. */
-interface CreateInputs {
-  readonly collection: string;
-  readonly title: string;
-  readonly typedSlug: string | undefined;
-  readonly starter: string | undefined;
-  readonly facts: NewPageFacts | undefined;
-  readonly layout: () => LayoutValues;
-}
-
-/** The create body for what is in the form. */
-function requestOf(inputs: CreateInputs): CreatePageRequest {
-  const values = inputs.layout();
-  return {
-    collection: inputs.collection,
-    title: inputs.title.trim(),
-    ...(inputs.typedSlug === undefined || inputs.typedSlug === ""
-      ? {}
-      : { slug: inputs.typedSlug }),
-    ...(inputs.facts?.headerFooter === true
-      ? { layout: values.layout, noHeaderFooter: values.noHeaderFooter }
-      : {}),
-    ...(inputs.starter === undefined ? {} : { starter: inputs.starter }),
-  };
-}
-
 /**
  * The create: asked about unsaved work first where there is any, so Keep
  * editing makes nothing; then made; and on Discard, only once made, the
@@ -217,7 +173,7 @@ function useCreate(
   busy: boolean;
   refusal: Refusal | undefined;
   setRefusal: (refusal: Refusal | undefined) => void;
-  create: (request: () => CreatePageRequest) => Promise<void>;
+  create: (request: CreatePageRequest) => Promise<void>;
   dismiss: () => void;
 } {
   const [busy, setBusy] = useState(false);
@@ -229,7 +185,7 @@ function useCreate(
     attempt.current += 1;
   };
   useEffect(() => dismiss, []);
-  const create = async (request: () => CreatePageRequest): Promise<void> => {
+  const create = async (request: CreatePageRequest): Promise<void> => {
     if (busy) return;
     attempt.current += 1;
     const mine = attempt.current;
@@ -241,7 +197,7 @@ function useCreate(
       if (answer === "keep" || dismissed()) return;
       let page: CreatedPageItem;
       try {
-        page = await createPage(request());
+        page = await createPage(request);
       } catch (error) {
         if (!dismissed()) setRefusal(refusalOf(error));
         return;
@@ -256,54 +212,22 @@ function useCreate(
   return { busy, refusal, setRefusal, create, dismiss };
 }
 
-/** What the author has put in the dialog, and what the read says about it. */
+/** The title, and what the read says about the page it would make. */
 function useInputs(
-  startIn: string,
+  collection: string,
   onFacts: ((facts: NewPageFacts) => void) | undefined
 ) {
-  const [collection, setCollection] = useState(startIn);
   const [title, setTitle] = useState("");
-  const [typed, setTyped] = useState<string | undefined>(undefined);
-  const [starter, setStarter] = useState<string | undefined>(undefined);
-  const layout = useForm<LayoutValues>({
-    defaultValues: { layout: null, noHeaderFooter: false },
-  });
-  const typedSlug = typed === undefined ? undefined : pageSlugOfTyped(typed);
-  const asked =
-    typedSlug === undefined || typedSlug === "" ? {} : { slug: typedSlug };
-  const read = useNewPageFacts({ collection, title, ...asked });
+  const read = useNewPageFacts({ collection, title });
   const facts = read.facts;
   useEffect(() => {
     if (facts !== undefined) onFacts?.(facts);
   }, [facts, onFacts]);
-  const request = (): CreatePageRequest =>
-    requestOf({
-      collection,
-      title,
-      typedSlug,
-      starter,
-      facts,
-      layout: () => layout.getValues(),
-    });
-  return {
-    collection,
-    setCollection,
-    title,
-    setTitle,
-    typed,
-    setTyped,
-    starter,
-    setStarter,
-    layout,
-    read,
-    facts,
-    request,
-  };
+  return { title, setTitle, read, facts };
 }
 
 export function NewPageForm({
-  collection: startIn,
-  offerType = false,
+  collection,
   unsaved,
   onCancel,
   onCreated,
@@ -311,7 +235,8 @@ export function NewPageForm({
   onHoldsNoPages,
 }: NewPageFormProps): JSX.Element {
   const id = useId();
-  const inputs = useInputs(startIn, onFacts);
+  const titleField = useRef<HTMLInputElement>(null);
+  const inputs = useInputs(collection, onFacts);
   const { facts } = inputs;
   const holdsNoPages = inputs.read.holdsNoPages;
   useEffect(() => {
@@ -321,7 +246,13 @@ export function NewPageForm({
     unsaved,
     onCreated
   );
+  // Set once "Create page" was pressed with no title, and cleared as soon as
+  // one is typed: checked when the author asks to create, then as they fix it.
+  const [missing, setMissing] = useState(false);
   const titled = inputs.title.trim() !== "";
+  const problem = missing ? NEW_PAGE_WORDS.titleNeeded : refusal?.title;
+  // A collection whose pages have no URL of their own has no hint.
+  const hinted = facts === undefined || facts.address !== null;
 
   return (
     <form
@@ -330,53 +261,41 @@ export function NewPageForm({
       noValidate
       onSubmit={event => {
         event.preventDefault();
-        if (titled) void create(inputs.request);
+        if (!titled) {
+          setMissing(true);
+          titleField.current?.focus();
+          return;
+        }
+        void create({ collection, title: inputs.title.trim() });
       }}
     >
-      {offerType ? (
-        <TypeRow
-          id={`${id}-type`}
-          facts={facts}
-          collection={inputs.collection}
-          onChoose={next => {
-            inputs.setCollection(next);
-            setRefusal(undefined);
-          }}
-        />
-      ) : null}
       <TitleRow
         id={`${id}-title`}
+        input={titleField}
         title={inputs.title}
-        onTitle={inputs.setTitle}
-        problem={refusal?.title}
-      />
-      <AddressRow
-        facts={facts}
-        current={inputs.read.current}
-        title={inputs.title}
-        typed={inputs.typed}
-        onType={next => {
-          inputs.setTyped(next);
-          if (refusal?.address !== undefined) {
-            setRefusal({ ...refusal, address: undefined });
+        onTitle={next => {
+          inputs.setTitle(next);
+          if (next.trim() !== "") setMissing(false);
+          if (refusal?.title !== undefined) {
+            setRefusal({ ...refusal, title: undefined });
           }
         }}
-        refused={refusal?.address}
-      />
-      {facts?.headerFooter === true ? (
-        <NewPageLayoutPicker control={inputs.layout.control} />
-      ) : null}
-      <NewPageStarters
-        starters={facts?.starters ?? []}
-        chosen={inputs.starter}
-        onChoose={inputs.setStarter}
-      />
-      <Refused collection={inputs.collection} refusal={refusal} />
+        problem={problem}
+        hintId={hinted ? `${id}-url` : undefined}
+      >
+        {hinted ? (
+          <NewPageUrlHint
+            id={`${id}-url`}
+            address={facts?.address ?? undefined}
+            current={inputs.read.current}
+            fromTitle={titled ? pageSlugOfTitle(inputs.title) : ""}
+          />
+        ) : null}
+      </TitleRow>
+      <Refused collection={collection} refusal={refusal} />
       <style>{SHEET_BELOW_600}</style>
       <Footer
-        reasonId={`${id}-reason`}
         facts={facts}
-        titled={titled}
         busy={busy}
         onCancel={() => {
           dismiss();
@@ -384,35 +303,6 @@ export function NewPageForm({
         }}
       />
     </form>
-  );
-}
-
-/** The Address, where the collection's pages have one. */
-function AddressRow({
-  facts,
-  current,
-  title,
-  typed,
-  onType,
-  refused,
-}: {
-  facts: NewPageFacts | undefined;
-  current: boolean;
-  title: string;
-  typed: string | undefined;
-  onType: (typed: string) => void;
-  refused: string | undefined;
-}): JSX.Element | null {
-  if (facts !== undefined && facts.address === null) return null;
-  return (
-    <NewPageAddressField
-      address={facts?.address ?? undefined}
-      current={current}
-      fromTitle={title.trim() === "" ? "" : pageSlugOfTitle(title)}
-      typed={typed}
-      onType={onType}
-      refused={refused}
-    />
   );
 }
 
@@ -436,61 +326,48 @@ function Refused({
   );
 }
 
-/** "Type", first, where more than one kind of page opens in the builder. */
-function TypeRow({
-  id,
-  facts,
-  collection,
-  onChoose,
-}: {
-  id: string;
-  facts: NewPageFacts | undefined;
-  collection: string;
-  onChoose: (collection: string) => void;
-}): JSX.Element | null {
-  if (facts === undefined || facts.collections.length < 2) return null;
-  return (
-    <div className="grid gap-1.5">
-      <Label htmlFor={id}>{NEW_PAGE_WORDS.type}</Label>
-      <Select value={collection} onValueChange={onChoose}>
-        <SelectTrigger id={id} className="h-9">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {facts.collections.map(option => (
-            <SelectItem key={option.slug} value={option.slug}>
-              {option.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </div>
-  );
-}
-
-/** "Title", focused when the dialog opens, with a refusal of it under it. */
+/**
+ * "Title", focused when the dialog opens, with the page URL hint under it
+ * and, where the title is missing or refused, why, both read with the field.
+ */
 function TitleRow({
   id,
+  input,
   title,
   onTitle,
   problem,
+  hintId,
+  children,
 }: {
   id: string;
+  input: RefObject<HTMLInputElement | null>;
   title: string;
   onTitle: (title: string) => void;
   problem: string | undefined;
+  hintId: string | undefined;
+  children: JSX.Element | null;
 }): JSX.Element {
   const problemId = `${id}-problem`;
+  // The hint, and the line under it saying the URL moved on, empty until
+  // it does: an empty description adds nothing to what is read.
+  const describedBy = [
+    problem === undefined ? undefined : problemId,
+    hintId,
+    hintId === undefined ? undefined : `${hintId}-moved`,
+  ].filter(part => part !== undefined);
   return (
-    <div className="grid gap-1.5">
+    <div className="grid gap-1.5" data-slot="new-page-title">
       <Label htmlFor={id}>{NEW_PAGE_WORDS.title}</Label>
       <Input
+        ref={input}
         id={id}
         value={title}
         autoFocus
         autoComplete="off"
         aria-invalid={problem === undefined ? undefined : true}
-        aria-describedby={problem === undefined ? undefined : problemId}
+        aria-describedby={
+          describedBy.length === 0 ? undefined : describedBy.join(" ")
+        }
         onChange={event => onTitle(event.target.value)}
         className="h-9"
       />
@@ -499,66 +376,43 @@ function TitleRow({
           {problem}
         </p>
       )}
+      {children}
     </div>
   );
 }
 
-/** How the page is saved, Cancel, and the button that makes it. */
+/**
+ * Cancel and the button that makes the page, after a note where the page
+ * is published at once: a collection with drafts makes a draft, which the
+ * page editor shows, so only the other case is said.
+ */
 function Footer({
-  reasonId,
   facts,
-  titled,
   busy,
   onCancel,
 }: {
-  reasonId: string;
   facts: NewPageFacts | undefined;
-  titled: boolean;
   busy: boolean;
   onCancel: () => void;
 }): JSX.Element {
   return (
     <div
-      className="-mx-6 -mb-6 mt-1 flex flex-wrap items-center gap-2 border-t border-border px-6 py-3"
+      className="-mx-6 -mb-6 mt-1 flex flex-wrap items-center justify-end gap-2 border-t border-border px-6 py-3"
       data-slot="new-page-footer"
     >
-      <p className="mr-auto text-xs text-muted-foreground">
-        {savedWords(facts)}
+      <p className="mr-auto text-xs text-muted-foreground empty:hidden">
+        {facts === undefined || facts.drafts
+          ? null
+          : NEW_PAGE_WORDS.visibleAtOnce}
       </p>
       <Button type="button" variant="outline" onClick={onCancel}>
         {NEW_PAGE_WORDS.cancel}
       </Button>
-      <Button
-        type="submit"
-        disabled={!titled || busy}
-        aria-describedby={titled ? undefined : reasonId}
-      >
-        {primaryWords(busy, facts?.mayUpdate ?? true)}
+      <Button type="submit" disabled={busy}>
+        {busy ? NEW_PAGE_WORDS.creating : NEW_PAGE_WORDS.createPage}
       </Button>
-      {titled ? null : (
-        <p
-          id={reasonId}
-          className="basis-full text-right text-xs text-muted-foreground"
-        >
-          {NEW_PAGE_WORDS.titleNeeded}
-        </p>
-      )}
     </div>
   );
-}
-
-/** The line saying how the page is saved, once the collection is known. */
-function savedWords(facts: NewPageFacts | undefined): string {
-  if (facts === undefined) return NEW_PAGE_WORDS.loading;
-  return facts.drafts
-    ? NEW_PAGE_WORDS.savedAsDraft
-    : NEW_PAGE_WORDS.visibleAtOnce;
-}
-
-/** The primary button's words: "Create" for an author who may not change the page. */
-function primaryWords(busy: boolean, mayUpdate: boolean): string {
-  if (busy) return NEW_PAGE_WORDS.creating;
-  return mayUpdate ? NEW_PAGE_WORDS.createAndOpen : NEW_PAGE_WORDS.create;
 }
 
 /**

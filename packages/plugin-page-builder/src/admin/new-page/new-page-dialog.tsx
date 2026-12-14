@@ -10,8 +10,7 @@
  *   form for an author who may not change it.
  * - From the builder ({@link useNewPageDialog}): the Pages panel's "New
  *   page", and the page menu's. It makes the page in the collection of the
- *   page on screen, offers "Type" where more than one kind of page opens in
- *   the builder, and first asks about unsaved work on the page on screen.
+ *   page on screen, and first asks about unsaved work on the page on screen.
  *
  * Below 600 px wide it is a full-height sheet from either place.
  *
@@ -149,7 +148,6 @@ export function useNewPageDialog(onScreen: PageOnScreen): NewPageDialogControl {
           {collection === null ? null : (
             <NewPageForm
               collection={collection}
-              offerType
               {...(unsaved === undefined ? {} : { unsaved })}
               onFacts={onFacts}
               onCancel={close}

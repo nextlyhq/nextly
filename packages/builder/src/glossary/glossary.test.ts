@@ -465,6 +465,10 @@ describe("the glossary", () => {
       "Collection templates": ["template"],
       [EDITOR_WORDS.variables]: ["token"],
       [EDITOR_WORDS.add]: ["insert"],
+      "Leave this text out of Google's search snippets": [
+        "nosnippet",
+        "search preview",
+      ],
     });
   });
 });
