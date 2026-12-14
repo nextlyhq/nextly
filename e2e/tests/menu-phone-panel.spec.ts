@@ -217,7 +217,7 @@ const ENGINES: readonly {
   { name: "webkit", type: webkit, launch: {}, tab: "Alt+Tab" },
 ];
 
-/** Each choice of "Show ☰ menu on", and the widths it shows "☰" at. */
+/** Each choice of "Collapse at", and the widths it shows "☰" at. */
 const CHOICES: readonly {
   name: string;
   props: Record<string, unknown>;
@@ -353,7 +353,7 @@ for (const engine of ENGINES) {
       };
 
       for (const choice of CHOICES) {
-        test(`"Show ☰ menu on" ${choice.name}: "☰" or the links at 320, 768 and 1440px`, async () => {
+        test(`"Collapse at" ${choice.name}: "☰" or the links at 320, 768 and 1440px`, async () => {
           for (const width of [320, 768, 1440] as const) {
             const page = await pageWith(pages[choice.name]!, {
               viewport: { width, height: 800 },

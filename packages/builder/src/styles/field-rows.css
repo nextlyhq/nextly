@@ -98,10 +98,11 @@ fieldset.nx-inspector__fields {
   gap: 0.375rem;
 }
 
+/* The panel's other help words, drawn as a row's help line is. */
 .nx-inspector__hint {
-  margin: 0.25rem 0 0;
-  font-size: var(--text-xs);
-  line-height: 1.4;
+  margin: 0;
+  font-size: var(--nx-builder-font-size);
+  line-height: 1.5;
   color: var(--nx-muted-foreground);
 }
 
@@ -450,49 +451,10 @@ label[data-named-above] .nx-style-inspector__field-label-text {
 }
 
 /*
- * Narrow, a style field stacks: its label on a line of its own, then its
- * control with the reset's slot at that line's end. Only below 17rem, near the
- * inspector's narrowest (16rem of fields at its 280px minimum), where a 7.5rem
- * label beside a control leaves the control too little room. Above it, a wide
- * control narrows the label column instead.
+ * A style field keeps its label beside its control at every width the panel
+ * takes: a wide control narrows the label column instead (see above), and
+ * the label never moves above its control because the panel is narrow.
  */
-@container nx-inspector-fields (max-width: 17rem) {
-  .nx-style-inspector .nx-inspector__field {
-    grid-template-columns: minmax(0, 1fr) 1.5rem;
-  }
-
-  .nx-style-inspector .nx-inspector__field > * {
-    grid-column: 1;
-  }
-
-  /* Stacked, the jump follows its control again, across the row. */
-  .nx-style-inspector
-    .nx-inspector__field:has(> [data-action="jump"])
-    > :not(label, [data-action="jump"], .nx-inspector__error) {
-    grid-row: auto;
-  }
-
-  .nx-style-inspector .nx-inspector__field > [data-action="jump"] {
-    grid-row: auto;
-  }
-
-  .nx-style-inspector .nx-inspector__field > label,
-  .nx-style-inspector .nx-inspector__field > .nx-inspector__field-name {
-    grid-column: 1 / -1;
-  }
-
-  .nx-style-inspector
-    .nx-inspector__field
-    > .nx-style-inspector__breakpoint-action[data-action="reset"] {
-    grid-column: 2;
-    grid-row: 2;
-  }
-
-  .nx-style-inspector .nx-inspector__field > [data-action="jump"],
-  .nx-style-inspector .nx-inspector__field > .nx-inspector__error {
-    grid-column: 1 / -1;
-  }
-}
 
 /*
  * A shortcut's choices beside its label (a Button's Size, an Icon's Size):
@@ -602,11 +564,11 @@ label[data-named-above] .nx-style-inspector__field-label-text {
 
 /*
  * The minimum and maximum of one dimension side by side ("Min width · Max
- * width", "Min height · Max height") from a 320px panel (a 18.5rem field
- * column), each with its label above its control; one under the other,
- * as every other row, below that. The section's rows wrap rather than
+ * width", "Min height · Max height") at every width the panel takes, each
+ * with its label above its control: a pair is a row type of its own, which
+ * a narrow panel does not change. The section's rows wrap rather than
  * stack, every row but a pair taking the whole line, so only the pairs
- * change. A row's setting slot draws no box of its own (`display:
+ * sit two to a line. A row's setting slot draws no box of its own (`display:
  * contents`), so the rows laid out are the slots' children. The section is
  * found in `:where`, so the pairs' own rule below outweighs the whole-line
  * one.
@@ -648,62 +610,60 @@ label[data-named-above] .nx-style-inspector__field-label-text {
   min-inline-size: 0;
 }
 
-@container nx-inspector-fields (min-width: 18.5rem) {
-  .nx-inspector__fields
-    > .nx-setting
-    > .nx-style-inspector__property:is(
-      [data-property="minWidth"],
-      [data-property="maxWidth"],
-      [data-property="minHeight"],
-      [data-property="maxHeight"]
-    ) {
-    flex-basis: calc(50% - var(--nx-builder-row-gap) / 2);
-  }
+.nx-inspector__fields
+  > .nx-setting
+  > .nx-style-inspector__property:is(
+    [data-property="minWidth"],
+    [data-property="maxWidth"],
+    [data-property="minHeight"],
+    [data-property="maxHeight"]
+  ) {
+  flex-basis: calc(50% - var(--nx-builder-row-gap) / 2);
+}
 
-  .nx-style-inspector__property:is(
-      [data-property="minWidth"],
-      [data-property="maxWidth"],
-      [data-property="minHeight"],
-      [data-property="maxHeight"]
-    )
-    > .nx-inspector__field {
-    grid-template-columns: minmax(0, 1fr) 1.5rem;
-  }
+.nx-style-inspector__property:is(
+    [data-property="minWidth"],
+    [data-property="maxWidth"],
+    [data-property="minHeight"],
+    [data-property="maxHeight"]
+  )
+  > .nx-inspector__field {
+  grid-template-columns: minmax(0, 1fr) 1.5rem;
+}
 
-  .nx-style-inspector__property:is(
-      [data-property="minWidth"],
-      [data-property="maxWidth"],
-      [data-property="minHeight"],
-      [data-property="maxHeight"]
-    )
-    > .nx-inspector__field
-    > * {
-    grid-column: 1;
-  }
+.nx-style-inspector__property:is(
+    [data-property="minWidth"],
+    [data-property="maxWidth"],
+    [data-property="minHeight"],
+    [data-property="maxHeight"]
+  )
+  > .nx-inspector__field
+  > * {
+  grid-column: 1;
+}
 
-  .nx-style-inspector__property:is(
-      [data-property="minWidth"],
-      [data-property="maxWidth"],
-      [data-property="minHeight"],
-      [data-property="maxHeight"]
-    )
-    > .nx-inspector__field
-    > label {
-    grid-column: 1 / -1;
-    grid-row: 1;
-  }
+.nx-style-inspector__property:is(
+    [data-property="minWidth"],
+    [data-property="maxWidth"],
+    [data-property="minHeight"],
+    [data-property="maxHeight"]
+  )
+  > .nx-inspector__field
+  > label {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
 
-  .nx-style-inspector__property:is(
-      [data-property="minWidth"],
-      [data-property="maxWidth"],
-      [data-property="minHeight"],
-      [data-property="maxHeight"]
-    )
-    > .nx-inspector__field
-    > [data-action="reset"] {
-    grid-column: 2;
-    grid-row: 2;
-  }
+.nx-style-inspector__property:is(
+    [data-property="minWidth"],
+    [data-property="maxWidth"],
+    [data-property="minHeight"],
+    [data-property="maxHeight"]
+  )
+  > .nx-inspector__field
+  > [data-action="reset"] {
+  grid-column: 2;
+  grid-row: 2;
 }
 
 /*

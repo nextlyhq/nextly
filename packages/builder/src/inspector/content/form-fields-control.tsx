@@ -20,7 +20,6 @@ import { FORM_MAX_FIELDS, formFields } from "@nextlyhq/blocks-react";
 import {
   Button,
   Input,
-  Label,
   Select,
   SelectContent,
   SelectItem,
@@ -32,6 +31,7 @@ import { ChevronDown, GripVertical, Trash2, X } from "lucide-react";
 import * as React from "react";
 
 import { useStoredDraft } from "../../store/stored-draft";
+import { FieldRow } from "../field-row";
 
 /** One field as stored, as this control reads and writes it. */
 export interface FormFieldSpec {
@@ -237,17 +237,15 @@ function FieldEditor({
   };
   return (
     <div className="nx-form-fields__editor">
-      <div className="nx-inspector__field">
-        <Label htmlFor={`${id}-label`}>Label</Label>
+      <FieldRow label="Label" htmlFor={`${id}-label`}>
         <DraftInput
           id={`${id}-label`}
           value={field.label ?? ""}
           disabled={disabled}
           onCommit={label => set({ label })}
         />
-      </div>
-      <div className="nx-inspector__field">
-        <Label htmlFor={`${id}-type`}>Field type</Label>
+      </FieldRow>
+      <FieldRow label="Field type" htmlFor={`${id}-type`}>
         <Select
           value={type}
           disabled={disabled}
@@ -272,16 +270,15 @@ function FieldEditor({
             ))}
           </SelectContent>
         </Select>
-      </div>
-      <div className="nx-inspector__field">
-        <Label htmlFor={`${id}-required`}>Required</Label>
+      </FieldRow>
+      <FieldRow label="Required" htmlFor={`${id}-required`}>
         <Switch
           id={`${id}-required`}
           checked={field.required === true}
           disabled={disabled}
           onCheckedChange={required => set({ required: required || undefined })}
         />
-      </div>
+      </FieldRow>
       {CHOICE_TYPES.has(type) ? (
         <OptionsEditor
           id={`${id}-options`}
@@ -295,8 +292,11 @@ function FieldEditor({
           <ChevronDown aria-hidden="true" />
           Advanced
         </summary>
-        <div className="nx-inspector__field nx-inspector__field--stacked">
-          <Label htmlFor={`${id}-name`}>Name sent with the form</Label>
+        <FieldRow
+          type="above"
+          label="Name sent with the form"
+          htmlFor={`${id}-name`}
+        >
           <DraftInput
             id={`${id}-name`}
             value={field.name ?? ""}
@@ -311,7 +311,7 @@ function FieldEditor({
               ? `Sent as ${sentName}.`
               : "Made from the label. Each field's name is its own."}
           </p>
-        </div>
+        </FieldRow>
       </details>
     </div>
   );
