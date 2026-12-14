@@ -96,15 +96,14 @@ export function storagePlace(
 
 /**
  * The variable each storage reads its key from by default, whatever the
- * project's config: Vercel Blob's and UploadThing's own SDKs read these names
- * when the project passes no key. S3 has none: its keys are named by the
+ * project's config: Vercel Blob's own SDK reads this name when the project
+ * passes no key. S3 has none: its keys are named by the
  * project (`AWS_REGION`, `R2_*`, `MINIO_*` and others), so a failure there
  * names no variable rather than one the site may not use. A plugin's own
  * storage names none either.
  */
 const STORAGE_KEY_VARIABLES: Readonly<Record<string, readonly string[]>> = {
   "vercel-blob": ["BLOB_READ_WRITE_TOKEN"],
-  uploadthing: ["UPLOADTHING_TOKEN"],
 };
 
 /** The storage in use, by its type and, where it gives one, its own name. */

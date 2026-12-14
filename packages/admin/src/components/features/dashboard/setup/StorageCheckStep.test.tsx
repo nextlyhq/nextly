@@ -246,16 +246,18 @@ describe("checking image storage", () => {
     );
     unmount();
 
+    // Any storage but Vercel Blob that names a variable, here a plugin's own,
+    // is told the site's environment rather than the Vercel project.
     put.mockResolvedValueOnce({
       item: {
-        check: { ok: false, stage: "write", missing: ["UPLOADTHING_TOKEN"] },
+        check: { ok: false, stage: "write", missing: ["R2_ACCESS_KEY_ID"] },
       },
     });
-    draw({ ...VERCEL_BLOB, storage: "UploadThing" });
+    draw({ ...VERCEL_BLOB, storage: "Cloudflare R2" });
     fireEvent.click(
       within(line()).getByRole("button", { name: "Check: Check image storage" })
     );
-    await waitFor(() => expect(hint()).toBe("UPLOADTHING_TOKEN is not set"));
+    await waitFor(() => expect(hint()).toBe("R2_ACCESS_KEY_ID is not set"));
     expect(line()).toHaveTextContent(
       "Add it to the site's environment variables, then restart or redeploy the site. Its value is never shown here."
     );
