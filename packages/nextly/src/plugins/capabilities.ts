@@ -40,6 +40,7 @@ import {
 import type { PluginDefinition } from "./plugin-context";
 import { resolutionError } from "./resolution-error";
 import { outboundEntry } from "./runtime/address-rules";
+import { isOutboundTimeout, MAX_TIMEOUT_SECONDS } from "./runtime/fetch";
 import { isValidRange, satisfiesRange } from "./semver-range";
 
 /**
@@ -55,7 +56,14 @@ import { isValidRange, satisfiesRange } from "./semver-range";
 const MANIFEST_SHAPE = z.object({
   capabilities: z
     .strictObject({
-      net: z.strictObject({ outbound: z.array(z.string()) }).optional(),
+      // `timeoutSeconds` is judged before the shape (`assertOutboundTimeout`),
+      // so here it needs only to be a known key.
+      net: z
+        .strictObject({
+          outbound: z.array(z.string()),
+          timeoutSeconds: z.number().optional(),
+        })
+        .optional(),
       db: z.strictObject({ rawSql: z.boolean().optional() }).optional(),
       secrets: z.array(z.string().min(1)).optional(),
       auth: z.strictObject({ login: z.boolean().optional() }).optional(),
@@ -159,6 +167,37 @@ function assertOutboundHosts(plugin: PluginDefinition): void {
       );
     }
   }
+}
+
+/**
+ * Refuse an outbound time limit declared without outbound hosts, or one that
+ * is not a whole number of seconds from 1 to 300.
+ *
+ * Run before the shape check, so a limit declared without hosts is refused by
+ * its own name rather than as a missing `outbound`. Only `ctx.fetch` reads the
+ * limit, so without hosts it raises nothing and would read as reach the plugin
+ * does not have. Read through optional chaining, since the shape is not yet
+ * known to be right.
+ */
+function assertOutboundTimeout(plugin: PluginDefinition): void {
+  const declared: unknown = plugin.capabilities?.net?.timeoutSeconds;
+  if (declared === undefined) return;
+  const outbound: unknown = plugin.capabilities?.net?.outbound;
+  if (outbound === undefined) {
+    throw resolutionError(
+      "invalid-outbound-timeout",
+      `Plugin "${plugin.name}" declares capabilities.net.timeoutSeconds without capabilities.net.outbound.`,
+      { plugin: plugin.name, problem: "without-outbound" }
+    );
+  }
+  if (isOutboundTimeout(declared)) return;
+  const shown =
+    typeof declared === "string" ? `"${declared}"` : String(declared);
+  throw resolutionError(
+    "invalid-outbound-timeout",
+    `Plugin "${plugin.name}" declares capabilities.net.timeoutSeconds ${shown}; it must be a whole number of seconds from 1 to ${MAX_TIMEOUT_SECONDS}.`,
+    { plugin: plugin.name, problem: "out-of-range", timeoutSeconds: shown }
+  );
 }
 
 /** Whether an outbound entry is a hostname, optionally with a valid port. */
@@ -357,11 +396,13 @@ function assertSettingsIdentifiers(plugin: PluginDefinition): void {
 }
 
 /**
- * Check every plugin's own manifest: its shape (schema version included), the
- * hosts it names, the secrets it lists, and its settings identifiers.
+ * Check every plugin's own manifest: its outbound time limit, its shape
+ * (schema version included), the hosts it names, the secrets it lists, and
+ * its settings identifiers.
  */
 export function validateCapabilities(all: PluginDefinition[]): void {
   for (const plugin of plugins(all)) {
+    assertOutboundTimeout(plugin);
     assertManifestShape(plugin);
     assertOutboundHosts(plugin);
     assertSecretPaths(plugin);

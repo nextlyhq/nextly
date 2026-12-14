@@ -82,6 +82,54 @@ describe("validateCapabilities", () => {
     }
   );
 
+  it.each<[unknown, string]>([
+    [301, "past the 300-second ceiling"],
+    [0, "zero"],
+    [-5, "negative"],
+    [1.5, "not a whole number"],
+    [Number.NaN, "not a number at all"],
+    ["60", "a string"],
+  ])("refuses the outbound time limit %s (%s)", timeoutSeconds => {
+    expect(
+      reasonOf(() =>
+        validateCapabilities([
+          plugin({
+            capabilities: {
+              net: { outbound: ["api.example.com"], timeoutSeconds },
+            },
+          } as never),
+        ])
+      )
+    ).toBe("invalid-outbound-timeout");
+  });
+
+  it.each([[1], [120], [300]])(
+    "accepts the outbound time limit %s",
+    timeoutSeconds => {
+      expect(() =>
+        validateCapabilities([
+          plugin({
+            capabilities: {
+              net: { outbound: ["api.example.com"], timeoutSeconds },
+            },
+          }),
+        ])
+      ).not.toThrow();
+    }
+  );
+
+  it("refuses an outbound time limit declared without outbound hosts", () => {
+    // A limit only `ctx.fetch` reads, on a plugin given no `ctx.fetch`, would
+    // read as a reach the plugin does not have.
+    expect(
+      reasonOf(() =>
+        validateCapabilities([
+          plugin({ capabilities: { net: { timeoutSeconds: 120 } } } as never),
+        ])
+      )
+    ).toBe("invalid-outbound-timeout");
+  });
+
   it("refuses a nested secret path whose LAST segment does not exist", () => {
     // Checking only the head accepted this: `providers` exists, so the typo
     // passed and `mapSecrets` then matched nothing — the real `clientSecret`

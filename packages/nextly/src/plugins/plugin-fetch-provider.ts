@@ -17,7 +17,11 @@ import {
   withoutUserinfo,
   type PrivateHostEntry,
 } from "./runtime/address-rules";
-import { createPluginFetch, type ResolvedAddress } from "./runtime/fetch";
+import {
+  createPluginFetch,
+  isOutboundTimeout,
+  type ResolvedAddress,
+} from "./runtime/fetch";
 import { sendVetted } from "./runtime/transport";
 
 /** Resolver errors that mean the name has no address, not that asking failed. */
@@ -97,6 +101,27 @@ function parsedPrivateHosts(
 }
 
 /**
+ * The time limit the plugin's manifest declares, in seconds, or undefined for
+ * the default.
+ *
+ * Checked at start (`validateCapabilities`), and checked again here by the
+ * same rule, so a definition that reaches this point by another path is held
+ * to the same bound rather than trusted with any wait it names.
+ */
+function declaredTimeoutSeconds(plugin: PluginDefinition): number | undefined {
+  const declared: unknown = plugin.capabilities?.net?.timeoutSeconds;
+  if (declared === undefined) return undefined;
+  if (isOutboundTimeout(declared)) return declared;
+  throw NextlyError.forbidden({
+    logContext: {
+      reason: "outbound-timeout-invalid",
+      plugin: plugin.name,
+      timeoutSeconds: declared,
+    },
+  });
+}
+
+/**
  * The fetch this plugin gets, or undefined when it has nothing to reach.
  *
  * `privateHosts` are the site owner's entries for this plugin
@@ -126,5 +151,6 @@ export function createPluginFetchFor(
     // every other rule here exists to close.
     allowLoopback: loopbackAllowed(),
     userAgent: `nextly-plugin/${plugin.name}`,
+    timeoutSeconds: declaredTimeoutSeconds(plugin),
   });
 }

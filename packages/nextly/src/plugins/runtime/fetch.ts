@@ -47,8 +47,31 @@ const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 3;
 /** A response body larger than this is refused rather than buffered. */
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
-/** How long one request may take, redirects included. */
-const TIMEOUT_MS = 30_000;
+/**
+ * How long one request may take, redirects included, when the manifest
+ * declares no `capabilities.net.timeoutSeconds`.
+ */
+export const DEFAULT_TIMEOUT_SECONDS = 30;
+/**
+ * The longest limit a manifest may declare. A request held this long holds a
+ * worker for as long, so a reviewer reading the manifest can count on a bound
+ * rather than on whatever the plugin chose.
+ */
+export const MAX_TIMEOUT_SECONDS = 300;
+
+/**
+ * Whether `value` is a limit a manifest may declare: a whole number of seconds
+ * from 1 to {@link MAX_TIMEOUT_SECONDS}. The one reading of the rule, which
+ * the start's manifest check and the provider building `ctx.fetch` both ask.
+ */
+export function isOutboundTimeout(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 1 &&
+    value <= MAX_TIMEOUT_SECONDS
+  );
+}
 /**
  * Request headers that do not survive a hop to another origin.
  *
@@ -128,6 +151,12 @@ export interface PluginFetchDeps {
    * which plugin is calling is what an operator on the other end needs.
    */
   userAgent?: string;
+  /**
+   * How long one request may take, redirects included, in seconds: the
+   * manifest's `capabilities.net.timeoutSeconds`, or
+   * {@link DEFAULT_TIMEOUT_SECONDS} when it declares none.
+   */
+  timeoutSeconds?: number;
 }
 
 /**
@@ -477,9 +506,10 @@ export function createPluginFetch(
     const redirectMode = merged.redirect ?? "follow";
     let remaining = MAX_REDIRECTS;
     // Fixed BEFORE the loop, so every hop spends the same budget. Set inside,
-    // each redirect would start a fresh thirty seconds and a chain of them
-    // could hold a worker far past the bound this constant states.
-    const deadlineAt = Date.now() + TIMEOUT_MS;
+    // each redirect would start a fresh budget and a chain of them could hold
+    // a worker far past the limit the manifest states.
+    const timeoutSeconds = deps.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS;
+    const deadlineAt = Date.now() + timeoutSeconds * 1000;
     // The request as it stands for THIS hop. A redirect may change it: the
     // original was replayed unchanged to every target, so an OAuth form or a
     // binary credential posted to one allowed host was re-sent verbatim to

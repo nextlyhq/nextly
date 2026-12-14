@@ -25,6 +25,7 @@ import type { PluginDefinition } from "./plugin-context";
 import { collectPrincipalKinds } from "./principals/registry";
 import { resolvePlugins } from "./resolve";
 import { collectPluginRoutes } from "./routes/collect-routes";
+import { DEFAULT_TIMEOUT_SECONDS } from "./runtime/fetch";
 
 /** A read-only, introspectable summary of one registered plugin. */
 export interface PluginInfo {
@@ -63,6 +64,12 @@ export interface PluginInfo {
   manifest: {
     /** Hosts `ctx.fetch` may reach; empty when it has no `ctx.fetch`. */
     outbound: string[];
+    /**
+     * How long one `ctx.fetch` request may take, in seconds, redirects
+     * included: the declared limit, or the default. Absent when the plugin
+     * declares no `capabilities.net`, so has no `ctx.fetch` to limit.
+     */
+    timeoutSeconds?: number;
     rawSql: boolean;
     /** Whether it may finish logins, signing in an account it names. */
     completesLogins: boolean;
@@ -82,6 +89,12 @@ export function manifestSummary(
   const capabilities = plugin.capabilities ?? {};
   return {
     outbound: capabilities.net?.outbound ?? [],
+    // Beside the hosts, because a raised limit is reach too: how long the
+    // plugin may hold a request open to them.
+    timeoutSeconds:
+      capabilities.net === undefined
+        ? undefined
+        : (capabilities.net.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS),
     rawSql: capabilities.db?.rawSql === true,
     // The consent's own login-capable predicate: a determineUser hook makes
     // the plugin a login finisher too, and `nextly plugins info` must show

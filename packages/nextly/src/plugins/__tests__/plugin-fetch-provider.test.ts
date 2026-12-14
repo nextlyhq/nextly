@@ -218,3 +218,45 @@ describe("the site owner's private hosts", () => {
     );
   });
 });
+
+describe("the time limit the manifest declares", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** A plugin calling api.example.com, with `net` extended by `extra`. */
+  function timed(extra: Record<string, unknown>): PluginDefinition {
+    return {
+      ...plugin(),
+      capabilities: { net: { outbound: ["api.example.com"], ...extra } },
+    } as PluginDefinition;
+  }
+
+  /** The deadline the transport was handed, in ms from the frozen clock. */
+  async function sentDeadline(definition: PluginDefinition): Promise<number> {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-15T00:00:00Z"));
+    lookup.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
+    await createPluginFetchFor(definition)!("https://api.example.com/x");
+    const [args] = sendVetted.mock.calls[0] as unknown as [
+      { deadlineAt: number },
+    ];
+    return args.deadlineAt - Date.now();
+  }
+
+  it("is 30 seconds when the manifest declares none", async () => {
+    expect(await sentDeadline(plugin(["api.example.com"]))).toBe(30_000);
+  });
+
+  it("is the declared number of seconds", async () => {
+    expect(await sentDeadline(timed({ timeoutSeconds: 120 }))).toBe(120_000);
+  });
+
+  it("is refused when it is out of bounds, however the manifest arrived", () => {
+    // The start refuses this first; a definition reaching ctx.fetch by
+    // another path is held to the same bound rather than trusted.
+    expect(() =>
+      createPluginFetchFor(timed({ timeoutSeconds: 3_600 }))
+    ).toThrow(NextlyError);
+  });
+});
