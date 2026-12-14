@@ -1,0 +1,24 @@
+---
+title: PHONE_SIGN_IN_OFF
+description: "The site's configuration turns phone sign-in off (`agents.phoneSignIn` is `false`)."
+---
+
+## Cause
+
+The site's configuration turns phone sign-in off (`agents.phoneSignIn` is `false`).
+
+The site's configuration sets `agents: { phoneSignIn: false }`, so the site refuses a phone sign-in, including one started before the setting changed.
+
+## Fix
+
+- Sign in through the browser: run `nextly login` without `--device` on a machine where a browser can open.
+- Or ask the site's developers to remove `phoneSignIn: false` from the `agents` block of its configuration.
+
+## Example
+
+```text
+✗ https://example.com does not allow phone sign-in.
+  Why:  The site's configuration turns phone sign-in off.
+  Next: Sign in through the browser instead: run `nextly login` without `--device` on a machine with a browser.
+  Docs: https://nextlyhq.com/docs/cli/errors/phone-sign-in-off  (PHONE_SIGN_IN_OFF)
+```

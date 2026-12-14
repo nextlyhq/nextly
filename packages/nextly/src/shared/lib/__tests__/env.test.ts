@@ -68,3 +68,28 @@ describe("the production NEXTLY_SECRET check", () => {
     ).not.toThrow();
   });
 });
+
+// A site works on whatever address it is served on, so production starts
+// without a fixed one. Outbound links resolve it per request instead, and
+// refuse with the setting to add when the request's address is not the
+// site's own (see `get-base-url`).
+describe("the production app address", () => {
+  const production = {
+    NODE_ENV: "production",
+    DB_DIALECT: "sqlite",
+    SQLITE_PATH: "./tmp.db",
+    NEXTLY_SECRET: "s".repeat(32),
+  };
+
+  it("is not required to start", () => {
+    expect(() => validateEnvObject(production)).not.toThrow();
+  });
+
+  it("is still checked as an address when set", () => {
+    // The control: the field is still validated, so the case above passes
+    // because the requirement went, not because the field stopped being read.
+    expect(() =>
+      validateEnvObject({ ...production, NEXT_PUBLIC_APP_URL: "not a url" })
+    ).toThrow();
+  });
+});

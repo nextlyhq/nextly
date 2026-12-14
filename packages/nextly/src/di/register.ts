@@ -69,7 +69,9 @@ import {
   aiPluginsForStart,
   aiQuietNotice,
   aiQuietPlugins,
+  recordAIQuietPlugins,
   type AILockSources,
+  type AIQuiet,
 } from "../domains/ai/ai-switch";
 import { resealPrincipalDigestKeyAtBoot } from "../domains/audit/erase-principal";
 import type { ResolvedAuditRetentionConfig } from "../domains/audit/retention-config";
@@ -251,6 +253,7 @@ import {
   recordStartedAITasks,
   type RegisteredAITask,
 } from "../plugins/ai-tasks/registry";
+import { subscribeArchiveRebuilds } from "../plugins/archive/rebuild-on-import";
 import {
   forgetCapabilityProviders,
   recordCapabilityProviders,
@@ -396,6 +399,7 @@ import type {
   AdminConfig,
   AuthConfig,
   NextlyConfig,
+  SanitizedAgentsConfig,
   SanitizedRateLimitingConfig,
 } from "../shared/types/config";
 import { DEFAULT_DB_CONFIG } from "../shared/types/config";
@@ -647,6 +651,14 @@ export interface NextlyServiceConfig {
 
   /** Security configuration (headers, CORS, uploads, sanitization). */
   security?: SecurityConfig;
+
+  /**
+   * How the command line and agents may reach this site, with defaults
+   * applied: read by the command line's sign-in routes.
+   *
+   * @experimental
+   */
+  agents?: SanitizedAgentsConfig;
 
   /**
    * Rate limiting, with defaults applied.
@@ -1090,6 +1102,7 @@ async function registerServicesOnce(
     pluginGrants,
     leftAlone,
     aiLock,
+    aiQuiet,
   } = await resolveBootConfig(config);
   const {
     unresolvedRelations,
@@ -1739,6 +1752,9 @@ async function registerServicesOnce(
     globalForReg.__nextly_pluginTeardown.map(entry => entry.plugin),
     { ai: transformedConfig.ai, aiLock }
   );
+  // Beside the lock, the plugins this start kept quiet for it, so the AI
+  // status names them for the rest of the boot without judging them again.
+  recordAIQuietPlugins(aiQuiet);
   // The AI tasks the same started plugins declare, recorded for the AI
   // contract from what the start checked before any database work: a plugin
   // that did not start declares none, and nothing its `init` changed since is
@@ -1849,6 +1865,8 @@ interface ResolvedBootConfig {
   leftAlone: LeftAloneExtend[];
   /** The AI lock's sources, copied before any plugin's `setup` ran. */
   aiLock: AILockSources;
+  /** The plugins the lock keeps quiet, as `resolveBootPlugins` judged them. */
+  aiQuiet: AIQuiet;
 }
 
 /**
@@ -1868,6 +1886,7 @@ async function resolveBootConfig(
     config: transformedSetupConfig,
     grants: pluginGrants,
     aiLock,
+    aiQuiet,
   } = await resolveBootPlugins(config);
   const transformedPlugins = transformedSetupConfig.plugins ?? [];
 
@@ -1907,6 +1926,7 @@ async function resolveBootConfig(
     pluginGrants,
     leftAlone,
     aiLock,
+    aiQuiet,
   };
 }
 
@@ -3950,6 +3970,11 @@ export async function resolveBootPlugins(config: NextlyServiceConfig): Promise<{
    * was judged by.
    */
   aiLock: AILockSources;
+  /**
+   * The plugins the final list keeps quiet for the lock, judged once here
+   * and recorded beside the lock, so the AI status names them as they were.
+   */
+  aiQuiet: AIQuiet;
 }> {
   // ----------------------------------------
   // Layer 0a: Resolve Plugins (validate + order)
@@ -4080,12 +4105,20 @@ export async function resolveBootPlugins(config: NextlyServiceConfig): Promise<{
       privateHosts.line
     );
   }
+  // Who the final list keeps quiet, judged as the AI notice above judges
+  // it, so the record the boot keeps names the same plugins the notice names.
+  const aiQuiet = aiQuietPlugins(
+    transformed.config.plugins,
+    aiLock,
+    quietBeforeSetup
+  );
   // The boot's own consent, in place of the one it was handed: every plugin
   // context reads `config.pluginConsent`, and it must be this snapshot.
   return {
     ...transformed,
     config: { ...transformed.config, pluginConsent },
     aiLock,
+    aiQuiet,
   };
 }
 
@@ -6151,6 +6184,14 @@ async function initializePlugins(
   // Before the early return: a boot with no plugin left must not keep an
   // earlier boot's proxy handlers answering requests.
   clearProxyHandlers();
+  // HMR/re-registration safety (B2): drop every plugin's prior event/hook
+  // subscriptions before plugins re-subscribe in init(), so the globalThis
+  // EventBus + HookRegistry never accumulate duplicates across module
+  // re-evaluation. Mirrors the route registry's clear-and-rebuild below. Core
+  // (non-plugin) subscriptions are untracked and untouched. Also before the
+  // early return: a plugin removed from the config, the last one, would
+  // otherwise keep its handlers, run with the context of a plugin that is gone.
+  clearPluginSubscriptions();
   if (plugins.length === 0) return [];
 
   const collectedRoutes = contributions.routes;
@@ -6296,12 +6337,6 @@ async function initializePlugins(
     buildAuthRouterDeps(getService as (name: string) => unknown)
   );
 
-  // HMR/re-registration safety (B2): drop every plugin's prior event/hook
-  // subscriptions before plugins re-subscribe in init(), so the globalThis
-  // EventBus + HookRegistry never accumulate duplicates across module
-  // re-evaluation. Mirrors the route registry's clear-and-rebuild below. Core
-  // (non-plugin) subscriptions are untracked and untouched.
-  clearPluginSubscriptions();
   // Re-register plugin services from scratch each boot (D64) — same
   // clear-and-rebuild posture as subscriptions/routes, so HMR never leaks stale
   // service instances.
@@ -6496,6 +6531,13 @@ async function initializePlugins(
       version: plugin.version,
     });
   }
+
+  // The started plugins' archive `rebuild`s, subscribed to the event a data
+  // run's end announces, recorded with the plugins' subscriptions, which the
+  // next start, a shutdown or a rollback drops (`clearPluginSubscriptions`):
+  // an import or restore writes entries without the hooks a plugin keeps its
+  // own bookkeeping in, finished or cancelled part-way alike.
+  subscribeArchiveRebuilds(plugins, name => contexts.get(name));
 
   // Register contributed routes into the global registry (D25). Rebuilt every
   // boot (cleared first) so HMR / re-registration never accumulates. Each route
@@ -6730,6 +6772,10 @@ async function releaseServices(opts: {
     // The proxy handlers close over the released plugins' contexts, so they
     // go with them; the Proxy stands aside until a start registers new ones.
     clearProxyHandlers();
+    // So do the plugins' subscriptions, at shutdown and in a failed start's
+    // rollback alike: the bus outlives the registration, and a handler left
+    // on it would run with the context of a plugin that is destroyed.
+    clearPluginSubscriptions();
     // The recording policy is a process-global registry, so it must be cleared
     // with the container — otherwise a later instance where a slug is only
     // DB/Builder-backed inherits a prior instance's stale opt-out and silently

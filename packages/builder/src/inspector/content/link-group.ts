@@ -217,6 +217,22 @@ export function typedAddress(typed: string): string | undefined {
 }
 
 /**
+ * Keep the address `typed` holds as the picker closes with nothing chosen:
+ * picked, where it is an address by its shape (`typedAddress`) and not the
+ * link already stored. Words are a search, and keep nothing.
+ */
+export function keepTyped(
+  typed: string,
+  value: LinkValue,
+  onPick: (pick: LinkPick) => void
+): void {
+  const href = typedAddress(typed);
+  if (href === undefined) return;
+  if (value.kind === "address" && value.href === href) return;
+  onPick({ kind: "address", href });
+}
+
+/**
  * The `rel` flags offered as checkboxes under "Tell search engines", in the
  * order they are listed: nofollow first, as the one most asked for. Each
  * says what it tells them, with the line under it; the stored token stays

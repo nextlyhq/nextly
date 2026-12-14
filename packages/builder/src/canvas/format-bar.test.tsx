@@ -240,6 +240,7 @@ describe("a link", () => {
 
   it("takes a link off with Remove link", () => {
     const { session } = serve();
+    drawBar();
     act(() => {
       formatBar.selected({
         collapsed: false,
@@ -249,7 +250,6 @@ describe("a link", () => {
       });
       formatBar.setLinking(true);
     });
-    drawBar();
     expect(
       (
         screen.getByRole("textbox", {
@@ -457,6 +457,38 @@ describe("the store", () => {
     expect(store.get().target?.element).toBe(second);
     store.close(second);
     expect(store.get().target).toBeNull();
+  });
+
+  it("opens the address field and the choices only while the text controls are drawn, and closes them when they go", () => {
+    const store = createFormatBarStore();
+    const element = document.createElement("p");
+    store.open({
+      element,
+      session: {
+        format: vi.fn(),
+        link: vi.fn(),
+        focus: vi.fn(),
+        selection: vi.fn(),
+      },
+      actions: TEXT_FORMAT_ACTIONS,
+      finish: vi.fn(),
+    });
+    store.setLinking(true);
+    store.setTurning(true);
+    expect([store.get().linking, store.get().turning]).toEqual([false, false]);
+
+    const first = store.drawn(element);
+    const second = store.drawn(element);
+    store.setLinking(true);
+    expect(store.get().linking).toBe(true);
+    // One of two surfaces gone: the field stays open in the other.
+    first();
+    first();
+    expect(store.get().linking).toBe(true);
+    second();
+    expect(store.get().linking).toBe(false);
+    store.setLinking(true);
+    expect(store.get().linking).toBe(false);
   });
 });
 

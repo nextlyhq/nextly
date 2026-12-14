@@ -64,24 +64,46 @@ describe("the block toolbar's place while text is edited", () => {
     expect(placed(anyway, block, words).place).toEqual(anyway);
   });
 
-  it("goes just above the words, never below them, where a pinned place would cover them", () => {
-    const block = { x: 0, y: -400, width: 1000, height: 2000 };
-    const words = { x: 40, y: 20, width: 80, height: 20 };
-    const anyway: BarPlacement = { x: 0, y: 6, side: "pinned" };
-    const { place, box } = placed(anyway, block, words, {
-      top: -100,
-      bottom: 900,
-    });
-    expect(place).toEqual({ x: 0, y: -18, side: "inside" });
+  it("goes just above the words, never below them, where its place inside the block would cover them", () => {
+    // A tall block whose top is just on screen, too near the screen's top
+    // for the toolbar above it, with the words selected on its second line.
+    const block = { x: 0, y: 20, width: 1000, height: 2000 };
+    const words = { x: 40, y: 40, width: 80, height: 20 };
+    const anyway: BarPlacement = { x: 4, y: 24, side: "inside" };
+    const { place, box } = placed(anyway, block, words);
+    expect(place).toEqual({ x: 4, y: 2, side: "inside" });
+    expect(box.y).toBeGreaterThanOrEqual(SCREEN.top);
     expect(box.y + box.height).toBeLessThanOrEqual(words.y);
   });
 
-  it("goes below the block, off screen, where every place on screen covers the words", () => {
+  it("is pinned to the screen's foot over a tall block whose first line is edited at the screen's top", () => {
+    // A long Rich text, the page's first block, taller than the screen: no
+    // room above it, below it is off screen, and inside its corner or just
+    // above the words would cover them or leave the screen.
+    const block = { x: 0, y: 0, width: 1000, height: 2000 };
+    const words = { x: 40, y: 8, width: 80, height: 20 };
+    const anyway: BarPlacement = { x: 4, y: 4, side: "inside" };
+    const { place, box } = placed(anyway, block, words);
+    expect(place).toEqual({ x: 4, y: 862, side: "pinned" });
+    expect(box.y + box.height).toBeLessThanOrEqual(SCREEN.bottom);
+    expect(overlaps(box, words)).toBe(false);
+  });
+
+  it("is pinned to the screen's foot when its pinned place at the top covers the words", () => {
     const block = { x: 0, y: -400, width: 1000, height: 2000 };
     const words = { x: 40, y: 10, width: 80, height: 20 };
     const anyway: BarPlacement = { x: 0, y: 6, side: "pinned" };
     const { place, box } = placed(anyway, block, words);
-    expect(place).toEqual({ x: 0, y: 1606, side: "below" });
+    expect(place).toEqual({ x: 0, y: 862, side: "pinned" });
     expect(overlaps(box, words)).toBe(false);
+  });
+
+  it("stays on screen, at the foot, where words selected from the top fill it", () => {
+    const block = { x: 0, y: 0, width: 1000, height: 2000 };
+    const words = { x: 0, y: 8, width: 1000, height: 1500 };
+    const anyway: BarPlacement = { x: 4, y: 4, side: "inside" };
+    const { place, box } = placed(anyway, block, words);
+    expect(place).toEqual({ x: 4, y: 862, side: "pinned" });
+    expect(box.y + box.height).toBeLessThanOrEqual(SCREEN.bottom);
   });
 });

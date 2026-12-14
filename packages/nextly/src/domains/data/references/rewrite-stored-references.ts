@@ -7,7 +7,9 @@
  * id, this is the pass that points them at the new ones. So the ids the map
  * moves are ones this site does not hold: the rewrite reads every stored row,
  * and a moved id the site held itself would take the site's own links to that
- * item with it. A map moving one is refused before anything is read.
+ * item with it. A map moving one is refused before anything is read, and so
+ * is a map moving an id in a collection the site doesn't have, which can't be
+ * asked, or an address one of the site's own media items is served at.
  *
  * A reference is stored in these places, and this reads each one:
  *
@@ -93,13 +95,16 @@ import { VERSION_PINS_TABLE, versionPinKey } from "../../versions/version-pins";
 import { workingDraftKey } from "../../versions/working-draft-key";
 
 import {
+  addressReferenceOf,
   rewriteContentReferences,
   type ReferenceWalkContext,
 } from "./content-references";
 import type { PluginReferenceShapes } from "./plugin-reference-shapes";
 import {
+  addressMovedOnward,
   mappedId,
   mappedIdInAnyCollection,
+  mappedReference,
   MEDIA_COLLECTION,
   movesAddress,
   type ReferenceMap,
@@ -722,17 +727,45 @@ function pageSizeOf(deps: RewriteStoredReferencesDeps): number {
   });
 }
 
-/** The table media items are stored in. */
+/** The table media items are stored in, and the column of each one's address. */
 const MEDIA_TABLE = "media";
+const MEDIA_ADDRESS_COLUMN = "url";
 
 /** The built-in table of users, which a relationship to users points into. */
 const USERS_COLLECTION = "users";
 
 /**
+ * A row of `table` whose `column` holds one of `values`, read with its id, or
+ * `undefined` when none does. Asked a parameter limit's worth of values at a
+ * time, so ids and addresses alike are looked up by this one query.
+ */
+async function firstHeld(
+  pass: Pass,
+  table: string,
+  column: string,
+  values: readonly string[]
+): Promise<Row | undefined> {
+  const perQuery = Math.max(1, pass.deps.maxParamsPerQuery - 1);
+  for (let at = 0; at < values.length; at += perQuery) {
+    const held = await pass.deps.db.select<Row>(table, {
+      columns: [...new Set(["id", column])],
+      where: {
+        and: [{ column, op: "IN", value: values.slice(at, at + perQuery) }],
+      },
+      limit: 1,
+    });
+    if (held.length > 0) return held[0];
+  }
+  return undefined;
+}
+
+/**
  * Refuses, changing nothing, a map that moves an id the site holds itself, in
- * a collection or the media library: every stored link to that item, the
- * site's own among them, would be pointed at the new one. Asked a parameter
- * limit's worth of ids at a time.
+ * a collection, the users' table or the media library: every stored link to
+ * that item, the site's own among them, would be pointed at the new one. A
+ * collection the site doesn't have has no table to ask, so a map moving an id
+ * in one is refused rather than trusted; one keeping every id there as it is
+ * moves nothing, and goes ahead.
  */
 async function assertMovedIdsAreNotHeld(pass: Pass): Promise<void> {
   const tables = new Map<string, string>([
@@ -740,31 +773,28 @@ async function assertMovedIdsAreNotHeld(pass: Pass): Promise<void> {
     ...pass.deps.site.collections.map(c => [c.slug, c.table] as const),
     [MEDIA_COLLECTION, MEDIA_TABLE],
   ]);
-  const perQuery = Math.max(1, pass.deps.maxParamsPerQuery - 1);
   for (const [collection, moves] of pass.map.ids ?? []) {
-    const table = tables.get(collection);
-    if (table === undefined) continue;
     const moved = [...moves.keys()].filter(
       id => mappedId(pass.map, collection, id) !== undefined
     );
-    for (let at = 0; at < moved.length; at += perQuery) {
-      const held = await pass.deps.db.select<Row>(table, {
-        columns: ["id"],
-        where: {
-          and: [
-            { column: "id", op: "IN", value: moved.slice(at, at + perQuery) },
-          ],
-        },
-        limit: 1,
+    if (moved.length === 0) continue;
+    const table = tables.get(collection);
+    if (table === undefined) {
+      throw NextlyError.conflict({
+        reason: "state",
+        message:
+          "These references can't be rewritten: the import moves ids in a collection this site doesn't have.",
+        logContext: { collection, id: moved[0] },
       });
-      if (held.length > 0) {
-        throw NextlyError.conflict({
-          reason: "state",
-          message:
-            "These references can't be rewritten: an id the import moves still belongs to an item on this site, whose own links would move with it.",
-          logContext: { collection, id: String(held[0].id) },
-        });
-      }
+    }
+    const held = await firstHeld(pass, table, "id", moved);
+    if (held !== undefined) {
+      throw NextlyError.conflict({
+        reason: "state",
+        message:
+          "These references can't be rewritten: an id the import moves still belongs to an item on this site, whose own links would move with it.",
+        logContext: { collection, id: String(held.id) },
+      });
     }
   }
 }
@@ -778,40 +808,101 @@ async function assertMovedAddressesAreNotHeld(pass: Pass): Promise<void> {
   const moved = [...(pass.map.addresses?.keys() ?? [])].filter(url =>
     movesAddress(pass.map, url)
   );
-  const perQuery = Math.max(1, pass.deps.maxParamsPerQuery - 1);
-  for (let at = 0; at < moved.length; at += perQuery) {
-    const held = await pass.deps.db.select<Row>(MEDIA_TABLE, {
-      columns: ["id", "url"],
+  const held = await firstHeld(pass, MEDIA_TABLE, MEDIA_ADDRESS_COLUMN, moved);
+  if (held !== undefined) refuseHeldAddress(String(held.id));
+  await assertLooselyMovedAddressesAreNotHeld(pass);
+}
+
+/** Refuse a map that moves an address a media item on this site holds. */
+function refuseHeldAddress(id: string): never {
+  throw NextlyError.conflict({
+    reason: "state",
+    message:
+      "These references can't be rewritten: an address the import moves still belongs to a media item on this site, whose own links would move with it.",
+    logContext: { id },
+  });
+}
+
+/** How many of this site's media records one read of the loose check asks. */
+const LOOSE_PAGE = 100;
+
+/**
+ * The patterns that find every media record whose address the map moves
+ * other than by naming it exactly (`mappedReference`): each one on a site
+ * the map moves, and each one with a query or a fragment, which moves as
+ * the address before it does when the map names that (`/a.svg?download=1`).
+ */
+function looselyMovedPatterns(map: ReferenceMap): string[] {
+  const patterns = [...(map.origins?.keys() ?? [])].map(origin => `${origin}%`);
+  if ((map.addresses?.size ?? 0) > 0) patterns.push("%?%", "%#%");
+  return patterns;
+}
+
+/**
+ * Refuses, before anything is read for the rewrite, a map that moves one of
+ * this site's own media records' addresses other than by naming it exactly:
+ * one on a site the map moves, or one with a query or a fragment after an
+ * address the map names. The record would stay where it is while every link
+ * to it moved where no file was put. Read by those patterns a page at a
+ * time, each row then asked whether the map moves its address, as the
+ * rewrite would (`mappedReference`), so a pattern the database matches
+ * loosely (a `_`, a case) decides nothing alone.
+ */
+async function assertLooselyMovedAddressesAreNotHeld(
+  pass: Pass
+): Promise<void> {
+  const patterns = looselyMovedPatterns(pass.map);
+  if (patterns.length === 0) return;
+  for (let offset = 0; ; offset += LOOSE_PAGE) {
+    const rows = await pass.deps.db.select<Row>(MEDIA_TABLE, {
+      columns: ["id", MEDIA_ADDRESS_COLUMN],
       where: {
-        and: [
-          { column: "url", op: "IN", value: moved.slice(at, at + perQuery) },
-        ],
+        or: patterns.map(value => ({
+          column: MEDIA_ADDRESS_COLUMN,
+          op: "LIKE" as const,
+          value,
+        })),
       },
-      limit: 1,
+      orderBy: [{ column: "id", direction: "asc" }],
+      limit: LOOSE_PAGE,
+      offset,
     });
-    if (held.length > 0) {
-      throw NextlyError.conflict({
-        reason: "state",
-        message:
-          "These references can't be rewritten: an address the import moves still belongs to a media item on this site, whose own links would move with it.",
-        logContext: { id: String(held[0].id) },
-      });
-    }
+    const held = rows.find(row => {
+      const url = row[MEDIA_ADDRESS_COLUMN];
+      return (
+        typeof url === "string" && storedForAddress(pass.map, url) !== undefined
+      );
+    });
+    if (held !== undefined) refuseHeldAddress(String(held.id));
+    if (rows.length < LOOSE_PAGE) break;
   }
+}
+
+/**
+ * What the rewrite stores for a stored address, or `undefined` to keep it:
+ * the question the walk asks of every address (`addressReferenceOf`,
+ * `mappedReference`), asked here by the checks of what the rewrite would
+ * move.
+ */
+function storedForAddress(map: ReferenceMap, url: string): string | undefined {
+  return mappedReference(map, addressReferenceOf(url, ""));
 }
 
 /**
  * Refuses, changing nothing, a map that moves an id or an address on to one
  * it moves again: one pass would store the middle value and a second the
  * last, so a rewrite run again would not store what it stored the first time.
- * A map keeping a value as it is moves nothing on.
+ * An address is asked as the rewrite asks it (`storedForAddress`), so one it
+ * moves by the address before its query or fragment, or by a site it moves,
+ * is judged by where it really goes (`addressMovedOnward`). A map keeping a
+ * value as it is moves nothing on.
  */
 function assertMapIsOneStep(map: ReferenceMap): void {
   for (const [collection, moves] of map.ids ?? []) {
     const again = movedOnward(moves);
     if (again !== undefined) refuseOnwardMove({ collection, id: again });
   }
-  const again = movedOnward(map.addresses ?? new Map());
+  const again = addressMovedOnward(map, url => storedForAddress(map, url));
   if (again !== undefined) refuseOnwardMove({ url: again });
 }
 

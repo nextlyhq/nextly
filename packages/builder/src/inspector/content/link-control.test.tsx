@@ -564,6 +564,17 @@ describe("the link's popup, which keeps what is typed however it closes", () => 
     expect(written(editor)).toEqual({ href: "https://example.com" });
   });
 
+  it("writes nothing when a stored address is opened and left untouched, even one it would spell otherwise", async () => {
+    // A bare domain stored before addresses were completed: opening the
+    // popup and leaving it must not rewrite it as "https://example.com".
+    const editor = mount("acme/heading", { href: "example.com" }, undefined);
+    await openAndSettle();
+    act(() => {
+      fireEvent.pointerDown(document.body);
+    });
+    expect(editor.apply).not.toHaveBeenCalled();
+  });
+
   it("writes nothing for words left in the search: a search, not an address", async () => {
     const editor = mount(
       "acme/heading",

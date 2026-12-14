@@ -352,9 +352,7 @@ function useInFieldTag(
   // None on a side of the box, which has no room for one.
   if (shown) last.current = words;
   else if (compact || !typing) last.current = undefined;
-  return shown
-    ? { words, held: false }
-    : { words: last.current, held: true };
+  return shown ? { words, held: false } : { words: last.current, held: true };
 }
 
 /**
@@ -397,9 +395,7 @@ function PxReading({
 }): React.JSX.Element | null {
   const px = pxReadingOf(draft, unit);
   if (px === undefined) return null;
-  return (
-    <span className="nx-style-inspector__px-reading">{`· ${px} px`}</span>
-  );
+  return <span className="nx-style-inspector__px-reading">{`· ${px} px`}</span>;
 }
 
 /**

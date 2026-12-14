@@ -94,6 +94,15 @@ export { defineWidget } from "nextly";
  */
 export { option, setting } from "nextly";
 /**
+ * @experimental `currentSiteOrigin()`: the site's own origin while a request is
+ * handled, for judging what the request writes, such as which URLs are the
+ * site's own: the configured address, else the request's address where it
+ * is known, else, with no request, Vercel's production address; `null` when
+ * none is. A forged `Host`, or a forwarded one the site doesn't trust, is
+ * never the site's own. Intended to be stable once the address rule is.
+ */
+export { currentSiteOrigin } from "nextly";
+/**
  * @experimental `SettingEditorProps`: what a setting's own editor is handed,
  * the component its `editor: { component }` names, drawn in the card's
  * settings sheet in place of the setting's own field.
@@ -606,6 +615,19 @@ export type {
 } from "nextly";
 
 /**
+ * Sealing a plugin's own secret values under the site's secret.
+ * @experimental `PluginSealedValues` (`ctx.security.sealed`), with
+ *   `OpenedSealedValue`, what `open` answers (the value as a `Secret`), and
+ *   `SealedValueUnreadableReason`. Experimental until a first-party plugin
+ *   has shipped with it.
+ */
+export type {
+  OpenedSealedValue,
+  PluginSealedValues,
+  SealedValueUnreadableReason,
+} from "nextly";
+
+/**
  * The database handles a plugin receives: `ctx.db` is a `PluginDatabase`
  * with a `raw` member that is a `PluginRawDatabase`.
  * @experimental `PluginDatabase` — typed, owner-checked access to the tables
@@ -1007,7 +1029,9 @@ export type {
  * @experimental The site a plugin runs in, to read and never to set:
  * `ctx.site` (`PluginSiteView`), whose `read()` answers the site's environment
  * and whether it is held (`PluginSiteReading`), the environment being one of
- * `local`, `staging` and `production` (`SiteEnvironment`). A plugin holds its
+ * `local`, `staging` and `production` (`SiteEnvironment`), and whose
+ * `productionAddresses` are the origins the deploy names in
+ * `NEXTLY_PRODUCTION_ADDRESSES`, read with no database. A plugin holds its
  * own outgoing side effects outside `production` and while the site is held. Read
  * off the context's own type, so these cannot drift from what core hands a
  * plugin. Experimental until held mode and adopting a copy are finished: the
@@ -1771,10 +1795,14 @@ export { Secret, secret, isSecret } from "./secret";
 export type {
   PluginArchiveBatch,
   PluginArchiveDeclaration,
+  PluginArchiveEntity,
+  PluginArchiveFieldReference,
   PluginArchiveIds,
   PluginArchiveImported,
   PluginArchiveLabel,
   PluginArchivePage,
+  PluginArchiveRowLabel,
+  PluginArchiveRowLabels,
   PluginArchiveRows,
   PluginArchiveTable,
   PluginDataImported,

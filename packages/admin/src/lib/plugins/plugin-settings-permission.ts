@@ -8,6 +8,10 @@
  */
 import { buildRoute, ROUTES } from "@admin/constants/routes";
 import { UPDATE_SETTINGS } from "@admin/lib/permissions/system-policy";
+import {
+  pluginPageAt,
+  pluginPageOpensFor,
+} from "@admin/lib/plugins/plugin-page-access";
 import { pluginSlug } from "@admin/lib/plugins/plugin-slug";
 import type { PluginMetadata } from "@admin/types/branding";
 
@@ -36,21 +40,25 @@ export function openablePluginSettings(
   hasPermission: (slug: string) => boolean
 ): PluginSettingsLink[] {
   if (!plugins) return [];
-  return plugins
-    .filter(
-      plugin =>
-        plugin.enabled !== false &&
-        plugin.settings !== undefined &&
-        hasPermission(pluginSettingsPermission(plugin))
-    )
-    .map(plugin => {
-      const slug = pluginSlug(plugin.name);
-      return {
+  return plugins.flatMap(plugin => {
+    if (plugin.enabled === false || plugin.settings === undefined) return [];
+    const slug = pluginSlug(plugin.name);
+    const href = buildRoute(ROUTES.PLUGIN_SETTINGS, { slug });
+    // A page of the plugin's own at this address answers before core's
+    // settings route, so it is that page's permission the reader must hold.
+    const opens =
+      pluginPageAt(plugin, href) !== undefined
+        ? pluginPageOpensFor(plugin, href, hasPermission)
+        : hasPermission(pluginSettingsPermission(plugin));
+    if (!opens) return [];
+    return [
+      {
         slug,
         label: `${plugin.appearance?.label ?? plugin.name} settings`,
-        href: buildRoute(ROUTES.PLUGIN_SETTINGS, { slug }),
-      };
-    });
+        href,
+      },
+    ];
+  });
 }
 
 /**

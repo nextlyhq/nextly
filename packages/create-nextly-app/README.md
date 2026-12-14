@@ -112,7 +112,7 @@ Without a terminal, a run missing an answer stops before writing anything and na
 | `--database-url <url>`    |       | Connection string, or `-` to read it from standard input                                       | `DATABASE_URL`                            |
 | `--features <list>`       |       | Comma-separated `page-builder`, `seo`, `forms`, `languages`, or `none`                         | Website: `page-builder,seo,forms`         |
 | `--languages <list>`      |       | Language codes such as `fr,pt-BR`; English is always first                                     | `en`                                      |
-| `--images <storage>`      |       | `local`, `vercel-blob`, `s3`, `uploadthing`, `later`                                           | `vercel-blob` with `vercel`; else `local` |
+| `--images <storage>`      |       | `local`, `vercel-blob`, `s3`, `later`                                                          | `vercel-blob` with `vercel`; else `local` |
 | `--agents <list>`         |       | Comma-separated `claude-code`, `cursor`, `codex`, or `none`                                    | all three                                 |
 | `--agent-rules <yes\|no>` |       | Whether the coding tools get their permission rules; recorded in the plan, not set up yet      | `yes`                                     |
 | `--package-manager <pm>`  |       | `npm`, `pnpm`, `yarn`, `bun`                                                                   | the one that ran the CLI                  |

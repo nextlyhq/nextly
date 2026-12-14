@@ -32,7 +32,6 @@ function question(
     door,
     caller: "person",
     level,
-    alwaysAllow: true,
     effects: {
       destroys: false,
       idempotent: true,
@@ -130,7 +129,6 @@ describe("the approval rules for this machine and a deploy", () => {
   it("never decide for a run on this machine by its effects or whether it reaches outside", async () => {
     const answer = await answerOf(
       question("local", "critical", {
-        alwaysAllow: false,
         effects: {
           destroys: true,
           idempotent: false,
