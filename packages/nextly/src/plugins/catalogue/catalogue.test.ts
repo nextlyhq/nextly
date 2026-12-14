@@ -88,7 +88,7 @@ describe("reading the catalogue file", () => {
 });
 
 describe("the plugin catalogue", () => {
-  it("holds Nextly's four plugins, each by its short name", () => {
+  it("holds Nextly's five plugins, each by its short name", () => {
     expect(
       PLUGIN_CATALOGUE.map(entry => [entry.shortName, entry.package])
     ).toEqual([
@@ -96,7 +96,14 @@ describe("the plugin catalogue", () => {
       ["forms", "@nextlyhq/plugin-form-builder"],
       ["page-builder", "@nextlyhq/plugin-page-builder"],
       ["mcp", "@nextlyhq/plugin-mcp"],
+      ["ai", "@nextlyhq/plugin-ai"],
     ]);
+  });
+
+  it("shows the AI plugin by the name its declaration gives", () => {
+    const ai = PLUGIN_CATALOGUE.find(entry => entry.shortName === "ai");
+    expect(ai?.displayName).toBe("AI");
+    expect(ai?.tier).toBe("official");
   });
 
   it("holds only Official and Labs plugins, their tier read from the name", () => {
