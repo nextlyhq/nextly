@@ -107,13 +107,26 @@ describe.each(ENTRY_POINTS)("%s", (_where, button, group) => {
     render(<Host onChange={vi.fn()} />);
     const form = await open();
     expect(within(form).getByLabelText("Name")).toBeDefined();
-    expect(within(form).getByLabelText("Light")).toBeDefined();
+    // One colour, labelled as such while it has no dark value of its own;
+    // its swatch says what it picks once, not "the color color".
+    const colour = within(form).getByLabelText("Color");
+    expect(within(form).queryByLabelText("Light")).toBeNull();
+    expect(
+      within(form).getByRole("button", { name: "Pick the color" })
+    ).toBeDefined();
     expect(
       within(form).getByRole("combobox", { name: `Group, ${group}` })
     ).toBeDefined();
-    // The contrast is one badge, with no table beside it.
+    // The contrast is one badge, with no table beside it, inside the
+    // colour's own box, after its value.
     const badges = within(form).getAllByRole("button", { name: /^Contrast/ });
     expect(badges).toHaveLength(1);
+    const box = badges[0]?.closest(".nx-vars-editor__colour");
+    expect(box?.contains(colour)).toBe(true);
+    expect(
+      colour.compareDocumentPosition(badges[0] as Node) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
     expect(within(form).queryByRole("table")).toBeNull();
     expect(within(form).getByRole("button", { name: "Cancel" })).toBeDefined();
     expect(
@@ -131,7 +144,7 @@ describe.each(ENTRY_POINTS)("%s", (_where, button, group) => {
     fireEvent.change(within(form).getByLabelText("Name"), {
       target: { value: "Accent" },
     });
-    fireEvent.change(within(form).getByLabelText("Light"), {
+    fireEvent.change(within(form).getByLabelText("Color"), {
       target: { value: "#1d4ed8" },
     });
     expect(onChange).not.toHaveBeenCalled();
@@ -180,5 +193,45 @@ describe.each(ENTRY_POINTS)("%s", (_where, button, group) => {
         screen.getByRole("button", { name: button })
       )
     );
+  });
+});
+
+describe("the form's colour field beside a colour's own editor", () => {
+  it("reads Light and Dark once the colour has a dark value of its own", async () => {
+    render(<Host onChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Add color" }));
+    const form = await screen.findByRole("dialog", { name: "Add a color" });
+    fireEvent.click(
+      within(form).getByRole("switch", {
+        name: "Different color in dark mode",
+      })
+    );
+    expect(within(form).getByLabelText("Light")).toBeDefined();
+    expect(within(form).getByLabelText("Dark")).toBeDefined();
+    expect(within(form).queryByLabelText("Color")).toBeNull();
+    // The badge stays in the first field, the colour's light value.
+    const light = within(form).getByLabelText("Light");
+    expect(
+      within(form)
+        .getByRole("button", { name: /^Contrast/ })
+        .closest(".nx-vars-editor__colour")
+        ?.contains(light)
+    ).toBe(true);
+  });
+
+  it("leaves a colour's own editor as it was: Light, its swatch named for it, no badge", async () => {
+    render(<Host onChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Brand/ }));
+    const editor = await screen.findByRole("dialog", { name: "Edit Brand" });
+    expect(within(editor).getByLabelText("Light")).toBeDefined();
+    expect(
+      within(editor).getByRole("button", { name: /^Pick the light color/ })
+    ).toBeDefined();
+    expect(
+      within(editor).queryByRole("button", { name: /^Contrast/ })
+    ).toBeNull();
+    expect(
+      within(editor).getByRole("table", { name: "Contrast" })
+    ).toBeDefined();
   });
 });

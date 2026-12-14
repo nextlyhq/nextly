@@ -112,16 +112,23 @@
   border-top: 1px solid var(--nx-border);
 }
 
-/* The add editor's colour field, with its contrast badge at the end of the
-   field's label line, where the label leaves the line empty. */
-.nx-colour-add__value {
+/* A colour field with something drawn inside its box at the right end, as
+   the Add color form's contrast badge is: the value keeps clear of it. */
+.nx-vars-editor__colour-value {
   position: relative;
+  min-width: 0;
 }
 
-.nx-colour-add__value > .nx-colour-badge {
+.nx-vars-editor__colour-value > input {
+  padding-inline-end: 7rem;
+}
+
+.nx-vars-editor__colour-end {
   position: absolute;
-  top: 0;
-  right: 0;
+  top: 50%;
+  right: 4px;
+  display: flex;
+  transform: translateY(-50%);
 }
 
 /* The contrast badge: a small pill, green where the colour passes, amber

@@ -138,7 +138,7 @@ test("a new variable with a dark value is kept, and the sheet applies it on a da
     const name = form.getByLabel("Name", { exact: true });
     await expect(name).toBeFocused();
     await name.fill("Sea");
-    await form.getByLabel("Light", { exact: true }).fill(LIGHT);
+    await form.getByLabel("Color", { exact: true }).fill(LIGHT);
     await form
       .getByRole("switch", { name: "Different color in dark mode" })
       .click();

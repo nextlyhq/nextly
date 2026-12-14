@@ -253,11 +253,11 @@ function startColour(tokens: SiteTokenSet): string {
 
 /**
  * The Add color form: a preview of the colour, its name, the group it joins
- * (starting on the one handed in), its Light value with its contrast as one
- * badge, and, with "Different color in dark mode" on, its Dark value, then
- * Cancel and "Add color". Nothing is written until "Add color". Why a value
- * can't be used is said under the field it is about, and goes once that
- * field changes.
+ * (starting on the one handed in), its Color with its contrast as one badge
+ * inside the field, read as Light beside a Dark field once "Different color
+ * in dark mode" is on, then Cancel and "Add color". Nothing is written until
+ * "Add color". Why a value can't be used is said under the field it is
+ * about, and goes once that field changes.
  */
 export function ColourAddEditor({
   tokens,
@@ -368,29 +368,31 @@ export function ColourAddEditor({
           </Select>
         </div>
       )}
-      {/* The colour with its contrast as one badge, at the end of the
-          field's label line: the ratios are in the badge's tooltip, where
-          a table here crowded the narrow form. */}
-      <div className="nx-colour-add__value">
-        <ColourValue
-          label="Light"
-          value={light}
-          readOnly={false}
-          refusedBy={reasonFor("light")}
-          onPreview={text => {
-            setShownLight(text);
-          }}
-          onCommit={value => {
-            setLight(value);
-            clear("light");
-          }}
-          mode="light"
-        />
-        <ColourContrastBadge
-          colour={{ light: lightNow, dark: darkNow }}
-          partners={contrastPartnersOf(undefined, tokens, suppliedOf)}
-        />
-      </div>
+      {/* The colour with its contrast as one badge inside its box, at its
+          right end: the ratios are in the badge's tooltip, where a table
+          here crowded the narrow form. One colour reads "Color"; given a
+          dark value of its own, it reads "Light" beside "Dark". */}
+      <ColourValue
+        label={dark === undefined ? "Color" : "Light"}
+        pickName={dark === undefined ? "Pick the color" : undefined}
+        value={light}
+        readOnly={false}
+        refusedBy={reasonFor("light")}
+        onPreview={text => {
+          setShownLight(text);
+        }}
+        onCommit={value => {
+          setLight(value);
+          clear("light");
+        }}
+        mode="light"
+        end={
+          <ColourContrastBadge
+            colour={{ light: lightNow, dark: darkNow }}
+            partners={contrastPartnersOf(undefined, tokens, suppliedOf)}
+          />
+        }
+      />
       <div className="nx-colour-add__switch">
         <Switch
           id={`${id}-dark`}

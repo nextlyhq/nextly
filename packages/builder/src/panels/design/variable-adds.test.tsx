@@ -385,7 +385,7 @@ describe("the Colours tab's pinned Add color", () => {
     return screen.findByRole("dialog", { name: "Add a color" });
   };
 
-  it("opens the add editor: Name, Group, Light with its contrast badge, the dark-mode switch, Cancel and Add color", async () => {
+  it("opens the add editor: Name, Group, Color with its contrast badge, the dark-mode switch, Cancel and Add color", async () => {
     render(<Spied onChange={vi.fn()} />);
     const editor = await openAdd();
     // Focus starts on the name, so a keyboard author types it at once.
@@ -395,7 +395,7 @@ describe("the Colours tab's pinned Add color", () => {
     expect(
       within(editor).getByRole("combobox", { name: /^Group, / })
     ).toBeDefined();
-    expect(within(editor).getByLabelText("Light")).toBeDefined();
+    expect(within(editor).getByLabelText("Color")).toBeDefined();
     const dark = within(editor).getByRole("switch", {
       name: "Different color in dark mode",
     });
@@ -519,11 +519,11 @@ describe("the Colours tab's pinned Add color", () => {
     ).toBe("Red added to Brand");
   });
 
-  it("says a light value that isn't a colour on the Light field, and clears it once changed", async () => {
+  it("says a value that isn't a colour on the Color field, and clears it once changed", async () => {
     const onChange = vi.fn();
     render(<Spied onChange={onChange} />);
     const editor = await openAdd();
-    const light = within(editor).getByLabelText("Light");
+    const light = within(editor).getByLabelText("Color");
     fireEvent.change(light, { target: { value: "12px" } });
     fireEvent.blur(light);
     fireEvent.click(within(editor).getByRole("button", { name: "Add color" }));
@@ -534,13 +534,13 @@ describe("the Colours tab's pinned Add color", () => {
       within(editor).getByLabelText("Name").getAttribute("aria-invalid")
     ).toBeNull();
     expect(
-      within(editor).getByLabelText("Light").getAttribute("aria-describedby") ??
+      within(editor).getByLabelText("Color").getAttribute("aria-describedby") ??
         ""
     ).toContain(said.id);
-    fireEvent.change(within(editor).getByLabelText("Light"), {
+    fireEvent.change(within(editor).getByLabelText("Color"), {
       target: { value: "#ff0000" },
     });
-    fireEvent.blur(within(editor).getByLabelText("Light"));
+    fireEvent.blur(within(editor).getByLabelText("Color"));
     expect(within(editor).queryByRole("status")).toBeNull();
   });
 
@@ -550,7 +550,7 @@ describe("the Colours tab's pinned Add color", () => {
     const editor = await openAdd();
     // Typed, still in the field: drawn as the preview, not yet committed,
     // as a colour picked in the open picker is.
-    fireEvent.change(within(editor).getByLabelText("Light"), {
+    fireEvent.change(within(editor).getByLabelText("Color"), {
       target: { value: "#ff0000" },
     });
     fireEvent.click(within(editor).getByRole("button", { name: "Add color" }));
@@ -565,7 +565,7 @@ describe("the Colours tab's pinned Add color", () => {
     const onChange = vi.fn();
     render(<Spied onChange={onChange} />);
     const editor = await openAdd();
-    fireEvent.change(within(editor).getByLabelText("Light"), {
+    fireEvent.change(within(editor).getByLabelText("Color"), {
       target: { value: "#ff0000" },
     });
     fireEvent.click(
@@ -588,7 +588,7 @@ describe("the Colours tab's pinned Add color", () => {
       within(editor).getByRole("button", { name: /^Contrast/ }).textContent;
     // Starting dark: readable as text on the white Background.
     expect(badgeNow()).toContain("AA ✓");
-    fireEvent.change(within(editor).getByLabelText("Light"), {
+    fireEvent.change(within(editor).getByLabelText("Color"), {
       target: { value: "#9ca3af" },
     });
     const swatch = editor.querySelector<HTMLElement>(".nx-colour-add__swatch");
@@ -631,7 +631,7 @@ describe("the Colours tab's pinned Add color", () => {
   it("keeps a refused colour's reason while another field changes", async () => {
     render(<Spied onChange={vi.fn()} />);
     const editor = await openAdd();
-    const light = within(editor).getByLabelText("Light");
+    const light = within(editor).getByLabelText("Color");
     fireEvent.change(light, { target: { value: "12px" } });
     fireEvent.blur(light);
     fireEvent.click(within(editor).getByRole("button", { name: "Add color" }));
@@ -707,14 +707,14 @@ describe("the Colours tab's pinned Add color", () => {
     const onChange = vi.fn();
     render(<Spied onChange={onChange} />);
     const editor = await openAdd();
-    const light = within(editor).getByLabelText("Light");
+    const light = within(editor).getByLabelText("Color");
     fireEvent.change(light, { target: { value: "red;color:blue" } });
     fireEvent.blur(light);
     fireEvent.click(within(editor).getByRole("button", { name: "Add color" }));
     expect(onChange).not.toHaveBeenCalled();
     const said = within(editor).getByRole("status");
     expect(
-      within(editor).getByLabelText("Light").getAttribute("aria-describedby") ??
+      within(editor).getByLabelText("Color").getAttribute("aria-describedby") ??
         ""
     ).toContain(said.id);
   });
