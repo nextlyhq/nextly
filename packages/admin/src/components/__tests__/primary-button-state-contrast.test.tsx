@@ -21,8 +21,8 @@
  *
  * @module components/__tests__/primary-button-state-contrast.test
  */
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { cleanup, render, screen } from "@testing-library/react";
@@ -235,9 +235,14 @@ describe("the shared primary button's label against its fill", () => {
 
 /**
  * The sign-in screens' submit buttons, as each file draws one: the shared
- * button with a class list of its own, merged over the variant's.
+ * button with a class list of its own, merged over the variant's, so a hover
+ * of their own would replace the shared one.
  */
 const SUBMIT_FILES = [
+  "../features/auth-login/index.tsx",
+  "../features/auth-login/set-initial-password.tsx",
+  "../features/auth-signup/index.tsx",
+  "../features/auth-accept-invite/index.tsx",
   "../features/auth-forgot-password/index.tsx",
   "../features/auth-reset-password/index.tsx",
   "../features/auth-setup/index.tsx",
@@ -258,5 +263,49 @@ describe("the sign-in screens' primary buttons", () => {
       </Button>
     );
     expect(failures(className)).toEqual([]);
+  });
+});
+
+/** Every admin source file, tests left out. */
+function adminSources(): string[] {
+  const root = resolve(here, "../..");
+  return readdirSync(root, { recursive: true })
+    .map(String)
+    .filter(
+      file =>
+        /\.tsx?$/.test(file) &&
+        !/(^|\/)__tests__\//.test(file) &&
+        !/\.test\.tsx?$/.test(file)
+    )
+    .map(file => join(root, file));
+}
+
+describe("the admin's own primary fills", () => {
+  it("keep 4.5:1 in every state, wherever a class list paints one", () => {
+    // A class list drawing the primary fill under its label, as a link, a
+    // raw button or a selected option does, is held to the same rule as the
+    // shared button: its hover is read from the same classes.
+    const found: string[] = [];
+    let measured = 0;
+    for (const file of adminSources()) {
+      const source = readFileSync(file, "utf8");
+      for (const match of source.matchAll(/"([^"\n]*)"/g)) {
+        const classes = (match[1] ?? "").split(/\s+/);
+        if (
+          !classes.includes("bg-primary") ||
+          !classes.includes("text-primary-foreground")
+        ) {
+          continue;
+        }
+        measured++;
+        const line = source.slice(0, match.index).split("\n").length;
+        for (const failure of failures(match[1] ?? "")) {
+          found.push(`${file.slice(file.indexOf("src/"))}:${line} ${failure}`);
+        }
+      }
+    }
+    // The scan reaches the fills it is for, rather than passing on none.
+    expect(measured).toBeGreaterThan(5);
+    expect(found).toEqual([]);
   });
 });

@@ -587,7 +587,7 @@ export function Login(): JSX.Element {
                 // is still taken, and the sign-in sent once it can be. It
                 // reads as unavailable meanwhile, to the eye and to a reader.
                 aria-disabled={wait.unavailable}
-                className="w-full h-11 rounded-md shadow-none bg-primary text-primary-foreground hover:bg-primary/90 active:scale-[0.98] transition-all duration-100 mt-2 aria-disabled:opacity-50"
+                className="w-full h-11 rounded-md shadow-none active:scale-[0.98] transition-all duration-100 mt-2 aria-disabled:opacity-50"
               >
                 {isLoading ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
