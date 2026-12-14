@@ -14,14 +14,21 @@ import {
 import { endCallSpan, startCallSpan, type CallOutcome } from "./spans";
 import type { ModelAnswer, ModelRequest, PipelineRun } from "./types";
 
-/** How long one try may take, how many times a failed try is retried, and the wait before a retry. */
+/** How long the call and each try may take, how often a try is retried, and the wait before a retry. */
 export interface CallLimits {
   /**
-   * Each try's time limit. Core's plugin transport also stops a request at
-   * its own limit (30 seconds unless the plugin declares a longer one), and
-   * whichever comes first ends the try; either is counted as a timeout.
+   * Each try's own time limit. Core's plugin transport also stops a request
+   * at its own limit (30 seconds unless the plugin declares a longer one),
+   * and whichever comes first ends the try; either is counted as a timeout.
    */
   readonly perAttemptMs: number;
+  /**
+   * The whole call's deadline, every try and the role's fallback included.
+   * A try's limit is the smaller of its own and what is left of this.
+   */
+  readonly runMs: number;
+  /** No try, retry or fallback starts with less than this left of the deadline. */
+  readonly minAttemptMs: number;
   /** Retries after the first try: at most two. */
   readonly retries: number;
   /** The wait before the first retry, doubled before the second. */
@@ -29,12 +36,17 @@ export interface CallLimits {
 }
 
 /**
- * The limits a run's call keeps. A minute a try is room for a long answer
- * from a slow model; three tries of it stay inside the five minutes a
- * hosted function is commonly given. Raised here, in one place.
+ * The limits a run's call keeps, raised here in one place. A minute a try is
+ * room for a long answer from a slow model. Two and a half minutes for the
+ * whole call keeps a run, with its reads before and its record after, well
+ * inside the five minutes a hosted function is commonly given, however many
+ * tries and fallbacks it would otherwise take; a try with under ten seconds
+ * left would rarely get an answer, so none starts.
  */
 export const CALL_LIMITS: CallLimits = {
   perAttemptMs: 60_000,
+  runMs: 150_000,
+  minAttemptMs: 10_000,
   retries: 2,
   retryWaitMs: 1_000,
 };
@@ -135,24 +147,40 @@ function attemptsFailed(
   });
 }
 
-/** Resolves after `ms`. */
-function wait(ms: number): Promise<void> {
-  return new Promise(resolve => setTimeout(resolve, ms));
+/** The call's deadline, and the last provider failure, shared by the role's providers. */
+interface CallClock {
+  readonly deadline: number;
+  /** The last provider's failure, thrown when the fallback has no time to start. */
+  last?: NextlyError;
 }
 
 /**
  * One provider asked up to `1 + retries` times, each try stopped at its time
- * limit by a signal of its own and given a span inside the run's. The AI
- * SDK's own retries are off, so these are the only ones, and the role's
- * fallback, which comes after them, is the only other provider asked.
+ * limit (the smaller of its own and what is left of the deadline) by a
+ * signal of its own and given a span inside the run's. The AI SDK's own
+ * retries are off, so these are the only ones, and the role's fallback,
+ * which comes after them, is the only other provider asked. No try starts
+ * with less than the minimum left: the run ends with the failure it has.
  */
 async function tries(
   target: RoleTarget,
   request: ModelRequest,
   limits: CallLimits,
+  clock: CallClock,
   tracer: Tracer,
   span: Span
 ) {
+  const left = () => clock.deadline - Date.now();
+  if (left() < limits.minAttemptMs) {
+    throw (
+      clock.last ??
+      attemptsFailed(
+        target,
+        { outcome: "timed-out", retry: false, status: null, keyRefused: false },
+        0
+      )
+    );
+  }
   for (let attempt = 1; ; attempt += 1) {
     const callSpan = startCallSpan(
       tracer,
@@ -163,8 +191,9 @@ async function tries(
     const controller = new AbortController();
     const timer = setTimeout(
       () => controller.abort(new DOMException(TIMED_OUT, "TimeoutError")),
-      limits.perAttemptMs
+      Math.min(limits.perAttemptMs, left())
     );
+    let failure: Failure | undefined;
     try {
       const result = await generateText({
         model: target.source.languageModel(target.model),
@@ -176,25 +205,27 @@ async function tries(
       endCallSpan(callSpan, "answered");
       return result;
     } catch (error) {
-      const failure = failureOf(error, controller.signal.aborted);
+      failure = failureOf(error, controller.signal.aborted);
       endCallSpan(callSpan, failure?.outcome ?? "failed");
       if (failure === undefined) throw error;
-      if (!failure.retry || attempt > limits.retries) {
-        throw attemptsFailed(target, failure, attempt);
-      }
     } finally {
       clearTimeout(timer);
     }
-    await wait(limits.retryWaitMs * 2 ** (attempt - 1));
+    const wait = limits.retryWaitMs * 2 ** (attempt - 1);
+    if (
+      !failure.retry ||
+      attempt > limits.retries ||
+      left() - wait < limits.minAttemptMs
+    ) {
+      clock.last = attemptsFailed(target, failure, attempt);
+      throw clock.last;
+    }
+    await new Promise(resolve => setTimeout(resolve, wait));
   }
 }
 
 /** The run's failure as people read it, from the last provider's failure. */
-function runFailed(
-  error: unknown,
-  run: PipelineRun,
-  limits: CallLimits
-): unknown {
+function runFailed(error: unknown, run: PipelineRun): unknown {
   if (!NextlyError.is(error)) return error;
   const failure = error.logContext?.["failure"] as Failure | undefined;
   const provider = error.logContext?.["provider"];
@@ -209,7 +240,7 @@ function runFailed(
   const call: FailedCall = { provider, role: run.role.role };
   switch (failure.outcome) {
     case "timed-out":
-      return providerTimedOut(call, limits.perAttemptMs, attempts);
+      return providerTimedOut(call, attempts);
     case "unreachable":
       return providerUnreachable(call, attempts);
     case "refused":
@@ -222,7 +253,8 @@ function runFailed(
 /**
  * The call step: the request sent to the model the task's role is mapped
  * to, with a time limit and at most two retries, then to the role's fallback
- * when the first provider timed out, couldn't be reached or kept failing.
+ * when the first provider timed out, couldn't be reached or kept failing,
+ * all inside one deadline that starts with the call.
  * The request carries the two parts and nothing else: no tools, so the
  * model can only answer.
  */
@@ -234,9 +266,10 @@ export async function callModel(
   tracer: Tracer,
   span: Span
 ): Promise<ModelAnswer> {
+  const clock: CallClock = { deadline: Date.now() + limits.runMs };
   try {
     const { result, answeredBy } = await runtime.call(run.role.role, target =>
-      tries(target, request, limits, tracer, span)
+      tries(target, request, limits, clock, tracer, span)
     );
     return {
       text: result.text,
@@ -249,6 +282,6 @@ export async function callModel(
       answeredBy,
     };
   } catch (error) {
-    throw runFailed(error, run, limits);
+    throw runFailed(error, run);
   }
 }

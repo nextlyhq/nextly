@@ -13,15 +13,13 @@ export const AI_RUN_CODES = [
   "AI_PROVIDER_TIMED_OUT",
   "AI_PROVIDER_UNREACHABLE",
   "AI_PROVIDER_FAILED",
-  "AI_ANSWER_UNUSABLE",
 ] as const;
 
 /** One of {@link AI_RUN_CODES}. */
 type AIRunCode = (typeof AI_RUN_CODES)[number];
 
 /**
- * The status each code answers with over HTTP: 502 when the provider or its
- * answer failed, 504 when it took too long, 503 when the site can't do what
+ * The status each code answers with over HTTP: 502 when the provider failed, 504 when it took too long, 503 when the site can't do what
  * the task asks yet.
  */
 const STATUS: Record<AIRunCode, number> = {
@@ -30,7 +28,6 @@ const STATUS: Record<AIRunCode, number> = {
   AI_PROVIDER_TIMED_OUT: 504,
   AI_PROVIDER_UNREACHABLE: 502,
   AI_PROVIDER_FAILED: 502,
-  AI_ANSWER_UNUSABLE: 502,
 };
 
 /**
@@ -78,17 +75,15 @@ export function providerRefused(
   );
 }
 
-/** Every try at the provider ran past the time limit. */
+/** Every try at the provider ran past its time limit, or the call's deadline came first. */
 export function providerTimedOut(
   call: FailedCall,
-  limitMs: number,
   attempts: number
 ): NextlyError {
-  const seconds = Math.round(limitMs / 1000);
   return aiRunError(
     "AI_PROVIDER_TIMED_OUT",
-    `The AI provider "${call.provider}" didn't answer the "${call.role}" role's request within ${seconds} seconds, ${tries(attempts)}. Nothing was written.`,
-    { ...call, limitMs, attempts }
+    `The AI provider "${call.provider}" didn't answer the "${call.role}" role's request in time, ${tries(attempts)}. Nothing was written.`,
+    { ...call, attempts }
   );
 }
 
@@ -114,15 +109,6 @@ export function providerFailed(
     "AI_PROVIDER_FAILED",
     `The AI provider "${call.provider}" failed to answer the "${call.role}" role's request${status === null ? "" : ` (status ${status})`}, ${tries(attempts)}. Nothing was written.`,
     { ...call, status, attempts }
-  );
-}
-
-/** The model answered, but not in the shape the task asks for. */
-export function answerUnusable(task: string, call: FailedCall): NextlyError {
-  return aiRunError(
-    "AI_ANSWER_UNUSABLE",
-    `The model's answer for the AI task "${task}" couldn't be used: it isn't in the shape the task asks for. Nothing was written.`,
-    { task, ...call }
   );
 }
 

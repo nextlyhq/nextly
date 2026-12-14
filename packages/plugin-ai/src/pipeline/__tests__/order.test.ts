@@ -1,9 +1,9 @@
 /**
  * A run takes its steps in one order: permissions and budgets before anything
- * is read or sent, the cache before the request is built, the call, the check
- * of the answer, the result, and the record last. Every step is a stub here
- * that notes its name, so the order is what the pipeline itself does, and a
- * step filled in later takes the same place.
+ * is read or sent, the cache before the request is built, the call, the
+ * result, and the record last; the answer's shape is core's to check, after.
+ * Every step is a stub here that notes its name, so the order is what the
+ * pipeline itself does, and a step filled in later takes the same place.
  */
 import { NextlyError } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it } from "vitest";
@@ -11,7 +11,7 @@ import { z } from "zod";
 
 import { runPipeline } from "../run";
 import type {
-  CheckedAnswer,
+  HandedAnswer,
   PipelineRun,
   PipelineSteps,
   RunRecord,
@@ -53,10 +53,7 @@ const RUN: PipelineRun = {
   },
 };
 
-const CHECKED: CheckedAnswer = {
-  answer: { alt: "A red bicycle." },
-  output: { alt: "A red bicycle." },
-};
+const HANDED: HandedAnswer = { answer: { alt: "A red bicycle." } };
 
 /** Every step as a stub noting its name; `overrides` changes what one does. */
 function recording(overrides: Partial<PipelineSteps> = {}): {
@@ -91,9 +88,8 @@ function recording(overrides: Partial<PipelineSteps> = {}): {
         },
         answeredBy: { provider: "box", model: "m1", tested: "untested" },
       }),
-    check: () => Promise.resolve(CHECKED),
     cacheKeep: () => Promise.resolve(),
-    result: (_run, checked) => Promise.resolve(checked.answer),
+    result: (_run, handed) => Promise.resolve(handed.answer),
     usage: record => {
       records.push(record);
       return Promise.resolve();
@@ -110,7 +106,7 @@ function recording(overrides: Partial<PipelineSteps> = {}): {
 }
 
 describe("the order a run takes its steps in", () => {
-  it("checks, gathers, looks in the cache, builds, calls, checks the answer, hands the result and records, in that order", async () => {
+  it("checks, gathers, looks in the cache, builds, calls, keeps the answer, hands the result and records, in that order", async () => {
     const { steps, taken, records } = recording();
     const outcome = await runPipeline(RUN, steps, noTracer);
 
@@ -122,7 +118,6 @@ describe("the order a run takes its steps in", () => {
       "cacheLook",
       "request",
       "call",
-      "check",
       "cacheKeep",
       "result",
       "usage",
@@ -137,13 +132,13 @@ describe("the order a run takes its steps in", () => {
       },
     });
     expect(records).toMatchObject([
-      { result: "succeeded", provider: "box", model: "m1", code: null },
+      { result: "answered", provider: "box", model: "m1", code: null },
     ]);
   });
 
   it("answers from the cache without building a request or calling the model", async () => {
     const { steps, taken, records } = recording({
-      cacheLook: () => Promise.resolve(CHECKED),
+      cacheLook: () => Promise.resolve(HANDED),
     });
     const outcome = await runPipeline(RUN, steps, noTracer);
 

@@ -7,7 +7,10 @@
  * The AI package's run pipeline throws each as a `NextlyError` under the
  * same code, so a run started from the admin, an agent or the command line
  * names the same code and docs page. Its message names the provider and the
- * model role at most: never what was sent, what came back, or a key.
+ * model role at most: never what was sent, what came back, or a key. The one
+ * exception is an answer of the wrong shape, which core's AI service refuses
+ * itself, after the pipeline hands the answer back; its error is read here
+ * by its reason.
  *
  * @module cli/errors/areas/ai
  * @experimental
@@ -18,13 +21,14 @@ import type { CliErrorParts } from "../cli-error";
 import { defineCodes } from "../define";
 
 /**
- * The pipeline's error under `code`, as the terminal reads it: its own
- * message (which names the provider and the role), then why and what next.
+ * The error under `code` (and `reason`, where the code is shared), as the
+ * terminal reads it: its own message, then why and what next.
  */
-function from(code: string, why: string, next: string) {
+function from(code: string, why: string, next: string, reason?: string) {
   return [
     {
       code,
+      ...(reason === undefined ? {} : { reason }),
       describe: (error: NextlyError): CliErrorParts => ({
         what: error.publicMessage,
         why,
@@ -55,10 +59,10 @@ export const AI_CODES = defineCodes({
   },
   AI_PROVIDER_TIMED_OUT: {
     cause:
-      "The AI provider didn't answer an AI task's request within the time limit on any of its tries, so nothing was written.",
+      "The AI provider didn't answer an AI task's request in time: every try ran past its time limit, or the run's deadline came first, so nothing was written.",
     from: from(
       "AI_PROVIDER_TIMED_OUT",
-      "Each try at the model has a time limit, and a try that runs past it is stopped and retried, at most twice. The provider may be overloaded, or the model slow for this request.",
+      "Each try at the model has a time limit, and the whole run has a deadline: a try that runs past its limit is stopped and retried, at most twice, while enough of the deadline is left. The provider may be overloaded, or the model slow for this request.",
       "Run the task again later, or map the role to a faster model or give it a fallback in Settings › AI."
     ),
   },
@@ -82,11 +86,12 @@ export const AI_CODES = defineCodes({
   },
   AI_ANSWER_UNUSABLE: {
     cause:
-      "The model's answer to an AI task wasn't in the shape the task asks for, so it couldn't be used and nothing was written.",
+      "The AI provider's answer to an AI task couldn't be read: it wasn't in the shape the task asks for, or wasn't an answer at all, so the run was stopped and nothing was written.",
     from: from(
-      "AI_ANSWER_UNUSABLE",
+      "EXTERNAL_SERVICE_ERROR",
       "Every answer is checked against the task's output shape before anything is done with it. An answer of another shape is never used, whatever it says, so content that tries to give the model other instructions can't make a task do anything else.",
-      "Run the task again. If it keeps failing, map the task's role to a model that follows structured output well."
+      "Run the task again. If it keeps failing, map the task's role to a model that follows structured output well.",
+      "ai-provider-answer-unreadable"
     ),
   },
 });

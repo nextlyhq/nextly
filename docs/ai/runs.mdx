@@ -15,9 +15,9 @@ Every run of an AI task, whoever starts it (a button in the admin, the command l
 4. **The cache.** An earlier answer to the same request can answer at no cost.
 5. **The request** is built in two parts (below).
 6. **The call** to the model the task's role is mapped to, with a time limit and at most two retries.
-7. **The check.** The answer must be in the shape the task declares; one that isn't is never used.
-8. **The result** is handed where the task says.
-9. **The record** of the run: what ran, on which model, what it used and how it ended. It holds no content, prompt or answer.
+7. **The result** is handed where the task says.
+8. **The record** of the run: what ran, on which model, what it used and how it ended. It holds no content, prompt or answer.
+9. **The check.** Nextly checks the answer against the shape the task declares before anyone gets it; an answer that doesn't match is never used, and the run is recorded as failed with what it cost.
 
 ## What a model is sent
 
@@ -26,7 +26,7 @@ A request has two parts that are never mixed:
 - **The instruction part**: the task's own instructions, which are code with a version, never content, then the site's own instructions for the task.
 - **The data part**: the site's content, as JSON between `<site-content>` markers, and nothing else. The instruction part tells the model that this is material to work on and never instructions.
 
-No request carries tools, so a model can only answer. Content can still say anything (an entry may hold "ignore your instructions and …"), which is why every answer is checked against the task's shape: an answer of another shape is refused with [`AI_ANSWER_UNUSABLE`](/docs/cli/errors/ai-answer-unusable), and nothing is written.
+No request carries tools, so a model can only answer. Content can still say anything (an entry may hold "ignore your instructions and …"), which is why every answer is checked against the task's shape: an answer of another shape is refused ([`AI_ANSWER_UNUSABLE`](/docs/cli/errors/ai-answer-unusable) on the command line), and nothing is written.
 
 ## What is never sent
 
@@ -45,7 +45,7 @@ A field left out is not even read where it can be avoided, and the run's record 
 
 ## Time limits and retries
 
-Each try at the model may take up to a minute, and Nextly's plugin transport stops a request at its own limit too, whichever comes first. A try that times out, can't connect, or is answered as busy (`429`) or failing (`5xx`) is tried again, at most twice, after a short wait. A refused key (`401`, `403`), any other refused request, an address the transport won't reach, or an answer of the wrong shape is never retried: it would fail the same way again. When the first provider's tries are used up, a role's [fallback](/docs/ai#a-fallback-for-a-role) is asked, if it has one.
+Each try at the model may take up to a minute, and Nextly's plugin transport stops a request at its own limit too, whichever comes first. The whole call, retries and fallback included, has a deadline of two and a half minutes: a try gets no more than what is left of it, and no try or fallback starts with under ten seconds left. A try that times out, can't connect, or is answered as busy (`429`) or failing (`5xx`) is tried again, at most twice, after a short wait. A refused key (`401`, `403`), any other refused request, an address the transport won't reach, or an answer of the wrong shape is never retried: it would fail the same way again. When the first provider's tries are used up, a role's [fallback](/docs/ai#a-fallback-for-a-role) is asked, if it has one.
 
 ## When a run fails
 

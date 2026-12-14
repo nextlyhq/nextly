@@ -532,7 +532,7 @@ exports[`each code, as a command ends with it > AI_ACCESS_OFF 1`] = `
 `;
 
 exports[`each code, as a command ends with it > AI_ANSWER_UNUSABLE 1`] = `
-"✗ The model's answer for the AI task "@acme/seo/meta-description" couldn't be used: it isn't in the shape the task asks for. Nothing was written.
+"✗ The AI provider's answer could not be read, so the run was stopped.
   Why:  Every answer is checked against the task's output shape before anything is done with it. An answer of another shape is never used, whatever it says, so content that tries to give the model other instructions can't make a task do anything else.
   Next: Run the task again. If it keeps failing, map the task's role to a model that follows structured output well.
   Docs: https://nextlyhq.com/docs/cli/errors/ai-answer-unusable  (AI_ANSWER_UNUSABLE)"
@@ -553,8 +553,8 @@ exports[`each code, as a command ends with it > AI_PROVIDER_REFUSED 1`] = `
 `;
 
 exports[`each code, as a command ends with it > AI_PROVIDER_TIMED_OUT 1`] = `
-"✗ The AI provider "openai" didn't answer the "writer" role's request within 60 seconds, after 3 tries. Nothing was written.
-  Why:  Each try at the model has a time limit, and a try that runs past it is stopped and retried, at most twice. The provider may be overloaded, or the model slow for this request.
+"✗ The AI provider "openai" didn't answer the "writer" role's request in time, after 3 tries. Nothing was written.
+  Why:  Each try at the model has a time limit, and the whole run has a deadline: a try that runs past its limit is stopped and retried, at most twice, while enough of the deadline is left. The provider may be overloaded, or the model slow for this request.
   Next: Run the task again later, or map the role to a faster model or give it a fallback in Settings › AI.
   Docs: https://nextlyhq.com/docs/cli/errors/ai-provider-timed-out  (AI_PROVIDER_TIMED_OUT)"
 `;

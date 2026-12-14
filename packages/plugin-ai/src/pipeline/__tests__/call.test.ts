@@ -42,9 +42,9 @@ function runOver(
     tracer: noTracer,
     limits: { perAttemptMs: LIMIT_MS, retryWaitMs: 0 },
     steps: {
-      result: (_run, checked) => {
-        handed.push(checked);
-        return Promise.resolve(checked.answer);
+      result: (_run, answer) => {
+        handed.push(answer);
+        return Promise.resolve(answer.answer);
       },
       usage: record => {
         records.push(record);
@@ -132,7 +132,7 @@ describe("a provider that fails", () => {
 
     expect(failed).toMatchObject({
       code: "AI_PROVIDER_TIMED_OUT",
-      publicMessage: `The AI provider "box" didn't answer the "fast" role's request within 0 seconds, after 3 tries. Nothing was written.`,
+      publicMessage: `The AI provider "box" didn't answer the "fast" role's request in time, after 3 tries. Nothing was written.`,
     });
     expect(fetch.bodies).toHaveLength(3);
     // Each try was stopped by its own limit, not left to run on.
@@ -210,7 +210,7 @@ describe("retries", () => {
     const { run, records } = runOver(fetch);
     expect(await run).toMatchObject({ output: { alt: "A red bicycle." } });
     expect(fetch.bodies).toHaveLength(3);
-    expect(records).toMatchObject([{ result: "succeeded" }]);
+    expect(records).toMatchObject([{ result: "answered" }]);
   });
 
   it("are the first provider's own: its fallback is asked only once its three tries have failed", async () => {
@@ -238,7 +238,7 @@ describe("retries", () => {
     expect(fetch.bodies).toHaveLength(3);
     expect(answering.bodies).toHaveLength(1);
     expect(records).toMatchObject([
-      { result: "succeeded", provider: "spare", model: "s1" },
+      { result: "answered", provider: "spare", model: "s1" },
     ]);
   });
 });

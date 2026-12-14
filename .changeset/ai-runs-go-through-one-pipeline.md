@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-@nextlyhq/plugin-ai has the pipeline every AI task's run will go through: the task's instructions and the site's content in separate parts, only the fields a task declares (never passwords, keys, tokens, people's email addresses, form submissions or fields on a new never-send list in the AI settings), no tools, a time limit with at most two retries, the answer checked against the task's shape, and spans with no content where the site turns tracing on; runs that fail end with new `AI_*` error codes, each with its docs page.
+@nextlyhq/plugin-ai has the pipeline every AI task's run will go through: the task's instructions and the site's content in separate parts, only the fields a task declares (never passwords, keys, tokens, people's email addresses, form submissions or fields on a new never-send list in the AI settings), no tools, a time limit on each try with at most two retries inside one deadline for the whole call, the answer handed back for Nextly to check against the task's shape, and spans with no content where the site turns tracing on; runs that fail end with new `AI_*` error codes, each with its docs page.

@@ -2,6 +2,7 @@ import { NextlyError } from "@nextlyhq/plugin-sdk";
 import type { Tracer } from "@opentelemetry/api";
 import type { AIProviderRunOutcome, AIRunUsage } from "nextly/ai-contract";
 
+import { answerOf } from "./answer";
 import { endRunSpan, startRunSpan } from "./spans";
 import type { PipelineRun, PipelineSteps, RunEnd, RunRecord } from "./types";
 
@@ -21,14 +22,16 @@ function codeOf(error: unknown): string {
  * 5. the cache, which may answer at no cost;
  * 6. the request, in its instruction and data parts;
  * 7. the call, with a time limit and at most two retries;
- * 8. the check of the answer against the task's shape, then keeping it for a
- *    later run;
+ * 8. the answer, read and kept for a later run;
  * 9. the result, handed where the task says;
  * 10. the record, however the run ended.
  *
+ * The answer is checked against the task's shape once, by core, after the
+ * pipeline hands it back: a run whose answer doesn't match fails there with
+ * what it cost, and nothing is handed on.
+ *
  * Each step is a function in `steps`, so a step filled in later takes the
- * same place. Nothing is handed on or kept unless the answer passed its
- * check. A run refused before it was gathered is recorded as refused; one
+ * same place. A run refused before it was gathered is recorded as refused; one
  * that fails after is recorded as failed, with what the model had used by
  * then. The run's span starts first and ends with the record.
  */
@@ -104,10 +107,10 @@ export async function runPipeline(
     const answer = await steps.call(run, request, span);
     usage = answer.usage;
     provider = answer.answeredBy.provider;
-    const checked = await steps.check(run, answer);
-    await steps.cacheKeep(run, prepared, checked, answer);
-    const output = await steps.result(run, checked);
-    await record("succeeded", null);
+    const handed = { answer: answerOf(answer.text) };
+    await steps.cacheKeep(run, prepared, handed, answer);
+    const output = await steps.result(run, handed);
+    await record("answered", null);
     return { output, usage };
   } catch (error) {
     if (!recorded) {

@@ -6,7 +6,6 @@ import { pipelinePendingRunner } from "../provider";
 import type { AIRunner, AIRuntime } from "../runtime";
 
 import { CALL_LIMITS, callModel, type CallLimits } from "./call";
-import { checkAnswer } from "./check";
 import { gatherData } from "./data";
 import { buildRequest } from "./request";
 import { runPipeline } from "./run";
@@ -56,10 +55,9 @@ export function pipelineSteps(
     request: (run, prepared) => buildRequest(run.task, prepared),
     call: (run, request, span) =>
       callModel(runtime, run, request, limits, tracer, span),
-    check: checkAnswer,
-    cacheKeep: (run, prepared, checked, answer) =>
-      keepInCache(run, prepared, checked, answer, deps),
-    result: (run, checked) => handResult(run, checked, deps),
+    cacheKeep: (run, prepared, handed, answer) =>
+      keepInCache(run, prepared, handed, answer, deps),
+    result: (run, handed) => handResult(run, handed, deps),
     usage: record => recordUsage(record, deps),
   };
   return { ...steps, ...sources.steps };

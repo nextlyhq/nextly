@@ -157,7 +157,7 @@ describe("a run's spans", () => {
         "gen_ai.response.model": "m1",
         "gen_ai.usage.input_tokens": 11,
         "gen_ai.usage.output_tokens": 7,
-        "nextly.ai.result": "succeeded",
+        "nextly.ai.result": "answered",
         "nextly.ai.fields_left_out": 0,
       },
     });
@@ -191,22 +191,21 @@ describe("a run's spans", () => {
   it("mark a failed run as an error with its code and nothing else", async () => {
     const provider = recordingProvider();
     trace.setGlobalTracerProvider(provider);
-    const fetch = transport(() =>
-      Promise.resolve(completion(`{"caption":"${ANSWER}"}`))
-    );
+    const fetch = transport(() => Promise.resolve(failure(401)));
     await rejection(runOver(fetch));
 
     const run = provider.spans.find(span => span.name === "ai.run");
     expect(run).toMatchObject({
       ended: true,
-      status: { code: 2, message: "AI_ANSWER_UNUSABLE" },
+      status: { code: 2, message: "AI_PROVIDER_REFUSED" },
       attributes: {
         "nextly.ai.result": "failed",
-        "error.type": "AI_ANSWER_UNUSABLE",
+        "error.type": "AI_PROVIDER_REFUSED",
       },
     });
-    expect(JSON.stringify(provider.spans)).not.toContain(ANSWER);
-    expect(JSON.stringify(provider.spans)).not.toContain(CONTENT_PHRASE);
+    const everything = JSON.stringify(provider.spans);
+    expect(everything).not.toContain(KEY);
+    expect(everything).not.toContain(CONTENT_PHRASE);
   });
 
   it("are not made where the site hasn't turned tracing on", async () => {

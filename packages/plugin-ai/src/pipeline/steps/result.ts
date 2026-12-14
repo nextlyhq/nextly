@@ -1,7 +1,7 @@
 import type { AITaskResultTarget } from "@nextlyhq/plugin-sdk";
 
 import { resultTargetUnavailable } from "../errors";
-import type { CheckedAnswer, PipelineRun, PipelineTask } from "../types";
+import type { HandedAnswer, PipelineRun, PipelineTask } from "../types";
 
 import type { StepDeps } from "./deps";
 
@@ -28,15 +28,16 @@ export function checkResultTarget(task: PipelineTask): void {
 }
 
 /**
- * The result step: hands a checked answer where the task says. For the
- * caller it is the answer as the model gave it, which core checks against
- * the task's shape again before handing it back; a suggestion or a draft
- * would be written here, as the person, and never published.
+ * The result step: hands the answer where the task says. For the caller it
+ * is the answer as the model gave it, which core checks against the task's
+ * shape before handing it back. A suggestion or a draft would be written
+ * here, as the person, and never published; since core's check comes after
+ * this step, one is written only from an answer that fits the task's shape.
  */
 export function handResult(
   _run: PipelineRun,
-  checked: CheckedAnswer,
+  handed: HandedAnswer,
   _deps: StepDeps
 ): Promise<unknown> {
-  return Promise.resolve(checked.answer);
+  return Promise.resolve(handed.answer);
 }

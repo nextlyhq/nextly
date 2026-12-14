@@ -1,6 +1,7 @@
 /**
  * The AI run codes' cases: each error as `@nextlyhq/plugin-ai`'s run pipeline
- * throws it (`packages/plugin-ai/src/pipeline/errors.ts`), for a run of the
+ * throws it (`packages/plugin-ai/src/pipeline/errors.ts`), or core's AI
+ * service for an answer of the wrong shape, for a run of the
  * task `@acme/seo/meta-description` whose "writer" role is mapped to the
  * provider `openai`. Built here rather than imported, since core depends on
  * no AI package.
@@ -36,7 +37,7 @@ export const AI_CASES = {
   AI_PROVIDER_TIMED_OUT: () =>
     runError(
       "AI_PROVIDER_TIMED_OUT",
-      `The AI provider "openai" didn't answer the "writer" role's request within 60 seconds, after 3 tries. Nothing was written.`
+      `The AI provider "openai" didn't answer the "writer" role's request in time, after 3 tries. Nothing was written.`
     ),
   AI_PROVIDER_UNREACHABLE: () =>
     runError(
@@ -48,9 +49,15 @@ export const AI_CASES = {
       "AI_PROVIDER_FAILED",
       `The AI provider "openai" failed to answer the "writer" role's request (status 503), after 3 tries. Nothing was written.`
     ),
+  // As core's AI service refuses an answer the task's output shape doesn't
+  // match (`unreadableAnswer` in `domains/ai/ai-service.ts`).
   AI_ANSWER_UNUSABLE: () =>
-    runError(
-      "AI_ANSWER_UNUSABLE",
-      `The model's answer for the AI task "${TASK}" couldn't be used: it isn't in the shape the task asks for. Nothing was written.`
-    ),
+    NextlyError.externalService({
+      publicMessage:
+        "The AI provider's answer could not be read, so the run was stopped.",
+      logContext: {
+        reason: "ai-provider-answer-unreadable",
+        issues: [{ path: ["alt"], message: "expected string" }],
+      },
+    }),
 } satisfies ErrorCases;

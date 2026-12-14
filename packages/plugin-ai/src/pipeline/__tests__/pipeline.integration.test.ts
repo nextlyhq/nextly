@@ -21,6 +21,7 @@ import {
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
 import { ServiceContainer } from "nextly";
+import type { AIUsageEvent } from "nextly/ai-contract";
 import { createDynamicHandlers } from "nextly/runtime";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -300,7 +301,7 @@ describe.each(getConfiguredTestDialects())(
             task: { owner: OWNER, name: "describe", version: 1 },
             provider: "stub",
             model: "small",
-            result: "succeeded",
+            result: "answered",
             usage: { tokensIn: 5, tokensOut: 3 },
           },
         ]);
@@ -386,24 +387,40 @@ describe.each(getConfiguredTestDialects())(
         expect(messages.system).not.toContain(INJECTED);
         expect(messages.user).toContain(INJECTED);
 
-        // A model that obeys the content answers off-shape, and the run is
-        // refused with nothing handed back.
-        const before = hijacked.requests.length;
-        expect(await run("hijackable", "posts", injectedId)).toEqual({
-          output: null,
-          code: "AI_ANSWER_UNUSABLE",
+        // A model that obeys the content answers off-shape. The pipeline hands
+        // it back as it came, and core's check of the task's shape fails the
+        // run: nothing is handed to the caller, and core's usage event says
+        // the run failed with what the answer cost.
+        const events: AIUsageEvent[] = [];
+        const stop = site.nextly.ai.onUsage(event => {
+          events.push(event);
         });
+        const before = hijacked.requests.length;
+        try {
+          expect(await run("hijackable", "posts", injectedId)).toEqual({
+            output: null,
+            code: "EXTERNAL_SERVICE_ERROR",
+          });
+        } finally {
+          stop();
+        }
         expect(hijacked.requests.length).toBe(before + 1);
         expect(messagesOf(hijacked.requests.at(-1)).system).not.toContain(
           INJECTED
         );
-        expect(records).toMatchObject([
-          { result: "succeeded" },
+        expect(events).toMatchObject([
           {
+            kind: "run",
+            task: { owner: OWNER, name: "hijackable" },
             result: "failed",
-            code: "AI_ANSWER_UNUSABLE",
-            usage: { tokensIn: 5, tokensOut: 3 },
+            model: "big",
+            tokensIn: 5,
+            tokensOut: 3,
           },
+        ]);
+        expect(records).toMatchObject([
+          { result: "answered" },
+          { result: "answered", usage: { tokensIn: 5, tokensOut: 3 } },
         ]);
       },
       SLOW

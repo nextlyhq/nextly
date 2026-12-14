@@ -60,16 +60,22 @@ export interface ModelAnswer {
   readonly answeredBy: RoleModelTarget;
 }
 
-/** An answer that passed the task's output shape. */
-export interface CheckedAnswer {
-  /** The answer as the model gave it, which core checks against the shape again. */
+/**
+ * The model's answer as the pipeline hands it on: read as JSON where it is
+ * JSON, and not yet checked. Core checks it against the task's output shape
+ * before anyone gets it.
+ */
+export interface HandedAnswer {
   readonly answer: unknown;
-  /** The answer as the task's output shape parsed it. */
-  readonly output: unknown;
 }
 
-/** How a run ended, as its record says. */
-export type RunEnd = "succeeded" | "cached" | "failed" | "refused";
+/**
+ * How a run ended, as the pipeline saw it: `answered` when it handed an
+ * answer back (core then checks its shape, and fails the run if it doesn't
+ * match), `cached` when the cache answered, `failed` or `refused` when it
+ * handed nothing back.
+ */
+export type RunEnd = "answered" | "cached" | "failed" | "refused";
 
 /**
  * A run's record when it ends, however it ends. It holds no prompt, content
@@ -114,7 +120,7 @@ export interface PipelineSteps {
   cacheLook(
     run: PipelineRun,
     prepared: Prepared
-  ): Promise<CheckedAnswer | undefined>;
+  ): Promise<HandedAnswer | undefined>;
   request(run: PipelineRun, prepared: Prepared): ModelRequest;
   /** Asks the model; `span` is the run's, which each try's span sits inside. */
   call(
@@ -122,16 +128,15 @@ export interface PipelineSteps {
     request: ModelRequest,
     span: Span
   ): Promise<ModelAnswer>;
-  check(run: PipelineRun, answer: ModelAnswer): Promise<CheckedAnswer>;
-  /** Keeps a checked answer for a later run of the same input. */
+  /** Keeps an answer for a later run of the same input. */
   cacheKeep(
     run: PipelineRun,
     prepared: Prepared,
-    checked: CheckedAnswer,
+    handed: HandedAnswer,
     answer: ModelAnswer
   ): Promise<void>;
   /** Hands the result where the task says; answers what goes back to core. */
-  result(run: PipelineRun, checked: CheckedAnswer): Promise<unknown>;
+  result(run: PipelineRun, handed: HandedAnswer): Promise<unknown>;
   /** Records the run, however it ended. */
   usage(record: RunRecord): Promise<void>;
 }
