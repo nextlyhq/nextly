@@ -191,6 +191,8 @@ describe.each(getConfiguredTestDialects())(
               { name: "body", type: BLOCKS_TYPE } as never,
               { name: "sidebar", type: BLOCKS_TYPE } as never,
             ],
+            // Two blocks fields: the one its entries open on is named.
+            admin: { mainField: "body" },
           }),
         ],
         seedPublic: true,

@@ -121,6 +121,9 @@ function drawnCollection(slug: string, blocks: readonly string[]) {
       text({ name: "blurb" }),
       ...blocks.map(name => ({ name, type: BLOCKS_TYPE }) as never),
     ],
+    // A collection with more than one blocks field names the one its
+    // entries open on.
+    ...(blocks.length > 1 ? { admin: { mainField: blocks[0] } } : {}),
   });
 }
 
