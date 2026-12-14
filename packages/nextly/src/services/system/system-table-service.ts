@@ -50,6 +50,11 @@ import {
   resolveFieldGroupRegistryTable,
 } from "../../domains/field-groups/storage/resolve-storage-names";
 import { MetaService } from "../../domains/meta/services/meta-service";
+import { readIdentifierCaseRules } from "../../domains/schema/utils/read-identifier-case";
+import {
+  indexCatalog,
+  resolveCatalogName,
+} from "../../domains/schema/utils/resolve-catalog-name";
 import { NextlyError } from "../../errors/nextly-error";
 import { STORAGE_FORMAT } from "../../schemas/storage-format";
 import { BaseService } from "../base-service";
@@ -678,8 +683,16 @@ export class SystemTableService extends BaseService {
     let state: Awaited<ReturnType<typeof readMigrationState>>;
     try {
       // A database with no meta table has never recorded a marker: it is on the legacy names, as
-      // one whose table holds no marker row is. Asked first, since reading the table would fail.
-      if (!(await this.adapter.tableExists("nextly_meta"))) return "legacy";
+      // one whose table holds no marker row is. Asked first, since reading the table would fail,
+      // and matched as the server matches names: SQLite reads `NEXTLY_META` as the same table.
+      const rules = await readIdentifierCaseRules(this.adapter);
+      const catalog = indexCatalog(
+        await this.adapter.listTables(),
+        rules.tables
+      );
+      if (resolveCatalogName(catalog, "nextly_meta") === undefined) {
+        return "legacy";
+      }
       state = await readMigrationState(
         new MetaService(this.adapter, this.logger)
       );

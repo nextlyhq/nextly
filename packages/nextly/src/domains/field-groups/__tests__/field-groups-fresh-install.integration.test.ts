@@ -155,7 +155,12 @@ describe.each(getConfiguredTestDialects())("a new site (%s)", dialect => {
     "cannot be read",
     "is corrupt",
     "has no table to be in",
+    "is in a table spelled in other case",
   ] as const) {
+    // SQLite reads a table under any case of its name, so there the renamed table is the same one;
+    // a server that keeps case apart has no table under the name Nextly reads.
+    const caseFolds = dialect === "sqlite";
+    if (how === "is in a table spelled in other case" && !caseFolds) continue;
     it(`puts a lost registry back only where its marker reads: one that ${how}`, async () => {
       site = await openStorageGenerationSite({
         dialect,
@@ -181,6 +186,14 @@ describe.each(getConfiguredTestDialects())("a new site (%s)", dialect => {
         await site.adapter.executeQuery(
           `DROP TABLE ${dialect === "mysql" ? "`nextly_meta`" : '"nextly_meta"'}`
         );
+      } else if (how === "is in a table spelled in other case") {
+        // Through another name: SQLite refuses a rename to its own name in other case.
+        await site.adapter.executeQuery(
+          'ALTER TABLE "nextly_meta" RENAME TO "nextly_meta_renaming"'
+        );
+        await site.adapter.executeQuery(
+          'ALTER TABLE "nextly_meta_renaming" RENAME TO "NEXTLY_META"'
+        );
       } else if (how === "cannot be read") {
         // A read that fails on its way to the database, for the marker's key alone.
         const realGet = MetaService.prototype.getEntry;
@@ -203,12 +216,14 @@ describe.each(getConfiguredTestDialects())("a new site (%s)", dialect => {
       // The control: a marker that reads has the registry put back under the names it records,
       // and no marker at all has it put back under the legacy ones.
       const absent = how === "has no table to be in";
-      const readable = how === "reads" || absent;
+      const current =
+        how === "reads" || how === "is in a table spelled in other case";
+      const readable = current || absent;
       expect(result.success, "whether the repair went ahead").toBe(readable);
       if (!readable) expect(result.error).toContain("marker");
       expect(await hasTable(site.adapter, "dynamic_components")).toBe(absent);
       expect(await hasTable(site.adapter, "dynamic_field_groups")).toBe(
-        how === "reads"
+        current
       );
     });
   }
