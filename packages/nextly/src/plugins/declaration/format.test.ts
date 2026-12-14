@@ -124,6 +124,10 @@ describe("a declaration in format 1", () => {
     ],
     ["steps before removing it", { beforeRemove: ["Export your redirects."] }],
     ["the name it is shown by", { displayName: "SEO" }],
+    [
+      "a longer outbound time limit",
+      { access: { outbound: ["api.example.com"], timeoutSeconds: 120 } },
+    ],
   ])("holds %s", (_, fields) => {
     expect(read(fields)).toEqual({
       kind: "declared",
@@ -282,6 +286,16 @@ describe("a declaration in format 1", () => {
       "raw SQL that is not yes or no",
       { access: { rawSql: 1 } },
       "nextly.access.rawSql",
+    ],
+    [
+      "an outbound time limit past 300 seconds",
+      { access: { outbound: ["api.example.com"], timeoutSeconds: 301 } },
+      "nextly.access.timeoutSeconds",
+    ],
+    [
+      "an outbound time limit that is not a whole number",
+      { access: { outbound: ["api.example.com"], timeoutSeconds: 1.5 } },
+      "nextly.access.timeoutSeconds",
     ],
     [
       "an empty step before removing",

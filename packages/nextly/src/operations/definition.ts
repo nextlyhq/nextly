@@ -417,6 +417,15 @@ export interface OperationDefinition<
    */
   readonly printsSecret?: true;
   /**
+   * Set on an act kept for a person: approving or requesting changes in a workflow, publishing
+   * without review, making a preview link, accepting a translation suggestion, a mark in a
+   * document's history. A door runs it only for a person's own sign-in, and refuses it to an
+   * agent pass and an API key whatever their person may do. Left out on every other operation.
+   *
+   * @experimental
+   */
+  readonly personOnly?: true;
+  /**
    * Whether it reads or writes a collection's or Single's content: its command takes
    * `--locale <code>`, for one language. Left out on an operation that touches no content.
    *

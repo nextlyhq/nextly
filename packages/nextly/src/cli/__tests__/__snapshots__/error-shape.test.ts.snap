@@ -328,6 +328,20 @@ exports[`each cause a documented code covers, as a command ends with it > PLUGIN
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-resolution-error  (PLUGIN_RESOLUTION_ERROR)"
 `;
 
+exports[`each cause a documented code covers, as a command ends with it > PLUGIN_OUTBOUND_TIMEOUT_INVALID 1`] = `
+"✗ Plugin "reports" declares capabilities.net.timeoutSeconds 600.
+  Why:  It must be a whole number of seconds from 1 to 300.
+  Next: Set \`capabilities.net.timeoutSeconds\` to a whole number from 1 to 300, or remove it for the 30-second default.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-resolution-error  (PLUGIN_RESOLUTION_ERROR)"
+`;
+
+exports[`each cause a documented code covers, as a command ends with it > PLUGIN_OUTBOUND_TIMEOUT_WITHOUT_HOSTS 1`] = `
+"✗ Plugin "reports" declares capabilities.net.timeoutSeconds without capabilities.net.outbound.
+  Why:  The time limit is how long \`ctx.fetch\` may wait on the hosts in \`capabilities.net.outbound\`, so without hosts it limits nothing.
+  Next: Declare the hosts the plugin calls under \`capabilities.net.outbound\`, or remove \`capabilities.net.timeoutSeconds\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-resolution-error  (PLUGIN_RESOLUTION_ERROR)"
+`;
+
 exports[`each cause a documented code covers, as a command ends with it > PLUGIN_PERMISSION_CRUD_RESERVED 1`] = `
 "✗ The custom permission "delete-posts", declared by "reports", repeats one Nextly creates.
   Why:  Nextly creates "delete" on "posts" itself, for the collection or single with that slug.
@@ -1604,6 +1618,13 @@ exports[`each code, as a command ends with it > OPERATION_DOOR_REFUSED 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/operation-door-refused  (OPERATION_DOOR_REFUSED)"
 `;
 
+exports[`each code, as a command ends with it > OPERATION_KEPT_FOR_PERSON 1`] = `
+"✗ Only a person signed in with their own sign-in can run \`nextly media orphans\`, never an agent or an API key, whatever the person behind it may do. Nothing was changed.
+  Why:  Some acts are kept for a person: approving or requesting changes in a workflow, publishing without review, making preview links, accepting a translation suggestion and marks in a document's history.
+  Next: Ask the person to do it themselves, in the admin or from their own terminal with no agent running.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-kept-for-person  (OPERATION_KEPT_FOR_PERSON)"
+`;
+
 exports[`each code, as a command ends with it > OPERATION_LIVE_DATABASE_REFUSED 1`] = `
 "✗ \`nextly media orphans\` would work on db.example.com:5432/shop · PostgreSQL, which is not on this machine. Nothing was read or changed.
   Why:  On this machine a command acts as its local owner, on a database on this machine; a live site is reached only through its command door, as the person signed in there, or from its deploy pipeline.
@@ -2587,6 +2608,13 @@ exports[`each code, as a command ends with it > TRANSLATIONS_UNRECORDED 1`] = `
   Why:  The latest snapshot was written before snapshots recorded which fields are translated, and the project has translations: planning a change on a guess could lose their values.
   Next: To record them, put the config back as it was at the last migration and run \`nextly migrate:create --record-snapshot\` against a database that has applied every migration, then make your changes again and run \`nextly migrate:create --name add_excerpt\`.
   Docs: https://nextlyhq.com/docs/cli/errors/translations-unrecorded  (TRANSLATIONS_UNRECORDED)"
+`;
+
+exports[`each code, as a command ends with it > TRASH_PERMISSION_HELD_BY_ANOTHER 1`] = `
+"✗ The permission \`restore-posts\` was not made by the trash, so deleted entries of "posts" cannot be restored or removed for good. Nothing was changed.
+  Why:  The trash asks for \`restore-<collection>\` and \`empty-<collection>\`, and uses only the ones it made. A permission of the same name was made another way (by hand through the permissions API, or by a review workflow's step before the trash existed), and its grants stay its own.
+  Next: As a super admin, rename it with \`PATCH /admin/api/permissions/{id}\` (its grants go with it), or delete it with \`DELETE /admin/api/permissions/{id}\` once no role holds it. The next start makes the trash's own, which no role holds until it is granted.
+  Docs: https://nextlyhq.com/docs/cli/errors/trash-permission-held-by-another  (TRASH_PERMISSION_HELD_BY_ANOTHER)"
 `;
 
 exports[`each code, as a command ends with it > UI_SCHEMA_INVALID 1`] = `

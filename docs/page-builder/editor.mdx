@@ -50,6 +50,16 @@ builder the same way, from the sidebar and every other link. Its **⋯** menu
 offers **Open as form**, and its arrow reads **Back to content** and returns to
 the Content screen, asking first if there are unsaved changes.
 
+An entry of any other collection opens in its form, and one collection template draws
+all its entries. Where the collection has a template, the form's side panel says
+which: **Shown with: Blog post**. Under it, **Edit template** opens the template in the
+editor previewing this entry, **Preview** shows the entry drawn with the template, and
+**View page** opens its page on the site once it has one. While the template isn't
+published yet the name is marked **Draft**, and while the collection has
+no address the panel says no entry is shown as a page yet. A collection with no public
+address, such as Categories or a form's submissions, holds data rather than pages, so
+its entries get no Design section and nothing suggests it a template.
+
 To keep a collection's entries, or a Single, opening as a form, set
 `admin: { opensIn: "form" }` on it in code. See
 [Where an entry opens](/docs/plugins/admin-ui#where-an-entry-opens).
@@ -450,6 +460,16 @@ One edit to a field is one step to undo, however many keys it takes: a sentence 
 into a Text's words, or a value dragged on a number field's label, comes back whole with
 one **Undo**. Two separate edits are two steps. An edit ends when you leave the field,
 press <kbd>Enter</kbd> or **Undo**, or change something else.
+
+Some short texts have a limit, counted as people see characters: a button's text and an
+Icon's **Screen reader label** up to 200, a form field's label or option up to 500, and a
+Form's message after sending up to 1,000. From 80% of the limit, the field says how many
+characters are left. Past it, what you typed stays in the field, never cut, and the field
+says it's too long (for example **Button text must be 200 characters or less.**); the
+page won't save until it's shortened, and the save names the block and the field. A text
+a page already held over its limit is kept until you change it. A button's text too long
+for one line on a small phone shows **Consider a shorter action label. Put extra details
+beside the button.**, as advice only.
 
 Press <kbd>Escape</kbd> in a field you're editing to put back the value it had before, in
 the field and on the canvas. Nothing is recorded, so there is nothing to undo. Press
@@ -1065,19 +1085,56 @@ header and footer, or a starter page: change the address later in Page settings,
 shows the site's header and footer as any page that chooses none does, and it opens empty,
 where the site's starter pages are offered, if it has any
 ([Starter pages](/docs/page-builder/starter-pages)). For a kind of page without drafts,
-the dialog says **Visitors can see it as soon as it is created.**
+the dialog says **Visitors can see it as soon as it is created.** When the title has
+nothing to make an address from, such as `########`, the dialog says beside the address
+**This page will use /page. You can edit the address.**, naming `/page-2` if `/page` is
+taken.
 
 **Create page** makes the page, as a draft where the kind of page has drafts, and opens it
-in the builder with **Add** open. If the title is
+in the builder, empty, with the site's header and footer around it. If the title is
 missing, pressing it says **Give the page a title to create it.** on the Title field and
 makes nothing. If you may create pages but not change them, the page opens as its form.
 Nothing is created until you press it: **Cancel**, <kbd>Escape</kbd> or clicking outside
 the dialog close it with nothing made. <kbd>Enter</kbd> in **Title** presses the button.
 
+An empty page offers three ways to start, in the middle of the page:
+
+- **Start typing** adds the page's title as its heading (Heading 1) and a Rich text block
+  under it, in a Section at the site's content width, with the cursor in the text, so you
+  type a page of words, a privacy policy for example, straight onto the page. Rich text
+  holds headings, lists, links, bold and italic. A page with no title yet gets the text
+  block alone. One Undo empties the page again.
+- **+ Add a block** opens the small picker beside the button (see
+  [Adding a block where you are](#adding-a-block-where-you-are)).
+- **Add a section** opens **Add** on its Sections tab.
+
+You can also drag a block from **Add** onto the page. An empty page doesn't open **Add**
+by itself, so the page has the room; an empty component, section or collection template
+still opens on **Add**, and offers no **Start typing**, as it has no title to
+head it with. Every page is edited here: there is no separate plain editor for pages of
+words.
+
 Opened from the builder, the page is made in the same collection as the page you're
 editing. If the page you're editing has unsaved changes, you're asked **Save changes to …
 first?** before anything is made: **Save** saves it, then makes the new page; **Discard**
 makes the new page and drops those changes; **Keep editing** makes nothing.
+
+### A page's title
+
+A page's title is kept as you type it and shown as text everywhere, whatever it holds:
+`Why <h1> matters`, a title in Urdu or Chinese, or one made of symbols. Only a
+title that's empty, or holds only spaces or other characters that show nothing, is
+refused, with **Give the page a title.** on the Title field.
+
+A title can be up to 200 characters, counted as people see them: an emoji, a flag, or
+an Urdu letter with its marks counts as one. The limit is the same in **New page**,
+**Rename**, **Page settings** and the API. From 160 characters, the field says how many
+are left; past 200, what you typed stays in the field, never cut, and the field says
+**Title must be 200 characters or less.** until you shorten it. A page whose title is
+already longer keeps it until the title itself is changed. A copy's "Copy of …" title
+that would pass 200 is shortened at a whole character. On MySQL, where a title is stored
+in 255 code points, a title that needs more is refused with **This title is too long to
+save. Shorten it.**
 
 If the kind of page needs another field filled in that the dialog doesn't ask for, the
 dialog names it with the reason, keeps what you typed, and offers **Open the form** to
@@ -1116,11 +1173,13 @@ templates. Each shows a small picture of its published design, its collection's 
 collection's entries that don't have a design of their own, with **Draft** where it
 isn't published. Choose one to open it in the editor.
 
-**New collection template** lists the collections that have no template yet: first the
-ones that have pages, then every other collection a template could serve under **Other
-collections**, so a collection you made in the Schema Builder can get its first template
-here. Choose one to make its template and open it. You see it only if you may make
-templates, and only while some collection has none.
+**New collection template**, under the templates, lists the collections that have pages
+but no template yet. Choose one to make its template and open it. You see it only if you
+may make templates, and only while some collection with pages has none. A collection with no public address,
+such as Categories or a form's submissions, is never listed: its entries aren't pages.
+To give one a template on purpose, such as a collection you made in the Schema Builder,
+make it from **Collection templates** in the Page Builder menu, choosing its collection
+and setting its **Address**.
 
 A collection has pages when its address is declared in code, either the page builder's
 template address or the collection's own public address, or when it already has a
@@ -1128,7 +1187,7 @@ template. With no template yet, the group explains what one is: "Each post can h
 own page on your site, all with one shared design. Design it once, and every post
 follows.", with a small picture of a post's form, a shared design and the post's page at
 the collection's address. Each collection that has pages gets **+ Design how each post
-looks**, named for that collection. You see this group only if you may read templates.
+looks**, named for that collection, in place of the **New collection template** menu. You see this group only if you may read templates.
 
 Each group folds from its heading, and stays folded for you the next time you open the
 editor on this site.

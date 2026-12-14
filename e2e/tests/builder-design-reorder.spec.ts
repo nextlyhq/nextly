@@ -312,12 +312,13 @@ test("values and text styles move by drag, menu and keys, kept for every author 
     if ((await spacing.getAttribute("aria-expanded")) !== "true") {
       await spacing.click();
     }
-    await page
-      .locator(".nx-spacing-box")
-      .getByRole("button", { name: /^Padding top / })
+    await inspector
+      .getByRole("group", { name: "Padding" })
+      .locator(".nx-spacing-row", { hasText: "Top & bottom" })
+      .getByRole("combobox")
       .click();
     const offered = await page
-      .getByRole("radio", { name: /^Step [SML]/ })
+      .getByRole("option", { name: /^Step [SML]/ })
       .allTextContents();
     expect(offered.map(text => text.match(/Step [SML]/)?.[0])).toEqual(SPACING);
     await page.keyboard.press("Escape");

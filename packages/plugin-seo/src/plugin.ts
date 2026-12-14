@@ -7,7 +7,6 @@
  *
  * @module plugin
  */
-import { createRequire } from "node:module";
 import { resolve } from "node:path";
 
 import {
@@ -26,6 +25,15 @@ import {
   type Secret,
 } from "@nextlyhq/plugin-sdk";
 import { z } from "zod";
+
+// The version and the Nextly ranges come from package.json, so the definition can never drift
+// from what ships: the version is the package's own, and the ranges are its declaration's, which
+// `nextly plugins add` and `nextly plugins search` read before any code runs. One range each,
+// stated once, so the declaration and the definition can't differ.
+import {
+  nextly as PLUGIN_DECLARATION,
+  version as PLUGIN_VERSION,
+} from "../package.json";
 
 import {
   CATCH_UP_TRANSACTION_BOUNDS,
@@ -203,13 +211,6 @@ import {
   seoIssuesWidget,
   seoProblemsAttentionItem,
 } from "./widget-card";
-
-// Read the version from package.json so the plugin's declared version can never
-// drift from what actually ships (mirrors @nextlyhq/plugin-form-builder).
-const require = createRequire(import.meta.url);
-const { version: PLUGIN_VERSION } = require("../package.json") as {
-  version: string;
-};
 
 export interface SeoPluginOptions {
   /**
@@ -929,7 +930,9 @@ function isVirtual(field: { virtual?: unknown; options?: unknown }): boolean {
   );
 }
 
-export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
+// Every option is optional, so the plugin may be placed with none: `nextly plugins add seo`
+// registers `seoPlugin()`, as its declaration declares no options to ask for.
+export function seoPlugin(options: SeoPluginOptions = {}): PluginDefinition {
   // Always nest the fields (default or custom) under a single `seo` group so
   // every project exposes SEO consistently at `entry.seo.*`.
   const seoFields =
@@ -1449,8 +1452,9 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
   return definePlugin({
     name: "@nextlyhq/plugin-seo",
     version: PLUGIN_VERSION,
-    // Core-compat range (the field is literally `nextly`), DERIVED from the
-    // version this plugin ships at rather than typed.
+    // Core-compat range (the field is literally `nextly`), read from the
+    // package's declaration, which the release stamps with the version this
+    // plugin ships at (`scripts/release/plugin-declarations.mjs`), never typed.
     //
     // 🔴 A hand-written floor goes stale the moment the plugin starts using
     // something newer, and the staleness is silent in the direction that
@@ -1464,9 +1468,10 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
     // Every package in this repository releases at ONE version, so the core
     // published beside this plugin always carries exactly what it was built
     // against. Naming that version is therefore both the tightest honest floor
-    // and one that cannot fall behind, because it is the same string the
-    // package already reads for its own `version`.
-    nextly: `>=${PLUGIN_VERSION}`,
+    // and one that cannot fall behind: the release's version step stamps the
+    // declaration's `core` with the version being cut, and its check refuses
+    // a Version PR whose floor is any other.
+    nextly: PLUGIN_DECLARATION.core,
     // The schema version its migrations bring the database to, read from the
     // one declaration of its tables.
     schemaVersion: seoSchemaPlugin.schemaVersion,
@@ -1497,7 +1502,12 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
     provides: ["page-metadata"],
     // Where the Page Builder runs, its Settings dialog has an SEO tab; where
     // it does not, the tab is left out and the site starts as before.
-    optionalDependsOn: { [PAGE_BUILDER_PLUGIN]: `>=${PLUGIN_VERSION}` },
+    // Its range is the declaration's, which the release stamps with the
+    // version being cut, as it does the Nextly range above.
+    optionalDependsOn: {
+      [PAGE_BUILDER_PLUGIN]:
+        PLUGIN_DECLARATION.plugins.worksWith["@nextlyhq/plugin-page-builder"],
+    },
     contributes,
     capabilities: {
       // IndexNow's shared endpoint and Google's Search Console addresses,

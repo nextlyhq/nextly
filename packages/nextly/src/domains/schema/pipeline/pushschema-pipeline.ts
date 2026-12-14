@@ -684,6 +684,7 @@ export function computeJournalSummaryFromOperations(
       case "change_column_type":
       case "change_column_nullable":
       case "change_column_default":
+      case "change_column_collation":
       case "change_foreign_key_action":
         changed++;
         break;
@@ -754,6 +755,7 @@ export function operationTargetTable(op: Operation): string | null {
     case "change_column_type":
     case "change_column_nullable":
     case "change_column_default":
+    case "change_column_collation":
     case "change_foreign_key_action":
     case "add_index":
     case "drop_index":
@@ -1570,6 +1572,7 @@ export class PushSchemaPipeline {
             case "change_column_type":
             case "change_column_nullable":
             case "change_column_default":
+            case "change_column_collation":
             case "change_foreign_key_action":
             case "add_index":
             case "drop_index":

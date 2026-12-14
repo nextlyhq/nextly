@@ -32,6 +32,7 @@ const READ_ROW: LevelsRow = {
   },
   doors: ["local", "site"],
   chatExposed: false,
+  personOnly: false,
 };
 
 describe("the levels table", () => {
@@ -66,6 +67,7 @@ describe("the levels table", () => {
     ["spendsAi", { effects: { ...READ_ROW.effects, spendsAi: true } }],
     ["doors", { doors: ["local"] }],
     ["chat mark", { chatExposed: true }],
+    ["person-only mark", { personOnly: true }],
     ["raise rules", { raises: [{ level: "change" }] }],
   ] satisfies [string, Partial<LevelsRow>][])(
     "reports a declaration whose %s differs from its row",
@@ -126,6 +128,7 @@ describe("the levels table on operations whose risk depends on the run", () => {
     },
     doors: ["local", "site"],
     chatExposed: false,
+    personOnly: false,
   };
   const activityRow: LevelsRow = {
     level: "critical",
@@ -138,6 +141,7 @@ describe("the levels table on operations whose risk depends on the run", () => {
     },
     doors: ["site", "local"],
     chatExposed: false,
+    personOnly: false,
   };
 
   it("matches a raise rule's level (control)", async () => {
@@ -169,6 +173,7 @@ describe("the levels table on operations whose risk depends on the run", () => {
       levelsTableProblems(list.operations, {
         "posts.list": {
           chatExposed: false,
+          personOnly: false,
           doors: ["site", "local"],
           effects: {
             idempotent: true,

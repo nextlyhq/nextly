@@ -111,6 +111,8 @@ export const OPERATIONS_WITHOUT_PERMISSION: Readonly<
   info: "project",
   "migrations.create": "project",
   "plugins.add": "project",
+  // Reads the plugin catalogue shipped with Nextly and the project's configuration, no site data.
+  "plugins.search": "project",
   "schema.pull": "project",
   // The project's saved-sites file: read or changed with no site data reached.
   "sites.add": "project",
@@ -788,6 +790,14 @@ const secretMarkProblems: DefinitionCheck = op =>
         `its secret mark is ${quoted(op.printsSecret)}; it may only be true, or left out`,
       ];
 
+/** The mark of an act kept for a person: yes, or left out. */
+const personOnlyMarkProblems: DefinitionCheck = op =>
+  op.personOnly === undefined || op.personOnly === true
+    ? []
+    : [
+        `its person-only mark is ${quoted(op.personOnly)}; it may only be true, or left out`,
+      ];
+
 /**
  * What it does to content: reads it, at the read level, or writes it, above it; or left out. A
  * write declared at the read level would let an agent change content under a read's approval.
@@ -872,6 +882,7 @@ const DEFINITION_CHECKS: readonly DefinitionCheck[] = [
   handlerProblems,
   longProblems,
   secretMarkProblems,
+  personOnlyMarkProblems,
   contentMarkProblems,
   positionalProblems,
   exampleShapeProblems,

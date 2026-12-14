@@ -601,8 +601,9 @@ function checkedFaceOf(
               type="button"
               variant="destructive"
               // The words are long: on a phone they wrap rather than push
-              // the dialog past the screen's edge.
-              className={`h-auto min-h-9 whitespace-normal py-2 text-center ${DESTRUCTIVE_CONFIRM_CLASS}`}
+              // the dialog past the screen's edge. On one line it is Cancel's
+              // height, the control height, and only grows as it wraps.
+              className={`h-auto min-h-[var(--nx-control-height)] whitespace-normal py-2 text-center ${DESTRUCTIVE_CONFIRM_CLASS}`}
               onClick={args.onDelete}
             >
               Turn each copy into plain blocks, then delete

@@ -1,7 +1,8 @@
 /*
  * A colour's editor and the add editor, beyond the editor's own rules in
  * variables.css: the large swatch beside the name, contrast as a table by
- * Light and Dark, and the add editor's preview, switch and actions. Apart
+ * Light and Dark in a colour's editor and as one badge in the add editor,
+ * and the add editor's preview, switch and actions. Apart
  * from variables.css only for that file's length.
  */
 
@@ -17,9 +18,8 @@
   min-width: 0;
 }
 
-/* The editor's large swatch and the add editor's preview: one size. */
-.nx-vars-editor__swatch-large,
-.nx-colour-add__swatch {
+/* The editor's large swatch. */
+.nx-vars-editor__swatch-large {
   flex: none;
   width: 32px;
   height: 32px;
@@ -80,27 +80,10 @@
   color: var(--nx-danger-text);
 }
 
-/* The add editor: a preview of the colour, the switch, then its actions. */
-.nx-colour-add__preview {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.nx-colour-add__name {
-  overflow: hidden;
+/* The add editor: its title, then its fields and its actions. */
+.nx-colour-add__title {
   font-size: var(--text-sm);
   font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.nx-colour-add__switch {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-height: 24px;
-  font-size: var(--text-xs);
 }
 
 .nx-colour-add__actions {
@@ -109,4 +92,95 @@
   gap: 0.5rem;
   padding-top: 0.5rem;
   border-top: 1px solid var(--nx-border);
+}
+
+/* A colour field with something drawn inside its box at the right end, as
+   the Add color form's contrast badge is: the value keeps clear of it. */
+.nx-vars-editor__colour-value {
+  position: relative;
+  min-width: 0;
+}
+
+.nx-vars-editor__colour-value > input {
+  padding-inline-end: 7rem;
+}
+
+.nx-vars-editor__colour-end {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  display: flex;
+  transform: translateY(-50%);
+}
+
+/* The contrast badge: a small pill, green where the colour passes, amber
+   for large text only, red where it is low; the admin's TEXT tokens on their
+   own surfaces, readable in light and dark. A button, so keyboard focus
+   reaches its tooltip. */
+.nx-colour-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--nx-border);
+  border-radius: 999px;
+  background: var(--nx-muted);
+  color: var(--nx-foreground);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.nx-colour-badge[data-verdict="Readable as text"] {
+  border-color: var(--nx-success-border);
+  background: var(--nx-success-surface);
+  color: var(--nx-success-text);
+}
+
+.nx-colour-badge[data-verdict="Large text only"] {
+  border-color: var(--nx-warning-border);
+  background: var(--nx-warning-surface);
+  color: var(--nx-warning-text);
+}
+
+.nx-colour-badge[data-verdict="Low contrast"] {
+  border-color: var(--nx-danger-border);
+  background: var(--nx-danger-surface);
+  color: var(--nx-danger-text);
+}
+
+.nx-colour-badge:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 1px;
+}
+
+/* The badge's tooltip opens over the Add color form, which is a popover
+   (layer 100), so it is drawn a layer above it; on the tooltips' own layer
+   it would open behind the form. The attribute makes the rule outrank the
+   tooltip's own layer class. */
+[data-slot="tooltip-content"].nx-colour-badge__tip {
+  z-index: 101;
+}
+
+/* The badge's tooltip: each use's name, then a line per mode. */
+.nx-colour-badge__details {
+  display: grid;
+  gap: 0.375rem;
+  max-inline-size: 16rem;
+}
+
+.nx-colour-badge__use {
+  display: grid;
+  gap: 0.0625rem;
+}
+
+.nx-colour-badge__use-name {
+  font-weight: 600;
+}
+
+.nx-colour-badge__line {
+  font-variant-numeric: tabular-nums;
 }

@@ -22,7 +22,10 @@ import {
   operationStoppedAtChangedTarget,
 } from "../../errors/areas/operations";
 
-import { doorLevelRefusal } from "../../../domains/command-door/door-level";
+import {
+  doorLevelRefusal,
+  personOnlyRefusal,
+} from "../../../domains/command-door/door-level";
 
 import type { ErrorCases } from "./types";
 
@@ -37,6 +40,12 @@ export const OPERATION_CASES = {
     doorLevelRefusal("agent-pass", "read-only", {
       command: ["media", "orphans"],
       level: "change",
+    }),
+  // As the command door's approval rules refuse an agent pass an act kept for a person.
+  OPERATION_KEPT_FOR_PERSON: () =>
+    personOnlyRefusal("agent-pass", {
+      command: ["media", "orphans"],
+      personOnly: true,
     }),
   OPERATION_NOT_TRUSTED: () =>
     operationNotTrusted(["media", "orphans"], "maintenance"),

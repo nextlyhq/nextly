@@ -41,6 +41,18 @@ export { overlaidStyles } from "../style/overlaid-styles";
  * split, so the decision is published rather than restated.
  */
 export { authoredText, isAuthoredText } from "../authored-text";
+/**
+ * Exported because every limit on what an author types has to count the same
+ * way in the editor and on the server: by the characters people see, so an
+ * emoji or an Urdu letter with its marks is one. A caller counting
+ * `string.length` sets a different limit for every script.
+ */
+export {
+  charactersOf,
+  countCharacters,
+  firstCharacters,
+  isInvisibleText,
+} from "../characters";
 export {
   declaresNoMarkup,
   isConditionGated,
