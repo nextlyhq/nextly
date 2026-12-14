@@ -7,7 +7,7 @@
  */
 import { readFileSync } from "node:fs";
 
-import { checkPluginPackageDeclaration } from "nextly";
+import { checkPluginPackageDeclaration } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it } from "vitest";
 
 import * as entry from "./index";
