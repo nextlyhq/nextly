@@ -194,6 +194,57 @@ function expectReadable(caption: HTMLElement): void {
   ).toBeGreaterThanOrEqual(SMALL_TEXT);
 }
 
+/**
+ * The fill a hovered selected row paints, from its classes as written: the
+ * row's own important hover fill wins while it is selected, and without one
+ * the base translucent hover fill is what the hovered row paints.
+ */
+function hoveredFill(row: HTMLElement): { token: string; opacity: number } {
+  const classes = row.getAttribute("class") ?? "";
+  if (classes.includes("hover:bg-accent!")) {
+    return { token: "accent", opacity: 1 };
+  }
+  const base = /hover:bg-accent\/(\d+)/.exec(classes);
+  return { token: "accent", opacity: base ? Number(base[1]) / 100 : 1 };
+}
+
+/** The hovered row's fill under the ink each caption reads in, lowest first. */
+function hoveredContrasts(
+  caption: HTMLElement,
+  row: HTMLElement
+): {
+  inkClass: string;
+  measured: { ratio: number; where: string }[];
+} {
+  const ink = effectiveInk(caption);
+  const fill = hoveredFill(row);
+  const measured = Object.entries(CONTEXTS).flatMap(([state, ctx]) =>
+    SURFACES.map(surface => {
+      const ground = compositeOver(
+        paint(fill, ctx),
+        paint({ token: surface, opacity: 1 }, ctx)
+      );
+      const words = compositeOver(paint(ink, ctx), ground);
+      return {
+        ratio: contrastRatio(words, ground),
+        where: `hovered ${state} ${surface}`,
+      };
+    })
+  );
+  measured.sort((a, b) => a.ratio - b.ratio);
+  return { inkClass: `text-${ink.token}`, measured };
+}
+
+function expectReadableHovered(caption: HTMLElement, row: HTMLElement): void {
+  const { inkClass, measured } = hoveredContrasts(caption, row);
+  const [lowest] = measured;
+  if (!lowest) throw new Error("nothing measured");
+  expect(
+    lowest.ratio,
+    `"${caption.textContent}" in ${inkClass} reads ${lowest.ratio.toFixed(2)}:1 on ${lowest.where}`
+  ).toBeGreaterThanOrEqual(SMALL_TEXT);
+}
+
 const scope: VersionScope = {
   kind: "collection",
   slug: "posts",
@@ -266,5 +317,18 @@ describe("the selected version row's muted captions", () => {
     if (!lead) throw new Error("no lead time in the row");
     expect(bareClasses(lead)).toContain("text-foreground");
     expectReadable(lead);
+  });
+
+  it("the row reads on the hovered fill too", () => {
+    // Hovering swaps the selected row's fill for the base hover fill unless
+    // the selected row holds its own: the translucent one composites over
+    // the sheet, and a light brand accent over a dark sheet leaves the
+    // paired ink short of the minimum. The fill the row paints while
+    // hovered must carry the ink in every state.
+    renderSelectedRow();
+    const row = selectedRow();
+    const lead = row.querySelector("time");
+    if (!lead) throw new Error("no lead time in the row");
+    expectReadableHovered(lead, row);
   });
 });

@@ -219,7 +219,7 @@ export function VersionStoryRow(props: VersionStoryRowProps): JSX.Element {
             // accent is the one picked to read on it, by the theme and by the
             // brand stylesheet alike.
             active &&
-              "bg-accent text-accent-foreground shadow-[inset_2px_0_0_var(--nx-foreground)] [&_.text-foreground]:text-accent-foreground [&_.text-muted-foreground]:text-accent-foreground"
+              "bg-accent text-accent-foreground hover:bg-accent! shadow-[inset_2px_0_0_var(--nx-foreground)] [&_.text-foreground]:text-accent-foreground [&_.text-muted-foreground]:text-accent-foreground"
           )}
         >
           <VersionRowBody {...props} />
