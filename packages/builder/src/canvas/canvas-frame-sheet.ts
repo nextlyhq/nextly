@@ -366,17 +366,18 @@ ${ROOT} [data-nx-drag-source] { opacity: 0.4; }
    scrolled it into view. Inside its own edge, so a box around it that clips
    what overflows cannot cut the ring off, and outweighing the page's own
    outline. The ring holds, then fades; for a reader who asked for less
-   motion it holds still until it is taken off (\`reveal-node.ts\`). */
+   motion it holds still until it is taken off (\`reveal-node.ts\`). In
+   the editor's selection colour, which the frame hands the marked block. */
 ${ROOT} [${JUST_ADDED_ATTRIBUTE}]${OUTWEIGHS_PAGE} {
   outline: 2px solid var(--nx-builder-select, Highlight);
   outline-offset: -2px;
 }
 ${ROOT} [${JUST_ADDED_ATTRIBUTE}="fade"]${OUTWEIGHS_PAGE} {
-  animation: nx-just-added ${String(JUST_ADDED_MS)}ms ease-out forwards;
+  animation: nx-just-added ${String(JUST_ADDED_MS / 2)}ms ease-out
+    ${String(JUST_ADDED_MS / 2)}ms forwards;
 }
 @keyframes nx-just-added {
-  0%, 50% { outline-color: var(--nx-builder-select, Highlight); }
-  100% { outline-color: transparent; }
+  to { outline-color: transparent; }
 }
 
 /* Text being edited keeps the platform's long-press callout. */
