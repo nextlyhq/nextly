@@ -34,7 +34,10 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { ToolbarAction } from "../../canvas/toolbar-actions";
 import { keyHint } from "../../shell/key-hint";
-import type { SharedBlockVerbs } from "../../shell/keyboard-actions";
+import {
+  BlockKeyboardActions,
+  type SharedBlockVerbs,
+} from "../../shell/keyboard-actions";
 import { useEditorState, type EditorState } from "../../store/editor-state";
 import {
   HoveredBlockProvider,
@@ -755,6 +758,10 @@ describe("each action's keystroke in the row menu", () => {
     const actions: ToolbarAction[] = [
       { id: "move-up", label: "Move up", enabled: true },
       { id: "move-down", label: "Move down", enabled: true },
+      { id: "duplicate", label: "Duplicate", enabled: true },
+      { id: "copy", label: "Copy", enabled: true },
+      { id: "cut", label: "Cut", enabled: true },
+      { id: "paste", label: "Paste", enabled: true },
       { id: "delete", label: "Delete", enabled: true },
     ];
     return { actions, withLocks: () => actions, run: vi.fn() };
@@ -779,6 +786,63 @@ describe("each action's keystroke in the row menu", () => {
     expect(menuItem("Move down").textContent).toContain(
       spelled("alt+ArrowDown")
     );
+    expect(menuItem("Duplicate").textContent).toContain(spelled("mod+d"));
+    expect(menuItem("Delete").textContent).toContain(spelled("Delete"));
+  });
+
+  it("names each verb's key as the editor's own bindings register it", () => {
+    // Read from the bindings the editor registers, not from a list of its
+    // own: a menu naming a key the editor does not bind, or missing one it
+    // does, separates here.
+    register();
+    let bound: readonly { keys: string; description: string }[] = [];
+    function Bound(): null {
+      bound = useActiveShortcuts();
+      return null;
+    }
+    function Editor(): React.JSX.Element {
+      const editorState = useEditorState({
+        initialDocument: page(
+          node("a", "core/heading"),
+          node("b", "core/heading")
+        ),
+      });
+      editorRef = editorState;
+      return (
+        <ShortcutProvider>
+          <BlockKeyboardActions
+            editor={editorState}
+            onSaveAsPattern={() => undefined}
+          />
+          <LayersPanel
+            editor={editorState}
+            device={{ breakpoints: SITE, id: "tablet" }}
+            verbs={sharedVerbs()}
+            moveHints
+          />
+          <Bound />
+        </ShortcutProvider>
+      );
+    }
+    render(<Editor />);
+    const keysFor = (description: string): string => {
+      const binding = bound.find(b => b.description === description);
+      if (binding === undefined) throw new Error(`no binding: ${description}`);
+      return binding.keys;
+    };
+    fireEvent.contextMenu(row("a"));
+    const expected: Record<string, string> = {
+      "Move up": keysFor("Move the selected block up"),
+      "Move down": keysFor("Move the selected block down"),
+      Duplicate: keysFor("Duplicate the selected block"),
+      Copy: keysFor("Copy the selected blocks"),
+      Cut: keysFor("Cut the selected blocks"),
+      Paste: keysFor("Paste copied blocks"),
+      Delete: keysFor("Delete the selected block"),
+    };
+    for (const [label, keys] of Object.entries(expected)) {
+      expect(menuItem(label).textContent).toBe(`${label}${spelled(keys)}`);
+    }
   });
 
   it("names no move's key where the host binds none", () => {

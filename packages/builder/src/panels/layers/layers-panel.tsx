@@ -94,7 +94,6 @@ import * as React from "react";
 
 import { DRAG_SOURCE_ATTRIBUTE } from "../../canvas/canvas";
 import { useHoveredBlockSetter } from "../../canvas/hovered-block";
-import type { MoveDirection } from "../../canvas/keyboard-move";
 import { revealNode } from "../../canvas/reveal-node";
 import type { ToolbarActionId } from "../../canvas/toolbar-actions";
 import { EDITOR_WORDS } from "../../glossary/editor-words";
@@ -110,7 +109,10 @@ import {
 import type { BuilderOp } from "../../op-vocabulary";
 import { BlockIconMark } from "../../shared/block-icon";
 import { deviceLabel } from "../../shell/breakpoint-switcher";
-import { MOVE_KEYS, type SharedBlockVerbs } from "../../shell/keyboard-actions";
+import {
+  blockVerbKeys,
+  type SharedBlockVerbs,
+} from "../../shell/keyboard-actions";
 import type { EditorState } from "../../store/editor-state";
 import { FieldsOfDocument, useDraftFieldEdit } from "../../store/field-edit";
 import { lockRefusalWording } from "../../store/lock-refusal";
@@ -167,7 +169,8 @@ export interface LayersPanelProps {
   /** The editor whose document this shows and whose selection it drives. */
   editor: EditorState;
   /**
-   * Whether the block-move keystrokes are bound for THIS editor.
+   * Whether the editor's block keystrokes (the moves, Duplicate, Delete and
+   * the clipboard's) are bound for THIS editor.
    *
    * Owned by the host, which is the only place that can answer it. This panel
    * is drawn in the shell's panel region while the keystrokes are registered by
@@ -177,7 +180,7 @@ export interface LayersPanelProps {
    * which belongs to which.
    *
    * Defaults to `false`, so a panel told nothing says nothing: the row menu
-   * names a move's keystroke beside it only where the host binds it, since a
+   * names a verb's keystroke beside it only where the host binds it, since a
    * named key is a claim that pressing it does something, and silence is the
    * safe direction for a claim that cannot be checked from here.
    */
@@ -659,25 +662,15 @@ function RowFacts({
   );
 }
 
-/** The moves the shared block verbs offer, by the direction each takes. */
-const MOVE_VERBS: Partial<Record<ToolbarActionId, MoveDirection>> = {
-  "move-up": "up",
-  "move-down": "down",
-};
-
 /**
- * A shared block verb's keystroke, for the row menu: a move's, from the
- * binding table, so a rebound keystroke moves with it, and only where the
- * host binds the moves.
+ * A shared block verb's keystroke, for the row menu: read from the tables
+ * the editor's bindings register, so a rebound keystroke moves with it, and
+ * named only where the host binds the editor's keys.
  */
 function sharedVerbKeys(
   moveHints: boolean
 ): (id: ToolbarActionId) => string | undefined {
-  return id => {
-    const direction = MOVE_VERBS[id];
-    if (!moveHints || direction === undefined) return undefined;
-    return MOVE_KEYS.find(binding => binding.direction === direction)?.keys;
-  };
+  return id => (moveHints ? blockVerbKeys(id) : undefined);
 }
 
 /**
