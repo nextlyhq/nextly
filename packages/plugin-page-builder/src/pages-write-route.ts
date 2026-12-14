@@ -34,6 +34,7 @@
  *
  * @module pages-write-route
  */
+import { firstCharacters } from "@nextlyhq/blocks-engine";
 import {
   NextlyError,
   respondMutation,
@@ -74,8 +75,10 @@ import {
   PAGE_ROUTE_PATH,
   PAGE_SLUG_MAX,
   PAGE_TITLE_MAX,
+  PAGE_TITLE_READ_MAX,
   PAGES_ROUTE_PATH,
   pageSlugOfTitle,
+  pageTitleProblem,
   pageSlugOfTyped,
   type CreatedPageItem,
   type CreatePageRequest,
@@ -110,8 +113,19 @@ const NAME_MAX = 200;
 /** A collection slug or an id, trimmed and bounded. */
 const name = z.string().trim().min(1).max(NAME_MAX);
 
-/** A title as a page may be given it: trimmed, not empty, bounded. */
-const title = z.string().trim().min(1).max(PAGE_TITLE_MAX);
+/**
+ * A title as a page may be given it: trimmed, then judged by the one title
+ * rule, so a blank one and one over 200 characters as people see them are
+ * refused on `title` with the words every title field shows.
+ */
+const title = z
+  .string()
+  .trim()
+  .superRefine((value, ctx) => {
+    const problem = pageTitleProblem(value);
+    if (problem !== undefined)
+      ctx.addIssue({ code: "custom", message: problem });
+  });
 
 /** The most other fields one create may fill. */
 const FIELDS_MAX = 50;
@@ -630,7 +644,9 @@ export interface NewPageRequest {
 
 const newPageQuerySchema = z.object({
   [NEW_PAGE_PARAMS.collection]: name,
-  [NEW_PAGE_PARAMS.title]: optionalText(PAGE_TITLE_MAX),
+  // Bounded only as a title is read: the read makes an address from any
+  // title, and the create judges it.
+  [NEW_PAGE_PARAMS.title]: optionalText(PAGE_TITLE_READ_MAX),
   [NEW_PAGE_PARAMS.slug]: optionalText(PAGE_SLUG_MAX),
 });
 
@@ -815,7 +831,11 @@ export async function duplicatePage(
       "Pages of this kind hold a value that must be unique, so they can't be copied here."
     );
   }
-  const copy = `${COPY_PREFIX}${original.title}`.slice(0, PAGE_TITLE_MAX);
+  // Shortened at a whole character as people see them, never inside one.
+  const copy = firstCharacters(
+    `${COPY_PREFIX}${original.title}`,
+    PAGE_TITLE_MAX
+  );
   const row = await writeWithSlug(
     source,
     copy,

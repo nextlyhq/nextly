@@ -27,6 +27,9 @@ import type { BreakpointRemovalParts } from "./breakpoints";
 import { componentStoreOf, pagesOptions, storeIsOwn } from "./options";
 import type { Definition } from "./state";
 
+/** What a code-first text column holds on MySQL, in characters. */
+const MYSQL_TEXT_COLUMN_CHARACTERS = 255;
+
 /** Every built-in preset role, by slug. */
 const PRESET_ROLES = ["admin", "editor", "author", "viewer"] as const;
 
@@ -47,15 +50,21 @@ export function pluginCollections(
 ): NonNullable<PluginContributions["collections"]> {
   const { opts, state, configStyle } = def;
   const collections: NonNullable<PluginContributions["collections"]> = [
-    pagesCollection(
-      pagesOptions(
+    pagesCollection({
+      ...pagesOptions(
         opts,
         configStyle,
         // Read per write through the holder `init` fills: the field is
         // declared before the plugin is installed.
         layoutFenceFloor(() => state.defaultLayoutSetup?.removals)
-      )
-    ),
+      ),
+      // Read per write from the installed plugin's database: a code-first
+      // text column is `varchar(255)` on MySQL, and unbounded elsewhere.
+      titleColumnHolds: () =>
+        state.bindingReportCtx?.dialect === "mysql"
+          ? MYSQL_TEXT_COLUMN_CHARACTERS
+          : undefined,
+    }),
     patternsCollection(),
     // The plugin's own collection is the store unless the host names one.
     componentsCollection({

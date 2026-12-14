@@ -14,7 +14,12 @@
  *
  * @module pages-write-contract
  */
-import type { BlockDocument } from "@nextlyhq/blocks-engine";
+import {
+  countCharacters,
+  isInvisibleText,
+  LIMIT_WARNING_RATIO,
+  type BlockDocument,
+} from "@nextlyhq/blocks-engine";
 import { slugify } from "nextly/slugify";
 
 import type { PageItem, PageReference } from "./pages-search-contract";
@@ -29,10 +34,50 @@ export const PAGE_ROUTE_PATH = "/pages/:collection/:id";
 export const PAGE_DUPLICATE_ROUTE_PATH = "/pages/:collection/:id/duplicate";
 
 /**
- * The longest title a page may be given, in characters after trimming.
- * Refused rather than cut above it, because a cut title is not the one typed.
+ * The longest title a page may be given, in characters as people see them
+ * (an emoji, or an Urdu letter with its marks, is one). Refused rather than
+ * cut above it, because a cut title is not the one typed.
  */
 export const PAGE_TITLE_MAX = 200;
+
+/**
+ * Where a title field starts showing how many characters are left: at 80%
+ * of the limit, the share every text limit in the builder warns from.
+ */
+export const PAGE_TITLE_COUNT_FROM: number = Math.ceil(
+  PAGE_TITLE_MAX * LIMIT_WARNING_RATIO
+);
+
+/**
+ * The most UTF-16 units of a title read before it is counted: a bound on the
+ * work of counting, far past any title of 200 characters (an emoji family,
+ * eleven units, times 200 is 2,200). Longer is refused as too long.
+ */
+export const PAGE_TITLE_READ_MAX = 4_000;
+
+/** What a page title is refused with, on the Title field. */
+export const PAGE_TITLE_WORDS = {
+  needed: "Give the page a title.",
+  // The limit written out, as a literal: a published constant's type.
+  tooLong: "Title must be 200 characters or less.",
+  /** Where the site's database column holds fewer characters than the title has. */
+  tooLongToStore: "This title is too long to save. Shorten it.",
+} as const;
+
+/**
+ * Why `title` can't be a page's title, or undefined where it can. Any text
+ * is a title, markup-looking or symbols alone, and is kept as typed and
+ * shown as text; only a blank one (empty, or holding only characters that
+ * draw nothing) and one over {@link PAGE_TITLE_MAX} characters are refused.
+ * One rule for New page, Rename, Page settings and the API.
+ */
+export function pageTitleProblem(title: string): string | undefined {
+  if (isInvisibleText(title)) return PAGE_TITLE_WORDS.needed;
+  if (title.length > PAGE_TITLE_READ_MAX) return PAGE_TITLE_WORDS.tooLong;
+  return countCharacters(title) > PAGE_TITLE_MAX
+    ? PAGE_TITLE_WORDS.tooLong
+    : undefined;
+}
 
 /**
  * What creates a page: the collection it goes in and its title, and what the
@@ -253,4 +298,19 @@ export function pagePath(page: PageReference): string {
 /** The path that duplicates `page`. */
 export function pageDuplicatePath(page: PageReference): string {
   return pageAddress(PAGE_DUPLICATE_ROUTE_PATH, page);
+}
+
+/**
+ * Whether the address made from `title` is the neutral fallback rather than
+ * words of the title: the rule ({@link pageSlugOfTitle}) gave the fallback,
+ * and core's slug rule left nothing it could be made from. Read from the
+ * rule's own answer, never guessed from the title's letters, so it follows
+ * whatever the rule keeps. A title spelled "Page" makes `page` of its own
+ * words and is not a fallback.
+ */
+export function pageTitleFallsBack(title: string): boolean {
+  return (
+    pageSlugOfTitle(title) === UNTITLED_PAGE_SLUG &&
+    slugify(title) !== UNTITLED_PAGE_SLUG
+  );
 }
