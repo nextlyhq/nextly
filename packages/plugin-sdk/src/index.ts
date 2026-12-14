@@ -94,6 +94,15 @@ export { defineWidget } from "nextly";
  */
 export { option, setting } from "nextly";
 /**
+ * @experimental `currentSiteOrigin()`: the site's own origin while a request is
+ * handled, for judging what the request writes, such as which URLs are the
+ * site's own: the configured address, else the request's address where it
+ * is known, else, with no request, Vercel's production address; `null` when
+ * none is. A forged `Host`, or a forwarded one the site doesn't trust, is
+ * never the site's own. Intended to be stable once the address rule is.
+ */
+export { currentSiteOrigin } from "nextly";
+/**
  * @experimental `SettingEditorProps`: what a setting's own editor is handed,
  * the component its `editor: { component }` names, drawn in the card's
  * settings sheet in place of the setting's own field.

@@ -1117,6 +1117,7 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "checkbox (value)",
   "collectDeclarations (value)",
   "collectionDraftSplit (value)",
+  "currentSiteOrigin (value)",
   "date (value)",
   "defineAITask (value)",
   "defineAttentionItem (value)",

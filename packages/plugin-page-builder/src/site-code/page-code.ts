@@ -5,6 +5,7 @@
  *
  * @module site-code/page-code
  */
+import { currentSiteOrigin } from "@nextlyhq/plugin-sdk";
 import { isPlainRecord } from "@nextlyhq/blocks-engine";
 
 /** A page's code as one document holds it: each place's text. */
@@ -69,6 +70,17 @@ export function appOrigin(address: string | undefined): string {
   } catch {
     return UNSERVED_ORIGIN;
   }
+}
+
+/**
+ * The site's own origin page code is judged from on a write: core's answer
+ * for the request being handled (`currentSiteOrigin`: the configured address,
+ * else the request's known address), else an address nothing is served from,
+ * so only relative URLs count as the site's own. A forged `Host` is never the
+ * site's own. The one rule the field's check and the audit both judge by.
+ */
+export function siteOwnOrigin(): string {
+  return appOrigin(currentSiteOrigin() ?? undefined);
 }
 
 /**

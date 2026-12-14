@@ -772,6 +772,9 @@ export {
   type AdminPlaces,
   type CoreAdminPlaceId,
 } from "./plugins";
+// The site's own origin while a request is handled, for a plugin judging
+// what the request writes. @experimental while the address rule settles.
+export { currentSiteOrigin } from "./shared/lib/get-base-url";
 // A plugin package's declaration in its package.json: the format, reading
 // it, and the check a plugin's own tests run against its definition.
 // @experimental while the format settles.

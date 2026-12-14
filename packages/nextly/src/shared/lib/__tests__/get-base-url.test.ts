@@ -23,6 +23,7 @@ vi.mock("../env", () => ({
 }));
 
 import {
+  currentSiteOrigin,
   getBaseUrl,
   getPublicOrigin,
   resolveOutboundOrigin,
@@ -132,6 +133,49 @@ describe("with no fixed address, the request's own", () => {
         sources: sources(),
       })
     ).toEqual({ origin: "https://cms.example.com" });
+  });
+});
+
+/**
+ * The site's own origin for a plugin judging what a request writes, such as
+ * page code: the request's address only where it is known, so a forged Host,
+ * or a forwarded one where the proxy is not trusted, never becomes the site's
+ * own.
+ */
+describe("currentSiteOrigin", () => {
+  it("is the request's known address, with its port", () => {
+    vi.stubEnv("NODE_ENV", "development");
+    expect(
+      runWithRequestScope(sentTo("127.0.0.1:3001"), () => currentSiteOrigin())
+    ).toBe("http://127.0.0.1:3001");
+  });
+
+  it("is none for a forged Host", () => {
+    expect(
+      runWithRequestScope(sentTo("evil.com"), () => currentSiteOrigin())
+    ).toBeNull();
+  });
+
+  it("ignores a forwarded host where the proxy is not trusted", () => {
+    vi.stubEnv("NODE_ENV", "development");
+    const forwarded = new Request("http://internal:3000/admin/api/collections", {
+      method: "POST",
+      headers: {
+        host: "127.0.0.1:3001",
+        "x-forwarded-host": "evil.com",
+        "x-forwarded-proto": "https",
+      },
+    });
+    expect(runWithRequestScope(forwarded, () => currentSiteOrigin())).toBe(
+      "http://127.0.0.1:3001"
+    );
+  });
+
+  it("is the fixed address when one is set, whatever the request", () => {
+    mockEnv.NEXT_PUBLIC_APP_URL = "https://cms.example.test/";
+    expect(
+      runWithRequestScope(sentTo("evil.com"), () => currentSiteOrigin())
+    ).toBe("https://cms.example.test");
   });
 });
 

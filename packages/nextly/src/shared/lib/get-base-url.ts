@@ -98,6 +98,18 @@ export function getPublicOrigin(override?: string | null): string | null {
 }
 
 /**
+ * @experimental The site's own origin while a request is handled, for a
+ * plugin judging what the request writes (page code's `'self'`, the site's
+ * own paths): `NEXT_PUBLIC_APP_URL`, else the request's address where it is
+ * known, else, with no request, Vercel's production address; null when none
+ * is. A forged `Host`, or a forwarded one where `security.trustProxy` is off,
+ * is never the site's own. The same answer outbound links are built from.
+ */
+export function currentSiteOrigin(): string | null {
+  return getPublicOrigin();
+}
+
+/**
  * The refusal when no outbound address is known: the setting to add, with the
  * request's own address as its value, or a placeholder with no request. The
  * message names a configuration value and nothing about an account, so it is
