@@ -782,7 +782,8 @@ describe("a spacing side holding a variable", () => {
       />
     );
     const padding = fieldsOf("padding");
-    // Its sides differ, so each is drawn on its own row, named by its place.
+    // Each side on its own row, named by its place.
+    fireEvent.click(padding.getByRole("button", { name: "Set each side" }));
     const side = padding.getByRole("combobox", { name: "Padding top" });
     expect(side.textContent).toContain("Sm");
     expect(side.hasAttribute("data-inherited")).toBe(false);

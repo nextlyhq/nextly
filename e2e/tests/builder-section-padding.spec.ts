@@ -240,6 +240,8 @@ test("Padding reads Normal · site default, Roomy is chosen from the keyboard, t
     own.getByRole("button", { name: "Reset Padding top & bottom" })
   ).toBeVisible();
   await expect(rows.getByText(GROWS, { exact: false })).toBeVisible();
+  // Ending with its size at the canvas's width now.
+  await expect(rows.getByText(/ Now \d+ px\.$/)).toBeVisible();
   // Focus is drawn where it is.
   const focused = picker(rows, "Padding top & bottom");
   await expect(focused).toBeFocused();

@@ -19,9 +19,11 @@ import {
 } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
+import { useCanvasWidth } from "../../canvas/canvas-frame-context";
 import { chainedStyleOp } from "../../canvas/columns-layout";
 import { useCanvasTokenMode } from "../../canvas/prefers-dark";
 import { spacingGrows, SPACING_ROW_WORDS } from "../../glossary/editor-words";
+import { pxAtWidth, readableNumber } from "../../styles/fluid-size";
 import { sharedStyleChanges } from "../../styles/shared-style-target";
 import type { SideOrientation } from "../../styles/side-orientation";
 import type { StyleControl } from "../../styles/style-controls";
@@ -212,6 +214,20 @@ function linkedRows(
       .filter(reading => (reading.control.path[0] ?? "").startsWith(prefix))
       .sort((a, b) => startFirst(a) - startFirst(b));
   const across = axes.writingMode === "horizontal-tb";
+  if (across) {
+    // Round the box: top, right, bottom, left. A row reads and writes its
+    // pair top first and left first, the sides "Link sides" keeps.
+    const [top, right, bottom, left] = readings;
+    const both = (
+      one: SideReading | undefined,
+      other: SideReading | undefined
+    ): readonly SideReading[] =>
+      one === undefined || other === undefined ? [] : [one, other];
+    return [
+      { label: SPACING_ROW_WORDS.topAndBottom, sides: both(top, bottom) },
+      { label: SPACING_ROW_WORDS.sides, sides: both(left, right) },
+    ];
+  }
   return [
     {
       label: SPACING_ROW_WORDS.topAndBottom,
@@ -224,7 +240,10 @@ function linkedRows(
   ];
 }
 
-/** What a side shows, and whether it is set on the block, compared as one. */
+/**
+ * Whether a row's sides show the same value, set on the block or not alike;
+ * a linked row whose sides do not reads "Mixed".
+ */
 function pairAgrees(sides: readonly SideReading[]): boolean {
   const values = sides.map(shownValue);
   return (
@@ -298,6 +317,8 @@ function SpacingRows({
     policy,
   });
   const [split, setSplit] = React.useState(false);
+  // The width the canvas lays the page out at now, for a growing value's size.
+  const width = useCanvasWidth();
   if (first === undefined) return null;
   const { styles } = fieldStyles(target, editor, nodeId);
   const readings = roundTheBox(
@@ -320,8 +341,9 @@ function SpacingRows({
     axes
   );
   const rows = linkedRows(readings, axes);
-  const agree = rows.every(row => pairAgrees(row.sides));
-  const linked = agree && !split;
+  // Linked until "Set each side": a pair holding different values still
+  // shares a row, which reads "Mixed".
+  const linked = !split;
   const readOnly = targetReadOnly(target, editor, nodeId) !== undefined;
   const write = (
     sets: readonly { path: readonly string[]; value: StyleValue | null }[]
@@ -399,6 +421,8 @@ function SpacingRows({
       ? undefined
       : rowReading(top, steps(top.control), surroundings.editing, tokenPrefix)
           .step;
+  const grows = topStep?.grows;
+  const now = grows === undefined ? undefined : pxAtWidth(grows.length, width);
   return (
     <div
       className="nx-spacing-rows"
@@ -426,6 +450,7 @@ function SpacingRows({
           propertyLabel={property.label}
           summary={property.summary}
           sides={plan.sides}
+          mixed={!pairAgrees(plan.sides)}
           steps={steps(plan.sides[0]?.control ?? first)}
           editing={surroundings.editing}
           tokens={surroundings.tokens}
@@ -434,9 +459,16 @@ function SpacingRows({
           onResetPreset={resetPreset}
         />
       ))}
-      {topStep?.grows === undefined ? null : (
+      {topStep === undefined ||
+      grows === undefined ||
+      now === undefined ? null : (
         <p className="nx-spacing-rows__grows">
-          {spacingGrows(topStep.name, topStep.grows.small, topStep.grows.large)}
+          {spacingGrows(
+            topStep.name,
+            grows.small,
+            grows.large,
+            readableNumber(now)
+          )}
         </p>
       )}
       {writes.issue === null ? null : (

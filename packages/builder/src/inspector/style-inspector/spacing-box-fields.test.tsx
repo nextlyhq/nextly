@@ -39,13 +39,31 @@ import {
   vi,
 } from "vitest";
 
+import type * as CanvasFrameModule from "../../canvas/canvas-frame-context";
 import type { EditorState } from "../../store/editor-state";
 import { CssNamesContext } from "../css-names-context";
 import { StyleInspectorPanel } from "./style-inspector-panel";
 
+/**
+ * The width the canvas lays its page out at, as the inspector reads it:
+ * unset, the desktop preview's, as with no canvas mounted.
+ */
+const canvas = vi.hoisted(() => ({ width: undefined as number | undefined }));
+vi.mock("../../canvas/canvas-frame-context", async importOriginal => {
+  const actual = await importOriginal<typeof CanvasFrameModule>();
+  return {
+    ...actual,
+    useCanvasWidth: (): number => {
+      const measured = actual.useCanvasWidth();
+      return canvas.width ?? measured;
+    },
+  };
+});
+
 afterEach(() => {
   cleanup();
   clearBlocks();
+  canvas.width = undefined;
 });
 beforeEach(() => registerBlocks(coreBlocks as never, { source: "core" }));
 
@@ -207,16 +225,50 @@ describe("Padding and Margin as two linked rows", () => {
     expect(rowNames("Margin")).toEqual(["Top & bottom", "Sides"]);
   });
 
-  it("shows sides that differ on their own rows from the start", () => {
+  it('reads "Mixed" on a linked row whose sides differ, marking no step', () => {
     styleTab(
       inserted("core/section", {
-        styles: at({ padding: { blockStart: "24px", inlineEnd: "8px" } }),
+        styles: at({
+          padding: {
+            blockStart: { $token: "space.section-y-roomy" },
+            blockEnd: { $token: "space.section-y-compact" },
+          },
+        }),
       })
     );
-    expect(rowNames("Padding")).toEqual(["Top", "Right", "Bottom", "Left"]);
-    expect(
-      within(group("Padding")).getByRole("button", { name: "Link sides" })
-    ).toBeTruthy();
+    // Still linked: the rows do not split on their own.
+    expect(rowNames("Padding")).toEqual(["Top & bottom", "Sides"]);
+    const mixed = picker("Padding top & bottom");
+    expect(mixed.querySelector(".nx-spacing-row__value")?.textContent).toBe(
+      "Mixed"
+    );
+    // Set on the block, so it has the dot.
+    expect(mixed.querySelector(".nx-spacing-row__dot")).not.toBeNull();
+    fireEvent.click(mixed);
+    for (const name of [/^Roomy/, /^Compact/]) {
+      expect(
+        screen.getByRole("option", { name }).getAttribute("data-state")
+      ).not.toBe("checked");
+    }
+  });
+
+  it("sets both sides of a Mixed row to the step picked, as one edit", () => {
+    const editor = styleTab(
+      inserted("core/section", {
+        styles: at({
+          padding: {
+            blockStart: { $token: "space.section-y-roomy" },
+            blockEnd: { $token: "space.section-y-compact" },
+          },
+        }),
+      })
+    );
+    fireEvent.click(picker("Padding top & bottom"));
+    fireEvent.click(screen.getByRole("option", { name: /^Normal/ }));
+    expect(editor.applyAll).toHaveBeenCalledTimes(1);
+    const op = written(editor);
+    expect(op).toContain('"blockStart":{"$token":"space.section-y"}');
+    expect(op).toContain('"blockEnd":{"$token":"space.section-y"}');
   });
 
   it('"Link sides" links them again, keeping the top and left values, in one edit', () => {
@@ -231,6 +283,9 @@ describe("Padding and Margin as two linked rows", () => {
           },
         }),
       })
+    );
+    fireEvent.click(
+      within(group("Padding")).getByRole("button", { name: "Set each side" })
     );
     fireEvent.click(
       within(group("Padding")).getByRole("button", { name: "Link sides" })
@@ -355,10 +410,12 @@ describe("a value set on the block", () => {
       })
     );
     const own = row("Padding top & bottom");
-    expect(
-      within(own).getByRole("img", { name: "Set on this block" })
-    ).toBeTruthy();
-    expect(picker("Padding top & bottom").textContent).toContain("Roomy");
+    const button = picker("Padding top & bottom");
+    // The dot is inside the list button, after the value, before the arrow.
+    const dot = within(button).getByRole("img", { name: "Set on this block" });
+    expect(dot.previousElementSibling?.className).toBe("nx-spacing-row__value");
+    expect(dot.nextElementSibling?.tagName.toLowerCase()).toBe("svg");
+    expect(button.textContent).toContain("Roomy");
     // The other row is the site's, with no dot or Reset.
     const other = row("Padding sides");
     expect(other.querySelector(".nx-spacing-row__dot")).toBeNull();
@@ -369,6 +426,43 @@ describe("a value set on the block", () => {
     expect(editor.applyAll).toHaveBeenCalledTimes(1);
     expect(written(editor)).not.toContain("blockStart");
     expect(written(editor)).not.toContain("blockEnd");
+  });
+
+  it("says where Reset takes the row back to, in its tooltip", async () => {
+    styleTab(
+      inserted("core/section", {
+        styles: at({
+          padding: {
+            blockStart: { $token: "space.section-y-roomy" },
+            blockEnd: { $token: "space.section-y-roomy" },
+          },
+        }),
+      })
+    );
+    const reset = within(row("Padding top & bottom")).getByRole("button", {
+      name: "Reset Padding top & bottom",
+    });
+    fireEvent.pointerMove(reset);
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    expect(tip.textContent).toBe("Back to the site's default");
+  });
+
+  it("reads a step set on the block by its name alone", () => {
+    // The one place a set step's words are pinned: its name, no size.
+    styleTab(
+      inserted("core/section", {
+        styles: at({
+          padding: {
+            blockStart: { $token: "space.section-y-roomy" },
+            blockEnd: { $token: "space.section-y-roomy" },
+          },
+        }),
+      })
+    );
+    expect(
+      picker("Padding top & bottom").querySelector(".nx-spacing-row__value")
+        ?.textContent
+    ).toBe("Roomy");
   });
 
   it("shows units only for a custom value", () => {
@@ -419,8 +513,28 @@ describe("a value set on the block", () => {
         }),
       })
     );
+    // No canvas measured: the desktop preview's width, where Roomy is at
+    // its largest.
     expect(group("Padding").textContent).toContain(
-      "Roomy grows with the screen: 72 px on phones to 120 px on desktop."
+      "Roomy grows with the screen: 72 px on phones to 120 px on desktop. Now 120 px."
+    );
+  });
+
+  it("says the size a growing value is now, at the canvas's width", () => {
+    canvas.width = 800;
+    styleTab(
+      inserted("core/section", {
+        styles: at({
+          padding: {
+            blockStart: { $token: "space.section-y-roomy" },
+            blockEnd: { $token: "space.section-y-roomy" },
+          },
+        }),
+      })
+    );
+    // 3rem + 6vw at 800 px: 48 + 48.
+    expect(group("Padding").textContent).toContain(
+      "72 px on phones to 120 px on desktop. Now 96 px."
     );
   });
 

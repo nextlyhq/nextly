@@ -180,9 +180,16 @@ export interface SpacingStep {
   readonly identity: string | undefined;
   /** Its size in the list, beside its name: "72–120 px". */
   readonly range: string | undefined;
-  /** Its smallest and largest size, where it grows with the screen. */
+  /**
+   * Its smallest and largest size, where it grows with the screen, and the
+   * length it grows by, to measure at the canvas's width.
+   */
   readonly grows:
-    | { readonly small: string; readonly large: string }
+    | {
+        readonly small: string;
+        readonly large: string;
+        readonly length: string;
+      }
     | undefined;
 }
 
@@ -230,7 +237,7 @@ function variableStep(
       sizes === undefined
         ? variable?.value
         : spacingStepRange(sizes.small, sizes.large),
-    grows: fluid ? sizes : undefined,
+    grows: fluid ? { ...sizes, length: variable.value } : undefined,
   };
 }
 

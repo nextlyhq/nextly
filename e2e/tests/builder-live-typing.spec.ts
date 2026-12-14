@@ -126,8 +126,12 @@ test("a padding typed as 24 moves the canvas, 24p keeps the last valid look", as
   const band = await block(page, SECTION);
   await expect.poll(() => computed(band, "padding-top")).toBe("8px");
 
-  // The top alone holds a value, so the sides show on their own rows.
+  // The top alone holds a value: each side on its own row, to set the top.
   const inspector = page.getByTestId("inspector");
+  await inspector
+    .locator('[data-spacing-rows="padding"]')
+    .getByRole("button", { name: "Set each side" })
+    .click();
   await inspector.getByRole("combobox", { name: "Padding top" }).click();
   await page.getByRole("option", { name: /^Custom…/ }).click();
   const number = inspector.getByRole("textbox", { name: "Padding top" });

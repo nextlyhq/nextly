@@ -38,7 +38,7 @@ const CUSTOM = "custom";
 export interface ShownSpacing {
   /** "Roomy", "Custom · 24 px", "Normal · site default". */
   readonly text: string;
-  /** Set on the block: the row's own, with a dot beside it. */
+  /** Set on the block: the row's own, with a dot after it. */
   readonly own: boolean;
 }
 
@@ -87,6 +87,7 @@ export function SpacingStepPicker(
   }
   const listed = [...steps.named, ...steps.more];
   const valueId = `${id}-value`;
+  const dotId = `${id}-dot`;
   return (
     <Select
       // Nothing marked for a custom value or one in force, so "Custom…" and
@@ -107,8 +108,13 @@ export function SpacingStepPicker(
         id={id}
         className="nx-spacing-row__picker"
         aria-label={name}
-        // The value, said after the row's name.
-        aria-describedby={[valueId, props.describedBy]
+        // The value, and the dot's words where it has one, said after the
+        // row's name.
+        aria-describedby={[
+          valueId,
+          shown.own ? dotId : undefined,
+          props.describedBy,
+        ]
           .filter(each => each !== undefined)
           .join(" ")}
         data-inherited={shown.own ? undefined : ""}
@@ -116,6 +122,16 @@ export function SpacingStepPicker(
         <span id={valueId} className="nx-spacing-row__value">
           {shown.text}
         </span>
+        {/* Set on the block: a dot after the value, before the arrow. */}
+        {shown.own ? (
+          <span
+            id={dotId}
+            className="nx-spacing-row__dot"
+            role="img"
+            aria-label={SPACING_ROW_WORDS.setOnBlock}
+            title={SPACING_ROW_WORDS.setOnBlock}
+          />
+        ) : null}
       </SelectTrigger>
       <SelectContent className="nx-spacing-row__list">
         {steps.named.map(step => (

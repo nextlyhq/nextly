@@ -349,12 +349,10 @@ describe("a look's sides, named by the site's direction", () => {
     orderIndex: 0,
     blockType: "acme/panel",
     isDefault: true,
-    // A radius set per corner, so the corners are drawn and named, and a
-    // padding whose sides differ, so each side is drawn on its own row.
+    // A radius set per corner, so the corners are drawn and named.
     styles: {
       base: {
         [BASE_BREAKPOINT]: {
-          padding: { blockStart: "1px", inlineEnd: "2px" },
           borderRadius: {
             startStart: "1px",
             startEnd: "2px",
@@ -545,7 +543,7 @@ describe("a look's sides, named by the site's direction", () => {
           rows === null
             ? undefined
             : within(rows as HTMLElement)
-                .getByRole("combobox", { name: "Padding right" })
+                .getByRole("combobox", { name: "Padding sides" })
                 .closest("[data-spacing-row]")
                 ?.getAttribute("data-sides")
         );
@@ -567,7 +565,8 @@ describe("a look's sides, named by the site's direction", () => {
         <FirstPaint />
       </>
     );
-    expect(seen).toEqual(["inlineStart"]);
+    // Sides reads its left first: on a right-to-left site, the inline end.
+    expect(seen).toEqual(["inlineEnd inlineStart"]);
   });
 
   it("names the sides left to right while the canvas can't say", () => {

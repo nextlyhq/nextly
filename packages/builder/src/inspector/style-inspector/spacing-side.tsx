@@ -19,7 +19,11 @@ import { TooltipProvider } from "@nextlyhq/ui";
 import { RotateCcw } from "lucide-react";
 import * as React from "react";
 
-import { SPACING_ROW_WORDS, spacingInForce } from "../../glossary/editor-words";
+import {
+  setStepWords,
+  SPACING_ROW_WORDS,
+  spacingInForce,
+} from "../../glossary/editor-words";
 import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import type { StyleControl } from "../../styles/style-controls";
 import { CssNamesLine, HintContent } from "../css-hint";
@@ -92,7 +96,11 @@ export function rowReading(
   const read =
     value === undefined ? undefined : stepText(value, steps, tokenPrefix);
   if (heldOnBlock(side) && read !== undefined) {
-    return { text: read.text, own: true, step: read.step };
+    return {
+      text: read.step === undefined ? read.text : setStepWords(read.step),
+      own: true,
+      step: read.step,
+    };
   }
   if (read === undefined) {
     return {
@@ -125,6 +133,8 @@ export interface SpacingRowProps {
   readonly summary: string | undefined;
   /** The sides the row sets, as one value: one or two. */
   readonly sides: readonly SideReading[];
+  /** Its two sides hold different values: it reads "Mixed", no step marked. */
+  readonly mixed: boolean;
   readonly steps: SpacingSteps;
   readonly editing: EditedAddress;
   readonly tokens: SiteTokenSet | undefined;
@@ -145,7 +155,13 @@ export function SpacingRow(props: SpacingRowProps): React.JSX.Element | null {
   const [first] = sides;
   if (first === undefined) return null;
   const name = `${props.propertyLabel} ${label.toLowerCase()}`;
-  const reading = rowReading(first, steps, editing, tokenPrefix);
+  const reading = props.mixed
+    ? {
+        text: SPACING_ROW_WORDS.mixed,
+        own: sides.some(heldOnBlock),
+        step: undefined,
+      }
+    : rowReading(first, steps, editing, tokenPrefix);
   const paths = sides.map(side => side.control.path);
   const names = sides.map(side => side.control.leaf.cssProperty);
   const namesId = `${id}-css`;
@@ -177,7 +193,7 @@ export function SpacingRow(props: SpacingRowProps): React.JSX.Element | null {
             <HintContent
               summary={props.summary}
               details={
-                !reading.own && described?.kind === "inherited"
+                !reading.own && !props.mixed && described?.kind === "inherited"
                   ? [described.full]
                   : []
               }
@@ -199,7 +215,7 @@ export function SpacingRow(props: SpacingRowProps): React.JSX.Element | null {
             steps={steps}
             shown={reading}
             chosen={
-              first.own === undefined && !first.preset
+              props.mixed || (first.own === undefined && !first.preset)
                 ? undefined
                 : reading.step?.key
             }
@@ -218,18 +234,10 @@ export function SpacingRow(props: SpacingRowProps): React.JSX.Element | null {
               props.onWrite(paths.map(path => ({ path, value })))
             }
           />
-          {reading.own ? (
-            <span
-              className="nx-spacing-row__dot"
-              role="img"
-              aria-label={SPACING_ROW_WORDS.setOnBlock}
-              title={SPACING_ROW_WORDS.setOnBlock}
-            />
-          ) : null}
         </div>
         {reading.own && !props.readOnly ? (
           <TooltipProvider delayDuration={300}>
-            <ChromeTooltip content="Reset">
+            <ChromeTooltip content={SPACING_ROW_WORDS.resetToDefault}>
               <button
                 type="button"
                 className="nx-style-inspector__breakpoint-action nx-spacing-row__reset"

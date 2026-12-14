@@ -335,6 +335,10 @@ export const SPACING_ROW_WORDS = {
   custom: "Custom…",
   /** What the dot beside a value set on the block says. */
   setOnBlock: "Set on this block",
+  /** A linked row whose two sides hold different values. */
+  mixed: "Mixed",
+  /** Reset's tooltip: where it takes the row back to. */
+  resetToDefault: "Back to the site's default",
   /** Where a side's value comes from when nothing anywhere sets it. */
   noSource: "default",
   /** A Section's own steps, for a Section's padding. */
@@ -367,13 +371,28 @@ export function spacingStepRange(small: string, large: string): string {
   return small === large ? `${small} px` : `${small}–${large} px`;
 }
 
-/** The line under a value that grows with the screen. */
+/**
+ * A step set on the block, as its row shows it: "Roomy". Its size is left
+ * to the list, where each step shows it beside its name.
+ */
+export function setStepWords(step: {
+  readonly name: string;
+  readonly range: string | undefined;
+}): string {
+  return step.name;
+}
+
+/**
+ * The line under a value that grows with the screen, ending with the size
+ * it is at the canvas's width now.
+ */
 export function spacingGrows(
   name: string,
   small: string,
-  large: string
+  large: string,
+  now: string
 ): string {
-  return `${name} grows with the screen: ${small} px on phones to ${large} px on desktop.`;
+  return `${name} grows with the screen: ${small} px on phones to ${large} px on desktop. Now ${now} px.`;
 }
 
 /**
