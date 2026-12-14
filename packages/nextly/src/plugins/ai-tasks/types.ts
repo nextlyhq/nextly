@@ -16,6 +16,7 @@
 import type { z } from "zod";
 
 import type { AIModelRole } from "../../domains/ai/ai-contract";
+import type { SingleDocument } from "../../domains/singles/types";
 import type { PluginCollectionService, ServiceOpts } from "../service-opts";
 
 /**
@@ -53,14 +54,21 @@ export interface AITaskCostHint {
 }
 
 /**
- * @experimental The content a task's `toResult` may read: three reads, each
- * made as the person the run acts as, so the collection's access rules judge
- * it as theirs. No method takes the service's options, so a task cannot ask to
- * read as the system, and none writes: the run pipeline writes a task's
- * result itself, as a suggestion or as the person's draft, through the one
- * write path every run shares.
+ * @experimental The content a task's `toResult` may read: four reads, each
+ * made as the person the run acts as, with their API key's scope and their
+ * token's claims, so the access rules judge it as their own REST read. No
+ * method takes the service's options, so a task cannot ask to read as the
+ * system, and none writes: the run pipeline writes a task's result itself,
+ * as a suggestion or as the person's draft, through the one write path every
+ * run shares.
  */
 export interface AITaskContentReader {
+  /**
+   * The Single `slug` as the person may read it. A Single nobody has written
+   * yet answers its default document, which the read builds and does not
+   * store, so a read never creates anything.
+   */
+  findSingle(slug: string): Promise<SingleDocument>;
   /** Entries of `collection` the person may read. */
   listEntries(
     collection: string,
@@ -80,6 +88,14 @@ export interface AITaskContentReader {
 
 /** @experimental The person a task's context reads as. */
 export type AITaskPerson = NonNullable<ServiceOpts["user"]>;
+
+/**
+ * @experimental The verified claims the run's caller's token carried (a
+ * tenant, a plan), which a rule may decide on; `null` for a caller whose
+ * token carried none, such as an API key. Never looked up anywhere else, so
+ * a rule that needs a claim the caller lacks refuses.
+ */
+export type AITaskClaims = Readonly<Record<string, unknown>> | null;
 
 /**
  * @experimental What a task's `toResult` is handed besides its checked

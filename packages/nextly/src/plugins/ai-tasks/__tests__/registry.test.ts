@@ -385,6 +385,7 @@ describe("the context a task's result function gets", () => {
       content: content as never,
       person,
       scope: null,
+      claims: null,
     });
     const reader = ctx.content as unknown as Record<
       string,
@@ -412,6 +413,7 @@ describe("the context a task's result function gets", () => {
       content: content as never,
       person,
       scope,
+      claims: null,
     });
     await ctx.content.listEntries("posts");
     await ctx.content.findEntryById("posts", "p1");
@@ -432,6 +434,7 @@ describe("the context a task's result function gets", () => {
         content: content as never,
         person,
         scope: undefined as never,
+        claims: null,
       });
     } catch (error) {
       refused = error;
@@ -441,14 +444,15 @@ describe("the context a task's result function gets", () => {
     );
   });
 
-  it("holds three reads and no write, and nothing that reaches a model, a key or the network", async () => {
+  it("holds four reads and no write, and nothing that reaches a model, a key or the network", async () => {
     const { calls, content } = service();
     const ctx = createAITaskContext({
       content: content as never,
       person,
       scope: null,
+      claims: null,
     });
-    // A task that goes looking for anything beyond the three reads.
+    // A task that goes looking for anything beyond the four reads.
     const looking = task({
       toResult: (_output, context) => {
         const found: string[] = [];
@@ -483,6 +487,7 @@ describe("the context a task's result function gets", () => {
     expect(Object.keys(ctx.content).sort()).toEqual([
       "count",
       "findEntryById",
+      "findSingle",
       "listEntries",
     ]);
     // Not the service itself, which a task could call with its own options.
@@ -506,6 +511,7 @@ describe("the context a task's result function gets", () => {
           content: content as never,
           person: who as never,
           scope: null,
+          claims: null,
         });
       } catch (error) {
         refused = error;
@@ -513,6 +519,110 @@ describe("the context a task's result function gets", () => {
       expect(NextlyError.is(refused) && refused.code).toBe("AUTH_REQUIRED");
     }
   );
+
+  it("carries the caller's claims on the person every read is judged as, the identity winning over a claim of its name", async () => {
+    const { calls, content } = service();
+    const ctx = createAITaskContext({
+      content: content as never,
+      person,
+      scope: null,
+      // A token claim named like the identity must not replace it.
+      claims: { tenant: "acme", id: "forged", email: "forged@x.test" },
+    });
+    await ctx.content.listEntries("posts");
+    await ctx.content.findEntryById("posts", "p1");
+    await ctx.content.count("posts");
+    const asTenant = {
+      as: "user",
+      user: { tenant: "acme", id: "u1", email: "ana@example.test" },
+    };
+    expect(calls).toEqual([
+      ["listEntries", ["posts", undefined, asTenant]],
+      ["findEntryById", ["posts", "p1", asTenant]],
+      ["count", ["posts", undefined, asTenant]],
+    ]);
+  });
+
+  it("refuses to build one whose caller's claims aren't stated, rather than reading as if there were none", () => {
+    const { content } = service();
+    let refused: unknown;
+    try {
+      createAITaskContext({
+        content: content as never,
+        person,
+        scope: null,
+        claims: undefined as never,
+      });
+    } catch (error) {
+      refused = error;
+    }
+    expect(NextlyError.is(refused) && refused.logContext?.reason).toBe(
+      "ai-task-context-without-claims"
+    );
+  });
+
+  /** A Singles service whose read records the options it was asked with. */
+  function singles() {
+    const asked: Array<[string, Record<string, unknown>]> = [];
+    const service = {
+      get: async (slug: string, options: Record<string, unknown>) => {
+        asked.push([slug, options]);
+        return { success: true, statusCode: 200, data: { id: "s1", slug } };
+      },
+    };
+    return { asked, singles: () => service as never };
+  }
+
+  it("reads a Single as the person, with the key's scope and the claims, creating nothing, whatever the task passes after the slug", async () => {
+    const { content } = service();
+    const { asked, singles: source } = singles();
+    // Narrower than its owner, and carrying its own role, so the caller is
+    // resolved without asking the database for the owner's.
+    const scope = apiKeyScope(
+      [{ slug: "read-site", action: "read", resource: "site" }],
+      ["reviewer"]
+    );
+    const ctx = createAITaskContext({
+      content: content as never,
+      singles: source,
+      person,
+      scope,
+      claims: { tenant: "acme" },
+    });
+    const reader = ctx.content as unknown as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+    // A task asking to read as the system: the extra argument is not read.
+    await expect(
+      reader.findSingle("site", { as: "system", overrideAccess: true })
+    ).resolves.toEqual({ id: "s1", slug: "site" });
+    expect(asked).toHaveLength(1);
+    const [slug, options] = asked[0] ?? [];
+    expect(slug).toBe("site");
+    expect(options).toMatchObject({
+      overrideAccess: false,
+      authenticatedScope: scope,
+      createIfMissing: false,
+      whenAbsent: "default",
+      user: { id: "u1", tenant: "acme", roles: ["reviewer"] },
+    });
+  });
+
+  it("refuses a Single read where no Singles service was handed, rather than reading another way", async () => {
+    const { content } = service();
+    const ctx = createAITaskContext({
+      content: content as never,
+      person,
+      scope: null,
+      claims: null,
+    });
+    const error = await ctx.content.findSingle("site").then(
+      () => undefined,
+      (thrown: unknown) => thrown
+    );
+    expect(NextlyError.is(error) && error.code).toBe("INTERNAL_ERROR");
+  });
 });
 
 describe("a configuration reload that turns a plugin off", () => {

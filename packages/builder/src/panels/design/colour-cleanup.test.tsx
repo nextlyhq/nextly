@@ -232,7 +232,7 @@ describe("Clean up unused…", () => {
     expect(await within(dialog).findByText("Counting usage…")).toBeDefined();
     expect(within(dialog).queryAllByRole("checkbox")).toHaveLength(0);
     expect(
-      within(dialog).getByRole("button", { name: "Remove 0 colors" })
+      within(dialog).getByRole("button", { name: "Remove colors" })
     ).toHaveProperty("disabled", true);
   });
 
@@ -291,7 +291,7 @@ describe("Clean up unused…", () => {
       expect(within(dialog).queryByText("Counting usage…")).toBeNull();
       expect(within(dialog).queryAllByRole("checkbox")).toHaveLength(0);
       expect(
-        within(dialog).getByRole("button", { name: "Remove 0 colors" })
+        within(dialog).getByRole("button", { name: "Remove colors" })
       ).toHaveProperty("disabled", true);
     });
 
@@ -332,7 +332,7 @@ describe("Clean up unused…", () => {
       expect(uncounted).toHaveBeenCalledTimes(1);
       expect(uncounted.mock.calls[0]?.[0]).toHaveLength(50);
       expect(
-        within(dialog).getByRole("button", { name: "Remove 0 colors" })
+        within(dialog).getByRole("button", { name: "Remove colors" })
       ).toHaveProperty("disabled", true);
     });
 

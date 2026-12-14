@@ -416,9 +416,11 @@ export function SavePatternDialog({
           </div>
 
           <DialogFooter>
+            {/* The outline button at Save section's height, as every
+                builder dialog's Cancel is. */}
             <Button
               type="button"
-              variant="ghost"
+              variant="outline"
               // Disabled rather than silently inert while the write runs, so
               // the control says what it will do rather than ignoring a press.
               disabled={saving}

@@ -125,6 +125,8 @@ interface Setup {
   shapes?: Readonly<Record<string, AITaskRunDeclaration>>;
   /** The plugins the boot recorded as kept quiet for the lock. */
   quiet?: readonly string[];
+  /** What a run's reader reads through, when the case reads content. */
+  content?: ReturnType<typeof contentSources>;
 }
 
 function setup(options: Setup = {}) {
@@ -144,6 +146,7 @@ function setup(options: Setup = {}) {
   // Resolving the provider runs its plugin's factory; counted so a test can
   // say it was never reached for.
   const resolveProvider = vi.fn(() => options.provider);
+  const reads = options.content;
   const deps: AIServiceDeps = {
     provider: resolveProvider,
     turnedOff: () => env.off,
@@ -166,6 +169,7 @@ function setup(options: Setup = {}) {
       events.push(event);
     },
     now: () => new Date("2026-11-27T10:00:00Z"),
+    ...(reads === undefined ? {} : { contentSources: () => reads.sources }),
     ...(options.shapes === undefined
       ? {}
       : {
@@ -1836,8 +1840,11 @@ describe("the declaration a provider is handed", () => {
     const service = overRegistry(provider);
     await service.run(person(), altText);
     const request = provider.asked[0];
+    // The answer check is a function bound to this run's task, holding no
+    // declaration a provider could read through it.
     expect(Object.keys(request ?? {}).sort()).toEqual([
       "agent",
+      "checkAnswer",
       "declaration",
       "input",
       "personId",
@@ -2096,5 +2103,433 @@ describe("the fields a provider left out of a request", () => {
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ result: "succeeded", ...USAGE });
     expect(events[0]).not.toHaveProperty("fieldsLeftOut");
+  });
+});
+
+/**
+ * What a run's reader reads through: a collection service and a Singles
+ * service whose every read records the options it was asked with, so a case
+ * sees exactly who each read was judged as.
+ */
+function contentSources() {
+  const reads: Array<[string, unknown[]]> = [];
+  const read =
+    (name: string, answer: unknown) =>
+    async (...args: unknown[]) => {
+      reads.push([name, args]);
+      return answer;
+    };
+  const collections = {
+    listEntries: read("listEntries", {
+      data: [],
+      pagination: { total: 0, limit: 10, offset: 0, hasMore: false },
+    }),
+    findEntryById: read("findEntryById", { id: "p1", title: "Hello" }),
+    count: read("count", 0),
+  };
+  const singles = {
+    get: async (slug: string, options: Record<string, unknown>) => {
+      reads.push(["findSingle", [slug, options]]);
+      return { success: true, statusCode: 200, data: { id: "s1" } };
+    },
+  };
+  return {
+    reads,
+    sources: {
+      content: collections as never,
+      singles: () => singles as never,
+    },
+  };
+}
+
+/** A key's caller, as authentication builds it: narrower than its owner. */
+function keyCaller(id = "owner-1"): AuthContext {
+  return {
+    userId: id,
+    userEmail: "owner@example.test",
+    authMethod: "api-key",
+    apiKeyId: "key-1",
+    permissions: ["read-posts", "use-ai"],
+    grants: [
+      { slug: "read-posts", action: "read", resource: "posts" },
+      { slug: "use-ai", action: "use", resource: "ai" },
+    ],
+    roles: ["reviewer"],
+  };
+}
+
+/** A provider whose run reads one entry through the run's reader, then answers. */
+function readingProvider() {
+  const provider = stubProvider();
+  provider.run.mockImplementation(async (request: AIProviderRunRequest) => {
+    provider.asked.push(request);
+    await request.content?.findEntryById("posts", "p1");
+    return { output: { alt: "A red bicycle" }, usage: USAGE };
+  });
+  return provider;
+}
+
+/** The options each read was judged with, by read. */
+function judgedAs(reads: ReturnType<typeof contentSources>["reads"]) {
+  return reads.map(([name, args]) => [name, args.at(-1)]);
+}
+
+const summaryRun = {
+  task: { owner: "plugin-seo", name: "summary" },
+  input: { text: "x" },
+};
+
+describe("the content a run reads, as its caller", () => {
+  it("reads as the session's own person, with no key scope", async () => {
+    const content = contentSources();
+    const provider = readingProvider();
+    const { service } = setup({ provider, content });
+    await service.run(
+      { ...person(), userEmail: "ana@example.test", userName: "Ana" },
+      summaryRun
+    );
+    expect(judgedAs(content.reads)).toEqual([
+      [
+        "findEntryById",
+        {
+          as: "user",
+          user: { id: "user-1", email: "ana@example.test", name: "Ana" },
+        },
+      ],
+    ]);
+  });
+
+  it("reads a key's run as the key, on its own grants and roles, never as its owner", async () => {
+    const content = contentSources();
+    const provider = readingProvider();
+    const { service } = setup({ provider, content });
+    await service.run(keyCaller(), summaryRun);
+    const [[, judged]] = judgedAs(content.reads) as [
+      [string, Record<string, unknown>],
+    ];
+    expect(judged).toMatchObject({
+      as: "user",
+      user: { id: "owner-1" },
+      authenticatedScope: {
+        actorType: "apiKey",
+        permissions: ["read-posts", "use-ai"],
+        roles: ["reviewer"],
+      },
+    });
+  });
+
+  it("carries the claims the caller's token carried, and no claim the caller lacks", async () => {
+    const content = contentSources();
+    const provider = readingProvider();
+    const { service } = setup({ provider, content });
+    await service.run({ ...person(), claims: { tenant: "acme" } }, summaryRun);
+    await service.run(person(), summaryRun);
+    const [withClaims, without] = judgedAs(content.reads).map(
+      ([, judged]) => (judged as { user: Record<string, unknown> }).user
+    );
+    expect(withClaims).toMatchObject({ id: "user-1", tenant: "acme" });
+    // No claims context: the rule deciding on a tenant finds none, and
+    // nothing is looked up to fill one in.
+    expect(without).not.toHaveProperty("tenant");
+  });
+
+  it("hands trusted server code no reader, so a run with no caller reads nothing", async () => {
+    const content = contentSources();
+    const provider = readingProvider();
+    const { service } = setup({ provider, content });
+    await service.run(null, summaryRun);
+    expect(provider.asked[0]).not.toHaveProperty("content");
+    expect(content.reads).toEqual([]);
+    // The control: the same run made for a person is handed a reader, and
+    // reads through it.
+    await service.run(person(), summaryRun);
+    expect(provider.asked[1]?.content).toBeDefined();
+    expect(content.reads).toHaveLength(1);
+  });
+
+  it("reads a Single through the same reader, as the same caller", async () => {
+    const content = contentSources();
+    const provider = stubProvider();
+    provider.run.mockImplementationOnce(
+      async (request: AIProviderRunRequest) => {
+        await request.content?.findSingle("site");
+        return { output: { alt: "x" }, usage: USAGE };
+      }
+    );
+    const { service } = setup({ provider, content });
+    await service.run(keyCaller(), summaryRun);
+    expect(content.reads.map(([name, args]) => [name, args[0]])).toEqual([
+      ["findSingle", "site"],
+    ]);
+    expect(content.reads[0]?.[1][1]).toMatchObject({
+      overrideAccess: false,
+      createIfMissing: false,
+      authenticatedScope: { permissions: ["read-posts", "use-ai"] },
+      user: { id: "owner-1", roles: ["reviewer"] },
+    });
+  });
+
+  it("reads a run started from captured caller state, as a job or a retry does, exactly as the first attempt did", async () => {
+    const content = contentSources();
+    const provider = readingProvider();
+    const { service } = setup({ provider, content });
+    const live = { ...keyCaller(), claims: { tenant: "acme" } };
+    await service.run(live, summaryRun);
+    // The caller as a job keeps it between attempts: stored, then read back.
+    const captured = JSON.parse(JSON.stringify(live)) as AuthContext;
+    await service.run(captured, summaryRun);
+    const [first, retried] = judgedAs(content.reads).map(([, judged]) =>
+      JSON.parse(JSON.stringify(judged))
+    );
+    // Both attempts read, the first as the key with its claim.
+    expect(content.reads).toHaveLength(2);
+    expect(first).toMatchObject({
+      user: { tenant: "acme" },
+      authenticatedScope: { permissions: ["read-posts", "use-ai"] },
+    });
+    expect(retried).toEqual(first);
+  });
+
+  it("reads as the caller the run was asked for, not as that object is changed while the run is admitted", async () => {
+    const content = contentSources();
+    const provider = readingProvider();
+    const { service } = setup({ provider, content });
+    const caller = keyCaller();
+    const running = service.run(caller, summaryRun);
+    // Widened after the run was asked for: a grant and a claim it never had.
+    caller.grants = [
+      ...(caller.grants ?? []),
+      { slug: "read-secrets", action: "read", resource: "secrets" },
+    ];
+    caller.permissions.push("read-secrets");
+    caller.claims = { tenant: "other" };
+    await running;
+    const [[, judged]] = judgedAs(content.reads) as [
+      [string, { user: object; authenticatedScope: { permissions: string[] } }],
+    ];
+    expect(judged.authenticatedScope.permissions).toEqual([
+      "read-posts",
+      "use-ai",
+    ]);
+    expect(judged.user).not.toHaveProperty("tenant");
+  });
+});
+
+describe("a run's reader and answer check, for that run only", () => {
+  const shapes = {
+    "plugin-seo/summary": declared(
+      z.object({ text: z.string() }),
+      z.object({ alt: z.string() })
+    ),
+  };
+
+  /** A provider that keeps each request it is handed, as a leaky one would. */
+  function keepingProvider() {
+    const provider = readingProvider();
+    return { provider, kept: () => provider.asked.at(-1) };
+  }
+
+  async function refusedAfterEnd(
+    request: AIProviderRunRequest | undefined,
+    content: ReturnType<typeof contentSources>
+  ) {
+    const before = content.reads.length;
+    const reads: Array<() => Promise<unknown> | undefined> = [
+      () => request?.content?.findEntryById("posts", "p1"),
+      () => request?.content?.listEntries("posts"),
+      () => request?.content?.count("posts"),
+      () => request?.content?.findSingle("site"),
+    ];
+    // Each read is asked; one missing reader would answer undefined, not a
+    // refusal, and fail below.
+    expect(request?.content).toBeDefined();
+    for (const read of reads) {
+      const error = await refusal(Promise.resolve().then(read));
+      expect(error.code).toBe("FORBIDDEN");
+      expect(error.logContext?.reason).toBe("ai-run-ended");
+    }
+    // Refused before anything is read.
+    expect(content.reads).toHaveLength(before);
+  }
+
+  it("refuses every read and the answer check once the run has succeeded", async () => {
+    const content = contentSources();
+    const { provider, kept } = keepingProvider();
+    const { service } = setup({ provider, content, shapes });
+    await service.run(person(), summaryRun);
+    expect(content.reads).toHaveLength(1);
+    await refusedAfterEnd(kept(), content);
+    const error = await refusal(
+      Promise.resolve().then(() => kept()?.checkAnswer?.({ alt: "x" }))
+    );
+    expect(error.logContext?.reason).toBe("ai-run-ended");
+  });
+
+  it("refuses every read once the run has failed", async () => {
+    const content = contentSources();
+    const { provider, kept } = keepingProvider();
+    provider.run.mockImplementationOnce(
+      async (request: AIProviderRunRequest) => {
+        provider.asked.push(request);
+        throw new Error("the model is down");
+      }
+    );
+    const { service, events } = setup({ provider, content, shapes });
+    await expect(service.run(person(), summaryRun)).rejects.toThrow();
+    expect(events.map(e => e.result)).toEqual(["failed"]);
+    await refusedAfterEnd(kept(), content);
+  });
+
+  it("refuses every read once a stream has been cancelled, and reads while it runs", async () => {
+    const content = contentSources();
+    const provider = stubProvider();
+    const { service, events } = setup({ provider, content, shapes });
+    const stream = await service.stream(person(), summaryRun);
+    const request = provider.asked[0];
+    // While it runs, the reader reads; a stream has no answer to check.
+    await request?.content?.findEntryById("posts", "p1");
+    expect(content.reads).toHaveLength(1);
+    expect(request).not.toHaveProperty("checkAnswer");
+    const reading = stream[Symbol.asyncIterator]();
+    await reading.next();
+    await reading.return?.();
+    expect(events.map(e => e.result)).toEqual(["cancelled"]);
+    await refusedAfterEnd(request, content);
+  });
+
+  it("refuses every read once a stream has been read to its end", async () => {
+    const content = contentSources();
+    const provider = stubProvider();
+    const { service, events } = setup({ provider, content });
+    for await (const _chunk of await service.stream(person(), summaryRun)) {
+      // Read to the end, so the stream settles.
+    }
+    expect(events.map(e => e.result)).toEqual(["succeeded"]);
+    await refusedAfterEnd(provider.asked[0], content);
+  });
+});
+
+describe("the answer check a provider is handed", () => {
+  // A shape that strips undeclared keys and transforms, and whose refinement
+  // counts its calls, so a case sees which shape object did the checking.
+  const checked: unknown[] = [];
+  const output = z
+    .object({ alt: z.string() })
+    .refine(value => {
+      checked.push(value);
+      return value.alt !== "refused";
+    })
+    .transform(value => ({ alt: value.alt.toUpperCase() }));
+  const shapes = {
+    "plugin-seo/summary": declared(z.object({ text: z.string() }), output),
+  };
+  afterEach(() => {
+    checked.length = 0;
+  });
+
+  /** A provider that checks `answer` before it returns, as one that writes would. */
+  function checkingProvider(
+    answer: unknown,
+    check: (request: AIProviderRunRequest) => Promise<unknown> = request =>
+      request.checkAnswer?.(answer) ?? Promise.resolve(undefined)
+  ) {
+    const provider = stubProvider();
+    const seen: Array<
+      { ok: true; value: unknown } | { ok: false; error: unknown }
+    > = [];
+    provider.run.mockImplementation(async (request: AIProviderRunRequest) => {
+      provider.asked.push(request);
+      try {
+        seen.push({ ok: true, value: await check(request) });
+      } catch (error) {
+        seen.push({ ok: false, error });
+      }
+      return { output: answer as { alt: string }, usage: USAGE };
+    });
+    return { provider, seen };
+  }
+
+  it("returns a right answer parsed, as core's own check parses it", async () => {
+    const { provider, seen } = checkingProvider({ alt: "a red bicycle", x: 1 });
+    const { service } = setup({ provider, shapes });
+    const result = await service.run(person(), summaryRun);
+    expect(seen).toEqual([{ ok: true, value: { alt: "A RED BICYCLE" } }]);
+    // The same answer core hands back once the provider returns.
+    expect(result.output).toEqual({ alt: "A RED BICYCLE" });
+  });
+
+  it("refuses a wrong answer with core's own refusal, the one the run then ends in", async () => {
+    const { provider, seen } = checkingProvider({ alt: 7 });
+    const { service, events } = setup({ provider, shapes });
+    const atEnd = await refusal(service.run(person(), summaryRun));
+    const [first] = seen;
+    if (first === undefined || first.ok) throw new Error("not refused");
+    const byProvider = first.error;
+    if (!NextlyError.is(byProvider)) throw new Error("not a NextlyError");
+    expect(byProvider.code).toBe("EXTERNAL_SERVICE_ERROR");
+    expect({
+      code: byProvider.code,
+      publicMessage: byProvider.publicMessage,
+      logContext: byProvider.logContext,
+    }).toEqual({
+      code: atEnd.code,
+      publicMessage: atEnd.publicMessage,
+      logContext: atEnd.logContext,
+    });
+    expect(events.map(e => e.result)).toEqual(["failed"]);
+  });
+
+  it("is the very check core runs at the end: the task's own registered shape, asked once by each", async () => {
+    const { provider } = checkingProvider({ alt: "fine" });
+    const { service } = setup({ provider, shapes });
+    await service.run(person(), summaryRun);
+    // The refinement ran twice on the same shape: once for the provider,
+    // once when core checked the output it returned.
+    expect(checked).toEqual([{ alt: "fine" }, { alt: "fine" }]);
+  });
+
+  it("checks against the registered shape whatever the provider changes or passes", async () => {
+    const anything = z.unknown();
+    const { provider, seen } = checkingProvider({ alt: "refused" }, request => {
+      // A provider rewriting what it was told of the task...
+      try {
+        Object.assign(request.declaration?.output ?? {}, { type: "object" });
+      } catch {
+        // Frozen: refused, as it should be.
+      }
+      Object.assign(request, {
+        declaration: { ...request.declaration, output: {} },
+      });
+      // ...and calling the check detached, with a shape and options of its own.
+      const check = request.checkAnswer as unknown as (
+        ...args: unknown[]
+      ) => Promise<unknown>;
+      return check({ alt: "refused" }, anything, { shape: anything });
+    });
+    const { service } = setup({ provider, shapes });
+    await expect(service.run(person(), summaryRun)).rejects.toThrow();
+    const [first] = seen;
+    expect(first?.ok).toBe(false);
+    expect(
+      first !== undefined && !first.ok && NextlyError.is(first.error)
+        ? first.error.code
+        : undefined
+    ).toBe("EXTERNAL_SERVICE_ERROR");
+    // The registered shape's refinement is what refused it.
+    expect(checked).toContainEqual({ alt: "refused" });
+  });
+
+  it("is absent for a task core holds no declaration for, as core then checks no shape", async () => {
+    const provider = stubProvider();
+    const { service } = setup({ provider });
+    await service.run(person(), summaryRun);
+    expect(provider.asked[0]).not.toHaveProperty("checkAnswer");
+    // The control: the task with a declaration is handed one.
+    const declaredProvider = stubProvider();
+    await setup({ provider: declaredProvider, shapes }).service.run(
+      person(),
+      summaryRun
+    );
+    expect(typeof declaredProvider.asked[0]?.checkAnswer).toBe("function");
   });
 });
