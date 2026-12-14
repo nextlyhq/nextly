@@ -206,10 +206,10 @@ test.describe("the command search's places", () => {
   });
 });
 
-test.describe("a spacing side's hover text", () => {
+test.describe("a spacing row's hover text", () => {
   test.describe.configure({ timeout: 180_000 });
 
-  test("leads with what padding does, then where a Section's padding comes from, in one tooltip", async ({
+  test("leads with what padding does, then where a Section's padding comes from, with no CSS while CSS names are off", async ({
     page,
   }) => {
     await openBuilder(page, await createPage(page));
@@ -222,12 +222,15 @@ test.describe("a spacing side's hover text", () => {
     if ((await spacing.getAttribute("aria-expanded")) !== "true") {
       await spacing.click();
     }
-    await inspector.getByRole("button", { name: /^Padding top/ }).hover();
+    await inspector
+      .locator('[data-spacing-rows="padding"]')
+      .getByText("Top & bottom", { exact: true })
+      .hover();
     const tip = page.getByRole("tooltip");
     await expect(tip).toHaveCount(1);
     const lines = await tip.locator(".nx-css-hint > *").allTextContents();
     expect(lines[0]).toBe("Space inside the block's edges.");
     expect(lines.some(line => line.startsWith("Comes from"))).toBe(true);
-    expect(lines.at(-1)).toMatch(/^padding-/);
+    expect(lines.some(line => line.startsWith("padding-"))).toBe(false);
   });
 });

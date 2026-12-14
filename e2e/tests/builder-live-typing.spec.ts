@@ -126,11 +126,11 @@ test("a padding typed as 24 moves the canvas, 24p keeps the last valid look", as
   const band = await block(page, SECTION);
   await expect.poll(() => computed(band, "padding-top")).toBe("8px");
 
-  await page
-    .locator(".nx-spacing-box")
-    .getByRole("button", { name: /^Padding top / })
-    .click();
-  const number = page.getByLabel("Value for Padding top");
+  // The top alone holds a value, so the sides show on their own rows.
+  const inspector = page.getByTestId("inspector");
+  await inspector.getByRole("combobox", { name: "Padding top" }).click();
+  await page.getByRole("option", { name: /^Custom…/ }).click();
+  const number = inspector.getByRole("textbox", { name: "Padding top" });
   await number.fill("");
   await number.pressSequentially("24", { delay: 40 });
   await expect(number).toBeFocused();

@@ -557,15 +557,13 @@ test("a new Section's padding says it comes from the site's section spacing, and
     if ((await spacing.getAttribute("aria-expanded")) !== "true") {
       await spacing.click();
     }
-    return page.locator(".nx-spacing-box");
+    return inspector.locator('[data-spacing-rows="padding"]');
   };
-  const sectionBox = await openSpacing("ct-new-heading", "ct-new-section");
-  const source = sectionBox.locator("[data-site-default]");
-  await expect(source).toBeVisible();
-  await expect(source).toHaveText("Site default: Section spacing");
+  const sectionRows = await openSpacing("ct-new-heading", "ct-new-section");
+  // The value in force by its step's name, and where it comes from.
   await expect(
-    sectionBox.getByText("Section padding (top and bottom)").first()
-  ).toBeVisible();
+    sectionRows.getByRole("combobox", { name: "Padding top & bottom" })
+  ).toContainText("Normal · site default");
   // The canvas draws the padding the line names.
   const section = await block(page, "ct-new-section");
   const padding = await section.evaluate(element => {
@@ -575,8 +573,11 @@ test("a new Section's padding says it comes from the site's section spacing, and
   expect(Number.parseFloat(padding[0] ?? "0")).toBeGreaterThanOrEqual(48);
   expect(padding[0]).toBe(padding[1]);
 
-  const boxBox = await openSpacing("ct-box-heading", "ct-new-box");
-  await expect(boxBox.locator("[data-site-default]")).toHaveCount(0);
+  const boxRows = await openSpacing("ct-box-heading", "ct-new-box");
+  // No site default: no space, from the default.
+  await expect(
+    boxRows.getByRole("combobox", { name: "Padding top & bottom" })
+  ).toContainText("None · default");
   const box = await block(page, "ct-new-box");
   expect(
     await box.evaluate(element => getComputedStyle(element).paddingTop)

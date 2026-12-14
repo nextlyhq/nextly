@@ -253,7 +253,6 @@ async function crashedLabels(
     for (const field of panel.querySelectorAll<HTMLElement>(
       ".nx-inspector__field"
     )) {
-      if (field.closest(".nx-spacing-box") !== null) continue;
       const label = field.querySelector<HTMLElement>(
         ":scope > label, :scope > .nx-inspector__field-name"
       );
