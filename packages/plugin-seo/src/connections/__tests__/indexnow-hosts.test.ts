@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ADDRESSES_MOVED } from "../../address-record/participant";
 import type { ReadRules } from "../../resolver/provider";
+import { siteView } from "../../__tests__/site-view";
 
 /** The key file each host serves, and every address the check read. */
 const site = vi.hoisted(() => ({
@@ -68,6 +69,7 @@ function contextOf() {
       },
     },
     fetch: async () => new Response(null, { status: 202 }),
+    site: siteView(),
   } as unknown as PluginContext;
   return {
     ctx,

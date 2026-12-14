@@ -10,6 +10,11 @@
  * endpoint that cannot be reached is reported there and changes nothing on
  * any page.
  *
+ * Only a production site tells them, by the environment core decides for the
+ * site (`ctx.site.read()`): a local or staging copy never pings search
+ * engines about its pages, and a held site's notes wait, unsent, for as long
+ * as it runs held.
+ *
  * The site proves it owns its addresses with a key served at its root, at
  * `/<key>.txt`, while IndexNow is on: by a route `withNextly`'s rewrite
  * reaches, so no Proxy is needed, and by the Proxy where the site has one.
@@ -53,6 +58,7 @@ import type { ReadRules } from "../resolver/provider";
 
 import {
   INDEXNOW_KEY_CHECK_PATH,
+  searchPingsOf,
   type ConnectionAttempt,
   type ConnectionResult,
   type IndexNowKeyCheck,
@@ -316,9 +322,39 @@ function indexNowQueue(
     return noted;
   }
 
+  /**
+   * Put notes taken for a notice back, to wait for the next one, while the
+   * queue still takes notes; a note taken since stands for the same page.
+   */
+  function putBack(taken: ReturnType<typeof take>): void {
+    if (!open) return;
+    for (const address of taken.noted) {
+      const key = `${address.locale}|${address.path}`;
+      if (!addresses.has(key)) addresses.set(key, address);
+    }
+    for (const page of taken.saved) {
+      const key = `${page.collection}|${page.id}`;
+      if (!pages.has(key)) pages.set(key, page);
+    }
+  }
+
+  /**
+   * Whether the notes taken may be sent now. Only a production site pings
+   * search engines, and not while it is held: a local or staging site's
+   * notes are dropped, never sent, and a held site's are put back to wait
+   * for a notice sent once it no longer is. Nothing is read or written for
+   * either, so the Connections tab keeps the last notice production sent.
+   */
+  async function mayTell(taken: ReturnType<typeof take>): Promise<boolean> {
+    const pings = searchPingsOf(await ctx.site.read());
+    if (pings === "held") putBack(taken);
+    return pings === "sent";
+  }
+
   /** Send one notice per host, keeping how the last one went. */
   async function send(taken: ReturnType<typeof take>): Promise<void> {
     if (taken.noted.length === 0 && taken.saved.length === 0) return;
+    if (!(await mayTell(taken))) return;
     // Switched off: the notes are dropped, and nothing more is read.
     const rules = await setup.readRules(ctx, undefined);
     if (rules.indexNow !== true) return;

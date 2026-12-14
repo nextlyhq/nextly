@@ -393,6 +393,10 @@ no route file to write. A site that ships its own `public/robots.txt`, `app/robo
 `public/sitemap.xml` or `app/sitemap.ts`, or rewrites one of them itself, keeps serving its
 own: see [Answering a file at the site root](/docs/plugins/routes#answering-a-file-at-the-site-root).
 
+A staging site, a Vercel preview deployment included, serves no sitemap: `/sitemap.xml` answers
+not found and robots.txt names none, as core's own helpers do there
+([Keeping copies out of search](#keeping-copies-out-of-search)).
+
 ### What the sitemap lists
 
 Every published page of each content type that declares a public address, Singles
@@ -826,6 +830,12 @@ refused key (`403` or `422`), a rate limit (`429`) or an endpoint that cannot be
 shown on the Connections tab and listed on the problem list until a later notice goes through;
 the next change is sent again. Notices name the site's production address, so IndexNow needs
 one saved.
+
+Only a production site sends notices. A `local` or `staging` site (a Vercel preview deployment
+included) sends none, whatever the switch says, and drops what it notes, so a copy never tells
+search engines about its pages. A production site that is [held](/docs/environments/held-mode)
+keeps what it notes waiting, unsent, while it runs held. The Overview says so on each of these.
+Search Console only reads from Google, with read-only access, so it has nothing to send.
 
 The plugin may reach only `api.indexnow.org`, `oauth2.googleapis.com`, `www.googleapis.com`
 and `searchconsole.googleapis.com`, each request given ten seconds and following no redirect.
@@ -1396,7 +1406,9 @@ so in its place and the rest still show:
 - **Not found, last 7 days**: the most recent addresses not found, each with **Redirect**, which
   opens a new redirect from that address, its To the closest live page where there is one.
 - **Connections**: Search Console, IndexNow and the redirects running on the site, each connected,
-  not connected or failing, linked to where it is set up.
+  not connected or failing, linked to where it is set up. On a site that isn't live production
+  it also says that no search pings are sent from it: "This is a staging site, so no search pings
+  are sent from it.", and the same for a local site or a held one.
 
 The first time someone who may change the settings opens the section, the three questions below
 come first, and their last step leads to the Overview.
@@ -1618,9 +1630,27 @@ page at the date either way, since `unavailable_after` is served from the start.
 ## Keeping copies out of search
 
 A preview, a staging copy or a production build served from another host must never compete with
-the real site. With the plugin installed, the site's Proxy sends `X-Robots-Tag: noindex` with
-every response from any host but the site's production addresses, prerendered pages included.
-Wire the Proxy once, in `proxy.ts`, as [Proxy handlers](/docs/plugins/proxy) shows.
+the real site. The site's Proxy sends `X-Robots-Tag: noindex` with every response, prerendered
+pages included, from:
+
+- **every host of a site that isn't production**, whatever addresses are set: a site whose
+  [environment](/docs/environments) is `local` or `staging` (a Vercel preview deployment is
+  staging) is kept out even on an address listed as production;
+- **any host but the production addresses** on a production site, so a production build served
+  from another host stays out too.
+
+Wire the Proxy once, in `proxy.ts`, as [Proxy handlers](/docs/plugins/proxy) shows. Core's Proxy
+sends the same header off production without the plugin
+([Search by environment](/docs/guides/routing-and-seo#search-by-environment)).
+
+| Environment  | Every response the Proxy matches                     | robots.txt                     | sitemap.xml     | Search pings (IndexNow)                                                |
+| ------------ | ---------------------------------------------------- | ------------------------------ | --------------- | ---------------------------------------------------------------------- |
+| `local`      | `noindex`                                            | Your rules, naming the sitemap | Served          | None                                                                   |
+| `staging`    | `noindex`                                            | Your rules, naming no sitemap  | Not found (404) | None                                                                   |
+| `production` | `noindex` from any host but its production addresses | Your rules, naming the sitemap | Served          | Sent; they wait while the site is [held](/docs/environments/held-mode) |
+
+robots.txt never says `Disallow: /` for every crawler off production: a crawler kept away from a
+page never reads its `noindex`.
 
 Name the production addresses in the environment, as bare origins, comma-separated:
 
@@ -1628,9 +1658,10 @@ Name the production addresses in the environment, as bare origins, comma-separat
 NEXTLY_PRODUCTION_ADDRESSES=https://example.com,https://example.de
 ```
 
-The environment wins over the SEO settings, so a deploy can't be indexed by mistake while its
-settings are being changed. With no address known, the plugin decides once, the first time it
-starts on a site:
+Core reads the variable and hands it to plugins (`ctx.site.productionAddresses`); the plugin reads
+it from there. It wins over the addresses saved in the SEO settings, so a deploy can't be indexed
+by mistake while its settings are being changed. With no address known on a production site, the
+plugin decides once, the first time it starts on a site:
 
 - **A site with no pages yet** is kept out of search everywhere until it has an address.
 - **A site that already has pages** stays listable, and its missing address is listed as a
@@ -2227,7 +2258,7 @@ Next.js 16 runs `proxy.ts` on the Node.js runtime only, on every request its mat
 What the plugin adds to each request is kept off the database:
 
 - **A page request no redirect is for reads nothing.** Each server reads the addresses redirects hold once, keeps them as a set, and reads them again in the background every 15 seconds. Only a request whose address, or a range above it, a redirect holds reads the database, to choose the redirect.
-- **The staging guard reads only the environment** when `NEXTLY_PRODUCTION_ADDRESSES` is set, which is the setting to use on a production site. Without it, the SEO settings' addresses are read by a server's first request and kept, read again in the background every 30 seconds.
+- **The staging guard reads only what core holds** (the site's environment and `NEXTLY_PRODUCTION_ADDRESSES`) on every site that isn't production, and on a production site where `NEXTLY_PRODUCTION_ADDRESSES` is set, which is the setting to use there. Without it, a production site's SEO settings' addresses are read by a server's first request and kept, read again in the background every 30 seconds.
 - **Each server notes once an hour that its Proxy runs**, in the background, which is how the admin knows redirects are served.
 - **On Vercel the Proxy holds one database connection at most**, in its own function, and closes it before the function is suspended: see [On a serverless host](/docs/plugins/proxy#on-a-serverless-host).
 

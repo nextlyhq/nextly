@@ -3,9 +3,10 @@
  *
  * What these pin: the environment is exactly the three environments, the
  * reading is the environment and the held flag and nothing a plugin can change
- * (both read-only), and the view offers a read and nothing that sets. Each is
- * an assertion the checker evaluates, so an environment widened to a string, a
- * writable field, or a setter added to the view fails here.
+ * (both read-only), the production addresses are a read-only list of strings
+ * the view holds beside the read, and the view offers nothing that sets. Each
+ * is an assertion the checker evaluates, so an environment widened to a
+ * string, a writable field or list, or a setter added to the view fails here.
  */
 import { expectTypeOf } from "vitest";
 
@@ -17,18 +18,24 @@ import type {
 } from "@nextlyhq/plugin-sdk";
 
 // The whole surface in one comparison: the context's `site` is the SDK's
-// named view, the view offers `read` and nothing that sets, the reading is
-// the environment and the held flag, both read-only, and the environment is
-// exactly the three environments. Any of those changing makes the two types
-// differ.
+// named view, the view offers `read` and its production addresses and
+// nothing that sets, the reading is the environment and the held flag, both
+// read-only, and the environment is exactly the three environments. Any of
+// those changing makes the two types differ.
 expectTypeOf<{
   site: PluginContext["site"];
   view: PluginSiteView;
   reading: PluginSiteReading;
   environment: SiteEnvironment;
 }>().toEqualTypeOf<{
-  site: { read(): Promise<PluginSiteReading> };
-  view: { read(): Promise<PluginSiteReading> };
+  site: {
+    read(): Promise<PluginSiteReading>;
+    readonly productionAddresses: readonly string[];
+  };
+  view: {
+    read(): Promise<PluginSiteReading>;
+    readonly productionAddresses: readonly string[];
+  };
   reading: {
     readonly environment: "local" | "staging" | "production";
     readonly held: boolean;
