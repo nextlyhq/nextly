@@ -157,8 +157,12 @@ async function heldBannerWaiting(
       isActive: true,
     },
   });
+  // A role that may read the site's pages: any signed-in caller is told.
+  const seeded = await t.nextly.permissions.find({ limit: 500 });
+  const readPages = seeded.items.find(item => item.slug === "read-pages");
+  if (readPages === undefined) throw new Error("read-pages is not seeded");
   const role = await t.nextly.roles.create({
-    data: { name: "Reader", slug: "reader", permissionIds: [] },
+    data: { name: "Reader", slug: "reader", permissionIds: [readPages.id] },
   });
   const keys = t.getService("apiKeyService") as unknown as {
     createApiKey(
