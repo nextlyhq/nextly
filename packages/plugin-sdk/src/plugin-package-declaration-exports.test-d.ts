@@ -71,3 +71,9 @@ expectTypeOf<PluginPackageDeclaration["plugin"]>().toEqualTypeOf<
 expectTypeOf(pluginPackageDeclarationJsonSchema).returns.toEqualTypeOf<
   Record<string, unknown>
 >();
+
+// A plugin may give the name people see for it, or leave it out and be shown
+// by its package name.
+expectTypeOf<PluginPackageDeclaration["displayName"]>().toEqualTypeOf<
+  string | undefined
+>();

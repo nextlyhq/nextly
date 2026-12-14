@@ -2,6 +2,7 @@
 
 import type { JSX } from "react";
 
+import { useDocumentHistory } from "@admin/components/features/versions/document-history-context";
 import { cn } from "@admin/lib/utils";
 
 import { DOCUMENT_COLUMN_INSET } from "./DocumentEditorLayout";
@@ -10,6 +11,7 @@ import { DocumentIdCopy } from "./DocumentIdCopy";
 // Why: the document's id, offered to copy on a quiet line under the title
 // wherever the Document panel is not on screen. The status and the slug that
 // once shared this strip now live in the document bar and under the title.
+// Not drawn while a past version is on screen, whose changes come first.
 
 export interface EntryMetaStripProps {
   /**
@@ -28,7 +30,8 @@ export function EntryMetaStrip({
   panelCarriesId,
   documentId,
 }: EntryMetaStripProps): JSX.Element | null {
-  if (!documentId || panelCarriesId) return null;
+  const { viewing } = useDocumentHistory();
+  if (!documentId || panelCarriesId || viewing !== null) return null;
 
   return (
     <div

@@ -126,8 +126,20 @@ export function DropTarget({
   return (
     <>
       {/* Beside the target, not in it: a control inside a button is nested
-          interaction, which assistive technology can't reach. */}
-      <input {...inputProps} aria-hidden="true" tabIndex={-1} />
+          interaction, which assistive technology can't reach. Taken out of
+          the flow (`absolute`): React Dropzone hides its input as an in-flow
+          block of no size, which a caller's grid or flex container still
+          counts as an item and puts its gap beside, so the target would sit
+          a gap away from whatever is above it. Its reasons for keeping the
+          input in flow, the browser scrolling to it on focus and a
+          `required` input's validation, don't arise for one that is never
+          focused or required. */}
+      <input
+        {...inputProps}
+        aria-hidden="true"
+        tabIndex={-1}
+        className="absolute"
+      />
       <div
         {...rootProps}
         {...activation(open, disabled)}
@@ -261,21 +273,19 @@ export function FileDropArea({
   className,
 }: FileDropAreaProps): JSX.Element {
   // `noClick` and `noKeyboard`: the target opens the chooser itself, through
-  // `open`, so a press is handled once. The drag callbacks are stated as
-  // `undefined` because react-dropzone's option types ask for them against
-  // the React 19 types; the hook handles drags itself.
+  // `open`, so a press is handled once. `noPaste`: a file reaches the screen
+  // by a drop or the chooser, as on every drop area in the admin, and not by a
+  // paste into the focused target, which React Dropzone would otherwise take.
   const { getRootProps, getInputProps, isDragActive, isDragReject, open } =
     useDropzone({
       multiple,
       disabled,
       noClick: true,
       noKeyboard: true,
+      noPaste: true,
       onDrop: accepted => {
         if (accepted.length > 0) onFiles(accepted);
       },
-      onDragEnter: undefined,
-      onDragOver: undefined,
-      onDragLeave: undefined,
     });
   return (
     <DropTarget
