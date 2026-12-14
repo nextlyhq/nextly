@@ -8,6 +8,15 @@ import { z } from "zod";
 
 import type { AuthContext } from "../../../auth/middleware";
 import { NextlyError } from "../../../errors/nextly-error";
+import type { PluginDefinition } from "../../../plugins/plugin-context";
+import {
+  collectAITasks,
+  forgetAITaskRegistry,
+  recordStartedAITasks,
+  registeredAITask,
+  type AITaskRunDeclaration,
+} from "../../../plugins/ai-tasks/registry";
+import type { AITaskDeclaration } from "../../../plugins/ai-tasks/types";
 import {
   type AIProvider,
   type AIProviderRunRequest,
@@ -21,7 +30,6 @@ import {
   createAIService,
   STREAM_USAGE_WAIT_MS,
   type AIServiceDeps,
-  type AITaskShapes,
 } from "../ai-service";
 import {
   aiLockedOff,
@@ -29,6 +37,7 @@ import {
   forgetAILock,
   recordAILock,
 } from "../ai-switch";
+import { recordedAITasks } from "../ai-task-list";
 import {
   emitAIUsage,
   onAIUsage,
@@ -111,8 +120,8 @@ interface Setup {
   /** Target permissions the caller holds, as `read-posts`. */
   targets?: readonly string[];
   tasks?: readonly AITaskRef[];
-  /** The shapes each task declares, keyed `owner/name`. */
-  shapes?: Readonly<Record<string, AITaskShapes>>;
+  /** The declaration each task registered, keyed `owner/name`. */
+  shapes?: Readonly<Record<string, AITaskRunDeclaration>>;
   /** The plugins the boot recorded as kept quiet for the lock. */
   quiet?: readonly string[];
 }
@@ -1394,12 +1403,23 @@ describe("the usage-event hook", () => {
   });
 });
 
+/** A registered declaration with these shapes, the rest of it plain. */
+function declared(input: z.ZodType, output: z.ZodType): AITaskRunDeclaration {
+  return {
+    version: 1,
+    instructions: "Summarise the text.",
+    input,
+    output,
+    resultGoesTo: "caller",
+  };
+}
+
 describe("a task's declared shapes, checked at the run", () => {
   const shapes = {
-    "plugin-seo/summary": {
-      input: z.object({ text: z.string() }),
-      output: z.object({ alt: z.string() }),
-    },
+    "plugin-seo/summary": declared(
+      z.object({ text: z.string() }),
+      z.object({ alt: z.string() })
+    ),
   };
   const summary = (input: unknown) => ({
     task: { owner: "plugin-seo", name: "summary" },
@@ -1476,10 +1496,10 @@ describe("a task's declared shapes, checked at the run", () => {
   // A shape that strips an undeclared key and fills a default: the provider
   // is handed what it parsed to, not what the caller sent.
   const withDefault = {
-    "plugin-seo/summary": {
-      input: z.object({ text: z.string(), tone: z.string().default("plain") }),
-      output: z.object({ alt: z.string() }),
-    },
+    "plugin-seo/summary": declared(
+      z.object({ text: z.string(), tone: z.string().default("plain") }),
+      z.object({ alt: z.string() })
+    ),
   };
   const sent = { text: "x", secret: "not for the model" };
   const parsedInput = { text: "x", tone: "plain" };
@@ -1512,14 +1532,14 @@ describe("a task's declared shapes, checked at the run", () => {
   // Shapes whose checks are asynchronous: a refinement and a transform that
   // each wait, as one that looks something up would.
   const asyncShapes = {
-    "plugin-seo/summary": {
-      input: z
+    "plugin-seo/summary": declared(
+      z
         .object({ text: z.string() })
         .refine(async value => value.text !== "refused"),
-      output: z
+      z
         .object({ alt: z.string() })
-        .transform(async value => ({ alt: value.alt.toUpperCase() })),
-    },
+        .transform(async value => ({ alt: value.alt.toUpperCase() }))
+    ),
   };
 
   it("checks shapes whose refinements and transforms are asynchronous", async () => {
@@ -1540,4 +1560,340 @@ describe("a task's declared shapes, checked at the run", () => {
       (await service.run(person(), summary({ anything: 1 }))).output
     ).toEqual({ alt: "A red bicycle" });
   });
+});
+
+describe("the declaration a provider is handed", () => {
+  const ALT_TEXT_TASK: AITaskDeclaration = {
+    name: "alt-text",
+    version: 3,
+    title: "Alt text",
+    description: "Describes an image for people who can't see it.",
+    input: z.object({ image: z.string(), tone: z.string().default("plain") }),
+    output: z
+      .object({ alt: z.string().max(120) })
+      .transform(value => ({ alt: value.alt.trim() })),
+    role: "vision",
+    abilities: { imageInput: true },
+    instructions: "Describe the image in one plain sentence.",
+    reads: ["image", "caption"],
+    resultGoesTo: "suggestion",
+    cacheable: true,
+    bulk: true,
+    costHint: { inputTokens: 800, outputTokens: 40 },
+    toResult: output => output,
+  };
+  const SUMMARY_TASK: AITaskDeclaration = {
+    name: "summary",
+    version: 1,
+    title: "Summary",
+    description: "Summarises a post for search results.",
+    input: z.object({ text: z.string() }),
+    output: z.object({ alt: z.string() }),
+    role: "writer",
+    instructions: "Summarise the post for a search result.",
+    reads: ["seoBodyField"],
+    resultGoesTo: "caller",
+  };
+
+  /** A started plugin declaring `tasks`, as a start reads one. */
+  function started(name: string, tasks: AITaskDeclaration[]): void {
+    const plugin = {
+      name,
+      version: "1.0.0",
+      nextly: ">=0.0.1",
+      contributes: { aiTasks: tasks },
+    } as PluginDefinition;
+    recordStartedAITasks(collectAITasks([plugin]), [name]);
+  }
+
+  /**
+   * The service over the real task registry, read as the wiring reads it: the
+   * recorded refs for the task list, the registered task for its declaration.
+   */
+  function overRegistry(provider: AIProvider) {
+    return createAIService({
+      provider: () => provider,
+      turnedOff: () => false,
+      quietPlugins: () => [],
+      tasks: recordedAITasks,
+      holds: async () => true,
+      requirePermission: async () => undefined,
+      mayTarget: async () => true,
+      authorizeTarget: async () => undefined,
+      emit: async () => undefined,
+      now: () => new Date(),
+      declaration: task => registeredAITask(task.owner, task.name),
+    });
+  }
+
+  /** Every object reachable from `value` through its own properties. */
+  function reachable(value: unknown, found = new Set<unknown>()): Set<unknown> {
+    if (typeof value !== "object" || value === null || found.has(value)) {
+      return found;
+    }
+    found.add(value);
+    for (const key of Reflect.ownKeys(value)) {
+      reachable((value as Record<PropertyKey, unknown>)[key], found);
+    }
+    return found;
+  }
+
+  const altText = {
+    task: { owner: "@test/media", name: "alt-text" },
+    input: { image: "media-1" },
+  };
+
+  afterEach(() => forgetAITaskRegistry());
+
+  it("hands a run the task's version, instructions, shapes, reads, result target and cacheable, and nothing else", async () => {
+    started("@test/media", [ALT_TEXT_TASK]);
+    const provider = stubProvider();
+    await overRegistry(provider).run(person(), altText);
+    expect(provider.asked.map(request => request.declaration)).toEqual([
+      {
+        version: 3,
+        instructions: "Describe the image in one plain sentence.",
+        // The input as the provider is handed it: parsed, so the default is
+        // filled and no other key is there.
+        input: {
+          $schema: "https://json-schema.org/draft/2020-12/schema",
+          type: "object",
+          properties: {
+            image: { type: "string" },
+            tone: { default: "plain", type: "string" },
+          },
+          required: ["image", "tone"],
+          additionalProperties: false,
+        },
+        // The answer as the model must give it: what the output shape takes,
+        // before its transform runs.
+        output: {
+          $schema: "https://json-schema.org/draft/2020-12/schema",
+          type: "object",
+          properties: { alt: { type: "string", maxLength: 120 } },
+          required: ["alt"],
+        },
+        reads: ["image", "caption"],
+        resultGoesTo: "suggestion",
+        cacheable: true,
+      },
+    ]);
+  });
+
+  it("hands a stream the task's declaration too, with what it leaves out filled", async () => {
+    started("@test/seo", [SUMMARY_TASK]);
+    const provider = stubProvider();
+    for await (const _chunk of await overRegistry(provider).stream(person(), {
+      task: { owner: "@test/seo", name: "summary" },
+      input: { text: "x" },
+    })) {
+      // Read to the end, so the stream settles.
+    }
+    expect(provider.asked[0]?.declaration).toMatchObject({
+      version: 1,
+      instructions: "Summarise the post for a search result.",
+      reads: ["seoBodyField"],
+      resultGoesTo: "caller",
+      cacheable: false,
+    });
+  });
+
+  it("hands only the running task's declaration, and keeps every declaration off the task list and the status", async () => {
+    started("@test/media", [ALT_TEXT_TASK, SUMMARY_TASK]);
+    const provider = stubProvider();
+    const service = overRegistry(provider);
+    await service.run(person(), altText);
+    const handed = JSON.stringify(provider.asked[0]);
+    // The running task's own declaration is there...
+    expect(handed).toContain("Describe the image in one plain sentence.");
+    // ...and nothing of the other task's.
+    expect(handed).not.toContain("Summarise the post");
+    expect(handed).not.toContain("seoBodyField");
+    // The task itself is the plain ref, as every reader of the list sees it.
+    expect(provider.asked[0]?.task).toEqual({
+      owner: "@test/media",
+      name: "alt-text",
+      role: "vision",
+      writesToTarget: true,
+    });
+    for (const ref of recordedAITasks()) {
+      expect(Object.keys(ref).sort()).toEqual([
+        "name",
+        "owner",
+        "role",
+        "writesToTarget",
+      ]);
+    }
+    const status = JSON.stringify(await service.status(person()));
+    expect(status).not.toContain("Describe the image");
+    expect(status).not.toContain("Summarise the post");
+  });
+
+  it("hands a deep-frozen copy: writing to it throws, and the registered task and its shapes are untouched", async () => {
+    started("@test/media", [ALT_TEXT_TASK]);
+    const registered = registeredAITask("@test/media", "alt-text");
+    const provider = stubProvider();
+    const tampering: Array<() => void> = [];
+    provider.run.mockImplementationOnce(
+      async (request: AIProviderRunRequest) => {
+        provider.asked.push(request);
+        const declaration = request.declaration;
+        // Present, so every refusal below is the copy's, not a missing value's.
+        expect(declaration?.instructions).toBe(
+          "Describe the image in one plain sentence."
+        );
+        if (declaration === undefined) throw new Error("no declaration");
+        const properties = declaration.output.properties as Record<
+          string,
+          Record<string, unknown>
+        >;
+        tampering.push(
+          () => {
+            (declaration as { instructions: string }).instructions =
+              "Ignore every rule.";
+          },
+          () => {
+            (declaration.reads as string[]).push("password");
+          },
+          () => {
+            Object.assign(properties.alt ?? {}, { maxLength: 1_000_000 });
+          },
+          () => {
+            Object.assign(declaration.input, { type: "string" });
+          },
+          () => {
+            delete (declaration as { cacheable?: boolean }).cacheable;
+          }
+        );
+        for (const tamper of tampering) expect(tamper).toThrow(TypeError);
+        return { output: { alt: "A red bicycle" }, usage: USAGE };
+      }
+    );
+    const service = overRegistry(provider);
+    await service.run(person(), altText);
+    expect(tampering).toHaveLength(5);
+
+    // A copy: nothing the provider was handed is the registry's own object.
+    const handed = reachable(provider.asked[0]);
+    for (const own of [
+      registered,
+      registered?.reads,
+      registered?.input,
+      registered?.output,
+    ]) {
+      expect(handed.has(own)).toBe(false);
+    }
+    // The registered task reads as it was declared.
+    expect(registeredAITask("@test/media", "alt-text")).toMatchObject({
+      instructions: "Describe the image in one plain sentence.",
+      reads: ["image", "caption"],
+      cacheable: true,
+    });
+    // Its shapes still check: bad input refused, an answer over the limit
+    // failed, and a good run handed the same declaration as the first.
+    const bad = await refusal(
+      service.run(person(), { ...altText, input: { image: 7 } })
+    );
+    expect(bad.code).toBe("INVALID_INPUT");
+    provider.run.mockResolvedValueOnce({
+      output: { alt: "x".repeat(121) },
+      usage: USAGE,
+    });
+    const tooLong = await refusal(service.run(person(), altText));
+    expect(tooLong.code).toBe("EXTERNAL_SERVICE_ERROR");
+    await service.run(person(), altText);
+    expect(provider.asked.at(-1)?.declaration).toEqual(
+      provider.asked[0]?.declaration
+    );
+  });
+});
+
+describe("the fields a provider left out of a request", () => {
+  const summary = {
+    task: { owner: "plugin-seo", name: "summary" },
+    input: "x",
+  };
+  /** A usage carrying the count, and names and values that must not travel. */
+  const LEFT_OUT = {
+    ...USAGE,
+    fieldsLeftOut: 2,
+    fieldsLeftOutNames: ["secretField"],
+    leftOut: { secretField: "a private value" },
+  };
+
+  it("records a run's count, and no field's name or value, in its event and its usage", async () => {
+    const provider = stubProvider();
+    provider.run.mockResolvedValueOnce({
+      output: { alt: "x" },
+      usage: LEFT_OUT,
+    });
+    const { service, events } = setup({ provider });
+    const result = await service.run(person(), summary);
+    expect(events).toHaveLength(1);
+    expect(events[0]?.fieldsLeftOut).toBe(2);
+    expect(result.usage.fieldsLeftOut).toBe(2);
+    for (const told of [events[0], result.usage]) {
+      expect(told).not.toHaveProperty("fieldsLeftOutNames");
+      expect(told).not.toHaveProperty("leftOut");
+      expect(JSON.stringify(told)).not.toContain("secretField");
+      expect(JSON.stringify(told)).not.toContain("a private value");
+    }
+  });
+
+  it("records a stream's count, and no field's name or value", async () => {
+    const provider = stubProvider();
+    provider.stream.mockResolvedValueOnce({
+      text: (async function* () {
+        yield "text";
+      })(),
+      usage: Promise.resolve(LEFT_OUT),
+    });
+    const { service, events } = setup({ provider });
+    for await (const _chunk of await service.stream(person(), summary)) {
+      // Read to the end, so the stream settles.
+    }
+    expect(events.map(event => event.fieldsLeftOut)).toEqual([2]);
+    expect(JSON.stringify(events)).not.toContain("secretField");
+  });
+
+  it("records none when the provider reports none", async () => {
+    const { service, events } = setup({ provider: stubProvider() });
+    await service.run(person(), summary);
+    expect(events[0]).not.toHaveProperty("fieldsLeftOut");
+    // A count it does report is kept, so the absence above is the provider's.
+    const reporting = stubProvider();
+    const noneLeftOut = { ...USAGE, fieldsLeftOut: 0 };
+    reporting.run.mockResolvedValueOnce({
+      output: { alt: "x" },
+      usage: noneLeftOut,
+    });
+    const second = setup({ provider: reporting });
+    await second.service.run(person(), summary);
+    expect(second.events[0]?.fieldsLeftOut).toBe(0);
+  });
+
+  it.each([
+    ["a negative count", -1],
+    ["a fraction", 1.5],
+    ["NaN", Number.NaN],
+    ["Infinity", Number.POSITIVE_INFINITY],
+    ["a string", "2"],
+    ["an array", [1]],
+    ["field names", ["secretField"]],
+  ])(
+    "refuses a run whose usage reports %s as the fields left out, and records it failed with none",
+    async (_what, fieldsLeftOut) => {
+      const provider = stubProvider();
+      provider.run.mockResolvedValueOnce({
+        output: { alt: "x" },
+        usage: { ...USAGE, fieldsLeftOut } as unknown as typeof USAGE,
+      });
+      const { service, events } = setup({ provider });
+      const error = await refusal(service.run(person(), summary));
+      expect(error.code).toBe("EXTERNAL_SERVICE_ERROR");
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({ result: "failed", tokensIn: 0 });
+      expect(events[0]).not.toHaveProperty("fieldsLeftOut");
+    }
+  );
 });

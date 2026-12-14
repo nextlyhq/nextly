@@ -16,6 +16,10 @@ import { z } from "zod";
 
 import type { AuthContext } from "../../auth/middleware";
 import { NextlyError } from "../../errors/nextly-error";
+import {
+  providerDeclarationOf,
+  type AITaskRunDeclaration,
+} from "../../plugins/ai-tasks/registry";
 
 import {
   AI_MODEL_ROLES,
@@ -29,6 +33,7 @@ import {
   type AIProvider,
   type AIProviderRunRequest,
   type AIProviderStream,
+  type AIProviderTaskDeclaration,
   type AIRunResult,
   type AIRunTarget,
   type AIRunUsage,
@@ -93,17 +98,12 @@ export interface AIServiceDeps {
   emit(event: AIUsageEvent): Promise<void>;
   now(): Date;
   /**
-   * The shapes a registered task declares, read to check a run at this
-   * boundary: its input before the provider is asked, the provider's output
-   * before it is handed back. Undefined for a task with no declaration.
+   * A registered task's declaration, read once per run: its shapes check the
+   * run at this boundary (its input before the provider is asked, the
+   * provider's output before it is handed back), and the provider is told of
+   * the task from it. Undefined for a task with no declaration.
    */
-  declaration?(task: AITaskRef): AITaskShapes | undefined;
-}
-
-/** The input and output shapes a task declares, as zod schemas. */
-export interface AITaskShapes {
-  input: z.ZodType;
-  output: z.ZodType;
+  declaration?(task: AITaskRef): AITaskRunDeclaration | undefined;
 }
 
 /** A task named by its owner and name. */
@@ -202,6 +202,9 @@ const usageSchema = z.object({
   tokensIn: z.number().int().nonnegative(),
   tokensOut: z.number().int().nonnegative(),
   estimatedCostMicroUsd: z.number().int().nonnegative().nullable(),
+  // A count alone: an object keeps only the keys it declares, so field names
+  // or values a provider reports beside it never reach a listener.
+  fieldsLeftOut: z.number().int().nonnegative().optional(),
 });
 
 /** The provider's status: for each role it names, whether it has a model. */
@@ -335,23 +338,26 @@ function fixedArgs(args: AIRunArgs): AIRunArgs {
 }
 
 /**
- * An admitted run: its provider, its task, the task's declared shapes (read
- * once, so the answer is checked against the shapes the input was), and the
- * input the provider is handed, parsed by the task's input shape when it
- * declares one.
+ * An admitted run: its provider, its task, the task's declaration (read once,
+ * so the answer is checked against the shapes the input was, and the
+ * provider is told of the same declaration), the input the provider is
+ * handed, parsed by the task's input shape when it declares one, and what
+ * the provider is told of the task.
  */
 interface AdmittedTask {
   provider: AIProvider;
   task: AITaskRef;
-  shapes: AITaskShapes | undefined;
+  shapes: AITaskRunDeclaration | undefined;
   input: unknown;
+  declaration: AIProviderTaskDeclaration | undefined;
 }
 
 /**
  * What the provider is handed for one admitted task run. The input is the
  * admitted one, not the caller's: what the task's shape strips, defaults or
  * transforms is what the provider sees. The task is a copy, so a provider
- * that changes it changes nothing the next run or the status reads.
+ * that changes it changes nothing the next run or the status reads. The
+ * declaration is this task's alone, and frozen.
  */
 function providerRequest(
   caller: AICaller,
@@ -364,6 +370,9 @@ function providerRequest(
     target: args.target ?? null,
     personId: caller?.userId ?? null,
     agent: args.agent ?? null,
+    ...(admitted.declaration === undefined
+      ? {}
+      : { declaration: admitted.declaration }),
   };
 }
 
@@ -524,13 +533,17 @@ export function createAIService(deps: AIServiceDeps): AIService {
     if (!(await admittedRoles(provider, admission))[task.role]) {
       throw noModelError(task);
     }
-    return { provider, task, shapes, input };
+    // Derived from the same declaration the input was checked by, once every
+    // check has passed, so a refused run describes nothing.
+    const declaration =
+      shapes === undefined ? undefined : providerDeclarationOf(shapes);
+    return { provider, task, shapes, input, declaration };
   }
 
   /** A run's input parsed by its task's input shape, or refused. */
   async function parsedInput(
     task: AITaskRef,
-    shapes: AITaskShapes,
+    shapes: AITaskRunDeclaration,
     given: unknown
   ): Promise<unknown> {
     const parsed = await shapes.input.safeParseAsync(given);

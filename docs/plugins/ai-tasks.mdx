@@ -82,5 +82,6 @@ Every run is checked against your task's own shapes:
 - The model's answer is parsed with your `output` shape. An answer that doesn't match ends the run as failed. One that matches is handed on as parsed, without keys your shape doesn't declare.
 - Both shapes may refine or transform asynchronously; Nextly waits for them.
 - A streamed run's input is checked the same way. Its text arrives in pieces, so it isn't checked against your `output` shape.
+- The AI package is handed a frozen copy of this task's declaration and of no other task's: its `version`, `instructions`, `reads`, `resultGoesTo` and `cacheable`, with your `input` and `output` shapes as JSON Schema. Your `toResult` stays with Nextly, which runs it on the checked output.
 
 Setting `NEXTLY_AI=off` where the site is deployed, or `ai: "off"` in its configuration, keeps your tasks registered but refuses every run.

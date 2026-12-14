@@ -158,6 +158,54 @@ export interface AIRunUsage {
    * where the model has no price. Never a float: sums stay exact.
    */
   estimatedCostMicroUsd: number | null;
+  /**
+   * @experimental How many content fields the provider left out of the
+   * request, a whole number. A count and nothing else: which fields, and
+   * what they held, never travel with the usage, so a listener learns that
+   * content was held back without learning any of it.
+   */
+  fieldsLeftOut?: number;
+}
+
+/**
+ * @experimental A task's input or output shape as a JSON Schema (draft
+ * 2020-12), deep-frozen. Plain data, not the task's own zod schema: a zod
+ * schema writes to itself as it is used, so it cannot be frozen, and handing
+ * the registry's own would let a provider change the shape core checks
+ * every later run against.
+ */
+export type AITaskJsonSchema = Readonly<Record<string, unknown>>;
+
+/**
+ * @experimental What the provider is told of the task it runs, so it can
+ * build the model's request. A deep-frozen copy of the task's registered
+ * declaration, made for this run: nothing in it reaches the registry, and it
+ * holds this task alone. The task's `toResult` is not in it, since core runs
+ * that itself on the checked output.
+ */
+export interface AIProviderTaskDeclaration {
+  /** Raised by the task's owner when its instructions or shapes change. */
+  readonly version: number;
+  /** The task's fixed instructions to the model. */
+  readonly instructions: string;
+  /**
+   * The run's input as the provider is handed it in
+   * {@link AIProviderRunRequest.input}: already parsed by the task's input
+   * shape, so its defaults are filled and nothing it doesn't declare is there.
+   */
+  readonly input: AITaskJsonSchema;
+  /**
+   * The answer the model must give: what the task's output shape takes, before
+   * any transform of its own runs. Core parses the answer with the shape
+   * itself, whatever the provider does with this.
+   */
+  readonly output: AITaskJsonSchema;
+  /** The content fields the task reads, by name; empty when it names none. */
+  readonly reads: readonly string[];
+  /** Where the task's result goes. */
+  readonly resultGoesTo: "suggestion" | "draft" | "caller";
+  /** Whether a run's answer may be reused for the same input. */
+  readonly cacheable: boolean;
 }
 
 /** @experimental What core hands the provider for one run. */
@@ -168,6 +216,13 @@ export interface AIProviderRunRequest {
   /** The person the run acts for, or null for trusted server code. */
   personId: string | null;
   agent: AIAgent | null;
+  /**
+   * @experimental The declaration of the task this run is for. Here, on the
+   * run, rather than on {@link AITaskRef}: a ref is also what the task list
+   * and the status read, and those have no need of any task's instructions.
+   * Absent only for a task core holds no declaration for.
+   */
+  declaration?: AIProviderTaskDeclaration;
 }
 
 /** @experimental A finished run: the task's checked output and its usage. */
@@ -280,6 +335,11 @@ export interface AIUsageEvent {
   tokensIn: number;
   tokensOut: number;
   estimatedCostMicroUsd: number | null;
+  /**
+   * @experimental How many content fields the provider left out of the run's
+   * request, when it said: a count, never which fields or what they held.
+   */
+  fieldsLeftOut?: number;
   /** The person the run acted for, or null for trusted server code. */
   personId: string | null;
   agent: AIAgent | null;

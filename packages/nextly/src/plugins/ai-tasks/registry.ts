@@ -14,9 +14,16 @@
  * @module plugins/ai-tasks/registry
  * @experimental
  */
+import { z } from "zod";
+
 import type { AuthenticatedScope } from "../../auth/authenticated-scope";
-import { AI_MODEL_ROLES, type AITaskRef } from "../../domains/ai/ai-contract";
+import {
+  AI_MODEL_ROLES,
+  type AIProviderTaskDeclaration,
+  type AITaskRef,
+} from "../../domains/ai/ai-contract";
 import { recordAITasks } from "../../domains/ai/ai-task-list";
+import { detachedSnapshot } from "../../domains/widgets/detached-snapshot";
 import { NextlyError } from "../../errors/nextly-error";
 import type { PluginDefinition } from "../plugin-context";
 import { resolutionError } from "../resolution-error";
@@ -154,6 +161,77 @@ function refOf(task: RegisteredAITask): AITaskRef {
     // the right to edit it; a result for the caller only changes nothing.
     writesToTarget: task.resultGoesTo !== "caller",
   });
+}
+
+/**
+ * The parts of a registered declaration a run reads: the shapes core checks
+ * the run against, and what the provider is told of the task.
+ */
+export type AITaskRunDeclaration = Pick<
+  AITaskDeclaration,
+  | "version"
+  | "instructions"
+  | "input"
+  | "output"
+  | "reads"
+  | "resultGoesTo"
+  | "cacheable"
+>;
+
+/**
+ * What the provider is told of one task, derived from its registered
+ * declaration for the run being handed over: a deep-frozen copy, so a
+ * provider that writes to it is refused and the registry keeps what later
+ * runs are checked against.
+ *
+ * The shapes go as JSON Schema rather than as the zod schemas themselves. A
+ * zod schema defines its own methods on first use, so freezing one breaks
+ * its parsing, and an unfrozen one handed over would let a provider change
+ * the shape core checks every later run with. The input is described as it
+ * is after parsing, which is what the provider is handed; the output as the
+ * model must write it, before the shape's own transforms. A part JSON Schema
+ * cannot express (a date, a custom check) is left open rather than refused:
+ * core still parses with the real shape.
+ *
+ * @throws NextlyError (`INTERNAL_ERROR`) when a shape cannot be described
+ *   or the description copied, so the run ends as failed with core's own
+ *   error rather than zod's.
+ */
+export function providerDeclarationOf(
+  task: AITaskRunDeclaration
+): AIProviderTaskDeclaration {
+  const refuse = (cause?: unknown): never => {
+    throw NextlyError.internal({
+      cause: cause instanceof Error ? cause : undefined,
+      logContext: { reason: "ai-task-declaration-not-described" },
+    });
+  };
+  let shapes: Pick<AIProviderTaskDeclaration, "input" | "output">;
+  try {
+    shapes = {
+      input: z.toJSONSchema(task.input, {
+        io: "output",
+        unrepresentable: "any",
+      }),
+      output: z.toJSONSchema(task.output, {
+        io: "input",
+        unrepresentable: "any",
+      }),
+    };
+  } catch (error) {
+    return refuse(error);
+  }
+  return detachedSnapshot<AIProviderTaskDeclaration>(
+    {
+      version: task.version,
+      instructions: task.instructions,
+      ...shapes,
+      reads: [...(task.reads ?? [])],
+      resultGoesTo: task.resultGoesTo,
+      cacheable: task.cacheable === true,
+    },
+    refuse
+  );
 }
 
 /**
