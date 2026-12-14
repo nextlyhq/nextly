@@ -347,11 +347,6 @@ describe("other rules of a declaration", () => {
       "only a plugin's operation may read its own data without a permission",
     ],
     [
-      '"Always allow" refused below critical',
-      { op: writeOperation({ alwaysAllow: false }) },
-      'it refuses "Always allow" but its level is change, not critical',
-    ],
-    [
       "a read that destroys",
       {
         op: readOperation({
@@ -670,13 +665,13 @@ describe("plain JavaScript that a check could stumble on", () => {
       const problems = await refusal({
         core: [
           {
-            ...writeOperation({ level: "critical" }),
-            alwaysAllow: mark as unknown as false,
+            ...writeOperation(),
+            printsSecret: mark as unknown as true,
           },
         ],
       });
       expect(problems).toEqual([
-        `Operation "posts.publish" from core: its "Always allow" mark is ${shown}; it may only be false, or left out`,
+        `Operation "posts.publish" from core: its secret mark is ${shown}; it may only be true, or left out`,
       ]);
     }
   );
@@ -798,29 +793,6 @@ describe("a raise rule that answers later", () => {
     });
     expect(problems).toEqual([
       'Operation "posts.publish" from core: its raise rule "looked up" answers later; applies() must answer yes or no at once',
-    ]);
-  });
-});
-
-describe('a raise rule that refuses "Always allow"', () => {
-  it("is refused below critical", async () => {
-    const problems = await refusal({
-      core: [
-        writeOperation({
-          level: "draft",
-          raise: [
-            {
-              when: "many",
-              level: "change",
-              alwaysAllow: false,
-              applies: () => true,
-            },
-          ],
-        }),
-      ],
-    });
-    expect(problems).toEqual([
-      'Operation "posts.publish" from core: its raise rule "many" refuses "Always allow" at change, not critical',
     ]);
   });
 });

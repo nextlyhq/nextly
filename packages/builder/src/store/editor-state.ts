@@ -86,7 +86,7 @@ import {
   useSeededHistory,
   type EditorStateKeeping,
 } from "./editor-keeping";
-import type { EditorSteps } from "./joined-steps";
+import { withDocument, type EditorSteps } from "./joined-steps";
 import { keptLockAnswers } from "./kept-lock-answers";
 import {
   layersLockRefusalFor,
@@ -1472,7 +1472,7 @@ function useDocumentState({
       redo,
       recordStep,
       cancelTyping,
-      steps: history.steps,
+      steps: withDocument(history.steps, latestDocument),
       canUndo: depths.undo > 0,
       canRedo: depths.redo > 0,
       limits,

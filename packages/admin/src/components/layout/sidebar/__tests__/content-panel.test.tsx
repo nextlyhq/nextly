@@ -138,7 +138,7 @@ vi.mock("@admin/hooks/useSidebarContentLists", async () => {
       const items = landing.getSidebarCollectionsForLanding(
         lists.collections as never,
         {
-          branding: lists.branding,
+          groups: lists.groups ?? derivedGroups(),
           capabilities,
           pinnedCollections: new Set(),
         }
@@ -155,6 +155,7 @@ vi.mock("@admin/hooks/useSidebarContentLists", async () => {
     },
     useSidebarSingleList: () => ({
       items: landing.getSidebarSinglesForLanding(lists.singles as never, {
+        groups: lists.groups ?? derivedGroups(),
         capabilities,
         pinnedSingles: new Set(),
       }),
