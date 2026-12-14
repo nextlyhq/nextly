@@ -29,6 +29,16 @@ describe("the package's declaration", () => {
     ).toEqual([]);
   });
 
+  it("places a plugin as `nextly plugins add` does: called with no options, since it declares none", () => {
+    // The installer calls the export with options only when the registration
+    // declares some, and the site's config then calls it the same way.
+    expect(
+      checkPluginPackageDeclaration(manifest, seoPlugin(), {
+        exports: entry,
+      })
+    ).toEqual([]);
+  });
+
   it("is held to the definition: a table it leaves out is named", () => {
     // The control: the same check over a declaration missing one of the
     // plugin's tables reports it, so the pass above is the check's verdict.

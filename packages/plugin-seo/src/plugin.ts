@@ -929,7 +929,9 @@ function isVirtual(field: { virtual?: unknown; options?: unknown }): boolean {
   );
 }
 
-export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
+// Every option is optional, so the plugin may be placed with none: `nextly plugins add seo`
+// registers `seoPlugin()`, as its declaration declares no options to ask for.
+export function seoPlugin(options: SeoPluginOptions = {}): PluginDefinition {
   // Always nest the fields (default or custom) under a single `seo` group so
   // every project exposes SEO consistently at `entry.seo.*`.
   const seoFields =
