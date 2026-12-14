@@ -251,6 +251,7 @@ import {
   recordStartedAITasks,
   type RegisteredAITask,
 } from "../plugins/ai-tasks/registry";
+import { subscribeArchiveRebuilds } from "../plugins/archive/rebuild-on-import";
 import {
   forgetCapabilityProviders,
   recordCapabilityProviders,
@@ -6496,6 +6497,12 @@ async function initializePlugins(
       version: plugin.version,
     });
   }
+
+  // Every started plugin's archive `rebuild`, subscribed to the event a data
+  // run's end announces, in place of what an earlier start subscribed: an
+  // import or restore writes entries without the hooks a plugin keeps its
+  // own bookkeeping in, finished or cancelled part-way alike.
+  subscribeArchiveRebuilds(plugins, name => contexts.get(name));
 
   // Register contributed routes into the global registry (D25). Rebuilt every
   // boot (cleared first) so HMR / re-registration never accumulates. Each route
