@@ -273,7 +273,37 @@ again.
 ```bash
 nextly plugins list           # installed plugins + their contributions
 nextly plugins info <name>    # one plugin's details (resolution runs here too)
+nextly plugins search [words] # Nextly's Official and Labs plugins, and whether each fits
 ```
+
+### Finding a plugin
+
+`nextly plugins search` lists Nextly's own plugins, Official and Labs, from the catalogue
+that ships with your version of `nextly`. It never asks the npm registry, so it gives the
+same answer offline.
+
+```bash
+nextly plugins search             # every plugin that fits this site
+nextly plugins search seo         # the plugins whose name, package or one line has "seo"
+nextly plugins search --all       # the plugins that don't fit too, with why
+nextly plugins search seo --json  # one JSON document, for scripts and agents
+```
+
+Each plugin shows its short name, its package, its tier (Official, or Labs · Experimental),
+its one line, and whether it fits this site. A plugin fits when its declaration says it works
+with your version of Nextly and your database (read from `DB_DIALECT` or `DATABASE_URL`;
+not checked when neither is set), every plugin it requires is in your config at a version
+it accepts, any plugin it works with that your config has is at a version it accepts, and
+no plugin it can't run beside is. Words match in any case, and a plugin is
+listed only when every word matches. Plugins that don't fit are left out, with a count;
+`--all` lists them with the reasons.
+
+Add one by its short name, `nextly plugins add <short name>`. Plugins made by other
+people aren't listed yet: add one by its full package name, `nextly plugins add <package name>`.
+
+Under `--json` the result is `{ "plugins": [...], "leftOut": <number> }`. Each plugin has
+`package`, `shortName`, `tier` (`official` or `labs`), `description`, `fits`, `whyNot` (the
+reasons, only when it doesn't fit) and `add`, the command that adds it.
 
 See also: [Author guide](/docs/plugins/author-guide) ·
 [Schema & data lifecycle](/docs/plugins/schema) ·

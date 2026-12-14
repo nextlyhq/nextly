@@ -18,7 +18,7 @@ import type { JSX } from "react";
 
 import type { NewPageAddress } from "../../pages-write-contract";
 
-import { movedOnWords, pageUrlHint } from "./new-page-words";
+import { fallbackWords, movedOnWords, pageUrlHint } from "./new-page-words";
 
 export interface NewPageUrlHintProps {
   /**
@@ -32,6 +32,12 @@ export interface NewPageUrlHintProps {
   readonly current: boolean;
   /** The URL's part made from the title as typed; "" while it is blank. */
   readonly fromTitle: string;
+  /**
+   * Whether the title leaves the rule nothing to make the address from, so
+   * the page takes the fallback (`/page`): said above the hint, with the
+   * address the page will get.
+   */
+  readonly fallsBack?: boolean;
 }
 
 /** Until the first answer: a page served at `/<part>`. */
@@ -45,6 +51,7 @@ export function NewPageUrlHint({
   address,
   current,
   fromTitle,
+  fallsBack = false,
 }: NewPageUrlHintProps): JSX.Element {
   const titled = fromTitle !== "";
   // An answer for an earlier title, or one given while the title was blank,
@@ -56,6 +63,15 @@ export function NewPageUrlHint({
   const wanted = answered?.wanted;
   return (
     <>
+      {/* Said beside the address, so an author whose title has no words for
+          it learns the page's address before making it. */}
+      <p
+        id={`${id}-fallback`}
+        className="text-xs text-foreground empty:hidden"
+        data-slot="new-page-url-fallback"
+      >
+        {fallsBack ? fallbackWords(path(part)) : null}
+      </p>
       <p
         id={id}
         className="text-xs text-muted-foreground [overflow-wrap:anywhere]"

@@ -124,6 +124,23 @@ describe("createOutgoingFilter", () => {
     }
   );
 
+  it("carries a trash record in a backup only: its kept entry is one JSON value no column label reaches", () => {
+    const record = {
+      id: "t1",
+      kind: "collection-entry",
+      scope_slug: "posts",
+      item_id: "p1",
+      label: "Hello",
+      // A hidden field's value, kept with the rest of the entry.
+      stored: '{"tables":[{"table":"dc_posts","rows":[{"token":"s3cr3t"}]}]}',
+      trashed_at: "2026-01-01",
+      purge_at: "2026-01-31",
+    };
+    expect(exportFilter.row("nextly_trash", record)).toBeNull();
+    expect(peopleFilter.row("nextly_trash", record)).toBeNull();
+    expect(backupFilter.row("nextly_trash", record)).toEqual(record);
+  });
+
   it("keeps a webhook, address and headers included, out of every export", () => {
     const hook = {
       id: "w1",

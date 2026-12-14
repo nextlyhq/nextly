@@ -26,9 +26,8 @@ import {
   ne,
   and,
   getColumns,
-  like,
-  ilike,
   inArray,
+  sql,
   type SQLWrapper,
 } from "drizzle-orm";
 
@@ -215,6 +214,7 @@ import {
   isWriteIntegrityFailure,
   markWriteIntegrityFailure,
 } from "../../../shared/write-integrity";
+import { slugify, slugWithSuffix } from "../../../slugify";
 import type { SupportedDialect } from "../../../types/database";
 import { editsOver } from "../../audit/lifecycle-fields";
 import { willRecordMutationActivity } from "../../audit/record-activity";
@@ -428,6 +428,11 @@ import {
   sharedComparison,
   type SharedComparison,
 } from "../../singles/services/live-shared-single";
+import {
+  moveEntryToTrash,
+  noteTrashedEntryDeletion,
+  withdrawTrashCopy,
+} from "../../trash/move-to-trash";
 import { assembleDocument } from "../../versions/assemble-document";
 import { captureInTx } from "../../versions/capture-in-tx";
 import {
@@ -2889,6 +2894,78 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
+   * Record an entry's deletion in its history, on the delete's transaction,
+   * and where the entry went to the trash, name that event on its trash
+   * record: the life a restore goes on with.
+   */
+  private async recordDeletion(
+    tx: TransactionContext,
+    collectionName: string,
+    entryId: string,
+    args: {
+      actor?: RequestActor;
+      user?: UserContext;
+      /** The entry's trash record; undefined where the delete is permanent. */
+      trashId: string | undefined;
+    }
+  ): Promise<void> {
+    const deleted = await this.recordHistoryEvent(tx, collectionName, entryId, {
+      kind: "deleted",
+      actor: actorForWrite(args.actor, args.user),
+      personName: args.user?.name ?? null,
+    });
+    if (args.trashId !== undefined) {
+      await noteTrashedEntryDeletion(tx, args.trashId, deleted.id);
+    }
+  }
+
+  /**
+   * Move an entry being deleted to the trash, on the delete's transaction and
+   * before anything of it is removed: every row it stores is copied into one
+   * trash record (`moveEntryToTrash`), and the delete then removes them as it
+   * always has. Answers the trash record's id; undefined on a database the
+   * trash table has not reached yet, where the delete stays permanent.
+   */
+  private async moveDeletedEntryToTrash(
+    tx: TransactionContext,
+    args: {
+      collectionName: string;
+      tableName: string;
+      entryId: string;
+      fields: readonly FieldConfig[];
+      /** The schema with field groups expanded, as the deleted event reads it. */
+      eventFields: readonly SensitiveFieldSource[];
+      document: Record<string, unknown>;
+      actor: RequestActor;
+      actorName: string | null;
+      /** The collection's registry row, whose id the trash record keeps. */
+      collection: unknown;
+    }
+  ): Promise<string | undefined> {
+    const registryId =
+      typeof args.collection === "object" && args.collection !== null
+        ? (args.collection as { id?: unknown }).id
+        : undefined;
+    const moved = await moveEntryToTrash(
+      tx,
+      this.adapter,
+      {
+        collection: args.collectionName,
+        tableName: args.tableName,
+        entryId: args.entryId,
+        fields: args.fields,
+        sensitiveFields: args.eventFields,
+        document: args.document,
+        actor: args.actor,
+        actorName: args.actorName,
+        ...(typeof registryId === "string" ? { collectionId: registryId } : {}),
+      },
+      this.logger
+    );
+    return moved.trashed ? moved.trashId : undefined;
+  }
+
+  /**
    * Rewrite the record of which media items this entry uses from what its
    * tables hold now, on the write's own transaction, so the record commits or
    * rolls back with the write that changed it. Called once everything the
@@ -3683,14 +3760,62 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
-   * Assemble a removed entry as the read shape the create/update events carry —
-   * JSON container fields parsed, component subtrees and many-to-many id arrays
-   * populated, password and system-owner fields stripped — so a delete event
-   * reports the document in a shape consistent with every other event. Reads the
-   * relations on the delete transaction, so the caller MUST build this BEFORE the
-   * cascade delete removes them.
+   * A reader of `collectionName`'s entries as the write events carry them,
+   * on a transaction: the document a restore's created event, and its
+   * in-process event, carry, read from the rows it wrote, as a delete's is
+   * read from the rows it removes (`buildEventDocument`). The localized
+   * readiness the read consults is resolved here, before the transaction, as
+   * the delete resolves it: inside one, a read can only consult what is
+   * already resolved. The reader answers undefined where no such entry is,
+   * and with the document the language it holds the translation of, where
+   * the collection is localized, so the event names it as a create's does.
    */
-  private async buildDeletedDocument(
+  async eventDocumentReader(
+    collectionName: string
+  ): Promise<
+    (
+      tx: TransactionContext,
+      entryId: string
+    ) => Promise<
+      { document: Record<string, unknown>; locale?: string } | undefined
+    >
+  > {
+    await this.warmLocalizedReadiness(collectionName);
+    return async (tx, entryId) => {
+      const collection = await this.collectionService.getCollection(
+        collectionName,
+        tx.getDrizzle()
+      );
+      const tableName = collectionTableName(collection, collectionName);
+      // The rows as they stand now, written on this transaction.
+      const current = lockingReads(tx, this.dialect);
+      const row = await current.selectOne<Record<string, unknown>>(tableName, {
+        where: this.whereEq("id", entryId),
+      });
+      if (!row) return undefined;
+      return this.buildEventDocument(current, {
+        collectionName,
+        entryId,
+        tableName,
+        row,
+        fields: (collection.schemaDefinition?.fields ||
+          collection.fields ||
+          []) as FieldDefinition[],
+        locale: this.localization?.defaultLocale,
+      });
+    };
+  }
+
+  /**
+   * Assemble an entry as the read shape the create/update events carry —
+   * JSON container fields parsed, component subtrees and many-to-many id arrays
+   * populated, password and system-owner fields stripped — so a delete event, or
+   * a restore's created event, reports the document in a shape consistent with
+   * every other event. Reads the relations on the given transaction, so a delete
+   * MUST build this BEFORE the cascade delete removes them, and a restore after
+   * its rows are back.
+   */
+  private async buildEventDocument(
     tx: TransactionContext,
     args: {
       collectionName: string;
@@ -4622,6 +4747,34 @@ export class CollectionMutationService extends BaseService {
    * row, read on the write's connection. `undefined` where the fields hold
    * neither a password nor a repeater, so such an update reads nothing more.
    */
+  /**
+   * The address an entry is saved at, in the language being written: the
+   * main row's `slug`, or, where the slug is translated (the main row has no
+   * column for it), the value stored for that language. Read only where a
+   * slug was sent, so a save that leaves it out reads nothing more.
+   */
+  private async savedSlugOf(args: {
+    row: Record<string, unknown>;
+    sent: unknown;
+    collectionName: string;
+    entryId: string;
+    locale?: string;
+  }): Promise<unknown> {
+    if (args.row.slug !== undefined || typeof args.sent !== "string") {
+      return args.row.slug;
+    }
+    if (!this.localization) return undefined;
+    await this.warmCompanionReadiness(args.collectionName);
+    const translated = await this.readCompanionLocalizedValues(
+      { getDrizzle: <T = unknown>() => this.db as T },
+      args.collectionName,
+      args.entryId,
+      resolveRequestedLocale(this.localization, args.locale),
+      args.row
+    );
+    return translated.slug;
+  }
+
   private async storedContainersForWrite(args: {
     row: Record<string, unknown>;
     fields: FieldDefinition[];
@@ -4953,6 +5106,33 @@ export class CollectionMutationService extends BaseService {
     }
   }
 
+  /**
+   * The `slug` a write stores, settled in place on `data`. The address the
+   * entry is saved at (`savedSlug`), sent back unchanged by a save of
+   * something else, is kept exactly as stored: a rule that would read it differently
+   * today (capitals, or a rule that changed since it was saved) must not move
+   * an address the author did not edit. Any other value is stored by the
+   * collection's own slug rule, one segment or a path where it stores paths,
+   * and refused here when it cannot be one; an empty one is dropped so the
+   * saved value stays.
+   */
+  private slugOnWrite(
+    data: Record<string, unknown>,
+    collection: unknown,
+    savedSlug: unknown
+  ): void {
+    if (typeof savedSlug === "string" && data.slug === savedSlug) return;
+    if (typeof data.slug === "string" && data.slug.trim()) {
+      const name = (collection as { slug?: unknown }).slug;
+      data.slug =
+        typeof name === "string"
+          ? this.slugAsStored(name, data.slug, true)
+          : generateSlug(data.slug);
+    } else {
+      delete data.slug;
+    }
+  }
+
   private shapeWriteParts(
     data: Record<string, unknown>,
     fields: FieldDefinition[],
@@ -4966,6 +5146,11 @@ export class CollectionMutationService extends BaseService {
     rowIds: {
       stored: Record<string, unknown> | undefined;
       reach: FieldGroupReach;
+      /**
+       * The address the entry is saved at, on an update: sent back unchanged,
+       * it is kept exactly as stored rather than read by today's rule.
+       */
+      savedSlug?: unknown;
     }
   ): {
     manyToManyData: Record<string, string[]>;
@@ -5068,18 +5253,7 @@ export class CollectionMutationService extends BaseService {
     const shouldHandleSlug = isPluginCollection ? hasSlugField : true;
 
     if (shouldHandleSlug && data.slug !== undefined) {
-      if (typeof data.slug === "string" && data.slug.trim()) {
-        // The collection's own slug rule: one segment, or a path where it
-        // stores paths, refused here when it cannot be one.
-        const name = (collection as { slug?: unknown }).slug;
-        data.slug =
-          typeof name === "string"
-            ? this.slugAsStored(name, data.slug, true)
-            : generateSlug(data.slug);
-      } else {
-        // If slug is empty/null, remove it from update to keep existing value
-        delete data.slug;
-      }
+      this.slugOnWrite(data, collection, rowIds.savedSlug);
     }
 
     // Final safety pass: ensure upload field values are IDs, not populated objects.
@@ -9358,13 +9532,11 @@ export class CollectionMutationService extends BaseService {
 
       // Add field value condition (case-sensitive or case-insensitive)
       if (caseInsensitive && typeof value === "string") {
-        // Use ILIKE for PostgreSQL, LIKE for others (MySQL/SQLite are case-insensitive by default)
-        const dialect = this.adapter?.dialect || "postgresql";
-        if (dialect === "postgresql") {
-          conditions.push(ilike(schema[field], value));
-        } else {
-          conditions.push(like(schema[field], value));
-        }
+        // Lowercased on both sides, on every database, rather than through
+        // the column's collation: a MySQL slug compares exactly
+        // (`utf8mb4_bin`), and LIKE would read `_` and `%` in the value as
+        // wildcards.
+        conditions.push(sql`lower(${schema[field]}) = lower(${value})`);
       } else {
         // Case-sensitive comparison
         conditions.push(eq(schema[field], value));
@@ -9444,15 +9616,20 @@ export class CollectionMutationService extends BaseService {
         finalData.slug as string,
         false
       );
-      // generateSlug strips everything outside [\w-], so an explicit slug of
-      // only non-ASCII/punctuation (e.g. "你好") sanitizes to empty. Treat that
-      // as unset and derive a valid, unique slug instead of persisting "".
+      // An explicit slug of only punctuation or symbols (or, on a
+      // collection set to Latin-only addresses, of no Latin letter) sanitizes
+      // to empty. Treat that as unset and derive a valid, unique slug instead
+      // of persisting "".
       finalData.slug =
         sanitized !== ""
           ? sanitized
-          : await this.deriveSlug(finalData, isSlugTaken);
+          : await this.deriveSlug(finalData, isSlugTaken, collectionName);
     } else {
-      finalData.slug = await this.deriveSlug(finalData, isSlugTaken);
+      finalData.slug = await this.deriveSlug(
+        finalData,
+        isSlugTaken,
+        collectionName
+      );
     }
 
     // The `title` column is NOT NULL: fall back to the name, then the slug.
@@ -9466,21 +9643,28 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
-   * Derive a unique slug from the title (or name), falling back to a
-   * collision-proof token. `generateSlug` strips everything outside [\w-], so a
-   * CJK/emoji/punctuation-only title (or a missing one) yields an empty base;
-   * the `entry-<ts>-<rand>` fallback keeps the required, unique `slug` column
+   * Derive a unique slug from the title (or name) by core's rule, with the
+   * letters the collection's addresses keep (`db.slugLetters`), so an Urdu or
+   * Chinese title keeps its own letters. Where nothing is left (a title of
+   * emoji or symbols, or none) the collection's `db.slugFallback` is used,
+   * numbered when taken; without one, a collision-proof
+   * `entry-<ts>-<rand>` token keeps the required, unique `slug` column
    * populated instead of failing required-field validation.
    */
   private async deriveSlug(
     finalData: Record<string, unknown>,
-    isSlugTaken: (slug: string) => Promise<boolean>
+    isSlugTaken: (slug: string) => Promise<boolean>,
+    collectionName: string
   ): Promise<string> {
+    const options = collectionDbOptions(collectionName);
     const titleValue = finalData.title ?? finalData.name ?? "";
     const derived =
       typeof titleValue === "string" && titleValue.trim()
-        ? generateSlug(titleValue)
-        : "";
+        ? slugify(titleValue, {
+            letters: options.slugLetters === "latin" ? "latin" : "any",
+            fallback: options.slugFallback,
+          })
+        : (options.slugFallback ?? "");
     const baseSlug =
       derived !== ""
         ? derived
@@ -9525,7 +9709,7 @@ export class CollectionMutationService extends BaseService {
     finalData.slug =
       sanitized !== ""
         ? sanitized
-        : await this.deriveSlug(finalData, isSlugTaken);
+        : await this.deriveSlug(finalData, isSlugTaken, collectionName);
   }
 
   /**
@@ -9549,10 +9733,13 @@ export class CollectionMutationService extends BaseService {
 
   /**
    * Return a slug that is free, appending `-2`, `-3`, … until `isSlugTaken`
-   * reports it available. Bounded so a pathological data set can't spin
-   * forever; the final fallback appends a timestamp that is effectively
-   * collision-proof. The unique constraint on the column remains the ultimate
-   * guard against a concurrent race between the check and the insert.
+   * reports it available. Each numbered address is made by the rule's
+   * `slugWithSuffix`, so it keeps within the bounds an address the rule
+   * makes keeps, its suffix included. Bounded so a pathological data set
+   * can't spin forever; the final fallback appends a timestamp that is
+   * effectively collision-proof. The unique constraint on the column remains
+   * the ultimate guard against a concurrent race between the check and the
+   * insert.
    */
   private async dedupeSlug(
     baseSlug: string,
@@ -9561,11 +9748,11 @@ export class CollectionMutationService extends BaseService {
     let candidate = baseSlug;
     for (let suffix = 2; suffix <= 51; suffix++) {
       if (!(await isSlugTaken(candidate))) return candidate;
-      candidate = `${baseSlug}-${suffix}`;
+      candidate = slugWithSuffix(baseSlug, suffix);
     }
     // Check the last generated candidate (`baseSlug-51`) before the fallback.
     if (!(await isSlugTaken(candidate))) return candidate;
-    return `${baseSlug}-${Date.now()}`;
+    return slugWithSuffix(baseSlug, Date.now());
   }
 
   /**
@@ -15911,6 +16098,7 @@ export class CollectionMutationService extends BaseService {
       {
         stored: args.live,
         reach: await this.passwordReach(fields, tx.getDrizzle()),
+        savedSlug: args.live.slug,
       }
     );
     // Rebuild the companion payload from the promoted document, and do it
@@ -19337,7 +19525,17 @@ export class CollectionMutationService extends BaseService {
         fields,
         manyToManyFields,
         collection,
-        { stored: storedContainers, reach }
+        {
+          stored: storedContainers,
+          reach,
+          savedSlug: await this.savedSlugOf({
+            row: storedRow,
+            sent: finalData.slug,
+            collectionName: params.collectionName,
+            entryId: String(existingEntry.id),
+            locale: params.locale,
+          }),
+        }
       );
 
       // Update main entry
@@ -23922,7 +24120,12 @@ export class CollectionMutationService extends BaseService {
           // delete so only one of them records the event. The adapter no-ops the
           // lock where row locking is unavailable (e.g. SQLite, itself serialized).
           await tx.lockRow(tableName, params.entryId);
-          const [currentRow] = await tx
+          // Read as the rows stand now, through the view the trash's capture
+          // reads: on MySQL a plain read answers from the transaction's first
+          // snapshot, so the document the trash and the deleted event keep
+          // could be older than the rows the capture copies.
+          const current = lockingReads(tx, this.dialect);
+          const [currentRow] = await current
             .getDrizzle<typeof this.db>()
             .select()
             .from(schema)
@@ -23948,7 +24151,7 @@ export class CollectionMutationService extends BaseService {
           // collection keeps translatable values in the companion, so overlay the
           // default locale's.
           const { document: deletedDocument, locale: deletedLocale } =
-            await this.buildDeletedDocument(tx, {
+            await this.buildEventDocument(current, {
               collectionName: params.collectionName,
               entryId: params.entryId,
               tableName,
@@ -23961,6 +24164,20 @@ export class CollectionMutationService extends BaseService {
           // companion locale values, so a user-localized slug (absent from the
           // main row) still busts the correct tag.
           deletedSlugForRevalidation = readStringField(deletedDocument, "slug");
+
+          // Every row the entry stores is copied to the trash before the
+          // removal below, which then goes on as before.
+          const trashed = await this.moveDeletedEntryToTrash(tx, {
+            collectionName: params.collectionName,
+            tableName,
+            entryId: params.entryId,
+            fields: collectionFields,
+            eventFields: webhookFields,
+            document: deletedDocument,
+            actor: actorForWrite(params.actor, params.user),
+            actorName: params.user?.name ?? null,
+            collection,
+          });
 
           if (this.fieldGroupDataService) {
             await this.fieldGroupDataService.deleteComponentDataInTransaction(
@@ -23979,8 +24196,12 @@ export class CollectionMutationService extends BaseService {
           );
           // With the lock held a found row always deletes; the guard still covers
           // the lock-less dialects and keeps a racing delete from recording a
-          // duplicate `entry.deleted` for a row it did not remove.
-          if (deletedCount === 0) return;
+          // duplicate `entry.deleted` for a row it did not remove. Its copy in
+          // the trash goes too: the entry was not deleted here.
+          if (deletedCount === 0) {
+            if (trashed !== undefined) await withdrawTrashCopy(tx, trashed);
+            return;
+          }
           deletedRow = true;
 
           // Remove EVERY locale's pending working-draft sidecar for the deleted
@@ -24032,17 +24253,13 @@ export class CollectionMutationService extends BaseService {
 
           // The document's last history event: the whole document, every
           // language, is gone. Its history is kept for the activity log's window
-          // from here.
-          await this.recordHistoryEvent(
-            tx,
-            params.collectionName,
-            params.entryId,
-            {
-              kind: "deleted",
-              actor: actorForWrite(params.actor, params.user),
-              personName: params.user?.name ?? null,
-            }
-          );
+          // from here, and at least as long as the trash keeps the document; a
+          // restore goes on from this event.
+          await this.recordDeletion(tx, params.collectionName, params.entryId, {
+            actor: params.actor,
+            user: params.user,
+            trashId: trashed,
+          });
 
           // The removed document's final state ships as `data`; there is no
           // post-delete state, so `previous` is null (mirroring create, which
@@ -27243,7 +27460,9 @@ export class CollectionMutationService extends BaseService {
       if (
         collectionDbOptions(params.collectionName).slugPaths === true &&
         typeof finalData.slug === "string" &&
-        finalData.slug.trim() !== ""
+        finalData.slug.trim() !== "" &&
+        // The saved address, sent back unchanged, is kept as stored.
+        finalData.slug !== existingEntry.slug
       ) {
         finalData.slug = this.slugAsStored(
           params.collectionName,
@@ -28736,6 +28955,10 @@ export class CollectionMutationService extends BaseService {
     // recorded — a later failure (e.g. an afterDelete hook) is a per-item
     // side-effect issue, not an eventless delete, and must NOT roll the batch back.
     let deleteNeedsRollback = false;
+    // The entry's copy in the trash, once written: a soft failure before the
+    // row is removed takes it back, so the entry is never both live and in
+    // the trash.
+    let trashedCopy: string | undefined;
     // Set once the event is appended to the shared transaction; the batch caller
     // reads it back and applies it only after the transaction commits.
     let eventRecorded = false;
@@ -28874,7 +29097,12 @@ export class CollectionMutationService extends BaseService {
       // The adapter no-ops the lock where row locking is unavailable (SQLite,
       // itself serialized).
       await tx.lockRow(tableName, entryId);
-      const freshEntry = await tx.selectOne<Record<string, unknown>>(
+      // Read as the rows stand now: in a transaction the caller owns, an
+      // earlier plain read on MySQL took the snapshot every later one answers
+      // from, and the document the trash and the deleted event keep would be
+      // older than the row deleted.
+      const current = lockingReads(tx, this.dialect);
+      const freshEntry = await current.selectOne<Record<string, unknown>>(
         tableName,
         {
           where: this.whereEq("id", entryId),
@@ -28892,7 +29120,7 @@ export class CollectionMutationService extends BaseService {
       // Assemble the removed document before the cascade removes its relations,
       // in the read shape create/update events use.
       const { document: deletedDocument, locale: deletedLocale } =
-        await this.buildDeletedDocument(tx, {
+        await this.buildEventDocument(current, {
           collectionName: params.collectionName,
           entryId,
           tableName,
@@ -28906,6 +29134,31 @@ export class CollectionMutationService extends BaseService {
       // it and deadlock a saturated pool. The always-busted id tag clears every
       // locale's page (reads are id-tagged), so localized slug tags are omitted
       // on this path; the pool-owned deleteEntry path collects them pre-tx.
+
+      // The schema with its field groups expanded, on this transaction's
+      // connection: what the deleted event strips sensitive values by, and the
+      // trash copy of the document too. Expanded whatever the webhook opt-out,
+      // for the in-process event announced either way.
+      const deleteEventFields = await this.webhookFieldTree(
+        snapshotFields,
+        tx.getDrizzle()
+      );
+
+      // Every row the entry stores is copied to the trash before the removal
+      // below, which then goes on as before. Kept for the catch: a soft
+      // failure before the row is removed withdraws the copy.
+      const trashed = await this.moveDeletedEntryToTrash(tx, {
+        collectionName: params.collectionName,
+        tableName,
+        entryId,
+        fields: collectionFields,
+        eventFields: deleteEventFields,
+        document: deletedDocument,
+        actor: actorForWrite(params.actor, params.user),
+        actorName: params.user?.name ?? null,
+        collection,
+      });
+      trashedCopy = trashed;
 
       // Cascade delete component data before deleting the main entry
       if (this.fieldGroupDataService) {
@@ -28924,6 +29177,7 @@ export class CollectionMutationService extends BaseService {
       rowWritten = deletedCount > 0;
 
       if (deletedCount === 0) {
+        if (trashed !== undefined) await withdrawTrashCopy(tx, trashed);
         return {
           success: false,
           statusCode: 404,
@@ -28980,22 +29234,16 @@ export class CollectionMutationService extends BaseService {
       await this.forgetTranslationRecords(tx, params.collectionName, entryId);
 
       // The document's last history event; see the single-delete path.
-      await this.recordHistoryEvent(tx, params.collectionName, entryId, {
-        kind: "deleted",
-        actor: actorForWrite(params.actor, params.user),
-        personName: params.user?.name ?? null,
+      await this.recordDeletion(tx, params.collectionName, entryId, {
+        actor: params.actor,
+        user: params.user,
+        trashId: trashed,
       });
 
       // Append the outbox event in the same transaction so a batch delete
       // through this helper is observable too, in the same shape as the
-      // single-delete path. Resolve component schemas on this transaction's
-      // connection to avoid taking a second pooled connection. `locale` is set
-      // only for a localized collection. Expanded whatever the webhook
-      // opt-out, for the in-process event announced either way.
-      const deleteEventFields = await this.webhookFieldTree(
-        snapshotFields,
-        tx.getDrizzle()
-      );
+      // single-delete path, its fields expanded above. `locale` is set only for
+      // a localized collection.
       const deleteRecorded = await recordMutationEvent(tx, {
         type: "entry.deleted",
         resource: {
@@ -29105,6 +29353,12 @@ export class CollectionMutationService extends BaseService {
       // afterDelete hook) stay soft: the row is either untouched or already
       // consistent with its event, so a returned failure is safe.
       if (deleteNeedsRollback) throw caught;
+      // The row is untouched: its copy in the trash is taken back, where the
+      // transaction still takes statements (one aborted by the failure rolls
+      // back with it anyway).
+      if (trashedCopy !== undefined && !rowWritten) {
+        await withdrawTrashCopy(tx, trashedCopy).catch(() => undefined);
+      }
       // A delete the database is not migrated for answers as such, judged from
       // the row read before the failed statement.
       const error = await asNotMigrated(

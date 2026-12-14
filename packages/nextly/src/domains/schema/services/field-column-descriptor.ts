@@ -1061,6 +1061,8 @@ export interface SystemColumnDescriptor {
   default?: string;
   /** The same default, before it was rendered as DDL, for callers that need the value itself. */
   defaultValue?: SystemColumnDefault;
+  /** The collation the column compares by, where it must not be the table's default (MySQL). */
+  collation?: string;
 }
 
 /**
@@ -1146,6 +1148,7 @@ export function getSystemColumnDescriptors(
       primaryKey: shape.primaryKey === true,
       ...(defaultSql !== undefined ? { default: defaultSql } : {}),
       ...(shape.default !== undefined ? { defaultValue: shape.default } : {}),
+      ...(shape.collation !== undefined ? { collation: shape.collation } : {}),
     };
   });
 }
@@ -1198,6 +1201,9 @@ export function renderSystemColumnSql(
       : `${column.dialectType}(${column.length})`;
 
   const clauses = [quoteIdentifier(column.name), type];
+  // MySQL's column syntax puts the collation right after the type.
+  if (column.collation !== undefined)
+    clauses.push(`COLLATE ${column.collation}`);
   if (column.default !== undefined) clauses.push(`DEFAULT ${column.default}`);
   if (column.primaryKey) clauses.push("PRIMARY KEY");
   // A primary key is already NOT NULL on every dialect, and the generators spelled it out. Kept

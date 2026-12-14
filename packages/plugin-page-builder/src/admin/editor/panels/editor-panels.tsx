@@ -10,6 +10,7 @@
 import {
   allBlocks,
   type AnyBlockDefinition,
+  type BlockDocument,
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
 import {
@@ -461,8 +462,9 @@ type PanelRequests = {
   /** The tab the press Add has yet to answer asks for, if it names one. */
   addSummonTab: AddTab | undefined;
   /**
-   * Opens Add as the editor's own request, on an empty page: shown in the
-   * left side unless the author hid that side themselves.
+   * Opens Add as the editor's own request, on an empty component, saved
+   * section or template (`opensAddOnEmpty`): shown in the left side unless
+   * the author hid that side themselves.
    */
   openAddUnlessHidden: () => void;
   /** The container the last "+" chose to add inside, if any. */
@@ -848,16 +850,37 @@ function useEditorRequests(
   const requests = usePanelRequests(editor.selectedId);
   const picker = usePickerPanel(editor, requests.openInsertPanel);
   useAddOnEmptyOpen(
-    !pageless && editor.document.nodes.length === 0,
+    opensAddOnEmpty(editor.document, pageless),
     requests.openAddUnlessHidden
   );
   return { ...requests, ...picker };
 }
 
 /**
- * An editor that opens on a document holding no blocks opens Add, which is
- * what an empty page needs first, unless the author hid the left side; asked
- * once, when the editor opens, and never again as blocks come and go.
+ * Whether an editor opening on `document` opens Add by itself: an empty
+ * document that is not a page, on a screen that has a page to add to (a
+ * set's own screen, `pageless`, has none).
+ *
+ * @param document - the document the editor opens on
+ * @param pageless - whether this is a set's own screen
+ */
+export function opensAddOnEmpty(
+  document: Pick<BlockDocument, "kind" | "nodes">,
+  pageless: boolean
+): boolean {
+  return !pageless && document.kind !== "page" && document.nodes.length === 0;
+}
+
+/**
+ * An editor that opens on a component, a saved section or a template holding
+ * no blocks opens Add, which is what it needs first, unless the author hid
+ * the left side; asked once, when the editor opens, and never again as blocks
+ * come and go.
+ *
+ * An empty PAGE opens with the left side as the author left it: its start
+ * area on the canvas offers "Start typing" beside "＋ Add a block" and the
+ * saved section, so a page of words is typed straight onto the page with no
+ * panel open beside it, and Add is one press away for a designed page.
  */
 function useAddOnEmptyOpen(empty: boolean, openAdd: () => void): void {
   const openedEmpty = useRef(empty);

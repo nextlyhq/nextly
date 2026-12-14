@@ -199,7 +199,10 @@ export { slugify } from "./hooks/prebuilt";
 // sets `db.slugPaths`. Core's writes store by it, so a plugin that says where
 // an entry will land before it writes says what core will store.
 // @experimental
-export { slugAsStored } from "./domains/collections/services/slug-as-stored";
+export {
+  slugAsStored,
+  slugLettersOf,
+} from "./domains/collections/services/slug-as-stored";
 
 // Direct API types - type-safe slug resolution (for generated types integration)
 export type {

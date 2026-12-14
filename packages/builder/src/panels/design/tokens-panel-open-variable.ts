@@ -94,6 +94,17 @@ export function useOpenVariable({
   fresh: string | null;
   toggle: (key: string, open: boolean) => void;
   add: OnAddTo;
+  /**
+   * Writes a variable made elsewhere, the Add color form's colour, and
+   * opens it as an add row's new variable is opened: selected, its editor
+   * beside its row, kept shown under a search until that editor closes.
+   * `from` is what added it, where focus goes back once that editor closes
+   * if a search then hides the row.
+   */
+  openAdded: (
+    made: { tokens: SiteTokenSet; at: number },
+    from: HTMLElement | null
+  ) => void;
   duplicate: (entry: VariableEntry) => void;
   forget: (key: string) => void;
   /** Each row editor's commit; see {@link useCommitsSettled}. */
@@ -215,6 +226,10 @@ export function useOpenVariable({
     fresh: freshOpen,
     toggle,
     add,
+    openAdded: (made, from) => {
+      origin.current = from;
+      opened(made);
+    },
     duplicate,
     forget,
     commitFrom,
