@@ -5,8 +5,8 @@
  * Core's packages (`nextly` with its CLI, `@nextlyhq/admin` and
  * `@nextlyhq/plugin-sdk`) hold no AI SDK, provider SDK, MCP SDK or agent
  * framework, directly or through anything they depend on: those change far
- * faster than a CMS core and belong to the opt-in packages (`@nextlyhq/ai`,
- * `@nextlyhq/mcp`, `@nextlyhq/plugin-mcp`). A manifest check sees only the
+ * faster than a CMS core and belong to the opt-in packages (`@nextlyhq/plugin-ai`,
+ * `@nextlyhq/plugin-mcp`). A manifest check sees only the
  * direct dependencies, and an indirect one ships just the same, so this
  * walks the resolved tree in `pnpm-lock.yaml` and names the path that
  * brought a library in. The workspace root's packages are walked too: Node
@@ -539,7 +539,7 @@ function report(findings, clean) {
     return 0;
   }
   console.error(
-    "AI or MCP libraries belong to the opt-in packages (@nextlyhq/ai, @nextlyhq/mcp, @nextlyhq/plugin-mcp), never to core:"
+    "AI or MCP libraries belong to the opt-in packages (@nextlyhq/plugin-ai, @nextlyhq/plugin-mcp), never to core:"
   );
   for (const finding of findings)
     console.error(`  ${describeFinding(finding)}`);

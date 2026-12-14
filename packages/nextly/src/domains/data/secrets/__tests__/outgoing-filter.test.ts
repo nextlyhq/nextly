@@ -11,6 +11,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { loadDialectTables } from "../../../../database/dialect-tables";
 import { NextlyError } from "../../../../errors/nextly-error";
 import { digestKeyMetaKey } from "../../../../plugins/security/keyed-digest";
+import { AI_ACCESS_META_KEY } from "../../../command-door/ai-access-level";
 import { CORE_LABELS, SECRET_META_KEYS } from "../core-labels";
 import type { OutgoingProfile } from "../labels";
 import { createOutgoingFilter, type OutgoingFilter } from "../outgoing-filter";
@@ -187,7 +188,7 @@ describe("createOutgoingFilter", () => {
   );
 
   it.each([false, 0, "0", "false"])(
-    "lets a plugin setting flagged %j go as a setting",
+    "lets a plugin setting flagged %j go as the label its plugin gives it",
     flag => {
       const row = {
         owner: "forms",
@@ -195,7 +196,15 @@ describe("createOutgoingFilter", () => {
         value: "Hi",
         is_secret: flag,
       };
-      expect(exportFilter.row("nextly_plugin_settings", row)).toEqual(row);
+      // Not secret, so its plugin's label decides; one it labels nothing
+      // would stay home.
+      const labelled = createOutgoingFilter({
+        dialect: "postgresql",
+        profile: { kind: "export", includePersonal: false },
+        pluginSettings: { forms: { title: "settings" } },
+      });
+      expect(labelled.row("nextly_plugin_settings", row)).toEqual(row);
+      expect(exportFilter.row("nextly_plugin_settings", row)).toBeNull();
     }
   );
 
@@ -210,6 +219,17 @@ describe("createOutgoingFilter", () => {
 
   it("keeps a plain meta marker home, as the site's own state", () => {
     const row = { key: "public-role-created", value: "true" };
+    expect(exportFilter.row("nextly_meta", row)).toBeNull();
+    expect(backupFilter.row("nextly_meta", row)).toBeNull();
+  });
+
+  it("keeps the AI access level home, in an export and a backup alike", () => {
+    // A copy carrying a staging site's Full onto production would open it:
+    // the level is the site's own runtime state, never moved.
+    const row = {
+      key: AI_ACCESS_META_KEY,
+      value: JSON.stringify({ level: "full" }),
+    };
     expect(exportFilter.row("nextly_meta", row)).toBeNull();
     expect(backupFilter.row("nextly_meta", row)).toBeNull();
   });

@@ -27,7 +27,6 @@
 "@nextlyhq/module-specifiers": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
-"@nextlyhq/mcp": patch
 ---
 
 `nextly migrate` and `nextly media` no longer end with a warning that the translation tables' readiness could not be resolved: shutting down waits for that background check instead of closing the database under it. A readiness check that really fails at start now logs a code naming the error and the database's own error code, rather than `UNKNOWN`.

@@ -292,8 +292,10 @@ export class ImageNode extends DecoratorNode<React.JSX.Element> {
 
   exportJSON(): SerializedImageNode {
     return {
-      type: "image",
-      version: 1,
+      // `type` and `version` from the base class rather than written here:
+      // Lexical deprecated `version` (nothing reads it), and the base still
+      // writes it as 1 for older readers, so the stored JSON is unchanged.
+      ...super.exportJSON(),
       src: this.__src,
       altText: this.__altText,
       width: this.__width,

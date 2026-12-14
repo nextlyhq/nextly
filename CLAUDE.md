@@ -1,4 +1,4 @@
-<!-- Generated from AGENTS.md by `pnpm instructions:sync` (9fabcdd873598b84). Edit that file, never this one. -->
+<!-- Generated from AGENTS.md by `pnpm instructions:sync` (665640ebf9121be9). Edit that file, never this one. -->
 
 # Nextly Monorepo: Agent Guide
 
@@ -96,11 +96,11 @@ Before editing a package, read its README.md and check for a nested AGENTS.md.
 
 ## Setup and dev loop
 
-- Requirements: Node `^22.12.0 || >=24.0.0`, pnpm 12.5.1
+- Requirements: Node `^22.22.2 || ^24.15.0 || >=26.0.0`, pnpm 12.29.0
   (`packageManager` is pinned in `package.json`; Corepack enforces the exact
   version). The ranges are disjoint deliberately, mirroring what the test
-  environment supports: the whole 23.x line is excluded, not merely untested,
-  and Node 20 is not supported.
+  environment supports: the 23.x and 25.x lines are excluded, not merely
+  untested, and Node 20 is not supported.
 - Two different facts, deliberately not one: `engines.node` above is the
   CONTRACT the published packages make, and `.nvmrc` (24.24.0) is the version
   contributors, CI and the release job actually run. Every workflow reads
@@ -182,7 +182,7 @@ budget, the overrides and each operating system's caveats: the
   `storage-s3`, `storage-vercel-blob`, `storage-uploadthing`,
   `plugin-accounts`, `plugin-commerce`, `plugin-form-builder`, `plugin-mcp`, `plugin-page-builder`,
   `plugin-seo`,
-  `plugin-sdk`, `mcp`,
+  `plugin-sdk`, `mcp`, `plugin-ai`,
   `blocks-engine`, `blocks-react`, `builder`,
   `create-nextly-app`, `eslint-config`, `eslint-plugin`, `module-specifiers`,
   `prettier-config`, `tsconfig`,

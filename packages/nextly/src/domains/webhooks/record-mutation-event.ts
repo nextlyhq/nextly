@@ -31,6 +31,7 @@ import {
   type RecordMutationActivityInput,
   type RecordSingleActivityInput,
 } from "../audit/record-activity";
+import { heldRunInFlow } from "../data/held-effects/held-run";
 import { withoutAdminMediaFields } from "../media/hash-backfill/without-fingerprint";
 
 import { buildEnvelope, sanitizedChange } from "./envelope";
@@ -151,6 +152,13 @@ function prepareMutationEnvelope(args: RecordMutationEventArgs): {
   envelope: WebhookEvent;
   retentionClass: EventRetentionClass;
 } | null {
+  // A write a data run makes sends no event of its own: the run's end sends
+  // one `data.imported` for every document it wrote (`held-effects`). Asked
+  // here, where every event a write records passes, so no recorder a write
+  // shares can send one by being missed.
+  if (heldRunInFlow() !== undefined) {
+    return null;
+  }
   if (!resourceRecordingEnabled(args.resource)) {
     return null;
   }

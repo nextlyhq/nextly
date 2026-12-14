@@ -15,6 +15,7 @@ import {
   pinRefusal,
   pinsFrom,
   routeKey,
+  routeModuleBreaches,
   SHELL_CATEGORY,
   shellModuleBreaches,
 } from "./check-bundle-budgets.mjs";
@@ -396,5 +397,119 @@ describe("shellModuleBreaches", () => {
     delete record.chunks["shared.mjs"];
     const [breach] = shellModuleBreaches(report, record, keptOut, []);
     expect(breach.budget).toContain("another build");
+  });
+});
+
+/**
+ * A build of two routes beside the shell: a dialog and the dashboard, each
+ * with a root chunk of its own, and one chunk both load. `modules` places
+ * modules in chunks; `imports` says what each imports.
+ */
+function routeBuild(modules, imports = {}) {
+  return {
+    report: {
+      routes: [
+        {
+          root: "Dialog-AbCdEfGh.mjs",
+          beyondFirstScreen: ["Dialog-AbCdEfGh.mjs", "shared-AbCdEfGh.mjs"],
+        },
+        {
+          root: "page.dashboard.index-AbCdEfGh.mjs",
+          beyondFirstScreen: [
+            "page.dashboard.index-AbCdEfGh.mjs",
+            "shared-AbCdEfGh.mjs",
+          ],
+        },
+      ],
+    },
+    record: {
+      chunks: {
+        "index.mjs": ["src/index.ts"],
+        "Dialog-AbCdEfGh.mjs": [],
+        "page.dashboard.index-AbCdEfGh.mjs": [],
+        "shared-AbCdEfGh.mjs": [],
+        ...modules,
+      },
+      imports,
+    },
+  };
+}
+
+describe("routeModuleBreaches", () => {
+  const MODEL = "src/components/features/dashboard/health-model.ts";
+  const keptTo = {
+    "src/components/features/dashboard/health-model": ["page.dashboard.index"],
+  };
+
+  it("passes when only the routes a module is kept to hold it", () => {
+    const { report, record } = routeBuild({
+      "page.dashboard.index-AbCdEfGh.mjs": [
+        MODEL,
+        "src/pages/dashboard/index.tsx",
+      ],
+      "Dialog-AbCdEfGh.mjs": ["src/components/Dialog.tsx"],
+    });
+    expect(routeModuleBreaches(report, record, keptTo)).toEqual([]);
+  });
+
+  it("fails another route holding it, naming the route, the chunk and the imports that brought it", () => {
+    const { report, record } = routeBuild(
+      {
+        "Dialog-AbCdEfGh.mjs": ["src/components/Dialog.tsx"],
+        "shared-AbCdEfGh.mjs": ["src/components/Actions.tsx", MODEL],
+      },
+      {
+        "src/components/Dialog.tsx": ["src/components/Actions.tsx"],
+        "src/components/Actions.tsx": [MODEL],
+      }
+    );
+    // The dashboard loads the shared chunk too, and may hold the model: the
+    // one breach is the dialog's.
+    const [breach, ...rest] = routeModuleBreaches(report, record, keptTo);
+    expect(rest).toEqual([]);
+    expect(breach.kind).toBe("route-module");
+    expect(breach.name).toBe("route Dialog");
+    expect(breach.measured).toContain(
+      `${MODEL} in its own code, in shared-AbCdEfGh.mjs`
+    );
+    expect(breach.measured).toContain(
+      `src/components/Dialog.tsx -> src/components/Actions.tsx -> ${MODEL}`
+    );
+    expect(breach.budget).toContain("only in page.dashboard.index");
+  });
+
+  it("judges a route's own code only: a module the shell holds is the shell guard's", () => {
+    const { report, record } = routeBuild({
+      "index.mjs": ["src/index.ts", MODEL],
+    });
+    expect(routeModuleBreaches(report, record, keptTo)).toEqual([]);
+  });
+
+  it("fails a start no module of the build is under, rather than pass every route unlooked", () => {
+    const { report, record } = routeBuild({
+      "page.dashboard.index-AbCdEfGh.mjs": [
+        "src/components/features/dashboard/renamed-model.ts",
+      ],
+    });
+    const [breach, ...rest] = routeModuleBreaches(report, record, keptTo);
+    expect(rest).toEqual([]);
+    expect(breach.name).toBe("src/components/features/dashboard/health-model");
+    expect(breach.budget).toContain("update KEPT_TO_ROUTES");
+  });
+
+  it("fails a record of another build, which does not name a route's chunk", () => {
+    const { report, record } = routeBuild({
+      "page.dashboard.index-AbCdEfGh.mjs": [MODEL],
+    });
+    delete record.chunks["Dialog-AbCdEfGh.mjs"];
+    const [breach, ...rest] = routeModuleBreaches(report, record, keptTo);
+    expect(rest).toEqual([]);
+    expect(breach.name).toBe("route Dialog");
+    expect(breach.budget).toContain("another build");
+  });
+
+  it("leaves a missing record to the shell guard, which fails it", () => {
+    const { report } = routeBuild({});
+    expect(routeModuleBreaches(report, null, keptTo)).toEqual([]);
   });
 });

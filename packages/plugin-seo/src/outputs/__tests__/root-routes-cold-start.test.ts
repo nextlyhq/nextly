@@ -56,6 +56,7 @@ vi.mock("../ai-outputs", () => ({
 import { startCatchUp } from "../../address-record/catch-up";
 import { rootFileRoutes } from "../root-routes";
 import { SITEMAP_LIMITS } from "../sitemap-files";
+import { siteView } from "../../__tests__/site-view";
 
 const SITE = "https://acme.example";
 
@@ -84,6 +85,7 @@ function justStarted(): { ctx: PluginContext; read: () => void } {
     },
     // A root route at a fixed address, so the route caught no part of it.
     params: {},
+    site: siteView(),
   } as unknown as PluginContext;
   return { ctx, read: () => read() };
 }

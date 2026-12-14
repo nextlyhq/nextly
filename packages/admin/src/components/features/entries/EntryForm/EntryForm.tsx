@@ -1979,6 +1979,7 @@ export function EntryForm({
                                           versionWritesHeld || isSubmitting
                                         }
                                         bannerSlot={versionBannerSlot}
+                                        lifecycle={hasStatus}
                                       >
                                         <EntryFormPlace
                                           kind="collection"

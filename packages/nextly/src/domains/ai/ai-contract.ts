@@ -47,6 +47,30 @@ export const AI_LOCK_VARIABLE = "NEXTLY_AI";
 export const AI_LOCK_OFF = "off";
 
 /**
+ * @experimental The site's AI access setting's four levels, lowest first:
+ * each allows what the one below it allows, and more. Off holds every agent
+ * and AI app out; the lock above holds the setting at Off whatever is
+ * stored. Here, in a leaf a browser bundle may import, so the admin names
+ * them with core's own spelling rather than a copy of it.
+ */
+export const AI_ACCESS_LEVELS = ["off", "read-only", "drafts", "full"] as const;
+
+/** @experimental One of {@link AI_ACCESS_LEVELS}. */
+export type AIAccessLevel = (typeof AI_ACCESS_LEVELS)[number];
+
+/**
+ * @experimental Each of {@link AI_ACCESS_LEVELS} as a person reads it: on
+ * screens, in the Activity log and in the owners' email.
+ */
+export const AI_ACCESS_LEVEL_LABELS: Readonly<Record<AIAccessLevel, string>> =
+  Object.freeze({
+    off: "Off",
+    "read-only": "Read only",
+    drafts: "Drafts",
+    full: "Full",
+  });
+
+/**
  * @experimental The kinds of model a task may ask for. A task names a role,
  * never a model; the owner maps each role to a model in the provider.
  */
@@ -225,6 +249,13 @@ export interface AIStatus {
   configured: boolean;
   /** Present when AI is not configured. */
   reason?: AINotConfiguredReason;
+  /**
+   * Present when `reason` is `turned-off`: the plugins the start kept quiet
+   * for it, by package name, those providing AI and those needing it. Their
+   * permissions are kept but not enforced while AI is off, so the admin
+   * leaves them out of the roles screen; empty when no plugin was kept quiet.
+   */
+  quietPlugins?: string[];
   /** For each role, whether it has a model; all false when not configured. */
   roles: Record<AIModelRole, boolean>;
   /** Which of the three permissions the caller holds. */

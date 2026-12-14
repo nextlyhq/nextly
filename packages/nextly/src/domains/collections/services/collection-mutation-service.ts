@@ -228,6 +228,7 @@ import {
 } from "../../content-events/write-event";
 import { dashboardPinsPresent } from "../../dashboard/dashboard-pins";
 import { transactionTableProbe } from "../../dashboard/table-presence";
+import { holdWrite } from "../../data/held-effects/held-writes";
 import {
   droppedLanguages,
   droppedLanguageValues,
@@ -303,7 +304,6 @@ import {
   type FieldGroupWriteAccess,
 } from "../../field-groups/services/field-group-mutation-service";
 import { referencedFieldGroupFields } from "../../field-groups/storage/field-group-field-type";
-import { flushContentChange } from "../../flush-content-change";
 import {
   isFieldLocalized,
   resolveLocalizedFieldNames,
@@ -25161,7 +25161,9 @@ export class CollectionMutationService extends BaseService {
    * It runs no hook: no collection or field hook before or after the write,
    * and no in-transaction handler, so code written for a person's save never
    * sees a restore. What it records of the write is recorded in one place,
-   * `recordRestoredEvents`, for the run to hold.
+   * `recordRestoredEvents`. The run holds what would be sent: the write runs
+   * inside it (`holdingFor`), so no webhook event is recorded, and its cache
+   * expiry and announcement are kept for the run's end (`holdWrite`).
    *
    * An entry the collection holds already (the same id) is written over in
    * place, as the given entry: its versions are kept, the given versions its
@@ -25339,19 +25341,23 @@ export class CollectionMutationService extends BaseService {
       runVersions,
       person: run.person,
     });
-    // As a save expires the cached reads it made stale once it is durable:
-    // the entry's in every language it has or had, and under every slug.
-    const stale = restoredEntryIntent({
-      collection: slug,
-      revalidate: readRevalidateConfig(collection),
-      id,
-      documents,
-      previous,
-      heldLanguages: [...(heldRevisions?.languages.keys() ?? [])],
+    // Held for the run rather than expired once this commits: the entry's
+    // cached reads in every language it has or had, and under every slug, go
+    // with every other document the run wrote, in one flush at its end.
+    await holdWrite(tx, run.runId, {
+      scopeKind: "collection",
+      scopeSlug: slug,
+      entryId: id,
+      action: held ? "updated" : "created",
+      expires: restoredEntryIntent({
+        collection: slug,
+        revalidate: readRevalidateConfig(collection),
+        id,
+        documents,
+        previous,
+        heldLanguages: [...(heldRevisions?.languages.keys() ?? [])],
+      }),
     });
-    await this.afterCommit(() =>
-      flushContentChange(stale, this.logger, "a restore")
-    );
     // As a save of an entry hands it to the early stop once it is durable: a
     // scheduled release holding what this wrote over may now have a hard
     // problem, and is stopped then rather than at its instant.
@@ -25528,13 +25534,17 @@ export class CollectionMutationService extends BaseService {
 
   /**
    * What the restore write records of an entry once its rows and versions are
-   * written, recorded here and nowhere else, so a run can hold it as one: the
-   * media items it uses, its history, its webhook and status events, and its
-   * announcement at commit. For an entry new to the collection, what a
-   * create records, without the version a create captures; for one it wrote
-   * over, what a save records: a save in its history for each version the run
-   * recorded, an update event naming the document it replaced, and its status
-   * move. No hook runs here.
+   * written, recorded here and nowhere else: the media items it uses, its
+   * history, and its webhook and status events. For an entry new to the
+   * collection, what a create records, without the version a create
+   * captures; for one it wrote over, what a save records: a save in its
+   * history for each version the run recorded, an update event naming the
+   * document it replaced, and its status move. No hook runs here.
+   *
+   * Held for the run: its webhook events reach no outbox while the run holds
+   * the write (`holdingFor`), and the in-process `collection.<slug>.*`
+   * announcement a save makes at commit is not made. The run announces
+   * `data.imported` once, at its end, in their place.
    *
    * The event document is the default language's, its status that
    * language's own where each language keeps one, as a create in that
@@ -25559,7 +25569,7 @@ export class CollectionMutationService extends BaseService {
     const locale = args.documents[0]?.locale ?? null;
     const entry = restoredEventRow(args.written, args.documents[0]);
     if (args.previous === null) {
-      const effects = await this.recordCreateSideEffects(tx, {
+      await this.recordCreateSideEffects(tx, {
         collectionName: args.slug,
         tableName: args.tableName,
         entry,
@@ -25572,26 +25582,12 @@ export class CollectionMutationService extends BaseService {
         ...(locale === null ? {} : { localeTag: locale }),
         captureVersion: false,
       });
-      await this.announceAtCommit(
-        "created",
-        args.slug,
-        entry,
-        args.person,
-        effects.changedFields
-      );
       return;
     }
-    const changedFields = await this.recordOverwriteSideEffects(tx, {
+    await this.recordOverwriteSideEffects(tx, {
       ...args,
       previous: args.previous,
     });
-    await this.announceAtCommit(
-      "updated",
-      args.slug,
-      entry,
-      args.person,
-      changedFields
-    );
   }
 
   /**
@@ -25599,8 +25595,7 @@ export class CollectionMutationService extends BaseService {
    * save of it records. Its media use; a save in its history for each version
    * the run recorded, which withdraws an approval of a part it changed; an
    * update event in the default language naming the document replaced; and
-   * each restored language's status move, tagged with that language. Answers
-   * the fields the update event names as changed.
+   * each restored language's status move, tagged with that language.
    */
   private async recordOverwriteSideEffects(
     tx: TransactionContext,
@@ -25616,7 +25611,7 @@ export class CollectionMutationService extends BaseService {
       runVersions: readonly RunVersion[];
       person: UserContext;
     }
-  ): Promise<string[]> {
+  ): Promise<void> {
     const { slug, id, person } = args;
     await this.recordEntryMediaUsage(tx, {
       collectionName: slug,
@@ -25686,11 +25681,6 @@ export class CollectionMutationService extends BaseService {
           ),
       });
     }
-    return eventChangedFields({
-      data: first?.document ?? {},
-      previous: first?.previous ?? null,
-      fields: eventFields,
-    });
   }
 
   /**

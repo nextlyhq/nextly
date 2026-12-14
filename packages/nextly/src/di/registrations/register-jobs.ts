@@ -21,6 +21,8 @@
 
 import { nextly } from "../../direct-api/nextly";
 import { createApiKeyExpiryAlertsJob } from "../../domains/auth/api-key-expiry-alerts";
+import { heldRunEffects } from "../../domains/data/held-effects/end-held-run";
+import { createHeldReleaseJob } from "../../domains/data/held-effects/release-job";
 import { coreRunKinds, createDataRunJob } from "../../domains/data/runs";
 import {
   createDocumentLockSweepJob,
@@ -72,6 +74,7 @@ import { createWebhookDrainJob } from "../../domains/webhooks/webhook-drain-job"
 import { createWorkflowNoticeEmailJob } from "../../domains/workflows/workflow-notices";
 import { env } from "../../lib/env";
 import { collectJobs } from "../../plugins/jobs/collect-jobs";
+import type { CacheRevalidator } from "../../revalidation/types";
 import type { CollectionsHandler } from "../../services/collections-handler";
 import type { Logger } from "../../services/shared";
 import { container } from "../container";
@@ -422,10 +425,25 @@ export function registerJobServices(ctx: RegistrationContext): void {
 
     // A long data run's passes: each takes the run's steps until the pass's
     // deadline nears, then queues the next, so a run finishes across passes.
+    // A cancel hands on what the run's writes held back (`heldRunEffects`),
+    // in the transaction that marks it cancelled.
     registry.register(
       createDataRunJob({
         db: () => adapter,
         kinds: coreRunKinds(),
+        heldEffects: heldRunEffects,
+      })
+    );
+    // What a data run's writes held back, done once its run ends: every
+    // cached read they made stale expired in one flush, then `data.imported`
+    // announced. Queued by the run's end, in the transaction that marks it.
+    registry.register(
+      createHeldReleaseJob({
+        db: () => adapter,
+        revalidator: () =>
+          container.has("cacheRevalidator")
+            ? container.get<CacheRevalidator>("cacheRevalidator")
+            : undefined,
       })
     );
 
