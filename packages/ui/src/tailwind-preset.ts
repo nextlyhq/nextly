@@ -70,6 +70,8 @@ type UiPreset = {
         foreground: string;
         primary: {
           DEFAULT: string;
+          /** The primary button's hover fill. */
+          hover: string;
           foreground: string;
         };
         secondary: {
