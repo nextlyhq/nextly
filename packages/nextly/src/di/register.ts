@@ -6175,6 +6175,14 @@ async function initializePlugins(
   // Before the early return: a boot with no plugin left must not keep an
   // earlier boot's proxy handlers answering requests.
   clearProxyHandlers();
+  // HMR/re-registration safety (B2): drop every plugin's prior event/hook
+  // subscriptions before plugins re-subscribe in init(), so the globalThis
+  // EventBus + HookRegistry never accumulate duplicates across module
+  // re-evaluation. Mirrors the route registry's clear-and-rebuild below. Core
+  // (non-plugin) subscriptions are untracked and untouched. Also before the
+  // early return: a plugin removed from the config, the last one, would
+  // otherwise keep its handlers, run with the context of a plugin that is gone.
+  clearPluginSubscriptions();
   if (plugins.length === 0) return [];
 
   const collectedRoutes = contributions.routes;
@@ -6320,12 +6328,6 @@ async function initializePlugins(
     buildAuthRouterDeps(getService as (name: string) => unknown)
   );
 
-  // HMR/re-registration safety (B2): drop every plugin's prior event/hook
-  // subscriptions before plugins re-subscribe in init(), so the globalThis
-  // EventBus + HookRegistry never accumulate duplicates across module
-  // re-evaluation. Mirrors the route registry's clear-and-rebuild below. Core
-  // (non-plugin) subscriptions are untracked and untouched.
-  clearPluginSubscriptions();
   // Re-register plugin services from scratch each boot (D64) — same
   // clear-and-rebuild posture as subscriptions/routes, so HMR never leaks stale
   // service instances.
@@ -6521,11 +6523,11 @@ async function initializePlugins(
     });
   }
 
-  // Every started plugin's archive `rebuild`, subscribed to the event a data
-  // run's end announces, as the plugin's own subscription, which the next
-  // start drops with the rest (`clearPluginSubscriptions` above): an import
-  // or restore writes entries without the hooks a plugin keeps its own
-  // bookkeeping in, finished or cancelled part-way alike.
+  // The started plugins' archive `rebuild`s, subscribed to the event a data
+  // run's end announces, recorded with the plugins' subscriptions, which the
+  // next start, a shutdown or a rollback drops (`clearPluginSubscriptions`):
+  // an import or restore writes entries without the hooks a plugin keeps its
+  // own bookkeeping in, finished or cancelled part-way alike.
   subscribeArchiveRebuilds(plugins, name => contexts.get(name));
 
   // Register contributed routes into the global registry (D25). Rebuilt every
@@ -6761,6 +6763,10 @@ async function releaseServices(opts: {
     // The proxy handlers close over the released plugins' contexts, so they
     // go with them; the Proxy stands aside until a start registers new ones.
     clearProxyHandlers();
+    // So do the plugins' subscriptions, at shutdown and in a failed start's
+    // rollback alike: the bus outlives the registration, and a handler left
+    // on it would run with the context of a plugin that is destroyed.
+    clearPluginSubscriptions();
     // The recording policy is a process-global registry, so it must be cleared
     // with the container — otherwise a later instance where a slug is only
     // DB/Builder-backed inherits a prior instance's stale opt-out and silently

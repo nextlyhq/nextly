@@ -8,7 +8,10 @@
  * - each start takes the previous start's subscriptions back, also when a
  *   reload evaluated this module afresh in between, as Next.js does in
  *   development, while the bus, kept on `globalThis`, survives with every
- *   handler on it.
+ *   handler on it;
+ * - a rebuild that throws something that is not an error, and cannot even be
+ *   turned into text, is still logged under its plugin's name with the run,
+ *   and the plugins after it still rebuild.
  *
  * A start drops every plugin's earlier subscriptions first
  * (`clearPluginSubscriptions` in `initializePlugins`), then subscribes again;
@@ -32,21 +35,26 @@ afterEach(() => {
   clearPluginSubscriptions();
   resetEventBus();
   vi.resetModules();
+  vi.clearAllMocks();
 });
 
 /** Each rebuild a plugin was asked for, by plugin and run. */
 const told: string[] = [];
 
-/** A plugin whose rebuild records what it is told. */
-function counting(name: string, enabled = true): PluginDefinition {
+/** A plugin whose rebuild records what it is told, or throws `throws`. */
+function counting(
+  name: string,
+  options: { enabled?: boolean; throws?: unknown } = {}
+): PluginDefinition {
   return definePlugin({
     name,
     version: "1.0.0",
     nextly: ">=0.0.0",
-    ...(enabled ? {} : { enabled: false }),
+    ...(options.enabled === false ? { enabled: false } : {}),
     contributes: {
       archive: {
         rebuild: (_ctx, imported) => {
+          if ("throws" in options) throw options.throws;
           told.push(`${name} ${imported.runId}`);
         },
       },
@@ -81,7 +89,10 @@ async function start(plugins: PluginDefinition[]): Promise<unknown> {
 
 it("tells a running plugin once per run, and a turned-off one never", async () => {
   told.length = 0;
-  await start([counting("@test/on"), counting("@test/off", false)]);
+  await start([
+    counting("@test/on"),
+    counting("@test/off", { enabled: false }),
+  ]);
 
   await endRun("run-1");
   expect(told).toEqual(["@test/on run-1"]);
@@ -98,5 +109,25 @@ it("tells a plugin once per run after a reload evaluates the module afresh", asy
   expect(second).not.toBe(first);
 
   await endRun("run-1");
+  expect(told).toEqual(["@test/on run-1"]);
+});
+
+it("logs a rebuild that throws a value that cannot be turned into text, and still rebuilds the rest", async () => {
+  told.length = 0;
+  // No prototype, so no way to text: `String()` of it throws.
+  const thrown: unknown = Object.create(null);
+  await start([
+    counting("@test/odd", { throws: thrown }),
+    counting("@test/on"),
+  ]);
+
+  await endRun("run-1");
+  expect(context.logger.error).toHaveBeenCalledWith(
+    expect.stringContaining("@test/odd"),
+    expect.objectContaining({
+      runId: "run-1",
+      reason: "the rebuild failed with a value that is not an error",
+    })
+  );
   expect(told).toEqual(["@test/on run-1"]);
 });
