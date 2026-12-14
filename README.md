@@ -51,7 +51,7 @@ Developers define the content model in TypeScript, or build it in the admin with
 - **Connect it to the rest of your stack.** Webhooks with signing secrets and retries, background jobs, and dashboard widgets in the admin.
 - **Extend it.** A plugin SDK covering schema, services, routes, admin UI and permissions. The Visual Page Builder is itself a plugin.
 - **Typed from your config.** `nextly generate:types` writes types for the collections, singles and field groups in your config. Those made in the Visual Schema Builder get none.
-- **Your database, your storage.** PostgreSQL, MySQL, or SQLite. Local disk by default; S3 (and R2, MinIO), Vercel Blob, or UploadThing for production.
+- **Your database, your storage.** PostgreSQL, MySQL, or SQLite. Local disk by default; Amazon S3 and S3-compatible services (Cloudflare R2, DigitalOcean Spaces, Supabase Storage, self-hosted servers), Vercel Blob, or UploadThing for production.
 - **Self-hosted, MIT-licensed.** Your stack, your data, no vendor lock-in.
 
 ## Quickstart
@@ -134,7 +134,7 @@ Set `DATABASE_URL` (and `DB_DIALECT`) in your `.env`; Nextly picks the dialect a
 
 | Package                           | Description                |
 | --------------------------------- | -------------------------- |
-| **@nextlyhq/storage-s3**          | Amazon S3 (also R2, MinIO) |
+| **@nextlyhq/storage-s3**          | Amazon S3 or S3-compatible |
 | **@nextlyhq/storage-vercel-blob** | Vercel Blob storage        |
 | **@nextlyhq/storage-uploadthing** | UploadThing storage        |
 
@@ -150,6 +150,7 @@ Nextly has a plugin SDK, in alpha: pin exact versions. The Visual Page Builder i
 | **@nextlyhq/plugin-sdk**          | Build your own plugins: schema, services, routes, admin UI                                                            |
 | **@nextlyhq/plugin-mcp**          | Experimental, off by default: a read-only MCP endpoint with one tool that tells an agent what its credential may read |
 | **@nextlyhq/plugin-accounts**     | Experimental: site accounts for visitors who sign up, sign in and keep their own account, never staff                 |
+| **@nextlyhq/plugin-ai**           | Experimental, opt-in: AI for a site, with the providers it may call, a model per role, and who may use AI             |
 
 > Nextly is in alpha, and some plugin surfaces are still settling. The [stability ladder](https://nextlyhq.com/docs/plugins/stability) says which parts are stable today and which are experimental.
 
@@ -165,7 +166,7 @@ Nextly has a plugin SDK, in alpha: pin exact versions. The Visual Page Builder i
 
 | Tool       | Minimum                                                                                                        |
 | ---------- | -------------------------------------------------------------------------------------------------------------- |
-| Node.js    | 22.12+ or 24+ (not 23; Node 24 LTS recommended)                                                                |
+| Node.js    | `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0` (not 23 or 25; Node 24 LTS recommended)                                 |
 | pnpm       | 9+ recommended; npm, yarn, and bun also supported                                                              |
 | Next.js    | [Supported versions](https://nextlyhq.com/docs/getting-started/installation#requirements), App Router required |
 | React      | [Supported versions](https://nextlyhq.com/docs/getting-started/installation#requirements)                      |
@@ -257,13 +258,11 @@ Local boot is one command: `pnpm install && pnpm dev:app` from a fresh clone lan
 
 Nextly sends anonymous usage data under a random ID, so the team can see which features are used and where installs fail. Never sent: your name or email, file paths or folder names, project or site names, URLs or host names, the names you give collections, fields or plugins, content of any kind, environment values, connection strings, keys, or error messages and stack traces.
 
-Releases up to now: since 0.0.2-alpha.86, the installer (`create-nextly-app`) sends the new usage data. Runs by coding agents are counted and marked as an agent's, and so are runs in Docker, in production mode and with no terminal. CI runs and deploy builds are not counted.
+The installer (`create-nextly-app`) and, from 0.0.2-alpha.88, the `nextly` CLI count runs the same way: runs by coding agents are counted and marked as an agent's, and so are runs in Docker, in production mode and with no terminal, while CI runs and deploy builds send nothing. The CLI sends at most one event for each command, with the command's name and how it ended, never an argument, option or value you typed. A running site sends three first-time milestones and one small daily summary from its server, while its "Share anonymous usage data" switch is on.
 
-The `nextly` CLI still sends the earlier usage data, as the installer did before 0.0.2-alpha.86. It sends nothing in CI, in Docker, with `NODE_ENV=production` or with no terminal. It has one exception to the list above: when a command fails, it sends the first word typed after `nextly`, and that word can be an option with its value, such as a folder path given as `--cwd=…`. Such an event is dropped before it is stored unless that word is a plain command name, so a path given this way is never stored. A running site sends nothing.
+Earlier releases: the installer has sent this usage data since 0.0.2-alpha.86. Before 0.0.2-alpha.88, the `nextly` CLI sent the earlier usage data, as the installer did before 0.0.2-alpha.86, and sent nothing in CI, in Docker, with `NODE_ENV=production` or with no terminal. When a command failed, it sent the first word typed after `nextly`, and that word could be an option with its value, such as a folder path given as `--cwd=…`. Such an event is dropped before it is stored unless that word is a plain command name, so a path given this way is never stored. A running site sent nothing.
 
-Still to come, from the release that brings the new usage data to the CLI and to sites: the `nextly` CLI counts runs the way the installer does now. A running site sends three first-time milestones and one small daily summary from its server, unless its "Share anonymous usage data" switch is off.
-
-To turn it off, run `nextly telemetry disable`, set `NEXTLY_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`, or run the installer with `--no-telemetry`. [nextlyhq.com/docs/telemetry](https://nextlyhq.com/docs/telemetry) lists every event and property, and every way to turn it off.
+To turn it off, run `nextly telemetry disable`, set `NEXTLY_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`, run the installer with `--no-telemetry`, or turn off a site's switch in its Settings. [nextlyhq.com/docs/telemetry](https://nextlyhq.com/docs/telemetry) lists every event and property, every way to turn it off, and what each earlier release sent.
 
 ## License
 

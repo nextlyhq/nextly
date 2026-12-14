@@ -27,7 +27,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 System health says when scheduled work is late or isn't running. With no jobs pass in 15 minutes, a job waiting longer is a warning, and a scheduled release or publish 10 minutes overdue is critical, in System health and in Needs your attention for super-admins. A new site gets its first hour, `next dev` is never reported, and it clears once a pass runs. Existing sites record their first start on the next start after upgrading, so they get the same hour; nothing else is stored. A new read, `GET /admin/api/scheduled-work` (experimental), answers by who asks. The jobs docs explain setting up a scheduler on each host and outside monitors.

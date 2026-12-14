@@ -47,7 +47,7 @@ const CONFIGURED: AIStatus = {
   permissions: { use: true, bulk: false, manage: false },
   tasks: [
     {
-      owner: "@nextlyhq/ai",
+      owner: "@nextlyhq/plugin-ai",
       name: "alt-text",
       role: "vision",
       available: true,
@@ -123,7 +123,7 @@ describe("the AI gate", () => {
     renderGate(
       CONFIGURED,
       <>
-        <AIGate task={{ owner: "@nextlyhq/ai", name: "alt-text" }}>
+        <AIGate task={{ owner: "@nextlyhq/plugin-ai", name: "alt-text" }}>
           <button type="button">Alt text</button>
         </AIGate>
         <AIGate task={{ owner: "plugin-seo", name: "summary" }}>
@@ -178,7 +178,7 @@ describe("the AI gate", () => {
       ...CONFIGURED,
       tasks: [
         {
-          owner: "@nextlyhq/ai",
+          owner: "@nextlyhq/plugin-ai",
           name: "alt-text",
           role: "vision",
           available: false,
@@ -192,12 +192,12 @@ describe("the AI gate", () => {
         CONFIGURED,
         <>
           <AIGate
-            task={{ owner: "@nextlyhq/ai", name: "alt-text" }}
+            task={{ owner: "@nextlyhq/plugin-ai", name: "alt-text" }}
             target={{ collection: "posts", id: "p1" }}
           >
             <button type="button">On this post</button>
           </AIGate>
-          <AIGate task={{ owner: "@nextlyhq/ai", name: "alt-text" }}>
+          <AIGate task={{ owner: "@nextlyhq/plugin-ai", name: "alt-text" }}>
             <button type="button">Anywhere</button>
           </AIGate>
         </>

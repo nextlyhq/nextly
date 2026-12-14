@@ -3,7 +3,8 @@
   "private": true,
   "workspaces": [
     "apps/*",
-    "packages/*"
+    "packages/*",
+    "e2e"
   ],
   "scripts": {
     "_comment_build": "=== Build & Development ===",
@@ -70,10 +71,10 @@
     "lane:test:nextly": "turbo run test --filter=nextly",
     "lane:test:admin": "turbo run test --filter=@nextlyhq/admin",
     "lane:test:playground": "pnpm --filter playground exec vitest run",
-    "lane:test:integration:postgres": "turbo run test:integration --filter=@nextlyhq/adapter-postgres --filter=nextly --filter=@nextlyhq/plugin-page-builder --filter=@nextlyhq/plugin-commerce --filter=@nextlyhq/plugin-accounts --filter=@nextlyhq/plugin-form-builder --filter=@nextlyhq/plugin-mcp --filter=create-nextly-app",
-    "lane:test:integration:mysql": "turbo run test:integration --filter=@nextlyhq/adapter-mysql --filter=nextly --filter=@nextlyhq/plugin-page-builder --filter=@nextlyhq/plugin-commerce --filter=@nextlyhq/plugin-accounts --filter=@nextlyhq/plugin-form-builder --filter=@nextlyhq/plugin-mcp --filter=create-nextly-app",
+    "lane:test:integration:postgres": "turbo run test:integration --filter=@nextlyhq/adapter-postgres --filter=nextly --filter=@nextlyhq/plugin-ai --filter=@nextlyhq/plugin-page-builder --filter=@nextlyhq/plugin-commerce --filter=@nextlyhq/plugin-accounts --filter=@nextlyhq/plugin-form-builder --filter=@nextlyhq/plugin-mcp --filter=create-nextly-app",
+    "lane:test:integration:mysql": "turbo run test:integration --filter=@nextlyhq/adapter-mysql --filter=nextly --filter=@nextlyhq/plugin-ai --filter=@nextlyhq/plugin-page-builder --filter=@nextlyhq/plugin-commerce --filter=@nextlyhq/plugin-accounts --filter=@nextlyhq/plugin-form-builder --filter=@nextlyhq/plugin-mcp --filter=create-nextly-app",
     "lane:test:integration:playground": "pnpm --filter playground exec vitest run --config vitest.integration.config.ts",
-    "lane:test:integration:sqlite": "turbo run test:integration --filter=@nextlyhq/adapter-sqlite --filter=nextly --filter=@nextlyhq/plugin-page-builder --filter=@nextlyhq/plugin-commerce --filter=@nextlyhq/plugin-accounts --filter=@nextlyhq/plugin-seo --filter=@nextlyhq/plugin-form-builder --filter=@nextlyhq/plugin-mcp --filter=@nextlyhq/plugin-sdk",
+    "lane:test:integration:sqlite": "turbo run test:integration --filter=@nextlyhq/adapter-sqlite --filter=nextly --filter=@nextlyhq/plugin-ai --filter=@nextlyhq/plugin-page-builder --filter=@nextlyhq/plugin-commerce --filter=@nextlyhq/plugin-accounts --filter=@nextlyhq/plugin-seo --filter=@nextlyhq/plugin-form-builder --filter=@nextlyhq/plugin-mcp --filter=@nextlyhq/plugin-sdk",
     "_comment_verify": "=== Bounded local verification. Same limits as .husky/pre-push; check:local-gate-bounds holds them to it. ===",
     "verify:pr": "node scripts/bounded.mjs node scripts/verify.mjs pr",
     "verify:full": "node scripts/bounded.mjs node scripts/verify.mjs full",
@@ -104,6 +105,7 @@
     "changeset": "changeset",
     "release:version": "changeset version && node scripts/release/skills-version.mjs stamp && node scripts/release/skills-version.mjs check && pnpm install --no-frozen-lockfile",
     "release:preflight": "node scripts/release/preflight.mjs",
+    "plugins:catalogue": "node scripts/build-plugin-catalogue.mjs",
     "release:verify": "node scripts/release/verify.mjs",
     "release:check-finalized": "node scripts/release/check-finalized.mjs",
     "release:manifest": "node scripts/release/manifest.mjs",
@@ -157,13 +159,13 @@
     "vitest": "^5.0.5"
   },
   "prettier": "@nextlyhq/prettier-config",
-  "packageManager": "pnpm@12.5.1",
+  "packageManager": "pnpm@12.29.0",
   "engines": {
-    "node": "^22.12.0 || >=24.0.0"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "dependencies": {
     "@mdx-js/mdx": "3.1.1",
-    "js-yaml": "4.3.2",
+    "js-yaml": "4.3.3",
     "zod": "^4.6.7"
   }
 }

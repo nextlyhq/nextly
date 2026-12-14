@@ -559,6 +559,19 @@ const SYSTEM_PERMISSIONS: SystemPermissionDef[] = [
     description:
       "Permission to open the Activity log; each row is still shown only to a reader who may read what it is about",
   },
+  // The AI access setting. ONE permission: changing how far AI agents may
+  // reach into the site, from Off to Full. Owners only by default: super
+  // admins hold it by their bypass and receive it with every new permission,
+  // and no preset role takes it (`auth/role-presets`), so an Admin role made
+  // before or after it existed gains it only when someone gives it.
+  {
+    name: "Manage AI access",
+    slug: "manage-ai-access",
+    action: "manage",
+    resource: "ai-access",
+    description:
+      "Permission to change the site's AI access setting, which decides how far AI agents may reach into the site",
+  },
 ];
 
 /**

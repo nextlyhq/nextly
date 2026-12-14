@@ -6,18 +6,25 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const lookup = vi.hoisted(() => vi.fn());
 vi.mock("node:dns/promises", () => ({ lookup }));
+// The transport is replaced so a request the vetting lets through is
+// recorded rather than sent: what these tests judge is which address the
+// vetting hands it, never a real socket.
+const sendVetted = vi.hoisted(() =>
+  vi.fn(async () => new Response("ok", { status: 200 }))
+);
+vi.mock("../runtime/transport", () => ({ sendVetted }));
 
 import { NextlyError } from "../../errors/nextly-error";
 import type { PluginDefinition } from "../plugin-context";
 import { checkPluginPackageDeclaration } from "../declaration";
 import { createPluginFetchFor } from "../plugin-fetch-provider";
 
-function plugin(outbound: string[]): PluginDefinition {
+function plugin(outbound?: string[]): PluginDefinition {
   return {
     name: "@acme/p",
     version: "1.0.0",
     nextly: ">=0.0.1",
-    capabilities: { net: { outbound } },
+    ...(outbound === undefined ? {} : { capabilities: { net: { outbound } } }),
   } as PluginDefinition;
 }
 
@@ -39,6 +46,7 @@ function dnsError(code: string): Error {
 
 afterEach(() => {
   lookup.mockReset();
+  sendVetted.mockClear();
   vi.unstubAllEnvs();
 });
 
@@ -134,6 +142,79 @@ describe("a package declaration that claims more than the definition", () => {
     // name resolution, so the refusal above is the host check's.
     expect(await reasonOf(fetch!("https://api.example.com/x"))).toBe(
       "outbound-unresolved"
+    );
+  });
+});
+
+describe("the site owner's private hosts", () => {
+  const OLLAMA = "localhost:11434";
+
+  it.each([["development"], ["production"]])(
+    'reach a named loopback host over http when NODE_ENV is "%s"',
+    async mode => {
+      vi.stubEnv("NODE_ENV", mode);
+      lookup.mockResolvedValue([{ address: "127.0.0.1", family: 4 }]);
+      const fetch = createPluginFetchFor(plugin(["api.example.com"]), [OLLAMA]);
+
+      expect(await reasonOf(fetch!("http://localhost:11434/api/tags"))).toBe(
+        "not-refused"
+      );
+      // Pinned: the transport is handed the address the vetting judged.
+      expect(sendVetted).toHaveBeenCalledTimes(1);
+      expect(sendVetted.mock.calls[0]).toEqual([
+        expect.objectContaining({
+          address: { address: "127.0.0.1", family: 4 },
+        }),
+      ]);
+    }
+  );
+
+  it("keep production closed to a loopback port the owner did not name", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    lookup.mockResolvedValue([{ address: "127.0.0.1", family: 4 }]);
+    const fetch = createPluginFetchFor(plugin(["localhost"]), [OLLAMA]);
+    // The manifest's `localhost` is the development-only exception, still
+    // closed in production; only the named port is open.
+    expect(await reasonOf(fetch!("http://localhost:3999/x"))).toBe(
+      "outbound-scheme"
+    );
+    expect(sendVetted).not.toHaveBeenCalled();
+  });
+
+  it.each([["development"], ["production"]])(
+    'refuse a named host that resolves to the metadata service when NODE_ENV is "%s"',
+    async mode => {
+      vi.stubEnv("NODE_ENV", mode);
+      lookup.mockResolvedValue([{ address: "169.254.169.254", family: 4 }]);
+      const fetch = createPluginFetchFor(plugin([]), ["ollama.lan:11434"]);
+      expect(await reasonOf(fetch!("http://ollama.lan:11434/x"))).toBe(
+        "outbound-address-refused"
+      );
+      expect(sendVetted).not.toHaveBeenCalled();
+    }
+  );
+
+  it("give no ctx.fetch to a plugin whose manifest does not declare net.outbound", () => {
+    expect(createPluginFetchFor(plugin(), [OLLAMA])).toBeUndefined();
+  });
+
+  it("give ctx.fetch to a plugin declaring an empty net.outbound, for the named hosts only", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    lookup.mockResolvedValue([{ address: "192.168.1.20", family: 4 }]);
+    const fetch = createPluginFetchFor(plugin([]), ["192.168.1.20:11434"]);
+    expect(await reasonOf(fetch!("http://192.168.1.20:11434/api"))).toBe(
+      "not-refused"
+    );
+    expect(await reasonOf(fetch!("https://api.example.com/x"))).toBe(
+      "outbound-host-not-declared"
+    );
+    // The control: an empty list with nothing named is still no fetch.
+    expect(createPluginFetchFor(plugin([]))).toBeUndefined();
+  });
+
+  it("refuse an entry the owner's rules do not accept, however it arrived", () => {
+    expect(() => createPluginFetchFor(plugin([]), ["169.254.169.254"])).toThrow(
+      NextlyError
     );
   });
 });
