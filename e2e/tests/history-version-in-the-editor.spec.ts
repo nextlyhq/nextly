@@ -12,7 +12,7 @@
  */
 import { expect, type Page } from "@playwright/test";
 
-import { test } from "./support/test";
+import { includingHidden, test } from "./support/test";
 import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
 
@@ -183,7 +183,9 @@ test.describe("a past version in the editor", () => {
       await expect(
         page.getByRole("textbox", { name: "Title", exact: true })
       ).toHaveCount(0);
-      await expect(page.getByText("ID:", { exact: true })).toHaveCount(0);
+      await expect(
+        includingHidden(page).getByText("ID:", { exact: true })
+      ).toHaveCount(0);
       // The first change is on screen without scrolling.
       const first = page.getByRole("region", { name: /, changed$/ }).first();
       await expect(first).toBeVisible();
