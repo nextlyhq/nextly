@@ -202,6 +202,7 @@ const READS = [
   "plugins",
   "plugins info",
   "plugins list",
+  "plugins search",
   "telemetry",
   "telemetry status",
   "users",

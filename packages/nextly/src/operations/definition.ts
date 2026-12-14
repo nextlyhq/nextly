@@ -392,6 +392,14 @@ export interface OperationDefinition<
    * @experimental
    */
   readonly content?: "read" | "write";
+  /**
+   * The input field the words typed after its command fill, as a list: `nextly plugins search seo
+   * forms` gives `["seo", "forms"]` to the field named here. Left out on an operation whose command
+   * takes no words, which refuses any. The field may still be given through `--data`, never both.
+   *
+   * @experimental
+   */
+  readonly words?: string;
   /** At least one. */
   readonly examples: readonly [
     OperationExample<SchemaInput<In>>,

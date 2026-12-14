@@ -29,7 +29,8 @@ export type FlaggedOperation = Pick<
   OperationDefinition,
   "command" | "dryRun" | "long" | "printsSecret" | "content"
 > &
-  Partial<Pick<OperationDefinition, "input">>;
+  // The words typed after the command go into the input too (`input-flags.ts`).
+  Partial<Pick<OperationDefinition, "input" | "words">>;
 
 /** The help line each flag carries on every command that takes it. */
 export const FLAG_HELP = Object.freeze({

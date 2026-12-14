@@ -45,6 +45,8 @@ type InputShape =
       readonly kind: "object";
       readonly fields: ReadonlyMap<string, FieldKind | undefined>;
       readonly open: boolean;
+      /** Each field's own description, where the schema gives one, for its flag's help. */
+      readonly descriptions: ReadonlyMap<string, string>;
     };
 
 /** The shared flags that are input, by the input field each one sets. */
@@ -74,6 +76,8 @@ interface CommandInput {
   readonly shape: InputShape;
   /** Each field flag's option attribute, by the field it sets. */
   readonly fieldFlags: ReadonlyMap<string, string>;
+  /** The field the words typed after the command fill, where the operation names one. */
+  readonly wordsField?: string;
 }
 
 const inputOfCommand = new WeakMap<Command, CommandInput>();
@@ -129,14 +133,20 @@ function inputShapeOf(input: unknown): InputShape {
   if (json === undefined || json.type !== "object") return { kind: "unknown" };
   const properties = isRecord(json.properties) ? json.properties : {};
   const fields = new Map<string, FieldKind | undefined>();
+  const descriptions = new Map<string, string>();
   for (const [name, field] of Object.entries(properties)) {
     fields.set(name, fieldKind(field));
+    // A field that says what it is gives its flag that line rather than the general one.
+    if (isRecord(field) && typeof field.description === "string") {
+      descriptions.set(name, field.description);
+    }
   }
   const extra = json.additionalProperties;
   return {
     kind: "object",
     fields,
     open: extra !== undefined && extra !== false,
+    descriptions,
   };
 }
 
@@ -177,9 +187,14 @@ function numberValue(value: string): number {
 }
 
 /** The option for the field `name`'s flag, typed as its kind of value. */
-function fieldOption(flag: string, name: string, kind: FieldKind): Option {
-  if (kind === "boolean") return new Option(flag, INPUT_FLAG_HELP.field(name));
-  const option = new Option(`${flag} <value>`, INPUT_FLAG_HELP.field(name));
+function fieldOption(
+  flag: string,
+  name: string,
+  kind: FieldKind,
+  help: string = INPUT_FLAG_HELP.field(name)
+): Option {
+  if (kind === "boolean") return new Option(flag, help);
+  const option = new Option(`${flag} <value>`, help);
   if (kind === "number") option.argParser(numberValue);
   return option;
 }
@@ -197,7 +212,7 @@ function addFieldFlags(
   for (const [name, kind] of shape.fields) {
     const flag = flagFor(name);
     if (kind === undefined || flag === undefined || taken.has(flag)) continue;
-    const option = fieldOption(flag, name, kind);
+    const option = fieldOption(flag, name, kind, shape.descriptions.get(name));
     command.addOption(option);
     taken.add(flag);
     fieldFlags.set(name, option.attributeName());
@@ -212,9 +227,14 @@ function addFieldFlags(
  */
 export function addInputFlags(
   command: Command,
-  operation: Partial<Pick<OperationDefinition, "input">>
+  operation: Partial<Pick<OperationDefinition, "input" | "words">>
 ): void {
   if (operation.input === undefined) return;
+  // The words typed after the command, shown in its usage by the field they fill. Commander
+  // refuses words on a command that declares none, so only an operation naming a field takes any.
+  if (operation.words !== undefined) {
+    command.argument(`[${operation.words}...]`);
+  }
   const shape = inputShapeOf(operation.input);
   const noFields =
     shape.kind === "object" && shape.fields.size === 0 && !shape.open;
@@ -223,7 +243,11 @@ export function addInputFlags(
     shape.kind === "object" && !noFields
       ? addFieldFlags(command, shape)
       : new Map<string, string>();
-  inputOfCommand.set(command, { shape, fieldFlags });
+  inputOfCommand.set(command, {
+    shape,
+    fieldFlags,
+    wordsField: operation.words,
+  });
 }
 
 /** The refusal of input given as it can't be taken: exit 1, nothing read. */
@@ -343,6 +367,16 @@ function flaggedInput(
   for (const [field, attribute] of recorded?.fieldFlags ?? []) {
     const value = typed(command, attribute);
     if (value !== undefined) flagged[field] = value;
+  }
+  // The words typed after the command, as a list, where any were typed: with none, the field is
+  // left for `--data` or the schema's default.
+  const words: unknown = command.processedArgs[0];
+  if (
+    recorded?.wordsField !== undefined &&
+    Array.isArray(words) &&
+    words.length > 0
+  ) {
+    flagged[recorded.wordsField] = words;
   }
   return flagged;
 }

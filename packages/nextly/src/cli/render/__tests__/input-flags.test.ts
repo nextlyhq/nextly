@@ -210,3 +210,63 @@ describe("the input a run was given", () => {
     expect(given).toEqual([{ anything: 1 }]);
   });
 });
+
+describe("the words typed after a built command", () => {
+  // An operation that names an input field for them, as `nextly plugins search seo forms` does.
+  const SEARCH = op(
+    ["widgets", "search"],
+    z.object({
+      words: z.array(z.string()).optional(),
+      all: z.boolean().describe("List every widget").optional(),
+    }),
+    { words: "words" }
+  );
+
+  it("go into the field the operation names, as a list", async () => {
+    const { program, given } = built([SEARCH]);
+    await program.parseAsync(["widgets", "search", "seo", "Forms"], {
+      from: "user",
+    });
+    // The control: with no words typed, the field is left out for the schema's default.
+    await program.parseAsync(["widgets", "search", "--all"], { from: "user" });
+    expect(given).toEqual([{ words: ["seo", "Forms"] }, { all: true }]);
+  });
+
+  it("are refused when --data gives the same field", async () => {
+    const { program, given } = built([SEARCH]);
+    await expect(
+      program.parseAsync(
+        ["widgets", "search", "seo", "--data", '{"words":["forms"]}'],
+        { from: "user" }
+      )
+    ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    expect(given).toEqual([]);
+  });
+
+  it("are shown in the command's usage by the field's name", () => {
+    const { program } = built([SEARCH]);
+    expect(at(program, ["widgets", "search"]).usage()).toContain("[words...]");
+  });
+});
+
+describe("a field flag's help", () => {
+  it("is the field's own description where the schema gives one", () => {
+    const { program } = built([
+      op(
+        ["widgets", "search"],
+        z.object({
+          all: z.boolean().describe("List every widget").optional(),
+          title: z.string().optional(),
+        })
+      ),
+    ]);
+    const options = at(program, ["widgets", "search"]).options;
+    expect(options.find(o => o.long === "--all")?.description).toBe(
+      "List every widget"
+    );
+    // The control: a field with no description keeps the general line.
+    expect(options.find(o => o.long === "--title")?.description).toBe(
+      INPUT_FLAG_HELP.field("title")
+    );
+  });
+});

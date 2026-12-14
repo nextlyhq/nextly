@@ -107,6 +107,8 @@ export const OPERATIONS_WITHOUT_PERMISSION: Readonly<
   "schema.prune": "maintenance",
   "migrations.create": "project",
   "plugins.add": "project",
+  // Reads the plugin catalogue shipped with Nextly and the project's configuration, no site data.
+  "plugins.search": "project",
   "schema.pull": "project",
   // This machine's own usage-data setting: read or changed with no site data reached.
   "telemetry.disable": "project",

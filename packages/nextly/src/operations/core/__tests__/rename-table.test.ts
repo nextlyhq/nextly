@@ -29,6 +29,12 @@ const RENAME_TABLE: readonly {
     becomes: `telemetry ${verb}`,
     operation: `telemetry.${verb}`,
   })),
+  // New with the list, so its name today is the name it keeps.
+  {
+    today: "plugins search",
+    becomes: "plugins search",
+    operation: "plugins.search",
+  },
 ];
 
 /** The command `words` names under `program`, by name only, never by an alias. */
