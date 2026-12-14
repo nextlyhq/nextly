@@ -122,8 +122,12 @@ services:
   # connections, so statements from one client really do move between them.
   # It reaches postgres17-test through the host's published port rather than
   # by service name, so it works whichever compose project created that
-  # container. statement_timeout is ignored at startup, as the adapter sends
-  # it and PgBouncer refuses a startup parameter it does not know.
+  # container. Startup parameters as a strict pooler takes them: one it does
+  # not track is refused (statement_timeout among them, so a statementTimeout
+  # the adapter is configured with fails the connect), and search_path is
+  # dropped without a word, as PgBouncer before 1.26 drops it when told to
+  # ignore `options`, so a configured schema the server never received is
+  # caught at connect.
   # Start it after postgres17-test:
   #   docker compose -f docker-compose.test.yml up -d pgbouncer-test
   pgbouncer-test:
@@ -140,7 +144,9 @@ services:
       POOL_MODE: transaction
       DEFAULT_POOL_SIZE: "2"
       MAX_CLIENT_CONN: "200"
-      IGNORE_STARTUP_PARAMETERS: extra_float_digits,statement_timeout
+      # Replaces the image's own default (extra_float_digits), which
+      # node-postgres never sends.
+      IGNORE_STARTUP_PARAMETERS: search_path
       # host.docker.internal can resolve to an IPv6 address the container
       # cannot reach as well as the IPv4 one, and PgBouncer tries them in
       # turn. A failed connect is retried at once on the next address rather
