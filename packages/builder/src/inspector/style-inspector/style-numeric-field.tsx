@@ -49,7 +49,6 @@ import {
 } from "./inherited-value";
 import { useLabelScrub } from "./label-scrub";
 import { SourceTag, type SourceTagWords } from "./source-tag";
-import { CompactSides } from "./spacing-box";
 import type { CommitOutcome } from "./style-field-surroundings";
 import { keywordLabel } from "./style-keyword-labels";
 import {
@@ -148,7 +147,6 @@ export function NumericField({
   describedBy,
   onCommit,
   onType,
-  seed,
   offerVariables = true,
 }: {
   id: string;
@@ -156,13 +154,8 @@ export function NumericField({
   stored: StyleValue | undefined;
   tokens: SiteTokenSet | undefined;
   /**
-   * What the field starts with in place of the stored value, as if typed:
-   * the digit that opened a spacing side's popover.
-   */
-  seed?: string | undefined;
-  /**
    * Whether the field offers the site's saved values beside it (the ◇); a
-   * spacing side's popover lists them as its presets instead.
+   * spacing row's "Custom…" number leaves them to the row's list.
    */
   offerVariables?: boolean;
   /**
@@ -204,7 +197,6 @@ export function NumericField({
   // value it puts back shows its unit in the suffix again.
   const [typing, setTyping] = React.useState(false);
   const { draft, setDraft, live } = useDraft(stored, () => setTyping(false));
-  useSeededDraft(seed, setDraft);
   // Read from the DRAFT, so the menu offers units for the quantity on screen
   // and swaps the unit on that quantity rather than on a superseded one.
   const measurement = measurementOfText(draft);
@@ -218,8 +210,6 @@ export function NumericField({
   // leaf with no units to offer never reaches this: `unitChoicesFor` answers
   // empty for anything that is not a dimension, so `line-height` as a number
   // has no menu to gain a unit from.
-  // Not in the spacing box, whose sides take the unit as typed.
-  const compact = React.useContext(CompactSides);
   const unitMenu = useFieldUnit({
     leaf: control.leaf,
     stored,
@@ -228,7 +218,7 @@ export function NumericField({
     onCommit,
   });
   const { unit, keywords } = unitMenu;
-  const showUnits = !compact && unitMenu.acts;
+  const showUnits = unitMenu.acts;
   const hold = useHeldBlur(storedText(stored));
   const shownTag = useInFieldTag(stored, inheritedHint, typing);
   const suffix = suffixState(unitMenu, typing, measurement);
@@ -319,8 +309,8 @@ export function NumericField({
       <InFieldTag {...shownTag} />
       {/* After the value and its px readout, so "2.25 rem · 36 px" reads as
           one, the saved values that fit the field, where any do: "◇ 4".
-          None in a side of the box, or where the caller lists them itself. */}
-      {offerVariables && !compact ? (
+          None where the caller lists them itself. */}
+      {offerVariables ? (
         <VariableChoice
           leaf={control.leaf}
           tokens={tokens}
@@ -346,12 +336,10 @@ function useInFieldTag(
   typing: boolean
 ): { words: SourceTagWords | undefined; held: boolean } {
   const words = React.useContext(InheritedTag);
-  const compact = React.useContext(CompactSides);
-  const shown = !compact && stored === undefined && inherited !== undefined;
+  const shown = stored === undefined && inherited !== undefined;
   const last = React.useRef<SourceTagWords | undefined>(undefined);
-  // None on a side of the box, which has no room for one.
   if (shown) last.current = words;
-  else if (compact || !typing) last.current = undefined;
+  else if (!typing) last.current = undefined;
   return shown ? { words, held: false } : { words: last.current, held: true };
 }
 
@@ -626,20 +614,6 @@ function KeywordItem({
       {keywordLabel(cssProperty, keyword)}
     </SelectItem>
   );
-}
-
-/**
- * The seed put in the draft once, after the draft has read the stored value:
- * the first character of a value typed on a spacing side, which opened it.
- */
-function useSeededDraft(
-  seed: string | undefined,
-  setDraft: (value: string) => void
-): void {
-  const first = React.useRef(seed);
-  React.useEffect(() => {
-    if (first.current !== undefined) setDraft(first.current);
-  }, [setDraft]);
 }
 
 /**
