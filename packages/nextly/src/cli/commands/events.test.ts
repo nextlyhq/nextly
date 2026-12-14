@@ -10,7 +10,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
-import type { CommandContext } from "../program";
+import type { CommandContext } from "../context";
 
 import { runEventsAbandonCommand, runEventsReportCommand } from "./events";
 

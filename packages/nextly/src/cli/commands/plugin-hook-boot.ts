@@ -37,7 +37,7 @@ import type { RegistrationMode } from "../../di/registration-mode";
 import { NextlyError } from "../../errors/nextly-error";
 import type { PluginConsent } from "../../plugins/plugin-consent";
 import type { PluginContext } from "../../plugins/plugin-context";
-import type { CommandContext } from "../program";
+import type { CommandContext } from "../context";
 
 /**
  * How long a command waits, after a plugin's hook, for the event handlers it

@@ -100,6 +100,9 @@ import {
   consoleLogger,
   type Logger as ServiceLogger,
 } from "../../shared/types";
+// Types only: the program hands this module its context factory, so this
+// module adds no runtime import of the program that registers it.
+import type { CommandContext, GlobalOptions } from "../context";
 import {
   databaseTarget,
   databaseText,
@@ -119,9 +122,6 @@ import {
   userRoleUnsupported,
 } from "../errors/areas/commands";
 import { heldOnThisMachine } from "../local-owner/choice-store";
-// Types only: the program hands this module its context factory, so this
-// module adds no runtime import of the program that registers it.
-import type { CommandContext, GlobalOptions } from "../program";
 import {
   createCliAdapter,
   openDryRunAdapter,

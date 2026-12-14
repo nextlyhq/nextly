@@ -1641,8 +1641,10 @@ async function generatePluginPackageJson(
     "@types/react": PINNED_VERSIONS["@types/react"],
     "@types/react-dom": PINNED_VERSIONS["@types/react-dom"],
     typescript: PINNED_VERSIONS.typescript,
+    // The floors Nextly's own packages build and test with, so a new plugin
+    // starts on releases this repository has run.
     tsdown: "^0.23.1",
-    vitest: "^5.0.5",
+    vitest: "^5.1.2",
     // Vitest's peer, declared because Yarn installs no peers: without it a
     // Yarn-scaffolded plugin installs, and then `yarn test` cannot load Vite.
     // 7.3.8 is the first 7.x past GHSA-p4f5-76q4-ffq7, a remote code execution
