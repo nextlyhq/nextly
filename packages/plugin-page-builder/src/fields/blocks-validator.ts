@@ -603,6 +603,26 @@ function textLimitIssues(
   blocks: BlockRegistryReader,
   stored: readonly BlockDocument[] | undefined
 ): Issue[] {
+  const over = overLimitTexts(doc, blocks);
+  if (over.length === 0) return [];
+  const held =
+    stored === undefined || stored.length === 0
+      ? new Map<string, number>()
+      : storedOverLimit(stored, blocks);
+  return over
+    .filter(({ node, text }) => !keptFrom(held, keptKey(node.id, text)))
+    .map(({ node, text }) => ({
+      path,
+      code: TEXT_TOO_LONG,
+      message: `${label}: the ${blockWords(node, blocks)} block's ${text.words} must be ${text.max.toLocaleString("en-US")} characters or less.`,
+    }));
+}
+
+/** Each text in `doc` over the limit its block declares, with its block. */
+function overLimitTexts(
+  doc: BlockDocument,
+  blocks: BlockRegistryReader
+): { node: BlockNode; text: LimitedText }[] {
   if (!Array.isArray(doc.nodes)) return [];
   const over: { node: BlockNode; text: LimitedText }[] = [];
   walkNodes(doc.nodes, node => {
@@ -610,27 +630,21 @@ function textLimitIssues(
       if (overLimit(text.text, text.max)) over.push({ node, text });
     }
   });
-  if (over.length === 0) return [];
-  const held =
-    stored === undefined || stored.length === 0
-      ? undefined
-      : storedOverLimit(stored, blocks);
-  const issues: Issue[] = [];
-  for (const { node, text } of over) {
-    // Kept while the stored page held as many of it as the write keeps.
-    const key = keptKey(node.id, text);
-    const left = held?.get(key) ?? 0;
-    if (left > 0) {
-      held?.set(key, left - 1);
-      continue;
-    }
-    const definition = blocks.get(node.type);
-    const block = definition?.editor?.label ?? node.type;
-    issues.push({
-      path,
-      code: TEXT_TOO_LONG,
-      message: `${label}: the ${block} block's ${text.words} must be ${text.max.toLocaleString("en-US")} characters or less.`,
-    });
-  }
-  return issues;
+  return over;
+}
+
+/**
+ * Whether the stored page held one more of `key` than the write has kept
+ * so far, taking it if so: kept while the stored page held as many.
+ */
+function keptFrom(held: Map<string, number>, key: string): boolean {
+  const left = held.get(key) ?? 0;
+  if (left === 0) return false;
+  held.set(key, left - 1);
+  return true;
+}
+
+/** What an author calls a node's block: its label, or its type. */
+function blockWords(node: BlockNode, blocks: BlockRegistryReader): string {
+  return blocks.get(node.type)?.editor?.label ?? node.type;
 }

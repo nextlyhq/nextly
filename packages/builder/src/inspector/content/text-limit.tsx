@@ -29,15 +29,19 @@ import * as React from "react";
 import { NARROWEST_PREVIEW_WIDTH } from "../../canvas/canvas-width";
 import { TEXT_LIMIT_WORDS } from "../../glossary/editor-words";
 
+/** The prop types whose text a declared limit holds, as the page's save reads them. */
+const LIMITED_TYPES: ReadonlySet<string> = new Set(["text", "textarea"]);
+
 /**
- * The limit a prop declares on its text, or `undefined` for none. Only a
- * whole number of at least one is a limit: anything else declares nothing,
- * as the page's save reads it.
+ * The limit a prop declares on its text, or `undefined` for none: on a
+ * `text` or `textarea` prop only (a number or an address declares none),
+ * and only a whole number of at least one, as the page's save reads it.
  */
 export function declaredTextLimit(
   schema: PropSchema | undefined
 ): number | undefined {
-  const max = schema?.maxLength;
+  if (schema === undefined || !LIMITED_TYPES.has(schema.type)) return undefined;
+  const max = schema.maxLength;
   return typeof max === "number" && Number.isInteger(max) && max >= 1
     ? max
     : undefined;
@@ -52,7 +56,7 @@ interface CompositionHandlers {
 }
 
 /** What a limited field shows of its limit, for the text as it stands. */
-export interface TextLimit {
+interface TextLimit {
   /** The characters left (below 0 past the limit), or undefined while far from it. */
   readonly left: number | undefined;
   /** Whether the text is over the limit. */
@@ -66,10 +70,7 @@ export interface TextLimit {
  * `value`'s standing against `max`, read from the text as it was when no
  * composition was under way. Nothing to show where `max` is undefined.
  */
-export function useTextLimit(
-  value: string,
-  max: number | undefined
-): TextLimit {
+function useTextLimit(value: string, max: number | undefined): TextLimit {
   // The text when a composition began, counted until it ends.
   const [held, setHeld] = React.useState<string | null>(null);
   const settled = held ?? value;
@@ -95,7 +96,7 @@ export function useTextLimit(
 }
 
 /** The ids a limited field is described by: its count and its problem. */
-export function textLimitIds(id: string, limit: TextLimit): string[] {
+function textLimitIds(id: string, limit: TextLimit): string[] {
   return [
     ...(limit.left === undefined ? [] : [`${id}-count`]),
     ...(limit.over ? [`${id}-too-long`] : []),
@@ -106,7 +107,7 @@ export function textLimitIds(id: string, limit: TextLimit): string[] {
  * Under a limited field: the count once it nears the limit, and why it is
  * refused once past it. Nothing while it is far from the limit.
  */
-export function TextLimitNotes({
+function TextLimitNotes({
   id,
   label,
   max,
@@ -172,30 +173,65 @@ export function actionLabelWraps(text: string): boolean {
 }
 
 /** Whether a prop's text is a button's words that would wrap. */
-export function advisesShorterAction(
-  schema: PropSchema,
-  text: string
-): boolean {
+function advisesShorterAction(schema: PropSchema, text: string): boolean {
   return schema.actionLabel === true && actionLabelWraps(text);
 }
 
+/** What a field holding a limited text is given, and what it draws under it. */
+export interface LimitedField {
+  /** Its description, refusal and composition handlers, spread on the input. */
+  readonly inputProps: Readonly<Record<string, unknown>>;
+  /** The count, the refusal and the advice, drawn under the field. */
+  readonly notes: React.JSX.Element;
+}
+
 /**
- * The advice under a button's words once they would wrap: a suggestion,
- * never a refusal, so the page still saves.
+ * A field's text held to the limit `schema` declares, with the advice a
+ * button's words take: what the input is given and what is drawn under it.
+ * A field with a `hint` is described by it first, under `<id>-hint`.
  */
-export function ActionLabelAdvice({
+export function useLimitedField({
   id,
+  name,
   schema,
   text,
+  hint,
 }: {
   id: string;
-  schema: PropSchema;
+  /** What the refusal calls the text. */
+  name: string;
+  /** The prop's declaration, or undefined for a text that declares nothing. */
+  schema: PropSchema | undefined;
   text: string;
-}): React.JSX.Element | null {
-  if (!advisesShorterAction(schema, text)) return null;
-  return (
-    <p id={`${id}-advice`} className="nx-inspector__advice">
-      {TEXT_LIMIT_WORDS.shorterAction}
-    </p>
-  );
+  /** The words under the field that explain it, if it has any. */
+  hint?: string | undefined;
+}): LimitedField {
+  const max = declaredTextLimit(schema);
+  const limit = useTextLimit(text, max);
+  const advised =
+    schema !== undefined && advisesShorterAction(schema, limit.settled);
+  const describedBy = [
+    ...(hint === undefined ? [] : [`${id}-hint`]),
+    ...textLimitIds(id, limit),
+    ...(advised ? [`${id}-advice`] : []),
+  ];
+  return {
+    inputProps: {
+      ...(describedBy.length === 0
+        ? {}
+        : { "aria-describedby": describedBy.join(" ") }),
+      ...(limit.over ? { "aria-invalid": true } : {}),
+      ...(max === undefined ? {} : limit.composition),
+    },
+    notes: (
+      <>
+        <TextLimitNotes id={id} label={name} max={max} limit={limit} />
+        {advised ? (
+          <p id={`${id}-advice`} className="nx-inspector__advice">
+            {TEXT_LIMIT_WORDS.shorterAction}
+          </p>
+        ) : null}
+      </>
+    ),
+  };
 }

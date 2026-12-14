@@ -34,12 +34,7 @@ import * as React from "react";
 
 import { useStoredDraft } from "../../store/stored-draft";
 
-import {
-  declaredTextLimit,
-  TextLimitNotes,
-  textLimitIds,
-  useTextLimit,
-} from "./text-limit";
+import { declaredTextLimit, useLimitedField } from "./text-limit";
 
 /** One field as stored, as this control reads and writes it. */
 export interface FormFieldSpec {
@@ -76,7 +71,11 @@ export function fieldTextLimits(
   const fields = item as Readonly<Record<string, PropSchema | undefined>>;
   return {
     label: declaredTextLimit(fields.label),
-    option: declaredTextLimit(fields.options),
+    // A list of texts declares the limit each of its texts is held to.
+    option:
+      fields.options === undefined
+        ? undefined
+        : declaredTextLimit({ ...fields.options, type: "text" }),
   };
 }
 
@@ -172,8 +171,13 @@ function DraftInput({
   onCommit: (next: string) => void;
 }): React.JSX.Element {
   const [draft, setDraft] = useStoredDraft(value);
-  const counted = useTextLimit(draft, max);
-  const describedBy = textLimitIds(id, counted);
+  // The field's text held to its limit, read as the panel reads a prop's.
+  const limited = useLimitedField({
+    id,
+    name: name ?? label ?? "",
+    schema: max === undefined ? undefined : { type: "text", maxLength: max },
+    text: draft,
+  });
   const send = () => {
     if (draft !== value) onCommit(draft);
   };
@@ -185,11 +189,7 @@ function DraftInput({
         disabled={disabled}
         {...(placeholder === undefined ? {} : { placeholder })}
         {...(label === undefined ? {} : { "aria-label": label })}
-        {...(describedBy.length === 0
-          ? {}
-          : { "aria-describedby": describedBy.join(" ") })}
-        {...(counted.over ? { "aria-invalid": true } : {})}
-        {...(max === undefined ? {} : counted.composition)}
+        {...limited.inputProps}
         onChange={event => setDraft(event.target.value)}
         onBlur={send}
         onKeyDown={event => {
@@ -199,12 +199,7 @@ function DraftInput({
           }
         }}
       />
-      <TextLimitNotes
-        id={id}
-        label={name ?? label ?? ""}
-        max={max}
-        limit={counted}
-      />
+      {limited.notes}
     </>
   );
 }

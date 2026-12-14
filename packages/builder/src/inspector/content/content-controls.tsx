@@ -81,14 +81,7 @@ import { MenuPhoneMenuOnControl } from "./menu-phone-control";
 import { useRecentIcons } from "./recent-icons";
 import { RelationControl } from "./relation-control";
 import { RichTextControl } from "./rich-text-control";
-import {
-  ActionLabelAdvice,
-  advisesShorterAction,
-  declaredTextLimit,
-  TextLimitNotes,
-  textLimitIds,
-  useTextLimit,
-} from "./text-limit";
+import { useLimitedField } from "./text-limit";
 
 // The host's services and what every control takes, the media controls and
 // the rich text control live in modules of their own beside it; every name
@@ -197,25 +190,20 @@ function TextishControl({
   const hint = propHint(prop);
   const name = label ?? propLabel(prop.name, prop.schema);
   // The limit the block declares on this text: counted near it, refused
-  // past it, never cut. A number or an address declares none.
-  const max = number ? undefined : declaredTextLimit(prop.schema);
-  const limit = useTextLimit(live.draft, max);
-  const advised = advisesShorterAction(prop.schema, limit.settled);
-  const describedBy = [
-    ...(hint === undefined ? [] : [`${id}-hint`]),
-    ...textLimitIds(id, limit),
-    ...(advised ? [`${id}-advice`] : []),
-  ];
+  // past it, never cut. Described by the hint too.
+  const limited = useLimitedField({
+    id,
+    name,
+    schema: prop.schema,
+    text: live.draft,
+    hint,
+  });
   const shared = {
     id,
     disabled,
     value: live.draft,
     placeholder,
-    ...(describedBy.length === 0
-      ? {}
-      : { "aria-describedby": describedBy.join(" ") }),
-    ...(limit.over ? { "aria-invalid": true } : {}),
-    ...(max === undefined ? {} : limit.composition),
+    ...limited.inputProps,
     onBlur: send,
     onChange: (
       event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
@@ -259,8 +247,7 @@ function TextishControl({
           {hint}
         </p>
       )}
-      <TextLimitNotes id={id} label={name} max={max} limit={limit} />
-      <ActionLabelAdvice id={id} schema={prop.schema} text={limit.settled} />
+      {limited.notes}
     </div>
   );
 }
