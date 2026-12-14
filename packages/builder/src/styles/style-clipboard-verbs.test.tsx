@@ -20,7 +20,7 @@ import { act, renderHook } from "@testing-library/react";
 import * as React from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import { useEditorState } from "../editor-state";
+import { useEditorState } from "../store/editor-state";
 import { NOTHING_COPIED_YET } from "./style-clipboard";
 import { useStyleClipboardVerbs } from "./style-clipboard-verbs";
 import {

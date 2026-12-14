@@ -12,7 +12,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import * as React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { CANVAS_ROOT_CLASS } from "../shell-state";
 
 import { EmbedStates } from "./embed-states";
@@ -71,7 +71,9 @@ function mount(document: BlockDocument, boxes = EMPTY_BOX) {
 /** A paste of `text` into `field`, as a browser hands one over. */
 function paste(field: HTMLElement, text: string): void {
   fireEvent.paste(field, {
-    clipboardData: { getData: (type: string) => (type === "text/plain" ? text : "") },
+    clipboardData: {
+      getData: (type: string) => (type === "text/plain" ? text : ""),
+    },
   });
 }
 
@@ -94,7 +96,10 @@ describe("an Embed with no link", () => {
       kind: "update",
       id: "e1",
       patch: {
-        props: { ...EMBED.props, src: "https://www.youtube.com/shorts/aqz-KE-bpKQ" },
+        props: {
+          ...EMBED.props,
+          src: "https://www.youtube.com/shorts/aqz-KE-bpKQ",
+        },
         styles: { base: { base: { aspectRatio: "9 / 16" } } },
       },
     });
@@ -108,8 +113,13 @@ describe("an Embed with no link", () => {
     expect(apply).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Embed" }));
     expect(apply).toHaveBeenCalledTimes(1);
-    const op = apply.mock.calls[0]?.[0] as { patch: { props: unknown; styles?: unknown } };
-    expect(op.patch.props).toEqual({ ...EMBED.props, src: "https://example.com/page" });
+    const op = apply.mock.calls[0]?.[0] as {
+      patch: { props: unknown; styles?: unknown };
+    };
+    expect(op.patch.props).toEqual({
+      ...EMBED.props,
+      src: "https://example.com/page",
+    });
     expect(op.patch.styles).toBeUndefined();
   });
 
@@ -126,11 +136,16 @@ describe("an Embed with no link", () => {
 describe("an Embed with a link", () => {
   it("is covered on the canvas, so a press on its frame selects it", () => {
     const { select, apply } = mount(
-      page({ ...EMBED, props: { ...EMBED.props, src: "https://youtu.be/dQw4w9WgXcQ" } }),
+      page({
+        ...EMBED,
+        props: { ...EMBED.props, src: "https://youtu.be/dQw4w9WgXcQ" },
+      }),
       '<iframe data-nx-node="e1" title="YouTube video"></iframe>'
     );
     // No field: it has its link.
-    expect(screen.queryByLabelText("Paste a YouTube, Vimeo or other link")).toBeNull();
+    expect(
+      screen.queryByLabelText("Paste a YouTube, Vimeo or other link")
+    ).toBeNull();
     const cover = document.querySelector('[data-embed-state="frame"]');
     expect(cover).not.toBeNull();
     // Out of the way of assistive technology, which reaches it through Layers.
@@ -142,7 +157,10 @@ describe("an Embed with a link", () => {
 
   it("selects the Embed on a secondary press, before its menu opens", () => {
     const { select } = mount(
-      page({ ...EMBED, props: { ...EMBED.props, src: "https://youtu.be/dQw4w9WgXcQ" } }),
+      page({
+        ...EMBED,
+        props: { ...EMBED.props, src: "https://youtu.be/dQw4w9WgXcQ" },
+      }),
       '<iframe data-nx-node="e1" title="YouTube video"></iframe>'
     );
     const cover = document.querySelector('[data-embed-state="frame"]');

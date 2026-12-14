@@ -802,6 +802,8 @@ async function judgeMigrationDeletions(
     ask: askToDeleteInTerminal,
     print: line => logger.info(line),
     approved: args.approved,
+    // It writes the deletions into a file; `nextly migrate` judges them again as it makes them.
+    deletesNow: false,
   });
   if (verdict.kind === "declined") throw migrationDeletionsDeclined();
   requireConsented(verdict);

@@ -505,7 +505,7 @@ function LanguageActions({
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem
-              className="text-destructive"
+              variant="destructive"
               onSelect={() => onRemove(trigger.current)}
             >
               Remove…

@@ -62,7 +62,7 @@ import {
   collectionListPath,
   entryCreatePath,
   singleEditPath,
-} from "../editor/builder-address";
+} from "../editor/mount/builder-address";
 import { navigateWithin } from "../plain-click";
 
 /** How each library is named, described and offered, its icon and family. */

@@ -133,10 +133,16 @@ async function seed(page: Page): Promise<void> {
 
 /**
  * The rendered page inside the canvas, which paints the page's ground there:
- * where the canvas holds a page, its own root is transparent.
+ * where the canvas holds a page, its own root is transparent. Where the site's
+ * header and footer are drawn around the page, it sits in the part between
+ * them, which takes no box of its own (`display: contents`).
  */
 function canvasPage(page: Page): Locator {
-  return canvasFrame(page).locator(".nx-canvas > .nx-pb-page").first();
+  return canvasFrame(page)
+    .locator(
+      ".nx-canvas > .nx-pb-page, .nx-canvas > .nx-canvas-page-part > .nx-pb-page"
+    )
+    .first();
 }
 
 /**
@@ -217,7 +223,11 @@ async function published(page: Page): Promise<{
   await expect(
     page.getByRole("heading", { name: HEADING, level: 1 })
   ).toBeVisible({ timeout: 30_000 });
-  const root = page.locator(".nx-pb-page").first();
+  // The page's own root, not the header's or footer's drawn around it.
+  const root = page
+    .locator(".nx-pb-page")
+    .filter({ has: page.getByRole("heading", { name: HEADING, level: 1 }) })
+    .last();
   return {
     ground: await toRgb(page, await groundBehind(root)),
     colorScheme: await root.evaluate(
@@ -374,9 +384,19 @@ for (const theme of ["dark", "light"] as const) {
       ).toContain("Geist");
       // So do the spacing overlay's value chips, which are chrome without the
       // chrome marker: they take no pointer events.
-      const chip = canvasLayer(page)
-        .locator(".nx-spacing-overlay__value")
+      // A number thicker than its band shows only while the band is pointed
+      // at, so the band is pointed at first.
+      const band = canvasLayer(page)
+        .locator(".nx-spacing-overlay__band:has(.nx-spacing-overlay__value)")
         .first();
+      const bandBox = await band.boundingBox();
+      if (bandBox === null)
+        throw new Error("[e2e] the spacing band has no box");
+      await page.mouse.move(
+        bandBox.x + bandBox.width / 2,
+        bandBox.y + bandBox.height / 2
+      );
+      const chip = band.locator(".nx-spacing-overlay__value");
       await expect(chip).toBeVisible();
       expect(
         await chip.evaluate(element => getComputedStyle(element).fontFamily),
@@ -475,26 +495,53 @@ test.describe("selecting a block", () => {
 
     // The halo is measured onto the selected block: its box is the block's
     // grown by the ring's distance on every edge, and the band is drawn just
-    // inside that, as the ring is.
+    // inside that, as the ring is. The page fills the canvas edge to edge,
+    // which cuts off anything past it, so on an edge where the block meets
+    // the page's the ring stays on the page, over the block's edge.
     const halo = rings(page);
     await expect(halo).toHaveCount(1);
     const block = await card.boundingBox();
     const band = await halo.boundingBox();
-    expect(block && band, "both boxes are measurable").toBeTruthy();
-    if (block && band) {
-      const gaps = {
-        left: block.x - band.x,
-        top: block.y - band.y,
-        right: band.x + band.width - (block.x + block.width),
-        bottom: band.y + band.height - (block.y + block.height),
+    // The canvas's root, whose box the editor keeps its marks inside.
+    const sheet = await canvasFrame(page)
+      .locator(".nx-canvas")
+      .first()
+      .boundingBox();
+    expect(block && band && sheet, "the boxes are measurable").toBeTruthy();
+    if (block && band && sheet) {
+      const edges = {
+        left: {
+          gap: block.x - band.x,
+          room: block.x - sheet.x,
+        },
+        top: {
+          gap: block.y - band.y,
+          room: block.y - sheet.y,
+        },
+        right: {
+          gap: band.x + band.width - (block.x + block.width),
+          room: sheet.x + sheet.width - (block.x + block.width),
+        },
+        bottom: {
+          gap: band.y + band.height - (block.y + block.height),
+          room: sheet.y + sheet.height - (block.y + block.height),
+        },
       };
-      for (const [edge, gap] of Object.entries(gaps)) {
+      // The fixture has room on at least one side, so the halo is measured
+      // standing outside the block and not only kept on the page.
+      expect(
+        Object.values(edges).some(({ room }) => room >= RING_OUTSIDE),
+        "the card has room for the halo beside it on some edge"
+      ).toBe(true);
+      for (const [edge, { gap, room }] of Object.entries(edges)) {
+        // As far out as the page leaves room for, and never further.
+        const expected = Math.min(RING_OUTSIDE, Math.max(0, room));
         expect(
           gap,
-          `the halo's ${edge} stands outside the block`
-        ).toBeGreaterThan(RING_OUTSIDE - 1);
+          `the halo's ${edge} stands ${String(expected)}px outside the block`
+        ).toBeGreaterThan(expected - 1);
         expect(gap, `the halo's ${edge} is beside it`).toBeLessThan(
-          RING_OUTSIDE + 1
+          expected + 1
         );
       }
     }

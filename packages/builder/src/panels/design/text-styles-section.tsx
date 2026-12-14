@@ -44,7 +44,7 @@ import { Lock } from "lucide-react";
 import * as React from "react";
 
 import { useCanvasInputs } from "../../canvas/canvas-inputs";
-import { EDITOR_WORDS } from "../../editor-words";
+import { EDITOR_WORDS } from "../../glossary/editor-words";
 import {
   styleWearers,
   useQueuedStyles,

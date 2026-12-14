@@ -17,14 +17,12 @@ import type {
   SupportedDialect,
   TransactionContext,
 } from "@nextlyhq/adapter-drizzle/types";
-import { and, eq, getColumns, isTable, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 
 import type { RequestActor } from "../../../auth/request-actor";
 import { isUniqueViolation } from "../../../database/errors";
 import { NextlyError } from "../../../errors/nextly-error";
-import type { FieldDefinition } from "../../../schemas/dynamic-collections";
 import type { VersionScopeKind } from "../../../schemas/versions/types";
-import { asksOnTransaction } from "../../../shared/lib/read-transaction-scope";
 import type { ColumnSpec } from "../../schema/pipeline/diff/types";
 import {
   readIndexUniqueness,
@@ -33,10 +31,6 @@ import {
 import { quoteIdent } from "../../schema/pipeline/sql-templates/identifier-quoting";
 import { restatedColumn } from "../../schema/pipeline/sql-templates/mysql-live-restate";
 import type { ColumnOrigin } from "../../schema/services/field-column-descriptor";
-import {
-  classifyFieldKind,
-  toSnakeCase as toCanonicalSnakeCase,
-} from "../../schema/services/field-column-descriptor";
 import { languageRevisionTable } from "../../schema/services/runtime-schema-generator";
 import {
   CHANGED_AT_COLUMN,
@@ -69,16 +63,20 @@ import { storesPerLanguage } from "../per-language-storage";
 import {
   hasTranslationColumn,
   keepsTranslationsInside,
-  placesComponent,
   pruneOverlay,
   sameShare,
-  shapeBeforeComponents,
   splitStoredValue,
   type SharedStructureShape,
-  type StructuredField,
 } from "../shared-structure";
 
-import { buildCompanionRuntimeTable } from "./companion-registration";
+import {
+  companionHasColumn,
+  companionTableExists,
+  mainTableHasColumns,
+  type CompanionIntrospectAdapter,
+  type CompanionWriteAdapter,
+} from "./companion-probes";
+import { toColumn, type CompanionFieldLike } from "./companion-schema-build";
 import { encodeStamp } from "./companion-stamp-column";
 import { localizableConfigEntities } from "./localizable-config-entities";
 
@@ -94,205 +92,25 @@ interface CompanionClaim {
   guard: { key: string; value: string };
 }
 
-/** Minimal field shape the companion I/O needs. */
-interface CompanionFieldLike {
-  name: string;
-  type: string;
-  localized?: boolean;
-  unique?: boolean;
-  /** A container's fields, which decide whether it keeps translations inside. */
-  fields?: readonly StructuredField[];
-}
-
-/**
- * The companion `_locales` runtime schema for a localized entity — the queryable Drizzle table
- * plus the metadata the read/write helpers need. Identical shape for every entity type.
- */
-export interface CompanionSchema {
-  /** Queryable Drizzle table object for `<mainTable>_locales`. */
-  table: unknown;
-  /** Physical companion table name (e.g. `single_settings_locales`). */
-  companionTableName: string;
-  /** Translatable fields (API name + snake_case companion column). */
-  localizedFields: LocalizedFieldRef[];
-  /** Whether the companion carries a per-locale `_status` column (entity has Draft/Published). */
-  hasStatus: boolean;
-  /**
-   * Whether the companion carries the per-locale `_updated_at` column.
-   *
-   * Unconditionally `true`, because unlike `_status` this column is part of every companion's
-   * declared shape rather than a consequence of the entity's configuration. It is still a FIELD
-   * rather than a literal at each reader, for two reasons: readers then treat it exactly as they
-   * treat `hasStatus`, so neither can be passed while the other is forgotten; and if it ever
-   * becomes conditional, one definition changes instead of every call site.
-   *
-   * This is the DECLARED shape, not an introspection — the same contract `hasStatus` reports. A
-   * database whose companion physically predates the column is brought into step by
-   * `reconcileCompanionColumns`; until it is, a staleness query against that collection fails, and
-   * the worklist already reports a collection whose read failed as one this answer did not cover.
-   * That is the honest outcome: it never claims a clean backlog for a collection it could not ask.
-   */
-  hasUpdatedAt: boolean;
-}
-
-/**
- * snake_case a field name for its physical companion column (`metaTitle` → `meta_title`). Reuses
- * the canonical descriptor conversion so the companion column name matches exactly what the
- * DDL/runtime-schema path produces — otherwise a field with an uppercase acronym like `URLTitle`
- * would be created as `u_r_l_title` by the DDL but looked up as `urltitle` here, and reads/writes
- * would miss the companion column entirely.
- */
-function toColumn(name: string): string {
-  return toCanonicalSnakeCase(name);
-}
-
-/**
- * The translatable fields of `fields`, each with its companion column, and
- * marked where it is unique, so a read never fills it from another language
- * (`LocalizedFieldRef.unique`). The one mapping every companion schema is
- * built with.
- */
-export function localizedFieldRefs(
-  fields: readonly CompanionFieldLike[]
-): LocalizedFieldRef[] {
-  const unique = new Set(
-    fields.filter(field => field.unique === true).map(field => field.name)
-  );
-  // Read off the descriptor every column is built from, as the companion's own column spec reads
-  // it: a field whose storage is JSON, which some databases hand back as text.
-  const json = new Set(
-    fields
-      .filter(
-        field =>
-          classifyFieldKind(field as FieldDefinition, "codeFirst") === "json"
-      )
-      .map(field => field.name)
-  );
-  // A field translated whole, and a repeater or group keeping translations inside, whose ref
-  // carries what it translates there, so a read assembles it and a write splits it.
-  return fields
-    .filter(field => hasTranslationColumn(field, true))
-    .map(field => {
-      // Null for a field translated whole: a container marked so keeps no shape. A container
-      // placing a component keeps its definition too, for its shape to be read again with the
-      // component's fields (`withComponentShapes`).
-      const keepsInside = keepsTranslationsInside(field, true);
-      const shape = keepsInside ? shapeBeforeComponents(field) : null;
-      return {
-        name: field.name,
-        column: toColumn(field.name),
-        ...(unique.has(field.name) ? { unique: true } : {}),
-        ...(json.has(field.name) ? { json: true } : {}),
-        ...(shape ? { sharedStructure: shape } : {}),
-        ...(keepsInside && placesComponent(field)
-          ? { placingComponents: field }
-          : {}),
-      };
-    });
-}
-
-/**
- * `fields` with each one whose companion column does not store text on this
- * dialect marked `nonText`, read off the companion table built for them: a
- * number, a boolean, a date or JSON is never blank text, and comparing such a
- * column with an empty string fails the query on PostgreSQL and is coerced on
- * MySQL, where it can read `0` or `false` as blank.
- */
-export function markNonTextFields(
-  fields: readonly LocalizedFieldRef[],
-  table: unknown
-): LocalizedFieldRef[] {
-  const nonText = new Set(
-    isTable(table)
-      ? Object.values(getColumns(table))
-          // Drizzle spells a text column's data type `string` alone; a
-          // decimal is `string numeric`, and every other type names its own.
-          .filter(column => column.dataType !== "string")
-          .map(column => column.name)
-      : []
-  );
-  return fields.map(field =>
-    nonText.has(field.column) ? { ...field, nonText: true } : field
-  );
-}
-
-/**
- * Companion schemas already built, by everything that decides one. A Single's and a component's
- * reads ask for their companion on every read, once per dynamic-zone row for a component, and
- * building one makes a Drizzle table. The schema is a function of its inputs alone, so keying it
- * on them needs no invalidation: a changed field list is another key, on any connection and in any
- * transaction. Bounded, oldest first out, since every schema change in a process adds a key.
- */
-const builtCompanionSchemas = new Map<string, CompanionSchema | null>();
-const BUILT_COMPANION_SCHEMA_LIMIT = 500;
-
-/**
- * Build the companion schema for a localized entity from its physical inputs. Entity-agnostic:
- * the caller supplies the resolved table name (`dc_*` / `single_*` / `comp_*`) and fields, so this
- * works for collections, singles, and components alike. Returns `null` when the entity has no
- * translatable fields (nothing lives in a companion). Built once per set of inputs; each caller
- * gets its own copy of the field list, sharing the Drizzle table, which nothing changes.
- */
-export function buildCompanionSchema(args: {
-  slug: string;
-  tableName: string;
-  fields: CompanionFieldLike[];
-  dialect: SupportedDialect;
-  status?: boolean;
-}): CompanionSchema | null {
-  const key = JSON.stringify([
-    args.slug,
-    args.tableName,
-    args.dialect,
-    args.status === true,
-    args.fields,
-  ]);
-  let built = builtCompanionSchemas.get(key);
-  if (built === undefined && !builtCompanionSchemas.has(key)) {
-    built = companionSchemaOf(args);
-    if (builtCompanionSchemas.size >= BUILT_COMPANION_SCHEMA_LIMIT) {
-      const oldest = builtCompanionSchemas.keys().next().value;
-      if (oldest !== undefined) builtCompanionSchemas.delete(oldest);
-    }
-    builtCompanionSchemas.set(key, built);
-  }
-  return built
-    ? {
-        ...built,
-        localizedFields: built.localizedFields.map(field => ({ ...field })),
-      }
-    : null;
-}
-
-/** The companion schema for `args`, built now. */
-function companionSchemaOf(args: {
-  slug: string;
-  tableName: string;
-  fields: CompanionFieldLike[];
-  dialect: SupportedDialect;
-  status?: boolean;
-}): CompanionSchema | null {
-  const localizedFields = localizedFieldRefs(args.fields);
-  if (localizedFields.length === 0) return null;
-
-  const companion = buildCompanionRuntimeTable({
-    slug: args.slug,
-    tableName: args.tableName,
-    fields: args.fields,
-    dialect: args.dialect,
-    localized: true,
-    status: args.status === true,
-  });
-  if (!companion) return null;
-
-  return {
-    table: companion.table,
-    companionTableName: companion.companionTableName,
-    localizedFields: markNonTextFields(localizedFields, companion.table),
-    hasStatus: args.status === true,
-    hasUpdatedAt: true,
-  };
-}
+// The schema builder is a module of its own (`./companion-schema-build`), so a read path
+// that needs only a companion's schema does not load this module's write, reconcile and
+// seeding paths, nor what those load. Re-exported here so this module's surface is unchanged.
+export {
+  buildCompanionSchema,
+  localizedFieldRefs,
+  markNonTextFields,
+} from "./companion-schema-build";
+export type { CompanionSchema } from "./companion-schema-build";
+// The physical probes are a module of their own (`./companion-probes`) for the same reason:
+// readiness (`./companion-readiness`) asks them on every localized read and write, and must
+// not load this module's write, reconcile and seeding paths to ask. Re-exported here so this
+// module's surface is unchanged.
+export {
+  companionHasColumn,
+  companionTableExists,
+  mainTableHasColumns,
+} from "./companion-probes";
+export type { CompanionIntrospectAdapter } from "./companion-probes";
 
 /**
  * Split a write payload into the values that stay on the main table (shared) and the values that
@@ -341,12 +159,6 @@ export function splitLocalizedWrite(
     }
   }
   return { main, companion, sharedStructures };
-}
-
-/** Minimal adapter surface the write helpers need — matches DrizzleAdapter. */
-interface CompanionWriteAdapter {
-  dialect: SupportedDialect;
-  executeQuery<T = unknown>(sql: string, params?: unknown[]): Promise<T[]>;
 }
 
 /**
@@ -915,17 +727,6 @@ export async function pruneOverlaysOfRemovedRows(
 }
 
 /**
- * Adapter surface for asking about a table's PHYSICAL shape: the Drizzle handle, which the
- * shared introspection helper needs. Separate from {@link CompanionWriteAdapter} so the
- * read/write helpers, which never introspect, keep their narrower contract.
- */
-export interface CompanionIntrospectAdapter extends CompanionWriteAdapter {
-  getDrizzle<T = unknown>(): T;
-  /** Its transaction scope, which a move on SQLite runs in (`inOneSqliteTransaction`). */
-  transaction?<T>(work: (tx: unknown) => Promise<T>): Promise<T>;
-}
-
-/**
  * Why a code-first run that starts an entity's translation must not copy its values into the
  * translations table that survived turning translation off, or undefined when it may.
  *
@@ -1463,126 +1264,6 @@ async function companionShapeIsPresent(
 }
 
 /**
- * Whether the main table still physically carries ALL of `columnNames`.
- *
- * This answers one question for every entity type: **can the pre-companion fallback actually
- * persist anything?** While the companion is missing, a write in the default language is meant
- * to stay on the main table — but that is only true for an entity whose columns are still
- * there. An entity localized from creation (or one whose migration has run) keeps them only on
- * the companion, and its registered runtime table omits them, so the write carries keys the
- * table has no columns for. Measured on all three dialects, that surfaces as a driver error
- * and a 500 rather than a wrong value — the write does not quietly commit. Answering the
- * question up front turns that opaque failure into a refusal the caller can act on.
- *
- * Goes through the same introspection the schema pipeline uses rather than a `SELECT ... LIMIT 0`
- * probe. That matters beyond convention: a probe cannot tell "this column does not exist" from
- * "the database is unreachable", so a transient failure would read as a missing column and
- * produce a misleading "translations are not ready" refusal instead of the real error.
- * Introspection fails loudly, and this deliberately does not catch.
- *
- * MUST be called before the caller opens its transaction. It borrows a connection from the pool,
- * so running it inside one waits for a connection that cannot be released until that transaction
- * finishes — starvation on a small pool. Resolving it first also keeps a refusal exactly as
- * raised: errors leaving a transaction callback pass through the adapter's error classification,
- * which rewraps anything that is not already a `DatabaseError`.
- */
-export async function mainTableHasColumns(
-  adapter: CompanionIntrospectAdapter,
-  tableName: string,
-  columnNames: readonly (string | undefined)[]
-): Promise<boolean> {
-  const wanted = columnNames.filter((c): c is string => Boolean(c));
-  if (wanted.length === 0) return false;
-  const { introspectLiveSnapshot } = await import(
-    "../../schema/pipeline/diff/introspect-live"
-  );
-  const snapshot = await introspectLiveSnapshot(
-    adapter.getDrizzle(),
-    adapter.dialect,
-    [tableName]
-  );
-  const table = snapshot.tables.find(t => t.name === tableName);
-  if (!table) return false;
-  const present = new Set(table.columns.map(c => c.name));
-  // EVERY column, not just one. A partially migrated main table — an older field keeping its
-  // legacy column while a newer localized field never had one — would otherwise pass on the
-  // first column and then fail at the driver on a later one, which is the opaque 500 this
-  // check exists to replace with an actionable refusal.
-  return wanted.every(c => present.has(c));
-}
-
-// Whether a probe error is a verified "this TABLE does not exist" for the
-// current dialect, as opposed to a transient/connection/permission error or a
-// different missing resource (a missing DATABASE, schema, column, or role). The
-// match is table-specific on purpose: a bare `does not exist` substring also
-// matches `database "x" does not exist`, which must propagate rather than be
-// misread as an absent companion table. The wording is the dialect's own:
-// Postgres `relation "x" does not exist`, SQLite `no such table: x`, MySQL
-// `Table 'db.x' doesn't exist`.
-function isMissingTableError(error: unknown): boolean {
-  const message = (
-    error instanceof Error ? error.message : String(error)
-  ).toLowerCase();
-  return (
-    /relation .* does not exist/.test(message) ||
-    message.includes("no such table") ||
-    /table .* doesn't exist/.test(message)
-  );
-}
-
-/** Whether `adapter` can ask the catalog for a table. */
-function hasTableExists(
-  adapter: object
-): adapter is { tableExists(tableName: string): Promise<boolean> } {
-  return (
-    typeof (adapter as { tableExists?: unknown }).tableExists === "function"
-  );
-}
-
-/**
- * Whether the companion `_locales` table physically exists (its migration has
- * run). Returns false ONLY for a verified missing-table error; any other probe
- * failure (transient, connection, permission) is rethrown, so a caller gating a
- * write on this never mistakes an unavailable database for an absent table and
- * silently skips the write.
- *
- * Stays a plan-only probe while its column-level sibling reads the catalog, and the difference
- * is the call frequency rather than a preference. This one backs the cached readiness verdict
- * that every localized write consults, so it runs once per entity per cache window on the
- * request path; a catalog read there would reintroduce exactly the per-write introspection cost
- * `companion-readiness` exists to remove. The column probes run on schema changes and
- * migrations, where one extra round trip is not measurable. It is also already safe in the way
- * a bare `catch` is not: {@link isMissingTableError} verifies the dialect's own wording for an
- * absent RELATION, and everything else propagates.
- */
-export async function companionTableExists(
-  adapter: CompanionWriteAdapter,
-  companionTableName: string
-): Promise<boolean> {
-  // Inside a read routed to a transaction, asked of the catalog: on
-  // PostgreSQL a statement naming a missing table aborts the transaction it
-  // runs in, and the read's caller holds that transaction open for its write.
-  // The same while the calling flow holds a transaction open on the adapter:
-  // a read inside a plugin's transaction (a Single's runtime table resolved
-  // there) reaches this through the adapter itself, and its statement lands
-  // on that transaction's connection.
-  if (asksOnTransaction(adapter) && hasTableExists(adapter)) {
-    return adapter.tableExists(companionTableName);
-  }
-  const q =
-    adapter.dialect === "mysql"
-      ? `\`${companionTableName}\``
-      : `"${companionTableName}"`;
-  try {
-    await adapter.executeQuery(`SELECT 1 FROM ${q} LIMIT 0`);
-    return true;
-  } catch (error) {
-    if (isMissingTableError(error)) return false;
-    throw error;
-  }
-}
-
-/**
  * Whether an EXISTING companion physically has the per-locale `_status` column. Used by the
  * runtime reconcile to decide whether a later Draft/Published toggle must ADD/DROP `_status`
  * on an already-provisioned companion.
@@ -1741,53 +1422,6 @@ export async function translatedColumnsOnCompanion(
       : undefined;
     return column && present.has(column) ? [column] : [];
   });
-}
-
-/**
- * Whether an EXISTING companion physically carries `column`.
- *
- * Answered by reading the table's column list, through the same introspection the companion
- * reconcile uses. The alternative — a plan-only `SELECT … LIMIT 0` and a `catch` — is cheaper by
- * one round trip and wrong in two ways that matter here.
- *
- * 🔴 A `catch` cannot tell ABSENT from UNREACHABLE, and the two want opposite behaviour. A
- * transient connection failure, or a role that may write but not select, would answer `false` —
- * "this companion has no such column" — and every caller treats that as a fact about the schema.
- * The archive replay is where it bites: `false` makes it choose `"omit"` over `"clear"`, so an
- * existing locale row keeps its NEWER timestamp while its content is replaced with OLDER archived
- * material, and the translation reads as current when it is not. A column list has no such
- * ambiguity — the column is in it or it is not — and anything that stops the question being
- * answered at all propagates instead of being flattened into a schema claim.
- *
- * The second reason is the repository's: database access is Drizzle only, and this was the last
- * hand-built statement on the localization write path.
- *
- * 🔴 MUST NOT be called inside an open transaction. A failed query marks the whole PostgreSQL
- * transaction aborted, after which the real statement dies with `current transaction is aborted`
- * and the error names an innocent one. That is the same hazard `companion-readiness` documents,
- * and it is why callers probe BEFORE they open one.
- *
- * A companion that does not exist has no columns, so it answers `false` — unchanged from the
- * probe this replaces, where the statement failed on the missing relation.
- */
-export async function companionHasColumn(
-  adapter: CompanionIntrospectAdapter,
-  companionTableName: string,
-  column: string
-): Promise<boolean> {
-  const { introspectLiveSnapshot } = await import(
-    "../../schema/pipeline/diff/introspect-live"
-  );
-  const snapshot = await introspectLiveSnapshot(
-    adapter.getDrizzle(),
-    adapter.dialect,
-    [companionTableName]
-  );
-  return (
-    snapshot.tables
-      .find(t => t.name === companionTableName)
-      ?.columns.some(c => c.name === column) ?? false
-  );
 }
 
 /**

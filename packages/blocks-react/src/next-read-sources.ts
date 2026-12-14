@@ -164,7 +164,12 @@ async function readMediaById(
 ): Promise<PublicRecord> {
   if (!reads.budget.take({ kind: "related" })) return undefined;
   try {
-    const record = await media.findByID({ id, disableErrors: true });
+    // Trusted, as the renderer's other media reads are.
+    const record = await media.findByID({
+      overrideAccess: true,
+      id,
+      disableErrors: true,
+    });
     if (record === null) return null;
     return Object.fromEntries(
       ["id", ...fields]
@@ -451,6 +456,11 @@ export interface BindingSourcesArgs {
     findByID(args: {
       id: string;
       disableErrors?: boolean;
+      /**
+       * Set by the renderer, which reads an asset the page already shows: the
+       * instance's reads are checked unless they ask for trust.
+       */
+      overrideAccess?: boolean;
     }): Promise<Record<string, unknown> | null>;
   };
   /**

@@ -197,11 +197,9 @@ test.describe("a form sent with JavaScript off", () => {
     const slug = await seed(page, "https://hooks.example.com/contact");
     const { context, page: visitorPage } = await visitor(browser, baseURL);
     try {
+      // A refused send is answered by the page with its summary of refusals
+      // (`forms-refused-on-the-page.spec.ts`), not by an address.
       for (const [outcome, words] of [
-        [
-          "invalid",
-          "Some answers weren't accepted. Please check them and send again.",
-        ],
         ["closed", "This form isn't taking answers right now."],
         ["error", "Something went wrong. Please try again."],
       ] as const) {

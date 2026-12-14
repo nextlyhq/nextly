@@ -52,8 +52,10 @@ import {
 } from "@nextlyhq/blocks-react";
 import {
   NextlyError,
+  readStoredFields,
   respondMutation,
   type PluginRouteContext,
+  type PluginStoredIdentity,
 } from "@nextlyhq/plugin-sdk";
 import { readableTitleText } from "nextly/config";
 import { requireNextly } from "nextly/runtime";
@@ -81,11 +83,14 @@ import { areaComponentIds, layoutAreasDocument } from "./layout-areas-document";
 import { readingAsUser, type ComponentStore } from "./library-route";
 import {
   MAX_PUBLISHED_DEPENDENCIES,
+  MAX_STORED_FIELDS,
+  MAX_STORED_LOCALES,
   PUBLISH_DEPENDENCIES_ROUTE_PATH,
   PUBLISH_READINESS_ROUTE_PATH,
   type DependencyKind,
   type PublishDependenciesResult,
   type PublishReadinessResponse,
+  type PublishReadinessStoredRequest,
   type RefusedDependency,
   type UnpublishedDependency,
 } from "./publish-readiness-contract";
@@ -664,14 +669,110 @@ async function holds(
   return true;
 }
 
-const READINESS_BODY = z
-  .object({
-    // Bounded by the work they ask for, not by how many: see `documentsWithin`.
-    documents: z.array(z.unknown()),
-    layout: z.string().trim().min(1).max(256).nullable().optional(),
-    siteDefault: z.boolean().optional(),
-  })
-  .strict();
+const LAYOUT_ASKED = {
+  layout: z.string().trim().min(1).max(256).nullable().optional(),
+  siteDefault: z.boolean().optional(),
+};
+
+const NAME = z.string().trim().min(1).max(256);
+
+const READINESS_BODY = z.union([
+  z
+    .object({
+      // Bounded by the work they ask for, not by how many: see
+      // `documentsWithin`.
+      documents: z.array(z.unknown()),
+      ...LAYOUT_ASKED,
+    })
+    .strict(),
+  z
+    .object({
+      stored: z.union([
+        z.object({ collection: NAME, id: NAME }).strict(),
+        z.object({ single: NAME }).strict(),
+      ]),
+      fields: z.array(NAME).max(MAX_STORED_FIELDS),
+      sharedFields: z.array(NAME).max(MAX_STORED_FIELDS).optional(),
+      locales: z
+        .array(z.string().trim().min(1).max(64))
+        .max(MAX_STORED_LOCALES),
+      ...LAYOUT_ASKED,
+    })
+    .strict()
+    // A request naming no field, and no Layout, asks about nothing.
+    .refine(
+      body =>
+        body.fields.length + (body.sharedFields?.length ?? 0) > 0 ||
+        typeof body.layout === "string" ||
+        body.siteDefault === true
+    ),
+]);
+
+/** One stored read: the fields it names, in a language or in none. */
+interface StoredRead {
+  readonly fields: readonly string[];
+  readonly locale?: string;
+}
+
+/**
+ * The reads a publish of chosen stored parts asks for: each field kept per
+ * language in each chosen language, and each field kept once for every
+ * language once, in none, since it is the same in every one.
+ */
+function storedReads(
+  body: Pick<
+    PublishReadinessStoredRequest,
+    "fields" | "sharedFields" | "locales"
+  >
+): StoredRead[] {
+  const languages: (string | undefined)[] =
+    body.locales.length === 0 ? [undefined] : [...new Set(body.locales)];
+  const perLanguage =
+    body.fields.length === 0
+      ? []
+      : languages.map(locale =>
+          locale === undefined
+            ? { fields: body.fields }
+            : { fields: body.fields, locale }
+        );
+  const shared = body.sharedFields ?? [];
+  return shared.length === 0
+    ? perLanguage
+    : [...perLanguage, { fields: shared }];
+}
+
+/**
+ * The blocks documents a publish of chosen stored parts puts live, read as
+ * the caller reads the stored form an editor's preview shows. Read as them,
+ * so a document or a field they may not read is refused, never answered for.
+ * A document read twice the same is judged once. Exported for its tests.
+ */
+export async function storedDocuments(
+  identity: PluginStoredIdentity,
+  body: Pick<
+    PublishReadinessStoredRequest,
+    "stored" | "fields" | "sharedFields" | "locales"
+  >,
+  read: typeof readStoredFields = readStoredFields
+): Promise<unknown[]> {
+  const documents = new Map<string, unknown>();
+  for (const { fields, locale } of storedReads(body)) {
+    const found = await read(identity, {
+      ...body.stored,
+      fields,
+      form: "draft",
+      ...(locale === undefined ? {} : { locale }),
+    });
+    if (found.kind !== "found") continue;
+    for (const field of fields) {
+      const stored = found.values[field];
+      if (stored?.kind !== "value") continue;
+      const key = JSON.stringify(stored.value);
+      if (!documents.has(key)) documents.set(key, stored.value);
+    }
+  }
+  return [...documents.values()];
+}
 
 const PUBLISH_BODY = z
   .object({
@@ -808,7 +909,15 @@ export function publishReadinessRoute(setup: PublishReadinessSetup): {
         return Response.json(NOTHING);
       }
       const limits = setup.limits();
-      const documents = documentsWithin(body.documents, limits);
+      // What the editor holds, sent; or what is stored, read as the caller.
+      // A stored read is bounded by what the site stores, each document
+      // already within the site's limits.
+      const documents =
+        "stored" in body
+          ? (await storedDocuments(await ctx.caller.identity(), body))
+              .map(asDocument)
+              .filter(document => document !== null)
+          : documentsWithin(body.documents, limits);
       const stores = storesOf(ctx, setup.store);
       const nextly = requireNextly() as unknown as Reader;
       const plan = await planPublishReadiness(

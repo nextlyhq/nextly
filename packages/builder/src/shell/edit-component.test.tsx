@@ -29,7 +29,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { blockActionRunners } from "./builder-commands";
 import { ComponentBanner, reachSentence } from "./component-banner";
 import { InspectorPanel } from "../inspector/inspector-panel";
-import { useEditorState } from "../editor-state";
+import { useEditorState } from "../store/editor-state";
 import { useBlockKeyboardActions } from "./keyboard-actions";
 import { toolbarActions } from "../canvas/toolbar-actions";
 import type { SharedBlockVerbs } from "./keyboard-actions";

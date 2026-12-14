@@ -10,7 +10,12 @@
  *
  * @module address-claims/page-claims-hook
  */
-import { readableTitleText } from "@nextlyhq/plugin-sdk";
+import { NextlyError, readableTitleText } from "@nextlyhq/plugin-sdk";
+
+import {
+  HOME_PAGE_DELETE_REFUSAL,
+  HOME_ROOT_HELD_ON_SAVE,
+} from "../home-page/words";
 
 import { addressesInSpaces, claimKey, type ServedAddress } from "./claim-key";
 import {
@@ -18,13 +23,15 @@ import {
   lockHolder,
   reconcileHolder,
   releaseClaims,
+  rootLocalesHeld,
+  rootLocalesOf,
   type Claims,
   sharePending,
   type DescribeHolder,
   type Holder,
   type Tx,
 } from "./claim-store";
-import { pageClaims } from "./page-claims";
+import { pageClaims, withRoot } from "./page-claims";
 
 /** What the page claims need, resolved per save. */
 export interface PageClaimsDeps {
@@ -54,6 +61,20 @@ export interface PageClaimsDeps {
   readonly publishedPages: (
     tx: Tx
   ) => AsyncIterable<readonly Readonly<Record<string, unknown>>[]>;
+  /**
+   * Whether the site's own code serves `/` (`siteHomePage: "code"`), so a
+   * root a page still holds from before is served by nothing and keeps
+   * nothing from being deleted.
+   */
+  readonly homeInCode?: boolean;
+  /**
+   * Tell the site's address record what the homepage `ids` hold now, on the
+   * save's transaction `tx`, as the homepage's choice tells it: called where
+   * a save gives the homepage a language's root it did not hold (one added
+   * since it was chosen), which the record read before this hook ran.
+   * Answered with whether none was refused.
+   */
+  readonly recheck?: (tx: Tx, ids: readonly string[]) => Promise<boolean>;
 }
 
 /** The slice of the in-transaction write the hook reads. */
@@ -106,32 +127,98 @@ async function holdPageClaims(
   // turns, so the pass reads what this save leaves.
   if (backfilling) await lockHolder(deps.claims, write.transaction, holder);
   if (write.operation === "delete") {
+    // The home page holds the site's root, and deleting it would leave `/`
+    // with nothing to serve, so the delete is refused in its own
+    // transaction, whichever way it was made: the admin, REST, the Direct
+    // API or a batch. Another page is chosen first, which gives the root up.
+    const root = await rootLocalesHeld(deps.claims, write.transaction, holder);
+    if (root.length > 0 && deps.homeInCode !== true) {
+      throw NextlyError.conflict({
+        reason: "state",
+        message: HOME_PAGE_DELETE_REFUSAL,
+        logContext: { reason: "home-page-delete", page: holder.id },
+      });
+    }
     await releaseClaims(deps.claims, write.transaction, holder);
     return;
   }
-  const wanted = savedClaims(write.data, deps);
-  if (wanted === null) return;
+  const saved = savedClaims(write.data, deps);
+  if (saved === null) return;
   const describe = describeFor(deps, write.transaction);
   // Until the start-up pass has claimed every existing page, a list's later
   // pages could be taken over a page published among them that holds no
   // claim yet. So the pages already there are claimed first, in this save's
-  // transaction, and the list's claim is then refused naming them.
-  if (backfilling && wanted.spaces.length > 0) {
-    await claimPagesIn(
-      write.transaction,
-      wanted.spaces,
-      holder,
-      deps,
-      describe
-    );
+  // transaction, and the list's claim is then refused naming them. The root
+  // adds no space, so the page's own fields name every list it splits.
+  if (backfilling && saved.spaces.length > 0) {
+    await claimPagesIn(write.transaction, saved.spaces, holder, deps, describe);
   }
+  await reconcileWithRoot(write.transaction, holder, {
+    saved,
+    deps,
+    describe,
+  });
+}
+
+/**
+ * Reconcile the page's claims with what its save leaves, keeping the root
+ * where it is the homepage, and taking the root in a language the site has
+ * added since it was chosen, as the start-up pass gives it to a published
+ * homepage: so a homepage unpublished when the language was added holds
+ * that language's root once it is saved again. Read from the claims the
+ * reconcile reads anyway, so a save pays no read of its own for it. A root
+ * taken here is then told to the site's address record
+ * ({@link tellRecordOfRoot}).
+ */
+async function reconcileWithRoot(
+  tx: Tx,
+  holder: Holder,
+  {
+    saved,
+    deps,
+    describe,
+  }: {
+    saved: ReturnType<typeof pageClaims>;
+    deps: PageClaimsDeps;
+    describe: DescribeHolder;
+  }
+): Promise<void> {
+  const locales = deps.locales();
+  let rootGained = false;
   await reconcileHolder(
     deps.claims,
-    write.transaction,
+    tx,
     holder,
-    wanted,
+    held => {
+      const roots = rootLocalesOf(held);
+      rootGained =
+        roots.length > 0 && locales.some(locale => !roots.includes(locale));
+      return withRoot(saved, roots, locales);
+    },
     describe
   );
+  if (rootGained) await tellRecordOfRoot(tx, holder, deps);
+}
+
+/**
+ * Tell the site's address record of a root the save gave the homepage. It
+ * was told what the page holds before this hook ran (core's address check
+ * comes first), so the root is told now, on the same transaction, as a
+ * choice of the homepage tells it: the sitemap and the canonical link then
+ * agree on the root. Refused where another page holds that root.
+ */
+async function tellRecordOfRoot(
+  tx: Tx,
+  holder: Holder,
+  deps: PageClaimsDeps
+): Promise<void> {
+  if (deps.recheck === undefined) return;
+  if (await deps.recheck(tx, [holder.id])) return;
+  throw NextlyError.conflict({
+    reason: "state",
+    message: HOME_ROOT_HELD_ON_SAVE,
+    logContext: { reason: "home-root-held", page: holder.id },
+  });
 }
 
 /**

@@ -19,7 +19,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { drawsStretchedLink, writtenLinkName } from "@nextlyhq/blocks-react";
 
-import { LINK_NAME_WORDS } from "../editor-words";
+import { LINK_NAME_WORDS } from "../glossary/editor-words";
 import { iconChosen } from "../inspector/style-inspector/icon-chosen";
 
 import type { PageCheck, PageCheckResult } from "./page-checks";

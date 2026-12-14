@@ -67,7 +67,7 @@ import {
 import {
   rememberEntry,
   templatePreviewStore,
-} from "./editor/template-preview-memory";
+} from "./editor/templates/template-preview-memory";
 import {
   builderHref,
   reasonOf,

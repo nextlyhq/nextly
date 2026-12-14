@@ -5,11 +5,21 @@
 // Code-first entities show a "Read-only" badge next to the name. Their Save
 // stays disabled, but Settings stays enabled so the config can be inspected
 // read-only.
+//
+// Inside the admin's shell the toolbar is drawn in the shell's one top bar,
+// as every page draws its place and actions there: the crumb and name in its
+// start, the changes and actions in its end. So no empty bar sits above it.
+// A row of its own is drawn only where there is no shell (a page rendered
+// alone).
 import { Badge, Button, buttonVariants } from "@nextlyhq/ui";
 import { ChevronLeft } from "lucide-react";
 import type { JSX } from "react";
 
 import { Lock, Plus, Settings } from "@admin/components/icons";
+import {
+  TopBarPlace,
+  useInTopBar,
+} from "@admin/components/layout/header/TopBarPlaces";
 import { Link } from "@admin/components/ui/link";
 import { ROUTES } from "@admin/constants/routes";
 import type { BuilderPendingChanges } from "@admin/hooks/useBuilderEntityState";
@@ -143,93 +153,120 @@ export function BuilderToolbar({
     locked,
     errorIds.length
   );
+  const inTopBar = useInTopBar();
 
-  return (
-    <div className="flex items-center gap-3 px-6 py-3 border-b border-border sticky top-0 z-30 bg-background">
-      <div className="flex items-center gap-3 min-w-0">
-        {/* The crumb is a LINK, not a label: builder pages render standalone
-            (no dashboard sidebar), so on a phone this is the only way back to
-            the list — plain text left the reader stranded after saving.
+  const start = (
+    <div className="flex items-center gap-3 min-w-0">
+      {/* The crumb is a LINK, not a label: on a phone it is the quickest
+            way back to the list, and plain text left the reader stranded
+            after saving.
             The admin's own Link: it moves through the admin's history, which
             the page's unsaved-changes guard watches, so leaving with changes
             pending asks first here as it does everywhere else. */}
-        <Link
-          href={KIND_LIST_ROUTE[config.kind]}
-          className="flex items-center gap-0.5 min-w-0 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-          aria-label={`Back to ${kindListName(config.kind)}`}
-        >
-          <ChevronLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span className="text-xs truncate">
-            {kindBreadcrumb(config.kind)} /
-          </span>
-        </Link>
-        <div className="min-w-0">
-          <div className="text-xl font-semibold tracking-tight truncate">
-            {name}
-          </div>
+      <Link
+        href={KIND_LIST_ROUTE[config.kind]}
+        className="flex items-center gap-0.5 min-w-0 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        aria-label={`Back to ${kindListName(config.kind)}`}
+      >
+        <ChevronLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+        <span className="text-xs truncate">
+          {kindBreadcrumb(config.kind)} /
+        </span>
+      </Link>
+      <div className="min-w-0">
+        <div className="text-xl font-semibold tracking-tight truncate">
+          {name}
         </div>
-        {locked && (
-          <Badge variant="outline" className="gap-1 shrink-0">
-            <Lock className="h-3 w-3" />
-            Read-only
-          </Badge>
-        )}
       </div>
+      {locked && (
+        <Badge variant="outline" className="gap-1 shrink-0">
+          <Lock className="h-3 w-3" />
+          Read-only
+        </Badge>
+      )}
+    </div>
+  );
 
-      <div className="ml-auto flex items-center gap-2">
-        <PendingChangesControls
-          pending={pending}
-          count={unsavedCount}
-          locked={locked}
-          saving={saving}
-          errorIds={errorIds}
-          onShowError={onShowError}
-          held={saveHeld !== undefined}
-        />
-        {/* Adding is an edit, so a read-only entity has no add here. */}
-        {!locked && (
-          // Icon only on a phone, so the entity's name keeps its room; the
-          // label stays its accessible name at every width.
-          <Button
-            variant="outline"
-            size="sm"
-            aria-label="Add field"
-            onClick={onAddField}
-          >
-            <Plus className="h-4 w-4" />
-            <span className="hidden sm:inline">Add field</span>
-          </Button>
-        )}
-        {/* The way from the schema to the pages it lays out: a link through the
-            admin's history, so leaving with changes pending asks first. */}
-        {pageBuilderHref !== undefined && (
-          <Link
-            href={pageBuilderHref}
-            className={buttonVariants({ variant: "outline", size: "sm" })}
-          >
-            Open the Page Builder
-          </Link>
-        )}
-        {/* Settings stays enabled when locked so the config can be viewed
-            read-only; only Save is gated. */}
+  const actions = (
+    <>
+      <PendingChangesControls
+        pending={pending}
+        count={unsavedCount}
+        locked={locked}
+        saving={saving}
+        errorIds={errorIds}
+        onShowError={onShowError}
+        held={saveHeld !== undefined}
+      />
+      {/* Adding is an edit, so a read-only entity has no add here. */}
+      {!locked && (
+        // Icon only on a phone, so the entity's name keeps its room; the
+        // label stays its accessible name at every width.
         <Button
           variant="outline"
-          size="icon-sm"
-          onClick={onOpenSettings}
-          aria-label={locked ? "View settings" : "Settings"}
-        >
-          <Settings className="h-4 w-4" />
-        </Button>
-        <SaveHeldStatus reason={saveHeld} />
-        <Button
           size="sm"
-          disabled={saveDisabled}
-          title={lockedSaveTitle ?? saveHeld}
-          onClick={onSave}
+          aria-label="Add field"
+          onClick={onAddField}
         >
-          Save
+          <Plus className="h-4 w-4" />
+          <span className="hidden sm:inline">Add field</span>
         </Button>
-      </div>
+      )}
+      {/* The way from the schema to the pages it lays out: a link through the
+            admin's history, so leaving with changes pending asks first. */}
+      {pageBuilderHref !== undefined && (
+        <Link
+          href={pageBuilderHref}
+          className={buttonVariants({ variant: "outline", size: "sm" })}
+        >
+          Open the Page Builder
+        </Link>
+      )}
+      {/* Settings stays enabled when locked so the config can be viewed
+            read-only; only Save is gated. */}
+      <Button
+        variant="outline"
+        size="icon-sm"
+        onClick={onOpenSettings}
+        aria-label={locked ? "View settings" : "Settings"}
+      >
+        <Settings className="h-4 w-4" />
+      </Button>
+      <SaveHeldStatus reason={saveHeld} />
+      <Button
+        size="sm"
+        disabled={saveDisabled}
+        title={lockedSaveTitle ?? saveHeld}
+        onClick={onSave}
+      >
+        Save
+      </Button>
+    </>
+  );
+
+  if (inTopBar) {
+    return (
+      <>
+        <TopBarPlace name="start">{start}</TopBarPlace>
+        <TopBarPlace name="end">
+          <div
+            data-testid="builder-toolbar"
+            className="flex min-w-0 flex-1 items-center justify-end gap-2"
+          >
+            {actions}
+          </div>
+        </TopBarPlace>
+      </>
+    );
+  }
+
+  return (
+    <div
+      data-testid="builder-toolbar"
+      className="flex items-center gap-3 px-6 py-3 border-b border-border sticky top-0 z-30 bg-background"
+    >
+      {start}
+      <div className="ml-auto flex items-center gap-2">{actions}</div>
     </div>
   );
 }

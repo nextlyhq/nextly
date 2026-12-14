@@ -19,11 +19,20 @@
 import { previewLinkLocale } from "@admin/components/features/entries/EntryForm/entry-address";
 import type { SelfPreviewScope } from "@admin/hooks/useEntryPreview";
 import type { PreviewLinkDocument } from "@admin/services/previewLinkApi";
+import type { SinglePreviewLinkLanguage } from "@admin/types/entities";
 
 export interface SinglePreviewLinkInput {
   /** The Single's slug, which is its identity — there is no id to wait for. */
   slug: string;
-  /** Whether the Single carries translations. */
+  /**
+   * Whether a link must name a language, and the server's default, from the
+   * schema read: the mint's own answer. Absent from an older server.
+   */
+  linkLanguage: SinglePreviewLinkLanguage | undefined;
+  /**
+   * Whether the Single carries translations: what decides a link's language
+   * where the schema read does not say.
+   */
   localized: boolean;
   /** Whether the Single carries a Draft / Published lifecycle. */
   hasStatus: boolean;
@@ -60,6 +69,7 @@ export interface SinglePreviewLink {
 
 export function useSinglePreviewLink({
   slug,
+  linkLanguage,
   localized,
   hasStatus,
   locale,
@@ -67,8 +77,22 @@ export function useSinglePreviewLink({
 }: SinglePreviewLinkInput): SinglePreviewLink {
   // The same resolver the entry editor uses, rather than a second rule written
   // here: two answers to "which language is this link for" drift, and the drift
-  // is silent because both look correct.
-  const linkLocale = previewLinkLocale({ localized, locale, defaultLocale });
+  // is silent because both look correct. Whether a language is needed is the
+  // server's answer where the schema read carries it: every installation keeps
+  // a translatable field's values per language, so an untranslated Single with
+  // a text field needs one as well, which its `localized` flag does not say.
+  // Where the editor names no language, the link names the server's default,
+  // the one the values are kept under, which the admin does not know on a site
+  // that declares no languages.
+  const linkLocale = previewLinkLocale(
+    linkLanguage === undefined
+      ? { localized, locale, defaultLocale }
+      : {
+          localized: linkLanguage.required,
+          locale,
+          defaultLocale: linkLanguage.defaultLocale ?? defaultLocale,
+        }
+  );
 
   const target: SelfPreviewScope = {
     single: slug,

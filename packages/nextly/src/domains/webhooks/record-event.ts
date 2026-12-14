@@ -81,12 +81,20 @@ function eventRow(
 }
 
 /**
+ * The one statement recording an event needs of the caller's transaction: an
+ * insert. Narrowed from the adapter's whole transaction so a domain that runs
+ * its own transactions through a narrower port of the same adapter (a
+ * release's) records through this function too, rather than a copy of it.
+ */
+export type EventRecordingTx = Pick<TransactionContext, "insert">;
+
+/**
  * Durably record an event inside the caller's transaction. The drain fans it
  * out to matching endpoints afterwards, so nothing here touches the webhook
  * registry or the delivery table.
  */
 export async function recordEvent(
-  tx: TransactionContext,
+  tx: EventRecordingTx,
   params: { envelope: WebhookEvent; retentionClass?: EventRetentionClass }
 ): Promise<void> {
   // Project to `id` only: the result is ignored, and the default insert would

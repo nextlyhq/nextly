@@ -250,7 +250,9 @@ function preflightFailure(each: Placed): TemplateFailure | null {
     key: each.key,
     label: each.label,
     rule: "incomplete",
-    message: `${each.label}: ${error.message}.`,
+    // The Builder's message already names the field by its label, as the
+    // Builder shows it: put no second name in front of it.
+    message: `${error.message}.`,
   };
 }
 

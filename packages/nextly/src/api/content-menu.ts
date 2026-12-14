@@ -1,9 +1,10 @@
 /**
  * GET /api/admin-meta/content-menu
  *
- * The signed-in reader's content types, `{ collections, singles }`: every
- * collection and Single they may read, whole rather than a page, with none
- * the configuration declares `internal: true` (`readContentMenu`).
+ * The signed-in reader's content types, `{ collections, singles, groups }`:
+ * every collection and Single they may read, whole rather than a page, with
+ * none the configuration declares `internal: true`, and the Content menu's
+ * headings over them (`readContentMenu`).
  *
  * Gated on a SESSION rather than on a permission, as the workspace metadata
  * is: every signed-in role needs its navigation, and what each reader is told

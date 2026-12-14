@@ -142,6 +142,7 @@ import {
 import { createContext, type CommandContext } from "../program";
 import type { SupportedDialect } from "../utils/adapter";
 import { loadDeclaredConfigOrExit } from "../utils/command-prerequisites";
+import type { LoadConfigResult } from "../utils/config-loader";
 import {
   discoverMigrationGroups,
   type DeclaredNames,
@@ -272,6 +273,10 @@ export async function runMigrateCheck(
   } catch (error) {
     exitWithError(logger, configDeclarationError(error) ?? error);
   }
+  // A Schema Builder collection or Single whose workflow this configuration cannot give it: a
+  // deploy would start it with no workflow, so it is said here, as a warning that fails nothing.
+  await warnOfWorkflowFallbacks(configResult, cwd, definitionFile, logger);
+
   // Each field group under the names the history keeps them under, as `migrate:create` names them
   // (`appMigrationInputs`): a history moved to the current names compares `fg_<slug>` tables.
   // A snapshot this CLI cannot read is reported by the checks below, as `INVALID_SNAPSHOT` naming
@@ -900,5 +905,50 @@ export async function migrateCheckAction(
     await runMigrateCheck(resolvedOptions, context);
   } catch (error) {
     exitWithError(context.logger, error);
+  }
+}
+
+/**
+ * Warn of each Schema Builder collection or Single whose named workflow a start would fall back
+ * from (`judgeWorkflowAttachments`), judged from the definition file and the configuration as
+ * `nextly build` judges them. Reads no database. A configuration whose own workflows are refused
+ * is not this check's to report: loading it already said so.
+ */
+async function warnOfWorkflowFallbacks(
+  configResult: { config: LoadConfigResult["config"]; configPath?: string },
+  projectRoot: string,
+  definitionFile: string,
+  logger: { warn: (message: string) => void }
+): Promise<void> {
+  const [
+    { readUiSchema },
+    {
+      builderWorkflowTargetsOfDefinition,
+      judgeWorkflowAttachments,
+      workflowFallbackWarning,
+    },
+  ] = await Promise.all([
+    import("../../domains/schema/ui-schema/loader"),
+    import("../../domains/workflows/registry"),
+  ]);
+  try {
+    const { manifest } = await readUiSchema({
+      projectRoot,
+      uiSchemaFile: definitionFile,
+    });
+    const { fallbacks } = await judgeWorkflowAttachments(
+      configResult.config,
+      configResult.configPath ?? null,
+      {
+        components: configResult.config.fieldGroups ?? [],
+        readRegistry: false,
+      },
+      builderWorkflowTargetsOfDefinition(manifest, configResult.config)
+    );
+    for (const fallback of fallbacks) {
+      logger.warn(workflowFallbackWarning(fallback, definitionFile));
+    }
+  } catch {
+    // The definition file is read and judged by the checks below, which report a problem in it.
   }
 }

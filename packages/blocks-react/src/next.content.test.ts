@@ -41,6 +41,8 @@ const runtime = vi.hoisted(() => ({
   // runtime answers when set.
   structuredPaths: [] as string[],
   structuredData: undefined as string | undefined,
+  // The options each content read was made with, by its collection.
+  contentReads: [] as [string, Record<string, unknown>][],
 }));
 // Whether the request in hand is in Next's draft mode, as the public route
 // reads it before asking its draft gate.
@@ -87,6 +89,13 @@ vi.mock("nextly/runtime", async importOriginal => {
       return (
         runtime.structuredData ?? actual.contentPageStructuredData(...args)
       );
+    },
+    resolveContent: (...args: Parameters<typeof actual.resolveContent>) => {
+      runtime.contentReads.push([
+        args[0],
+        args[2] as unknown as Record<string, unknown>,
+      ]);
+      return actual.resolveContent(...args);
     },
     readPublicSiteSettings: async () => {
       throw new Error("no site settings");
@@ -290,6 +299,7 @@ beforeEach(() => {
   runtime.metadataPaths = [];
   runtime.structuredPaths = [];
   runtime.structuredData = undefined;
+  runtime.contentReads = [];
 });
 
 afterEach(() => {
@@ -489,6 +499,36 @@ describe("the content route", () => {
     await expect(
       route.generateMetadata({ params: { slug: ["blog", "none"] } })
     ).rejects.toMatchObject(NOT_FOUND);
+  });
+
+  it("says which title the document's own SEO states, apart from a heading its blocks offer", async () => {
+    // A route that names a page by its own title rather than by a heading
+    // reads `documentTitle`, so a template's own title still reaches it.
+    const seen: { title?: string; documentTitle?: string }[] = [];
+    const options = config();
+    const route = createContentPage({
+      ...options,
+      pages: {
+        ...options.pages,
+        metadata: (_entry, _context, derived) => {
+          seen.push({
+            title: derived.title,
+            documentTitle: derived.documentTitle,
+          });
+          return {};
+        },
+      },
+    });
+    await route.generateMetadata({ params: { slug: ["blog", "hello"] } });
+    await route.generateMetadata({ params: { slug: ["about"] } });
+    // The template states its own title: both read it.
+    expect(seen[0]).toEqual({
+      title: "Hello world | Blog",
+      documentTitle: "Hello world | Blog",
+    });
+    // The page states none, so none is stated, whatever its blocks offer.
+    expect(seen).toHaveLength(2);
+    expect(seen[1]?.documentTitle).toBeUndefined();
   });
 
   it("asks for an entry's head through the runtime, at the address it was served", async () => {
@@ -1361,5 +1401,79 @@ describe("a site's own not-found handler", () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+});
+
+describe("the homepage at the root", () => {
+  it("is read with the route's own trusted collections, not its own collection's alone", async () => {
+    // A public route over two page collections, trusting both, as it does
+    // by default: the homepage's read keeps that trust for what it embeds.
+    const find = vi.fn(async (args: Record<string, unknown>) => {
+      const items =
+        args.collection === "pages"
+          ? [{ id: "p1", slug: "home", title: "Home", content: PAGE }]
+          : [];
+      return { items, meta: { total: items.length, hasNext: false } };
+    });
+    const nextly = {
+      find,
+      findByID: vi.fn(async () => null),
+      findSingle: vi.fn(async () => null),
+      media: { findByID: vi.fn(async () => null) },
+    };
+    const route = createPublicContentPage({
+      pages: {
+        collections: ["pages", "landing"],
+        field: "content",
+        blocks,
+        nextly: nextly as never,
+      },
+      resolveAddress: async (_locale, path) =>
+        path === "/"
+          ? { collection: "pages", id: "p1", kind: "address" as const }
+          : null,
+      templates: { collection: "templates", read: async () => null },
+    });
+    // Drawing the page past its read is not what is asked here.
+    await route.ContentPage({ params: { slug: [] } }).catch(() => undefined);
+    const home = runtime.contentReads.find(
+      ([collection]) => collection === "pages"
+    );
+    expect(home?.[1].trustedCollections).toEqual(["pages", "landing"]);
+  });
+
+  it("is found on a public route whose pages the anonymous API may not read", async () => {
+    // The pages route reads trusted on a public route, so the homepage's
+    // own address is served; the root is served the same way.
+    const find = vi.fn(async (args: Record<string, unknown>) => {
+      const items =
+        args.collection === "pages" && args.overrideAccess !== false
+          ? [{ id: "p1", slug: "home", title: "Home", content: PAGE }]
+          : [];
+      return { items, meta: { total: items.length, hasNext: false } };
+    });
+    const route = createPublicContentPage({
+      pages: {
+        collections: ["pages"],
+        field: "content",
+        blocks,
+        nextly: {
+          find,
+          findByID: vi.fn(async () => null),
+          findSingle: vi.fn(async () => null),
+          media: { findByID: vi.fn(async () => null) },
+        } as never,
+      },
+      resolveAddress: async (_locale, path) =>
+        path === "/"
+          ? { collection: "pages", id: "p1", kind: "address" as const }
+          : null,
+      templates: { collection: "templates", read: async () => null },
+    });
+    // Drawing the page past its read is not what is asked here.
+    await route.ContentPage({ params: { slug: [] } }).catch(() => undefined);
+    expect(
+      runtime.contentReads.find(([collection]) => collection === "pages")
+    ).toBeDefined();
   });
 });

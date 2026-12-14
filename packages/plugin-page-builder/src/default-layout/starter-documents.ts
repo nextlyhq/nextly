@@ -6,7 +6,9 @@
  * - The header: the site's name linking home, a Menu of up to five pages
  *   (oldest first), and a "Contact us" button to `/contact`.
  * - The footer: the site's name, a "Pages" column with the first four pages,
- *   and "© <current year> <site name>".
+ *   and "© <current year> <site name>". On a site whose visitors may not
+ *   read the pages collection, which refuses a list of it they could not
+ *   see, the footer is made without its Pages column.
  *
  * The name and the year come from the site binding source, so they follow
  * site settings without anyone editing the starter. The header's page links
@@ -237,8 +239,14 @@ function headerNodes(pages: Node): Node[] {
   ];
 }
 
-/** The starter footer's tree. */
-function footerNodes(pagesCollection: string): Node[] {
+/**
+ * The starter footer's tree; without its Pages column where
+ * `withPagesColumn` is false, the rest as it is.
+ */
+function footerNodes(
+  pagesCollection: string,
+  withPagesColumn: boolean
+): Node[] {
   const name = node(
     "starter-footer-name",
     "core/text",
@@ -315,7 +323,7 @@ function footerNodes(pagesCollection: string): Node[] {
             box(
               "starter-footer-columns",
               { ...row("space.section-y"), alignItems: "flex-start" },
-              [name, pagesColumn]
+              withPagesColumn ? [name, pagesColumn] : [name]
             ),
             copyright,
           ],
@@ -335,14 +343,19 @@ function footerNodes(pagesCollection: string): Node[] {
 export function starterDocument(
   area: StarterArea,
   pagesCollection: string,
-  pageIds: readonly string[]
+  pageIds: readonly string[],
+  /**
+   * The footer's: whether it holds its Pages column. True unless the site
+   * refused the column's list (`starter-seed`).
+   */
+  options: { readonly withPagesColumn?: boolean } = {}
 ): BlockDocument {
   return componentOf(
     area === "header"
       ? headerNodes(
           starterMenu("starter-header-menu", pagesCollection, pageIds)
         )
-      : footerNodes(pagesCollection)
+      : footerNodes(pagesCollection, options.withPagesColumn !== false)
   );
 }
 

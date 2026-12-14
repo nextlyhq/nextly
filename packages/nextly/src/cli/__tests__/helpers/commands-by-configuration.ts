@@ -47,13 +47,18 @@ export const LOAD_CONFIGURATION: ReadonlyArray<readonly string[]> = [
   ["migrate:field-groups"],
   ["users:clear-plaintext-passwords"],
   ["users:create-admin", "--email", "a@example.com", "--name", "Ada"],
+  ["users", "create", "--role", "admin", "--email", "a@example.com"],
+  ["users", "create-admin", "--email", "a@example.com"],
   ["webhooks:prune"],
   ["setup-token"],
   ["permissions:cleanup"],
   ["media", "orphans"],
   ["media", "remove-sizes"],
+  ["media", "make-thumbnails"],
+  ["media", "move-uploads"],
   ["plugins", "list"],
   ["plugins", "info", "@acme/seo"],
+  ["whoami"],
 ];
 
 /** The commands the check is not asked of, each with why. */
@@ -65,6 +70,10 @@ export const NOT_CHECKED: ReadonlyMap<string, string> = new Map([
   ["events abandon", "writes the event tables alone"],
   ["i18n:convert-zoned-dates", "reads what the database records alone"],
   ["upgrade", "runs other commands, each checked as itself"],
+  [
+    "codemods run",
+    "reads the project's source files, reading no configuration",
+  ],
   ["add", "edits the configuration, and loads it once edited"],
   ["plugins add", "edits the configuration, and loads it once edited"],
   ["telemetry status", "this machine's telemetry setting alone"],

@@ -12,6 +12,7 @@
 import { CACHE_TAG_EXPIRIES_TABLE } from "./cache-tag-expiries/table-name";
 import { CLI_CREDENTIALS_TABLE } from "./cli-credentials/table-name";
 import { CLI_SIGN_IN_REQUESTS_TABLE } from "./cli-sign-in-requests/table-name";
+import { DATA_RUNS_TABLE } from "./data-runs/table-name";
 import { DELETED_PRINCIPALS_TABLE } from "./deleted-principals/table-name";
 import { EMAIL_QUEUE_TABLE } from "./email-queue/table-name";
 import { EMAIL_QUEUE_RECIPIENTS_TABLE } from "./email-queue-recipients/table-name";
@@ -63,6 +64,7 @@ export const CORE_TABLE_NAMES: readonly string[] = [
   LIMIT_STORE_TABLE,
   CLI_CREDENTIALS_TABLE,
   CLI_SIGN_IN_REQUESTS_TABLE,
+  DATA_RUNS_TABLE,
   CACHE_TAG_EXPIRIES_TABLE,
   SPENT_CHALLENGES_TABLE,
   SCHEMA_OWNERS_TABLE,
@@ -88,6 +90,7 @@ export const CORE_TABLE_NAMES: readonly string[] = [
   "nextly_workflow_settings",
   "nextly_translation_provenance",
   "nextly_translation_sources",
+  "nextly_translation_suggestions",
   "nextly_schedule_windows",
   "nextly_content_events",
   "nextly_content_event_parts",
@@ -101,6 +104,7 @@ export const CORE_TABLE_NAMES: readonly string[] = [
   "nextly_webhooks",
   "nextly_webhook_deliveries",
   "nextly_notices",
+  "nextly_notice_settings",
   "nextly_dashboard_pins",
   "nextly_dashboard_preferences",
   "nextly_media_usage",

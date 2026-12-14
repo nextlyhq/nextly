@@ -27,6 +27,7 @@ import {
   listPageNumber,
   listPageOf,
   slugToPath,
+  resolveContent,
 } from "nextly/runtime";
 import type {
   ContentEntry,
@@ -50,7 +51,7 @@ import type {
   ContentTemplate,
   ContentPageConfig,
 } from "./next-page-config";
-import { publicReaderFor } from "./next-readers";
+import { publicReaderFor, readerFor as readerOf } from "./next-readers";
 
 /**
  * The key an entry's template document is handed to the shared render under:
@@ -68,8 +69,15 @@ type ContentAnswer =
       readonly context: RenderContext;
       readonly route: ContentRouteConfig<ReactElement>;
     }
-  /** The first page of an entry's list under a second spelling. */
-  | { readonly kind: "redirect"; readonly path: string };
+  /**
+   * The first page of an entry's list under a second spelling, or the home
+   * page's own address, which answers with its home root.
+   */
+  | { readonly kind: "redirect"; readonly path: string }
+  /** The home page, at its language's home root. */
+  | { readonly kind: "home"; readonly collection: string; readonly id: string }
+  /** The home root while there is no home page to draw: the site's fallback. */
+  | { readonly kind: "fallback" };
 
 /** Where on a document's page a path falls: its address, and a list page. */
 interface ListPlace {
@@ -138,6 +146,50 @@ export function contentMissHandler(
   config: ContentPageConfig
 ): ContentPageConfig["notFound"] {
   return config.notFound ?? config.pages.notFound;
+}
+
+/**
+ * How the home page is read: as the pages route reads a page, at its
+ * posture, depth, tags and cache scope. A public route reads trusted,
+ * bounded to its own collections, as the pages route under it does; an
+ * access-enforced one reads as the visitor.
+ */
+function homeReadOptions(
+  route: ContentRouteConfig<ReactElement>,
+  slugField: string,
+  locale: string | undefined,
+  isPublic: boolean
+): Parameters<typeof resolveContent>[2] {
+  const read = {
+    ...(route.nextly === undefined ? {} : { nextly: route.nextly }),
+    slugField,
+    ...(locale === undefined ? {} : { locale }),
+    ...(route.status === undefined ? {} : { status: route.status }),
+    // The posture's own depth, as each factory defaults it.
+    depth: route.depth ?? (isPublic ? 0 : 1),
+    ...homeCacheOptions(route),
+  };
+  return isPublic
+    ? {
+        ...read,
+        overrideAccess: true,
+        trustedCollections: route.trustedCollections ?? route.collections,
+      }
+    : read;
+}
+
+/** How the home page's read is cached: as the pages route caches a page. */
+function homeCacheOptions(
+  route: ContentRouteConfig<ReactElement>
+): Pick<
+  ContentRouteConfig<ReactElement>,
+  "tags" | "revalidate" | "cacheScope"
+> {
+  return {
+    ...(route.tags === undefined ? {} : { tags: route.tags }),
+    ...(route.revalidate === undefined ? {} : { revalidate: route.revalidate }),
+    ...(route.cacheScope === undefined ? {} : { cacheScope: route.cacheScope }),
+  };
 }
 
 export function buildContentRoute(
@@ -478,6 +530,23 @@ export function buildContentRoute(
     return false;
   }
 
+  /**
+   * The home page: the page holding the site's root in `locale`, or null
+   * where none does. Only a route at the site's root has one: under a mount
+   * (`/site`), the mount's own path is an ordinary address.
+   */
+  async function homeOf(
+    locale: string | undefined
+  ): Promise<ContentAddressHolder | null> {
+    if (mountPath !== "") return null;
+    const root = await holderOf(pathOf([]), locale);
+    return root !== null &&
+      root.kind === "address" &&
+      pageCollections.has(root.collection)
+      ? root
+      : null;
+  }
+
   /** What `segments` is served as in `language`, or null for not found. */
   async function answer(
     segments: readonly string[],
@@ -489,9 +558,12 @@ export function buildContentRoute(
     // segment URL resolution removes, is never looked up.
     const served = [...mountSegments, ...segments].join("/");
     if (slugToPath(served) === null) return null;
+    if (segments.length === 0 && mountPath === "") {
+      return await homeRootAnswer(language);
+    }
     const holder = await holderOf(pathOf(segments), language.locale);
     if (holder !== null && pageCollections.has(holder.collection)) {
-      return { kind: "page" };
+      return await pageAnswer(holder, slug, language);
     }
     // A page's draft holds no address, so a preview of one is asked of the
     // pages route's gate before any other holder is served: the preview
@@ -500,6 +572,44 @@ export function buildContentRoute(
     if (holder === null) return await firstListPage(segments, language);
     const place = entryPlaceOf(segments, holder);
     return place === null ? null : await entryAnswer(holder, place, language);
+  }
+
+  /**
+   * What the home root of `language` is served as: the home page, drawn at
+   * the root, while a page holds it; else the site's fallback where it gives
+   * one; else not found.
+   */
+  async function homeRootAnswer(
+    language: RequestLanguage
+  ): Promise<ContentAnswer | null> {
+    const home = await homeOf(language.locale);
+    if (home !== null) {
+      return { kind: "home", collection: home.collection, id: home.id };
+    }
+    return config.home?.fallback === undefined ? null : { kind: "fallback" };
+  }
+
+  /**
+   * What a path a page holds is served as: the page, or, where the page is
+   * the home page and this is its own address, a permanent redirect to its
+   * language's home root, so the page has one address and every link to its
+   * old one still lands. A preview of the page is served where it is asked
+   * for: the redirect is the published page's, and the draft gate speaks for
+   * the request that holds a preview.
+   */
+  async function pageAnswer(
+    holder: ContentAddressHolder,
+    slug: string,
+    language: RequestLanguage
+  ): Promise<ContentAnswer> {
+    // Answered by the same read that found the holder, so a page's own
+    // address costs no second lookup to learn it is not the homepage's.
+    if (holder.home !== true || mountPath !== "") return { kind: "page" };
+    if (await draftGranted(slug, language.locale)) return { kind: "page" };
+    return {
+      kind: "redirect",
+      path: await servedAddress(pathOf([]), language),
+    };
   }
 
   /**
@@ -736,12 +846,196 @@ export function buildContentRoute(
     return { ...request, found };
   }
 
+  /**
+   * The home page `found` names, read as the pages route reads a page and
+   * drawn at its language's home root, with what drawing it there needs: the
+   * pages route's own render over the page's collection, and a context
+   * naming the root as the page's address, so its canonical link and its
+   * structured data say the root rather than its own address. Null where the
+   * public may not read it now: unpublished, which keeps it the home page and
+   * leaves the root to the fallback.
+   *
+   * Found by id in the store and read by its slug, through the same read the
+   * pages route makes (`resolveContent`, at the route's posture, depth and
+   * tags), so the page drawn at the root is the page drawn at its own
+   * address: its Layout, its fields and its cache tags alike. Its slug is
+   * read at the route's posture too ({@link homeSlugOf}), so a page the
+   * route serves at its own address is served at the root.
+   */
+  async function homeDrawn(
+    found: { readonly collection: string; readonly id: string },
+    language: RequestLanguage
+  ): Promise<{
+    readonly route: ContentRouteConfig<ReactElement>;
+    readonly entry: ContentEntry;
+    readonly context: RenderContext;
+    readonly address: string;
+  } | null> {
+    const route = homeRouteOf(found.collection);
+    const slugField = route.slugField ?? "slug";
+    const slug = await homeSlugOf(found, slugField, language.locale);
+    if (slug === null) return null;
+    const entry = await resolveContent(
+      found.collection,
+      slug,
+      homeReadOptions(route, slugField, language.locale, isPublic)
+    );
+    // Matched again by id: a slug is the store's way in, the id is the page.
+    if (entry === null || String(entry.id) !== found.id) return null;
+    const address = await servedAddress(pathOf([]), language);
+    return {
+      route,
+      entry,
+      context: {
+        collection: found.collection,
+        // The page drawn as the root's: an empty slug is the address `/`.
+        slug: "",
+        ...(language.locale === undefined ? {} : { locale: language.locale }),
+        ...(route.listPages === undefined
+          ? {}
+          : {
+              listPagePath: await homeListPagePath(slug, address, language),
+            }),
+      },
+      address,
+    };
+  }
+
+  /**
+   * The addresses of the home page's list pages: the first is the root it
+   * is drawn at, and the later ones are under the page's own address
+   * (`<own>/page/<n>`), the space the store gives the page and the pages
+   * route serves, as they are for any page. Under the root they would name
+   * addresses no claim holds.
+   */
+  async function homeListPagePath(
+    slug: string,
+    root: string,
+    language: RequestLanguage
+  ): Promise<(page: number) => string> {
+    const own = await servedAddress(pathOf(slug.split("/")), language);
+    return page =>
+      page <= 1
+        ? root
+        : `${own === "/" ? "" : own}/${LIST_PAGE_SEGMENT}/${String(page)}`;
+  }
+
+  /**
+   * The home page's slug, read as the pages route reads a page: on a public
+   * route trusted and published only, as it reads every page whatever the
+   * anonymous API may see, cached under the collection's tags; on an
+   * access-enforced one as the visitor. Null where it is not published, or
+   * the visitor may not read it.
+   */
+  async function homeSlugOf(
+    found: { readonly collection: string; readonly id: string },
+    slugField: string,
+    locale: string | undefined
+  ): Promise<string | null> {
+    if (!isPublic) {
+      const listed = await publicRead(
+        found.collection,
+        found.id,
+        ["id", slugField],
+        locale
+      ).catch((error: unknown) => {
+        if (isReadRefusal(error)) return null;
+        throw error;
+      });
+      const slug = listed?.[slugField];
+      return typeof slug === "string" ? slug : null;
+    }
+    const read = async (): Promise<string | null> => {
+      const { items } = await readerOf(pagesConfig).find({
+        collection: found.collection,
+        where: { id: { equals: found.id } },
+        select: { id: true, [slugField]: true },
+        status: "published",
+        overrideAccess: true,
+        depth: 0,
+        limit: 1,
+        ...(locale === undefined ? {} : { locale }),
+      });
+      const row = (items as Readonly<Record<string, unknown>>[]).find(
+        item => String(item.id) === found.id
+      );
+      const slug = row?.[slugField];
+      return typeof slug === "string" ? slug : null;
+    };
+    return await cachedFind(read, {
+      tags: nextlyTags(found.collection),
+      keyParts: [
+        "nextly-content-home-slug",
+        pagesConfig.cacheScope ?? "",
+        locale ?? "",
+        found.collection,
+        found.id,
+      ],
+      revalidate: await releaseBoundedRevalidate(pagesConfig.revalidate),
+    });
+  }
+
+  /** The pages route's render over `collection`, drawing the home page. */
+  const homeRoutes = new Map<string, ContentRouteConfig<ReactElement>>();
+  function homeRouteOf(collection: string): ContentRouteConfig<ReactElement> {
+    let route = homeRoutes.get(collection);
+    if (route === undefined) {
+      // Narrowed to the homepage's collection for its read, while what it
+      // embeds keeps the route's own trust: the public route's default is
+      // every collection it serves, as the pages route under it trusts.
+      const trusted =
+        pagesConfig.trustedCollections ??
+        (isPublic ? pagesConfig.collections : undefined);
+      route = blocksRouteConfig(
+        {
+          ...pagesConfig,
+          collections: [collection],
+          ...(trusted === undefined ? {} : { trustedCollections: trusted }),
+        },
+        isPublic
+      );
+      homeRoutes.set(collection, route);
+    }
+    return route;
+  }
+
+  /** The head of the site's fallback for the home root. */
+  async function fallbackMetadata(): Promise<Metadata> {
+    const metadata = config.home?.metadata;
+    if (metadata === undefined) return {};
+    return typeof metadata === "function" ? await metadata() : metadata;
+  }
+
+  /** The site's fallback for the home root, or not found where it has none. */
+  async function fallbackPage(): Promise<ReactElement> {
+    const fallback = config.home?.fallback;
+    if (fallback === undefined) return await contentNotFound(notFound);
+    return await fallback();
+  }
+
   async function ContentPage(args: ContentRouteArgs): Promise<ReactElement> {
     const { found, segments, language, params } = await servedFor(args);
     if (found.kind === "page") {
       return await pagesRoute.ContentPage({ params });
     }
     if (found.kind === "redirect") return await contentRedirect(found.path);
+    if (found.kind === "fallback") return await fallbackPage();
+    if (found.kind === "home") {
+      const drawn = await homeDrawn(found, language);
+      if (drawn === null) return await fallbackPage();
+      const homeData = await contentPageStructuredData(
+        drawn.route,
+        drawn.entry,
+        drawn.context,
+        drawn.address
+      );
+      return await drawn.route.render(
+        drawn.entry,
+        homeData === undefined
+          ? drawn.context
+          : { ...drawn.context, structuredData: homeData }
+      );
+    }
     // An entry is served here rather than by a content route, so its
     // structured data is asked as its head is (`generateMetadata` below),
     // at the address it was served at, and handed to the render as a
@@ -768,6 +1062,24 @@ export function buildContentRoute(
     if (found.kind === "page") {
       return await pagesRoute.generateMetadata({ params });
     }
+    if (found.kind === "fallback") return await fallbackMetadata();
+    if (found.kind === "home") {
+      const drawn = await homeDrawn(found, language);
+      // Unpublished: the fallback's head, or not found where there is none,
+      // as the page answers.
+      if (drawn === null) {
+        if (config.home?.fallback === undefined) {
+          return await contentNotFound(notFound);
+        }
+        return await fallbackMetadata();
+      }
+      return await contentPageMetadata(
+        drawn.route,
+        drawn.entry,
+        drawn.context,
+        drawn.address
+      );
+    }
     // Asked as the pages route asks for a page, so an entry served here gets
     // the page-metadata provider's answer, told the address it was served at.
     return await contentPageMetadata(
@@ -786,8 +1098,9 @@ export function buildContentRoute(
     // cannot enumerate. Under a `[locale]` segment, in the language its
     // layout hands here.
     const own = (await pagesRoute.generateStaticParams?.(args)) ?? [];
+    // A non-positive limit pre-renders nothing more, the root included.
     const limit = pages.staticParamsLimit ?? 1000;
-    if (config.addresses === undefined || limit <= 0) return own;
+    if (limit <= 0) return own;
     const language = await requestLanguage(
       (await args?.params)?.locale,
       pages.locale,
@@ -796,13 +1109,27 @@ export function buildContentRoute(
         : () => Promise.resolve(pages.nextly)
     );
     if (language === null) return own;
-    const held = await config.addresses(language.locale, limit, mountSegments);
+    const listed = new Set(own.map(param => param.slug.join("/")));
+    // The home root, where it draws something: the home page, or the site's
+    // fallback while there is none. Asked before the entries' addresses, so
+    // a site listing none of them still builds its home page.
+    const root =
+      mountPath !== "" ||
+      listed.has("") ||
+      (config.home?.fallback === undefined &&
+        (await homeOf(language.locale)) === null)
+        ? []
+        : [{ slug: [] as string[] }];
+    listed.add("");
+    const held =
+      config.addresses === undefined
+        ? []
+        : await config.addresses(language.locale, limit, mountSegments);
     // A language read before Nextly had started builds none of its own
     // addresses if it is not one of the site's.
     if (!(await confirmedLanguage(language))) return own;
     // Then the entries' addresses under this route's mount, as the route
     // serves them, each listed once.
-    const listed = new Set(own.map(param => param.slug.join("/")));
     const entries = held.flatMap(segments => {
       if (!mountSegments.every((part, at) => segments[at] === part)) return [];
       const slug = segments.slice(mountSegments.length);
@@ -811,7 +1138,7 @@ export function buildContentRoute(
       listed.add(key);
       return [{ slug }];
     });
-    return [...own, ...entries];
+    return [...own, ...root, ...entries];
   }
 
   return { ContentPage, generateMetadata, generateStaticParams };

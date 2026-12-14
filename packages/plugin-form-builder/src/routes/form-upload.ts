@@ -2,9 +2,9 @@
  * `POST /api/forms/:slug/upload`: a visitor's file, for one file field of an
  * open form, before the form is submitted.
  *
- * A file answer in a submission names media ids. The route stores the file
- * in the media library (as the plugin itself; a visitor holds no media
- * permission) and records the upload (`form-uploads`): which form and field
+ * A file answer in a submission names file ids. The route keeps the file as
+ * a private file (`form-files`, as the plugin itself), never in the media
+ * library, and records the upload (`form-uploads`): which form and field
  * it was made for, and, once a submission names it, that submission. A
  * submission a request writes may then name only uploads recorded here for
  * its own form and field that no other submission claimed
@@ -16,9 +16,10 @@
  * file fields. The body is read only up to the plugin's
  * `uploads.maxFileSize`, so an oversized request is refused without being
  * held in memory. The file is then judged, stored and recorded as a plain
- * form post's files are (`handlers/visitor-upload`): its type, its size, the
- * media library's own checks of its contents, and the visitor's upload
- * limit. An upload no submission claims is deleted after a day.
+ * form post's files are (`handlers/visitor-upload`): its type, its size,
+ * Nextly's own checks of its contents, and the visitor's upload limit. An
+ * upload no submission claims is deleted after a day. Where the site cannot
+ * keep private files, it is refused with `503`, and nothing is written.
  *
  * @module routes/form-upload
  */
@@ -169,12 +170,15 @@ async function acceptUpload(
     file,
   });
   if (!stored.ok) throw refusal("file", stored.code, stored.message);
-  // What the visitor's form puts in the field's answer is `mediaId`; the
-  // rest is for showing the visitor what they uploaded.
+  // What the visitor's form puts in the field's answer is `fileId`; the
+  // rest is for showing the visitor what they uploaded. `mediaId` is the
+  // same id under the name the answer had when files went to the media
+  // library, so a form written then still sends it.
   return respondAction(
     "File uploaded.",
     {
-      mediaId: stored.mediaId,
+      fileId: stored.fileId,
+      mediaId: stored.fileId,
       field: field.name,
       filename: stored.filename,
       mimeType: stored.mimeType,

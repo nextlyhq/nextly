@@ -24,7 +24,9 @@ export const LandingPage = defineSingle({
     blocks({
       name: "hero",
       label: "Hero section",
-      blocks: { allow: ["core/*"] },
+      // The core blocks and the site's placed components: `core/*` is exact
+      // and names no component, whose type is the engine's own.
+      blocks: { allow: ["core/*", "nextly/component-instance"] },
     }),
   ],
 });

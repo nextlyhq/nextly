@@ -237,7 +237,9 @@ test("a font size changed at 900px is stored for Desktop, and none for Tablet", 
     await section.click();
   }
   const size = inspector.getByRole("textbox", { name: /^Font size\b/ });
-  await size.fill("41");
+  // With its unit: an empty Font size shows the unit of the size it inherits
+  // (a heading's text style, in rem), and a bare number is read in that unit.
+  await size.fill("41px");
   await size.press("Enter");
   await expect
     .poll(() =>

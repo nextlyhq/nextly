@@ -833,6 +833,24 @@ describe("published export surface", () => {
     expect("requireNextly" in root).toBe(false);
   });
 
+  it("publishes the versioned raw address from the runtime entry, beside the cache tags", async () => {
+    // A route draws a stored `/raw` reference with these, in the same
+    // request-time module as the tags its media reads are kept under.
+    const runtime = (await import("../runtime")) as {
+      mediaRawAddress?: (item: { id: string; filename: string }) => string;
+      mediaIdOfRawAddress?: (url: string) => string | undefined;
+    };
+    const id = "0b6f6c2e-3c3a-4b8e-9d2f-1f2e3d4c5b6a";
+    const address = runtime.mediaRawAddress?.({
+      id,
+      filename: "2026/12/a.woff2",
+    });
+    expect(address).toMatch(
+      new RegExp(`^/api/media/${id}/raw\\?v=[0-9a-f]{12}$`)
+    );
+    expect(runtime.mediaIdOfRawAddress?.(address ?? "")).toBe(id);
+  });
+
   it("exposes the field-group vocabulary from the config entry point", async () => {
     // The counterpart to the list above: absence alone would also be satisfied
     // by deleting the API, so the replacements are asserted present.

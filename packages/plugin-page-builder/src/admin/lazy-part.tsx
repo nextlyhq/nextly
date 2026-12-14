@@ -139,10 +139,15 @@ export function lazyPart<Part extends (props: never) => ReactNode>(
   // The wrapper takes `Part`'s props and draws `Part` with them, so it stands
   // for `Part`; the checker cannot relate it to a generic signature.
   const wrapper = holds === undefined ? LazyPart : HoldingLazyPart;
-  preloads.set(wrapper, () => {
+  const preload = () => {
     // A failure is forgotten by `fetchPart`; the draw asks again.
     fetchPart().catch(() => undefined);
-  });
+  };
+  preloads.set(wrapper, preload);
+  // Also on the wrapper itself, where the admin finds it: a page asks for a
+  // part's code with the reads it starts as it opens, so a part placed on it
+  // is drawn whole with its answer, not empty and then filled in.
+  Object.defineProperty(wrapper, "preload", { value: preload });
   return wrapper as unknown as Part;
 }
 

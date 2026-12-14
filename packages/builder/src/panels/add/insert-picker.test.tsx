@@ -37,7 +37,7 @@ import {
   type BlockDocument,
 } from "@nextlyhq/blocks-engine";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { EMPTY_SELECTION } from "../../canvas/selection";
 import type { PreferenceStore } from "../../shell-state";
 
@@ -349,6 +349,20 @@ describe("the in-place picker", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(editor.apply).not.toHaveBeenCalled();
     await waitFor(() => expect(document.activeElement).toBe(opener));
+  });
+
+  it("keeps a picker opened again before the last one's focus was given back", async () => {
+    // A key the browser takes ahead of the closed picker's timer, "/" right
+    // after Escape, opens the next picker first.
+    const { opener } = openPicker({ target: between, editor: editorOn(null) });
+    fireEvent.keyDown(search(), { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(opener);
+    const again = screen.getByRole("dialog");
+    expect(document.activeElement).toBe(search());
+    await act(() => new Promise(resolve => setTimeout(resolve, 0)));
+    expect(screen.getByRole("dialog")).toBe(again);
+    expect(document.activeElement).toBe(search());
   });
 
   it("closes on a press outside without adding, and gives focus back to its opener", async () => {

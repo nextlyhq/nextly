@@ -194,6 +194,52 @@ describe("data-table plugin-registry", () => {
     expect(asked).toBe(3);
   });
 
+  // A provider that reads something per collection (a plugin's own data, say)
+  // must be able to tell a collection's entry list from the users, media or
+  // roles list, which have nothing for it to read.
+  it("tells providers and transforms whether the list is a collection's entry list", () => {
+    const seen: { target: string; collection?: boolean; by: string }[] = [];
+    registerColumns("*", ({ target, collection }) => {
+      seen.push({ target, collection, by: "provider" });
+      return collection ? [{ name: "design", header: "Design" }] : [];
+    });
+    transformColumns("*", (columns, { target, collection }) => {
+      seen.push({ target, collection, by: "transform" });
+      return columns;
+    });
+    const drawn = {};
+    expect(
+      resolvePluginColumns("posts", base, undefined, drawn, true).map(
+        c => c.name
+      )
+    ).toEqual(["title", "design"]);
+    expect(
+      resolvePluginColumns("media", base, undefined, {}, false).map(c => c.name)
+    ).toEqual(["title"]);
+    // A list that does not say is told nothing, as before the flag.
+    resolvePluginColumns("legacy", base, undefined, {});
+    expect(seen).toEqual([
+      { target: "posts", collection: true, by: "provider" },
+      { target: "posts", collection: true, by: "transform" },
+      { target: "media", collection: false, by: "provider" },
+      { target: "media", collection: false, by: "transform" },
+      { target: "legacy", collection: undefined, by: "provider" },
+      { target: "legacy", collection: undefined, by: "transform" },
+    ]);
+    // One pass keeps a separate answer for each kind of list it is asked
+    // about, so a list drawn with the flag never reads one given without it.
+    seen.length = 0;
+    expect(
+      resolvePluginColumns("posts", base, undefined, drawn).map(c => c.name)
+    ).toEqual(["title"]);
+    expect(seen[0]).toEqual({
+      target: "posts",
+      collection: undefined,
+      by: "provider",
+    });
+    expect(pluginColumnsDeciding("posts", undefined, drawn, true)).toBe(false);
+  });
+
   it("is deciding nothing where no provider says so, or one throws", () => {
     registerColumns("*", () => {
       throw new Error("broken provider");

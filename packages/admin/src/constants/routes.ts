@@ -19,6 +19,8 @@ export const ROUTES = {
   USERS_EDIT: "/admin/users/edit/[id]",
   /** The signed-in person's own account page. */
   ACCOUNT: "/admin/account",
+  /** The signed-in person's own Inbox: every item, paged and filtered. */
+  INBOX: "/admin/inbox",
 
   // Where a person approves a command line's sign-in (experimental): from the
   // browser `nextly login` opens, and by the code `nextly login --device` shows.
@@ -30,6 +32,11 @@ export const ROUTES = {
 
   // Translations
   TRANSLATIONS: "/admin/translations",
+  // One document in one language: an entry by its id, or a Single. Outside
+  // /admin/collections and /admin/singles, whose third segment is a plugin's
+  // document view.
+  TRANSLATION_ENTRY: "/admin/translations/collections/[slug]/[id]",
+  TRANSLATION_SINGLE: "/admin/translations/singles/[slug]",
 
   // Content releases: a batch of documents that goes live at one instant.
   // Top-level rather than nested under a collection, because a release spans
@@ -56,6 +63,9 @@ export const ROUTES = {
   BUILDER_FIELD_GROUPS: "/admin/builder/field-groups",
   BUILDER_FIELD_GROUPS_NEW: "/admin/builder/field-groups/new",
   BUILDER_FIELD_GROUPS_EDIT: "/admin/builder/field-groups/[slug]",
+  // The schema-change history. The Builders panel links to it only once a
+  // page is registered here.
+  BUILDER_SCHEMA_CHANGES: "/admin/builder/schema-changes",
 
   // The Content overview: every collection and Single the reader may open, in
   // two tables. The rail's Content item and the Content panel's title lead
@@ -116,10 +126,15 @@ export const ROUTES = {
 
   // Settings routes
   SETTINGS: "/admin/settings",
-  // Users fields routes
-  USERS_FIELDS: "/admin/users/fields",
-  USERS_FIELDS_CREATE: "/admin/users/fields/create",
-  USERS_FIELDS_EDIT: "/admin/users/fields/edit/[id]",
+  // The user fields pages, under Builders beside the entities they sit with.
+  USERS_FIELDS: "/admin/builder/user-fields",
+  USERS_FIELDS_CREATE: "/admin/builder/user-fields/create",
+  USERS_FIELDS_EDIT: "/admin/builder/user-fields/edit/[id]",
+  // Where the user fields pages were, under Users: each redirects to its
+  // address under Builders, so old links and bookmarks still arrive.
+  USERS_FIELDS_LEGACY: "/admin/users/fields",
+  USERS_FIELDS_CREATE_LEGACY: "/admin/users/fields/create",
+  USERS_FIELDS_EDIT_LEGACY: "/admin/users/fields/edit/[id]",
   // The Email hub, a Settings destination: Messages (the hub's landing page),
   // Design, Sending and Activity, each a tab, with the editors under the tab
   // they belong to.
@@ -168,6 +183,9 @@ export const ROUTES = {
   // Languages: the languages content is written in, their order and the
   // default, changed here unless the configuration declares them.
   SETTINGS_LANGUAGES: "/admin/settings/languages",
+  // Activity log: every row of the activity and security records the reader
+  // may see, newest first, with its filters kept in the address.
+  SETTINGS_ACTIVITY_LOG: "/admin/settings/activity-log",
 
   // Plugin routes
   PLUGINS: "/admin/plugins",

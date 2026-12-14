@@ -82,15 +82,24 @@ vi.mock("@admin/hooks/useCanRequest", async importOriginal => ({
   ...(await importOriginal<typeof import("@admin/hooks/useCanRequest")>()),
   useCanRequest: () => true,
 }));
-vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
-  // A reader allowed everything, whose answer is in.
-  useCurrentUserPermissions: () => ({
-    hasPermission: () => true,
-    canAccessCollection: () => true,
-    content: { isPlaceholder: false, hasAnswer: true },
-    retry: vi.fn(),
-  }),
-}));
+vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => {
+  const real =
+    await importOriginal<
+      typeof import("@admin/hooks/useCurrentUserPermissions")
+    >();
+  // Everything, as the product derives it for a super-admin.
+  const capabilities = real.buildCapabilities([], true, undefined);
+  return {
+    // A reader allowed everything, whose answer is in.
+    useCurrentUserPermissions: () => ({
+      capabilities,
+      hasPermission: () => true,
+      canAccessCollection: () => true,
+      content: { isPlaceholder: false, hasAnswer: true },
+      retry: vi.fn(),
+    }),
+  };
+});
 vi.mock("@admin/hooks/useLocalization", () => ({
   useLocalization: () => ({
     enabled: false,
@@ -348,7 +357,7 @@ const SHOWN: Record<Kind, () => Promise<void>> = {
   rowAction: async () => {
     const user = userEvent.setup();
     await user.click(
-      screen.getAllByRole("button", { name: "Row actions" })[0]!
+      screen.getAllByRole("button", { name: /^Actions for / })[0]!
     );
     const menu = await screen.findByRole("menu");
     expect(

@@ -137,7 +137,7 @@ describe("FieldPicker", () => {
     ]);
     // Each type shows its plain name and its one-line description.
     const upload = screen.getByRole("option", { name: /Image or file/ });
-    expect(upload).toHaveTextContent("An uploaded file or image");
+    expect(upload).toHaveTextContent("From the media library");
     // The type id is what stored data uses; a person never reads it here.
     expect(upload.textContent).not.toMatch(/\bupload\b/);
   });

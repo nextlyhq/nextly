@@ -40,6 +40,8 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import { NextlyError } from "../../../errors/nextly-error";
 import { countNonEmpty, countRows } from "../pipeline/classifier/count-helpers";
 
+import { assertMayConsentToDataLoss } from "./data-loss-consent-check";
+
 /** The consent's command-line spelling, which a command naming the consent that would cover a change reads. */
 export const ACCEPT_DATA_LOSS_FLAG = "--accept-data-loss";
 
@@ -701,9 +703,28 @@ export type DataLossVerdict =
  * `flag` says whether the command takes `--accept-data-loss`, so the hint
  * names only a spelling that reaches it. `sourceOf` names the file a
  * deletion comes from, so one listing, and one question, can cover a run of
- * several files: each file is named above what it deletes.
+ * several files: each file is named above what it deletes. `deletesNow` is
+ * false for a run that writes the deletions into a file rather than making
+ * them; the run that makes them is judged again.
+ *
+ * Where the host holds who may consent (`assertMayConsentToDataLoss`), it is
+ * asked before a consent given by flag or variable is read, before deletions
+ * already agreed to at the terminal (`approved`: an answer at a prompt that
+ * deletes, such as "drop and add" or "delete rows") are honoured, and before a
+ * question is asked; a run with none of these honours no consent.
  */
-export async function judgeDataLoss(args: {
+export async function judgeDataLoss(
+  args: JudgeDataLossArgs
+): Promise<DataLossVerdict> {
+  if (args.deletions.length === 0) return { kind: "proceed" };
+  const consents =
+    args.consent.given !== null || (args.approved?.length ?? 0) > 0;
+  if (args.deletesNow !== false && consents) assertMayConsentToDataLoss();
+  return judgeDeletions(args);
+}
+
+/** What `judgeDataLoss` judges, and how it may ask. */
+interface JudgeDataLossArgs {
   deletions: readonly Deletion[];
   consent: DataLossConsent;
   interactive: boolean;
@@ -712,42 +733,22 @@ export async function judgeDataLoss(args: {
   flag?: boolean;
   approved?: readonly Deletion[];
   sourceOf?: (deletion: Deletion) => string | undefined;
-}): Promise<DataLossVerdict> {
+  deletesNow?: boolean;
+}
+
+/** `judgeDataLoss` for a run with something to delete, once it may consent to it. */
+async function judgeDeletions(
+  args: JudgeDataLossArgs
+): Promise<DataLossVerdict> {
   const { consent } = args;
-  if (args.deletions.length === 0) return { kind: "proceed" };
   // Listed, and refused, with each translations table beside the table it translates.
   const deletions = translationsBesideTheirTables(
     args.deletions,
     args.sourceOf
   );
-  const approved = new Set((args.approved ?? []).map(deletionKey));
-  // Agreeing to drop an entity's main table agrees to what that table owns,
-  // as a consent naming it covers it: the entity's other tables and its rows
-  // in shared tables.
-  const isApproved = (d: Deletion) =>
-    approved.has(deletionKey(d)) ||
-    (d.kind !== "unnamed" &&
-      d.owner !== undefined &&
-      approved.has(deletionKey({ kind: "table", table: d.owner })));
-  const uncovered = deletions.filter(
-    d => !consentCovers(consent, d) && !isApproved(d)
-  );
-  const lines = (list: readonly Deletion[]) => {
-    const out: string[] = [];
-    let heading: string | undefined;
-    for (const d of list) {
-      const source = args.sourceOf?.(d);
-      if (source === undefined) {
-        heading = undefined;
-        out.push(`  - ${describeDeletion(d)}`);
-        continue;
-      }
-      if (source !== heading) out.push(`  ${source}:`);
-      heading = source;
-      out.push(`    - ${describeDeletion(d)}`);
-    }
-    return out;
-  };
+  const uncovered = uncoveredOf(deletions, consent, args.approved);
+  const lines = (list: readonly Deletion[]) =>
+    deletionLines(list, args.sourceOf);
 
   if (uncovered.length === 0) {
     args.print(
@@ -775,13 +776,7 @@ export async function judgeDataLoss(args: {
   }
 
   if (args.interactive) {
-    args.print(
-      `This deletes ${plural(deletions.length, "item", "items")}, which cannot be undone:`
-    );
-    for (const line of lines(deletions)) args.print(line);
-    return (await args.ask("Delete this data?"))
-      ? { kind: "proceed" }
-      : { kind: "declined" };
+    return askToDelete(args, deletions.length, lines(deletions));
   }
 
   return {
@@ -793,6 +788,66 @@ export async function judgeDataLoss(args: {
       `${lines(uncovered).join("\n")}\n` +
       `Nothing was changed. To consent: ${consentHint(uncovered, consent, flag)}.`,
   };
+}
+
+/**
+ * The deletions of `deletions` neither `consent` covers nor `approved` holds. Agreeing to drop an
+ * entity's main table agrees to what that table owns, as a consent naming it covers it: the
+ * entity's other tables and its rows in shared tables.
+ */
+function uncoveredOf(
+  deletions: readonly Deletion[],
+  consent: DataLossConsent,
+  approvedDeletions: readonly Deletion[] | undefined
+): Deletion[] {
+  const approved = new Set((approvedDeletions ?? []).map(deletionKey));
+  const isApproved = (d: Deletion) =>
+    approved.has(deletionKey(d)) ||
+    (d.kind !== "unnamed" &&
+      d.owner !== undefined &&
+      approved.has(deletionKey({ kind: "table", table: d.owner })));
+  return deletions.filter(d => !consentCovers(consent, d) && !isApproved(d));
+}
+
+/** `list` as a listing prints it: each deletion, under the file it comes from where `sourceOf` names one. */
+function deletionLines(
+  list: readonly Deletion[],
+  sourceOf: ((deletion: Deletion) => string | undefined) | undefined
+): string[] {
+  const out: string[] = [];
+  let heading: string | undefined;
+  for (const d of list) {
+    const source = sourceOf?.(d);
+    if (source === undefined) {
+      heading = undefined;
+      out.push(`  - ${describeDeletion(d)}`);
+      continue;
+    }
+    if (source !== heading) out.push(`  ${source}:`);
+    heading = source;
+    out.push(`    - ${describeDeletion(d)}`);
+  }
+  return out;
+}
+
+/**
+ * Lists `listing`, the run's `count` deletions, at the terminal and asks whether to delete them,
+ * defaulting to no. A yes would consent, so whoever may not (`assertMayConsentToDataLoss`) is
+ * refused first.
+ */
+async function askToDelete(
+  args: JudgeDataLossArgs,
+  count: number,
+  listing: readonly string[]
+): Promise<DataLossVerdict> {
+  if (args.deletesNow !== false) assertMayConsentToDataLoss();
+  args.print(
+    `This deletes ${plural(count, "item", "items")}, which cannot be undone:`
+  );
+  for (const line of listing) args.print(line);
+  return (await args.ask("Delete this data?"))
+    ? { kind: "proceed" }
+    : { kind: "declined" };
 }
 
 /**

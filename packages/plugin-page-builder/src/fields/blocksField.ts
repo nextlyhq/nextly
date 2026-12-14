@@ -51,6 +51,7 @@ import {
 import { emptyBlockDocument } from "./blocks-document";
 import type { BlocksFieldOptions } from "./blocks-options";
 import { blocksOptionsOf, DEFAULT_ACCEPTED_KINDS } from "./blocks-options";
+import { BLOCKS_TYPE } from "./blocks-type";
 import { validateBlocksValue } from "./blocks-validator";
 import { newBreakpointIssues } from "./breakpoint-reference-judgement";
 import { newClassReferenceIssues } from "./class-reference-judgement";
@@ -104,8 +105,8 @@ const STORED_MAY_HOLD: ReadonlySet<string> = new Set<string>([
   ...Object.keys(CONDITION_ISSUE_CODES),
 ]);
 
-/** The field type id. Was a built-in token; now this plugin's to own. */
-export const BLOCKS_TYPE = "blocks";
+// The field type id, kept where the admin bundle can read it alone.
+export { BLOCKS_TYPE };
 
 /**
  * The control the entry form renders for a blocks field: a summary of the

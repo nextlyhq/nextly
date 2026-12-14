@@ -70,12 +70,18 @@ describe("releases namespace access defaults", () => {
     );
   });
 
-  it("stays trusted when the instance says nothing", async () => {
-    // The control on the case above: the default is still trusted, so the fix
-    // cannot be "always enforce", which would break every in-process caller.
-    const releases = createReleasesNamespace(instance({}));
-    await releases.find();
-    expect(service.find).toHaveBeenCalledWith(
+  it("is checked when the instance says nothing, and trusted only when it says true", async () => {
+    // Only `true` is trust: a default left out, or forwarded as undefined,
+    // is checked.
+    await createReleasesNamespace(instance({})).find();
+    expect(service.find).toHaveBeenLastCalledWith(
+      {},
+      expect.objectContaining({ userId: null, overrideAccess: false })
+    );
+    // The control on both cases above: an instance that asks for trust is
+    // trusted, so the fix cannot be "always enforce".
+    await createReleasesNamespace(instance({ overrideAccess: true })).find();
+    expect(service.find).toHaveBeenLastCalledWith(
       {},
       expect.objectContaining({ userId: null, overrideAccess: true })
     );
@@ -296,7 +302,9 @@ describe("renaming and deleting through the namespace", () => {
   it("leaves out a field the call did not name, rather than clearing it", async () => {
     // `description: undefined` in the change would be a different request
     // from no description at all; a title-only rename keeps the description.
-    const releases = createReleasesNamespace(instance({}));
+    const releases = createReleasesNamespace(
+      instance({ overrideAccess: true })
+    );
     await releases.update({ id: "r1", title: "Renamed" });
     expect(service.update).toHaveBeenCalledWith(
       "r1",

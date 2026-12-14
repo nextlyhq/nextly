@@ -5,7 +5,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  actorPhraseParts,
   actorSubject,
+  agentDoorWord,
   attributedActorName,
 } from "../history-story-attribution";
 
@@ -49,16 +51,16 @@ describe("who acted, with who stood behind them", () => {
     );
   });
 
-  it("says the person worked from the command line, with any agent named", () => {
+  it("says the person worked on their own machine, with any agent named", () => {
     expect(attributedActorName("Sara Malik", { door: "local" })).toBe(
-      "Sara Malik, from the command line"
+      "Sara Malik, on their own machine"
     );
     expect(
       attributedActorName("Sara Malik", {
         agentName: "Claude Code",
         door: "local",
       })
-    ).toBe("Claude Code, for Sara Malik, from the command line");
+    ).toBe("Claude Code, for Sara Malik, on their own machine");
   });
 
   it("names a deployment by its host and short commit, in place of the actor", () => {
@@ -168,7 +170,7 @@ describe("an actor as a sentence's subject", () => {
       })
     ).toBe("Claude Code, for Ana, approved on phone,");
     expect(actorSubject("Ana", { door: "local" })).toBe(
-      "Ana, from the command line,"
+      "Ana, on their own machine,"
     );
   });
 
@@ -182,5 +184,84 @@ describe("an actor as a sentence's subject", () => {
         deploymentCommit: "3f2a1c9",
       })
     ).toBe("Deployment (Vercel build, commit 3f2a1c9)");
+  });
+});
+
+describe("the phrase in parts, for a row that shows them apart", () => {
+  const agentOnPhone = {
+    agentName: "Claude Code",
+    door: "local",
+    approvedVia: "phone",
+  };
+  const deploymentInAdmin = {
+    door: "deploy",
+    deploymentHost: "Vercel build",
+    deploymentCommit: "3f2a1c9d8e7b",
+    approvedVia: "admin",
+    approvalDecision: "refused",
+  };
+
+  it("leads with the agent, then who it acted for, where it ran and the approval", () => {
+    expect(actorPhraseParts("Ana", agentOnPhone)).toEqual({
+      lead: "Claude Code",
+      clauses: ["for Ana", "on their own machine", "approved on phone"],
+    });
+    expect(
+      actorPhraseParts("Ana", { agentName: "Claude Code", actorIsKey: true })
+    ).toEqual({ lead: "Claude Code", clauses: ["with Ana"] });
+  });
+
+  it("leads with the person alone when no agent acted, their own commas included", () => {
+    expect(actorPhraseParts("Malik, Sara", {})).toEqual({
+      lead: "Malik, Sara",
+      clauses: [],
+    });
+  });
+
+  it("leads with a deployment in the actor's place, then the decision", () => {
+    expect(actorPhraseParts("Ana", deploymentInAdmin)).toEqual({
+      lead: "Deployment (Vercel build, commit 3f2a1c9)",
+      clauses: ["refused in the admin"],
+    });
+  });
+});
+
+describe("the door an agent came through, in words", () => {
+  it("names each door an agent's row records, in the words a row's quiet line says", () => {
+    expect(agentDoorWord("command")).toBe("Command line");
+    expect(agentDoorWord("chat-app")).toBe("AI app");
+    expect(agentDoorWord("rest-key")).toBe("API key");
+  });
+
+  it("says nothing for a door the phrase already says, or that is not an agent's", () => {
+    // "on their own machine" is the phrase's own clause; a deploy row is a deployment's.
+    expect(agentDoorWord("local")).toBeUndefined();
+    expect(agentDoorWord("deploy")).toBeUndefined();
+    expect(agentDoorWord(null)).toBeUndefined();
+    expect(agentDoorWord(undefined)).toBeUndefined();
+  });
+
+  it("never prints a door's code, nor reads a word off the object's prototype", () => {
+    for (const door of ["fax", "toString", "constructor", "__proto__"]) {
+      expect(agentDoorWord(door)).toBeUndefined();
+    }
+  });
+
+  it("leaves the history's phrase as it was: the door word is the card's, beside it", () => {
+    // The entry history says the whole phrase; a door with a word adds nothing to it.
+    for (const door of ["command", "chat-app", "rest-key"]) {
+      const attribution = {
+        agentName: "Claude Code",
+        door,
+        approvedVia: "phone",
+      };
+      expect(attributedActorName("Sara Malik", attribution)).toBe(
+        "Claude Code, for Sara Malik, approved on phone"
+      );
+      expect(actorPhraseParts("Sara Malik", attribution)).toEqual({
+        lead: "Claude Code",
+        clauses: ["for Sara Malik", "approved on phone"],
+      });
+    }
   });
 });

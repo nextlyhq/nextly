@@ -28,9 +28,9 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import { ComponentsPanel } from "./components-panel";
-import { labelNotInName } from "../../label-in-name.fixture";
+import { labelNotInName } from "../../shared/label-in-name.fixture";
 import { EditorRail } from "../../shell/editor-rail";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { InsertPanel } from "../add/insert-panel";
 import { EMPTY_SELECTION } from "../../canvas/selection";
 import type { LeftPanel } from "../../shell-state";
@@ -398,7 +398,8 @@ describe("placing a component from the panel", () => {
         componentDefinitions={lookupFor(PROMO, BAND)}
       />
     );
-    fireEvent.click(screen.getByRole("option", { name: "Promo card" }));
+    // Add's tile is named with the Linked mark it draws.
+    fireEvent.click(screen.getByRole("option", { name: "Promo card, Linked" }));
 
     const opOf = (editor: typeof fromAdd) => {
       const op = editor.apply.mock.calls[0][0] as {
@@ -547,10 +548,13 @@ describe("dragging a component onto the canvas", () => {
       />
     );
 
-    fireEvent.pointerDown(screen.getByRole("option", { name: "Promo card" }), {
-      button: 0,
-      pointerId: 1,
-    });
+    fireEvent.pointerDown(
+      screen.getByRole("option", { name: "Promo card, Linked" }),
+      {
+        button: 0,
+        pointerId: 1,
+      }
+    );
 
     expect(beginInsertDrag).toHaveBeenCalledTimes(1);
     const entry = beginInsertDrag.mock.calls[0][1];

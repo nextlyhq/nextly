@@ -19,6 +19,7 @@ import { and, eq, inArray } from "drizzle-orm";
 // these aliases when this module loads in certain test orders
 // (e.g. first dispatcher-touched module in the run). Relative paths
 // are deterministic.
+import { lookupFailureThrows } from "../../auth/access/lookup-failures";
 import {
   answersHoldUntil,
   forgetRequestAccess,
@@ -804,7 +805,7 @@ export async function hasPermission(
     // grants are read once. A failure fails closed here, so a denial caused
     // by a failed read is not the answer for the request.
     return await heldThisRequest(userId, action, resource);
-  } catch {
+  } catch (error) {
     getAuthLogger()?.log?.("error", {
       category: "auth",
       op: "error",
@@ -812,6 +813,9 @@ export async function hasPermission(
       action,
       resource,
     });
+    // Inside `withLookupsThatFail`, a check that could not be read goes
+    // unanswered rather than refused, for a reader that says so.
+    if (lookupFailureThrows("grants")) throw error;
     return false;
   }
 }
@@ -883,10 +887,12 @@ export async function hasAnyPermission(
   if (!userId || !Array.isArray(checks) || checks.length === 0) return false;
   // Any one will do. A check that could not be answered refuses only itself,
   // and the next is still asked.
+  let unanswered: { error: unknown } | undefined;
   for (const { action, resource } of checks) {
     try {
       if (await heldThisRequest(userId, action, resource)) return true;
-    } catch {
+    } catch (error) {
+      unanswered ??= { error };
       getAuthLogger()?.log?.("error", {
         category: "auth",
         op: "error",
@@ -896,6 +902,9 @@ export async function hasAnyPermission(
       });
     }
   }
+  // Inside `withLookupsThatFail`, none held and one that could not be read
+  // leaves the question unanswered rather than refused.
+  if (unanswered && lookupFailureThrows("grants")) throw unanswered.error;
   return false;
 }
 
@@ -1452,6 +1461,9 @@ export async function isSuperAdmin(
         userId,
         error: String(error),
       });
+      // Inside `withLookupsThatFail`, roles that could not be read leave the
+      // check unanswered rather than answered "not a super-admin".
+      if (lookupFailureThrows("roles")) throw error;
       return false; // fail-closed
     }
   }

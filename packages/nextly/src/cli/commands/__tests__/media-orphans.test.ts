@@ -110,12 +110,38 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-async function onLocalDisk(): Promise<Layout> {
+/** The names a layout's thumbnails are stored under. */
+interface ThumbnailNames {
+  referenced: string;
+  orphan: string;
+  recent: string;
+  elsewhere: string;
+}
+
+/** The 480 px thumbnail's names, `thumb_<name>`. */
+const THUMBNAILS: ThumbnailNames = {
+  referenced: "thumb_a.png",
+  orphan: "thumb_b.png",
+  recent: "thumb_c.png",
+  elsewhere: "thumb_d.png",
+};
+
+/** The admin thumbnails' names, `thumb_<square>_<stem>.webp`. */
+const ADMIN_THUMBNAILS: ThumbnailNames = {
+  referenced: "thumb_320_a.webp",
+  orphan: "thumb_96_b.webp",
+  recent: "thumb_96_c.webp",
+  elsewhere: "thumb_320_d.webp",
+};
+
+async function onLocalDisk(
+  names: ThumbnailNames = THUMBNAILS
+): Promise<Layout> {
   const files = {
-    referenced: key("thumb_a.png", "media/"),
-    orphan: key("thumb_b.png", "media/"),
-    recent: key("thumb_c.png", "media/"),
-    elsewhere: key("thumb_d.png", "docs/"),
+    referenced: key(names.referenced, "media/"),
+    orphan: key(names.orphan, "media/"),
+    recent: key(names.recent, "media/"),
+    elsewhere: key(names.elsewhere, "docs/"),
     ordinary: key("photo.png", "media/"),
   };
   for (const [which, file] of Object.entries(files)) {
@@ -143,37 +169,44 @@ async function onLocalDisk(): Promise<Layout> {
   return { storage, stored, ...files };
 }
 
-function inBucket(scheme: "s3" | "vercel-blob" | "uploadthing"): Layout {
+function inBucket(
+  scheme: "s3" | "vercel-blob" | "uploadthing",
+  names: ThumbnailNames = THUMBNAILS
+): Layout {
   const bucket = new Bucket(scheme);
   const at = (path: string, lastModified: Date, name?: string) => {
     bucket.put({ path, lastModified, ...(name ? { name } : {}) });
     return path;
   };
   const blob = (name: string, folder = "") =>
-    `https://abc123.public.blob.vercel-storage.com/${folder}${name.replace(".png", `-${randomUUID().slice(0, 8)}.png`)}`;
+    `https://abc123.public.blob.vercel-storage.com/${folder}${name.replace(/(\.\w+)$/, `-${randomUUID().slice(0, 8)}$1`)}`;
   const files =
     scheme === "s3"
       ? {
-          referenced: at(key("thumb_a.png", "media/"), TWO_HOURS_AGO),
-          orphan: at(key("thumb_b.png", "media/"), TWO_HOURS_AGO),
-          recent: at(key("thumb_c.png", "media/"), A_MINUTE_AGO),
-          elsewhere: at(key("thumb_d.png", "docs/"), TWO_HOURS_AGO),
+          referenced: at(key(names.referenced, "media/"), TWO_HOURS_AGO),
+          orphan: at(key(names.orphan, "media/"), TWO_HOURS_AGO),
+          recent: at(key(names.recent, "media/"), A_MINUTE_AGO),
+          elsewhere: at(key(names.elsewhere, "docs/"), TWO_HOURS_AGO),
           ordinary: at(key("photo.png", "media/"), TWO_HOURS_AGO),
         }
       : scheme === "vercel-blob"
         ? {
-            referenced: at(blob("thumb_a.png", "media/"), TWO_HOURS_AGO),
-            orphan: at(blob("thumb_b.png", "media/"), TWO_HOURS_AGO),
-            recent: at(blob("thumb_c.png", "media/"), A_MINUTE_AGO),
-            elsewhere: at(blob("thumb_d.png", "docs/"), TWO_HOURS_AGO),
+            referenced: at(blob(names.referenced, "media/"), TWO_HOURS_AGO),
+            orphan: at(blob(names.orphan, "media/"), TWO_HOURS_AGO),
+            recent: at(blob(names.recent, "media/"), A_MINUTE_AGO),
+            elsewhere: at(blob(names.elsewhere, "docs/"), TWO_HOURS_AGO),
             ordinary: at(blob("photo.png", "media/"), TWO_HOURS_AGO),
           }
         : {
             // UploadThing keeps no folders and its keys carry no name.
-            referenced: at(randomUUID(), TWO_HOURS_AGO, "thumb_a.png"),
-            orphan: at(randomUUID(), TWO_HOURS_AGO, "thumb_b.png"),
-            recent: at(randomUUID(), A_MINUTE_AGO, "thumb_c.png"),
-            elsewhere: at(randomUUID(), TWO_HOURS_AGO, "docs-thumb_d.png"),
+            referenced: at(randomUUID(), TWO_HOURS_AGO, names.referenced),
+            orphan: at(randomUUID(), TWO_HOURS_AGO, names.orphan),
+            recent: at(randomUUID(), A_MINUTE_AGO, names.recent),
+            elsewhere: at(
+              randomUUID(),
+              TWO_HOURS_AGO,
+              `docs-${names.elsewhere}`
+            ),
             ordinary: at(randomUUID(), TWO_HOURS_AGO, "photo.png"),
           };
   return {
@@ -774,6 +807,59 @@ describe("nextly media orphans", () => {
 // Media's place is its own when it has a prefix and no other collection on
 // the same storage has the same one: then another collection's files are
 // never there.
+// The admin thumbnails are stored under names of the thumbnail form with
+// their square in it, so the search treats them exactly as it treats the
+// 480 px thumbnail: one no item refers to is listed and, with --apply,
+// removed; one an item refers to, a recent one, one outside media's place
+// and an ordinary file are left.
+describe("nextly media orphans, for admin thumbnails", () => {
+  const adminLayouts: Array<[string, () => Promise<Layout> | Layout]> = [
+    ["local disk", () => onLocalDisk(ADMIN_THUMBNAILS)],
+    ["s3", () => inBucket("s3", ADMIN_THUMBNAILS)],
+    ["vercel-blob", () => inBucket("vercel-blob", ADMIN_THUMBNAILS)],
+    ["uploadthing", () => inBucket("uploadthing", ADMIN_THUMBNAILS)],
+  ];
+
+  it.each(adminLayouts)(
+    "lists only the left-behind admin thumbnail on %s, and changes nothing",
+    async (_label, make) => {
+      const layout = await make();
+      const before = await layout.stored();
+
+      const { code, said } = await run(layout, false);
+
+      expect(code).toBe(0);
+      expect(said).toContain(layout.orphan);
+      for (const other of [
+        layout.referenced,
+        layout.recent,
+        layout.elsewhere,
+        layout.ordinary,
+      ]) {
+        expect(said).not.toContain(other);
+      }
+      expect(await layout.stored()).toEqual(before);
+    }
+  );
+
+  it.each(adminLayouts.filter(([label]) => label !== "uploadthing"))(
+    "removes only the left-behind admin thumbnail on %s with --apply, keeping the referenced one",
+    async (_label, make) => {
+      const layout = await make();
+      const before = await layout.stored();
+
+      const { code, said } = await run(layout, true);
+
+      expect(code).toBe(0);
+      expect(said).toContain(`Removed ${layout.orphan}`);
+      expect(await layout.stored()).toEqual(
+        before.filter(file => file !== layout.orphan)
+      );
+      expect(await layout.stored()).toContain(layout.referenced);
+    }
+  );
+});
+
 describe("mediaPlaceIsExclusive", () => {
   it.each([
     ["media", [], true],
@@ -830,6 +916,9 @@ describe("referencedStoredPaths", () => {
       duration: null,
       url: `/uploads/2026/10/a${i}-thumb_p.png`,
       thumbnailUrl: `/uploads/2026/10/b${i}-thumb_p.png`,
+      // The admin thumbnails, recorded by URL alone as the 480 px one is.
+      thumbnail96Url: `/uploads/2026/10/d${i}-thumb_96_p.webp`,
+      thumbnail320Url: `/uploads/2026/10/e${i}-thumb_320_p.webp`,
       // As the column holds it: JSON text.
       sizes: JSON.stringify({
         small: {
@@ -855,7 +944,7 @@ describe("referencedStoredPaths", () => {
     return db;
   }
 
-  it("names each item's original, upload-time thumbnail and sizes, on every page", async () => {
+  it("names each item's original, upload-time thumbnails and sizes, on every page", async () => {
     const { referencedStoredPaths } = await import("../media");
     const db = await mediaTable();
     const { paths: referenced, unlocated } = await referencedStoredPaths(
@@ -863,10 +952,12 @@ describe("referencedStoredPaths", () => {
     );
 
     expect(unlocated).toEqual([]);
-    expect(referenced.size).toBe(501 * 3);
+    expect(referenced.size).toBe(501 * 5);
     for (const i of [0, 500]) {
       expect(referenced).toContain(`2026/10/a${i}-thumb_p.png`);
       expect(referenced).toContain(`2026/10/b${i}-thumb_p.png`);
+      expect(referenced).toContain(`2026/10/d${i}-thumb_96_p.webp`);
+      expect(referenced).toContain(`2026/10/e${i}-thumb_320_p.webp`);
       expect(referenced).toContain(`2026/10/c${i}-thumb_p-small.webp`);
     }
   });
@@ -885,7 +976,7 @@ describe("referencedStoredPaths", () => {
     );
 
     expect(unlocated).toEqual([elsewhere]);
-    expect(paths.size).toBe(501 * 3 - 1);
+    expect(paths.size).toBe(501 * 5 - 1);
   });
 
   // The check before each batch of removals: an item that comes to have a

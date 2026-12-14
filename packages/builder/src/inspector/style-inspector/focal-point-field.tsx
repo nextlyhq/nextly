@@ -17,7 +17,7 @@ import { Input } from "@nextlyhq/ui";
 import { MoreHorizontal } from "lucide-react";
 import * as React from "react";
 
-import { radioGroupStep } from "../../roving-radios";
+import { radioGroupStep } from "../../shared/roving-radios";
 import { commitOnEnter } from "../commit-on-enter";
 import { CssHint, OptionWrites, useFieldDescription } from "../css-hint";
 

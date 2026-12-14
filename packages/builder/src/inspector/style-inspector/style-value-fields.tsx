@@ -33,9 +33,7 @@ import {
 import * as React from "react";
 
 import { useCanvasTokenMode } from "../../canvas/prefers-dark";
-import { STYLE_FOLD_WORDS } from "../../editor-words";
-import { typedStyleText } from "../../live-draft";
-import { useLiveGesture } from "../../live-gesture";
+import { STYLE_FOLD_WORDS } from "../../glossary/editor-words";
 import {
   focusVariableAfterPick,
   pickedVariable,
@@ -43,6 +41,8 @@ import {
   VariableChoice,
   VariableSelectItems,
 } from "../../panels/design/variable-choice";
+import { useLiveGesture } from "../../shared/live-gesture";
+import { typedStyleText } from "../../store/live-draft";
 import { foldedLeaf, type SiteVariable } from "../../styles/style-colour";
 import type { StyleControl } from "../../styles/style-controls";
 import {

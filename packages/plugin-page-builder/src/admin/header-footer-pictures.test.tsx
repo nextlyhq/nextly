@@ -72,7 +72,7 @@ vi.mock("./site-style-client", () => ({
 }));
 
 // Media and icons resolved through the admin's reads elsewhere: none here.
-vi.mock("./editor/canvas-page-context", () => ({
+vi.mock("./editor/canvas/canvas-page-context", () => ({
   usePictureContext: () => undefined,
 }));
 

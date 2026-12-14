@@ -46,7 +46,7 @@ import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 
 import { BlockToolbar } from "./block-toolbar";
 import { Canvas } from "./canvas";
-import { useEditorState, type EditorState } from "../editor-state";
+import { useEditorState, type EditorState } from "../store/editor-state";
 import { HoveredBlockProvider, useHoveredBlockSetter } from "./hovered-block";
 import { BlockKeyboardActions } from "../shell/keyboard-actions";
 import {

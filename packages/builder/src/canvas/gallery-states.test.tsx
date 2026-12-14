@@ -42,7 +42,7 @@ import type {
   MediaPickerProps,
   PickedMedia,
 } from "../inspector/content/content-services";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { BUILDER_CHROME_CLASS, CANVAS_ROOT_CLASS } from "../shell-state";
 
 import { EmptyContainerAppenders } from "./empty-container-appender";

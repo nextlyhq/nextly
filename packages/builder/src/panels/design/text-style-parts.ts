@@ -19,7 +19,7 @@ import {
   type StyleValue,
 } from "@nextlyhq/blocks-engine";
 
-import { TEXT_STYLE_EDITOR_WORDS } from "../../editor-words";
+import { TEXT_STYLE_EDITOR_WORDS } from "../../glossary/editor-words";
 import { deviceOptions } from "../../shell/breakpoint-switcher";
 import { BASE_DEVICE_LABEL } from "../../styles/breakpoints";
 

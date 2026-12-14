@@ -74,7 +74,7 @@ describe("the details panel", () => {
     // The whole image, not the square thumbnail.
     expect(
       within(panel).getByRole("img", { name: "Coastline at dusk" })
-    ).toHaveAttribute("src", "/uploads/coast.jpg");
+    ).toHaveAttribute("src", "/admin/api/media/file/uploads/coast.jpg");
     expect(within(panel).getByLabelText(/Alt text/)).toHaveValue(
       "Coastline at dusk"
     );

@@ -14,6 +14,7 @@
  *
  * @module default-layout/starter-seed
  */
+import type { LIST_ISSUE_CODES } from "@nextlyhq/blocks-engine";
 import { NextlyError } from "@nextlyhq/plugin-sdk";
 
 import { starterSlug, starterTitle, type StarterArea } from "./seed-names";
@@ -56,22 +57,69 @@ export interface StarterSeedDeps {
 }
 
 /**
- * Create the starter header and then the footer, answering what to record.
- * A failure after the header was created removes it before rethrowing, so
+ * Create the starter footer and then the header, answering what to record.
+ * A failure after the footer was created removes it before rethrowing, so
  * a failed call leaves no component behind.
+ *
+ * The footer first, as the one the site may refuse: a seed refused before
+ * anything is created writes nothing, where one refused after a component
+ * was made would write that component and its removal at every start that
+ * tries again.
  */
 export async function createStarterComponents(
   deps: StarterSeedDeps
 ): Promise<StarterComponents> {
   const taken = await takenNames(deps.nextly, deps.starter.components);
   const pages = await starterHeaderPageIds(deps.nextly, deps.pagesSlug);
-  const header = await createStarterComponent(deps, "header", taken, pages);
+  const footer = await createStarterFooter(deps, taken, pages);
   try {
-    const footer = await createStarterComponent(deps, "footer", taken, pages);
+    const header = await createStarterComponent(deps, "header", taken, pages);
     return { header, footer };
   } catch (error) {
-    await removeStarterComponents(deps, [header.id]);
+    await removeStarterComponents(deps, [footer.id]);
     throw error;
+  }
+}
+
+/** The refusal of a list that names a field visitors may not see. */
+const LIST_FIELD_PROTECTED: keyof typeof LIST_ISSUE_CODES =
+  "list-field-protected";
+
+/**
+ * Whether `error` refuses a document because a list in it names a field
+ * visitors may not see: the components store's own judgement, read from the
+ * refusal rather than made again here.
+ */
+function refusesHiddenListField(error: unknown): boolean {
+  if (!NextlyError.isValidation(error)) return false;
+  const listed = (error.publicData as { errors?: unknown } | undefined)?.errors;
+  return (
+    Array.isArray(listed) &&
+    listed.some(
+      issue =>
+        (issue as { code?: unknown } | null)?.code === LIST_FIELD_PROTECTED
+    )
+  );
+}
+
+/**
+ * The starter footer: as designed, or, where the site refuses its Pages
+ * column's list because visitors may not read the pages collection, without
+ * that column. Such a list would show visitors nothing, and the refusal is
+ * made before anything is written, so the second try is the only write.
+ */
+async function createStarterFooter(
+  deps: StarterSeedDeps,
+  taken: { titles: Set<string>; slugs: Set<string> },
+  pageIds: readonly string[]
+): Promise<{ id: string; fingerprint: string }> {
+  try {
+    return await createStarterComponent(deps, "footer", taken, pageIds);
+  } catch (error) {
+    if (!refusesHiddenListField(error)) throw error;
+    return createStarterComponent(deps, "footer", taken, pageIds, {
+      withPagesColumn: false,
+    });
   }
 }
 
@@ -129,9 +177,10 @@ async function createStarterComponent(
   deps: StarterSeedDeps,
   area: StarterArea,
   taken: { titles: Set<string>; slugs: Set<string> },
-  pageIds: readonly string[]
+  pageIds: readonly string[],
+  options: Parameters<typeof starterDocument>[3] = {}
 ): Promise<{ id: string; fingerprint: string }> {
-  const content = starterDocument(area, deps.pagesSlug, pageIds);
+  const content = starterDocument(area, deps.pagesSlug, pageIds, options);
   const title = starterTitle(area, taken.titles);
   for (let attempt = 1; ; attempt += 1) {
     const slug = starterSlug(area, taken.slugs);

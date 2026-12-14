@@ -22,6 +22,7 @@ import type React from "react";
 import { Suspense, useState } from "react";
 
 import { X } from "@admin/components/icons";
+import { adminMediaSrc } from "@admin/lib/media-utils";
 import { cn } from "@admin/lib/utils";
 
 // ============================================================
@@ -86,7 +87,7 @@ function GalleryComponent({ images, columns, caption }: GalleryComponentProps) {
             onClick={() => setLightboxIndex(index)}
           >
             <img
-              src={image.src}
+              src={adminMediaSrc(image.src)}
               alt={image.alt}
               title={image.title}
               className="w-full h-full object-cover"
@@ -137,7 +138,7 @@ function GalleryComponent({ images, columns, caption }: GalleryComponentProps) {
             )}
 
             <img
-              src={images[lightboxIndex].src}
+              src={adminMediaSrc(images[lightboxIndex].src)}
               alt={images[lightboxIndex].alt}
               title={images[lightboxIndex].title}
               className="max-w-full max-h-[85vh] object-contain rounded-md"

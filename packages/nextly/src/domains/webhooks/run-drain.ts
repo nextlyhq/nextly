@@ -10,9 +10,15 @@
  * @module domains/webhooks/run-drain
  */
 
-import { deliverDueDeliveries, type DeliverDeps } from "./deliver";
+import {
+  deliverDueDeliveries,
+  holdWaitingDeliveries,
+  type DeliverDeps,
+  type DeliverResult,
+} from "./deliver";
 import { fanOutDueEvents, type FanOutDeps } from "./fan-out";
 import { pruneAuditDataSafely } from "../audit/prune";
+import type { HeldGate } from "../environments/held/gate";
 import { pruneEmailDataSafely } from "../email/prune";
 import {
   activeEmailRetention,
@@ -43,7 +49,11 @@ import {
   pruneContentEventsSafely,
   type ContentEventsPruneDb,
 } from "../content-events/prune";
-import { pruneNoticesSafely } from "../notices/prune";
+import {
+  NOTICES_MAX_BATCHES_PER_RUN,
+  NOTICES_PRUNE_INTERVAL_MS,
+  pruneNoticesSafely,
+} from "../notices/prune";
 import { warnQuietly } from "../../domains/retention/safe-log";
 import {
   ONE_TIME_SECRETS_SWEEP_INTERVAL_MS,
@@ -71,12 +81,29 @@ import {
 /** Batches of the ledger's prune one drain runs, so its turn stays short. */
 const DRAIN_LEDGER_PRUNE_BATCHES = 5;
 
+/** What a held site's round attempts: nothing. */
+const NOTHING_DELIVERED: DeliverResult = Object.freeze({
+  attempted: 0,
+  delivered: 0,
+  retried: 0,
+  failed: 0,
+  abandoned: 0,
+});
+
 /** Hard cap on rounds so a persistently-retrying backlog can't loop unbounded. */
 const DEFAULT_MAX_ROUNDS = 100;
 
 export interface RunDrainDeps {
   fanOut: FanOutDeps;
   deliver: DeliverDeps;
+  /**
+   * Whether the site is held, asked before anything is drained. A held site
+   * sends nothing: on a copy of a database it fans out as usual and holds
+   * every delivery waiting; on the stamped database itself it drains nothing,
+   * leaving the rows to the site that stamped it. The site's own drain always
+   * passes it; a test that leaves it out drains as a site that is not held.
+   */
+  held?: HeldGate;
   /** Max fan-out/deliver rounds before returning. Defaults to 100. */
   maxRounds?: number;
   /**
@@ -144,6 +171,12 @@ export interface RunDrainDeps {
      * entries for, for the secrets sweep's reason.
      */
     cacheTagExpiries?: boolean;
+    /**
+     * Prune Inbox items past the Inbox's own fixed windows, for the secrets
+     * sweep's reason: an install that goes quiet makes no write that offers
+     * the pass.
+     */
+    notices?: boolean;
     // The content-events sweep deletes each batch in a transaction of its own.
     prune: PruneDeps & {
       adapter: ContentEventsPruneDb & TagExpiryLedgerAdapter;
@@ -185,7 +218,7 @@ export interface RunDrainResult {
     previewLinks: number;
     /** Cache tag expiries past the ledger's age removed on this call. */
     cacheTagExpiries: number;
-    /** Notices past the activity log's window removed on this call. */
+    /** Notices past the Inbox's windows removed on this call. */
     notices: number;
     /**
      * Content events of subjects deleted more than the activity log's window
@@ -283,11 +316,20 @@ export async function runDrain(deps: RunDrainDeps): Promise<RunDrainResult> {
     },
   };
 
+  // Asked once, before the first round: the answer is the site's for as long
+  // as it runs.
+  const mode = await deps.held?.now();
+  if (mode?.held === true && !mode.holdsWaiting) return result;
+  const held = mode?.held === true;
+
   for (let round = 0; round < maxRounds; round += 1) {
     const fan = await fanOutDueEvents(deps.fanOut);
-    const del = await deliverDueDeliveries(
-      deadline ? { ...deps.deliver, deadline } : deps.deliver
-    );
+    // A held site attempts nothing: what fan-out made waits, held below.
+    const del = held
+      ? NOTHING_DELIVERED
+      : await deliverDueDeliveries(
+          deadline ? { ...deps.deliver, deadline } : deps.deliver
+        );
 
     result.rounds += 1;
     result.eventsProcessed += fan.eventsProcessed;
@@ -304,6 +346,10 @@ export async function runDrain(deps: RunDrainDeps): Promise<RunDrainResult> {
     // Budget spent → stop before starting a new round; the next tick continues.
     if (deadline && now() >= deadline) break;
   }
+
+  // Every delivery waiting on a held copy is held, the ones fan-out just made
+  // among them, so none goes out and each is counted as waiting.
+  if (held) await holdWaitingDeliveries(deps.deliver.db, now());
 
   // After the queue is quiet, not between rounds: pruning mid-drain would race
   // the deliveries this very call is still working through. Failure is
@@ -448,27 +494,29 @@ export async function runDrain(deps: RunDrainDeps): Promise<RunDrainResult> {
         heldTurns.add(CACHE_TAG_EXPIRIES_RETENTION_DRAIN_GATE_KEY);
       }
 
-      // Notices keep the activity log's window, so they ride its policy, on a
-      // drain marker of their own.
-      const noticesMaxAgeMs =
-        auditPolicy !== undefined && auditPolicy.activityMaxAgeMs !== false
-          ? auditPolicy.activityMaxAgeMs
-          : undefined;
+      // Notices keep the Inbox's own fixed windows, whatever the activity
+      // log's policy says, on a drain marker of their own.
       const noticesTurn =
-        noticesMaxAgeMs !== undefined && !deadlineSpent()
+        retention.notices === true && !deadlineSpent()
           ? await claimRetentionPass(
               retention.gate,
               NOTICES_RETENTION_DRAIN_GATE_KEY,
-              auditPolicy!.intervalMs
+              NOTICES_PRUNE_INTERVAL_MS
             )
           : false;
+
+      // The activity log's window, for deleted subjects' content events.
+      const activityMaxAgeMs =
+        auditPolicy !== undefined && auditPolicy.activityMaxAgeMs !== false
+          ? auditPolicy.activityMaxAgeMs
+          : undefined;
       if (noticesTurn) heldTurns.add(NOTICES_RETENTION_DRAIN_GATE_KEY);
 
       // A deleted subject's content events keep the activity log's window
       // too, on a drain marker of their own: the drain is the one trigger
       // that keeps running after a site stops writing.
       const contentEventsTurn =
-        noticesMaxAgeMs !== undefined && !deadlineSpent()
+        activityMaxAgeMs !== undefined && !deadlineSpent()
           ? await claimRetentionPass(
               retention.gate,
               CONTENT_EVENTS_RETENTION_DRAIN_GATE_KEY,
@@ -642,7 +690,7 @@ export async function runDrain(deps: RunDrainDeps): Promise<RunDrainResult> {
       }
 
       // Notices, by batches like the delivery log, and only with time left.
-      if (noticesTurn && noticesMaxAgeMs !== undefined) {
+      if (noticesTurn) {
         result.pruned.notices = await drainActivityWindowPass(
           retention,
           heldTurns,
@@ -659,8 +707,7 @@ export async function runDrain(deps: RunDrainDeps): Promise<RunDrainResult> {
                 logger: retention.prune.logger,
                 deadline: passDeadline,
               },
-              noticesMaxAgeMs,
-              auditPolicy!.maxBatchesPerRun
+              NOTICES_MAX_BATCHES_PER_RUN
             ),
           shareOfRemaining(
             deadline,
@@ -671,7 +718,7 @@ export async function runDrain(deps: RunDrainDeps): Promise<RunDrainResult> {
       }
 
       // Deleted subjects' content events, on the same window.
-      if (contentEventsTurn && noticesMaxAgeMs !== undefined) {
+      if (contentEventsTurn && activityMaxAgeMs !== undefined) {
         result.pruned.contentEvents = await drainActivityWindowPass(
           retention,
           heldTurns,
@@ -685,7 +732,7 @@ export async function runDrain(deps: RunDrainDeps): Promise<RunDrainResult> {
                 logger: retention.prune.logger,
                 deadline: passDeadline,
               },
-              noticesMaxAgeMs,
+              activityMaxAgeMs,
               auditPolicy!.maxBatchesPerRun
             ),
           shareOfRemaining(
@@ -803,8 +850,8 @@ export async function runDrain(deps: RunDrainDeps): Promise<RunDrainResult> {
 }
 
 /**
- * A drain pass on the activity log's window (notices, deleted subjects'
- * content events): run when time is left, the turn handed back when it is
+ * A drain pass bounded by a window (notices on the Inbox's, deleted
+ * subjects' content events on the activity log's): run when time is left, the turn handed back when it is
  * not, so the next invocation runs it rather than a marker holding it off for
  * a whole interval. Bounded by batches; the pruners never throw.
  */

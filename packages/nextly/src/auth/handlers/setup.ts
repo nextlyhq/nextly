@@ -1,10 +1,15 @@
 // CSRF double-submit cookie + origin check. Setup is a one-time but
 // state-changing bootstrap; CSRF guards against a malicious page racing
 // the legitimate first-admin form. See docs/auth/csrf.md.
+import { z } from "zod";
+
 import { readOrGenerateRequestId } from "../../api/request-id";
 import { respondAction, respondData } from "../../api/response-shapes";
 import { appPasswordRule } from "../../di/password-digester";
 import type { AuditLogWriter } from "../../domains/audit/audit-log-writer";
+import { offerSiteUsage } from "../../domains/usage-data/after-response";
+import type { HeardFrom } from "../../domains/usage-data/site-sends";
+import type { UsageLock } from "../../domains/usage-data/switch";
 import { NextlyError } from "../../errors";
 import { getNextlyLogger } from "../../observability/logger";
 import { getTrustedClientIp } from "../../utils/get-trusted-client-ip";
@@ -37,6 +42,109 @@ import type { RegisterHandlerDeps } from "./register";
  * rather than at the setup route.
  */
 const SETUP_STRATEGY = "setup";
+
+/**
+ * The "Share anonymous usage data" switch, as the first-admin screen shows it
+ * and setup stores the first administrator's choice.
+ */
+export interface SetupUsageData {
+  /** Where the screen's switch starts, and the server variable locking it. */
+  start: () => Promise<{ startsOn: boolean; lockedBy: UsageLock | null }>;
+  /**
+   * Store the choice: `requested` is the screen's, `undefined` when the
+   * request carried none. Answers how to take it back, should the account
+   * then not be made.
+   */
+  save: (
+    requested: boolean | undefined
+  ) => Promise<{ undo: () => Promise<void> }>;
+}
+
+/**
+ * The site's own switch, through `nextly_meta` and the server's environment,
+ * where the installer's "no" is read. Loaded only when setup asks, so the
+ * auth routes' module graph does not carry the usage-data domain.
+ */
+async function siteUsageData(): Promise<SetupUsageData> {
+  const [{ getService }, usage] = await Promise.all([
+    import("../../di/service-access"),
+    import("../../domains/usage-data/switch"),
+  ]);
+  return {
+    start: () => usage.firstAdminUsageStart(process.env),
+    save: requested =>
+      usage.saveFirstAdminChoice(getService("metaService"), {
+        requested,
+        env: process.env,
+      }),
+  };
+}
+
+/** The usage-data switch setup works with: the one given, or the site's own. */
+function usageDataOf(deps: {
+  usageData?: SetupUsageData;
+}): Promise<SetupUsageData> {
+  return deps.usageData ? Promise.resolve(deps.usageData) : siteUsageData();
+}
+
+/**
+ * The first administrator's usage-data choice as a request may carry it:
+ * a boolean, or absent (a screen that does not show the switch).
+ */
+const ShareUsageData = z.boolean().optional();
+
+/**
+ * The answer to "How did you hear about Nextly?" a setup request may carry:
+ * one of the usage-data catalog's answers, `skipped` among them, or absent
+ * where the screen did not ask, which the first administrator's event sends
+ * as `not_asked`. A request cannot say `not_asked` itself. The catalog's list
+ * is loaded only when a request carries an answer, so the auth routes'
+ * module graph does not carry it.
+ */
+async function heardFromOf(
+  value: unknown
+): Promise<{ answer: HeardFrom } | { invalid: true }> {
+  if (value === undefined) return { answer: "not_asked" };
+  const { HEARD_FROM } = await import("@nextlyhq/telemetry");
+  const answer = HEARD_FROM.find(
+    allowed => allowed === value && allowed !== "not_asked"
+  );
+  return answer === undefined ? { invalid: true } : { answer };
+}
+
+/** The refusal for an answer to "How did you hear about Nextly?" not offered. */
+function heardFromRefusal(request: Request): Response {
+  return buildAuthErrorResponse(
+    NextlyError.validation({
+      errors: [
+        {
+          path: "heardFrom",
+          code: "INVALID_VALUE",
+          message:
+            "How you heard about Nextly must be one of the answers offered.",
+        },
+      ],
+    }),
+    readOrGenerateRequestId(request)
+  );
+}
+
+/**
+ * The first administrator's milestone, handed to the site's usage data with
+ * the answer, once the account is made. Sent, if at all, after the response;
+ * the answer is never stored.
+ */
+function siteFirstAdminMilestone(heardFrom: HeardFrom): void {
+  offerSiteUsage({ mutating: true, firstAdmin: { heardFrom } });
+}
+
+/** Hand the milestone on: to the one given, or the site's own. */
+function raiseFirstAdminMilestone(
+  deps: { firstAdminMilestone?: (heardFrom: HeardFrom) => void },
+  heardFrom: HeardFrom
+): void {
+  (deps.firstAdminMilestone ?? siteFirstAdminMilestone)(heardFrom);
+}
 
 export interface SetupHandlerDeps {
   /**
@@ -92,6 +200,17 @@ export interface SetupHandlerDeps {
   trustProxy: boolean;
   /** CIDR list of proxy IPs (from TRUSTED_PROXY_IPS). */
   trustedProxyIps: string[];
+  /**
+   * The usage-data switch the first-admin screen shows and setup stores.
+   * Unset, the site's own: `nextly_meta` and the server's environment.
+   */
+  usageData?: SetupUsageData;
+  /**
+   * Hands the first administrator's milestone, with the answer to "How did
+   * you hear about Nextly?", to the site's usage data once the account is
+   * made. Unset, the site's own, which sends it after the response.
+   */
+  firstAdminMilestone?: (heardFrom: HeardFrom) => void;
 }
 
 /** The refusal once the install has its administrator, on every path here. */
@@ -111,11 +230,22 @@ function setupCompleteResponse(): Response {
  */
 export async function handleSetupStatus(
   request: Request,
-  deps: Pick<SetupHandlerDeps, "hasAdministrator" | "setupToken"> &
+  deps: Pick<
+    SetupHandlerDeps,
+    "hasAdministrator" | "setupToken" | "usageData"
+  > &
     Pick<RegisterHandlerDeps, "allowRegistration">
 ): Promise<Response> {
   try {
     const isSetup = await deps.hasAdministrator();
+    // `usageData`, only until setup is done, is where the first-admin
+    // screen's "Share anonymous usage data" switch starts (off where the
+    // installer wrote the person's "no") and which server variable, if any,
+    // locks it. Whether such a variable is set is all it tells anyone, and
+    // only on an install still waiting for its administrator.
+    const usageData = isSetup
+      ? undefined
+      : await (await usageDataOf(deps)).start();
     // Emit `{ isSetup, requiresInitialUser }` per spec §7.7. Both fields are
     // derived from whether an administrator exists: `isSetup` is true once
     // one does, `requiresInitialUser` is the inverse so the admin client can
@@ -138,6 +268,7 @@ export async function handleSetupStatus(
       requiresSetupToken: !isSetup && deps.setupToken.required,
       allowRegistration: deps.allowRegistration,
       passwordRule: clientPasswordRule(appPasswordRule().hasher),
+      ...(usageData ? { usageData } : {}),
     });
   } catch (err) {
     // Surface a 503 rather than synthesising a default `isSetup` -- the
@@ -351,7 +482,12 @@ async function readSetupRequest(
  * or null when the administrator can be created from it.
  */
 function setupInputRefusal(
-  body: { email?: string; name?: string; password?: string },
+  body: {
+    email?: string;
+    name?: string;
+    password?: string;
+    shareUsageData?: unknown;
+  },
   request: Request
 ): Response | null {
   const { email, name, password } = body;
@@ -362,6 +498,20 @@ function setupInputRefusal(
         message: "Email, name, and password are required",
       },
     });
+  }
+  if (!ShareUsageData.safeParse(body.shareUsageData).success) {
+    return buildAuthErrorResponse(
+      NextlyError.validation({
+        errors: [
+          {
+            path: "shareUsageData",
+            code: "INVALID_TYPE",
+            message: "Share anonymous usage data must be true or false.",
+          },
+        ],
+      }),
+      readOrGenerateRequestId(request)
+    );
   }
 
   // Judged by the app's hasher, which hashes the first account.
@@ -383,6 +533,85 @@ function setupInputRefusal(
     }),
     readOrGenerateRequestId(request)
   );
+}
+
+/**
+ * The setup body's fields, or the refusal for a body missing one, carrying a
+ * weak password or an answer the screen does not offer.
+ */
+async function setupInput(
+  body: Parameters<typeof setupInputRefusal>[0] & { heardFrom?: unknown },
+  request: Request
+): Promise<
+  | Response
+  | {
+      email: string;
+      name: string;
+      password: string;
+      shareUsageData: boolean | undefined;
+      heardFrom: HeardFrom;
+    }
+> {
+  const refused = setupInputRefusal(body, request);
+  if (refused) return refused;
+  const heardFrom = await heardFromOf(body.heardFrom);
+  if ("invalid" in heardFrom) return heardFromRefusal(request);
+  return {
+    email: body.email ?? "",
+    name: body.name ?? "",
+    password: body.password ?? "",
+    shareUsageData: ShareUsageData.parse(body.shareUsageData),
+    heardFrom: heardFrom.answer,
+  };
+}
+
+/**
+ * Store the first administrator's usage-data choice, answering the refusal
+ * setup fails with when it cannot be stored, or null once it is.
+ */
+async function storeUsageChoice(
+  deps: Pick<SetupHandlerDeps, "usageData" | "hasAdministrator">,
+  requested: boolean | undefined,
+  request: Request
+): Promise<{ refused: Response } | { takeBack: () => Promise<void> }> {
+  try {
+    const stored = await (await usageDataOf(deps)).save(requested);
+    return {
+      // Taking the choice back must not hide why the account was not made:
+      // a failure to undo is logged, and the setup's own outcome stands.
+      takeBack: async () => {
+        try {
+          // A failure after the account was committed (a later seeding step)
+          // still left an administrator, made with this choice: it is kept.
+          // Asked again here, under the claim, rather than inferred from how
+          // creation failed.
+          if (await deps.hasAdministrator()) return;
+          await stored.undo();
+        } catch (err) {
+          getNextlyLogger().error({
+            kind: "setup-usage-data-undo-failed",
+            requestId: readOrGenerateRequestId(request),
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      },
+    };
+  } catch (err) {
+    const requestId = readOrGenerateRequestId(request);
+    const nextlyErr = NextlyError.is(err)
+      ? err
+      : NextlyError.busyOr(err, () =>
+          NextlyError.serviceUnavailable({
+            logMessage: "setup: storing the usage data choice failed",
+            cause: err as Error,
+          })
+        );
+    getNextlyLogger().error({
+      kind: "setup-usage-data-failed",
+      ...nextlyErr.toLogJSON(requestId),
+    });
+    return { refused: buildAuthErrorResponse(nextlyErr, requestId) };
+  }
 }
 
 export async function handleSetup(
@@ -440,9 +669,9 @@ export async function handleSetup(
   const tokenRefused = setupTokenRefusal(verdict, request);
   if (tokenRefused) return tokenRefused;
 
-  const inputRefused = setupInputRefusal(body, request);
-  if (inputRefused) return inputRefused;
-  const { email, name, password } = body;
+  const input = await setupInput(body, request);
+  if (input instanceof Response) return input;
+  const { email, name, password, shareUsageData, heardFrom } = input;
 
   // One setup at a time: of any number arriving together, exactly one creates
   // the administrator and the rest are refused as setup having completed. The
@@ -462,16 +691,37 @@ export async function handleSetup(
     ) {
       return tokenRequiredResponse(request);
     }
+    // The usage-data choice, stored after every refusal above, so a refused
+    // setup never changes a live site's switch, and before the account, so
+    // a choice that cannot be stored fails setup with no account made rather
+    // than leaving an administrator whose "no" was lost. Should the account
+    // then not be made, the choice is taken back: only an administrator's
+    // choice is kept.
+    const usage = await storeUsageChoice(deps, shareUsageData, request);
+    if ("refused" in usage) return usage.refused;
     // Create super admin (seeds permissions internally, hashes password internally)
-    const created = await deps.createSuperAdmin({ email, name, password });
+    let created: Awaited<ReturnType<SetupHandlerDeps["createSuperAdmin"]>>;
+    try {
+      created = await deps.createSuperAdmin({ email, name, password });
+    } catch (err) {
+      await usage.takeBack();
+      throw err;
+    }
     // Another setup made the administrator while this one was creating it.
-    if (!created) return setupCompleteResponse();
+    if (!created) {
+      await usage.takeBack();
+      return setupCompleteResponse();
+    }
     user = created;
     // Spent with the administrator's creation: no token opens setup again.
     await deps.setupToken.spend();
   } finally {
     await claim.release();
   }
+  // The first administrator is made: its milestone goes to the site's usage
+  // data, which decides after the response whether the site shares, and
+  // keeps the answer only in the event it sends.
+  raiseFirstAdminMilestone(deps, heardFrom);
 
   const sessionRoles = await deps.fetchSessionRoles(user.id);
   const { roleIds } = sessionRoles;

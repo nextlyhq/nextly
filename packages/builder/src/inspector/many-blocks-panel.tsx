@@ -10,7 +10,7 @@
 import * as React from "react";
 
 import { selectionLock } from "../canvas/selection-ops";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 
 import { SelectionCard } from "./block-card";
 import {

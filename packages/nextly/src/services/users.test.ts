@@ -18,6 +18,7 @@ import {
   expectArrayLength,
 } from "../__tests__/utils/assertions";
 import { hashPassword, verifyPassword } from "../auth/password";
+import { isPasswordSet } from "../domains/users/services/password-presence";
 
 import { UsersService } from "./users";
 
@@ -800,8 +801,8 @@ describe("UsersService", () => {
       expect(result.id).toBe(user.id);
     });
 
-    it("should return same result as getUserById", async () => {
-      // Arrange
+    it("should return getUserById's user, with role names and whether it has a password", async () => {
+      // Arrange: a user with no roles.
       const user = userFactory();
       await testDb.db.insert(testDb.schema.users).values(user);
 
@@ -809,8 +810,13 @@ describe("UsersService", () => {
       const getCurrentResult = await service.getCurrentUser(user.id);
       const getByIdResult = await service.getUserById(user.id);
 
-      // Assert
-      expect(getCurrentResult).toEqual(getByIdResult);
+      // Assert: the profile is the same user, plus the two fields only the
+      // signed-in person's own profile carries.
+      expect(getCurrentResult).toEqual({
+        ...getByIdResult,
+        roleNames: [],
+        hasPassword: isPasswordSet(user.passwordHash),
+      });
     });
   });
 

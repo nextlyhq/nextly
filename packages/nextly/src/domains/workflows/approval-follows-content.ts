@@ -20,7 +20,6 @@
  * language's content is its own newest version with the shared values the save wrote.
  *
  * @module domains/workflows/approval-follows-content
- * @experimental
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
@@ -115,8 +114,6 @@ const MAX_WITHDRAW_ATTEMPTS = 3;
 
 /**
  * A save that recorded a version, as its write path knows it.
- *
- * @experimental
  */
 export interface RecordedSave {
   document: ReviewDocument;
@@ -290,13 +287,19 @@ async function withdrawPart(
   content: PartContent | null
 ): Promise<boolean> {
   const { workflow, definitionHash } = c.registered;
-  const written = await updateReviewState(c.tx, state, state.revision, {
-    approval: null,
-    stage: workflow.onEdit.to,
-    enteredAt: c.now,
-    definitionHash,
-    ...(c.accountable !== null ? { enteredBy: c.accountable } : {}),
-  });
+  const written = await updateReviewState(
+    c.tx,
+    state,
+    state.revision,
+    {
+      approval: null,
+      stage: workflow.onEdit.to,
+      enteredAt: c.now,
+      definitionHash,
+      ...(c.accountable !== null ? { enteredBy: c.accountable } : {}),
+    },
+    workflow.slug
+  );
   if (!written) return false;
   await pinEnteringReview(c.tx, workflow, state, {
     from: state.stage,
@@ -352,8 +355,6 @@ async function approvedParts(
  * Withdraws each approval a save left behind, in the save's transaction `tx`: see the module.
  * Does nothing for a save that recorded no version, a document no workflow is attached to, or one
  * with no approved part.
- *
- * @experimental
  */
 export async function withdrawApprovalsOnSave(
   tx: TransactionContext,
@@ -500,8 +501,6 @@ function publishes(move: StatusMove, write: { isCreate?: boolean }): boolean {
  * a publish closes the part's review cycle. A language's publish releases that language's slots;
  * the document's own status published releases every part's. Decided by the rule that decides a
  * publish everywhere else (`statusEventsFor`), so history and these pins never disagree.
- *
- * @experimental
  */
 export async function releaseWorkflowPinsOnPublish(
   tx: TransactionContext,
@@ -594,12 +593,13 @@ async function withdrawUnderDefinition(
   // Approved again under this definition, or withdrawn, since it was found: nothing left to do.
   if (!state?.approval || state.definitionHash === definitionHash) return;
   const to = workflow.approvalsWithdrawnTo;
-  const written = await updateReviewState(tx, state, state.revision, {
-    approval: null,
-    stage: to,
-    enteredAt: new Date(),
-    definitionHash,
-  });
+  const written = await updateReviewState(
+    tx,
+    state,
+    state.revision,
+    { approval: null, stage: to, enteredAt: new Date(), definitionHash },
+    workflow.slug
+  );
   if (!written) return;
   const shown = await shownVersionOn(tx, state, state.part);
   await pinEnteringReview(tx, workflow, state, {
@@ -625,7 +625,11 @@ async function withdrawUnderDefinition(
   );
 }
 
-/** Whether the database holds the review states table: none before its migrations. */
+/**
+ * Whether the database holds the review states table as this release reads it: none before its
+ * migrations, and none to read before `nextly migrate` adds its `workflow` column, which every
+ * read of the table names.
+ */
 async function reviewStatesTableExists(
   adapter: DrizzleAdapter
 ): Promise<boolean> {
@@ -634,7 +638,7 @@ async function reviewStatesTableExists(
     adapter.getCapabilities().dialect,
     [REVIEW_STATES_TABLE]
   );
-  return live.has(REVIEW_STATES_TABLE);
+  return live.get(REVIEW_STATES_TABLE)?.has("workflow") === true;
 }
 
 /**
@@ -644,8 +648,6 @@ async function reviewStatesTableExists(
  * the person accountable it had, and a `workflow-approval-withdrawn-by-definition` event records
  * it as the system's act. A workflow that keeps approvals keeps them as they are. Nothing is read
  * on a database the review states table is not on yet (before its migrations), which holds none.
- *
- * @experimental
  */
 export async function withdrawApprovalsUnderEarlierDefinitions(
   adapter: DrizzleAdapter,

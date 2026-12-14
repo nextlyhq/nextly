@@ -655,7 +655,7 @@ describe("forgetting the scopes that are gone", () => {
 });
 
 describe("every usage index the backfill fills", () => {
-  it("reads every index's table for gone scopes, the variables' included", async () => {
+  it("reads every index's table for gone scopes, the variables' and forms' included", async () => {
     const read: string[] = [];
     await forgetGoneScopes(
       host({ collectionSlugs: async () => [] }),
@@ -672,6 +672,7 @@ describe("every usage index the backfill fills", () => {
       "page_builder__class_usage",
       "page_builder__component_usage",
       "page_builder__token_usage",
+      "page_builder__form_usage",
     ]);
   });
 
@@ -683,6 +684,7 @@ describe("every usage index the backfill fills", () => {
         "page_builder__class_usage",
         "page_builder__component_usage",
         "page_builder__token_usage",
+        "page_builder__form_usage",
       ])
     );
   });

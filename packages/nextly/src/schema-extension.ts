@@ -49,3 +49,7 @@ export type { ContributedElements } from "./domains/schema/pipeline/diff/types";
 // than pasting one, so it cannot drift into the state the checksum detects.
 export { migrationChecksum } from "./domains/schema/migrate/plugin/plugin-migration";
 export { isUniqueViolation } from "./database/errors";
+// A deadlock or a serialization failure, read from the driver's error or the
+// `NextlyError` a write made of it: whether a transaction of a plugin's own is
+// worth another attempt.
+export { isRetryableConflict } from "./database/retryable-conflict";

@@ -44,6 +44,14 @@ const PROBE_FILE = path.join(
   "dev-reload-probe.ts"
 );
 const PROBE_TABLE = "dc_dev_reload_probe";
+/**
+ * Where the probe's text fields are kept. The playground declares languages,
+ * so a text field's column is in the collection's per-language table, beside
+ * the main one; a site declaring none keeps it in the main table. The column
+ * is looked for in both, so the test asks only whether the save reached the
+ * database, not which of the two layouts it reached.
+ */
+const PROBE_TABLES = [PROBE_TABLE, `${PROBE_TABLE}_locales`];
 
 type Case = {
   name: string;
@@ -67,15 +75,15 @@ const CASES: Case[] = [
 // One case at a time: they all edit the same probe file.
 test.describe.configure({ mode: "serial" });
 
-/** The probe table's column names, or none while the table does not exist. */
+/** The probe tables' column names, or none while neither exists. */
 function probeColumns(databaseFile: string): string[] {
   let db: DatabaseSync | undefined;
   try {
     db = new DatabaseSync(databaseFile, { readOnly: true });
-    const rows = db
-      .prepare(`SELECT name FROM pragma_table_info('${PROBE_TABLE}')`)
-      .all() as { name: string }[];
-    return rows.map(row => row.name);
+    const read = db.prepare("SELECT name FROM pragma_table_info(?)");
+    return PROBE_TABLES.flatMap(table =>
+      (read.all(table) as { name: string }[]).map(row => row.name)
+    );
   } catch {
     // The file is created by the server's boot; until then there is nothing.
     return [];

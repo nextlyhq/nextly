@@ -16,7 +16,7 @@
   ],
   "packages/builder/src/panels/add/insert-panel.tsx": ["Insert a block"],
   "packages/builder/src/panels/design/variable-usage-view.tsx": ["{…} look"],
-  "packages/plugin-page-builder/src/admin/editor/region-card.tsx": [
+  "packages/plugin-page-builder/src/admin/editor/header-footer/region-card.tsx": [
     "To use a different {…} in this set, choose one in ."
   ],
   "packages/plugin-page-builder/src/admin/variables-client.ts": [

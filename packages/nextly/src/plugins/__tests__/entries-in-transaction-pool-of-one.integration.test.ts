@@ -33,6 +33,12 @@ const POSTGRES_URL = process.env.TEST_POSTGRES_URL ?? "";
 // Suite-local slug: the suite runs on the worker's shared database.
 const EVENTS = "txentries_events";
 
+/**
+ * The plugin acting as itself, on every service call here: the suite is
+ * about the pool's one connection, so access must answer nothing.
+ */
+const SYSTEM = { as: "system" } as const;
+
 /** How long a request waits for a pooled connection before it is refused. */
 const POOL_WAIT_MS = 5_000;
 
@@ -109,11 +115,13 @@ describePg(
         ],
       });
       if (!ctx) throw new Error("not booted");
-      // Outside any transaction, so through the pool.
-      await ctx.services.collections.createEntry(EVENTS, {
-        title: "Launch",
-        slug: "launch",
-      });
+      // Outside any transaction, so through the pool. The plugin acts as
+      // itself here: the suite is about the pool, not about access.
+      await ctx.services.collections.createEntry(
+        EVENTS,
+        { title: "Launch", slug: "launch" },
+        SYSTEM
+      );
     }, 60_000);
 
     afterAll(async () => {
@@ -189,7 +197,9 @@ describePg(
 
       const outcome = await withTimeout(
         collections
-          .withTransaction(async () => collections.listEntries(EVENTS, read))
+          .withTransaction(async () =>
+            collections.listEntries(EVENTS, read, SYSTEM)
+          )
           .then(
             () => "answered",
             () => "refused"
@@ -208,12 +218,12 @@ describePg(
         // The transaction takes the pool's one connection when it opens,
         // and holds it until this work returns.
         collections.withTransaction(tx =>
-          collections.listEntriesInTransaction(tx, EVENTS, read)
+          collections.listEntriesInTransaction(tx, EVENTS, read, SYSTEM)
         ),
         POOL_WAIT_MS * 3
       );
       // Outside any transaction, so through the pool.
-      const pooled = await collections.listEntries(EVENTS, read);
+      const pooled = await collections.listEntries(EVENTS, read, SYSTEM);
 
       expect(inside.data.map(row => row.slug)).toEqual(["launch"]);
       expect(inside).toEqual(pooled);
@@ -230,14 +240,17 @@ describePg(
       const outcome = await withTimeout(
         collections
           .withTransaction(async tx => {
-            await collections.createEntryInTransaction(tx, EVENTS, {
-              title: "Draft",
-              slug: "unsaved",
-            });
+            await collections.createEntryInTransaction(
+              tx,
+              EVENTS,
+              { title: "Draft", slug: "unsaved" },
+              SYSTEM
+            );
             const found = await collections.listEntriesInTransaction(
               tx,
               EVENTS,
-              { ...read, where: { slug: { equals: "unsaved" } } }
+              { ...read, where: { slug: { equals: "unsaved" } } },
+              SYSTEM
             );
             seen = found.data.map(row => row.slug);
             throw rolledBack;
@@ -250,10 +263,11 @@ describePg(
       expect(outcome).toBeInstanceOf(Error);
       expect(seen).toEqual(["unsaved"]);
       // CONTROL: the write never committed, so a pooled read finds nothing.
-      const after = await collections.listEntries(EVENTS, {
-        ...read,
-        where: { slug: { equals: "unsaved" } },
-      });
+      const after = await collections.listEntries(
+        EVENTS,
+        { ...read, where: { slug: { equals: "unsaved" } } },
+        SYSTEM
+      );
       expect(after.data).toEqual([]);
     }, 30_000);
   }

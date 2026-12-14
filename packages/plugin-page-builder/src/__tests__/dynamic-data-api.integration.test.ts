@@ -364,9 +364,12 @@ describe.each(getConfiguredTestDialects())(
         throw new Error("the manifest did not list the pattern");
       }
 
+      // Built block by block from Blank, as a client composing its own
+      // layout would, so the Entry content placed below is its only one.
       const made = await templateAction(cookie, {
         kind: "create-template",
         collection: STORIES,
+        start: "blank",
       });
       expect(made.status, JSON.stringify(made.body)).toBe(200);
       const template = templateOf(made.body)?.id ?? "";

@@ -11,7 +11,7 @@
 
 import * as React from "react";
 
-import { BlockIconMark } from "../../block-icon";
+import { BlockIconMark } from "../../shared/block-icon";
 
 import { gridRows } from "./insert-picker-keys";
 import { categoryHeading, type InsertEntry } from "./inserter";

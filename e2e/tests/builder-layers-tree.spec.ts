@@ -350,9 +350,9 @@ test("a row renames by F2, by double-click and from its menu, and the name stays
   await expect(field).toBeFocused();
   await field.fill("Intro title");
   await field.press("Enter");
-  await expect(
-    layerRow(page, TITLE).locator(`[data-nx-layer="${TITLE}"]`).first()
-  ).toHaveText("Intro title");
+  // Read by its row's name: a name this long is drawn in two parts, with a
+  // copy of it whole for a screen reader.
+  await expect(layerRow(page, TITLE)).toHaveAccessibleName("Intro title");
   await expect(layerRow(page, TITLE)).toBeFocused();
 
   // Double-click, Escape keeps the old name.

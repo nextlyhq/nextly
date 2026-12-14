@@ -130,6 +130,7 @@ import { describeError } from "../../errors/index";
 import { NextlyError } from "../../errors/nextly-error";
 import { busyTableNotices } from "../busy-table-options";
 import { exitWithError } from "../errors";
+import { runPersonRef } from "../local-owner/setup-only";
 import type { CommandContext } from "../program";
 import type { SupportedDialect } from "../utils/adapter";
 import { openMigrationCommand } from "../utils/command-prerequisites";
@@ -1338,6 +1339,12 @@ const QUIET: ReconcileLogger = {
   debug: () => undefined,
 };
 
+/** The person the run acts as, for a unit's retirement context; nothing where none is. */
+function personOfTheRun(): { by?: { id: string; name: string } } {
+  const by = runPersonRef();
+  return by === undefined ? {} : { by };
+}
+
 /**
  * The step recording what earlier runs left to record (`settleRetirements`), with or without a
  * logger: an UP's capture a DOWN would lose is settled whoever rolls back.
@@ -1602,6 +1609,9 @@ export async function downDatabaseDeps(args: {
               ),
             unheld: (source, reason) =>
               (args.logger ?? QUIET).warn(unheldWhileDropped(source, reason)),
+            // The person the command line acts as, whom the deletion events of what the DOWN
+            // drops name.
+            ...personOfTheRun(),
           },
         },
         after,

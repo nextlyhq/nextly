@@ -231,6 +231,8 @@ export async function generateStaticParams() {
 }
 
 export const { generateMetadata } = route;
+// Under Cache Components, see "Let the route wait for its page".
+export const instant = false;
 export default route.ContentPage;
 ```
 
@@ -352,14 +354,18 @@ before, so a single-site app keeps working. On a process serving several sites t
 another site's settings, so the route warns once per reader, in every environment, naming the
 line to add.
 
-### Hold the body in a boundary
+### Let the route wait for its page
 
-Under Cache Components, wrap your root layout's `<body>` in a `<Suspense>`, as the
-[routing guide](/docs/guides/routing-and-seo) shows. On a fresh deploy the database is
-seeded after `next build`, which expires every page the build kept, and the first visit
-draws each page again. Without a boundary above the body, a read there that isn't cached
-answers 500. React never sends a boundary that holds the body hidden, so a visitor without
-JavaScript still gets the whole page.
+Under Cache Components, export `instant = false` from the route's page file, as the
+samples above do. For an address the build didn't list, Next.js sends the route's shell
+first, and that shell is empty, since the page waits for its address with no boundary
+above it. When a write expires something the shell read, such as your site code, or a
+database seeded after `next build` on a fresh deploy, Next.js draws the shell again on
+the next visit and refuses an empty one unless the route says it may wait for its page,
+so every page it draws again answers 500. The
+[routing guide](/docs/guides/routing-and-seo) says why the root layout's `<body>` isn't
+held in a `<Suspense>` for this instead: an address that doesn't exist would then answer
+200 to crawlers too.
 
 ### Pages only some visitors may read
 
@@ -677,6 +683,8 @@ export async function generateStaticParams() {
 }
 
 export const { generateMetadata } = route;
+// Under Cache Components, see "Let the route wait for its page".
+export const instant = false;
 export default route.ContentPage;
 ```
 

@@ -118,7 +118,7 @@ const { EntryDesignSection, entryDesignStateOf } = await import(
 );
 const { TemplateIntro } = await import("./TemplateIntro");
 const { rememberedEntry, templatePreviewStore } = await import(
-  "./editor/template-preview-memory"
+  "./editor/templates/template-preview-memory"
 );
 
 /** The entry the builder will preview template `id` with, for this author. */

@@ -25,22 +25,22 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useController } from "react-hook-form";
 
 import { BUILDER_VIEW_PATH } from "../../builder-view";
-import { acceptedKinds } from "../../fields/blocks-options";
+import { acceptedKinds, blocksOptionsOf } from "../../fields/blocks-options";
 import { PageLayoutPicker } from "../page-layout";
 import { PageBuilderCard } from "../PageBuilderCard";
 import { useRestingPageRender } from "../use-resting-page-render";
 
 import { BlocksEditor } from "./BlocksEditor";
-import { openAtFromSearch } from "./builder-address";
-import { rememberBuilderReturn } from "./builder-return";
-import { BuilderStartup } from "./builder-startup";
+import { openAtFromSearch } from "./mount/builder-address";
+import { rememberBuilderReturn } from "./mount/builder-return";
+import { BuilderStartup } from "./mount/builder-startup";
 import {
   EditorKeeperContext,
   useEditorKeeper,
   type EditorKeeper,
-} from "./kept-editor";
-import { rowGuardedWrite } from "./row-commit";
-import { documentFrom, PLUGIN_SOURCE } from "./stored-document";
+} from "./mount/kept-editor";
+import { rowGuardedWrite } from "./mount/row-commit";
+import { documentFrom, PLUGIN_SOURCE } from "./mount/stored-document";
 
 type BoundProps = Pick<
   DocumentViewProps,
@@ -108,6 +108,9 @@ function BoundEditor({
         // What an empty document has to be for this field, read from its own
         // declaration: a component store seeded as a page is refused on save.
         kinds={acceptedKinds(declaration)}
+        // What the field accepts, so the editor offers nothing its save
+        // refuses.
+        allow={blocksOptionsOf(declaration).allow}
         onCommit={commit}
         onClose={exit}
         back={back}
@@ -136,7 +139,7 @@ function ReadOnlyPage({ control, field: declaration, name }: BoundProps) {
   );
   const page = useRestingPageRender(PLUGIN_SOURCE, document);
   return (
-    <div className="mx-auto max-w-5xl p-6">
+    <div className="nx-pb-view-fallback">
       <PageBuilderCard
         document={document}
         siteStyles={page.siteStyles}

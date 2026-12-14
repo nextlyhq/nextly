@@ -23,7 +23,6 @@ import {
 import { drawsStretchedLink } from "@nextlyhq/blocks-react";
 import * as React from "react";
 
-import type { EditorState } from "../../editor-state";
 import {
   drawnRelativeAsLink,
   parentIsNowItsFrame,
@@ -33,7 +32,8 @@ import {
   sharedStyleDrawsDefault,
 } from "../../glossary/words";
 import { layerLabel } from "../../panels/layers/layers";
-import { radioGroupStep } from "../../roving-radios";
+import { radioGroupStep } from "../../shared/roving-radios";
+import type { EditorState } from "../../store/editor-state";
 import {
   BASE_BREAKPOINT,
   compiledViewportOrder,
