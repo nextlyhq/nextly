@@ -947,6 +947,19 @@ const SETTINGS_DRIVERS: Record<SettingsActivityNamespace, Driver> = {
     await i.t.nextly.jobs.cancel({ id, ...checked });
   },
   "operation-runs": driveOperationRuns,
+  // The AI access setting turned from Off to Drafts and back by the admin,
+  // through its route: each row keeps the two levels and no value.
+  "ai-access": async i => {
+    for (const change of [
+      { from: "off", to: "drafts" },
+      { from: "drafts", to: "off" },
+    ]) {
+      await expectStatus(
+        await adminCall(i, "PATCH", ["ai-access"], change),
+        200
+      );
+    }
+  },
   // Both of its writers: a search by address, and a queued email retried.
   "email-deliveries": async i => {
     await recordAddressSearch({ actor: adminActor(i), found: 2 });

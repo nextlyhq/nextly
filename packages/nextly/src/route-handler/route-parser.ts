@@ -4409,6 +4409,15 @@ export function parseRestRoute(
     return { service: "usageData", operation, method, routeParams };
   }
 
+  // The site's AI access setting, for Settings (@experimental). Only the bare path, as for the
+  // usage-data switch: a trailing segment is another address, which answers not found. Named
+  // whatever the verb, so the handler answers a verb it does not serve as not allowed.
+  if (resource === "ai-access" && id === undefined) {
+    const method = httpMethod === "GET" ? "getAIAccess" : "updateAIAccess";
+    const operation = httpMethod === "GET" ? "single" : "update";
+    return { service: "aiAccess", operation, method, routeParams };
+  }
+
   // The usage data notice for the person asking (@experimental): `/notice` reads it and
   // `/notice/dismiss` keeps their dismissal. Named by path, whatever the verb, so the handler
   // answers a verb it does not serve as not allowed; any other tail is an unknown route.
