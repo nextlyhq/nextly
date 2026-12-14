@@ -190,8 +190,10 @@ export class ButtonGroupNode extends DecoratorNode<React.JSX.Element> {
   // Serialization
   exportJSON(): SerializedButtonGroupNode {
     return {
-      type: "button-group",
-      version: 1,
+      // `type` and `version` from the base class rather than written here:
+      // Lexical deprecated `version` (nothing reads it), and the base still
+      // writes it as 1 for older readers, so the stored JSON is unchanged.
+      ...super.exportJSON(),
       buttons: this.__buttons,
       alignment: this.__alignment,
     };
