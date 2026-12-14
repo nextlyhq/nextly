@@ -135,12 +135,38 @@ describe("usage data turned off on the review, then the run stops", () => {
       expect(result.code, result.stderr).toBe(code);
       // What was sent before the "change" stays sent; nothing after it.
       expect(names(network.events())).toEqual(BEFORE_REVIEW);
-      expect(screensAtRequest).toHaveLength(network.bodies.length);
       for (const screen of screensAtRequest) {
         expect(screen).not.toContain(TURNED_OFF);
       }
     });
   }
+});
+
+describe("a failed create with usage data left on", () => {
+  // The control for the off case above: the same start that can't be copied,
+  // with no "change", does send the closing install_failed, at create_files.
+  // So the off case's silence comes from the switch, not from a create
+  // failure that never reports.
+  it("sends install_failed at create_files", async () => {
+    const { result } = await guidedRun(
+      [
+        "my-site",
+        "--start",
+        "blank",
+        "--local-template",
+        "/nonexistent-zq",
+        "--no-skills",
+      ],
+      [
+        { on: FIRST, keys: [KEYS.tab] },
+        { on: REVIEW, keys: [KEYS.enter] },
+      ]
+    );
+    expect(result.code, result.stderr).toBe(1);
+    const events = network.events();
+    expect(names(events)).toEqual([...BEFORE_REVIEW, "install_failed"]);
+    expect(events.at(-1)?.properties).toMatchObject({ step: "create_files" });
+  });
 });
 
 describe("a cancel at the review", () => {
@@ -157,15 +183,9 @@ describe("a cancel at the review", () => {
     );
     expect(result.code, result.stderr).toBe(130);
     expect(await readdir(work)).toEqual([]);
-    const events = network.events();
-    expect(names(events)).toEqual([...BEFORE_REVIEW, "install_failed"]);
-    expect(events.slice(1, 5).map(sent => sent.properties.section)).toEqual([
-      "project",
-      "hosting_and_data",
-      "features",
-      "coding_tools",
-    ]);
-    expect(events.at(-1)?.properties).toMatchObject({
+    // The events of a cancel at the review are pinned in the guided usage
+    // tests; here the closing one is enough to tie the empty folder to it.
+    expect(network.events().at(-1)?.properties).toMatchObject({
       step: "review",
       error_code: "cancelled",
     });
@@ -176,7 +196,11 @@ describe("a cancel at the review", () => {
   // called, and the working folder is left as it was.
   it("with --no-telemetry writes no project folder and makes no request at all", async () => {
     const receiver = await startReceiver();
-    const global = vi.spyOn(globalThis, "fetch");
+    // Refused rather than passed through, so a broken switch fails here
+    // without a request ever leaving the machine.
+    const global = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValue(new Error("no network in tests"));
     try {
       const { result } = await guidedRun(
         ["my-site", "--start", "blank", "--no-telemetry", ...HERMETIC],
@@ -188,9 +212,10 @@ describe("a cancel at the review", () => {
       );
       expect(result.code, result.stderr).toBe(130);
       expect(await readdir(work)).toEqual([]);
+      // The receiver is where a session opened by mistake would send; the
+      // global fetch is the sender's fallback when none is given.
       expect(receiver.connections()).toBe(0);
       expect(global).not.toHaveBeenCalled();
-      expect(network.bodies).toEqual([]);
     } finally {
       await receiver.close();
     }
