@@ -17,7 +17,8 @@
  * does no harm: expiring a tag twice only refreshes a page again, a removed
  * row is not there to remove, and a rebuild makes the same bookkeeping again.
  * Once the rows are removed a retry has nothing left to expire, and still
- * announces, which it must: the announcement is the last thing it does.
+ * announces, which it must: the announcement is the last thing it does, and
+ * the job is done only once every handler it set off has finished.
  *
  * @module domains/data/held-effects/release-job
  */
@@ -115,14 +116,27 @@ async function expireOnce(
  * Announce the run in process, and wait for the handlers it set off, for at
  * most a minute and never past the job's deadline: the job is what keeps the
  * process alive for them on a host that stops it once the job returns.
+ *
+ * A handler still running when the wait ends refuses the job, so it is tried
+ * again and announces again: reported done, it could be cut off with the
+ * process, and nothing would be left owing the rebuild it was making. The
+ * rows are gone by then, so a retry does nothing but announce.
  */
 async function announce(imported: DataImported, deadline: Date): Promise<void> {
   const bus = getEventBus();
   const cause = Symbol(DATA_IMPORTED_EVENT);
   bus.runCaused(cause, () => bus.emit(DATA_IMPORTED_EVENT, imported));
   const left = deadline.getTime() - Date.now() - DEADLINE_MARGIN_MS;
-  await bus.settleCaused(
+  const settled = await bus.settleCaused(
     cause,
     Math.max(0, Math.min(MOST_HANDLER_WAIT_MS, left))
   );
+  if (!settled) {
+    throw NextlyError.internal({
+      logContext: {
+        reason: "data-imported-handlers-unfinished",
+        runId: imported.runId,
+      },
+    });
+  }
 }

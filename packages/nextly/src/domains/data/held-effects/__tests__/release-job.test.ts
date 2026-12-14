@@ -124,6 +124,24 @@ describe("the held writes release job", () => {
     expect(announced).toHaveBeenCalledTimes(2);
   });
 
+  it("is refused while a handler is still running at its wait's end, so the announcement is owed again", async () => {
+    const { db } = site([{ tags: ["nextly:posts"] }]);
+    getEventBus().on(DATA_IMPORTED_EVENT, async () => {
+      await new Promise(resolve => setTimeout(resolve, 500));
+    });
+    const job = createHeldReleaseJob({
+      db: () => db,
+      revalidator: () => ({ flush: vi.fn() }),
+    });
+    // A deadline that leaves the handlers a moment, less than they take.
+    const shortly = {
+      ...context(),
+      deadline: new Date(Date.now() + 2_100),
+    } as JobContext;
+
+    await expect(job.handler(IMPORTED, shortly)).rejects.toThrow();
+  });
+
   it("refuses an input that is not a run's end", async () => {
     const { db } = site([]);
     const job = createHeldReleaseJob({
