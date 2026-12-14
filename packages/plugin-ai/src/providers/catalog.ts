@@ -29,9 +29,11 @@ export interface ModelSource {
 
 /**
  * Each kind's usual address and the environment variable its key is read from
- * when the owner names no other. One table, so the address a provider is
- * called at and the host the plugin declares can't come apart: the declared
- * hosts are derived from {@link providerHost}, which reads this.
+ * when the owner names no other. The usual address is what the kind's SDK
+ * calls when given none, and the package hands an SDK only an address the
+ * owner set: this table is what the plugin declares as its outbound hosts,
+ * through {@link providerHost}, and a test holds each entry to its SDK's own
+ * default, so the two can't come apart.
  */
 const KINDS: Record<
   AIProviderKind,
@@ -68,12 +70,12 @@ const KINDS: Record<
       provider.kind === "bedrock" && provider.region !== undefined
         ? `https://bedrock-runtime.${provider.region}.amazonaws.com`
         : "",
-    // Bedrock signs with the AWS variables (AWS_ACCESS_KEY_ID and its
-    // siblings), which its provider reads itself.
+    // Bedrock signs with the AWS variables, or takes a Bedrock API key,
+    // which its provider reads itself: see BEDROCK_VARIABLES.
     keyEnv: null,
   },
   gateway: {
-    defaultAddress: () => "https://ai-gateway.vercel.sh/v3/ai",
+    defaultAddress: () => "https://ai-gateway.vercel.sh/v4/ai",
     keyEnv: "AI_GATEWAY_API_KEY",
   },
   "openai-compatible": { defaultAddress: () => "", keyEnv: null },
@@ -84,10 +86,30 @@ const KINDS: Record<
  * key is, so the package's declaration lists exactly the variables a provider
  * named without `apiKeyEnv` reads.
  */
-export function usualKeyVariables(): string[] {
-  return Object.values(KINDS)
+/**
+ * The variables Amazon Bedrock's provider reads itself: a Bedrock API key,
+ * or the AWS credentials it signs with, and the region, which it needs to sign
+ * when the owner gives an address without one.
+ */
+const BEDROCK_VARIABLES: readonly { name: string; secret: boolean }[] = [
+  { name: "AWS_BEARER_TOKEN_BEDROCK", secret: true },
+  { name: "AWS_ACCESS_KEY_ID", secret: true },
+  { name: "AWS_SECRET_ACCESS_KEY", secret: true },
+  { name: "AWS_SESSION_TOKEN", secret: true },
+  { name: "AWS_REGION", secret: false },
+];
+
+/**
+ * Every variable a provider reads when the owner names no other: each kind's
+ * usual key, from the same table the key is read from, and Bedrock's own. The
+ * package's declaration lists exactly these.
+ */
+export function providerVariables(): { name: string; secret: boolean }[] {
+  const keys = Object.values(KINDS)
     .map(kind => kind.keyEnv)
-    .filter((name): name is string => name !== null);
+    .filter((name): name is string => name !== null)
+    .map(name => ({ name, secret: true }));
+  return [...keys, ...BEDROCK_VARIABLES];
 }
 
 /** The kinds called at one address for every site, whatever else the owner sets. */
@@ -135,35 +157,38 @@ export function providerHost(provider: ResolvedProvider): string {
   return new URL(providerAddress(provider)).host;
 }
 
+/** The refusal a provider gets when the variable its key is read from is unset. */
+function keyMissing(provider: ResolvedProvider, variable: string): NextlyError {
+  return NextlyError.serviceUnavailable({
+    publicMessage: "This AI provider has no key set where the site runs.",
+    logMessage: `@nextlyhq/plugin-ai: the provider "${provider.id}" reads its key from ${variable}, which is not set.`,
+    logContext: {
+      reason: "ai-provider-key-missing",
+      provider: provider.id,
+      variable,
+    },
+  });
+}
+
 /**
  * The key, read from the environment when the provider is built: it is handed
  * to the provider and kept nowhere else.
  *
- * A variable the owner named with `apiKeyEnv` must be set. Left unset, the
- * provider's own code would fall back to the kind's usual variable, and the
- * site would spend on a key the owner never chose for it; so the run is
- * refused instead, the variable's name going to the log alone. With no name
- * given, the kind's usual variable is read, and a provider without one fails
- * its first call saying so.
+ * The variable the owner named with `apiKeyEnv`, else the kind's usual one,
+ * must be set and not empty, or the provider isn't built and the run is
+ * refused, the variable's name going to the log alone. Built without a key, a
+ * provider's own code looks for one elsewhere: the usual variable in place of
+ * the one the owner chose, or, for Vercel AI Gateway, a token it fetches over
+ * the network outside the plugin's transport. A kind with no usual key
+ * (Bedrock, which reads its own variables, and an OpenAI-compatible service,
+ * which may need none) is built with the owner's key, if any.
  */
 function keyOf(provider: ResolvedProvider): string | undefined {
   const named = "apiKeyEnv" in provider ? provider.apiKeyEnv : undefined;
-  if (named === undefined) {
-    const usual = KINDS[provider.kind].keyEnv;
-    return usual === null ? undefined : process.env[usual];
-  }
-  const key = process.env[named];
-  if (key === undefined || key === "") {
-    throw NextlyError.serviceUnavailable({
-      publicMessage: "This AI provider has no key set where the site runs.",
-      logMessage: `@nextlyhq/plugin-ai: the provider "${provider.id}" reads its key from ${named}, which is not set.`,
-      logContext: {
-        reason: "ai-provider-key-missing",
-        provider: provider.id,
-        variable: named,
-      },
-    });
-  }
+  const variable = named ?? KINDS[provider.kind].keyEnv;
+  if (variable === null) return undefined;
+  const key = process.env[variable];
+  if (key === undefined || key === "") throw keyMissing(provider, variable);
   return key;
 }
 
@@ -176,20 +201,26 @@ export function buildModelSource(
   provider: ResolvedProvider,
   fetch: FetchFunction
 ): ModelSource {
-  const baseURL = providerAddress(provider);
   const apiKey = keyOf(provider);
+  // Only an address the owner set: given none, each SDK calls its own usual
+  // address, which the plugin's declared hosts are held to.
+  const at =
+    provider.baseURL === undefined ? {} : { baseURL: provider.baseURL };
   switch (provider.kind) {
     case "openai":
-      return createOpenAI({ baseURL, apiKey, fetch });
+      return createOpenAI({ ...at, apiKey, fetch });
     case "anthropic":
-      return createAnthropic({ baseURL, apiKey, fetch });
+      return createAnthropic({ ...at, apiKey, fetch });
     case "google":
-      return createGoogle({ baseURL, apiKey, fetch });
+      return createGoogle({ ...at, apiKey, fetch });
     case "mistral":
-      return createMistral({ baseURL, apiKey, fetch });
+      return createMistral({ ...at, apiKey, fetch });
     case "azure":
       return createAzure({
-        baseURL,
+        ...at,
+        ...(provider.resourceName === undefined
+          ? {}
+          : { resourceName: provider.resourceName }),
         apiKey,
         fetch,
         ...(provider.apiVersion === undefined
@@ -198,17 +229,17 @@ export function buildModelSource(
       });
     case "bedrock":
       return createAmazonBedrock({
-        baseURL,
+        ...at,
         fetch,
         ...(provider.region === undefined ? {} : { region: provider.region }),
       });
     case "gateway":
-      return createGateway({ baseURL, apiKey, fetch });
+      return createGateway({ ...at, apiKey, fetch });
     case "openai-compatible":
       return createOpenAICompatible({
         name: provider.id,
-        baseURL,
-        apiKey,
+        baseURL: providerAddress(provider),
+        ...(apiKey === undefined ? {} : { apiKey }),
         fetch,
       });
   }

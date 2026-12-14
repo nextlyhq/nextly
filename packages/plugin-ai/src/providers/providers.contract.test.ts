@@ -218,7 +218,7 @@ const CASES: Record<string, Case> = {
   "Vercel AI Gateway": {
     provider: { kind: "gateway" },
     keyEnv: { AI_GATEWAY_API_KEY: "test-key" },
-    url: "https://ai-gateway.vercel.sh/v3/ai/language-model",
+    url: "https://ai-gateway.vercel.sh/v4/ai/language-model",
     auth: bearer,
     model: sent => expect(sent.headers.get("ai-language-model-id")).toBe("m1"),
     response: JSON.stringify({

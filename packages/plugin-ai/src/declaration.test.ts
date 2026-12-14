@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 
 import * as entry from "./index";
 import { ai } from "./index";
-import { usualHosts, usualKeyVariables } from "./providers/catalog";
+import { providerVariables, usualHosts } from "./providers/catalog";
 
 const manifest = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8")
@@ -53,18 +53,23 @@ describe("the package's declaration", () => {
     ]);
   });
 
-  it("lists each provider's usual key variable, none required and every one secret", () => {
+  it("lists every variable a provider reads, none required, each secret but the region", () => {
     const env = (manifest.nextly?.env ?? []) as {
       name: string;
+      description: string;
       required: boolean;
       secret: boolean;
     }[];
-    expect(env.map(variable => variable.name).sort()).toEqual(
-      usualKeyVariables().sort()
-    );
-    expect(env.every(variable => !variable.required && variable.secret)).toBe(
-      true
-    );
+    const byName = (a: { name: string }, b: { name: string }) =>
+      a.name.localeCompare(b.name);
+    expect(
+      env.map(({ name, secret }) => ({ name, secret })).sort(byName)
+    ).toEqual([...providerVariables()].sort(byName));
+    expect(env.every(variable => !variable.required)).toBe(true);
+    // Each description reads as English: "an OpenAI provider", not "a OpenAI".
+    expect(
+      env.filter(variable => /\ba [AEIOU]/.test(variable.description))
+    ).toEqual([]);
   });
 });
 

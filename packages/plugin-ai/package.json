@@ -49,13 +49,13 @@
     "env": [
       {
         "name": "OPENAI_API_KEY",
-        "description": "The OpenAI key, read when the site lists a OpenAI provider without an apiKeyEnv of its own.",
+        "description": "The OpenAI key, read when the site lists an OpenAI provider without an apiKeyEnv of its own.",
         "required": false,
         "secret": true
       },
       {
         "name": "ANTHROPIC_API_KEY",
-        "description": "The Anthropic key, read when the site lists a Anthropic provider without an apiKeyEnv of its own.",
+        "description": "The Anthropic key, read when the site lists an Anthropic provider without an apiKeyEnv of its own.",
         "required": false,
         "secret": true
       },
@@ -73,7 +73,7 @@
       },
       {
         "name": "AZURE_API_KEY",
-        "description": "The Azure OpenAI key, read when the site lists a Azure OpenAI provider without an apiKeyEnv of its own.",
+        "description": "The Azure OpenAI key, read when the site lists an Azure OpenAI provider without an apiKeyEnv of its own.",
         "required": false,
         "secret": true
       },
@@ -82,6 +82,36 @@
         "description": "The Vercel AI Gateway key, read when the site lists a Vercel AI Gateway provider without an apiKeyEnv of its own.",
         "required": false,
         "secret": true
+      },
+      {
+        "name": "AWS_BEARER_TOKEN_BEDROCK",
+        "description": "A Bedrock API key, read by an Amazon Bedrock provider in place of the AWS credentials.",
+        "required": false,
+        "secret": true
+      },
+      {
+        "name": "AWS_ACCESS_KEY_ID",
+        "description": "The AWS access key an Amazon Bedrock provider signs its requests with.",
+        "required": false,
+        "secret": true
+      },
+      {
+        "name": "AWS_SECRET_ACCESS_KEY",
+        "description": "The AWS secret key an Amazon Bedrock provider signs its requests with.",
+        "required": false,
+        "secret": true
+      },
+      {
+        "name": "AWS_SESSION_TOKEN",
+        "description": "The AWS session token, for temporary credentials an Amazon Bedrock provider signs with.",
+        "required": false,
+        "secret": true
+      },
+      {
+        "name": "AWS_REGION",
+        "description": "The AWS region an Amazon Bedrock provider signs for, when the site gives it a baseURL and no region.",
+        "required": false,
+        "secret": false
       }
     ]
   },
