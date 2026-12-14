@@ -17,9 +17,37 @@ const A = "0b6f4f3e-58a5-4c3e-9a51-0d6c1c1e0a01";
 const NEW_A = "9a9a9a9a-0000-4000-8000-00000000000a";
 const ENTRY = "0b6f4f3e-58a5-4c3e-9a51-0d6c1c1e0b01";
 
+/** A condition of a read, as the rewrite writes one. */
+interface Condition {
+  column?: string;
+  op?: string;
+  value?: unknown;
+}
+
+/** Whether `row` meets an `IN` or a `LIKE` condition, as a database judges it. */
+function meets(row: Record<string, unknown>, condition: Condition): boolean {
+  const held = row[condition.column as string];
+  if (condition.op === "IN") {
+    return (condition.value as unknown[]).includes(held);
+  }
+  // `%` is any run of characters and `_` any one; the rest stands for itself.
+  const pattern = String(condition.value)
+    .split("")
+    .map(char =>
+      char === "%"
+        ? ".*"
+        : char === "_"
+          ? "."
+          : char.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    )
+    .join("");
+  return typeof held === "string" && new RegExp(`^${pattern}$`, "s").test(held);
+}
+
 /**
  * A database that serves each table's rows once (a second page is empty) and
- * records every write.
+ * records every write. A read naming rows by `IN` or `LIKE` answers only the
+ * rows it names, as a database would.
  */
 function servingDb(rows: Record<string, Record<string, unknown>[]>): {
   db: RewriteDb;
@@ -33,19 +61,25 @@ function servingDb(rows: Record<string, Record<string, unknown>[]>): {
     select: (
       table: string,
       options: {
-        where?: { and?: { column?: string; op?: string; value?: unknown }[] };
+        where?: { and?: Condition[]; or?: Condition[] };
         forUpdate?: boolean;
       } = {}
     ) => {
       reads.push({ table, forUpdate: options.forUpdate === true });
-      // A lookup by `IN` answers only the rows it names, as a database would.
-      const lookups = (options.where?.and ?? []).filter(c => c.op === "IN");
-      if (lookups.some(c => c.column === "id" || c.column === "url")) {
+      const named = (conditions: Condition[] | undefined) =>
+        (conditions ?? []).filter(
+          c =>
+            (c.op === "IN" || c.op === "LIKE") &&
+            (c.column === "id" || c.column === "url")
+        );
+      const all = named(options.where?.and);
+      const any = named(options.where?.or);
+      if (all.length > 0 || any.length > 0) {
         return Promise.resolve(
-          (rows[table] ?? []).filter(row =>
-            lookups.every(c =>
-              (c.value as unknown[]).includes(row[c.column as string])
-            )
+          (rows[table] ?? []).filter(
+            row =>
+              all.every(c => meets(row, c)) &&
+              (any.length === 0 || any.some(c => meets(row, c)))
           )
         );
       }
@@ -126,6 +160,43 @@ describe("rewriteStoredReferences", () => {
       )
     ).rejects.toMatchObject({ code: "CONFLICT" });
     expect(updates).toEqual([]);
+  });
+
+  // An address the map names moves with a query or a fragment after it too,
+  // so a media item here serving it so holds what the map moves.
+  it("refuses a map moving an address a media item on this site serves with a query or a fragment after it", async () => {
+    const moves = {
+      addresses: new Map([
+        [
+          "https://cdn.example/icon.svg",
+          "https://cdn.staging.example/icon.svg",
+        ],
+      ]),
+    };
+    for (const url of [
+      "https://cdn.example/icon.svg?download=1",
+      "https://cdn.example/icon.svg#dark",
+    ]) {
+      const { db, updates } = servingDb({ media: [{ id: A, url }] });
+      await expect(
+        rewriteStoredReferences(
+          { db, site: noSite, maxParamsPerQuery: 100 },
+          moves
+        )
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(updates).toEqual([]);
+    }
+    // The control: one serving another file with a query after it holds
+    // nothing the map moves.
+    const { db } = servingDb({
+      media: [{ id: A, url: "https://cdn.example/icon.svg.bak?download=1" }],
+    });
+    await expect(
+      rewriteStoredReferences(
+        { db, site: noSite, maxParamsPerQuery: 100 },
+        moves
+      )
+    ).resolves.toEqual({ changedRows: {} });
   });
 
   // Only an address the site's own media serves is held: a source address no

@@ -808,7 +808,7 @@ async function assertMovedAddressesAreNotHeld(pass: Pass): Promise<void> {
   );
   const held = await firstHeld(pass, MEDIA_TABLE, MEDIA_ADDRESS_COLUMN, moved);
   if (held !== undefined) refuseHeldAddress(String(held.id));
-  await assertMovedOriginsAreNotHeld(pass);
+  await assertLooselyMovedAddressesAreNotHeld(pass);
 }
 
 /** Refuse a map that moves an address a media item on this site holds. */
@@ -821,42 +821,60 @@ function refuseHeldAddress(id: string): never {
   });
 }
 
-/** How many of this site's media records on a moved site one read checks. */
-const ORIGIN_PAGE = 100;
+/** How many of this site's media records one read of the loose check asks. */
+const LOOSE_PAGE = 100;
 
 /**
- * Refuses, before anything is read for the rewrite, a map whose moved site
- * holds one of this site's own media records: the record would stay where it
- * is while every link to it moved to the new site, where no file was put.
- * Read by the origin's prefix a page at a time, each row then asked whether
- * the map moves its address, as the rewrite would (`mappedReference`), so a
- * prefix the database matches loosely (a `_`, a case) decides nothing alone.
+ * The patterns that find every media record whose address the map moves
+ * other than by naming it exactly (`mappedReference`): each one on a site
+ * the map moves, and each one with a query or a fragment, which moves as
+ * the address before it does when the map names that (`/a.svg?download=1`).
  */
-async function assertMovedOriginsAreNotHeld(pass: Pass): Promise<void> {
-  for (const origin of pass.map.origins?.keys() ?? []) {
-    for (let offset = 0; ; offset += ORIGIN_PAGE) {
-      const rows = await pass.deps.db.select<Row>(MEDIA_TABLE, {
-        columns: ["id", MEDIA_ADDRESS_COLUMN],
-        where: {
-          and: [
-            { column: MEDIA_ADDRESS_COLUMN, op: "LIKE", value: `${origin}%` },
-          ],
-        },
-        orderBy: [{ column: "id", direction: "asc" }],
-        limit: ORIGIN_PAGE,
-        offset,
-      });
-      const held = rows.find(row => {
-        const url = row[MEDIA_ADDRESS_COLUMN];
-        return (
-          typeof url === "string" &&
-          mappedReference(pass.map, { kind: "address", fieldPath: "", url }) !==
-            undefined
-        );
-      });
-      if (held !== undefined) refuseHeldAddress(String(held.id));
-      if (rows.length < ORIGIN_PAGE) break;
-    }
+function looselyMovedPatterns(map: ReferenceMap): string[] {
+  const patterns = [...(map.origins?.keys() ?? [])].map(origin => `${origin}%`);
+  if ((map.addresses?.size ?? 0) > 0) patterns.push("%?%", "%#%");
+  return patterns;
+}
+
+/**
+ * Refuses, before anything is read for the rewrite, a map that moves one of
+ * this site's own media records' addresses other than by naming it exactly:
+ * one on a site the map moves, or one with a query or a fragment after an
+ * address the map names. The record would stay where it is while every link
+ * to it moved where no file was put. Read by those patterns a page at a
+ * time, each row then asked whether the map moves its address, as the
+ * rewrite would (`mappedReference`), so a pattern the database matches
+ * loosely (a `_`, a case) decides nothing alone.
+ */
+async function assertLooselyMovedAddressesAreNotHeld(
+  pass: Pass
+): Promise<void> {
+  const patterns = looselyMovedPatterns(pass.map);
+  if (patterns.length === 0) return;
+  for (let offset = 0; ; offset += LOOSE_PAGE) {
+    const rows = await pass.deps.db.select<Row>(MEDIA_TABLE, {
+      columns: ["id", MEDIA_ADDRESS_COLUMN],
+      where: {
+        or: patterns.map(value => ({
+          column: MEDIA_ADDRESS_COLUMN,
+          op: "LIKE" as const,
+          value,
+        })),
+      },
+      orderBy: [{ column: "id", direction: "asc" }],
+      limit: LOOSE_PAGE,
+      offset,
+    });
+    const held = rows.find(row => {
+      const url = row[MEDIA_ADDRESS_COLUMN];
+      return (
+        typeof url === "string" &&
+        mappedReference(pass.map, { kind: "address", fieldPath: "", url }) !==
+          undefined
+      );
+    });
+    if (held !== undefined) refuseHeldAddress(String(held.id));
+    if (rows.length < LOOSE_PAGE) break;
   }
 }
 

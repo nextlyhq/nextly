@@ -425,6 +425,7 @@ describe("the addresses a copy moves", () => {
           options: {
             where?: {
               and?: { column?: string; op?: string; value?: unknown }[];
+              or?: { column?: string; op?: string; value?: unknown }[];
             };
             offset?: number;
           } = {}
@@ -432,14 +433,18 @@ describe("the addresses a copy moves", () => {
           if (table !== "media" || (options.offset ?? 0) > 0) {
             return Promise.resolve([]);
           }
-          const [condition] = options.where?.and ?? [];
-          const prefix = String(condition?.value ?? "").replace(/%$/, "");
           const rows = [{ id: "m-own", url }];
-          if (condition?.op === "LIKE") {
+          // The loose check asks for a moved site's addresses by its prefix,
+          // among other patterns; this record is found by its own.
+          const prefixes = (options.where?.or ?? [])
+            .filter(c => c.op === "LIKE" && /^[^%]+%$/.test(String(c.value)))
+            .map(c => String(c.value).replace(/%$/, ""));
+          if (prefixes.length > 0) {
             return Promise.resolve(
-              rows.filter(row => row.url.startsWith(prefix))
+              rows.filter(row => prefixes.some(p => row.url.startsWith(p)))
             );
           }
+          const [condition] = options.where?.and ?? [];
           if (condition?.op === "IN") {
             return Promise.resolve(
               rows.filter(row =>

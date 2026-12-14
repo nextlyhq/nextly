@@ -17,7 +17,8 @@
  * as is one holding a single value on one side and a list on the other, and
  * so is a field of field groups whose target takes fewer groups than the
  * copy's, since the target drops an instance of a group its field does not
- * take.
+ * take, and so is a field the copy keeps in each language and the target
+ * keeps once, since the target would keep one language's value of it.
  *
  * Pure: it reads the two descriptions and writes nothing, so an import that
  * calls it first refuses before any write. An archive carrying content its
@@ -39,6 +40,13 @@ import {
   fieldGroupSlugList,
   isFieldGroupFieldType,
 } from "../../field-groups/storage/field-group-field-type";
+import { isFieldLocalized } from "../../i18n/classify-fields";
+import { storesPerLanguage } from "../../i18n/per-language-storage";
+import {
+  sharedStructureShape,
+  type SharedStructureShape,
+  type StructuredField,
+} from "../../i18n/shared-structure";
 import { relationHoldsReferenceList } from "../../schema/field-rules";
 import {
   fieldsStoredOnRow,
@@ -87,10 +95,21 @@ export interface SchemaGap {
     readonly copy: Cardinality;
     readonly target: Cardinality;
   };
+  /**
+   * For a field the copy keeps a value of in each language and the target
+   * keeps one value of for them all: the target would keep one language's.
+   */
+  readonly languages?: {
+    readonly copy: LanguageLayout;
+    readonly target: LanguageLayout;
+  };
 }
 
 /** Whether a field holds one value or a list of them. */
 export type Cardinality = "one" | "many";
+
+/** Whether a field keeps a value in each language or one for them all. */
+export type LanguageLayout = "each language" | "one value";
 
 /** The collections and Singles a copy carries content for. */
 export interface CarriedEntities {
@@ -132,6 +151,26 @@ interface FieldShape {
   readonly relation: RelationShape | undefined;
   /** The collections a relationship or upload points at. */
   readonly relationTo: readonly string[];
+  /** Whether its entity keeps its value in each language. */
+  readonly perLanguage: boolean;
+  /** For a group or repeater, what its entity keeps per language inside it. */
+  readonly inside: SharedStructureShape | undefined;
+}
+
+/**
+ * What one level of an entity keeps in each language: the fields there
+ * whose value it keeps per language, and what each group or repeater there
+ * keeps per language inside it.
+ */
+interface LevelLanguages {
+  readonly texts: ReadonlySet<string>;
+  readonly inside: ReadonlyMap<string, SharedStructureShape>;
+}
+
+/** A level's fields, and what its entity keeps per language there. */
+interface Level {
+  readonly fields: readonly unknown[];
+  readonly languages: LevelLanguages;
 }
 
 /** How a relation column stores its value, as the column descriptor says. */
@@ -154,6 +193,63 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** A field definition as JSON, read for what the translation rules read. */
+function structuredOf(
+  value: Record<string, unknown> & { readonly type: string }
+): StructuredField {
+  return {
+    type: value.type,
+    ...(typeof value.name === "string" ? { name: value.name } : {}),
+    ...(typeof value.localized === "boolean"
+      ? { localized: value.localized }
+      : {}),
+    ...(typeof value.virtual === "boolean" ? { virtual: value.virtual } : {}),
+    options: value.options,
+    ...(Array.isArray(value.fields)
+      ? {
+          fields: value.fields.flatMap(child =>
+            isRecord(child) && typeof child.type === "string"
+              ? [structuredOf({ ...child, type: child.type })]
+              : []
+          ),
+        }
+      : {}),
+  };
+}
+
+/**
+ * What an entity keeps in each language at its top level, as its storage
+ * decides it (`storesPerLanguage`): each field the classifier translates
+ * (`isFieldLocalized`), and what each group or repeater keeps per language
+ * inside it (`sharedStructureShape`), the rules its tables and its reads of
+ * every language are built by. Nothing where it keeps nothing per language.
+ */
+function entityLanguages(entity: DescribedEntity): LevelLanguages {
+  const texts = new Set<string>();
+  const inside = new Map<string, SharedStructureShape>();
+  if (!storesPerLanguage(entity)) return { texts, inside };
+  for (const field of fieldsStoredOnRow(entity.fields)) {
+    if (!isRecord(field) || typeof field.type !== "string") continue;
+    const { name } = field;
+    if (typeof name !== "string" || name === "") continue;
+    const structured = structuredOf({ ...field, type: field.type });
+    if (isFieldLocalized({ ...structured, name }, true)) texts.add(name);
+    const shape = sharedStructureShape(structured);
+    if (shape !== null) inside.set(name, shape);
+  }
+  return { texts, inside };
+}
+
+/** What a group or repeater keeps per language at its own level. */
+function containerLanguages(
+  shape: SharedStructureShape | undefined
+): LevelLanguages {
+  return {
+    texts: new Set(shape?.texts ?? []),
+    inside: new Map(Object.entries(shape?.inner ?? {})),
+  };
+}
+
 /**
  * The parts of a field definition this check reads, or `undefined` for a
  * value that is not one. A field of field groups is read by the one resolver
@@ -164,7 +260,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function shapeOf(
   value: unknown,
   inFieldGroup: boolean
-): FieldShape | undefined {
+): Omit<FieldShape, "perLanguage" | "inside"> | undefined {
   if (!isRecord(value) || typeof value.type !== "string") return undefined;
   const relation = isRelation(value);
   const ofFieldGroups = isFieldGroupFieldType(value.type);
@@ -200,13 +296,19 @@ function shapeOf(
  * the same way here as where the values are stored.
  */
 function namedFields(
-  fields: readonly unknown[],
+  level: Level,
   inFieldGroup: boolean
 ): Map<string, FieldShape> {
   const out = new Map<string, FieldShape>();
-  for (const each of fieldsStoredOnRow(fields)) {
+  for (const each of fieldsStoredOnRow(level.fields)) {
     const shape = shapeOf(each, inFieldGroup);
-    if (shape?.name !== undefined) out.set(shape.name, shape);
+    if (shape?.name === undefined) continue;
+    // What its entity keeps per language, read for the level as a whole.
+    out.set(shape.name, {
+      ...shape,
+      perLanguage: level.languages.texts.has(shape.name),
+      inside: level.languages.inside.get(shape.name),
+    });
   }
   return out;
 }
@@ -220,7 +322,8 @@ interface Comparison {
 /**
  * What makes a field the target has unable to take the copy's values, or
  * `undefined` when it can: another type, a decimal into a whole number, one
- * value against a list, or field groups the target's field does not take.
+ * value against a list, collections or field groups the target's field does
+ * not take, or a value in each language the target keeps once.
  */
 function fieldMismatch(
   field: FieldShape,
@@ -250,6 +353,18 @@ function fieldMismatch(
       },
     };
   }
+  return reachMismatch(field, own);
+}
+
+/**
+ * What the copy's values reach that the target's field does not keep: the
+ * collections it points at, the field groups it holds, or the languages it
+ * keeps a value in; `undefined` when the target keeps them all.
+ */
+function reachMismatch(
+  field: FieldShape,
+  own: FieldShape
+): Omit<SchemaGap, "kind" | "slug" | "field"> | undefined {
   const pointedAt = new Set(own.relationTo);
   const elsewhere = field.relationTo.filter(slug => !pointedAt.has(slug));
   if (elsewhere.length > 0) return { collections: elsewhere };
@@ -257,14 +372,20 @@ function fieldMismatch(
   // and the target drops one of a group its own field does not name.
   const taken = new Set(own.fieldGroups);
   const refused = field.fieldGroups.filter(slug => !taken.has(slug));
-  return refused.length > 0 ? { fieldGroups: refused } : undefined;
+  if (refused.length > 0) return { fieldGroups: refused };
+  // A value kept once fits where each language keeps one, the copy's going
+  // to the language it is read in; each language's kept once would leave
+  // one, so only that way round is a gap.
+  return field.perLanguage && !own.perLanguage
+    ? { languages: { copy: "each language", target: "one value" } }
+    : undefined;
 }
 
 /** Compare the copy's fields with the target's at one level, and below it. */
 function compareFields(
   where: { readonly kind: SchemaGapKind; readonly slug: string },
-  copy: readonly unknown[],
-  target: readonly unknown[],
+  copy: Level,
+  target: Level,
   prefix: string,
   into: Comparison
 ): void {
@@ -285,7 +406,15 @@ function compareFields(
       into.gaps.push({ ...where, field: path, ...mismatch });
       continue;
     }
-    compareFields(where, field.fields, own.fields, path, into);
+    // Inside a group or repeater, each side keeps per language what its
+    // entity keeps there (`sharedStructureShape`), level by level.
+    compareFields(
+      where,
+      { fields: field.fields, languages: containerLanguages(field.inside) },
+      { fields: own.fields, languages: containerLanguages(own.inside) },
+      path,
+      into
+    );
   }
 }
 
@@ -314,7 +443,13 @@ function compareEntity(
     into.gaps.push({ kind, slug });
     return;
   }
-  compareFields({ kind, slug }, described.fields, own.fields, "", into);
+  compareFields(
+    { kind, slug },
+    { fields: described.fields, languages: entityLanguages(described) },
+    { fields: own.fields, languages: entityLanguages(own) },
+    "",
+    into
+  );
 }
 
 function bySlug(
@@ -383,6 +518,9 @@ function describeGap(gap: SchemaGap): string {
     const names = gap.fieldGroups.map(slug => JSON.stringify(slug)).join(", ");
     const groups = gap.fieldGroups.length > 1 ? "field groups" : "field group";
     return `${field}, which doesn't take the ${groups} ${names} here`;
+  }
+  if (gap.languages !== undefined) {
+    return `${field}, which keeps one value for every language here and a value per language in the copy`;
   }
   return field;
 }

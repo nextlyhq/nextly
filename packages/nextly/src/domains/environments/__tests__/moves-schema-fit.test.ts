@@ -7,14 +7,23 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import { NextlyError } from "../../../errors/nextly-error";
 import type { ArchiveManifest } from "../../data/archive/schemas/manifest";
+import {
+  _resetPerLanguageStorage,
+  setPerLanguageStorage,
+} from "../../i18n/per-language-storage";
 import {
   assertSchemaFits,
   carriedEntities,
   schemaGaps,
   type DescribedSchema,
 } from "../moves/schema-fit";
+
+// Every installation keeps its translatable text per language, so this
+// check is read on that layout, as a site runs it.
+perLanguageStorageSuite();
 
 type Entity = DescribedSchema["collections"][number];
 
@@ -449,6 +458,105 @@ describe("what a copy's content needs of the target's schema", () => {
         carried: POSTS_ONLY,
       })
     ).toEqual([{ kind: "collection", slug: "posts", field: "subtitle" }]);
+  });
+
+  it("names a field the copy keeps in each language that the target keeps once, at the top and inside a group or repeater", () => {
+    // Text is kept per language unless it says it isn't, inside a group or a
+    // repeater as at the top; a container saying so shares all it holds.
+    const fields = (shared: boolean) => [
+      shared ? { ...TITLE, localized: false } : TITLE,
+      {
+        name: "hero",
+        type: "group",
+        fields: [
+          shared
+            ? { name: "caption", type: "text", localized: false }
+            : { name: "caption", type: "text" },
+        ],
+      },
+      {
+        name: "slides",
+        type: "repeater",
+        ...(shared ? { localized: false } : {}),
+        fields: [{ name: "label", type: "text" }],
+      },
+    ];
+    const translated = (shared: boolean) =>
+      schema({
+        collections: [{ ...entity("posts", fields(shared)), localized: true }],
+      });
+    const languages = { copy: "each language", target: "one value" };
+    expect(
+      schemaGaps({
+        copy: translated(false),
+        target: translated(true),
+        carried: POSTS_ONLY,
+      })
+    ).toEqual([
+      { kind: "collection", slug: "posts", field: "title", languages },
+      { kind: "collection", slug: "posts", field: "hero.caption", languages },
+      { kind: "collection", slug: "posts", field: "slides.label", languages },
+    ]);
+    // The refusal says which way round.
+    expect(() =>
+      assertSchemaFits({
+        copy: translated(false),
+        target: translated(true),
+        carried: POSTS_ONLY,
+      })
+    ).toThrow(
+      'the field "title" of the collection "posts", which keeps one value for every language here and a value per language in the copy'
+    );
+    // The controls: a target keeping them per language too fits, and so does
+    // one keeping per language what the copy keeps once, which loses nothing.
+    expect(
+      schemaGaps({
+        copy: translated(false),
+        target: translated(false),
+        carried: POSTS_ONLY,
+      })
+    ).toEqual([]);
+    expect(
+      schemaGaps({
+        copy: translated(true),
+        target: translated(false),
+        carried: POSTS_ONLY,
+      })
+    ).toEqual([]);
+  });
+
+  it("reads where an entity keeps its text as its storage does, whatever the entity says of translation", () => {
+    const posts = (localized: boolean) =>
+      schema({ collections: [{ ...entity("posts", [TITLE]), localized }] });
+    // Every installation keeps translatable text per language, so a target
+    // collection not marked translated still keeps each language's.
+    expect(
+      schemaGaps({
+        copy: posts(true),
+        target: posts(false),
+        carried: POSTS_ONLY,
+      })
+    ).toEqual([]);
+    // A database laid out as before that did keeps it once there.
+    setPerLanguageStorage(false);
+    try {
+      expect(
+        schemaGaps({
+          copy: posts(true),
+          target: posts(false),
+          carried: POSTS_ONLY,
+        })
+      ).toEqual([
+        {
+          kind: "collection",
+          slug: "posts",
+          field: "title",
+          languages: { copy: "each language", target: "one value" },
+        },
+      ]);
+    } finally {
+      _resetPerLanguageStorage();
+    }
   });
 
   it("refuses an archive that carries content its own schema doesn't describe", () => {
