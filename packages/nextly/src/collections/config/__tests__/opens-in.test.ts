@@ -355,6 +355,28 @@ describe("assertOpensIn and the main field a view opens first on", () => {
     expect(error.message).toContain('"bdoy"');
   });
 
+  it("asks for the name though the collection opens in the form, where the page editor will open on it too", () => {
+    const error = refusal(() =>
+      assertOpensIn(
+        [articles([title, hero, body], { opensIn: "form" })],
+        [openingPlugin()],
+        []
+      )
+    );
+    expect(error.message).toContain('The collection "articles" has several');
+  });
+
+  it("reads a group with an empty name as unnamed, as the admin does", () => {
+    const error = refusal(() =>
+      assertOpensIn(
+        [articles([title, hero, { type: "group", name: "", fields: [body] }])],
+        [openingPlugin()],
+        []
+      )
+    );
+    expect(error.message).toContain('"hero", "body"');
+  });
+
   it("counts no hidden field, which the admin never opens on", () => {
     expect(() =>
       assertOpensIn(

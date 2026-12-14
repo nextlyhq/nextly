@@ -35,4 +35,6 @@ An entry of a collection, or a Single, with a Page Builder field opens in the pa
 
 A collection or Single with more than one Page Builder field names the one its entries open on with the new, experimental `admin.mainField` option (for example `admin: { mainField: "body" }`). Startup is refused when it has several and names none, or names a field that isn't one of them, and the message names the collection and its fields. A collection made in the Schema Builder with several such fields opens in the page editor, which asks which field to edit.
 
-To keep a collection's entries opening in the form, as before, set `admin: { opensIn: "form" }` on it.
+The Page Builder's own Components, Sections and Templates lists open their entries in the page editor too, where they are designed.
+
+To keep a collection's entries opening in the form, as before, set `admin: { opensIn: "form" }` on it. A collection with several Page Builder fields still names one with `admin.mainField`, since the page editor opens on it.

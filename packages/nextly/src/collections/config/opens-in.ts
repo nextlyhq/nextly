@@ -78,7 +78,10 @@ function unnamedGroupFields(field: unknown): readonly unknown[] {
   ) {
     return [];
   }
-  if ("name" in field && typeof field.name === "string") return [];
+  // An empty name names nothing, as the admin reads it.
+  if ("name" in field && typeof field.name === "string" && field.name !== "") {
+    return [];
+  }
   const children = "fields" in field ? field.fields : undefined;
   return Array.isArray(children) ? children : [];
 }

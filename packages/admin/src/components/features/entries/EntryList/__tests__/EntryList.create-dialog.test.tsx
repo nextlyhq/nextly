@@ -30,7 +30,7 @@ const OPENS_IN_BUILDER = {
   fields: [title, excerpt, sections],
   admin: { useAsTitle: "title", opensIn: "builder" },
 };
-/** Notes whose entries open as a form: the excerpt is the main field. */
+/** Notes whose entries open as a form: no view here asks to open first. */
 const OPENS_AS_FORM = {
   ...OPENS_IN_BUILDER,
   admin: { useAsTitle: "title" },
