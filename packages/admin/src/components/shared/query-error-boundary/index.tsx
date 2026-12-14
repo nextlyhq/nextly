@@ -2,9 +2,12 @@
 
 import { QueryErrorResetBoundary } from "@tanstack/react-query";
 import type React from "react";
-import type { ReactNode } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 
-import { ErrorBoundary } from "@admin/components/shared/error-boundary";
+import {
+  ErrorBoundary,
+  type ErrorBoundaryProps,
+} from "@admin/components/shared/error-boundary";
 
 /**
  * QueryErrorBoundary Component Props
@@ -16,22 +19,21 @@ export interface QueryErrorBoundaryProps {
   children: ReactNode;
 
   /**
-   * Custom fallback UI to display when an error is caught
-   *
-   * Must be a React element, not a function. The fallback component
-   * will not receive error or reset props automatically.
-   *
-   * For access to error and reset function, use ErrorBoundary directly
-   * with QueryErrorResetBoundary.
+   * Custom fallback UI to display when an error is caught: an element, or a
+   * function handed the error and `reset`, which retries the failed queries
+   * and draws the children again.
    *
    * @example
    * ```tsx
    * <QueryErrorBoundary fallback={<PageErrorFallback />}>
    *   <YourComponent />
    * </QueryErrorBoundary>
+   * <QueryErrorBoundary fallback={props => <PageErrorFallback {...props} />}>
+   *   <YourComponent />
+   * </QueryErrorBoundary>
    * ```
    */
-  fallback?: ReactNode;
+  fallback?: ErrorBoundaryProps["fallback"];
 
   /**
    * Optional error handler callback
@@ -41,6 +43,30 @@ export interface QueryErrorBoundaryProps {
    * @param errorInfo - React error info with component stack
    */
   onError?: (error: Error, errorInfo: React.ErrorInfo) => void;
+}
+
+/**
+ * Hears every move of the address: Back and Forward (`popstate`), and the
+ * admin's own moves, which the router announces as `locationchange`. Read
+ * here rather than through the router, which imports every screen and so
+ * every screen's boundary.
+ */
+function subscribeToAddress(onChange: () => void): () => void {
+  window.addEventListener("popstate", onChange);
+  window.addEventListener("locationchange", onChange);
+  return () => {
+    window.removeEventListener("popstate", onChange);
+    window.removeEventListener("locationchange", onChange);
+  };
+}
+
+/** The path the browser is at, or nothing on the server. */
+function usePathname(): string {
+  return useSyncExternalStore(
+    subscribeToAddress,
+    () => window.location.pathname,
+    () => ""
+  );
 }
 
 /**
@@ -158,10 +184,21 @@ export function QueryErrorBoundary({
   fallback,
   onError,
 }: QueryErrorBoundaryProps): React.ReactElement {
+  // Moving to another screen clears the error, so the screen moved to is
+  // drawn rather than the last one's error. A screen with a parameter (one
+  // workflow, then another) is the same component, so its boundary is not
+  // remounted on its own.
+  const pathname = usePathname();
   return (
     <QueryErrorResetBoundary>
-      {() => (
-        <ErrorBoundary fallback={fallback} onError={onError}>
+      {({ reset }) => (
+        <ErrorBoundary
+          fallback={fallback}
+          onError={onError}
+          // A retry also retries the queries that failed inside.
+          onReset={reset}
+          resetKeys={[pathname]}
+        >
           {children}
         </ErrorBoundary>
       )}

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PluginComponentBoundary } from "./index";
@@ -42,5 +42,32 @@ describe("PluginComponentBoundary", () => {
       </PluginComponentBoundary>
     );
     expect(screen.getByText("custom fallback")).toBeInTheDocument();
+  });
+
+  it("keeps its failure until Try again, which draws the component afresh", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let broken = true;
+    let renders = 0;
+    const Flaky = (): React.JSX.Element => {
+      renders += 1;
+      if (broken) throw new Error("plugin blew up");
+      return <div>healthy again</div>;
+    };
+    const slot = () => (
+      <PluginComponentBoundary componentPath="@p/x#Flaky">
+        <Flaky />
+      </PluginComponentBoundary>
+    );
+    const { rerender } = render(slot());
+    const before = renders;
+    broken = false;
+
+    // The slot drawn again, with a new element for the component.
+    rerender(slot());
+    expect(screen.getByText(/failed to load/i)).toBeInTheDocument();
+    expect(renders).toBe(before);
+
+    fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
+    expect(screen.getByText("healthy again")).toBeInTheDocument();
   });
 });

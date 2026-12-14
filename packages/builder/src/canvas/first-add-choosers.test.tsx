@@ -20,7 +20,14 @@ import type { EditorState } from "../store/editor-state";
 import type { FirstAdd } from "./first-add";
 import { CANVAS_ROOT_CLASS } from "../shell-state";
 
+import { shownRectOf } from "./block-shown-rect";
 import { FirstAddChoosers } from "./first-add-choosers";
+
+// The real measure, unless a test answers it itself.
+vi.mock("./block-shown-rect", async importOriginal => {
+  const actual = await importOriginal<typeof import("./block-shown-rect")>();
+  return { ...actual, shownRectOf: vi.fn(actual.shownRectOf) };
+});
 
 afterEach(() => {
   cleanup();
@@ -143,5 +150,43 @@ describe("one picker per list", () => {
     // List B asks its own first question, not A's layout step.
     expect(screen.queryByText("Posts · choose a starting layout")).toBeNull();
     expect(question()).not.toBeNull();
+  });
+});
+
+describe("a block whose place never settles", () => {
+  // A page whose layout answers each measure with a slightly different
+  // place (a scrollbar coming and going, a fraction of a pixel rounded
+  // another way each time) must not make the chooser measure again and
+  // again in one go: React stops that with "Maximum update depth exceeded",
+  // the admin's error boundary takes the editor down, and the author sees
+  // the page start over.
+  it("measures once per change, not until the place stops moving", async () => {
+    const reads = vi.mocked(shownRectOf);
+    reads.mockClear();
+    reads.mockImplementation(layer => {
+      const element = layer.ownerDocument.querySelector("[data-nx-node]");
+      const height = 120 + reads.mock.calls.length / 4;
+      return element === null
+        ? null
+        : { rect: { x: 0, y: 0, width: 600, height }, element, scale: 1 };
+    });
+    try {
+      expect(() =>
+        render(<Host editor={editorOf(documentWith({}))} />)
+      ).not.toThrow();
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(question()).not.toBeNull();
+      // One measure for the step's first render: read where the block is,
+      // and read it again once room is made for the chooser.
+      expect(reads.mock.calls.length).toBeLessThanOrEqual(4);
+    } finally {
+      const actual =
+        await vi.importActual<typeof import("./block-shown-rect")>(
+          "./block-shown-rect"
+        );
+      reads.mockImplementation(actual.shownRectOf);
+    }
   });
 });

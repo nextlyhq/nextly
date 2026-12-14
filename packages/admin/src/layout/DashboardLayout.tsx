@@ -339,7 +339,10 @@ function DashboardChrome({
                 {/* Named container so content responds to the panel width
                   (viewport minus sidebar), not the viewport. */}
                 <MainRegion>
+                  {/* Cleared by moving to another screen: the screen moved
+                      to is drawn rather than the last one's error. */}
                   <ErrorBoundary
+                    resetKeys={[pathname]}
                     fallback={
                       <div className="flex h-full items-center justify-center bg-background p-6 text-center">
                         <div className="max-w-md rounded-lg bg-card p-6 shadow-xl  border border-border">
