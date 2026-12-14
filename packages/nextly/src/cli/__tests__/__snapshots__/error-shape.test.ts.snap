@@ -905,7 +905,7 @@ exports[`each code, as a command ends with it > DATABASE_UNREACHABLE 1`] = `
 
 exports[`each code, as a command ends with it > DATABASE_URL_MISSING 1`] = `
 "✗ \`DATABASE_URL\` is not set, so there is no database to use.
-  Why:  The command reads the database from \`DATABASE_URL\`, in the environment or the project's \`.env\` file.
+  Why:  The command reads the database from \`DATABASE_URL\` (on PostgreSQL, \`POSTGRES_URL\` where that is unset), in the environment or the project's \`.env\` file.
   Next: Set \`DATABASE_URL\` in \`.env\`, for example \`DATABASE_URL=postgres://user:password@localhost:5432/app\`.
   Docs: https://nextlyhq.com/docs/cli/errors/database-url-missing  (DATABASE_URL_MISSING)"
 `;
