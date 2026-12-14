@@ -48,6 +48,7 @@ import type {
   OperationSite,
 } from "../../../operations/definition";
 import { assembleOperationList } from "../../../operations/list";
+import type { PluginOwnership } from "../../../operations/plugin-claims";
 import type { OperationRunRow } from "../../../operations/run/activity";
 import { rateLimitClient } from "../../../plugins/routes/route-options";
 import type { CommandDoorApiKey } from "../authenticate";
@@ -97,7 +98,11 @@ async function doorAt(
   options: {
     store?: LimitStore;
     /** Plugins' operations, listed after core's. */
-    plugins?: { name: string; operations: OperationDefinition[] }[];
+    plugins?: {
+      name: string;
+      operations: OperationDefinition[];
+      owns: PluginOwnership;
+    }[];
     /** Whether the site's configuration allows phone sign-in; it does unless said. */
     phoneSignIn?: boolean;
   } = {}
@@ -684,6 +689,7 @@ describe("the command door's discovery document", () => {
       plugins: [
         {
           name: plugin,
+          owns: { collections: [], permissions: ["read-stock"] },
           operations: [
             readOperation({
               id: "stock.count",
@@ -692,6 +698,7 @@ describe("the command door's discovery document", () => {
               examples: [{ summary: "Count", input: {} }],
               level: "read",
               long: true,
+              permission: { kind: "permission", name: "read-stock" },
               source: { kind: "plugin", name: plugin },
               plan: undefined,
             }),
