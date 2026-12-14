@@ -11,6 +11,7 @@
     "admin-passwords-differ",
     "admin-password-missing",
     "admin-password-too-weak",
+    "ai-access-level-exceeded",
     "approvals-not-available",
     "baseline-lock-released",
     "block-manifest-stale",

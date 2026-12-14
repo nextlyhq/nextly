@@ -8,6 +8,7 @@
   "ADMIN_PASSWORDS_DIFFER": "The two passwords typed at the prompt differ.",
   "ADMIN_PASSWORD_MISSING": "No password was given: `NEXTLY_ADMIN_PASSWORD` is not set and none was typed at a prompt.",
   "ADMIN_PASSWORD_TOO_WEAK": "The administrator's password does not meet the install's password rules.",
+  "AI_ACCESS_LEVEL_EXCEEDED": "An agent asked through the site's command door for a run above what the site's AI access level lets agents run, so it was refused before anything was changed.",
   "APPROVALS_NOT_AVAILABLE": "Whether the run may go ahead is for approval rules this version of Nextly does not have yet, so it was refused before anything was changed.",
   "BASELINE_LOCK_RELEASED": "The schema lock was released before `nextly migrate:baseline` adopted the database, so nothing was written.",
   "BLOCK_MANIFEST_STALE": "The committed block manifest does not match what the configuration generates.",
