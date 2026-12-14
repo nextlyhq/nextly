@@ -36,7 +36,10 @@ import {
   filterSingleItems,
 } from "@admin/lib/permissions/authorization";
 import { resolveCollectionPlacement } from "@admin/lib/plugins/collection-placement";
-import { resolveVisibleMenuItems } from "@admin/lib/plugins/menu";
+import {
+  firstMenuLink,
+  resolveVisibleMenuItems,
+} from "@admin/lib/plugins/menu";
 import { hasMainMenuPlace } from "@admin/lib/plugins/plugin-place";
 import { pluginSettingsLinks } from "@admin/lib/plugins/plugin-settings-permission";
 import { pluginSlug } from "@admin/lib/plugins/plugin-slug";
@@ -525,7 +528,9 @@ export function DualSidebar({
   // item placed in it lands on that item, rather than on a page that refuses.
   const settingsHref =
     !coreSettingsReachable && settingsPluginItems[0] !== undefined
-      ? settingsPluginItems[0].to
+      ? // The first item's link as the panel draws it: a branch opens its
+        // children, so it lands on its first child, not its own page.
+        (firstMenuLink(settingsPluginItems) ?? settingsPluginItems[0].to)
       : resolveSettingsLanding({
           hasPermission,
           canAccessApiKeys: apiKeysReachable,

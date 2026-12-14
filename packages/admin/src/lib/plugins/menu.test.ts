@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import type { PluginMetadata } from "@admin/types/branding";
 
-import { menuItemsMatching, resolveVisibleMenuItems } from "./menu";
+import {
+  firstMenuLink,
+  menuItemsMatching,
+  resolveVisibleMenuItems,
+} from "./menu";
 
 const allow = () => true;
 
@@ -340,5 +344,28 @@ describe("menuItemsMatching", () => {
 
   it("keeps nothing that does not match", () => {
     expect(menuItemsMatching(items, "layouts")).toEqual([]);
+  });
+});
+
+describe("firstMenuLink", () => {
+  /**
+   * A branch is a button that opens its children, so the first link of a
+   * list that starts with one is its first child: the address a rail entry
+   * landing on it must open, never the branch's own page.
+   */
+  it("is a branch's first child, and a leaf's own address", () => {
+    expect(
+      firstMenuLink([
+        {
+          label: "Reports",
+          to: "/admin/plugins/tools/secret",
+          children: [{ label: "Open", to: "/admin/plugins/tools/open" }],
+        },
+      ])
+    ).toBe("/admin/plugins/tools/open");
+    expect(
+      firstMenuLink([{ label: "Leaf", to: "/admin/plugins/tools/leaf" }])
+    ).toBe("/admin/plugins/tools/leaf");
+    expect(firstMenuLink([])).toBeUndefined();
   });
 });

@@ -129,3 +129,17 @@ export function menuItemsMatching(
     return children.length > 0 ? [{ ...item, children }] : [];
   });
 }
+
+/**
+ * The address the first of `items` links to, as the menu draws it: a branch's
+ * first child, since a branch is a button that opens its children rather than
+ * a link to its own address; any other item's own address. For a caller that
+ * lands a reader on a list's first entry: the items are listed for the reader
+ * already (`resolveVisibleMenuItems`), so the address opens for them.
+ */
+export function firstMenuLink(
+  items: readonly PluginMenuItemMeta[]
+): string | undefined {
+  const [first] = items;
+  return first?.children?.[0]?.to ?? first?.to;
+}
