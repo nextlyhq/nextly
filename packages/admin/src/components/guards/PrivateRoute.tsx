@@ -21,6 +21,7 @@ import {
   redirectToLogin,
   refreshAccessToken,
 } from "@admin/lib/api/refreshInterceptor";
+import { signInAddress } from "@admin/lib/auth/return-address";
 import {
   getCurrentUserId,
   invalidateSessionCache,
@@ -253,7 +254,12 @@ export function PrivateRoute({
   useDeviceMemory(isAuthenticated);
 
   useEffect(() => {
-    if (redirect && !signInInPlace) navigateTo(redirect.path);
+    if (!redirect || signInInPlace) return;
+    // To sign-in, asked to come back here: a visitor whose session ended
+    // returns to this page, its query included, rather than to the dashboard.
+    navigateTo(
+      redirect.path === ROUTES.LOGIN ? signInAddress() : redirect.path
+    );
   }, [redirect, signInInPlace]);
 
   const retry = () => void restartSessionCheck(queryClient);

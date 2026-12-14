@@ -30,6 +30,7 @@ import { NextlyError } from "../../../errors/nextly-error";
 import {
   declaredSlugsOf,
   isRemovedFromCode,
+  pluginOfSource,
   type RemovableEntityKind,
 } from "./removed-from-code";
 
@@ -119,17 +120,13 @@ export async function refuseWriteIfRemovedFromCode(
 ): Promise<void> {
   const row = await removedRow(kind, slug, options);
   if (row === undefined) return;
-  const plugin = row.source?.startsWith(PLUGIN_PREFIX)
-    ? row.source.slice(PLUGIN_PREFIX.length)
-    : undefined;
+  const plugin = pluginOfSource(row.source);
   throw NextlyError.removedFromCode({
     kind,
     slug,
     ...(plugin === undefined ? {} : { plugin }),
   });
 }
-
-const PLUGIN_PREFIX = "plugin:";
 
 /**
  * Whether `slug` names an entity removed from code, for a path that does

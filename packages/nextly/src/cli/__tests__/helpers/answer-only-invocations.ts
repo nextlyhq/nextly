@@ -5,6 +5,8 @@
  */
 import type { Command } from "commander";
 
+import { builtOperationOf } from "../../render/build";
+
 /** A command the program does not define, which it refuses before any action. */
 export const UNKNOWN_COMMAND = "no-such-command";
 
@@ -17,6 +19,23 @@ export function commandPaths(
     const path = [...prefix, child.name()];
     return [path, ...commandPaths(child, path)];
   });
+}
+
+/**
+ * Whether `command` comes from the operation list: a command built for an operation, or a group
+ * the list made that leads only to such commands. Its kind, flags and exit codes come from the
+ * operation's declaration, which the list's own tests hold.
+ */
+function fromTheList(command: Command): boolean {
+  if (builtOperationOf(command) !== undefined) return true;
+  return command.commands.length > 0 && command.commands.every(fromTheList);
+}
+
+/** Every command under `program` still registered by hand, as `commandPaths` lists them. */
+export function handRegisteredPaths(program: Command): string[][] {
+  return commandPaths(program).filter(
+    path => !fromTheList(commandAt(program, path))
+  );
 }
 
 /** The command `path` names under `program`, as `commandPaths` lists it. */

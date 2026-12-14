@@ -221,6 +221,11 @@ import {
   createPluginReceivedWebhooks,
   type ReceivedWebhooksAdapter,
 } from "./security/received-webhooks";
+import {
+  createPluginlessSealedValues,
+  createPluginSealedValues,
+  type PluginSealedValues,
+} from "./security/sealed-values";
 import type { PluginSelf } from "./self";
 import { resolvePluginSelf } from "./self";
 import { methodFacade } from "./service-facade";
@@ -1265,6 +1270,18 @@ export interface PluginSecurityApi {
   readonly digests: KeyedDigests;
   /** Verifying the webhooks the plugin receives, in a common scheme or its own. */
   readonly webhooks: PluginReceivedWebhooks;
+  /**
+   * Sealing and opening the plugin's own secret values, such as an API key
+   * kept in one of its tables, under the site's secret and bound to the
+   * plugin's name and the path given.
+   *
+   * On every plugin's context, like `digests` and `secrets`, rather than
+   * behind a capability: it reaches only the plugin's own data, bound to its
+   * boot name under the site's secret, so it widens nothing a reviewer reads
+   * a manifest for. `capabilities.secrets` names settings paths that core
+   * encrypts, and needs a settings schema, so it is not a switch for this.
+   */
+  readonly sealed: PluginSealedValues;
 }
 
 /** @experimental Writing one plugin's declared audit events. */
@@ -1430,16 +1447,22 @@ export {
  */
 export interface PluginAdminConfig {
   /**
-   * Immutable sidebar placement for this plugin's items.
+   * Where this plugin's menu items appear, for each item that names no place
+   * of its own (a menu item's `section` names one per item).
    *
    * Use `AdminPlacement` constants for TypeScript autocomplete:
-   * - `AdminPlacement.COLLECTIONS` (Collections section)
-   * - `AdminPlacement.SINGLES` (Singles section)
-   * - `AdminPlacement.USERS` (Users inner sidebar)
-   * - `AdminPlacement.SETTINGS` (Settings inner sidebar)
-   * - `AdminPlacement.PLUGINS` (Plugins section, default)
+   * - `AdminPlacement.STANDALONE` (the main menu, as the plugin's own item)
+   * - `AdminPlacement.COLLECTIONS` (inside Collections)
+   * - `AdminPlacement.SINGLES` (inside Singles)
+   * - `AdminPlacement.USERS` (inside Users)
+   * - `AdminPlacement.SETTINGS` (inside Settings)
+   * - `AdminPlacement.NONE` (no menu, by choice)
    *
-   * If not set, falls back to `"plugins"`.
+   * If not set, an item that names no place either gets no menu link: its
+   * page opens by its address, from links inside the plugin's own pages and,
+   * as the plugin's main page, from its "Open", and a development start warns
+   * about it. There is no Plugins place. A place never grants access: each
+   * page's own permission decides who sees it.
    */
   placement?: AdminPlacement;
 
@@ -1475,8 +1498,10 @@ export interface PluginAdminConfig {
     | "settings";
 
   /**
-   * Where the plugin's own rail item goes when it is opened, for a plugin
-   * placed `AdminPlacement.STANDALONE`. Written the way a menu item's `to` is:
+   * The plugin's main page: where its own rail item goes when it is opened,
+   * for a plugin placed `AdminPlacement.STANDALONE`, and where the Plugins
+   * screen's "Open" button will go, wherever its items are placed, once that
+   * screen draws one. Written the way a menu item's `to` is:
    *
    * - one of the plugin's own pages, as `/admin/plugins/<slug>/<path>`, where
    *   `<path>` is a `contributes.admin.pages` entry's `path`;
@@ -1504,6 +1529,29 @@ export interface PluginAdminConfig {
    * ```
    */
   landing?: string;
+
+  /**
+   * @experimental The plugin's settings page: where the Plugins screen's
+   * "Settings" button will go once that screen draws one; this mark is read
+   * now so a plugin can declare it ahead. One of the plugin's own pages, as `/admin/plugins/<slug>/<path>`, where
+   * `<path>` is a `contributes.admin.pages` entry's `path`; it may be placed
+   * anywhere, or nowhere, like any other page.
+   *
+   * A reader who may not open it (a page whose `requiredPermission` they
+   * lack) is sent where "Settings" would go without it. A value naming
+   * anything else is ignored, as if unset, and reported at start-up in
+   * development.
+   *
+   * @example
+   * ```ts
+   * admin: {
+   *   placement: AdminPlacement.STANDALONE,
+   *   landing: "/admin/plugins/analytics/overview",
+   *   settingsPage: "/admin/plugins/analytics/settings",
+   * }
+   * ```
+   */
+  settingsPage?: string;
 
   /** Plugin description shown on the plugin settings page */
   description?: string;
@@ -3543,6 +3591,19 @@ export function createPluginContext(
             env.NEXTLY_SECRET_PREVIOUS
           ),
       }),
+      // Bound to this plugin's boot name, so it opens only what this plugin
+      // sealed. The secrets are read per call, as its settings read them, so
+      // a rotation applies at once. A context built without a plugin (the
+      // auth strategies', an app hook's) gets one that refuses: those share
+      // one owner, and a package's auth strategy is handed one, so it could
+      // otherwise open what another of them sealed.
+      sealed: plugin
+        ? createPluginSealedValues({
+            owner,
+            current: () => env.NEXTLY_SECRET,
+            secrets: () => pluginSettingsSecrets(env),
+          })
+        : createPluginlessSealedValues(),
     },
     // Kept within this plugin's name, which decides the types it may record.
     // The adapter is read per call and through this context's own resolver,

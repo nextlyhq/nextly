@@ -74,7 +74,6 @@ beforeAll(async () => {
     readAs: { overrideAccess: true },
     madeBy: { kind: "person", id: "u1", name: "Sara" },
     madeFor: null,
-    site: { siteId: "site-1", environment: "local" },
     now: () => new Date(MADE_AT),
   });
   files = await tarFiles(await bytesOf(written.stream));

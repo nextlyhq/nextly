@@ -185,24 +185,20 @@ export const styleFixturePlugin = definePlugin({
       // And a page per page type drawn with the SDK's frame and header, and
       // one drawn with neither, for plugin-page-frames.spec.ts.
       //
-      // Each keeps to the Plugins section, where it was before the fixture
-      // had a panel of its own, so those specs read the page they always did.
-      // The panel's own pages draw the showcase too, in the fixture's panel.
+      // Each sits in the fixture's own section, beside its panel; the panel's
+      // own pages draw the showcase too.
       pages: [
         {
           path: "/showcase",
           component: STYLE_FIXTURE_PATH,
-          section: "plugins",
         },
         ...Object.entries(FRAME_PAGE_PATHS).map(([path, component]) => ({
           path,
           component,
-          section: "plugins" as const,
         })),
         ...Object.entries(BLOCK_PAGE_PATHS).map(([path, component]) => ({
           path,
           component,
-          section: "plugins" as const,
         })),
         ...Object.values(PANEL_PAGE_PATHS).map(path => ({
           path,
