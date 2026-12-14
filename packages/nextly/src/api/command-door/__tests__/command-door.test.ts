@@ -43,12 +43,11 @@ import {
 } from "../../../domains/limits/limit-store";
 import { createMemoryLimitStore } from "../../../domains/limits/memory-limit-store";
 import { readOperation } from "../../../operations/__tests__/fixtures";
-import type {
-  OperationDefinition,
-  OperationSite,
-} from "../../../operations/definition";
-import { assembleOperationList } from "../../../operations/list";
-import type { PluginOwnership } from "../../../operations/plugin-claims";
+import type { OperationSite } from "../../../operations/definition";
+import {
+  assembleOperationList,
+  type OperationListSources,
+} from "../../../operations/list";
 import type { OperationRunRow } from "../../../operations/run/activity";
 import { rateLimitClient } from "../../../plugins/routes/route-options";
 import type { CommandDoorApiKey } from "../authenticate";
@@ -97,12 +96,11 @@ async function doorAt(
   level: AIAccessLevel,
   options: {
     store?: LimitStore;
-    /** Plugins' operations, listed after core's. */
-    plugins?: {
-      name: string;
-      operations: OperationDefinition[];
-      owns: PluginOwnership;
-    }[];
+    /**
+     * Plugins' operations, listed after core's, typed as the list takes them
+     * so a fixture carries everything the list requires of a plugin.
+     */
+    plugins?: OperationListSources["plugins"];
     /** Whether the site's configuration allows phone sign-in; it does unless said. */
     phoneSignIn?: boolean;
   } = {}
@@ -689,6 +687,8 @@ describe("the command door's discovery document", () => {
       plugins: [
         {
           name: plugin,
+          // The plugin declares the one permission its operation names, as a
+          // plugin must: the list refuses an operation naming one it doesn't own.
           owns: { collections: [], permissions: ["read-stock"] },
           operations: [
             readOperation({
@@ -696,6 +696,7 @@ describe("the command door's discovery document", () => {
               command: ["stock", "count"],
               input: z.object({}),
               examples: [{ summary: "Count", input: {} }],
+              permission: { kind: "permission", name: "read-stock" },
               level: "read",
               long: true,
               permission: { kind: "permission", name: "read-stock" },
