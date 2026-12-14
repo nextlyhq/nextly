@@ -177,15 +177,24 @@ test.describe("a past version in the editor", () => {
     }) => {
       await page.setViewportSize({ width, height });
       const id = await noteWithTwoVersions(page);
-      await showNewestVersion(page, id);
+      // The same locator, with History open and no version chosen: the live
+      // document's id line is there, so its absence below is the version's
+      // doing and not a locator that finds nothing.
+      await gotoAdmin(page, `/collections/history-notes/${id}?history=1`);
+      const rows = page.getByRole("button", { name: /Version \d+/ });
+      await expect(rows.first()).toBeVisible({ timeout: 30_000 });
+      const idLine = includingHidden(page).getByText("ID:", { exact: true });
+      await expect(idLine).toHaveCount(1);
+      await rows.first().click();
+      await expect(
+        page.getByRole("region", { name: "Comparison" })
+      ).toBeVisible({ timeout: 30_000 });
 
       // The live title, its address and its id line step aside.
       await expect(
         page.getByRole("textbox", { name: "Title", exact: true })
       ).toHaveCount(0);
-      await expect(
-        includingHidden(page).getByText("ID:", { exact: true })
-      ).toHaveCount(0);
+      await expect(idLine).toHaveCount(0);
       // The first change is on screen without scrolling.
       const first = page.getByRole("region", { name: /, changed$/ }).first();
       await expect(first).toBeVisible();
