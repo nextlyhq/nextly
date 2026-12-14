@@ -11,6 +11,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { loadDialectTables } from "../../../../database/dialect-tables";
 import { NextlyError } from "../../../../errors/nextly-error";
 import { digestKeyMetaKey } from "../../../../plugins/security/keyed-digest";
+import { AI_ACCESS_META_KEY } from "../../../command-door/ai-access-level";
 import { CORE_LABELS, SECRET_META_KEYS } from "../core-labels";
 import type { OutgoingProfile } from "../labels";
 import { createOutgoingFilter, type OutgoingFilter } from "../outgoing-filter";
@@ -201,6 +202,17 @@ describe("createOutgoingFilter", () => {
 
   it("keeps a plain meta marker home, as the site's own state", () => {
     const row = { key: "public-role-created", value: "true" };
+    expect(exportFilter.row("nextly_meta", row)).toBeNull();
+    expect(backupFilter.row("nextly_meta", row)).toBeNull();
+  });
+
+  it("keeps the AI access level home, in an export and a backup alike", () => {
+    // A copy carrying a staging site's Full onto production would open it:
+    // the level is the site's own runtime state, never moved.
+    const row = {
+      key: AI_ACCESS_META_KEY,
+      value: JSON.stringify({ level: "full" }),
+    };
     expect(exportFilter.row("nextly_meta", row)).toBeNull();
     expect(backupFilter.row("nextly_meta", row)).toBeNull();
   });

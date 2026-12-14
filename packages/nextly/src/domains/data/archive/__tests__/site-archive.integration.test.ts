@@ -43,10 +43,13 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../../plugins/test-nextly";
+import { consoleLogger } from "../../../../shared/types";
 import { LocalStorageAdapter } from "../../../../storage/adapters/local-adapter";
 import { getMediaStorage } from "../../../../storage/storage";
 import { getActiveExtensionSchema } from "../../../schema/extension/active-schema";
+import { AI_ACCESS_META_KEY } from "../../../command-door/ai-access-level";
 import { contentHashOf } from "../../../media/hash-backfill/content-hash";
+import { MetaService } from "../../../meta/services/meta-service";
 import { VersionsRepository } from "../../../versions/versions-repository";
 import { findSeededSecrets } from "../../secrets/scan";
 import { mediaFilePath } from "../format";
@@ -112,12 +115,11 @@ function png(): Promise<Buffer> {
 
 /**
  * Two uploads of one image, two records of one file's bytes: one left with
- * the fingerprint of a file it no longer holds, one with none, and tags in
- * each database's own form.
+ * the fingerprint of a file it no longer holds, one with none, and a tag
+ * list.
  */
 async function seedMedia(
-  t: TestNextly,
-  dialect: TestDialect
+  t: TestNextly
 ): Promise<{ image: Buffer; stale: string; none: string }> {
   // Two uploads of one image: two records, one file's bytes.
   const image = await png();
@@ -129,15 +131,11 @@ async function seedMedia(
     ids.push(item.id);
   }
   const [stale, none] = ids;
-  // Tags in each database's own form: SQLite keeps the list as JSON text.
+  // Tags as a list on every database: the adapter stores and reads the tag
+  // list the same way whichever database keeps it.
   await t.adapter.update(
     "media",
-    {
-      tags:
-        dialect === "sqlite"
-          ? JSON.stringify(["hero", "brand"])
-          : ["hero", "brand"],
-    },
+    { tags: ["hero", "brand"] },
     { and: [{ column: "id", op: "=", value: stale }] }
   );
   // An earlier release that replaced the file left the old fingerprint; and
@@ -463,7 +461,7 @@ async function boot(dialect: TestDialect): Promise<Site> {
     overrideAccess: true,
   } as never);
 
-  const { image, stale, none } = await seedMedia(t, dialect);
+  const { image, stale, none } = await seedMedia(t);
   await seedPluginRowsAndSettings(t);
   return {
     t,
@@ -816,6 +814,40 @@ describeEachDialect("a site written as one .nextly file", dialect => {
         table: "nextly_plugin_settings",
         row: `${ARCHIVE_PLUGIN}: greeting`,
       });
+    }
+  });
+
+  it("never writes the site's AI access level, which stays with the site it was set on", async () => {
+    const meta = new MetaService(site.t.adapter, consoleLogger);
+    const mark = `ai-access-change-${randomUUID()}`;
+    await meta.set(AI_ACCESS_META_KEY, {
+      changeId: mark,
+      level: "full",
+      changedAt: new Date().toISOString(),
+      changedBy: null,
+      via: "settings",
+    });
+    try {
+      const seeds = [{ label: "aiAccessLevel", value: mark }];
+      // The control: the database holds it, and the scan sees it there.
+      const stored = await site.t.adapter.select("nextly_meta", {});
+      expect(
+        findSeededSecrets(
+          [{ where: "nextly_meta", content: JSON.stringify(stored) }],
+          seeds
+        ).map(found => found.label)
+      ).toContain("aiAccessLevel");
+      const read = await archiveOf(site, { history: true, mediaFiles: false });
+      const parts = (await tarFiles(read.bytes)).map(file => ({
+        where: file.name,
+        content: file.body,
+      }));
+      expect(findSeededSecrets(parts, seeds)).toEqual([]);
+      expect(
+        parts.filter(part => String(part.content).includes(AI_ACCESS_META_KEY))
+      ).toEqual([]);
+    } finally {
+      await meta.delete(AI_ACCESS_META_KEY);
     }
   });
 

@@ -38,6 +38,7 @@ import {
 import { actorFromAuthContext } from "@nextly/auth/request-actor";
 import type { DispatchRequest } from "@nextly/services/dispatcher";
 
+import { getAIAccess, updateAIAccess } from "./api/ai-access";
 import { getAIStatus } from "./api/ai-status";
 import {
   listApiKeys,
@@ -475,6 +476,8 @@ export const DIRECT_DISPATCH_SERVICES: ReadonlySet<string> = new Set<string>([
   "generalSettings",
   // The usage-data switch (`/api/usage-data`).
   "usageData",
+  // The AI access setting (`/api/ai-access`).
+  "aiAccess",
   // Whether the site is held (`/api/environment/held`).
   "environment",
   "languages",
@@ -606,6 +609,25 @@ async function handleUsageDataRequest(
       return getUsageData(req);
     case "PATCH":
       return updateUsageData(req);
+    default:
+      return methodNotAllowed(req, ["GET", "PATCH"]);
+  }
+}
+
+/**
+ * Delegate an AI access request to its handler, which manages its own auth
+ * and body (`/api/ai-access`, @experimental): GET reads the setting and
+ * PATCH changes it.
+ */
+async function handleAIAccessRequest(
+  req: Request,
+  httpMethod: string
+): Promise<Response> {
+  switch (httpMethod) {
+    case "GET":
+      return getAIAccess(req);
+    case "PATCH":
+      return updateAIAccess(req);
     default:
       return methodNotAllowed(req, ["GET", "PATCH"]);
   }
@@ -1977,6 +1999,12 @@ async function serveServiceRequest(
   // ==================== USAGE DATA DIRECT DISPATCH ====================
   if (service === "usageData") {
     return handleUsageDataRequest(req, httpMethod, method);
+  }
+
+  // ==================== AI ACCESS DIRECT DISPATCH ====================
+  // Owns its auth and its body, and takes its two verbs only.
+  if (service === "aiAccess") {
+    return handleAIAccessRequest(req, httpMethod);
   }
 
   // ==================== ENVIRONMENT DIRECT DISPATCH ====================
