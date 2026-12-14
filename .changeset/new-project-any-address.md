@@ -32,6 +32,6 @@
 A new project holds only what it uses, and builds its links from the address it is served on.
 
 - The installer no longer writes `NEXT_PUBLIC_APP_URL=http://localhost:3000` into a new project. Links follow the address the site is served on, so `next dev -p 3001` gives links on port 3001. The example env file explains when to set `NEXT_PUBLIC_APP_URL` (links in emails, a fixed production address) and `NEXT_PUBLIC_SITE_URL` (where readers find the site, for canonical and SEO links). On Vercel, with neither set, the site uses Vercel's production address.
-- `pnpm-workspace.yaml` is written only when pnpm installs the project, and not when the project is inside another workspace; the installer then says how to add the folder to that workspace.
-- Three of create-next-app's sample pictures (`file.svg`, `globe.svg`, `window.svg`) no longer come with a new project.
-- For a site on its own server or in Docker, the example env file sets `NEXTLY_SITE_ROLE=production`, with a line saying it marks the deploy as production so production-only safety rules apply.
+- `pnpm-workspace.yaml` is written only when pnpm installs the project, and not when the project is inside another workspace; the installer then says how to add the folder to that workspace, and leaves the install to that workspace's root.
+- create-next-app's five sample pictures (`file.svg`, `globe.svg`, `next.svg`, `vercel.svg`, `window.svg`) no longer come with a new project.
+- For a site on its own server or in Docker, the example env file carries `# NEXTLY_ENV=production`, with a line saying to uncomment it on the server that runs the live site. It stays commented, so a teammate who copies the example to develop never runs as production.
