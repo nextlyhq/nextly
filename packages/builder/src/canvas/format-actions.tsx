@@ -11,7 +11,7 @@
  */
 
 import { isLinkableUrl } from "@nextlyhq/blocks-engine";
-import { List, ListOrdered, Quote } from "lucide-react";
+import { List, ListOrdered, Quote, RemoveFormatting } from "lucide-react";
 import type * as React from "react";
 
 import type {
@@ -28,6 +28,7 @@ export const FORMAT_BAR_WORDS = {
   italic: "I",
   italicName: "Italic",
   link: "Link",
+  clearFormatting: "Clear formatting",
   h2: "H2",
   h2Name: "Heading 2",
   h3: "H3",
@@ -101,3 +102,11 @@ export function blockIsOn(
 ): boolean {
   return selection?.block === action;
 }
+
+/**
+ * What "Clear formatting" shows: the struck-through T every editor uses for
+ * it, named in words. Shared with the full editor, as the block faces are.
+ */
+export const CLEAR_FORMATTING_FACE: React.ReactNode = (
+  <RemoveFormatting aria-hidden="true" size={14} />
+);

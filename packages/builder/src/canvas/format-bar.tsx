@@ -9,8 +9,8 @@
  * ## Configured per block
  *
  * It draws the actions the passage it serves was opened with
- * ({@link FormatTarget.actions}): a Text is offered "B", "I", "Link" and
- * "Turn into"; a Rich text adds "H2", "H3", bullets, numbers and quote, each
+ * ({@link FormatTarget.actions}): a Text is offered "B", "I", "Link",
+ * "Clear formatting" and "Turn into"; a Rich text adds "H2", "H3", bullets, numbers and quote, each
  * making the caret's block that one and, pressed again, a paragraph. The
  * verbs are the editor's own — the same ⌘B and ⌘I the keys press — so a
  * button and its shortcut cannot disagree.
@@ -44,6 +44,7 @@ import { isElement } from "./dom-kind";
 import {
   BLOCK_BUTTON_FACES,
   blockIsOn,
+  CLEAR_FORMATTING_FACE,
   FORMAT_BAR_WORDS,
   linkTo,
 } from "./format-actions";
@@ -118,19 +119,21 @@ function useTurnInto(target: FormatTarget | null): TurnIntoAt | undefined {
 
 /**
  * The text buttons, in order, for the passage served: "Turn into" where the
- * block can be turned, and the block buttons where the editor can change a
- * block. None while no passage is served.
+ * block can be turned, "Clear formatting" where the editor can clear, and the
+ * block buttons where the editor can change a block. None while no passage
+ * is served.
  */
 function drawnActions(
   target: FormatTarget | null,
   turnInto: TurnIntoAt | undefined
 ): readonly FormatAction[] {
   if (target === null) return [];
-  return target.actions.filter(action =>
-    action === "turnInto"
-      ? turnInto !== undefined
-      : !isBlockAction(action) || target.session.block !== undefined
-  );
+  const { session } = target;
+  return target.actions.filter(action => {
+    if (action === "turnInto") return turnInto !== undefined;
+    if (action === "clearFormatting") return session.clear !== undefined;
+    return !isBlockAction(action) || session.block !== undefined;
+  });
 }
 
 /** The text buttons a passage is offered, and its "Turn into". */
@@ -441,6 +444,22 @@ function BlockButton(
   );
 }
 
+/**
+ * "Clear formatting": takes every word format off the selected words. An
+ * action rather than a state, so it is never said on.
+ */
+function ClearButton(props: ButtonProps): React.JSX.Element {
+  return (
+    <button
+      {...commonOf(props)}
+      aria-label={FORMAT_BAR_WORDS.clearFormatting}
+      onClick={() => props.target.session.clear?.()}
+    >
+      {CLEAR_FORMATTING_FACE}
+    </button>
+  );
+}
+
 /** One button of the bar. */
 function ActionButton(props: ButtonProps): React.JSX.Element {
   const { action } = props;
@@ -448,6 +467,7 @@ function ActionButton(props: ButtonProps): React.JSX.Element {
     return <MarkButton {...props} mark={action} />;
   }
   if (action === "link") return <LinkButton {...props} />;
+  if (action === "clearFormatting") return <ClearButton {...props} />;
   if (isBlockAction(action)) return <BlockButton {...props} block={action} />;
   return (
     <button

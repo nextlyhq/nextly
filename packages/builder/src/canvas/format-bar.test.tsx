@@ -39,6 +39,7 @@ import type { TurnIntoOffer } from "./turn-into-verb";
 import {
   createFormatBarStore,
   formatBar,
+  RICH_TEXT_FORMAT_ACTIONS,
   TEXT_FORMAT_ACTIONS,
   type FormatTarget,
   type FormatTurnInto,
@@ -456,5 +457,86 @@ describe("the store", () => {
     expect(store.get().target?.element).toBe(second);
     store.close(second);
     expect(store.get().target).toBeNull();
+  });
+});
+
+/** A Rich text served with an editor that changes blocks and clears formats. */
+function serveRichText() {
+  const session = {
+    format: vi.fn(),
+    link: vi.fn(),
+    focus: vi.fn(),
+    selection: vi.fn(() => undefined),
+    block: vi.fn(),
+    clear: vi.fn(),
+  };
+  serve({ session, actions: RICH_TEXT_FORMAT_ACTIONS });
+  return session;
+}
+
+/** The bar's buttons, by their accessible names, in order. */
+function buttonNames(): (string | null)[] {
+  const bar = screen.getByRole("toolbar", { name: FORMAT_BAR_WORDS.bar });
+  return [...bar.querySelectorAll("button")].map(
+    button => button.getAttribute("aria-label") ?? button.textContent
+  );
+}
+
+describe("words both bold and italic", () => {
+  it("say both buttons on", () => {
+    serveRichText();
+    act(() =>
+      formatBar.selected({
+        collapsed: false,
+        bold: true,
+        italic: true,
+        link: null,
+        block: "paragraph",
+      })
+    );
+    drawBar();
+    for (const name of ["Bold", "Italic"]) {
+      expect(
+        screen.getByRole("button", { name }).getAttribute("aria-pressed"),
+        name
+      ).toBe("true");
+    }
+  });
+});
+
+describe("Clear formatting", () => {
+  it("is offered after Link, where the editor can clear, and presses the editor's own clear", () => {
+    const session = serveRichText();
+    drawBar();
+    expect(buttonNames()).toEqual([
+      "Bold",
+      "Italic",
+      "Link",
+      FORMAT_BAR_WORDS.clearFormatting,
+      "Heading 2",
+      "Heading 3",
+      "Bullets",
+      "Numbers",
+      "Quote",
+    ]);
+    const clear = screen.getByRole("button", {
+      name: FORMAT_BAR_WORDS.clearFormatting,
+    });
+    // An action, not a mark that stays on.
+    expect(clear.hasAttribute("aria-pressed")).toBe(false);
+    const press = new MouseEvent("mousedown", {
+      bubbles: true,
+      cancelable: true,
+    });
+    clear.dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(true);
+    fireEvent.click(clear);
+    expect(session.clear).toHaveBeenCalledTimes(1);
+    expect(session.format).not.toHaveBeenCalled();
+    expect(session.link).not.toHaveBeenCalled();
+  });
+
+  it("is said in the agreed words", () => {
+    expect(FORMAT_BAR_WORDS.clearFormatting).toBe("Clear formatting");
   });
 });

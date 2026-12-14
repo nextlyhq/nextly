@@ -67,6 +67,7 @@ function sharedEditor() {
       hold: vi.fn(),
       format: vi.fn(),
       link: vi.fn(),
+      clearFormatting: vi.fn(),
       selection: vi.fn(() => undefined),
       block: vi.fn((kind: string) => {
         if (kind === "h2") words = heading("Hello");
@@ -201,6 +202,7 @@ describe("the full editor", () => {
       "Bold",
       "Italic",
       "Link",
+      "Clear formatting",
       "Heading 2",
       "Heading 3",
       "Bullets",
@@ -226,6 +228,15 @@ describe("the full editor", () => {
       fireEvent.click(screen.getByRole("button", { name: "Bold" }));
     });
     expect(editor.sessions[0]?.format).toHaveBeenCalledWith("bold");
+  });
+
+  it("clears the selected words' formatting with the editor's own verb", async () => {
+    const { editor } = await openFullEditor();
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: "Clear formatting" }));
+    });
+    expect(editor.sessions[0]?.clearFormatting).toHaveBeenCalledTimes(1);
+    expect(editor.sessions[0]?.format).not.toHaveBeenCalled();
   });
 
   it("moves along its toolbar with the arrow keys, one tab stop", async () => {

@@ -261,6 +261,7 @@ describe("the bar a Rich text is offered", () => {
       "bold",
       "italic",
       "link",
+      "clearFormatting",
       "h2",
       "h3",
       "bullet",

@@ -8,8 +8,9 @@
  *
  * The passage is attached to the admin's one rich-text editor, the one the
  * canvas and every rich-text field use, and its toolbar offers exactly what
- * the canvas's floating bar offers a Rich text: "B", "I", "Link", "H2", "H3",
- * bullets, numbers and quote, with the bar's words and faces. Nothing here can
+ * the canvas's floating bar offers a Rich text: "B", "I", "Link",
+ * "Clear formatting", "H2", "H3", bullets, numbers and quote, with the bar's
+ * words and faces. Nothing here can
  * make a passage the canvas could not then edit.
  *
  * ## Done keeps, Cancel discards
@@ -38,6 +39,7 @@ import * as React from "react";
 import {
   BLOCK_BUTTON_FACES,
   blockIsOn,
+  CLEAR_FORMATTING_FACE,
   FORMAT_BAR_WORDS,
   linkTo,
 } from "../../canvas/format-actions";
@@ -78,11 +80,29 @@ type LoadedEditor = Awaited<
   ReturnType<NonNullable<ContentServices["loadRichTextEditor"]>>
 >;
 
-/** One attachment of it to the full editor's page. */
+/**
+ * One attachment of it to the full editor's page, with the editor's
+ * "Clear formatting" where it has one: the admin's editor does, and a host's
+ * editor without it is offered no button for it, as the canvas's bar does.
+ */
 type Attached = Extract<
   ReturnType<LoadedEditor["attach"]>,
   { status: "attached" }
->["session"];
+>["session"] & { readonly clearFormatting?: () => void };
+
+/**
+ * The actions drawn for a session: "Clear formatting" only where the editor
+ * can clear. Before the editor is attached every action is drawn, disabled,
+ * so the toolbar does not change shape as it loads.
+ */
+function drawnActions(session: Attached | null): readonly FormatAction[] {
+  return FULL_EDITOR_ACTIONS.filter(
+    action =>
+      action !== "clearFormatting" ||
+      session === null ||
+      session.clearFormatting !== undefined
+  );
+}
 
 /** Why the editor could not be used here, or why Done did not close. */
 type Note = "held" | "unsupported" | "refused" | "unsaved" | null;
@@ -335,9 +355,10 @@ function FullEditorToolbar({
   // The one button Tab reaches; the arrows move it.
   const [stop, setStop] = React.useState(0);
   const disabled = session === null;
+  const actions = drawnActions(session);
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
     if (linking) return;
-    const to = movedTo(event.key, stop, FULL_EDITOR_ACTIONS.length);
+    const to = movedTo(event.key, stop, actions.length);
     if (to === undefined) return;
     event.preventDefault();
     setStop(to);
@@ -353,7 +374,7 @@ function FullEditorToolbar({
       className="nx-rich-text-editor__toolbar"
       onKeyDown={onKeyDown}
     >
-      {FULL_EDITOR_ACTIONS.map((action, index) => (
+      {actions.map((action, index) => (
         <ToolbarButton
           key={action}
           action={action}
@@ -431,6 +452,17 @@ function ToolbarButton({
         onClick={onLink}
       >
         {FORMAT_BAR_WORDS.link}
+      </button>
+    );
+  }
+  if (action === "clearFormatting") {
+    return (
+      <button
+        {...common}
+        aria-label={FORMAT_BAR_WORDS.clearFormatting}
+        onClick={() => session?.clearFormatting?.()}
+      >
+        {CLEAR_FORMATTING_FACE}
       </button>
     );
   }
