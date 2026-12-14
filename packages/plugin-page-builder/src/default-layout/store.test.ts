@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   changedByOf,
+  defaultsFingerprint,
   layoutExists,
   publishedLayoutIds,
   readLayoutSettings,
@@ -110,6 +111,67 @@ describe("who chose the default, as the settings record it", () => {
     ).toBe("api-key:key-1");
     expect(changedByOf({ kind: "user", userId: "person-1" })).toBe(
       "user:person-1"
+    );
+  });
+});
+
+describe("defaultsFingerprint", () => {
+  const settings = (
+    parts: Record<string, unknown>,
+    defaultLayout: string | null = "main"
+  ) => ({
+    defaultLayout,
+    seededLayout: null,
+    defaultLayoutChangedBy: null,
+    parts,
+    rev: undefined,
+  });
+
+  it("changes when the site's default header or footer changes, not only its set", () => {
+    const before = defaultsFingerprint(
+      settings({ defaultHeader: "site-header", defaultFooter: "site-footer" })
+    );
+    expect(
+      defaultsFingerprint(
+        settings({
+          defaultHeader: "promo-header",
+          defaultFooter: "site-footer",
+        })
+      )
+    ).not.toBe(before);
+    expect(
+      defaultsFingerprint(
+        settings({ defaultHeader: "site-header", defaultFooter: "new-footer" })
+      )
+    ).not.toBe(before);
+    expect(
+      defaultsFingerprint(
+        settings({ noDefaultHeader: true, defaultFooter: "site-footer" })
+      )
+    ).not.toBe(before);
+    expect(
+      defaultsFingerprint(
+        settings(
+          { defaultHeader: "site-header", defaultFooter: "site-footer" },
+          "other"
+        )
+      )
+    ).not.toBe(before);
+  });
+
+  it("stays the same while nothing the defaults name changes", () => {
+    const parts = {
+      defaultHeader: "site-header",
+      defaultFooter: "site-footer",
+    };
+    expect(defaultsFingerprint(settings(parts))).toBe(
+      defaultsFingerprint(settings({ ...parts }))
+    );
+  });
+
+  it("tells None apart from a part that names nothing yet", () => {
+    expect(defaultsFingerprint(settings({ noDefaultHeader: true }))).not.toBe(
+      defaultsFingerprint(settings({}))
     );
   });
 });

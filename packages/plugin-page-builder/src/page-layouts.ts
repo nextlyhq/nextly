@@ -9,11 +9,14 @@
  *
  * @module page-layouts
  */
+import type { StoredSiteParts } from "@nextlyhq/blocks-engine";
+
 import { LAYOUTS_SLUG } from "./collections/layouts";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "./default-layout/settings-single";
 import {
   readLayoutSettings,
   type DefaultLayoutDirectApi,
+  type LayoutSettings,
 } from "./default-layout/store";
 
 /**
@@ -47,6 +50,8 @@ export interface PageBuilderLayoutsOptions {
  */
 export interface PageBuilderLayoutsProvider {
   readonly readDefault: () => Promise<string | null>;
+  /** The site's default header and default footer, as the settings store them. */
+  readonly readPartDefaults: () => Promise<StoredSiteParts>;
   readonly singles: readonly string[];
   readonly collection: string;
 }
@@ -81,21 +86,28 @@ export function pageBuilderLayouts(
 ): PageBuilderLayoutsProvider {
   const settings = options.settingsSingle ?? PAGE_BUILDER_SETTINGS_SLUG;
   const layouts = options.layoutsCollection ?? LAYOUTS_SLUG;
-  return {
-    readDefault: async () => {
-      // Resolved per read rather than captured, through the plugin SDK as the
-      // plugin's other paths outside a route resolve it: a route module is
-      // loaded before Nextly has booted, and `getCachedNextly` waits for the
-      // boot that a captured instance would have raced.
+  // The route asks for the default Layout and each part's default together,
+  // and both come from the same settings document: one read in flight
+  // answers both, rather than reading the Single twice per render.
+  let inFlight: Promise<LayoutSettings> | undefined;
+  const readSettings = (): Promise<LayoutSettings> => {
+    inFlight ??= (async () => {
+      // Resolved per read rather than captured, through the plugin SDK as
+      // the plugin's other paths outside a route resolve it: a route module
+      // is loaded before Nextly has booted, and `getCachedNextly` waits for
+      // the boot that a captured instance would have raced.
       const nextly =
         options.nextly ??
         (await (await import("@nextlyhq/plugin-sdk")).getCachedNextly());
-      const { defaultLayout } = await readLayoutSettings(nextly, {
-        layouts,
-        settings,
-      });
-      return defaultLayout;
-    },
+      return await readLayoutSettings(nextly, { layouts, settings });
+    })().finally(() => {
+      inFlight = undefined;
+    });
+    return inFlight;
+  };
+  return {
+    readDefault: async () => (await readSettings()).defaultLayout,
+    readPartDefaults: async () => (await readSettings()).parts,
     singles: [settings],
     collection: layouts,
   };

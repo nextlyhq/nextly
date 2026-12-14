@@ -474,23 +474,30 @@ async function allowedIds(
 }
 
 /**
- * The route's Layout read: the rows for some ids, at the posture the route
- * reads what its page embeds, tagged per id and never with the collection.
+ * The route's reads for a page's header and footer: the rows for some ids of
+ * one collection, at the posture the route reads what its page embeds, tagged
+ * per id and never with the collection. Read once for the header & footer
+ * sets (`id` and `areas`, all a region needs) and once for the components a
+ * page or the site names for a part (`id` alone: whether it is there to draw
+ * at this posture).
  *
  * The component read's machinery, not a copy of it: the same batched, cached,
  * release-bounded read on a published route, and the same uncached per-id
- * draft read on a route that overlays drafts. Only `id` and `areas` are
- * selected, which is all a region needs.
+ * draft read on a route that overlays drafts.
  */
-function layoutRowReader(
+function regionRowReader(
   config: BlocksPageConfig,
-  provider: BlocksLayoutsProvider,
+  read: {
+    readonly collection: string;
+    readonly keyName: string;
+    readonly select: Record<string, boolean>;
+  },
   reader: NextlyContentReader,
   budget: QueryBudget,
   locale: string | undefined,
   drafts: () => Promise<EmbeddedDrafts>
 ): LayoutRowReader {
-  const collection = provider.collection ?? DEFAULT_LAYOUTS_COLLECTION;
+  const { collection, keyName, select } = read;
   const status = embeddedStatus(config);
   return async (ids, options) => {
     const wanted = usableIds(ids);
@@ -517,9 +524,9 @@ function layoutRowReader(
       // whose answer it gives.
       keyName:
         options?.maxLifetime === undefined
-          ? "nextly-layouts"
-          : `nextly-layouts:${String(options.maxLifetime)}`,
-      select: { id: true, areas: true },
+          ? keyName
+          : `${keyName}:${String(options.maxLifetime)}`,
+      select,
       // Depth zero: a region needs only the component ids `areas` stores, and
       // the components are read once more, at the route's posture, by the
       // component read. A populated read would load them, and whatever they
@@ -530,8 +537,8 @@ function layoutRowReader(
         : { maxLifetime: options.maxLifetime }),
     });
     if (embedded.kind !== "granted") return found.items;
-    // The Layout drafts the preview may show, in place of their published
-    // rows; every other row stays as published.
+    // The drafts the preview may show, in place of their published rows;
+    // every other row stays as published.
     const allowed = await allowedIds(
       wanted,
       collection,
@@ -550,7 +557,7 @@ function layoutRowReader(
     const byId = new Map(drafted.map(row => [row.id, row]));
     return [
       ...found.items.map(row => byId.get(row.id) ?? row),
-      // A Layout with a draft and no published row yet.
+      // A row with a draft and no published row yet.
       ...drafted.filter(
         row => !found.items.some(published => published.id === row.id)
       ),
@@ -821,9 +828,28 @@ export async function layoutRegions(args: {
   const regions = await regionsFor({
     provider,
     entry,
-    readRows: layoutRowReader(
+    readRows: regionRowReader(
       config,
-      provider,
+      {
+        collection: provider.collection ?? DEFAULT_LAYOUTS_COLLECTION,
+        keyName: "nextly-layouts",
+        select: { id: true, areas: true },
+      },
+      readerFor(config),
+      budget,
+      locale,
+      drafts
+    ),
+    // The components a page or the site names for its header or footer, so
+    // one that is not there to draw at this posture falls back as the rule
+    // says. Read through the same collection the regions are drawn from.
+    readComponents: regionRowReader(
+      config,
+      {
+        collection: config.componentCollection ?? COMPONENT_TAG_COLLECTION,
+        keyName: "nextly-part-components",
+        select: { id: true },
+      },
       readerFor(config),
       budget,
       locale,

@@ -11,11 +11,29 @@ export { resolveDocumentSeo } from "../document-seo";
 export type { ResolvedDocumentSeo } from "../document-seo";
 // Which Layout a page is drawn inside: the one rule the render, the editor
 // and the tests share.
-export { resolvePageLayout } from "../resolve-layout";
+// Which header and which footer a page is drawn with: the same rule, per
+// part, and the readings of what a page and the site store for each part.
+export {
+  PAGE_PARTS,
+  pagePartChoices,
+  resolvePageLayout,
+  resolvePagePart,
+  resolvePageParts,
+  sitePartDefaults,
+} from "../resolve-layout";
 export type {
   LayoutResolution,
   LayoutSite,
   PageLayoutChoice,
+  PagePart,
+  PartChoice,
+  PartDefault,
+  PartResolution,
+  PartsSite,
+  PublishedSet,
+  SetParts,
+  StoredPageParts,
+  StoredSiteParts,
 } from "../resolve-layout";
 // The regions a Layout fills around a page, and the document each is drawn
 // from: one reading of a stored Layout, shared by the route, the editor and

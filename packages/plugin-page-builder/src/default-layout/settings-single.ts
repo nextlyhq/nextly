@@ -22,18 +22,31 @@
  *
  * @module default-layout/settings-single
  */
+import { PAGE_PARTS, type PagePart } from "@nextlyhq/blocks-engine";
 import { NextlyError } from "@nextlyhq/plugin-sdk";
 import {
+  checkbox,
   defineSingle,
   relationship,
   text,
   type SingleConfig,
 } from "nextly/config";
 
+import { COMPONENTS_SLUG } from "../collections/components";
 import { LAYOUTS_SLUG } from "../collections/layouts";
+
+import { SITE_PART_FIELDS } from "./part-fields";
 
 /** The Single the default Layout is recorded in. */
 export const PAGE_BUILDER_SETTINGS_SLUG = "page-builder-settings";
+
+/** The words each part's default carries where a field list shows it. */
+const SITE_PART_WORDS: Readonly<
+  Record<PagePart, { readonly label: string; readonly none: string }>
+> = {
+  header: { label: "Site header", none: "No site header" },
+  footer: { label: "Site footer", none: "No site footer" },
+};
 
 /**
  * The hook-context key a sanctioned write sets to `true`. Namespaced by plugin
@@ -127,6 +140,26 @@ export function pageBuilderSettingsSingle(): SingleConfig {
         label: "Default changed by",
         admin: { readOnly: true, hidden: true },
       }),
+      // The site's default header and default footer, each chosen on its
+      // own: a component, or None. A part with neither set has not been
+      // chosen yet, and is read from the default set above while one is in
+      // use (`sitePartDefaults`), so every page keeps drawing what it drew
+      // until the sets are carried over. Written only through the same
+      // marked writes as the default set.
+      ...PAGE_PARTS.flatMap(part => [
+        relationship({
+          name: SITE_PART_FIELDS[part].component,
+          label: SITE_PART_WORDS[part].label,
+          relationTo: COMPONENTS_SLUG,
+          admin: { readOnly: true },
+        }),
+        checkbox({
+          name: SITE_PART_FIELDS[part].none,
+          label: SITE_PART_WORDS[part].none,
+          defaultValue: false,
+          admin: { readOnly: true, hidden: true },
+        }),
+      ]),
     ],
   });
 }
