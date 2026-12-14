@@ -835,6 +835,9 @@ describe("restorePlan, another language's version in this editor", () => {
       })
     );
 
+    // Both changed fields are offered, the translated title among them:
+    // an `every` over fewer rows would say nothing.
+    expect(names(rows)).toEqual(["title", "views"]);
     expect(rows.every(row => row.chosen)).toBe(true);
   });
 });
