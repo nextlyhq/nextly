@@ -15,13 +15,13 @@
 import { isNextBuildPhase } from "@nextlyhq/adapter-drizzle/build-phase";
 
 import { getService } from "../../di/service-access";
-import { isProductionStart } from "../../init/production-start";
 import {
   savedDatabase,
   UNKNOWN_DATABASE,
 } from "../schema/builder-save/saved-database";
 import { USAGE_META_KEYS } from "../usage-data/keys";
 
+import { ruleInputsOfThisProcess } from "./deploy";
 import {
   decideSiteEnvironment,
   logSiteEnvironment,
@@ -92,17 +92,10 @@ export async function thisDatabaseFingerprint(): Promise<string | null> {
 async function decideForThisProcess(): Promise<SiteEnvironmentState> {
   const state = await decideSiteEnvironment({
     meta: getService("metaService"),
-    env: process.env,
-    // The database the site's adapter was made from: `DATABASE_URL` and
-    // `DB_DIALECT`, a relative SQLite file resolved against the process's
-    // folder, as the adapter opens it.
-    database: {
-      url: process.env.DATABASE_URL,
-      dialect: process.env.DB_DIALECT,
-      env: process.env,
-      folder: process.cwd(),
-    },
-    productionStart: isProductionStart(),
+    // The process's variables, its database's address and its run mode, read
+    // as the Proxy and the robots and sitemap helpers read them, so a request
+    // they answer and the site agree on its environment.
+    ...ruleInputsOfThisProcess(),
     // `next build` writes nothing: the first start after it stamps.
     mayStamp: () => !isNextBuildPhase(),
     stampedBy: "start",

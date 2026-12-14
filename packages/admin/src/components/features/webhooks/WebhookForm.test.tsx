@@ -44,6 +44,7 @@ const seeded: WebhookFormValues = {
   headers: [],
   clearExistingHeaders: false,
   enabled: true,
+  sendFromStaging: null,
 };
 
 describe("WebhookForm", () => {
