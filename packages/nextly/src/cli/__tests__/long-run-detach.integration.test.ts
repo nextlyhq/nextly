@@ -375,6 +375,34 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
+    it("ends the wait with its run's failure, which jobs get tells as text with how to resume", async () => {
+      await install(dialect);
+      state.onStep = step => {
+        if ((step as { position: { at: number } }).position.at === 1) {
+          throw new Error("The export target was not ready.");
+        }
+      };
+      const ran = await nextly(["stub", "export", "--items", "3", "--json"]);
+      expect(ran.code).toBe(1);
+      expect(ran.document).toMatchObject({
+        ok: false,
+        result: null,
+        job: { state: "failed" },
+        errors: [expect.objectContaining({ code: "BACKGROUND_RUN_FAILED" })],
+      });
+      const id = ran.document?.job?.id ?? "";
+
+      // As text: what ran, how far it got, why it failed and how to go on, on this machine.
+      const got = await nextly(["jobs", "get", id]);
+      expect(got.code).toBe(0);
+      const lines = got.out.split("\n");
+      expect(lines[0]).toBe(`Run ${id} · ${STUB_EXPORT} · failed`);
+      expect(lines).toContain("  Failed: The export target was not ready.");
+      expect(lines).toContain(
+        `  Resume it from where it stopped: nextly jobs resume ${id}`
+      );
+    });
+
     it("stops waiting on Ctrl+C without cancelling the run, which jobs resume then finishes here", async () => {
       await install(dialect);
       const interrupt: { press?: () => void } = {};
