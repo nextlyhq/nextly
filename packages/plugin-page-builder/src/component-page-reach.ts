@@ -313,8 +313,17 @@ async function addPartPages(
       defaults,
       isPublished: id => live.has(id),
     });
+    // A set the Layout read stopped before may still be published and draw
+    // these parts itself, so a part the page left to it is not known and is
+    // not counted: the count stays a floor. Parts the page chose are.
+    const setUnread =
+      !published.complete &&
+      page.noHeaderFooter !== true &&
+      page.layout !== null &&
+      !sets.has(page.layout);
     if (
       PAGE_PARTS.some(part => {
+        if (setUnread && parts[part].kind === "default") return false;
         const answer = drawn[part];
         return answer.kind === "component" && components.has(answer.id);
       })

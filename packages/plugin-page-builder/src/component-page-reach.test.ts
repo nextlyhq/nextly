@@ -482,4 +482,33 @@ describe("the pages drawing a component as their header or footer", () => {
       )
     ).resolves.toEqual({ documents: 1, complete: true });
   });
+
+  it("leave out a page whose set the read stopped before, for the parts that set draws", async () => {
+    const reach = (layoutsComplete: boolean) =>
+      componentPageReach(
+        "site-footer",
+        sources({
+          siteParts: { defaultFooter: "site-footer" },
+          // "docs" is not among the sets read.
+          layouts: [],
+          layoutsComplete,
+          pages: [
+            page("about"),
+            page("guide", { layout: "docs" }),
+            page("sale", { layout: "docs", footer: "site-footer" }),
+          ],
+        })
+      );
+    // A whole read: "docs" is not published, so "guide" follows the site.
+    await expect(reach(true)).resolves.toEqual({
+      documents: 3,
+      complete: true,
+    });
+    // A read that stopped short: "docs" may be published and draw its own
+    // footer, so "guide" is not counted; "sale" chose the footer itself.
+    await expect(reach(false)).resolves.toEqual({
+      documents: 2,
+      complete: false,
+    });
+  });
 });
