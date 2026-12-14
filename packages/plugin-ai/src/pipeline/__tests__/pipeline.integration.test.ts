@@ -53,6 +53,11 @@ const NEVER_SENT = {
   notes: "owner-listed-never-send",
   email: "owner@pipeline.test",
   submission: "a-visitor-wrote-this",
+  contactEmail: "contact@pipeline.test",
+  phone: "+92-300-1234567",
+  renamedSubmission: "sent-through-a-renamed-form",
+  inputKey: "sk-in-the-input",
+  inputNotes: "listed-in-the-input",
 };
 
 const INJECTED =
@@ -167,14 +172,15 @@ async function closedPort(): Promise<number> {
 function task(
   name: string,
   role: "fast" | "writer" | "vision" | "image" | "embedding",
-  reads: readonly string[]
+  reads: readonly string[],
+  input: z.ZodType = z.object({ hint: z.string() })
 ) {
   return {
     name,
     version: 1,
     title: name,
     description: `The ${name} task.`,
-    input: z.object({ hint: z.string() }),
+    input,
     output: z.object({ alt: z.string() }),
     role,
     instructions: "Describe the entry in one sentence.",
@@ -197,9 +203,24 @@ function taskPlugin(): PluginDefinition {
           "password",
           "apiKey",
           "notes",
+          "author",
+          "contact",
         ]),
         task("user-card", "fast", ["name", "email"]),
         task("submission-summary", "fast", ["message"]),
+        task("visitor-summary", "fast", ["message"]),
+        // Reads no field: what it sends is its input alone.
+        task(
+          "input-check",
+          "fast",
+          [],
+          z.object({
+            hint: z.string(),
+            contactEmail: z.string(),
+            apiKey: z.string(),
+            notes: z.string(),
+          })
+        ),
         // Each of these is mapped to a model that answers as its name says.
         task("hijackable", "writer", ["title", "body"]),
         task("locked-out", "vision", ["title"]),
@@ -212,10 +233,21 @@ function taskPlugin(): PluginDefinition {
 
 const POSTS = {
   slug: "posts",
-  fields: ["title", "body", "password", "apiKey", "notes"].map(name => ({
-    name,
-    type: "text" as const,
-  })),
+  fields: [
+    ...["title", "body", "password", "apiKey", "notes"].map(name => ({
+      name,
+      type: "text" as const,
+    })),
+    { name: "author", type: "relationship" as const, relationTo: "users" },
+    {
+      name: "contact",
+      type: "group" as const,
+      fields: ["contactEmail", "city", "phone"].map(name => ({
+        name,
+        type: "text" as const,
+      })),
+    },
+  ],
   grants: { presets: ["admin", "editor", "author", "viewer"] as const },
 };
 
@@ -224,6 +256,30 @@ const SUBMISSIONS = {
   fields: [{ name: "message", type: "text" as const }],
   grants: { presets: ["admin"] as const },
 };
+
+/**
+ * A plugin under the form builder's own name, whose submissions collection
+ * the site gave another slug: held back by what the plugin registers, not
+ * by its slug.
+ */
+function renamedForms(): PluginDefinition {
+  return definePlugin({
+    name: "@nextlyhq/plugin-form-builder",
+    version: "1.0.0",
+    nextly: ">=0.0.0",
+    contributes: {
+      collections: [
+        {
+          slug: "visitor-messages",
+          fields: [
+            { name: "message", type: "text" as const },
+            { name: "submittedAt", type: "date" as const },
+          ],
+        },
+      ],
+    },
+  });
+}
 
 /** A request's messages by role. */
 function messagesOf(request: Received | undefined): Record<string, string> {
@@ -254,6 +310,7 @@ describe.each(getConfiguredTestDialects())(
     let postId = "";
     let injectedId = "";
     let submissionId = "";
+    let renamedId = "";
 
     beforeAll(async () => {
       vi.stubEnv("AI_STUB_KEY", KEY);
@@ -265,6 +322,7 @@ describe.each(getConfiguredTestDialects())(
         seedPublic: true,
         plugins: [
           taskPlugin(),
+          renamedForms(),
           aiPlugin(
             {
               providers: [
@@ -339,10 +397,20 @@ describe.each(getConfiguredTestDialects())(
         password: NEVER_SENT.password,
         apiKey: NEVER_SENT.apiKey,
         notes: NEVER_SENT.notes,
+        author: ownerId,
+        contact: {
+          contactEmail: NEVER_SENT.contactEmail,
+          city: "Lahore",
+          phone: NEVER_SENT.phone,
+        },
       });
       injectedId = await created("posts", { title: "Moon", body: INJECTED });
       submissionId = await created("form-submissions", {
         message: NEVER_SENT.submission,
+      });
+      renamedId = await created("visitor-messages", {
+        message: NEVER_SENT.renamedSubmission,
+        submittedAt: new Date(),
       });
     }, SLOW);
 
@@ -380,14 +448,22 @@ describe.each(getConfiguredTestDialects())(
       };
     }
 
-    /** A run of `name` on `collection/id` as the owner, through core: its output or its error. */
-    function run(name: string, collection: string, id: string) {
+    /**
+     * A run of `name` on `collection/id` (the whole collection with no id)
+     * as the owner, through core: its output or its error.
+     */
+    function run(
+      name: string,
+      collection: string,
+      id: string | undefined,
+      input: Record<string, unknown> = { hint: "for the gallery" }
+    ) {
       return site.nextly.ai
         .run({
           user: { id: ownerId },
           task: { owner: OWNER, name },
-          input: { hint: "for the gallery" },
-          target: { collection, id },
+          input,
+          target: id === undefined ? { collection } : { collection, id },
         })
         .then(
           result => ({
@@ -432,6 +508,11 @@ describe.each(getConfiguredTestDialects())(
         expect(messages.user?.startsWith(DATA_OPEN)).toBe(true);
         expect(messages.user?.endsWith(DATA_CLOSE)).toBe(true);
         expect(messages.user).toContain("Spring ride");
+        // The related author goes as its id, at depth 0: never their email.
+        expect(messages.user).toContain(ownerId);
+        expect(messages.user).toContain("Lahore");
+        expect(messages.user).not.toContain(NEVER_SENT.email);
+        expect(messages.user).not.toContain(NEVER_SENT.contactEmail);
         // The password and the API key were left out, and core's event
         // says how many: the run's record.
         expect(eventsOf("describe", from)).toMatchObject([
@@ -440,7 +521,8 @@ describe.each(getConfiguredTestDialects())(
             model: "small",
             tokensIn: 5,
             tokensOut: 3,
-            fieldsLeftOut: 2,
+            // The password, the API key and the contact's email.
+            fieldsLeftOut: 3,
           },
         ]);
       },
@@ -469,6 +551,55 @@ describe.each(getConfiguredTestDialects())(
           status: 200,
           json: list,
         });
+        // The save is in the activity log, as who saved it and how many
+        // fields the list holds.
+        const logged = await site.adapter.executeQuery<{
+          kind: string;
+          metadata: unknown;
+        }>("SELECT * FROM audit_log");
+        const saved = logged.filter(
+          row => row.kind === "nextlyhq-plugin-ai.never-send-saved"
+        );
+        expect(saved.length).toBeGreaterThan(0);
+        expect(
+          typeof saved[0]?.metadata === "string"
+            ? (JSON.parse(saved[0].metadata) as unknown)
+            : saved[0]?.metadata
+        ).toMatchObject({ fields: 1 });
+      },
+      SLOW
+    );
+
+    it(
+      "refuses to save a never-send field of a collection, or a field, the site doesn't have",
+      async () => {
+        for (const field of [
+          { collection: "no-such-collection", field: "title" },
+          { collection: "posts", field: "noSuchField" },
+          { collection: "posts", field: "noSuchField.inside" },
+        ]) {
+          expect(
+            (await route("PUT", ownerKey, { fields: [field] })).status,
+            JSON.stringify(field)
+          ).toBe(400);
+        }
+        // The list saved before stands.
+        expect(await route("GET", ownerKey)).toMatchObject({
+          json: { fields: [{ collection: "posts", field: "notes" }] },
+        });
+      },
+      SLOW
+    );
+
+    it(
+      "refuses a task that reads fields on a run about no one entry, sending nothing",
+      async () => {
+        const before = models.received.length;
+        expect(await run("describe", "posts", undefined)).toMatchObject({
+          output: null,
+          code: "AI_TARGET_NOT_AN_ENTRY",
+        });
+        expect(models.received.length).toBe(before);
       },
       SLOW
     );
@@ -476,10 +607,14 @@ describe.each(getConfiguredTestDialects())(
     it(
       "sends none of what the site never sends, whatever a task declares, and core's event counts what was left out",
       async () => {
+        // A field inside a group, and a case the collection doesn't use.
         expect(
           (
             await route("PUT", ownerKey, {
-              fields: [{ collection: "posts", field: "notes" }],
+              fields: [
+                { collection: "posts", field: "notes" },
+                { collection: "POSTS", field: "Contact.Phone" },
+              ],
             })
           ).status
         ).toBe(200);
@@ -491,8 +626,21 @@ describe.each(getConfiguredTestDialects())(
           (await run("submission-summary", "form-submissions", submissionId))
             .code
         ).toBeNull();
+        expect(
+          (await run("visitor-summary", "visitor-messages", renamedId)).code
+        ).toBeNull();
+        expect(
+          (
+            await run("input-check", "posts", postId, {
+              hint: "for the gallery",
+              contactEmail: NEVER_SENT.contactEmail,
+              apiKey: NEVER_SENT.inputKey,
+              notes: NEVER_SENT.inputNotes,
+            })
+          ).code
+        ).toBeNull();
 
-        expect(models.received.length).toBe(before + 3);
+        expect(models.received.length).toBe(before + 5);
         const everything = JSON.stringify(
           models.received.slice(before).map(request => request.body)
         );
@@ -504,8 +652,12 @@ describe.each(getConfiguredTestDialects())(
         expect(everything).toContain("Owner");
 
         // The record: how many fields each run left out, never which values.
+        // describe: password, apiKey, notes, contact.contactEmail and
+        // contact.phone; the user's email; each submission's message and the
+        // run's input with it, under either slug; the input's email, key and
+        // listed notes.
         expect(events.slice(from).map(event => event.fieldsLeftOut)).toEqual([
-          3, 1, 1,
+          5, 1, 2, 2, 3,
         ]);
         for (const value of Object.values(NEVER_SENT)) {
           expect(JSON.stringify(events)).not.toContain(value);

@@ -30,18 +30,22 @@ The instruction part also gives the shape the answer must have, as Nextly descri
 
 ## What is never sent
 
-A run sends the run's own input and, when it is about one entry, only the fields of that entry its task declares. Whatever a task declares, these are never sent:
+A run sends the run's own input and, when it is about one entry, only the fields of that entry its task declares. The entry is read as the person the run is for, with its relationships as the related entries' ids, never the related entries themselves. Whatever a task declares, these are never sent, from the entry or from the input, at any depth (inside groups, repeaters, components and blocks too):
 
-- passwords, keys and tokens: a field of the password type, and any field or part of one whose name says it is a password, a secret, a token, an API key, an access key, a private key or a credential;
-- people's email addresses: the `email` of the `users` collection;
-- form submissions: every field of a collection whose slug has `submission` in it, such as the form builder's `form-submissions`;
-- every field on the site's **never-send list**.
+- passwords, keys and tokens: a field of the password type, and any field whose name has a word such as password, pwd, pass, secret, token, key, API key, credential, OTP, PIN, hash, salt, session, cookie, signature, auth or bearer in it (`stripeKey`, `passwordHash` and `sessionId` are held back; `keywords` and `monkey` are not);
+- email addresses: any field named as one (`email`, `e_mail`, `e-mail`, `contactEmail`);
+- form submissions: everything from the form builder's submissions collection, under whatever slug your site gave it, or from any collection whose slug has `submission` in it, and the run's input with it;
+- every field on the site's **never-send list**, by name or by its dotted path (`profile.phone`), whatever its case.
 
-A field left out is not even read where it can be avoided, and the run's usage event (`nextly.ai.onUsage`) says how many fields were left out, as `fieldsLeftOut`, never which ones or their values. Someone with "Manage AI settings" sets the never-send list with `PUT /never-send` under `/admin/api/plugins/@nextlyhq/plugin-ai`:
+A field left out is not even read where it can be avoided, and the run's usage event (`nextly.ai.onUsage`) says how many fields were left out, as `fieldsLeftOut`, never which ones or their values. If the never-send list can't be read, the run is refused rather than sent as if the list were empty.
+
+Someone with "Manage AI settings" sets the never-send list with `PUT /never-send` under `/admin/api/plugins/@nextlyhq/plugin-ai`. A collection, or a top-level field, the site doesn't have is refused, so a misspelt entry can't look as if it held something back. Each save is in the activity log, with how many fields the list holds:
 
 ```json
-{ "fields": [{ "collection": "patients", "field": "diagnosis" }] }
+{ "fields": [{ "collection": "patients", "field": "profile.diagnosis" }] }
 ```
+
+A task that reads an entry's fields runs on one entry: a run on a Single, or on a collection with no entry named, is refused with [`AI_TARGET_NOT_AN_ENTRY`](/docs/cli/errors/ai-target-not-an-entry) before anything is read or sent.
 
 ## Time limits and retries
 
@@ -49,16 +53,17 @@ Each try at the model may take up to a minute. The package declares a 75-second 
 
 ## When a run fails
 
-A run that fails writes nothing, and ends with a plain message naming the provider and the role, never the key, under one of these codes. The admin and the command line show the same codes:
+A run that fails writes nothing, and ends with a plain message naming the provider and the role, never the key, under one of these codes. The API, the admin and the command line show the same code, with one exception: an answer of the wrong shape is refused by Nextly's own check of the task's shape, so the API and the admin show Nextly's code for a failed outside service, which the command line reads as `AI_ANSWER_UNUSABLE`.
 
 | Code                                                                            | When                                                                               |
 | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | [`AI_TASK_NOT_DESCRIBED`](/docs/cli/errors/ai-task-not-described)               | Nextly gave the run no description of its task: `nextly` is older than the package |
+| [`AI_TARGET_NOT_AN_ENTRY`](/docs/cli/errors/ai-target-not-an-entry)             | the task reads an entry's fields, and the run names no one entry                   |
 | [`AI_PROVIDER_REFUSED`](/docs/cli/errors/ai-provider-refused)                   | the provider refused the key or the request                                        |
 | [`AI_PROVIDER_TIMED_OUT`](/docs/cli/errors/ai-provider-timed-out)               | every try ran past its time limit                                                  |
 | [`AI_PROVIDER_UNREACHABLE`](/docs/cli/errors/ai-provider-unreachable)           | the provider couldn't be reached                                                   |
 | [`AI_PROVIDER_FAILED`](/docs/cli/errors/ai-provider-failed)                     | the provider kept failing, or answered with something unreadable                   |
-| [`AI_ANSWER_UNUSABLE`](/docs/cli/errors/ai-answer-unusable)                     | the answer wasn't in the task's shape                                              |
+| [`AI_ANSWER_UNUSABLE`](/docs/cli/errors/ai-answer-unusable)                     | the answer wasn't in the task's shape (on the command line)                        |
 | [`AI_RESULT_TARGET_UNAVAILABLE`](/docs/cli/errors/ai-result-target-unavailable) | the task keeps its result where this version can't write it yet                    |
 
 ## Tracing

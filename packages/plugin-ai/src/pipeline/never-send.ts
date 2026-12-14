@@ -1,6 +1,10 @@
 import { z } from "zod";
 
-/** One field the site's owner never sends to a model: a collection's field, by name. */
+/**
+ * One field the site's owner never sends to a model: a collection's field
+ * by name, or a field inside one by its dotted path (`profile.phone`, a
+ * field of a group, a component or a block), matched whatever its case.
+ */
 export interface NeverSendField {
   readonly collection: string;
   readonly field: string;
@@ -19,108 +23,235 @@ export const NEVER_SEND_LIST: z.ZodType<NeverSendField[]> = z
   .array(
     z.strictObject({
       collection: z.string().trim().min(1).max(100),
-      field: z.string().trim().min(1).max(100),
+      field: z
+        .string()
+        .trim()
+        .min(1)
+        .max(200)
+        .regex(/^[^.]+(\.[^.]+)*$/),
     })
   )
   .max(MAX_FIELDS);
 
 /**
- * Names that mark a password, a key or a token, matched on the name lowered
- * with everything but letters and digits removed, so `apiKey`, `api_key` and
- * `API-KEY` are one name. Deliberately wide: a field wrongly held back costs
- * a task some context, one wrongly sent can't be taken back.
- */
-const SECRET_NAME =
-  /pass(word|wd|phrase)|secret|token|apikey|accesskey|privatekey|credential/;
-
-/** Whether a field's name marks it as a password, a key or a token. */
-function isSecretName(name: string): boolean {
-  return SECRET_NAME.test(name.toLowerCase().replace(/[^a-z0-9]/g, ""));
-}
-
-/**
  * The collection core keeps people's accounts in, whose `email` field is
- * never sent. Excluded by name until fields can be marked personal.
+ * never sent (as any email-like name is not).
  */
 export const USERS_COLLECTION = "users";
 
+/** The plugin whose submissions collection holds what visitors sent. */
+const FORM_BUILDER = "@nextlyhq/plugin-form-builder";
+
 /**
  * Whether a collection holds form submissions, whose every field is never
- * sent: the form builder's `form-submissions`, under any slug a site gives
- * it, and the collections it keeps beside it. Excluded by name until fields
- * can be marked personal.
+ * sent: the form builder's submissions collection, known by what the plugin
+ * registers (a collection of its own with the `submittedAt` every submission
+ * carries) under whatever slug the site gave it, and any collection whose
+ * slug says it holds submissions.
  */
-function holdsSubmissions(collection: string): boolean {
-  return collection.toLowerCase().includes("submission");
-}
-
-/** What the site's rules know of one collection, read before a run gathers. */
-export interface CollectionRules {
-  /** The owner's never-send list. */
-  readonly neverSend: readonly NeverSendField[];
-  /** The collection's fields of the password type, as its code declares them. */
-  readonly passwordFields: ReadonlySet<string>;
+export function holdsSubmissions(
+  slug: string,
+  source: string | null,
+  fieldNames: readonly string[]
+): boolean {
+  return (
+    slug.toLowerCase().includes("submission") ||
+    (source === `plugin:${FORM_BUILDER}` && fieldNames.includes("submittedAt"))
+  );
 }
 
 /**
- * Which of a task's declared fields of `collection` may be sent, and which
- * the site never sends. Decided by name before the entry is read, so a field
- * left out is never even read into the run.
+ * Words that mark a password, a key, a token or what signs someone in. A
+ * name is split into its words (camelCase, snake_case, kebab-case and
+ * digits), and any one of them, or its plural, holds the field back:
+ * `stripeKey`, `passwordHash` and `sessionId` are held back, `keywords`,
+ * `monkey` and `title` are not. Deliberately wide: a field wrongly held back
+ * costs a task some context, one wrongly sent can't be taken back.
+ */
+const SECRET_WORDS: ReadonlySet<string> = new Set([
+  "password",
+  "passwd",
+  "pwd",
+  "pass",
+  "passphrase",
+  "secret",
+  "token",
+  "key",
+  "apikey",
+  "credential",
+  "credentials",
+  "otp",
+  "pin",
+  "hash",
+  "salt",
+  "session",
+  "cookie",
+  "signature",
+  "auth",
+  "bearer",
+]);
+
+/**
+ * Names written as one word that still name a secret (`apikey`,
+ * `clientsecret`, `refreshtoken`): matched anywhere in the name lowered with
+ * everything but letters and digits removed.
+ */
+const SECRET_COMPOUND =
+  /pass(word|wd|phrase)|secret|token|apikey|accesskey|privatekey|credential/;
+
+/** A name's words, lowered: `contactEmail` is `contact`, `email`. */
+function wordsOf(name: string): string[] {
+  return name
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .replace(/([a-zA-Z])([0-9])|([0-9])([a-zA-Z])/g, "$1$3 $2$4")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(word => word !== "");
+}
+
+/** Whether a word, or the word it is the plural of, is in `words`. */
+function hasWord(words: readonly string[], set: ReadonlySet<string>): boolean {
+  return words.some(
+    word => set.has(word) || (word.endsWith("s") && set.has(word.slice(0, -1)))
+  );
+}
+
+/** Whether a field's name marks it as a password, a key, a token or the like. */
+function isSecretName(name: string): boolean {
+  return (
+    hasWord(wordsOf(name), SECRET_WORDS) ||
+    SECRET_COMPOUND.test(name.toLowerCase().replace(/[^a-z0-9]/g, ""))
+  );
+}
+
+/**
+ * Whether a field's name marks it as an email address, by its words:
+ * `email`, `contactEmail`, `e_mail`, `e-mail`, `workEmails`. People's email
+ * addresses are never sent, wherever they appear: on a user, inside a group,
+ * on a related entry.
+ */
+function isEmailName(name: string): boolean {
+  const words = wordsOf(name);
+  return words.some(
+    (word, at) =>
+      word === "email" ||
+      word === "emails" ||
+      (word === "e" && /^mails?$/.test(words[at + 1] ?? ""))
+  );
+}
+
+/** What the site's rules say about one collection, read before a run gathers. */
+export interface CollectionRules {
+  /** The owner's never-send paths for this collection, lowered and dotted. */
+  readonly listed: ReadonlySet<string>;
+  /** The paths of the collection's password-typed fields, lowered and dotted. */
+  readonly passwordFields: ReadonlySet<string>;
+  /** Whether the collection holds form submissions: nothing of it is sent. */
+  readonly holdsSubmissions: boolean;
+}
+
+/**
+ * The rules for `collection` from the owner's list and what the site says
+ * of the collection: its password fields, and whether it holds what visitors
+ * sent through forms.
+ */
+export function rulesFor(
+  collection: string,
+  neverSend: readonly NeverSendField[],
+  facts: {
+    readonly passwordFields: ReadonlySet<string>;
+    readonly holdsSubmissions: boolean;
+  }
+): CollectionRules {
+  const lowered = collection.toLowerCase();
+  return {
+    listed: new Set(
+      neverSend
+        .filter(each => each.collection.toLowerCase() === lowered)
+        .map(each => each.field.toLowerCase())
+    ),
+    passwordFields: new Set(
+      [...facts.passwordFields].map(path => path.toLowerCase())
+    ),
+    holdsSubmissions: facts.holdsSubmissions,
+  };
+}
+
+/**
+ * Whether a field at `path` (its names from the top, with no list indexes)
+ * is one the site never sends: a secret or email-like name, a password
+ * field, or one on the owner's list.
+ */
+function heldBack(path: readonly string[], rules: CollectionRules): boolean {
+  const name = path.at(-1) ?? "";
+  const dotted = path.join(".").toLowerCase();
+  return (
+    isSecretName(name) ||
+    isEmailName(name) ||
+    rules.passwordFields.has(dotted) ||
+    rules.listed.has(dotted)
+  );
+}
+
+/**
+ * Which of a task's declared fields may be sent, and which the site never
+ * sends. Decided by name before the entry is read, so a field left out is
+ * never even read into the run; a collection of form submissions sends
+ * nothing at all.
  */
 export function declaredFieldsToSend(
-  collection: string,
   reads: readonly string[],
   rules: CollectionRules
 ): { send: string[]; leftOut: string[] } {
-  const listed = new Set(
-    rules.neverSend
-      .filter(each => each.collection === collection)
-      .map(each => each.field)
-  );
   const send: string[] = [];
   const leftOut: string[] = [];
   for (const field of new Set(reads)) {
-    const never =
-      holdsSubmissions(collection) ||
-      (collection === USERS_COLLECTION && field === "email") ||
-      rules.passwordFields.has(field) ||
-      isSecretName(field) ||
-      listed.has(field);
+    const never = rules.holdsSubmissions || heldBack([field], rules);
     (never ? leftOut : send).push(field);
   }
   return { send, leftOut };
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null) return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
 /**
- * `value` with every key whose name marks a password, a key or a token left
- * out, at any depth, and where each was (`input.profile.apiKey`). A field the
- * task declares may be a group whose parts are secrets, and a run's input is
- * the caller's, so both are walked before anything is sent.
+ * `value` with every part the site never sends left out, at any depth, and
+ * where each was (`entry.profile.contactEmail`); `path` holds the names
+ * above it. A list's items are walked under the list's own name, so a rule
+ * for a field of a repeater or of a block holds for every item. A date goes
+ * as its ISO text, as JSON writes it, not as an empty object.
  */
-export function withoutSecrets(
+export function withoutHeldBack(
   value: unknown,
-  path: string
+  path: readonly string[],
+  rules: CollectionRules,
+  shown: string
 ): { value: unknown; leftOut: string[] } {
+  if (value instanceof Date) return { value: value.toISOString(), leftOut: [] };
   if (Array.isArray(value)) {
     const leftOut: string[] = [];
     const items = value.map((item: unknown, index) => {
-      const walked = withoutSecrets(item, `${path}.${index}`);
+      const walked = withoutHeldBack(item, path, rules, `${shown}.${index}`);
       leftOut.push(...walked.leftOut);
       return walked.value;
     });
     return { value: items, leftOut };
   }
-  if (typeof value !== "object" || value === null) {
-    return { value, leftOut: [] };
-  }
+  if (!isPlainObject(value)) return { value, leftOut: [] };
   const kept: Record<string, unknown> = {};
   const leftOut: string[] = [];
   for (const [key, inner] of Object.entries(value)) {
-    if (isSecretName(key)) {
-      leftOut.push(`${path}.${key}`);
+    const at = [...path, key];
+    if (heldBack(at, rules)) {
+      leftOut.push(`${shown}.${key}`);
       continue;
     }
-    const walked = withoutSecrets(inner, `${path}.${key}`);
+    const walked = withoutHeldBack(inner, at, rules, `${shown}.${key}`);
     kept[key] = walked.value;
     leftOut.push(...walked.leftOut);
   }

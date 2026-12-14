@@ -4,6 +4,7 @@ import { eq } from "@nextlyhq/plugin-sdk/db";
 import { settings } from "../schema/tables";
 
 import { NEVER_SEND_LIST, type NeverSendField } from "./never-send";
+import type { CollectionFacts } from "./site";
 
 /** The settings row the never-send list is saved under. */
 const SETTING_KEY = "never-send";
@@ -12,8 +13,44 @@ const SETTING_KEY = "never-send";
 export interface NeverSendStore {
   /** The saved list; empty when none was saved. Refuses one it can't read. */
   read(): Promise<NeverSendField[]>;
-  /** Replaces the list, refusing one that isn't a list of fields. */
-  save(list: unknown, actorUserId: string | null): Promise<NeverSendField[]>;
+  /**
+   * Replaces the list, refusing one that isn't a list of fields, or that
+   * names a collection, or a collection's top-level field, the site doesn't
+   * have: a misspelt entry would hold nothing back and look as if it did.
+   */
+  save(
+    list: unknown,
+    actorUserId: string | null,
+    collectionFacts: (collection: string) => Promise<CollectionFacts>
+  ): Promise<NeverSendField[]>;
+}
+
+/**
+ * Refuses an entry naming a collection, or a top-level field of it, the site
+ * doesn't have. A field inside a group, a component or a block is checked by
+ * its top-level field only, which is where the site lists fields; a
+ * collection whose fields the site doesn't list (people's accounts) is
+ * checked by name alone.
+ */
+async function checkExists(
+  entry: NeverSendField,
+  collectionFacts: (collection: string) => Promise<CollectionFacts>
+): Promise<void> {
+  // Matched whatever its case, as a run matches it: slugs are lower case.
+  const facts = await collectionFacts(entry.collection.toLowerCase());
+  if (!facts.exists) {
+    throw NextlyError.invalidInput({
+      message: `The site has no collection "${entry.collection}", so nothing in it can be held back. Check the collection's name.`,
+      logContext: { reason: "ai-never-send-collection-unknown" },
+    });
+  }
+  const top = entry.field.split(".")[0]?.toLowerCase() ?? "";
+  if (facts.fieldNames !== null && !facts.fieldNames.has(top)) {
+    throw NextlyError.invalidInput({
+      message: `The collection "${entry.collection}" has no field "${entry.field.split(".")[0] ?? ""}", so nothing would be held back. Check the field's name.`,
+      logContext: { reason: "ai-never-send-field-unknown" },
+    });
+  }
 }
 
 /** The never-send store over the package's `ai__settings` table. */
@@ -39,16 +76,17 @@ export function createNeverSendStore(db: PluginContext["db"]): NeverSendStore {
       return parsed.data;
     },
 
-    save: async (list, actorUserId) => {
+    save: async (list, actorUserId, collectionFacts) => {
       const parsed = NEVER_SEND_LIST.safeParse(list);
       if (!parsed.success) {
         throw NextlyError.invalidInput({
           message:
-            'Send the never-send list as { "fields": [{ "collection": "...", "field": "..." }] }, at most 500 fields.',
+            'Send the never-send list as { "fields": [{ "collection": "...", "field": "..." }] }, at most 500 fields, each field a name or a dotted path such as "profile.phone".',
           logContext: { reason: "ai-never-send-invalid" },
         });
       }
       const value = parsed.data;
+      for (const entry of value) await checkExists(entry, collectionFacts);
       // The row is replaced when there is one, else added; two first saves
       // at once both find none, and the one whose insert loses to the unique
       // key replaces the row the other added, so neither request fails.

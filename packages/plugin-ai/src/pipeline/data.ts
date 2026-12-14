@@ -1,51 +1,84 @@
-import { declaredFieldsToSend, withoutSecrets } from "./never-send";
-import type { PipelineSite } from "./site";
-import type { PipelineRun, RunData } from "./types";
+import type { AIProviderRunRequest } from "nextly/ai-contract";
+
+import { targetNotAnEntry } from "./errors";
+import { declaredFieldsToSend, rulesFor, withoutHeldBack } from "./never-send";
+import type { CollectionFacts, PipelineSite } from "./site";
+import type { PipelineRun, PipelineTask, RunData } from "./types";
+
+/** What is known of a run's collection when it names none. */
+const NO_COLLECTION: CollectionFacts = {
+  exists: false,
+  fieldNames: null,
+  passwordFields: new Set(),
+  holdsSubmissions: false,
+};
+
+/**
+ * Refuses a run whose task reads an entry's fields but which names no one
+ * entry (a Single, or a whole collection): there is no entry to read them
+ * from, and sending the input alone would be a different run than the task
+ * declares. A precondition, so it comes before anything is read or sent.
+ */
+export function checkTarget(
+  task: PipelineTask,
+  request: AIProviderRunRequest
+): void {
+  const target = request.target;
+  if (task.reads.length > 0 && target !== null && target.id === undefined) {
+    throw targetNotAnEntry(`${task.owner}/${task.name}`, target.collection);
+  }
+}
 
 /**
  * The data step: what a run may send, gathered before anything is sent. The
  * run's input as core checked it against the task's input shape, and, when
  * the run is about one entry, that entry's fields the task declares and no
- * other. Every field the site never sends is left out by name before the
- * entry is read, and every part whose name marks a secret is left out of
- * what is read; each is noted by where it was, never by its value.
+ * other. The same rules hold for both, at any depth: secret and email-like
+ * names, password fields, the owner's never-send list and, for a collection
+ * of form submissions, everything. A declared field the rules hold back is
+ * left out before the entry is read; each part left out is noted by where it
+ * was, never by its value. An unreadable never-send list refuses the run.
  */
 export async function gatherData(
   run: PipelineRun,
   site: PipelineSite
 ): Promise<RunData> {
-  const input = withoutSecrets(run.request.input, "input");
-  const leftOut = [...input.leftOut];
   const target = run.request.target;
+  const neverSend = await site.neverSend();
+  const facts =
+    target === null
+      ? NO_COLLECTION
+      : await site.collectionFacts(target.collection);
+  const rules = rulesFor(target?.collection ?? "", neverSend, facts);
+
+  const input = rules.holdsSubmissions
+    ? { value: undefined, leftOut: ["input"] }
+    : withoutHeldBack(run.request.input, [], rules, "input");
+  const leftOut = [...input.leftOut];
   const reads = run.task.reads;
   if (target === null || target.id === undefined || reads.length === 0) {
     return { content: { input: input.value }, leftOut };
   }
-  const { send, leftOut: heldBack } = declaredFieldsToSend(
-    target.collection,
-    reads,
-    {
-      neverSend: await site.neverSend(),
-      passwordFields: site.passwordFields(target.collection),
-    }
-  );
+
+  const { send, leftOut: heldBack } = declaredFieldsToSend(reads, rules);
   leftOut.push(...heldBack.map(field => `entry.${field}`));
-  const fields: Record<string, unknown> = {};
-  // Read only when something may be sent: a form submission's fields are
-  // never read into a run at all.
+  // Read only when something may be sent: a form submission is never read
+  // into a run at all.
   const entry =
     send.length === 0
       ? null
-      : await site.readEntry(
-          target.collection,
-          target.id,
-          run.request.personId
-        );
+      : await site.readEntry(run.request, target.collection, target.id);
+  const fields: Record<string, unknown> = {};
   for (const field of send) {
     if (entry === null || !Object.prototype.hasOwnProperty.call(entry, field)) {
       continue;
     }
-    const walked = withoutSecrets(entry[field], `entry.${field}`);
+    const walked = withoutHeldBack(
+      entry[field],
+      [field],
+      rules,
+      `entry.${field}`
+    );
     fields[field] = walked.value;
     leftOut.push(...walked.leftOut);
   }

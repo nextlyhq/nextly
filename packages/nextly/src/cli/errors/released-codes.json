@@ -16,6 +16,7 @@
   "AI_PROVIDER_TIMED_OUT": "The AI provider didn't answer an AI task's request in time: every try ran past its time limit, or the run's deadline came first, so nothing was written.",
   "AI_PROVIDER_UNREACHABLE": "The AI provider couldn't be reached for an AI task's request: no connection, or an address the site won't send requests to, so nothing was written.",
   "AI_RESULT_TARGET_UNAVAILABLE": "An AI task keeps its result as a suggestion or a draft, which this version of the AI package can't write yet, so nothing was sent to a model and nothing was written.",
+  "AI_TARGET_NOT_AN_ENTRY": "An AI task that reads the fields of one entry was run on a Single or a whole collection, naming no entry, so there was nothing to read and nothing was sent to a model.",
   "AI_TASK_NOT_DESCRIBED": "The AI package was handed a run without its task's description (instructions, shapes and fields), which a Nextly older than the package doesn't give, so nothing was sent to a model.",
   "APPROVALS_NOT_AVAILABLE": "Whether the run may go ahead is for approval rules this version of Nextly does not have yet, so it was refused before anything was changed.",
   "BASELINE_LOCK_RELEASED": "The schema lock was released before `nextly migrate:baseline` adopted the database, so nothing was written.",

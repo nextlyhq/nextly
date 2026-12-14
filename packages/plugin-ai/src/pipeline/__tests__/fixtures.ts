@@ -12,7 +12,7 @@ import { pipelinePendingRunner } from "../../provider";
 import type { FetchFunction } from "../../providers/catalog";
 import { createAIRuntime, type AIRuntime } from "../../runtime";
 import type { NeverSendField } from "../never-send";
-import type { PipelineSite } from "../site";
+import type { CollectionFacts, PipelineSite } from "../site";
 import type { PipelineTask } from "../types";
 
 /** The key the provider is configured with, which no message may carry. */
@@ -172,21 +172,36 @@ export function requestFor(
   };
 }
 
-/** A site holding `entries` by `collection/id`, and the never-send list given. */
+/**
+ * A site holding `entries` by `collection/id`, the never-send list given (or
+ * a list that can't be read), and what it records of each collection: by
+ * default, a collection it has, with no password fields, holding no
+ * submissions.
+ */
 export function siteWith(
   entries: Record<string, Record<string, unknown>>,
-  neverSend: readonly NeverSendField[] = [],
-  passwordFields: Record<string, readonly string[]> = {}
+  neverSend: readonly NeverSendField[] | Error = [],
+  facts: Record<string, Partial<CollectionFacts>> = {}
 ): PipelineSite & { reads: string[] } {
   const reads: string[] = [];
   return {
     reads,
-    readEntry: (collection, id) => {
+    readEntry: (_request, collection, id) => {
       reads.push(`${collection}/${id}`);
       return Promise.resolve(entries[`${collection}/${id}`] ?? null);
     },
-    neverSend: () => Promise.resolve(neverSend),
-    passwordFields: collection => new Set(passwordFields[collection] ?? []),
+    neverSend: () =>
+      neverSend instanceof Error
+        ? Promise.reject(neverSend)
+        : Promise.resolve(neverSend),
+    collectionFacts: collection =>
+      Promise.resolve({
+        exists: true,
+        fieldNames: null,
+        passwordFields: new Set<string>(),
+        holdsSubmissions: false,
+        ...facts[collection],
+      }),
   };
 }
 

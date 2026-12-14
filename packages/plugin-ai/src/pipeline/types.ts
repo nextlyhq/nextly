@@ -27,6 +27,8 @@ export interface PipelineRun {
   readonly task: PipelineTask;
   /** The model the task's role is mapped to, and its fallback. */
   readonly role: ResolvedRole;
+  /** When the run began (`Date.now()`): the call's deadline counts from here. */
+  readonly startedAt: number;
 }
 
 /**

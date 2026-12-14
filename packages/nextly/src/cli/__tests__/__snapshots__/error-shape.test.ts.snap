@@ -587,6 +587,13 @@ exports[`each code, as a command ends with it > AI_RESULT_TARGET_UNAVAILABLE 1`]
   Docs: https://nextlyhq.com/docs/cli/errors/ai-result-target-unavailable  (AI_RESULT_TARGET_UNAVAILABLE)"
 `;
 
+exports[`each code, as a command ends with it > AI_TARGET_NOT_AN_ENTRY 1`] = `
+"✗ The AI task "@acme/seo/meta-description" reads the fields of one entry, and this run names "site-settings" without one, so there was nothing to read. Run it on one entry. Nothing was sent to a model.
+  Why:  The task declares the fields it reads, and the AI package reads them from the one entry a run names. A run that names a Single, or a collection without an entry, gives it none to read.
+  Next: Run the task on one entry: name the entry's id with its collection.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-target-not-an-entry  (AI_TARGET_NOT_AN_ENTRY)"
+`;
+
 exports[`each code, as a command ends with it > AI_TASK_NOT_DESCRIBED 1`] = `
 "✗ The AI task "@acme/seo/meta-description" can't run: this version of Nextly doesn't describe its AI tasks to @nextlyhq/plugin-ai. Upgrade Nextly and @nextlyhq/plugin-ai together. Nothing was sent to a model.
   Why:  Nextly describes each AI task to the AI package with every run, and the package builds the model's request from that description. A Nextly older than the package sends none, and a request can't be built without it.

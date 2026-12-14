@@ -25,9 +25,11 @@ export function lookInCache(
 
 /**
  * Keeps an answer for a later run of the same input, when the task may be
- * cached, with the model that gave it. Called before core checks the answer
- * against the task's shape, which it does once the pipeline hands it back:
- * an answer that doesn't fit that shape must not be kept, or the run core
+ * cached, with the model that gave it. This step runs BEFORE core checks the
+ * answer against the task's output shape (core checks it only once the
+ * pipeline hands it back), so the answer here is unchecked: a cache that
+ * keeps answers must first check this one against the task's declared output
+ * (`run.task.output`) itself, and keep nothing that fails, or an answer core
  * refuses would be served again from here. Nothing is kept yet.
  */
 export function keepInCache(

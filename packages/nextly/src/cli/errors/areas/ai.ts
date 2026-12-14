@@ -1,8 +1,9 @@
 /**
  * Codes for an AI task's run that ended without a result: the task came
- * without its description, the provider refused it, took too long, couldn't
- * be reached or failed, the model's answer wasn't in the task's shape, or
- * the task keeps its result somewhere the site can't write yet.
+ * without its description or named no entry to read, the provider refused
+ * it, took too long, couldn't be reached or failed, the model's answer
+ * wasn't in the task's shape, or the task keeps its result somewhere the
+ * site can't write yet.
  *
  * The AI package's run pipeline throws each as a `NextlyError` under the
  * same code, so a run started from the admin, an agent or the command line
@@ -46,6 +47,15 @@ export const AI_CODES = defineCodes({
       "AI_TASK_NOT_DESCRIBED",
       "Nextly describes each AI task to the AI package with every run, and the package builds the model's request from that description. A Nextly older than the package sends none, and a request can't be built without it.",
       "Upgrade Nextly and @nextlyhq/plugin-ai together to the same version, then run the task again."
+    ),
+  },
+  AI_TARGET_NOT_AN_ENTRY: {
+    cause:
+      "An AI task that reads the fields of one entry was run on a Single or a whole collection, naming no entry, so there was nothing to read and nothing was sent to a model.",
+    from: from(
+      "AI_TARGET_NOT_AN_ENTRY",
+      "The task declares the fields it reads, and the AI package reads them from the one entry a run names. A run that names a Single, or a collection without an entry, gives it none to read.",
+      "Run the task on one entry: name the entry's id with its collection."
     ),
   },
   AI_RESULT_TARGET_UNAVAILABLE: {

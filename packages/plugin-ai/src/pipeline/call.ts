@@ -33,8 +33,9 @@ export interface CallLimits {
    */
   readonly perAttemptMs: number;
   /**
-   * The whole call's deadline, every try and the role's fallback included.
-   * A try's limit is the smaller of its own and what is left of this.
+   * The whole run's deadline, counted from its start, every try and the
+   * role's fallback included. A try's limit is the smaller of its own and
+   * what is left of this.
    */
   readonly runMs: number;
   /** No try, retry or fallback starts with less than this left of the deadline. */
@@ -327,7 +328,8 @@ function runFailed(error: unknown, run: PipelineRun): unknown {
  * The call step: the request sent to the model the task's role is mapped
  * to, with a time limit and at most two retries, then to the role's fallback
  * when the first provider timed out, couldn't be reached or kept failing,
- * all inside one deadline that starts with the call.
+ * all inside one deadline that starts with the run, so the reads before the
+ * call count against it too.
  * The request carries the two parts and nothing else: no tools, so the
  * model can only answer.
  */
@@ -339,7 +341,7 @@ export async function callModel(
   tracer: Tracer,
   span: Span
 ): Promise<ModelAnswer> {
-  const clock: CallClock = { deadline: Date.now() + limits.runMs };
+  const clock: CallClock = { deadline: run.startedAt + limits.runMs };
   try {
     const { result, answeredBy } = await runtime.call(run.role.role, target =>
       tries(target, request, limits, clock, tracer, span)

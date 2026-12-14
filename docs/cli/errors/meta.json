@@ -19,6 +19,7 @@
     "ai-provider-timed-out",
     "ai-provider-unreachable",
     "ai-result-target-unavailable",
+    "ai-target-not-an-entry",
     "ai-task-not-described",
     "approvals-not-available",
     "baseline-lock-released",

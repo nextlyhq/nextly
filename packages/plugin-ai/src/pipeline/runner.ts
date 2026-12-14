@@ -5,7 +5,7 @@ import { pipelinePendingRunner } from "../provider";
 import type { AIRunner, AIRuntime } from "../runtime";
 
 import { CALL_LIMITS, callModel, type CallLimits } from "./call";
-import { gatherData } from "./data";
+import { checkTarget, gatherData } from "./data";
 import { taskNotDescribed } from "./errors";
 import { buildRequest } from "./request";
 import { runPipeline } from "./run";
@@ -45,7 +45,10 @@ export function pipelineSteps(
     // What only the pipeline knows is whether it can keep the result where
     // the task says.
     permissions: run =>
-      Promise.resolve().then(() => checkResultTarget(run.task)),
+      Promise.resolve().then(() => {
+        checkResultTarget(run.task);
+        checkTarget(run.task, run.request);
+      }),
     budget: run => checkBudget(run, deps),
     instructions: run => siteInstructions(run, deps),
     data: run => gatherData(run, sources.site),
@@ -89,10 +92,11 @@ export function pipelineRunner(
   const pending = pipelinePendingRunner(runtime);
   return {
     run: async request => {
+      const startedAt = Date.now();
       const task = taskOf(request);
       const role = await runtime.role(task.role);
       return runPipeline(
-        { request, task, role },
+        { request, task, role, startedAt },
         pipelineSteps(runtime, sources),
         sources.tracer ?? siteTracer()
       );

@@ -24,6 +24,11 @@ function runError(code: string, publicMessage: string): NextlyError {
 }
 
 export const AI_CASES = {
+  AI_TARGET_NOT_AN_ENTRY: () =>
+    runError(
+      "AI_TARGET_NOT_AN_ENTRY",
+      `The AI task "${TASK}" reads the fields of one entry, and this run names "site-settings" without one, so there was nothing to read. Run it on one entry. Nothing was sent to a model.`
+    ),
   AI_TASK_NOT_DESCRIBED: () =>
     runError(
       "AI_TASK_NOT_DESCRIBED",

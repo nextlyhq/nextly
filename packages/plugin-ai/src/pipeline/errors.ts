@@ -9,6 +9,7 @@ import type { AIModelRole } from "nextly/ai-contract";
  */
 export const AI_RUN_CODES = [
   "AI_TASK_NOT_DESCRIBED",
+  "AI_TARGET_NOT_AN_ENTRY",
   "AI_RESULT_TARGET_UNAVAILABLE",
   "AI_PROVIDER_REFUSED",
   "AI_PROVIDER_TIMED_OUT",
@@ -20,11 +21,13 @@ export const AI_RUN_CODES = [
 type AIRunCode = (typeof AI_RUN_CODES)[number];
 
 /**
- * The status each code answers with over HTTP: 502 when the provider failed, 504 when it took too long, 503 when the site can't do what
+ * The status each code answers with over HTTP: 400 when the run asks what
+ * its task can't do, 502 when the provider failed, 504 when it took too long, 503 when the site can't do what
  * the task asks yet.
  */
 const STATUS: Record<AIRunCode, number> = {
   AI_TASK_NOT_DESCRIBED: 503,
+  AI_TARGET_NOT_AN_ENTRY: 400,
   AI_RESULT_TARGET_UNAVAILABLE: 503,
   AI_PROVIDER_REFUSED: 502,
   AI_PROVIDER_TIMED_OUT: 504,
@@ -124,6 +127,21 @@ export function taskNotDescribed(task: string): NextlyError {
     "AI_TASK_NOT_DESCRIBED",
     `The AI task "${task}" can't run: this version of Nextly doesn't describe its AI tasks to @nextlyhq/plugin-ai. Upgrade Nextly and @nextlyhq/plugin-ai together. Nothing was sent to a model.`,
     { task }
+  );
+}
+
+/**
+ * The task reads an entry's fields, and the run names no one entry: a Single
+ * or a whole collection.
+ */
+export function targetNotAnEntry(
+  task: string,
+  collection: string
+): NextlyError {
+  return aiRunError(
+    "AI_TARGET_NOT_AN_ENTRY",
+    `The AI task "${task}" reads the fields of one entry, and this run names "${collection}" without one, so there was nothing to read. Run it on one entry. Nothing was sent to a model.`,
+    { task, collection }
   );
 }
 

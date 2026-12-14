@@ -30,6 +30,7 @@ const RUN: PipelineRun = {
     tested: "untested",
     setIn: "config",
   },
+  startedAt: 0,
 };
 
 const HANDED: HandedAnswer = { answer: { alt: "A red bicycle." } };

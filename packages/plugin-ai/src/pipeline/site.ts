@@ -3,25 +3,45 @@ import {
   type AuthUser,
   type PluginContext,
 } from "@nextlyhq/plugin-sdk";
+import type { AIProviderRunRequest } from "nextly/ai-contract";
 
-import { USERS_COLLECTION, type NeverSendField } from "./never-send";
+import {
+  holdsSubmissions,
+  USERS_COLLECTION,
+  type NeverSendField,
+} from "./never-send";
 import { createNeverSendStore } from "./never-send-store";
+
+/** What the site says of one collection, as its registry records it. */
+export interface CollectionFacts {
+  /** Whether the site has the collection at all. */
+  readonly exists: boolean;
+  /** Its top-level field names, lowered; null where the site doesn't list them. */
+  readonly fieldNames: ReadonlySet<string> | null;
+  /** The dotted paths of its password-typed fields, at any depth. */
+  readonly passwordFields: ReadonlySet<string>;
+  /** Whether it holds what visitors sent through forms: nothing of it is sent. */
+  readonly holdsSubmissions: boolean;
+}
 
 /**
  * What a run reads from the site it runs in: the entry its target names, the
- * owner's never-send list, and which fields the code declares as passwords.
- * Read through the plugin's own context, so a run reads content as the
- * person it runs for.
+ * owner's never-send list, and what the site records of a collection.
  */
 export interface PipelineSite {
-  /** The entry's stored fields, read as `personId`; null when there is none. */
+  /**
+   * The entry a run is about, read for the run's caller, with its related
+   * entries as their ids (depth 0) and nothing populated; null when there is
+   * none. The one place a run reads content, so how the caller is judged is
+   * decided here alone.
+   */
   readEntry(
+    request: AIProviderRunRequest,
     collection: string,
-    id: string,
-    personId: string | null
+    id: string
   ): Promise<Record<string, unknown> | null>;
   neverSend(): Promise<readonly NeverSendField[]>;
-  passwordFields(collection: string): ReadonlySet<string>;
+  collectionFacts(collection: string): Promise<CollectionFacts>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -49,61 +69,119 @@ async function personOf(
   return { id: user.id, email: user.email, name: user.name ?? null };
 }
 
+/** The dotted paths of the password-typed fields in `fields`, at any depth. */
+function passwordPaths(
+  fields: unknown,
+  above: readonly string[] = []
+): string[] {
+  if (!Array.isArray(fields)) return [];
+  return fields.flatMap((field: unknown) => {
+    if (!isRecord(field) || typeof field["name"] !== "string") return [];
+    const at = [...above, field["name"]];
+    if (field["type"] === "password") return [at.join(".")];
+    const inner = [field["fields"], ...blockFields(field["blocks"])];
+    return inner.flatMap(each => passwordPaths(each, at));
+  });
+}
+
+/** The field lists of a blocks field's blocks. */
+function blockFields(blocks: unknown): unknown[] {
+  return Array.isArray(blocks)
+    ? blocks.map((block: unknown) => (isRecord(block) ? block["fields"] : []))
+    : [];
+}
+
 /**
- * The fields a collection's code declares with the password type, by name.
- * A collection made in the admin has none here; its password fields are
- * still held back by name.
+ * The person a read is made as: the run's person, judged as their own
+ * account, or the system for trusted server code, as core let it run.
  */
-function passwordFieldsOf(
+async function readerOf(
   ctx: PluginContext,
-  collection: string
-): ReadonlySet<string> {
-  const declared: readonly unknown[] = ctx.config.collections ?? [];
-  const found = declared.find(
-    each => isRecord(each) && each["slug"] === collection
-  );
-  const fields: unknown = isRecord(found) ? found["fields"] : undefined;
-  if (!Array.isArray(fields)) return new Set();
-  return new Set(
-    fields.flatMap((field: unknown) =>
-      isRecord(field) &&
-      field["type"] === "password" &&
-      typeof field["name"] === "string"
-        ? [field["name"]]
-        : []
-    )
-  );
+  request: AIProviderRunRequest
+): Promise<{ as: "system" } | { as: "user"; user: AuthUser }> {
+  if (request.personId === null) return { as: "system" };
+  const user = await personOf(ctx, request.personId);
+  if (user === null) {
+    throw NextlyError.forbidden({
+      logContext: { reason: "ai-run-person-gone" },
+    });
+  }
+  return { as: "user", user };
 }
 
 /** The site a run reads from, over the plugin's context at its start. */
 export function siteOf(ctx: PluginContext): PipelineSite {
   const store = createNeverSendStore(ctx.db);
   return {
-    readEntry: async (collection, id, personId) => {
+    readEntry: async (request, collection, id) => {
       // As the person, so the collection's and its fields' read rules judge
-      // what reaches the run as theirs. Trusted server code, with no person,
-      // reads as the system, as core let it run.
-      let as: { as: "system" } | { as: "user"; user: AuthUser } = {
-        as: "system",
-      };
-      if (personId !== null) {
-        const user = await personOf(ctx, personId);
-        if (user === null) {
-          throw NextlyError.forbidden({
-            logContext: { reason: "ai-run-person-gone" },
-          });
-        }
-        as = { as: "user", user };
-      }
+      // what reaches the run as theirs.
+      const as = await readerOf(ctx, request);
       // People's accounts are core's own, read through its user service
       // with the same check (`read-users`, or the person's own account).
-      const entry: unknown =
-        collection === USERS_COLLECTION
-          ? await ctx.services.users.findById(id, as)
-          : await ctx.services.collections.findEntryById(collection, id, as);
+      if (collection === USERS_COLLECTION) {
+        const user: unknown = await ctx.services.users.findById(id, as);
+        return isRecord(user) ? user : null;
+      }
+      // Depth 0: a relationship goes as the related entry's id, never as the
+      // entry itself, whose fields (a user's email among them) the task
+      // never declared.
+      const found = await ctx.services.collections.listEntries(
+        collection,
+        { where: { id: { equals: id } }, depth: 0, pagination: { limit: 1 } },
+        as
+      );
+      const entry: unknown = found.data[0];
       return isRecord(entry) ? entry : null;
     },
     neverSend: () => store.read(),
-    passwordFields: collection => passwordFieldsOf(ctx, collection),
+    collectionFacts: async collection => {
+      if (collection === USERS_COLLECTION) {
+        return {
+          exists: true,
+          fieldNames: null,
+          passwordFields: new Set(["password"]),
+          holdsSubmissions: false,
+        };
+      }
+      // Read as the system: what the site records of the collection, not
+      // its content.
+      const record: unknown = await ctx.services.collections
+        .getCollection(collection, {})
+        .catch((error: unknown) => {
+          // Only a collection the site doesn't have is answered as such; a
+          // registry that can't be read refuses the run rather than sending
+          // as if nothing were held back.
+          if (NextlyError.is(error) && error.code === "NOT_FOUND") return null;
+          throw error;
+        });
+      if (!isRecord(record)) {
+        return {
+          exists: false,
+          fieldNames: new Set(),
+          passwordFields: new Set(),
+          holdsSubmissions: holdsSubmissions(collection, null, []),
+        };
+      }
+      const fields: unknown = record["fields"];
+      const names = Array.isArray(fields)
+        ? fields.flatMap((field: unknown) =>
+            isRecord(field) && typeof field["name"] === "string"
+              ? [field["name"]]
+              : []
+          )
+        : [];
+      const source = record["source"];
+      return {
+        exists: true,
+        fieldNames: new Set(names.map(name => name.toLowerCase())),
+        passwordFields: new Set(passwordPaths(fields)),
+        holdsSubmissions: holdsSubmissions(
+          collection,
+          typeof source === "string" ? source : null,
+          names
+        ),
+      };
+    },
   };
 }

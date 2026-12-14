@@ -113,7 +113,11 @@ describe("the AI SDK's own telemetry", () => {
       // Read to the end, as a caller does.
     }
     await stream.usage;
-    await runner.embed({ texts: [CONTENT_PHRASE], personId: null, agent: null });
+    await runner.embed({
+      texts: [CONTENT_PHRASE],
+      personId: null,
+      agent: null,
+    });
     expect(reported).toEqual([]);
   });
 
