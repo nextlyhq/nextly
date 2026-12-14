@@ -158,9 +158,20 @@
 /* A page renamed in place grows to show the characters left under the title
    limit, or why the title is refused, under the field. */
 .nx-pb-pages__row:has(.nx-pb-rename-field) {
+  align-items: flex-start;
   height: auto;
   min-height: 2rem;
   padding-block: 0.125rem;
+}
+
+/* Beside it, the row's other parts stay level with the field (1.75rem tall),
+   not with the middle of the lines under it. */
+.nx-pb-pages__row:has(.nx-pb-rename-field) > :not(.nx-pb-rename-field) {
+  margin-top: 0.375rem;
+}
+
+.nx-pb-pages__row:has(.nx-pb-rename-field) > .nx-pb-pages__row-menu {
+  margin-top: 0.25rem;
 }
 
 .nx-pb-rename-field {
