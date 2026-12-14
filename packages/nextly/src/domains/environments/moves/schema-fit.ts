@@ -112,6 +112,8 @@ interface FieldShape {
   readonly fieldGroups: readonly string[];
   /** Whether it holds a list: `hasMany`, or a repeatable field group. */
   readonly cardinality: Cardinality;
+  /** A number field stored as an exact decimal, which may hold fractions. */
+  readonly decimal: boolean;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -137,6 +139,7 @@ function shapeOf(value: unknown): FieldShape | undefined {
     fieldGroups: ofFieldGroups ? fieldGroupSlugList(value) : [],
     cardinality:
       value.hasMany === true || value.repeatable === true ? "many" : "one",
+    decimal: value.type === "number" && value.dbType === "decimal",
   };
 }
 
@@ -168,6 +171,35 @@ interface Comparison {
   readonly fieldGroupsUsed: Set<string>;
 }
 
+/**
+ * What makes a field the target has unable to take the copy's values, or
+ * `undefined` when it can: another type, a decimal into a whole number, one
+ * value against a list, or field groups the target's field does not take.
+ */
+function fieldMismatch(
+  field: FieldShape,
+  own: FieldShape
+): Omit<SchemaGap, "kind" | "slug" | "field"> | undefined {
+  if (own.type !== field.type) {
+    return { types: { copy: field.type, target: own.type } };
+  }
+  // A decimal holds fractions a whole-number field refuses; a whole number
+  // fits a decimal, so only that way round is a gap.
+  if (field.decimal && !own.decimal) {
+    return { types: { copy: "decimal number", target: "whole number" } };
+  }
+  if (own.cardinality !== field.cardinality) {
+    return {
+      cardinality: { copy: field.cardinality, target: own.cardinality },
+    };
+  }
+  // A field of field groups takes instances of the groups it names alone,
+  // and the target drops one of a group its own field does not name.
+  const taken = new Set(own.fieldGroups);
+  const refused = field.fieldGroups.filter(slug => !taken.has(slug));
+  return refused.length > 0 ? { fieldGroups: refused } : undefined;
+}
+
 /** Compare the copy's fields with the target's at one level, and below it. */
 function compareFields(
   where: { readonly kind: SchemaGapKind; readonly slug: string },
@@ -185,28 +217,9 @@ function compareFields(
       into.gaps.push({ ...where, field: path });
       continue;
     }
-    if (own.type !== field.type) {
-      into.gaps.push({
-        ...where,
-        field: path,
-        types: { copy: field.type, target: own.type },
-      });
-      continue;
-    }
-    if (own.cardinality !== field.cardinality) {
-      into.gaps.push({
-        ...where,
-        field: path,
-        cardinality: { copy: field.cardinality, target: own.cardinality },
-      });
-      continue;
-    }
-    // A field of field groups takes instances of the groups it names alone,
-    // and the target drops one of a group its own field does not name.
-    const taken = new Set(own.fieldGroups);
-    const refused = field.fieldGroups.filter(slug => !taken.has(slug));
-    if (refused.length > 0) {
-      into.gaps.push({ ...where, field: path, fieldGroups: refused });
+    const mismatch = fieldMismatch(field, own);
+    if (mismatch !== undefined) {
+      into.gaps.push({ ...where, field: path, ...mismatch });
       continue;
     }
     compareFields(where, field.fields, own.fields, path, into);

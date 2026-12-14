@@ -35,7 +35,7 @@ setting that moves with content.
 | API keys, sign-ins, sessions, tokens   | Each lets someone act on the site that issued it                                                                 |
 | Staff accounts, roles and permissions  | Everyone who works on the target can still sign in and do what they did. People a copy brings arrive with no role and no password |
 | Workflow settings                      | A stage's default reviewer is a person or a role of the target                                                   |
-| The stamp and the site ID              | The target stays the environment it is. No archive carries a stamp or a site ID                                  |
+| The stamp and the site ID              | The target stays the environment it is: a copy never changes its stamp or its site ID                           |
 | Secrets, of core and of every plugin   | A secret never leaves the site it was set on                                                                     |
 | Logs, jobs and other working state     | They record what happened on the source                                                                          |
 | Schema, migrations, plugins and code   | They reach a site through git and its deploy, never through a copy                                               |
@@ -46,8 +46,8 @@ Staging's [safety defaults](/docs/environments/safety-defaults) keep its email f
 
 ### Plugin settings
 
-A plugin's settings move only when the plugin says they do. A setting it says nothing about stays
-on the target, and so does every setting it declared secret.
+A plugin's setting that holds a secret never moves: not one the source's plugin declared secret,
+and not one the target's own plugin declares secret, whatever the source says of it.
 
 ## Addresses move to the target's files
 
@@ -59,11 +59,13 @@ file:
 - each address the source's media record holds, for the file and for each thumbnail;
 - the same file named by full address on the source's site, as a logo is
   (`https://example.com/uploads/logo.png`), moved to the target's full address;
-- the media item's own address on the source's site (`/api/media/<id>/raw`), moved to the item on
-  the target.
+- the media item's own address on the source's site (`/api/media/<id>/raw`, with a version or a
+  copy's width too), moved to the item on the target.
 
-Nothing on the target links to the source's files afterwards. Links to the source's pages are left
-as their authors wrote them.
+Nothing on the target links to the source's files afterwards. Any other address on the source's
+site moves to the same address on the target's site too, where a copy reads addresses: under `src`
+or `url` in a block document or a JSON value, and a setting that is itself an address. A link in
+rich text to one of the source's pages is left as its author wrote it.
 
 ## Schema first
 

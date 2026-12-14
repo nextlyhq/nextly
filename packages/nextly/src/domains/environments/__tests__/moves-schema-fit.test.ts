@@ -269,6 +269,45 @@ describe("what a copy's content needs of the target's schema", () => {
     ).toEqual([]);
   });
 
+  it("names a decimal number copied into a whole-number one, and lets a whole number into a decimal", () => {
+    const price = (dbType?: "decimal") =>
+      schema({
+        collections: [
+          entity("posts", [
+            { name: "price", type: "number", ...(dbType ? { dbType } : {}) },
+          ]),
+        ],
+      });
+    expect(
+      schemaGaps({
+        copy: price("decimal"),
+        target: price(),
+        carried: POSTS_ONLY,
+      })
+    ).toEqual([
+      {
+        kind: "collection",
+        slug: "posts",
+        field: "price",
+        types: { copy: "decimal number", target: "whole number" },
+      },
+    ]);
+    expect(
+      schemaGaps({
+        copy: price(),
+        target: price("decimal"),
+        carried: POSTS_ONLY,
+      })
+    ).toEqual([]);
+    expect(
+      schemaGaps({
+        copy: price("decimal"),
+        target: price("decimal"),
+        carried: POSTS_ONLY,
+      })
+    ).toEqual([]);
+  });
+
   it("refuses an archive that carries content its own schema doesn't describe", () => {
     let refusal: unknown;
     try {

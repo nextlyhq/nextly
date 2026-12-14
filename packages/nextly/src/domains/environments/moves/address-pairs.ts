@@ -186,9 +186,9 @@ export function copyReferenceMap(
   const { from, to, addresses, ids } = map;
   return {
     addresses,
-    ...(from !== null && to !== null && from !== to
-      ? { origins: new Map([[from, to]]) }
-      : {}),
+    // Kept when both sites answer at one origin too: a route there still
+    // moves to the target's item, and an address that stays is kept as is.
+    ...(from !== null && to !== null ? { origins: new Map([[from, to]]) } : {}),
     ...(ids.size > 0 ? { ids: new Map([[MEDIA_COLLECTION, ids]]) } : {}),
   };
 }

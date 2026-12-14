@@ -228,6 +228,43 @@ describe("the addresses a copy moves", () => {
     );
   });
 
+  it("moves an item's route to its new id when both sites answer at one origin", () => {
+    const local = "http://localhost:3000";
+    const map = copyReferenceMap(
+      [
+        {
+          source: { id: PROD_ID, url: "/uploads/a.png" },
+          target: { id: STAGING_ID, url: "/uploads/a.png" },
+        },
+      ],
+      { source: local, target: local }
+    );
+    const stored = {
+      body: {
+        root: {
+          type: "root",
+          children: [
+            { type: "image", src: `${local}/api/media/${PROD_ID}/raw?v=2` },
+            { type: "image", src: `${local}/uploads/a.png` },
+          ],
+        },
+      },
+    };
+    expect(
+      rewriteContentReferences([richText({ name: "body" })], stored, map)
+    ).toEqual({
+      body: {
+        root: {
+          type: "root",
+          children: [
+            { type: "image", src: `${local}/api/media/${STAGING_ID}/raw?v=2` },
+            { type: "image", src: `${local}/uploads/a.png` },
+          ],
+        },
+      },
+    });
+  });
+
   it("pairs only what the records hold when neither site's address is known", () => {
     const pairs = addressesOf(
       [
