@@ -690,6 +690,33 @@ export default defineConfig({ plugins });
     });
   });
 
+  describe("the Nextly the fit is checked against", () => {
+    /** Installs `version` of nextly in the project, as the site runs it. */
+    const siteHasNextly = async (version: string) => {
+      const dir = join(project, "node_modules", "nextly");
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, "package.json"),
+        JSON.stringify({ name: "nextly", version })
+      );
+    };
+
+    it("is the project's own, not the one running the command", async () => {
+      await siteHasNextly("99.1.0");
+      const { plan } = await run("@acme/needs-newer-nextly", {
+        plan: true,
+        json: true,
+      });
+      expect(plan.fit).toMatchObject({ fits: true, nextlyVersion: "99.1.0" });
+
+      await siteHasNextly("0.0.1");
+      await expect(run("@acme/two-versions")).rejects.toMatchObject({
+        code: "PLUGIN_DOES_NOT_FIT",
+        why: expect.stringContaining("this site has 0.0.1"),
+      });
+    });
+  });
+
   describe("refusals before anything is read or installed", () => {
     it("refuses --site, reading nothing", async () => {
       await expect(run("seo", { site: "production" })).rejects.toMatchObject({

@@ -663,6 +663,19 @@ async function readToCheck(
   return readTarget(target, cwd, options, registry);
 }
 
+/**
+ * The site with the Nextly the project has installed: the one the plugin will
+ * run on, which a command run from elsewhere (another install, `--cwd`) need
+ * not be. The running Nextly stands in only where the project has none.
+ */
+async function withProjectNextly(
+  site: PluginSiteFacts,
+  cwd: string
+): Promise<PluginSiteFacts> {
+  const installed = await siteNextlyVersion(cwd);
+  return installed === undefined ? site : { ...site, nextlyVersion: installed };
+}
+
 /** The plan, and what the run needs of it to go on. */
 interface Planned {
   plan: PluginAddPlan;
@@ -682,10 +695,12 @@ async function planAdd(
   const registry = sources.registry ?? pluginRegistry({ cwd });
   const target = targetOf(given, cwd);
   const notes: string[] = [];
-  const site =
+  const site = await withProjectNextly(
     sources.site === undefined
       ? await siteFactsOf(cwd, options)
-      : await sources.site();
+      : await sources.site(),
+    cwd
+  );
   const added = site.plugins[target.kind === "package" ? target.name : ""];
   const read = await readToCheck(target, added, cwd, options, registry);
   notes.push(...read.notes);
