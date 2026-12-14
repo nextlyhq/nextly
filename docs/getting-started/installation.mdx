@@ -327,7 +327,7 @@ const nextConfig: NextConfig = {
 export default nextConfig;
 ```
 
-Drop adapters and drivers your project doesn't actually use. A project made with `create-next-app` 16.4 already has `cacheComponents: true` and `partialPrefetching: true`. In a `next.config.mjs`, which has no `require` of its own, add `import { createRequire } from "node:module";` and `const require = createRequire(import.meta.url);` at the top.
+Drop adapters and drivers your project doesn't actually use. A project made with `create-next-app` 16.5 already has `cacheComponents: true` and `partialPrefetching: true`. In a `next.config.mjs`, which has no `require` of its own, add `import { createRequire } from "node:module";` and `const require = createRequire(import.meta.url);` at the top.
 
 #### Deploying with traced functions
 
@@ -554,12 +554,12 @@ These are the versions Nextly supports.
 | Requirement | Version |
 | --- | --- |
 | Node.js | `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0` (not Node 20, 23 or 25) |
-| Next.js | `^16.4.1`: 16.4.1 or any later 16.x release, with the App Router |
+| Next.js | `^16.5.1`: 16.5.1 or any later 16.x release, with the App Router |
 | React and React DOM | `^19.3.0`: 19.3.0 or any later 19.x release |
 | TypeScript | 5+ |
 | Database | PostgreSQL (recommended for production), MySQL, or SQLite (great on your own machine and on a single server; on Vercel, choose PostgreSQL) |
 
-Earlier Next.js and React releases are not supported. A new major version of Next.js or React is supported only once a Nextly release says so: until then, stay on the majors listed here.
+Earlier Next.js and React releases are not supported. Next.js publishes the security fixes for Next.js 16 on its newest minor release, so each Nextly release raises the Next.js floor to the minor it was checked against. A new major version of Next.js or React is supported only once a Nextly release says so: until then, stay on the majors listed here.
 
 ### Yarn Plug'n'Play
 
@@ -577,7 +577,7 @@ cacheMaxMemorySize: 0,
 cacheHandlers: { default: require.resolve("nextly/cache-handlers") },
 ```
 
-- **`cacheComponents` and `partialPrefetching`** turn the features on. `create-next-app` 16.4 sets both by default.
+- **`cacheComponents` and `partialPrefetching`** turn the features on. `create-next-app` 16.5 sets both by default.
 - **Nextly's cache handlers** make a request sent after a write's response read the new version. Next.js's default cache judges a stored page by when it was stored, not by when its render read the content: a render that began before a write and stored its page a few milliseconds after it is served as fresh, with the previous content, until the page's lifetime runs out. It also serves a page's previous version once after a write expires it. Nextly's handlers judge each entry by when its render began, and expire it at once. Without them, see [When the new version shows](/docs/guides/isr-caching#when-the-new-version-shows).
 - **Cached reads** go through a `"use cache"` function of the app's own, which a new project keeps in `src/nextly/cached-read.ts`. How to add one to another app: [Cache Components](/docs/guides/isr-caching#cache-components) in the caching guide.
 
