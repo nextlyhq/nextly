@@ -31,6 +31,7 @@ import { withConditionHiddenBlock } from "../conditions/condition-hidden-block";
 import { useLayoutParts, type LayoutParts } from "./canvas-layout-parts";
 import type { CanvasEditingRegion } from "./canvas-props";
 import type { CanvasRegion } from "./canvas-regions";
+import { useDrawnDocument } from "./drawn-document";
 import { PagePlaceholder } from "./page-placeholder";
 import { addressedDocuments, textPlaceholderRules } from "./text-placeholders";
 
@@ -137,7 +138,7 @@ export function useDrawnPage({
   regions,
   rendered,
   sheet,
-  document,
+  document: edited,
   environment,
   applied,
   addressed,
@@ -169,6 +170,11 @@ export function useDrawnPage({
   region?: CanvasEditingRegion | undefined;
 }): { drawn: LayoutParts | undefined; page: React.JSX.Element } {
   const drawn = useLayoutParts(regions, rendered, sheet);
+  // Kept on screen while a block's new output is on its way.
+  const document = useDrawnDocument(
+    edited,
+    rendered?.blocks ?? registeredBlocks()
+  );
   // Every conditioned block drawn, whoever the page would show it to, so the
   // author can see and select it; the marks say it isn't shown to everyone.
   // While conditions are applied, `document` is already the page as they

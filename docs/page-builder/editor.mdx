@@ -87,7 +87,7 @@ and the editor doesn't know it. `Infinity` sets no limit, and the top bar then n
 shows the count.
 
 A component, a saved section and a collection template show their own settings in
-the same place: **Component settings**, **Saved section settings** and **Collection
+the same place: **Component settings**, **Section settings** and **Collection
 template settings**. A component's lists its fields and variants.
 
 ## The top bar
@@ -276,8 +276,8 @@ shows only on a page that has one.
 
 The site-wide list is **Bindings to fix**, under **Checks** in the Page Builder's panel
 (`/admin/plugins/nextlyhq-plugin-page-builder/bindings-to-fix`), for people who can edit
-pages. The Page Builder overview leads with it while any need fixing. It lists every document whose bindings no longer fit, by place (pages, components,
-saved sections, headers & footers, other entries and Singles), each with **Open in editor** at its block.
+pages. The Page Builder overview leads with it while any need fixing. It lists every document whose bindings no longer fit, by place, in tabs (**Pages**, **Components**,
+**Sections**, **Header & footer**, **Entries** and **Singles**), each with **Open in editor** at its block.
 The dashboard's **Needs your attention** card counts them and links to it, and a
 **Bindings to fix** card can be added under **Customize**.
 
@@ -424,11 +424,11 @@ returns you to the entry with that row's **Open in builder** focused.
 
 The inspector edits the selected block in up to three tabs, in this order:
 
-| Tab      | What it holds                                                                                                                                                                                                             |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Content  | What the block says, shows or links to, and its structure: a Button's label and link, a Heading's text.                                                                                                                   |
-| Style    | How the block looks.                                                                                                                                                                                                      |
-| Advanced | Where and when it shows (**Hide on**, **Show when**, and **Keep out of search previews** on every container), then its HTML: its **HTML tag** where it has a choice, **Anchor (ID)**, **CSS classes** and **Attributes**. |
+| Tab      | What it holds                                                                                                                                                                                                                                 |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Content  | What the block says, shows or links to, and its structure: a Button's label and link, a Heading's text.                                                                                                                                       |
+| Style    | How the block looks.                                                                                                                                                                                                                          |
+| Advanced | Where and when it shows (**Hide on**, **Show when**, and **Leave this text out of Google's search snippets** on every container), then its HTML: its **HTML tag** where it has a choice, **Anchor (ID)**, **CSS classes** and **Attributes**. |
 
 A tab with nothing in it for the selected block isn't shown: a Spacer or a Section,
 which say nothing themselves, have only Style and Advanced. The tab you choose stays
@@ -514,8 +514,10 @@ In Advanced:
 
 - **Show when** reads "Always shown" until you add a condition. Inside a Collection
   list it also names whose fields the conditions read, such as "Each post in the list".
-- **Keep out of search previews** marks the block's element `data-nosnippet`, so Google
-  doesn't quote its text under the page's link or in AI Overviews. Google reads the mark
+- **Leave this text out of Google's search snippets** marks the block's element
+  `data-nosnippet`, so Google doesn't quote its text under the page's link or in AI
+  Overviews. The page itself stays in search. "Find a setting" also finds it by
+  `nosnippet` and by its earlier name, "search previews". Google reads the mark
   on `<section>` and `<div>` only, and the panel says so when the tag is another one.
 - **HTML tag** lists each tag once, with a plain name and what it means: "Section — a
   themed part of the page `<section>`".
@@ -568,7 +570,9 @@ Each section shows the settings people reach for first. Everything else the bloc
 is in **CSS properties**, the last section, by its CSS name. **+ Add CSS property** opens a
 list you can search, of only the properties that work on this block as it is now: a block
 laid out as a plain stack isn't offered the flex or grid ones, and **z-index** is offered
-once the block is positioned or sits in a row or grid. Each entry shows its CSS name, its
+once the block is positioned or sits in a row or grid. **cursor** (Cursor, in Effects) sets
+the pointer's shape over the block, such as **Pointing hand** or **Arrow**, from CSS's own
+cursor keywords. Each entry shows its CSS name, its
 plain name and the section it belongs to. Pick one and its row appears with its value
 ready to type. A row stays while it holds a value, and its **✕** (**Remove z-index**, for
 example) clears the value and removes the row in one step that **Undo** brings back. When
@@ -583,7 +587,15 @@ image on one of nine points (hover a point to see the CSS it writes); a position
 other way reads **Custom** with its value. **Size** is **Cover** (fills the block, cropping
 the edges), **Fit** (the whole image, once) or **Tile** (the image at its own size,
 repeated). Each choice sets the repeat with the size, so Fit never tiles, and one undo takes
-both back; any other size can be written as CSS from **…** and reads **Custom**.
+both back. A choice reads back only while its size and repeat are both its own: change
+**Repeat** on its own and Size reads **Custom**. Any other size can be written as CSS from
+**…** and reads **Custom** too.
+
+**Position**'s **Top**, **Right**, **Bottom** and **Left** show while the position in force
+moves the block (**Relative**, **Absolute**, **Fixed** or **Sticky**), whether it's set on
+the block, by a shared style or on a wider screen size, two by two under the type. An
+offset that holds a value stays while the type is **Not set** or **Default**, so you can
+clear it. An offset left empty is not set; **Auto** and **0** are values you chose.
 
 **Animation when it appears**, in Effects, gives a block an entrance: **None** (the
 default), **Fade in**, **Rise**, **Slide in from the left**, **Slide in from the right** or
@@ -750,7 +762,7 @@ search (<kbd>Ctrl</kbd>+<kbd>K</kbd>).
   Collection list, though there is no list item for it to read there.
 - Blocks copied on another site can't be pasted here: they use that site's styles,
   components and media. Save them as a section, then use **Export** and **Import** on
-  the Saved sections list instead.
+  the Sections list instead.
 
 While you are typing in a text field, or in a block's text on the canvas, the keys copy,
 cut and paste the text, as usual. The same goes for text you have highlighted.
@@ -1785,7 +1797,7 @@ while a template is open, and a template holds one: with one placed, its tile sa
 Entry content is refused when it is saved anywhere but a template, an entry's own blocks
 field included, and so is a second one, or a field the collection doesn't have as a
 blocks field. A blocks field inside a repeater is stored on each row, not on the entry,
-so it is never offered. **Save as section…**, **Update a saved section** and **Turn into
+so it is never offered. **Save as section…**, **Update a section** and **Turn into
 component** are turned off, with the reason, while the selection holds Entry content.
 
 ## Help
@@ -1818,8 +1830,8 @@ On a Mac, <kbd>⌘</kbd> replaces <kbd>Ctrl</kbd>.
 | <kbd>Alt</kbd>+<kbd>↑</kbd> / <kbd>Alt</kbd>+<kbd>↓</kbd>                                   | Move the selected block up or down                                                                                                |
 | <kbd>Alt</kbd>+<kbd>→</kbd> / <kbd>Alt</kbd>+<kbd>←</kbd>                                   | Move the selected block into the container above it, or out of its container                                                      |
 | <kbd>Ctrl</kbd>+<kbd>K</kbd>                                                                | Open search: blocks to add, this page's blocks, other pages and commands                                                          |
-| <kbd>F6</kbd>                                                                               | Move to the next area of the editor: top bar, rail, panel, canvas, inspector                                                      |
-| <kbd>Shift</kbd>+<kbd>F6</kbd>                                                              | Move to the previous area of the editor                                                                                           |
+| <kbd>F6</kbd>                                                                               | Move to the next part of the editor: top bar, rail, panel, canvas, inspector                                                      |
+| <kbd>Shift</kbd>+<kbd>F6</kbd>                                                              | Move to the previous part of the editor                                                                                           |
 | <kbd>Ctrl</kbd>+<kbd>\\</kbd>                                                               | Hide both side panels, or show them again                                                                                         |
 | <kbd>Ctrl</kbd>+<kbd>0</kbd>                                                                | Show the page at actual size                                                                                                      |
 | <kbd>Shift</kbd>+<kbd>1</kbd>                                                               | Fit the page to the canvas                                                                                                        |
