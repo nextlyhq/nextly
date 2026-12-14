@@ -1640,7 +1640,9 @@ async function generatePluginPackageJson(
     vitest: "^5.0.5",
     // Vitest's peer, declared because Yarn installs no peers: without it a
     // Yarn-scaffolded plugin installs, and then `yarn test` cannot load Vite.
-    vite: "^7.3.5",
+    // 7.3.8 is the first 7.x past GHSA-p4f5-76q4-ffq7, a remote code execution
+    // through the dev server, so the range admits no version before it.
+    vite: "^7.3.8",
     eslint: PINNED_VERSIONS.eslint,
     "@eslint/js": PINNED_VERSIONS.eslint,
     "typescript-eslint": "^8.0.0",
