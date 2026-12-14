@@ -82,8 +82,9 @@ export const blockPagesRoute: BlocksPageConfig = {
     singles: [SITE_STYLE_SLUG],
   },
   metadata: (entry, _context, derived) => ({
-    // The page's own title, never a heading its blocks offer: see `pageTitle`.
-    title: pageTitle(entry),
+    // The document's own SEO title, else the page's own title, never a
+    // heading its blocks offer: see `pageTitle`.
+    title: pageTitle(entry, derived),
     description: derived.description,
     ...(derived.canonical
       ? { alternates: { canonical: canonicalFor(derived.canonical) } }

@@ -15,6 +15,10 @@
 import { expect, type Browser, type Page } from "@playwright/test";
 
 import { test } from "./support/test";
+import { deleteFormsAfterThisFile } from "./support/made-forms";
+
+// The forms this file makes go when it ends (`support/made-forms`).
+const made = deleteFormsAfterThisFile();
 
 const API = "/admin/api";
 
@@ -62,6 +66,7 @@ async function seed(page: Page): Promise<{ slug: string }> {
   const formId = String(
     ((await form.json()) as { item: { id: string } }).item.id
   );
+  made.add(formId);
   const slug = `words-page-${stamp}`;
   const created = await page.request.post(`${API}/collections/pages/entries`, {
     data: {

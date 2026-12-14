@@ -66,7 +66,6 @@ import {
 import * as React from "react";
 import { createPortal } from "react-dom";
 
-import type { EditorState } from "../store/editor-state";
 import type { Rect } from "../geometry";
 import {
   followScrub,
@@ -74,6 +73,7 @@ import {
   type ScrubSession,
   type ScrubTravel,
 } from "../shared/scrub-gesture";
+import type { EditorState } from "../store/editor-state";
 import type { SideOrientation } from "../styles/side-orientation";
 import {
   scrubCommitOps,

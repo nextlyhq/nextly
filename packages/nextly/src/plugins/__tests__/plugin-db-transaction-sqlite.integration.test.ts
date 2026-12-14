@@ -349,7 +349,7 @@ describe.each(SURFACES)(
     const createUser = (users: PluginUserService) =>
       users.create(
         { email: EMAIL, name: "In Tx", password: "Passw0rd!long" },
-        {}
+        { as: "system" }
       );
 
     it("commits with the transaction it ran inside", async () => {
@@ -361,7 +361,9 @@ describe.each(SURFACES)(
       });
 
       expect(await db.stored()).toEqual(["a"]);
-      expect((await users.findByEmail(EMAIL, {}))?.email).toBe(EMAIL);
+      expect((await users.findByEmail(EMAIL, { as: "system" }))?.email).toBe(
+        EMAIL
+      );
     });
 
     it("is rolled back with the transaction it ran inside", async () => {
@@ -375,7 +377,7 @@ describe.each(SURFACES)(
         })
       ).rejects.toThrow("later step failed");
 
-      expect(await users.findByEmail(EMAIL, {})).toBeNull();
+      expect(await users.findByEmail(EMAIL, { as: "system" })).toBeNull();
       expect(await db.stored()).toEqual([]);
     });
   }

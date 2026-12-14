@@ -154,13 +154,8 @@
   line-height: 1.625;
 }
 
-/*
- * Red-edged while it holds what can't be stored, as its list below. Written
- * this specifically because the box keeps the textarea's own `border-input`
- * class, and the admin styles `.border-input` outside its layers, which would
- * otherwise outrank this rule.
- */
-.nextly-admin .nx-pb-site-code__box.nx-pb-site-code__box--refused {
+/* Red-edged while it holds what can't be stored, as its list below. */
+.nx-pb-site-code__box--refused {
   border-color: var(--nx-builder-danger);
 }
 

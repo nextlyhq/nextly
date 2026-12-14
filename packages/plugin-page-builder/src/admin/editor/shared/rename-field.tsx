@@ -34,7 +34,7 @@ export function RenameField({
         if (event.key === "Enter") finish(true);
         if (event.key === "Escape") finish(false);
       }}
-      className="h-7 min-w-0 flex-1 text-sm"
+      className="nx-pb-rename"
     />
   );
 }

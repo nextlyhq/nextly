@@ -1292,12 +1292,12 @@ function EditorFrame({
     </RecentColoursStore.Provider>
   );
   if (banner === null) {
-    return <div className="h-full bg-background">{body}</div>;
+    return <div className="nx-pb-editor-frame">{body}</div>;
   }
   return (
-    <div className="flex h-full flex-col bg-background">
+    <div className="nx-pb-editor-frame nx-pb-editor-frame--column">
       {banner}
-      <div className="min-h-0 flex-1">{body}</div>
+      <div className="nx-pb-editor-frame__body">{body}</div>
     </div>
   );
 }

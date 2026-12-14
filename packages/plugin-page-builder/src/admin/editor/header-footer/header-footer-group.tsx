@@ -300,7 +300,7 @@ export function HeaderFooterGroup({
   const oneHeader = choices.data !== undefined && isOneHeaderSite(choices.data);
   const open = !folds.folded.has(HEADER_FOOTER_GROUP);
   return (
-    <section aria-label="Header & footer" className="grid gap-1.5">
+    <section aria-label="Header & footer" className="nx-pb-hf">
       <GroupToggle
         heading="Header & footer"
         count={oneHeader ? ONE_HEADER_PARTS.length : items.length}
@@ -364,11 +364,11 @@ function OneHeaderRows({
   const note = usedOnNote(counts?.[site.id]);
   const open = site.id === currentSetId;
   return (
-    <ul aria-label="Header & footer" className="grid gap-0.5">
+    <ul aria-label="Header & footer" className="nx-pb-hf__list">
       {ONE_HEADER_PARTS.map(area => (
         <li
           key={area}
-          className={`flex items-center rounded-md hover:bg-[color:var(--nx-builder-hover)]${open ? " bg-[color:var(--nx-builder-hover)]" : ""}`}
+          className={`nx-pb-hf__row${open ? " nx-pb-hf__row--open" : ""}`}
         >
           <a
             href={setBuilderAddress(
@@ -381,20 +381,19 @@ function OneHeaderRows({
             {...(open ? { "aria-current": "page" as const } : {})}
             // Linked: said after the row's name, as its mark shows it.
             aria-describedby={`${familyId}-${area}`}
-            className="flex min-w-0 flex-1 items-center gap-2.5 px-1.5 py-1 text-sm"
+            className="nx-pb-hf__open"
           >
             <SetPicture>
               {picture(site.regions.filter(region => region.area === area))}
             </SetPicture>
-            <span className="grid min-w-0">
-              <span className="truncate font-medium">
-                {siteRegionName(area)}
-              </span>
-              <span className="truncate text-xs text-muted-foreground">
-                {note}
-              </span>
+            <span className="nx-pb-hf__names">
+              <span className="nx-pb-hf__name">{siteRegionName(area)}</span>
+              <span className="nx-pb-hf__note">{note}</span>
             </span>
-            <span aria-hidden="true" className="ml-auto mr-1 flex shrink-0">
+            <span
+              aria-hidden="true"
+              className="nx-pb-hf__mark nx-pb-hf__mark--last"
+            >
               <ReuseMark family="linked" id={`${familyId}-${area}`} />
             </span>
           </a>
@@ -445,7 +444,7 @@ function GroupBody({
   const [creating, setCreating] = React.useState(false);
   if (read.error !== null) {
     return (
-      <div className="grid justify-items-start gap-2 text-sm text-muted-foreground">
+      <div className="nx-pb-hf__failed">
         <p>Couldn&rsquo;t load the headers & footers.</p>
         <Button
           type="button"
@@ -463,7 +462,7 @@ function GroupBody({
   return (
     <>
       {makeDefault.dialog}
-      <ul aria-label="Headers & footers" className="grid gap-0.5">
+      <ul aria-label="Headers & footers" className="nx-pb-hf__list">
         {items.map(set => (
           <SetRow
             key={set.id}
@@ -504,10 +503,10 @@ function GroupBody({
               href={`/admin/collections/${encodeURIComponent(meta.layoutsCollection)}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="block rounded-md px-1.5 py-1 text-xs text-muted-foreground underline-offset-4 hover:underline"
+              className="nx-pb-hf__more"
             >
               Showing the first {items.length}. See every header & footer
-              <span className="sr-only"> (opens in a new tab)</span>
+              <span className="nx-sr-only"> (opens in a new tab)</span>
             </a>
           </li>
         ) : null}
@@ -516,9 +515,12 @@ function GroupBody({
             <button
               type="button"
               onClick={() => setCreating(true)}
-              className="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-sm text-muted-foreground hover:bg-[color:var(--nx-builder-hover)] hover:text-[color:var(--nx-builder-text)]"
+              className="nx-pb-hf__new"
             >
-              <Plus aria-hidden="true" className="size-3.5" />
+              <Plus
+                aria-hidden="true"
+                className="nx-pb-setting__icon nx-pb-setting__icon--small"
+              />
               New header & footer
             </button>
           </li>
@@ -620,10 +622,10 @@ function SetRow({
   const familyId = React.useId();
   return (
     <li
-      className={`group flex items-center gap-1 rounded-md hover:bg-[color:var(--nx-builder-hover)]${open ? " bg-[color:var(--nx-builder-hover)]" : ""}`}
+      className={`nx-pb-hf__row nx-pb-hf__row--set${open ? " nx-pb-hf__row--open" : ""}`}
     >
       {renaming ? (
-        <div className="flex min-w-0 flex-1 items-center gap-2.5 px-1.5 py-1 text-sm">
+        <div className="nx-pb-hf__open">
           <SetPicture>{picture}</SetPicture>
           <RenameField
             title={shownTitle}
@@ -645,18 +647,16 @@ function SetRow({
           {...(open ? { "aria-current": "page" as const } : {})}
           // Linked: said after the row's name, as its mark shows it.
           aria-describedby={familyId}
-          className="flex min-w-0 flex-1 items-center gap-2.5 px-1.5 py-1 text-sm"
+          className="nx-pb-hf__open"
         >
           <SetPicture>{picture}</SetPicture>
-          <span className="grid min-w-0">
-            <span className="truncate font-medium">
+          <span className="nx-pb-hf__names">
+            <span className="nx-pb-hf__name">
               {headerAndFooterLabel(shownTitle, isDefault)}
             </span>
-            <span className="truncate text-xs text-muted-foreground">
-              {note}
-            </span>
+            <span className="nx-pb-hf__note">{note}</span>
           </span>
-          <span aria-hidden="true" className="ml-auto flex shrink-0">
+          <span aria-hidden="true" className="nx-pb-hf__mark">
             <ReuseMark family="linked" id={familyId} />
           </span>
         </a>
@@ -720,9 +720,9 @@ function SetMenu({
         <button
           type="button"
           aria-label={`More for ${headerAndFooterLabel(shownTitle, isDefault)}`}
-          className="mr-1 shrink-0 rounded p-0.5 text-muted-foreground opacity-0 focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
+          className="nx-pb-hf__menu"
         >
-          <MoreHorizontal aria-hidden="true" className="size-4" />
+          <MoreHorizontal aria-hidden="true" className="nx-pb-setting__icon" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent
@@ -801,10 +801,7 @@ function SetPicture({
   children: React.ReactNode;
 }): React.JSX.Element {
   return (
-    <span
-      aria-hidden="true"
-      className="h-[30px] w-[46px] shrink-0 overflow-hidden rounded-sm border border-[color:var(--nx-builder-border)]"
-    >
+    <span aria-hidden="true" className="nx-pb-hf__set-picture">
       {children}
     </span>
   );

@@ -13,9 +13,8 @@
  * variable. Each such value, and each class read from a module outside this
  * folder, is allowed only as an exception listed below with its reason.
  *
- * Files still being moved onto the stylesheet are listed with the number of
- * classes they write; a count may only fall, and a file whose count reaches
- * zero leaves the list.
+ * Every file in the folder writes none: a utility added anywhere here fails,
+ * naming its file and how many it writes.
  *
  * @module admin/editor/chrome-classes.test
  */
@@ -28,45 +27,6 @@ import type { Node as AstNode } from "oxc-parser";
 import { describe, expect, it } from "vitest";
 
 const EDITOR_DIR = dirname(fileURLToPath(import.meta.url));
-
-/**
- * The files whose classes are still Tailwind utilities, with how many each
- * writes. The editor's areas move onto the stylesheet one at a time.
- */
-const UTILITY_COUNTS: Readonly<Record<string, number>> = {
-  "BlocksEditor.tsx": 8,
-  "PageBuilderView.tsx": 3,
-  "canvas/site-canvas.tsx": 2,
-  "header-footer/double-header-notice.tsx": 2,
-  "header-footer/empty-region-bands.tsx": 2,
-  "header-footer/header-footer-group.tsx": 106,
-  "header-footer/new-set-dialog.tsx": 25,
-  "header-footer/region-card.tsx": 59,
-  "header-footer/region-done-dialog.tsx": 53,
-  "header-footer/set-area-picker.tsx": 22,
-  "header-footer/set-builder-view.tsx": 5,
-  "header-footer/set-separate-copy.tsx": 9,
-  "header-footer/set-settings-panel.tsx": 29,
-  "header-footer/two-regions-notice.tsx": 4,
-  "header-footer/use-a-component.tsx": 17,
-  "page-settings/document-settings-panel.tsx": 41,
-  "page-settings/settings-code.tsx": 18,
-  "page-settings/settings-dialog.tsx": 60,
-  "page-settings/settings-fields.tsx": 17,
-  "page-settings/settings-general.tsx": 59,
-  "shared/rename-field.tsx": 4,
-  "site-settings/breakpoint-removal-step.tsx": 145,
-  "site-settings/breakpoint-undo-step.tsx": 54,
-  "site-settings/settings-homepage.tsx": 10,
-  "site-settings/settings-site.tsx": 50,
-  "templates/template-preview-strip.tsx": 9,
-  "top-bar/editor-more-menu.tsx": 4,
-  "top-bar/editor-search.tsx": 15,
-  "top-bar/editor-top-bar.tsx": 15,
-  "top-bar/history-buttons.tsx": 18,
-  "top-bar/page-title-switcher.tsx": 28,
-  "top-bar/preview-button.tsx": 17,
-};
 
 /**
  * Values this test cannot read to their classes, and classes read from
@@ -381,18 +341,22 @@ describe("the editor's class values", () => {
   });
 
   it("follows an import inside the folder, and keeps one from outside apart", () => {
+    // Paths as `resolve` spells them on this system, as the reader resolves
+    // an import: on Windows `/editor` is `D:\editor`.
+    const editor = resolve("/editor");
     const files: Record<string, string> = {
-      "/editor/look.ts": 'export const INSIDE = "nx-pb-in flex";',
-      "/admin/shared.ts": 'export const OUTSIDE = "bg-destructive-700";',
+      [resolve(editor, "look.ts")]: 'export const INSIDE = "nx-pb-in flex";',
+      [resolve("/admin/shared.ts")]:
+        'export const OUTSIDE = "bg-destructive-700";',
     };
     const reading = readClasses(
-      "/editor/probe.tsx",
+      resolve(editor, "probe.tsx"),
       [
         'import { INSIDE } from "./look";',
         'import { OUTSIDE } from "../admin/shared";',
         "const A = () => <p className={`${INSIDE} ${OUTSIDE}`} />;",
       ].join("\n"),
-      "/editor",
+      editor,
       path => files[path] ?? null
     );
     expect(reading.classes).toEqual(["nx-pb-in", "flex"]);
@@ -406,8 +370,8 @@ describe("the editor's class values", () => {
 describe("the editor's chrome", () => {
   const { counts, found } = folderReading();
 
-  it("writes no utility class outside the files still listed, and no more there", () => {
-    expect(counts).toEqual(UTILITY_COUNTS);
+  it("writes no utility class in any file", () => {
+    expect(counts).toEqual({});
   });
 
   it("reads every class value, apart from the listed exceptions", () => {

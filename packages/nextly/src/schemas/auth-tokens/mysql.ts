@@ -86,6 +86,11 @@ export const userInviteTokens = mysqlTable(
     tokenHash: varchar("token_hash", { length: 255 }).notNull(),
     expires: datetime("expires").notNull(),
     usedAt: datetime("used_at"),
+    // Who sent the invite: the person, or for an API key its maker; null for
+    // the app's own code and for invites sent before it was kept. A plain id,
+    // with no foreign key: the account may be deleted while the invite stands,
+    // and whoever reads it checks the account still exists.
+    invitedBy: varchar("invited_by", { length: 191 }),
     // Database-side default: `new Date()` would bake one JS timestamp into the
     // schema and reuse it for every insert.
     createdAt: datetime("created_at")

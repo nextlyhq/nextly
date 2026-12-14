@@ -129,6 +129,24 @@ export interface RowAction<Row extends object = Record<string, unknown>> {
   onSelect: (row: Row) => void;
 }
 
+/**
+ * A per-row action that leads somewhere rather than running: the row's
+ * address, or none for a row it can't open, where it is drawn disabled as an
+ * action that can't run. Drawn as a link inside the row's menu, so it opens in
+ * a new tab like any other link (Cmd-, Ctrl- or middle-click) and is announced
+ * as one. Only `DataTableView` takes it, beside `RowAction`.
+ */
+interface RowLinkAction<Row extends object>
+  extends Omit<RowAction<Row>, "onSelect"> {
+  href: (row: Row) => string | undefined;
+  onSelect?: never;
+}
+
+/** What a `DataTableView` row's menu draws: actions that run, and actions that lead somewhere. */
+export type DataTableRowAction<Row extends object = Record<string, unknown>> =
+  | RowAction<Row>
+  | RowLinkAction<Row>;
+
 /** A bulk action (rendered in the selection bar shown when rows are selected). */
 export interface BulkAction<Row extends object = Record<string, unknown>> {
   id: string;

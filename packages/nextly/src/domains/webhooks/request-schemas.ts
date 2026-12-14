@@ -53,11 +53,15 @@ export const CreateWebhookRequestSchema = CreateWebhookSchema.extend({
  * An endpoint change, as the route accepts it. The published schema carries a
  * refinement, which zod will not let `.extend` keep, so its shape is taken and
  * the same rule applied: a patch must name at least one field.
+ *
+ * It also takes the staging switch, "Send from this staging site", which the
+ * route lets only people who may change settings set.
  */
 export const UpdateWebhookRequestSchema = z
   .object({
     ...UpdateWebhookSchema.shape,
     eventTypes: SubscribableEventsSchema.optional(),
+    sendFromStaging: z.boolean().optional(),
   })
   .refine(patch => Object.keys(patch).length > 0, {
     message: "Provide at least one field to update.",

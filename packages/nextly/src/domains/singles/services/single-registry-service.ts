@@ -932,6 +932,11 @@ export class SingleRegistryService extends BaseRegistryService<
         ? JSON.stringify(data.webhooks)
         : null;
     }
+    // The workflow a Builder Single names: written when sent, its slug or null to remove it.
+    Object.assign(
+      updateData,
+      data.workflow === undefined ? {} : { workflow: data.workflow }
+    );
 
     try {
       // A slug different from the stored one is a rename, written with
@@ -1649,6 +1654,9 @@ export class SingleRegistryService extends BaseRegistryService<
           : webhooks
         : null,
       localized: Boolean(r.localized),
+      // The workflow a Builder Single names; null when none, or on a row written before the
+      // column existed.
+      workflow: typeof r.workflow === "string" ? r.workflow : null,
       configPath,
       schemaHash,
       schemaVersion,
@@ -1751,6 +1759,10 @@ export class SingleRegistryService extends BaseRegistryService<
       revalidate: data.revalidate ? JSON.stringify(data.revalidate) : null,
       // Persist the webhook recording policy (JSON-serialized like `revalidate`).
       webhooks: data.webhooks ? JSON.stringify(data.webhooks) : null,
+      // The workflow a Builder Single names, only where it names one: a row
+      // without one leaves the column out, as a database not yet migrated to it
+      // has none.
+      ...(typeof data.workflow === "string" ? { workflow: data.workflow } : {}),
       localized: data.localized === true ? 1 : 0,
       config_path: data.configPath,
       schema_hash: schemaHash,

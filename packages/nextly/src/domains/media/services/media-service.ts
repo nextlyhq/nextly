@@ -822,12 +822,14 @@ export class MediaService {
    * and its stored file is not; a missing item is NOT_FOUND, as `findById`
    * answers.
    *
-   * Whoever calls it has decided the caller may read the item.
+   * It checks no access itself: a plugin reaches it through the facade's
+   * checked reads, which judge its caller first, as for `findById`.
    *
    * @experimental
    */
-  // Reached through the plugin facade's read list (`PLUGIN_MEDIA_READS`),
-  // picked by name, which the dead-code gate cannot trace.
+  // Reached through the plugin facade's checked reads
+  // (`MEDIA_READ_OPTIONS_AT`), picked by name, which the dead-code gate
+  // cannot trace.
   // fallow-ignore-next-line unused-class-member
   async readBytes(
     mediaId: string,
@@ -857,8 +859,9 @@ export class MediaService {
    * known yet (no usage record, or one not built for older content), so a
    * caller deleting unused items never deletes on a guess.
    */
-  // Reached through the plugin facade's read list (`PLUGIN_MEDIA_READS`),
-  // picked by name, which the dead-code gate cannot trace.
+  // Reached through the plugin facade's checked reads
+  // (`MEDIA_READ_OPTIONS_AT`), picked by name, which the dead-code gate
+  // cannot trace.
   // fallow-ignore-next-line unused-class-member
   async isInUse(mediaId: string): Promise<boolean> {
     return this.legacyMediaService.isInUse(mediaId);

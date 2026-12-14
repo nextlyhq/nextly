@@ -176,3 +176,84 @@ describe("WebhookEndpointRegistry", () => {
     expect(await some).toBe(true);
   });
 });
+
+describe("hasEndpointsToRecordFor", () => {
+  type Row = Record<string, unknown>;
+  type Where = {
+    and?: Array<Where | { column: string; op: string; value: unknown }>;
+    or?: Array<Where | { column: string; op: string; value: unknown }>;
+  };
+
+  /** Whether a stored row meets the conditions, as the database judges them. */
+  function meets(row: Row, where: Where): boolean {
+    const holds = (
+      c: Where | { column: string; op: string; value: unknown }
+    ) =>
+      "column" in c
+        ? c.op === "IS NULL"
+          ? row[c.column] == null
+          : c.op === "IS NOT NULL"
+            ? row[c.column] != null
+            : row[c.column] === c.value
+        : meets(row, c);
+    return (
+      (where.and ?? []).every(holds) &&
+      (where.or === undefined || where.or.some(holds))
+    );
+  }
+
+  /**
+   * A reader over rows that each read answers in one view, the rows moving
+   * on to their next state after it, as another request's commit would.
+   */
+  function readerOf(states: Row[][]): WebhookEndpointReader {
+    let read = 0;
+    return {
+      select: async <T>(_table: string, options?: { where?: Where }) => {
+        const rows = states[Math.min(read, states.length - 1)] ?? [];
+        read += 1;
+        return rows.filter(r => meets(r, options?.where ?? {})) as T[];
+      },
+    };
+  }
+
+  const base = { deletedAt: null, switchedOffAt: null, switchedOffUntil: null };
+  const switchedOff = {
+    ...row("wh_1"),
+    ...base,
+    enabled: false,
+    switchedOffAt: new Date(),
+  };
+  const turnedBackOn = {
+    ...switchedOff,
+    enabled: true,
+    switchedOffUntil: new Date(),
+  };
+
+  it("records for an enabled endpoint", async () => {
+    const registry = new WebhookEndpointRegistry(
+      readerOf([[{ ...row("wh_1"), ...base }]])
+    );
+    expect(await registry.hasEndpointsToRecordFor()).toBe(true);
+  });
+
+  it("records for an endpoint the site switched off, with none enabled", async () => {
+    const registry = new WebhookEndpointRegistry(readerOf([[switchedOff]]));
+    expect(await registry.hasEndpointsToRecordFor()).toBe(true);
+  });
+
+  it("records for nothing when there is neither", async () => {
+    const registry = new WebhookEndpointRegistry(
+      readerOf([[{ ...row("wh_1"), ...base, enabled: false }]])
+    );
+    expect(await registry.hasEndpointsToRecordFor()).toBe(false);
+  });
+
+  it("never says no while an endpoint is being turned back on", async () => {
+    // Off for the first read, back on for any read after it.
+    const registry = new WebhookEndpointRegistry(
+      readerOf([[switchedOff], [turnedBackOn]])
+    );
+    expect(await registry.hasEndpointsToRecordFor()).toBe(true);
+  });
+});

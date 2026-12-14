@@ -82,10 +82,12 @@ import {
   type PendingMediaDeletes,
 } from "../domains/media/pending-delete";
 import { loadNextAfter } from "../domains/webhooks/after-drain";
+import { afterCommittedWrite } from "../errors/committed-write";
 import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly, getNextly, type GetNextlyOptions } from "../init";
 import { withTimezoneFormatting } from "../lib/date-formatting";
 import { getNextlyLogger } from "../observability/logger";
+import { withAdminThumbnails } from "../services/media/admin-thumbnails";
 import type {
   MediaService,
   ListMediaOptions,
@@ -118,6 +120,7 @@ import {
   respondList,
   respondMutation,
 } from "./response-shapes";
+import { storedFileCacheControl } from "./stored-file-response";
 import {
   answerForStoredAddress,
   collectionsOfAddress,
@@ -310,9 +313,11 @@ async function gateMediaRoute(
  * of drawing local media, since its session never reaches the uploads route.
  * Asked what the uploads route asks: the read permission of every collection
  * the address can belong to (`collectionsOfAddress`), and refused as if
- * absent. Kept by the browser alone and revalidated by its `ETag` on each
- * use. Only the gated mount has it: the public one's visitors use the uploads
- * route itself.
+ * absent. Kept by the browser alone: a year and `immutable` for a file under
+ * a generated key, whose address never names other bytes (the uploads route's
+ * rule), so a reload asks for none of a page's thumbnails again; revalidated
+ * by its `ETag` on each use otherwise (`storedFileCacheControl`). Only the gated mount has it: the
+ * public one's visitors use the uploads route itself.
  *
  * An address no local storage gives out (a public image of the site's own)
  * is sent on to itself, whoever asks: it is no stored file, so no
@@ -332,7 +337,9 @@ async function serveStoredFileOnMount(
   }
   const answer = await answerForStoredAddress(request, address, {
     withBody: true,
-    cacheControl: "private, no-cache",
+    // The uploads route's rule by the key, for the browser alone, judged on
+    // the canonical stored path the address opens.
+    cacheControl: storedPath => storedFileCacheControl(storedPath, "private"),
   });
   return answer ?? storedFileRefusal(request);
 }
@@ -600,7 +607,43 @@ const mediaIdsSchema = z
   .min(1)
   .max(MEDIA_IDS_PER_READ);
 
-async function handleListMedia(request: Request): Promise<Response> {
+/**
+ * `items` as this mount hands them out: on the admin's gated mount with each
+ * one's admin thumbnails and main color, read for them all at once; on the
+ * public mount as every other media read hands them out, without.
+ */
+async function forMount<T extends { id: string }>(
+  items: T[],
+  admin: boolean
+): Promise<T[]> {
+  if (!admin) return items;
+  return withAdminThumbnails(getService("adapter"), items);
+}
+
+/**
+ * A committed write's item with its admin fields, for the answer to that
+ * write. The write is durable by the time they are read, so a failure to read
+ * them must not answer as one the caller may send again, which would make the
+ * change a second time: it answers as a committed write's failure does
+ * (`afterCommittedWrite`), saying the change was saved.
+ */
+async function committedWithAdminFields<T extends { id: string }>(
+  item: T
+): Promise<T> {
+  try {
+    return (await forMount([item], true))[0];
+  } catch (error) {
+    throw afterCommittedWrite(
+      NextlyError.is(error) ? error : NextlyError.fromUnexpected(error),
+      { reason: "media-admin-fields-read-failed", mediaId: item.id }
+    );
+  }
+}
+
+async function handleListMedia(
+  request: Request,
+  admin: boolean
+): Promise<Response> {
   const mediaService = await getMediaService();
   const { searchParams } = new URL(request.url);
   const context = createRequestContext();
@@ -612,7 +655,9 @@ async function handleListMedia(request: Request): Promise<Response> {
   const asked = mediaIdsAskedIn(searchParams);
   if (asked !== undefined) {
     const ids = parseAtBoundary(mediaIdsSchema, asked);
-    return mediaByIdsResponse(await mediaService.findByIds(ids, context));
+    return mediaByIdsResponse(
+      await forMount(await mediaService.findByIds(ids, context), admin)
+    );
   }
 
   const options: ListMediaOptions = {
@@ -624,7 +669,10 @@ async function handleListMedia(request: Request): Promise<Response> {
   };
 
   const result = await mediaService.listMedia(options, context);
-  return mediaListResponse(result, options);
+  return mediaListResponse(
+    { ...result, data: await forMount(result.data, admin) },
+    options
+  );
 }
 
 /** The file a request sends as `file`, checked against the upload schema. */
@@ -695,7 +743,12 @@ async function handleUploadMedia(
     actor
   );
 
-  return respondMutation("Media uploaded.", mediaFile, { status: 201 });
+  // Only the gated mount serves an upload, and it is the admin's own answer.
+  return respondMutation(
+    "Media uploaded.",
+    await committedWithAdminFields(mediaFile),
+    { status: 201 }
+  );
 }
 
 /**
@@ -716,16 +769,23 @@ async function handleReplaceMedia(
     createAuthenticatedContext(authUserId),
     actor
   );
-  return respondMutation("Media file replaced.", mediaFile);
+  // Only the gated mount serves a Replace, and it is the admin's own answer.
+  return respondMutation(
+    "Media file replaced.",
+    await committedWithAdminFields(mediaFile)
+  );
 }
 
-async function handleGetMedia(mediaId: string): Promise<Response> {
+async function handleGetMedia(
+  mediaId: string,
+  admin: boolean
+): Promise<Response> {
   const mediaService = await getMediaService();
   const context = createRequestContext();
 
   const mediaFile = await mediaService.findById(mediaId, context);
 
-  return respondDoc(mediaFile);
+  return respondDoc((await forMount([mediaFile], admin))[0]);
 }
 
 async function handleUpdateMedia(
@@ -926,7 +986,8 @@ function parseAtBoundary<T>(schema: z.ZodType<T>, value: unknown): T {
 
 async function handleGetFolderContents(
   request: Request,
-  folderId: string
+  folderId: string,
+  admin: boolean
 ): Promise<Response> {
   const mediaService = await getMediaService();
   const context = createRequestContext();
@@ -937,12 +998,22 @@ async function handleGetFolderContents(
     folderPageQuery(request)
   );
 
-  // Folder contents is a structured object (folder, subfolders, mediaFiles,
+  // Folder contents is a structured object (folder, subfolders, files,
   // breadcrumbs); ship it bare via respondData for non-CRUD reads.
-  return respondData(contents as unknown as Record<string, unknown>);
+  // The public mount sends the contents as every read hands them out.
+  if (!admin) {
+    return respondData(contents as unknown as Record<string, unknown>);
+  }
+  return respondData({
+    ...contents,
+    files: await forMount(contents.files, true),
+  });
 }
 
-async function handleGetRootContents(request: Request): Promise<Response> {
+async function handleGetRootContents(
+  request: Request,
+  admin: boolean
+): Promise<Response> {
   const mediaService = await getMediaService();
   const context = createRequestContext();
 
@@ -952,7 +1023,14 @@ async function handleGetRootContents(request: Request): Promise<Response> {
     folderPageQuery(request)
   );
 
-  return respondData(contents as unknown as Record<string, unknown>);
+  // The public mount sends the contents as every read hands them out.
+  if (!admin) {
+    return respondData(contents as unknown as Record<string, unknown>);
+  }
+  return respondData({
+    ...contents,
+    files: await forMount(contents.files, true),
+  });
 }
 
 /**
@@ -1336,10 +1414,10 @@ export function createMediaHandlers(options?: MediaHandlerOptions) {
         let response: Response;
         switch (route.type) {
           case "list-media":
-            response = await handleListMedia(request);
+            response = await handleListMedia(request, requireAuth);
             break;
           case "get-media":
-            response = await handleGetMedia(route.mediaId!);
+            response = await handleGetMedia(route.mediaId!, requireAuth);
             break;
           case "list-folders":
             response = await handleListFolders(request);
@@ -1348,10 +1426,14 @@ export function createMediaHandlers(options?: MediaHandlerOptions) {
             response = await handleGetFolder(route.folderId!);
             break;
           case "get-folder-contents":
-            response = await handleGetFolderContents(request, route.folderId!);
+            response = await handleGetFolderContents(
+              request,
+              route.folderId!,
+              requireAuth
+            );
             break;
           case "get-root-contents":
-            response = await handleGetRootContents(request);
+            response = await handleGetRootContents(request, requireAuth);
             break;
           case "media-counts":
             response = await handleMediaCounts();

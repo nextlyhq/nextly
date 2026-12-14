@@ -20,7 +20,7 @@ import type {
 import { webhookActorOf, type RequestActor } from "../../auth/request-actor";
 import { eventLanguage } from "../../hooks/hook-language";
 import type {
-  ActivityLogAction,
+  RecordedActivityAction,
   ActivityWriteDb,
 } from "../../services/dashboard/activity-log-service";
 import { markWriteIntegrityFailure } from "../../shared/write-integrity";
@@ -31,6 +31,7 @@ import {
   type RecordMutationActivityInput,
   type RecordSingleActivityInput,
 } from "../audit/record-activity";
+import { withoutAdminMediaFields } from "../media/hash-backfill/without-fingerprint";
 
 import { buildEnvelope, sanitizedChange } from "./envelope";
 import {
@@ -217,8 +218,8 @@ function languagesOf(resource: WebhookResource): {
  * save can append several Single events (an update, a publish, one per
  * language swept) and the trail records the save, not the events.
  */
-const ACTIVITY_ACTIONS: ReadonlyMap<RecordedEventType, ActivityLogAction> =
-  new Map<WebhookEventType, ActivityLogAction>([
+const ACTIVITY_ACTIONS: ReadonlyMap<RecordedEventType, RecordedActivityAction> =
+  new Map<WebhookEventType, RecordedActivityAction>([
     ["entry.created", "create"],
     ["entry.updated", "update"],
     ["entry.deleted", "delete"],
@@ -321,10 +322,29 @@ export async function recordSingleSaveActivity(
   await writeActivity(() => recordSingleActivity(() => tx.getDrizzle(), input));
 }
 
+/**
+ * `args` as an event publishes them: a media event's rows without the admin's
+ * own fields (its two admin thumbnails and main color), which are not part of
+ * the media shape a subscriber, the activity log or the audit reads. Applied
+ * here, where every media event is recorded, so no write path can miss it.
+ */
+function publishedArgs(args: RecordMutationEventArgs): RecordMutationEventArgs {
+  if (args.resource.kind !== "media") return args;
+  return {
+    ...args,
+    data: withoutAdminMediaFields(args.data),
+    previous:
+      args.previous === undefined || args.previous === null
+        ? args.previous
+        : withoutAdminMediaFields(args.previous),
+  };
+}
+
 export async function recordMutationEvent(
   tx: TransactionContext,
-  args: RecordMutationEventArgs
+  recorded: RecordMutationEventArgs
 ): Promise<boolean> {
+  const args = publishedArgs(recorded);
   await recordActivity(() => tx.getDrizzle(), args);
   const prepared = prepareMutationEnvelope(args);
   if (!prepared) return false;
@@ -342,8 +362,9 @@ export async function recordMutationEvent(
 export async function recordMutationEventInTx(
   tx: DrizzleEventTx,
   dialect: SupportedDialect,
-  args: RecordMutationEventArgs
+  recorded: RecordMutationEventArgs
 ): Promise<boolean> {
+  const args = publishedArgs(recorded);
   // Widened, not converted: the value IS a dialect-specific Drizzle
   // transaction, whose generic builder types do not structurally match the
   // minimal read/write surface the activity write is written against. The

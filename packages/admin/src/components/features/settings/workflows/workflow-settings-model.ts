@@ -67,11 +67,6 @@ export function labelDiffersFromCode(
   );
 }
 
-/** The collections and Singles a workflow is attached to, read as a phrase. */
-export function attachmentsPhrase(workflow: WorkflowSummary): string {
-  return listPhrase([...workflow.collections, ...workflow.singles]);
-}
-
 /** Names joined as a sentence lists them: "a", "a and b", "a, b and c". */
 export function listPhrase(names: readonly string[]): string {
   if (names.length <= 1) return names[0] ?? "";

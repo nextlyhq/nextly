@@ -18,6 +18,10 @@ import { expect, type Browser, type Page } from "@playwright/test";
 
 import { clientReferencesOf } from "./support/client-references";
 import { test } from "./support/test";
+import { deleteFormsAfterThisFile } from "./support/made-forms";
+
+// The forms this file makes go when it ends (`support/made-forms`).
+const made = deleteFormsAfterThisFile();
 
 const API = "/admin/api";
 
@@ -64,6 +68,7 @@ async function seed(page: Page): Promise<{ slug: string }> {
   const formId = String(
     ((await form.json()) as { item: { id: string } }).item.id
   );
+  made.add(formId);
   const slug = `redraw-page-${stamp}`;
   const created = await page.request.post(`${API}/collections/pages/entries`, {
     data: {
@@ -277,15 +282,15 @@ test.describe("a Forms form refused on its page", () => {
     );
     expect(created.ok(), `seeding the page: ${created.status()}`).toBe(true);
 
+    // The form's client part, by the export it draws the form with. A
+    // production build names a client module by a number, not its path, so
+    // the export's name is what both builds write the same.
+    const formPart = (reference: string) => reference.endsWith("#SendingForm");
     const onForm = await clientReferencesOf(page, `/${slug}`);
     // The control: the read finds the form's own part where it is drawn.
-    expect(onForm.some(reference => reference.includes("form-state"))).toBe(
-      true
-    );
+    expect(onForm.some(formPart)).toBe(true);
     const withoutForm = await clientReferencesOf(page, `/${plain}`);
     expect(withoutForm.length).toBeGreaterThan(0);
-    expect(
-      withoutForm.filter(reference => reference.includes("form-state"))
-    ).toEqual([]);
+    expect(withoutForm.filter(formPart)).toEqual([]);
   });
 });

@@ -12,7 +12,11 @@ import {
 } from "./editor-forms-contract";
 import { FORM_SERVICE } from "./providers";
 import { FORM_SEND_RULE } from "./receiver";
-import { FORM_RECEIVER_PATH, FORM_SEND_LIMITS } from "./route";
+import {
+  FORM_RECEIVER_PATH,
+  formSendLimits,
+  MOST_FORM_SENDS_PER_MINUTE,
+} from "./route";
 
 describe("the plugin's form receiver", () => {
   const contributes = pageBuilder().contributes;
@@ -40,9 +44,45 @@ describe("the plugin's form receiver", () => {
   });
 
   it("declares its send limit, so the plugin's limiter exists", () => {
-    expect(contributes?.limits).toEqual(FORM_SEND_LIMITS);
-    expect(Object.keys(FORM_SEND_LIMITS)).toEqual([FORM_SEND_RULE]);
+    expect(contributes?.limits).toEqual(formSendLimits());
+    expect(Object.keys(contributes?.limits ?? {})).toEqual([FORM_SEND_RULE]);
   });
+
+  it("allows ten sends a minute per visitor address unless the site sets another", () => {
+    expect(contributes?.limits).toEqual({
+      [FORM_SEND_RULE]: {
+        type: "window",
+        windows: [{ max: 10, perMs: 60_000 }],
+      },
+    });
+  });
+
+  it("counts the sends a minute the site sets", () => {
+    expect(
+      pageBuilder({ formSendsPerMinute: 100 }).contributes?.limits
+    ).toEqual({
+      [FORM_SEND_RULE]: {
+        type: "window",
+        windows: [{ max: 100, perMs: 60_000 }],
+      },
+    });
+    expect(
+      pageBuilder({ formSendsPerMinute: MOST_FORM_SENDS_PER_MINUTE })
+        .contributes?.limits?.[FORM_SEND_RULE]
+    ).toEqual({
+      type: "window",
+      windows: [{ max: MOST_FORM_SENDS_PER_MINUTE, perMs: 60_000 }],
+    });
+  });
+
+  it.each([0, -1, 2.5, Infinity, Number.NaN, MOST_FORM_SENDS_PER_MINUTE + 1])(
+    "refuses %s sends a minute while the config is read",
+    perMinute => {
+      expect(() => pageBuilder({ formSendsPerMinute: perMinute })).toThrow(
+        /`formSendsPerMinute` is how many forms one visitor address may send a minute/
+      );
+    }
+  );
 
   it("offers the forms service beside the plugin's others", () => {
     expect(Object.keys(contributes?.services ?? {})).toContain(FORM_SERVICE);

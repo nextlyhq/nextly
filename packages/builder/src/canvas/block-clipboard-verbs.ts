@@ -14,13 +14,13 @@
 import type { ComponentLookup, NestingSource } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
-import type { EditorState } from "../store/editor-state";
 import { registrySlotSource } from "../panels/add/inserter";
 import { slotsShowingEmpty } from "../panels/add/inserter-types";
 import {
   lockSentence,
   UNDO_KEYS_SPOKEN,
 } from "../shell/keyboard-announcements";
+import type { EditorState } from "../store/editor-state";
 
 import {
   copyOfSelection,

@@ -79,7 +79,9 @@ export async function seedHomePage(
   nextly: HomePageStore,
   options: { readonly setAsHome: boolean }
 ): Promise<{ created: number }> {
+  // Seeding is trusted server work, and asks for it on each call.
   const found = await nextly.find({
+    overrideAccess: true,
     collection: "pages",
     where: { slug: { equals: HOME_PAGE_SLUG } },
     limit: 1,
@@ -89,6 +91,7 @@ export async function seedHomePage(
   let created = 0;
   if (id === undefined) {
     const made = (await nextly.create({
+      overrideAccess: true,
       collection: "pages",
       data: {
         title: HOME_PAGE_TITLE,

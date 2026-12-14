@@ -380,6 +380,16 @@ describe("the Visitor words screen", () => {
     );
   });
 
+  it("asks before a link inside the admin leaves unsaved words", async () => {
+    window.history.pushState(null, "", "/admin/plugins/forms/visitor-words");
+    const { user } = screenWith({ default: readOf("en") });
+    await user.type(await box("Other choice"), "Else");
+    // A sidebar link moves the way the admin's own router does.
+    window.history.pushState(null, "", "/admin/collections/posts");
+    expect(await screen.findByRole("alertdialog")).toBeTruthy();
+    expect(window.location.pathname).toBe("/admin/plugins/forms/visitor-words");
+  });
+
   it("says plainly when the person may not change the words", async () => {
     screenWith({
       default: {

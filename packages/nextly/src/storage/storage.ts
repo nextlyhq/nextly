@@ -43,6 +43,8 @@
  * ```
  */
 
+import { resolve } from "node:path";
+
 import { isServicesRegistered } from "../di/service-access";
 import { NextlyError } from "../errors/nextly-error";
 import { env } from "../lib/env";
@@ -166,12 +168,21 @@ function defaultLocalAdapter(
     local?.previousUploadDir ??
     (uploadDir === undefined ? LEGACY_LOCAL_UPLOADS_DIR : undefined);
   return new LocalStorageAdapter({
-    basePath: uploadDir ?? DEFAULT_LOCAL_UPLOADS_DIR,
+    basePath: localUploadsDir(local),
     baseUrl: local?.publicPath ?? "/uploads",
     ...(previousUploadDir !== undefined
       ? { previousBasePath: previousUploadDir }
       : {}),
   });
+}
+
+/**
+ * The folder the local adapter keeps public uploads in: the upload directory
+ * given, else the default. The one reading, for the adapter's `basePath` and
+ * for where the site keeps its media (`locationDescription`).
+ */
+function localUploadsDir(local: MediaStorageConfig["local"]): string {
+  return local?.uploadDir ?? DEFAULT_LOCAL_UPLOADS_DIR;
 }
 
 /**
@@ -366,6 +377,13 @@ export class MediaStorage {
   /** Local storage adapter (always available as fallback) */
   private localAdapter: IStorageAdapter;
 
+  /**
+   * The folder the local adapter keeps public uploads in, resolved against
+   * the process's folder as the adapter resolves it: part of where this site
+   * keeps its media (`locationDescription`).
+   */
+  private localFolder: string;
+
   /** Collections whose files are private, routed fail-closed. */
   private privateCollections: ReadonlySet<string>;
 
@@ -383,6 +401,8 @@ export class MediaStorage {
   constructor(config?: MediaStorageConfig) {
     // Always create local adapter as the fallback
     this.localAdapter = defaultLocalAdapter(config?.local);
+    // Resolved against the process's folder, as the adapter resolves it.
+    this.localFolder = resolve(localUploadsDir(config?.local));
     this.privateCollections = new Set(config?.privateCollections);
     // Links are signed with the install's secret, read on each use, as the
     // session handlers read it, so a rotation applies at once.
@@ -467,6 +487,35 @@ export class MediaStorage {
   hasAdapter(): boolean {
     // Always true — local adapter is always available
     return true;
+  }
+
+  /**
+   * Where this site keeps its media, as text that is the same for the same
+   * place and differs between places, for a fingerprint of it (the database's
+   * stamp keeps a hash, never this text). Reads only; changes nothing.
+   *
+   * Each storage plugin is described by its type, its name, the collections it
+   * holds and the address it forms for a file, which names the bucket or the
+   * public URL in front of it where the adapter forms one; the local folder by
+   * its resolved path. An adapter that forms no address (a private store) is
+   * described without one. Sorted, so the order of the storage array does not
+   * change it.
+   *
+   * @internal
+   */
+  locationDescription(): string {
+    const lines = this.plugins.map(plugin => {
+      let address: string;
+      try {
+        address = plugin.adapter.getPublicUrl("");
+      } catch {
+        address = "(no public address)";
+      }
+      const collections = Object.keys(plugin.collections).sort().join(",");
+      return `${plugin.type}|${plugin.name}|${collections}|${address}`;
+    });
+    lines.push(`local|${this.localFolder}`);
+    return lines.sort().join("\n");
   }
 
   /**

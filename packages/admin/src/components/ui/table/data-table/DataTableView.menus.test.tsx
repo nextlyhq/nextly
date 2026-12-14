@@ -1,6 +1,6 @@
 /**
  * A row's action menu is built only when it is opened. Before then each row
- * draws its button alone: in place, named "Row actions", announced as
+ * draws its button alone: in place, named for its row, announced as
  * opening a menu, and opening it by a click, Enter, Space or Arrow Down as the
  * menu did when it was built up front. A long list therefore mounts no menu
  * until the person opens one, and then exactly that one, complete.
@@ -31,7 +31,8 @@ vi.mock("@nextlyhq/ui", async importOriginal => {
   return { ...ui, DropdownMenu: CountedDropdownMenu };
 });
 
-vi.mock("@admin/lib/navigation", () => ({ navigateTo: vi.fn() }));
+const { navigateTo } = vi.hoisted(() => ({ navigateTo: vi.fn() }));
+vi.mock("@admin/lib/navigation", () => ({ navigateTo }));
 
 interface Row extends Record<string, unknown> {
   id: string;
@@ -58,7 +59,8 @@ const rowActions = (row: Row) => [
 
 /** The desktop table; the cards render beside it in jsdom. */
 const table = () => within(screen.getByRole("table"));
-const triggers = () => table().getAllByRole("button", { name: "Row actions" });
+const triggers = () =>
+  table().getAllByRole("button", { name: /^Actions for / });
 
 describe("a row's action menu, built when it opens", () => {
   beforeEach(() => {
@@ -171,12 +173,90 @@ describe("a row action that can't run on a row", () => {
         ]}
       />
     );
-    await userEvent.click(table().getByRole("button", { name: "Row actions" }));
+    await userEvent.click(
+      table().getByRole("button", { name: /^Actions for / })
+    );
     const item = await screen.findByRole("menuitem", { name: /Delete/ });
     expect(item).toHaveAttribute("data-disabled");
     expect(
       within(item).getByText("Choose another one first.")
     ).toBeInTheDocument();
+  });
+});
+
+describe("a row action that leads somewhere", () => {
+  /** One row's menu, opened, with an action leading to `href` and one that runs. */
+  async function openMenu(href: (row: Row) => string | undefined) {
+    navigateTo.mockClear();
+    onSelect.mockClear();
+    render(
+      <DataTableView
+        columns={columns}
+        rows={rows.slice(0, 1)}
+        rowActions={() => [
+          {
+            id: "activity",
+            // Named with the row, the way a list names a row's own action.
+            label: (
+              <>
+                Activity <span className="sr-only">of Item 1</span>
+              </>
+            ),
+            href,
+          },
+          { id: "edit", label: "Edit", onSelect: () => onSelect("edit", "1") },
+        ]}
+      />
+    );
+    await userEvent.click(
+      table().getByRole("button", { name: /^Actions for / })
+    );
+    return screen.findByRole("menuitem", { name: /^Activity/ });
+  }
+
+  it("is a link with the row's address, still one of the menu's items", async () => {
+    const item = await openMenu(row => `/admin/activity?row=${row.id}`);
+    expect(item.tagName).toBe("A");
+    expect(item).toHaveAttribute("href", "/admin/activity?row=1");
+    // Beside the menu's other items, in one focus order.
+    expect(
+      within(screen.getByRole("menu"))
+        .getAllByRole("menuitem")
+        .map(each => each.textContent)
+    ).toEqual(["Activity of Item 1", "Edit"]);
+  });
+
+  it("is named by its label, the words a screen reader alone hears included", async () => {
+    await openMenu(() => "/admin/activity");
+    expect(
+      screen.getByRole("menuitem", { name: "Activity of Item 1" })
+    ).toBeInTheDocument();
+  });
+
+  it("follows its address on Enter, and closes the menu", async () => {
+    const item = await openMenu(() => "/admin/activity?row=1");
+    item.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(navigateTo).toHaveBeenCalledWith("/admin/activity?row=1");
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("leaves a Cmd-click to the browser, which opens the address in a new tab", async () => {
+    const item = await openMenu(() => "/admin/activity?row=1");
+    const user = userEvent.setup();
+    await user.keyboard("{Meta>}");
+    await user.click(item);
+    await user.keyboard("{/Meta}");
+    expect(navigateTo).not.toHaveBeenCalled();
+  });
+
+  it("is drawn disabled, and as no link, for a row it gives no address", async () => {
+    const item = await openMenu(() => undefined);
+    expect(item.tagName).not.toBe("A");
+    expect(item).toHaveAttribute("data-disabled");
+    await userEvent.click(item);
+    expect(navigateTo).not.toHaveBeenCalled();
+    expect(onSelect).not.toHaveBeenCalled();
   });
 });
 
@@ -197,7 +277,9 @@ describe("a destructive row action", () => {
         ]}
       />
     );
-    await userEvent.click(table().getByRole("button", { name: "Row actions" }));
+    await userEvent.click(
+      table().getByRole("button", { name: /^Actions for / })
+    );
     const menu = await screen.findByRole("menu");
     const parts = [...menu.children].map(part =>
       part.getAttribute("role") === "separator" ? "|" : (part.textContent ?? "")

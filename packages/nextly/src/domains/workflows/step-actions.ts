@@ -16,8 +16,6 @@ import type { ResolvedWorkflowStep, Workflow } from "./types";
 
 /**
  * Whether `stage` allows publishing: the one answer a step into it and a publish from it share.
- *
- * @experimental
  */
 export function allowsPublish(workflow: Workflow, stage: string): boolean {
   return workflow.stages.some(
@@ -30,8 +28,6 @@ export function allowsPublish(workflow: Workflow, stage: string): boolean {
  * else `update`. Kept as the action, since a permission's slug cannot be split back into its
  * action and resource (a resource may itself hold a hyphen). Exported so Settings shows the
  * permission each step needs from this one answer.
- *
- * @experimental
  */
 export function stepAction(
   workflow: Workflow,
@@ -43,8 +39,6 @@ export function stepAction(
 
 /**
  * The action of `stage`'s primary step, or null for a stage with no step out of it.
- *
- * @experimental
  */
 export function primaryAction(
   workflow: Workflow,

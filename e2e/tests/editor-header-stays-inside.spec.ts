@@ -1,14 +1,36 @@
 /**
  * The document's own verbs stay in reach when the preview pane narrows the
- * editor. They are drawn in the admin's one top bar, which spans the editor and
- * the preview, so narrowing the editor takes no width from them: each control
- * stays inside the bar, on its one row, and inside the window.
+ * editor. Narrowed past the editor's phone width, the editor draws its main
+ * action and that action's menu in the bar at its foot, as a phone does, and
+ * More stays in the admin's top bar: each control stays inside its bar, on
+ * its one row, and inside the window.
  */
-import { expect } from "@playwright/test";
+import { expect, type Locator } from "@playwright/test";
 
 import { test } from "./support/test";
 import { gotoAdmin } from "./support/admin";
-import { chooseFromMainMenu } from "./support/document-bar";
+import { chooseFromMainMenu, phoneActionBar } from "./support/document-bar";
+
+/** Whether every one of `controls` lies within `bar`, on its row, and within the window. */
+async function allInside(bar: Locator, controls: Locator): Promise<boolean> {
+  const box = await bar.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+  });
+  const edges = await controls.evaluateAll(elements =>
+    elements.map(el => {
+      const r = el.getBoundingClientRect();
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+    })
+  );
+  return edges.every(
+    edge =>
+      edge.left >= box.left - 1 &&
+      edge.right <= Math.min(box.right, 1024) + 1 &&
+      edge.top >= box.top - 1 &&
+      edge.bottom <= box.bottom + 1
+  );
+}
 
 test("keeps the main button and More inside the bar while the preview narrows the editor", async ({
   page,
@@ -36,30 +58,15 @@ test("keeps the main button and More inside the bar while the preview narrows th
   const bar = page
     .getByRole("banner")
     .filter({ has: page.getByTestId("document-bar") });
-  const controls = page.getByRole("button", {
-    name: /^(Publish|More ways to publish|More actions)$/,
+  // The main action and its menu, in the bar at the editor's foot.
+  const foot = phoneActionBar(page);
+  const main = foot.getByRole("button", {
+    name: /^(Publish|More ways to publish)$/,
   });
-  await expect(controls).toHaveCount(3);
-  // Each control lies within the bar, on its row, and within the window.
-  await expect
-    .poll(async () => {
-      const box = await bar.evaluate(el => {
-        const r = el.getBoundingClientRect();
-        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
-      });
-      const edges = await controls.evaluateAll(elements =>
-        elements.map(el => {
-          const r = el.getBoundingClientRect();
-          return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
-        })
-      );
-      return edges.every(
-        edge =>
-          edge.left >= box.left - 1 &&
-          edge.right <= Math.min(box.right, 1024) + 1 &&
-          edge.top >= box.top - 1 &&
-          edge.bottom <= box.bottom + 1
-      );
-    })
-    .toBe(true);
+  await expect(main).toHaveCount(2);
+  const more = bar.getByRole("button", { name: "More actions", exact: true });
+  await expect(more).toHaveCount(1);
+  // Each control lies within its bar, on its row, and within the window.
+  await expect.poll(() => allInside(foot, main)).toBe(true);
+  await expect.poll(() => allInside(bar, more)).toBe(true);
 });

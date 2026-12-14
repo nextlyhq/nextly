@@ -105,7 +105,8 @@ async function mediaPresent(
   mediaId: string
 ): Promise<boolean> {
   try {
-    await deps.media.findById(mediaId, {});
+    // The plugin's own bookkeeping, read as itself.
+    await deps.media.findById(mediaId, { as: "system" });
     return true;
   } catch (error) {
     if (NextlyError.isNotFound(error)) return false;
@@ -181,7 +182,8 @@ async function freeMedia(
     !(await heldElsewhere(deps, upload, { media: { equals: mediaId } })) &&
     (await mediaPresent(deps, mediaId));
   if (!fileIsOurs) return true;
-  if (await deps.media.isInUse(mediaId)) return false;
+  // The plugin's own bookkeeping, asked as itself.
+  if (await deps.media.isInUse(mediaId, { as: "system" })) return false;
   await goneIsDone(() => deps.media.delete(mediaId, { as: "system" }));
   return true;
 }
@@ -266,10 +268,16 @@ async function giveUp(
     }
     if (!upload || upload.submission || upload.releasedAt) return undefined;
     const releasedAt = new Date();
-    await deps.collections.updateEntryInTransaction(tx, deps.uploadsSlug, id, {
-      releasedAt,
-      _overwrite: true,
-    });
+    await deps.collections.updateEntryInTransaction(
+      tx,
+      deps.uploadsSlug,
+      id,
+      {
+        releasedAt,
+        _overwrite: true,
+      },
+      { as: "system" }
+    );
     return { ...upload, releasedAt };
   });
 }

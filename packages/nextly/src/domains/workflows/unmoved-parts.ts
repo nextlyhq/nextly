@@ -12,7 +12,6 @@
  * repeats or skips a part, even where many documents share one second.
  *
  * @module domains/workflows/unmoved-parts
- * @experimental
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
@@ -31,8 +30,6 @@ import type { WaitingPosition } from "./waiting-cursor";
 
 /**
  * A part no step has moved yet, in its workflow's first stage.
- *
- * @experimental
  */
 export interface UnmovedPart {
   scopeSlug: string;
@@ -47,8 +44,6 @@ export interface UnmovedPart {
 
 /**
  * A collection whose workflow starts in a review stage, and that stage.
- *
- * @experimental
  */
 export interface UnmovedScope {
   slug: string;
@@ -286,8 +281,6 @@ async function readScope(
  * The unmoved parts in `scopes` past `after`, at most `limit`, in the waiting list's order: by the
  * millisecond their document was created in, then collection, then each collection's own order.
  * Bounded: each collection is read for at most `limit` parts.
- *
- * @experimental
  */
 export async function readUnmovedParts(
   adapter: DrizzleAdapter,
@@ -320,8 +313,6 @@ function compare(a: string, b: string): number {
 
 /**
  * Where an unmoved part stands in the waiting list's order.
- *
- * @experimental
  */
 export function unmovedPosition(part: UnmovedPart): WaitingPosition {
   return {

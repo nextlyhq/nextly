@@ -132,13 +132,10 @@ function useRowWords(
 } {
   const id = useId();
   const words = (
-    <span className="flex flex-col items-start gap-0.5">
+    <span className="nx-pb-preview__words">
       <span id={`${id}-name`}>{label}</span>
       {description === undefined ? null : (
-        <span
-          id={`${id}-said`}
-          className="text-xs font-normal text-muted-foreground"
-        >
+        <span id={`${id}-said`} className="nx-pb-preview__said">
           {description}
         </span>
       )}
@@ -253,7 +250,7 @@ export function PreviewButton({
 
   const words = (
     <>
-      <Eye className="size-4" aria-hidden="true" />
+      <Eye className="nx-pb-setting__icon" aria-hidden="true" />
       {/* The word steps aside once the bar is crowded, after the page
           title has shortened as far as it goes (the builder's top bar
           measures it), and stays the button's name for a screen reader. */}
@@ -262,7 +259,7 @@ export function PreviewButton({
   );
 
   return (
-    <div className="flex items-center" data-preview-split="">
+    <div className="nx-pb-preview" data-preview-split="">
       {open === undefined ? null : (
         <Button
           type="button"
@@ -270,7 +267,7 @@ export function PreviewButton({
           variant="outline"
           title={action}
           disabled={saving}
-          className="rounded-r-none"
+          className="nx-pb-preview__main"
           onClick={open}
         >
           {words}
@@ -289,23 +286,27 @@ export function PreviewButton({
               data-preview-menu=""
             >
               {words}
-              <ChevronDown className="size-4" aria-hidden="true" />
+              <ChevronDown className="nx-pb-setting__icon" aria-hidden="true" />
             </Button>
           ) : (
             <Button
               type="button"
               size="sm"
               variant="outline"
-              className="rounded-l-none border-l-0 px-1.5"
+              className="nx-pb-preview__more"
               aria-label={OPTIONS}
               title={OPTIONS}
               data-preview-menu=""
             >
-              <ChevronDown className="size-4" aria-hidden="true" />
+              <ChevronDown className="nx-pb-setting__icon" aria-hidden="true" />
             </Button>
           )}
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-64">
+        <DropdownMenuContent
+          align="end"
+          // The builder's tokens: each choice's note reads them.
+          className="nx-builder-tokens nx-pb-preview__menu"
+        >
           {open === undefined ? null : (
             <ThisVersionRow
               action={action}

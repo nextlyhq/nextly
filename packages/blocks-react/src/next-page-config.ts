@@ -546,6 +546,16 @@ export interface DerivedPageSeo extends Omit<BlockSeoContribution, "image"> {
    */
   socialTitle?: string;
   /**
+   * The title the document's own metadata states, its bindings filled (a
+   * collection template's "<entry title> | Blog"); absent where it states
+   * none. `title` is this where present, else what the blocks offer, such as
+   * a heading's text; a route that names a page by its own title rather than
+   * by a heading reads this to keep a title an author set on the document.
+   *
+   * @experimental Settles with collection templates.
+   */
+  documentTitle?: string;
+  /**
    * The path the page renders at, for a canonical URL.
    *
    * Absent when the stored slug is not addressable — one holding a `.`/`..`

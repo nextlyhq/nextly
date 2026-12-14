@@ -7,7 +7,7 @@
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-import { render, screen, waitFor } from "@admin/__tests__/utils";
+import { render, screen, waitFor, within } from "@admin/__tests__/utils";
 import { toast } from "@admin/components/ui";
 
 const {
@@ -100,6 +100,16 @@ vi.mock("../useMarkVersionSeen", () => ({
   useMarkVersionSeen: (...a: unknown[]) => seenMock(...a),
 }));
 
+vi.mock("@admin/hooks/useLocalization", () => ({
+  useLocalization: () => ({
+    enabled: false,
+    locales: [],
+    defaultLocale: "en",
+    fallback: true,
+    getLocale: () => undefined,
+  }),
+}));
+
 vi.mock("@admin/hooks/useCan", () => ({
   useCan: (...a: unknown[]) => canMock(...a) as boolean,
 }));
@@ -153,11 +163,24 @@ describe("VersionComparePage, its choices", () => {
       fetchNextPage: vi.fn(),
       refetch: vi.fn(),
     });
-    baselineMock.mockReturnValue({
-      data: undefined,
-      isLoading: false,
-      isError: false,
-    });
+    // The server has an answer for every baseline of a version named, so the
+    // choices offer each; the page's own baseline, unless a test says
+    // otherwise, is still being read.
+    baselineMock.mockImplementation(
+      (ask: { baseline: string | null; to?: number }) =>
+        ask.baseline !== null && ask.to !== undefined
+          ? {
+              data: {
+                from: 3,
+                to: ask.to,
+                fields: [],
+                baseline: { name: ask.baseline, versionNo: 3 },
+              },
+              isLoading: false,
+              isError: false,
+            }
+          : { data: undefined, isLoading: false, isError: false }
+    );
   });
 
   it("compares with a baseline the server resolves, and draws the versions it chose", () => {
@@ -227,6 +250,50 @@ describe("VersionComparePage, its choices", () => {
     expect(
       screen.queryByText("This comparison could not be loaded.")
     ).toBeNull();
+  });
+
+  it("still offers the baselines the server has for the version named, when the one chosen has nothing", () => {
+    // No current draft to compare version 5 with; what is published, it has.
+    const noDraft = Object.assign(new Error("Validation failed."), {
+      status: 400,
+      code: "VALIDATION_ERROR",
+      data: {
+        errors: [
+          {
+            path: "baseline",
+            code: "NO_BASELINE",
+            message: "This part of the document has no current draft.",
+          },
+        ],
+      },
+    });
+    baselineMock.mockImplementation(
+      (ask: { baseline: string | null; to?: number }) =>
+        ask.baseline === "published" && ask.to === 5
+          ? {
+              data: { from: 3, to: 5, fields: [] },
+              isLoading: false,
+              isError: false,
+            }
+          : ask.baseline === null
+            ? { data: undefined, isLoading: false, isError: false }
+            : {
+                data: undefined,
+                error: noDraft,
+                isLoading: false,
+                isError: true,
+              }
+    );
+
+    renderPage({ from: "draft", to: 5 });
+
+    expect(
+      screen.getByText("This part of the document has no current draft.")
+    ).toBeInTheDocument();
+    const compare = screen.getByRole("combobox", { name: "Compare" });
+    expect(
+      within(compare).getByRole("option", { name: "Currently published" })
+    ).toBeInTheDocument();
   });
 
   it("calls any other failure a comparison that could not be loaded", () => {
@@ -627,6 +694,51 @@ describe("VersionComparePage, its choices", () => {
     expect(
       screen.queryByRole("button", { name: /Restore this field: subtitle/ })
     ).toBeNull();
+  });
+
+  it("offers one field of another language's version only where that language is written with it", () => {
+    // The text is written where its language is; a field every language
+    // shares, or one written elsewhere, can't be put back from there.
+    drawn.locale = "fr";
+    renderPage({
+      from: 4,
+      to: 5,
+      entityLocalized: true,
+      writtenPerLanguage: new Set(["title"]),
+    });
+    expect(
+      screen.getByRole("button", { name: "Restore this field: Title" })
+    ).toBeInTheDocument();
+  });
+
+  it("offers none of a field the language isn't written with", () => {
+    drawn.locale = "fr";
+    renderPage({
+      from: 4,
+      to: 5,
+      entityLocalized: true,
+      writtenPerLanguage: new Set(["summary"]),
+    });
+    expect(
+      screen.queryByRole("button", { name: /Restore this field/ })
+    ).toBeNull();
+    // The version's own restore still lists what can be put back.
+    expect(
+      screen.getByRole("button", { name: /^Restore .*…$/ })
+    ).toBeInTheDocument();
+  });
+
+  it("offers every field of a version in the default language, which the editor takes", () => {
+    drawn.locale = "en";
+    renderPage({
+      from: 4,
+      to: 5,
+      entityLocalized: true,
+      writtenPerLanguage: new Set(),
+    });
+    expect(
+      screen.getByRole("button", { name: "Restore this field: Title" })
+    ).toBeInTheDocument();
   });
 
   it("offers no restore to a reader who may not edit the document", () => {

@@ -75,6 +75,22 @@ export function createMediaCommand(): Command {
     ),
     startLine("Reindexing where media is used...", "may connect")
   );
+  // Run once after upgrading: older images get the admin thumbnails a new
+  // upload makes. `--dry-run` says how many, changing nothing.
+  declareFirstLine(
+    withDryRun(
+      media
+        .command("make-thumbnails")
+        .description(
+          "Give image items uploaded before admin thumbnails existed their 96 px and 320 px admin thumbnails and main color, made from their originals; safe to stop and run again"
+        )
+    ).action(
+      lazyAction(
+        async () => (await import("./media")).mediaMakeThumbnailsAction
+      )
+    ),
+    startLine("Looking for images without admin thumbnails...", "may connect")
+  );
   declareFirstLine(
     withDryRun(
       media

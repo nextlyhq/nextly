@@ -47,16 +47,45 @@ import {
 export const FORM_RECEIVER_PATH = "/forms/send";
 
 /**
- * The send limit, declared in code: {@link FORM_SENDS_PER_MINUTE} sends a
- * minute per visitor address. Counted in the deployment's shared limit store
- * (`rateLimit.store`), so every instance of the site counts the same sends.
+ * The most sends a minute a site may allow one visitor address: the most
+ * attempts a plugin's declared limit window may allow, which Nextly holds
+ * every `contributes.limits` rule to as it starts.
  */
-export const FORM_SEND_LIMITS: Readonly<Record<string, LimitRule>> = {
-  [FORM_SEND_RULE]: {
-    type: "window",
-    windows: [{ max: FORM_SENDS_PER_MINUTE, perMs: 60_000 }],
-  },
-};
+export const MOST_FORM_SENDS_PER_MINUTE = 10_000;
+
+/**
+ * The send limit, declared in code: `perMinute` sends a minute per visitor
+ * address, {@link FORM_SENDS_PER_MINUTE} unless the site sets
+ * `pageBuilder({ formSendsPerMinute })`. Counted in the deployment's shared
+ * limit store (`rateLimit.store`), so every instance of the site counts the
+ * same sends.
+ *
+ * Refused when it is not a whole number from 1 to
+ * {@link MOST_FORM_SENDS_PER_MINUTE}, while the config is read: a limit of
+ * none would refuse every visitor, and a fractional one cannot be counted.
+ */
+export function formSendLimits(
+  perMinute: number = FORM_SENDS_PER_MINUTE
+): Readonly<Record<string, LimitRule>> {
+  if (
+    !Number.isInteger(perMinute) ||
+    perMinute < 1 ||
+    perMinute > MOST_FORM_SENDS_PER_MINUTE
+  ) {
+    throw new Error(
+      "[page-builder] `formSendsPerMinute` is how many forms one visitor " +
+        "address may send a minute: a whole number from 1 to " +
+        `${MOST_FORM_SENDS_PER_MINUTE.toLocaleString("en-US")}, not ` +
+        `${String(perMinute)}.`
+    );
+  }
+  return {
+    [FORM_SEND_RULE]: {
+      type: "window",
+      windows: [{ max: perMinute, perMs: 60_000 }],
+    },
+  };
+}
 
 /** Where this site stores each kind of document a form can be defined in. */
 export function definingStores(

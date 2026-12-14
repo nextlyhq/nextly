@@ -94,6 +94,16 @@ export function isStatusOnlyChange(metadata: unknown): boolean {
 }
 
 /**
+ * Whether the row records a review of a translation that wrote no text of it
+ * (`translation`: a suggestion dismissed, a translation kept as it is). It
+ * names the field it was of, but it is not a save of the document, so it is
+ * never read as one, joined to a run of saves or named as an entry's latest.
+ */
+export function isTranslationReview(metadata: unknown): boolean {
+  return typeof activityMetadataOf(metadata)?.translation === "string";
+}
+
+/**
  * Whether the row is a save of the document's content by whoever wrote it, the
  * row Continue where you left off names as the document's latest save, rather
  * than only a change to whether it is live.
@@ -112,6 +122,7 @@ export function isStatusOnlyChange(metadata: unknown): boolean {
 export function isContentSave(action: unknown, metadata: unknown): boolean {
   if (action === "create") return true;
   if (action !== "update") return false;
+  if (isTranslationReview(metadata)) return false;
   if (
     publishes(metadata) &&
     !changesStatus(metadata) &&
@@ -134,6 +145,25 @@ interface ActivitySubjectFacts {
   subjectKind?: unknown;
   collection?: unknown;
   metadata?: unknown;
+  /**
+   * The event a redacted row was read as before its marks were taken out
+   * (`withoutDocument`), or `null` when it named none.
+   */
+  keptEvent?: unknown;
+}
+
+/** Every event a row may name, for reading one a redaction kept. */
+const ACTIVITY_EVENTS: ReadonlySet<string> = new Set<ActivityEvent>([
+  "created",
+  "saved",
+  "published",
+  "unpublished",
+  "deleted",
+]);
+
+/** Whether `value` is an event a row may name. */
+function isActivityEvent(value: unknown): value is ActivityEvent {
+  return typeof value === "string" && ACTIVITY_EVENTS.has(value);
 }
 
 /**
@@ -188,6 +218,7 @@ export type { ActivityEvent };
  * - An update whose record leaves open what it did names none
  *   (`updateLeavesOperationOpen`), the rule the feed's runs read it by.
  * - Any other update is a save.
+ * - A redacted row names the event its full row was read as (`keptEvent`).
  *
  * `undefined` for each of those and for an action the trail does not write,
  * so a reader says what the row's action says rather than an event it cannot
@@ -196,10 +227,17 @@ export type { ActivityEvent };
 export function activityEventOf(
   row: ActivitySubjectFacts & { action: unknown }
 ): ActivityEvent | undefined {
+  // A redacted row lost the marks its event is read from, so it carries the
+  // event its full row was read as, and that is what it names.
+  if (row.keptEvent !== undefined) {
+    return isActivityEvent(row.keptEvent) ? row.keptEvent : undefined;
+  }
   if (isSettingsChange(row)) return undefined;
   if (row.action === "create") return "created";
   if (row.action === "delete") return "deleted";
   if (row.action !== "update") return undefined;
+  // A review of a translation is no save: it says what it was itself.
+  if (isTranslationReview(row.metadata)) return undefined;
   if (publishes(row.metadata)) return "published";
   if (changesStatus(row.metadata)) return "unpublished";
   if (updateLeavesOperationOpen(row)) return undefined;

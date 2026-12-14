@@ -17,6 +17,7 @@
  * @module api/user-fields-detail
  */
 
+import { actorFromAuthContext } from "../auth/request-actor";
 import { container, getService } from "../di";
 import {
   SYSTEM_READ_POLICY,
@@ -97,7 +98,8 @@ export const PATCH = withErrorHandler(
     // A user field's definition is schema: refused wherever the schema
     // builder is off, as its own routes are.
     requireBuilderEnabled("update-user-field");
-    await requireRouteAnyPermission(request, [
+    // Who is changing it, for the field's activity row.
+    const auth = await requireRouteAnyPermission(request, [
       ...SYSTEM_WRITE_POLICY.userFields.update.anyOf,
     ]);
 
@@ -132,7 +134,7 @@ export const PATCH = withErrorHandler(
         label: `update user field "${id}"`,
         issuesDdl: false,
       },
-      () => service.updateField(id, updateData)
+      () => service.updateField(id, updateData, actorFromAuthContext(auth))
     );
 
     return respondMutation("User field updated.", field);
@@ -159,7 +161,8 @@ export const DELETE = withErrorHandler(
   async (request: Request, context: RouteContext): Promise<Response> => {
     // Refused wherever the schema builder is off, as PATCH is.
     requireBuilderEnabled("delete-user-field");
-    await requireRouteAnyPermission(request, [
+    // Who is deleting it, for the field's activity row.
+    const auth = await requireRouteAnyPermission(request, [
       ...SYSTEM_WRITE_POLICY.userFields.delete.anyOf,
     ]);
 
@@ -176,7 +179,7 @@ export const DELETE = withErrorHandler(
         label: `delete user field "${id}"`,
         issuesDdl: false,
       },
-      () => service.deleteField(id)
+      () => service.deleteField(id, actorFromAuthContext(auth))
     );
 
     // Service returns void. Echo the deleted id (named `fieldId` to

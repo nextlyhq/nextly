@@ -12,6 +12,7 @@
 
 import type { JSX } from "react";
 
+import { useFieldsWrittenPerLanguage } from "@admin/components/features/translations/page/useTranslationDocument";
 import { useVersionDocumentTitle } from "@admin/components/features/versions/useVersionDocumentTitle";
 import {
   readLocaleParam,
@@ -24,6 +25,7 @@ import { ROUTES, buildRoute } from "@admin/constants/routes";
 import { useCollectionSchema } from "@admin/hooks/queries/useCollections";
 import { useDocumentTitle } from "@admin/hooks/useDocumentTitle";
 import type { PageProps } from "@admin/lib/routing";
+import { getCollectionFields } from "@admin/types/collection";
 
 export default function EntryVersionsPage({
   params,
@@ -62,6 +64,10 @@ export default function EntryVersionsPage({
     collection !== undefined &&
     "localized" in collection &&
     collection.localized === true;
+  const writtenPerLanguage = useFieldsWrittenPerLanguage(
+    collection,
+    getCollectionFields
+  );
 
   return (
     <VersionComparePage
@@ -72,6 +78,7 @@ export default function EntryVersionsPage({
       // The entry list needs only `read-${slug}`, which reaching this page
       // already took, so it is a crumb every reader of the page may follow.
       entityLocalized={entityLocalized}
+      writtenPerLanguage={writtenPerLanguage}
       listCrumb={{
         label: listLabel,
         href: buildRoute(ROUTES.COLLECTION_ENTRIES, { slug }),

@@ -274,7 +274,8 @@ export async function runBuild(
   const published = await publishConfiguredWorkflows(
     configResult,
     logger,
-    options.dryRun === true
+    options.dryRun === true,
+    options.cwd ?? process.cwd()
   );
   if (!published) return;
 

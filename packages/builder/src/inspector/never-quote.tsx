@@ -22,8 +22,8 @@ import { containerRootTag } from "@nextlyhq/blocks-react";
 import { Switch } from "@nextlyhq/ui";
 import * as React from "react";
 
-import type { EditorState } from "../store/editor-state";
 import type { BuilderOp } from "../op-vocabulary";
+import type { EditorState } from "../store/editor-state";
 
 import { BUILT_IN_WRITES } from "./code-hints";
 import { CssHint } from "./css-hint";

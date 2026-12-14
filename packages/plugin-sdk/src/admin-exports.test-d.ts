@@ -489,6 +489,17 @@ expectTypeOf<adminEntry.BreadcrumbItem>().toMatchTypeOf<{
   href?: string;
 }>();
 
+// A plugin page's leave guard: whether there is unsaved work, and the page.
+expectTypeOf(adminEntry.LeaveGuard)
+  .parameter(0)
+  .toEqualTypeOf<adminEntry.LeaveGuardProps>();
+expectTypeOf<adminEntry.LeaveGuardProps>().toEqualTypeOf<{
+  isDirty: boolean;
+  disabled?: boolean;
+  onDiscard?: () => void;
+  children: ReactNode;
+}>();
+
 expectTypeOf(adminEntry.SegmentedChoice)
   .parameter(0)
   .toEqualTypeOf<adminEntry.SegmentedChoiceProps>();

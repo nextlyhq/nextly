@@ -167,6 +167,8 @@ async function loadSource() {
       // The code a run the probe stopped exits with, which no command uses otherwise.
       exit: source.STARTUP_PROBE_EXIT,
     },
+    // Every run reads as a person's, whoever runs the check.
+    asPerson: source.asPerson,
     firstLineHelpers: {
       firstNonBlankLine: source.firstNonBlankLine,
       // The line each command declared, as the program's own test judges it.
@@ -235,12 +237,13 @@ function measure(args, folder, wrongAnswer) {
 
 /**
  * The environment every command runs with: the project's own database, never
- * one the runner's shell names, and the telemetry consent kept in a folder of
- * the check's own rather than the user's configuration folder.
+ * one the runner's shell names, the telemetry consent kept in a folder of
+ * the check's own rather than the user's configuration folder, and no coding
+ * agent's marker (`asPerson`).
  */
-function commandEnvironment(scratch) {
+function commandEnvironment(scratch, asPerson) {
   const env = {
-    ...process.env,
+    ...asPerson(process.env),
     NEXTLY_TELEMETRY_DISABLED: "1",
     XDG_CONFIG_HOME: join(scratch, "config"),
   };
@@ -723,10 +726,10 @@ function connectFailures({ timed, untimed }, where, probe) {
 }
 
 /** `work` given a throwaway SQLite project in step and the environment its commands run with. */
-async function withProject(work) {
+async function withProject(work, asPerson) {
   const scratch = mkdtempSync(join(tmpdir(), "nextly-first-line-"));
   try {
-    const env = commandEnvironment(scratch);
+    const env = commandEnvironment(scratch, asPerson);
     const project = makeProject(scratch, env);
     // Kept as made: the runs of the other passes, stopped partway, leave marks.
     const pristine = `${project}-as-made`;
@@ -750,15 +753,19 @@ async function main() {
     codeLoads,
     connects,
     probe,
+    asPerson,
     firstLineHelpers,
   } = await loadSource();
   const failures = [
     ...answerOnlyFailures(invocations, wrongAnswer),
-    ...(await withProject(async where => [
-      ...(await firstLineFailures(commands, firstLineHelpers, where)),
-      ...codeLoadFailures(codeLoads, where, probe),
-      ...connectFailures(connects, where, probe),
-    ])),
+    ...(await withProject(
+      async where => [
+        ...(await firstLineFailures(commands, firstLineHelpers, where)),
+        ...codeLoadFailures(codeLoads, where, probe),
+        ...connectFailures(connects, where, probe),
+      ],
+      asPerson
+    )),
   ];
   if (failures.length > 0) {
     console.error(`\n${failures.length} start-up check(s) failed:`);

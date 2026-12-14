@@ -43,6 +43,7 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import { and, eq, inArray, like, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 
+import type { RequestActor } from "../../../auth/request-actor";
 import { loadedDialect } from "../../../database/dialect-tables";
 import { contentEventsTables } from "../../../schemas/content-events";
 import { recordWriteEvent } from "../../content-events/write-event";
@@ -87,6 +88,12 @@ const headSchema = z.object({
   final: z.boolean(),
   /** Whether every row of ids is stored: one a run stopped while taking is none. */
   whole: z.boolean(),
+  /**
+   * The person whose run dropped the table, by id and name, so the deletion events name them
+   * whichever run records them. Absent where no person was acted as, and in a capture stored
+   * before it was kept: the system, as a server's own run names.
+   */
+  by: z.object({ id: z.string(), name: z.string() }).optional(),
 });
 type CaptureHead = z.infer<typeof headSchema>;
 
@@ -112,6 +119,11 @@ export interface RetirementContext {
   kept?: (entity: RetiredEntity) => void;
   /** Told, once a unit, why its tables are not held while it drops them. */
   unheld?: (source: string, reason: string) => void;
+  /**
+   * The person the run acts as, kept with each capture it takes, whose deletion events name them.
+   * Absent where none is: the system.
+   */
+  by?: { id: string; name: string };
 }
 
 /** What a unit that retires entities does at its statements. */
@@ -189,6 +201,8 @@ export function retirementCheckpoint(
       )
     )
   );
+  // Who the run acts as, kept in each capture's head.
+  const by = unit.retirements?.by;
   /** The captures of `retired` at the statement at `at`, as their heads name them. */
   const headsOf = (retired: readonly RetiredEntity[], at: number) =>
     retired.map(({ kind, slug, table }) => ({
@@ -198,6 +212,7 @@ export function retirementCheckpoint(
       table,
       direction: unit.direction ?? ("up" as const),
       at,
+      ...(by === undefined ? {} : { by }),
     }));
   const headsAt = (at: number) => headsOf(droppedAt[at] ?? [], at);
   /** Takes each of `heads` whose table stands, read through `read` and stored through `store`. */
@@ -687,7 +702,17 @@ async function settleCapture(
       await assertSchemaLockHeld();
       const captured = await readIds(tx.getDrizzle(), dialect, key);
       if (captured !== undefined) {
-        await recordDeletions(tx, adapter, head, captured);
+        await recordDeletions(
+          tx,
+          adapter,
+          head,
+          captured,
+          // Whoever ran the drop, as its capture keeps them, not whoever records it now.
+          head.by === undefined
+            ? { type: "system" }
+            : { type: "user", id: head.by.id },
+          head.by?.name
+        );
       }
       await reachStopPoint(`${name}: recorded deletion events`);
       await forgetKey(tx.getDrizzle(), dialect, key);
@@ -704,7 +729,9 @@ async function recordDeletions(
   tx: Parameters<typeof recordWriteEvent>[0],
   adapter: DrizzleAdapter,
   head: CaptureHead,
-  captured: CapturedIds
+  captured: CapturedIds,
+  actor: RequestActor,
+  personName: string | undefined
 ): Promise<void> {
   for (const id of captured.ids) {
     await recordWriteEvent(
@@ -713,7 +740,8 @@ async function recordDeletions(
       {
         subject: { kind: head.kind, slug: head.slug, id },
         kind: "deleted",
-        actor: { type: "system" },
+        actor,
+        ...(personName === undefined ? {} : { personName }),
       }
     );
   }

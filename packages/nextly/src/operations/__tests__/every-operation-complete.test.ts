@@ -37,6 +37,7 @@ const REQUIRED_FACTS = {
   exitCodes: "it does not list the exit codes it adds",
   source: "it says it comes from nowhere",
   stability: "its stability undefined is neither",
+  run: "it has no run()",
 } satisfies Partial<Record<keyof OperationDefinition, string>>;
 
 /** `op` without `fact`, as plain JavaScript could declare it. */
@@ -79,6 +80,20 @@ describe("the completeness check", () => {
     ).toEqual([]);
   });
 
+  it("passes a content read, and a content write that can print a secret (control)", async () => {
+    expect(
+      await operationListProblems([
+        {
+          source: { kind: "core" },
+          operations: [
+            readOperation({ content: "read" }),
+            writeOperation({ content: "write", printsSecret: true }),
+          ],
+        },
+      ])
+    ).toEqual([]);
+  });
+
   it.each(Object.entries(REQUIRED_FACTS))(
     "refuses a declaration without its %s, for that reason alone",
     async (fact, refusal) => {
@@ -107,13 +122,28 @@ describe("the completeness check", () => {
       "it has no example",
     ],
     [
+      "a content write at the read level",
+      { content: "write" },
+      "it writes content but is declared at the read level",
+    ],
+    [
+      "a content read above the read level",
+      { level: "change", dryRun: true, content: "read" },
+      'it only reads content but is declared at the "change" level',
+    ],
+    [
       "a permission with no name",
       { permission: { kind: "permission", name: "" } },
       "its permission has no name",
     ],
     [
       "no reason for needing no permission",
-      { doors: ["local"], permission: { kind: "project", reason: "" } },
+      {
+        id: "types.generate",
+        command: ["types", "generate"],
+        doors: ["local"],
+        permission: { kind: "project", reason: "" },
+      },
       "it needs no permission (project) but gives no reason",
     ],
     [
@@ -147,6 +177,12 @@ describe("a declaration plain JavaScript got wrong", () => {
     ["input", noValidate, "its input schema is not a Standard Schema"],
     ["output", noValidate, "its output schema is not a Standard Schema"],
     ["chatExposed", "yes", 'its chat mark is "yes", not true or false'],
+    [
+      "printsSecret",
+      false,
+      "its secret mark is false; it may only be true, or left out",
+    ],
+    ["content", "edit", 'its content mark "edit" is neither read nor write'],
     [
       "source",
       { kind: "plugni", name: "posts" },
@@ -193,12 +229,14 @@ describe("a declaration plain JavaScript got wrong", () => {
 
   it("refuses doors given as text on a project operation, by name", async () => {
     const project = readOperation({
+      id: "types.generate",
+      command: ["types", "generate"],
       doors: ["local"],
       permission: { kind: "project", reason: "Writes a file in the project." },
     });
     const problems = await problemsOf(withUntyped(project, "doors", "local"));
     expect(problems).toEqual([
-      'Operation "posts.list" from core: it names no doors',
+      'Operation "types.generate" from core: it names no doors',
     ]);
   });
 

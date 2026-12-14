@@ -86,6 +86,13 @@ function versionLocaleOf(input: DraftSaveInput): string | null {
 }
 
 /**
+ * The name a version carries that keeps what a restore set aside: the content
+ * a restore replaced, so history reads it as the undo point it is rather
+ * than an ordinary save.
+ */
+export const BEFORE_RESTORE_LABEL = "Before restore";
+
+/**
  * Store the working draft and record the save as a version, inside `tx`.
  *
  * The version's snapshot leaves out `status`. A held draft is built on the live
@@ -138,7 +145,7 @@ export async function storeDraftSave(
       // What the draft held before the restore, which this version writes
       // nowhere: it changes no part.
       changedParts: NO_PART,
-      label: "Before restore",
+      label: BEFORE_RESTORE_LABEL,
       // A held draft exists only under the Draft/Published lifecycle.
       lifecycle: true,
     });

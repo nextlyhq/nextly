@@ -174,6 +174,14 @@ test.describe("the words visitors see on forms, changed in the admin", () => {
       // Saved, the next visit shows it, well inside a cached answer's life.
       await box.fill(WORD);
       await expect(page.getByText("1 word changed in English")).toBeVisible();
+
+      // A sidebar link with the word unsaved asks first, and staying keeps it.
+      await page.getByRole("link", { name: "Submissions" }).click();
+      const leaving = page.getByRole("alertdialog");
+      await expect(leaving).toBeVisible();
+      await leaving.getByRole("button", { name: /keep editing/i }).click();
+      await expect(page).toHaveURL(new RegExp(`${SCREEN}$`));
+      await expect(box).toHaveValue(WORD);
       await save(page);
       await shows(visitor, path, WORD, DEFAULT_WORD);
 

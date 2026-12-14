@@ -3,8 +3,12 @@
  *
  * `publicData` lives in HTTP response bodies and Server Action results.
  * It is safe by construction — never contains rejected values, identifiers
- * the caller didn't already provide, or operator-only context.
+ * the caller didn't already provide, or operator-only context. The one kind
+ * of identifier it may add is a name the caller may already read, offered as
+ * a suggestion (`UnknownNamePublicData`).
  */
+
+import type { JobActionRefusalReason } from "../domains/jobs/job-action-refusal";
 
 export type ValidationPublicData = {
   errors: Array<{
@@ -168,8 +172,6 @@ export type SampleContentPublicData = {
  * review state moved since the caller saw it; or the changed fields an approval would cover that
  * a read rule hides from the reviewer, with who could approve instead. A part is a language, or
  * null for the shared part.
- *
- * @experimental
  */
 export type WorkflowRefusalPublicData =
   | { reason: "no-permission"; permission: string }
@@ -235,8 +237,6 @@ export type VersionRequiredPublicData = {
  * What a submit for review refused over its step tells its caller: the step it named, which is
  * not a submit, or the part named and the stage it stands in, which no submit step leaves. Each
  * is the caller's own word or what a read of the part already tells them.
- *
- * @experimental
  */
 export type WorkflowSubmitPublicData =
   | { step: string }
@@ -266,8 +266,40 @@ export type RefusedPartwayPublicData = {
   refused: { code: string; errors?: ValidationPublicData["errors"] };
 };
 
+/**
+ * Why a person's Retry or Cancel of a background job was refused, beside the
+ * refusal's words. The reasons are the jobs rule's own list.
+ *
+ * @experimental
+ */
+export type JobActionRefusalPublicData = {
+  reason: JobActionRefusalReason;
+};
+
+/**
+ * What a refusal of a name that does not exist says: which kind of name it was,
+ * the name as the caller gave it, and the nearest names the caller may use
+ * instead, so a person or an agent can correct a typo in one step.
+ *
+ * `choices` holds only names the caller may already read: a collection or
+ * Single only when the read filter allows it (`readableSlugAllowlist`), a field
+ * or block only of an entity the caller may read. A name the caller cannot see
+ * never appears, so the suggestions cannot be used to learn what exists.
+ *
+ * @experimental
+ */
+export type UnknownNamePublicData = {
+  unknown: {
+    kind: "field" | "collection" | "single" | "block";
+    name: string;
+    choices: string[];
+  };
+};
+
 export type PublicData =
   | ValidationPublicData
+  | JobActionRefusalPublicData
+  | UnknownNamePublicData
   | StoppedSavePublicData
   | RefusedPartwayPublicData
   | StaleVersionPublicData

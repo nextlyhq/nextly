@@ -1,7 +1,8 @@
 /**
  * The pages whose plain-text copy could not be made from the rendered page,
  * kept so the problem list can name them: the page did not render (an
- * error, a time-out, a page too large, one with no main content), or
+ * error, a time-out, a page too large, one with no main content, a
+ * firewall's bot check answered in its place), or
  * llms-full.txt ran out of time before rendering it. AI tools are given the
  * page's description in its place meanwhile.
  *

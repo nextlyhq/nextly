@@ -82,6 +82,7 @@ import { NextlyError } from "../../../errors";
 import { env } from "../../../lib/env";
 import type { UserFieldDefinitionRecord } from "../../../schemas/user-field-definitions/types";
 import type { Logger } from "../../../services/shared";
+import type { StoredAs } from "../../../shared/lib/same-stored-value";
 import type {
   UserFieldConfig,
   UserUrlFieldConfig,
@@ -1407,6 +1408,30 @@ export type NewUserExt = typeof ${TABLE_NAME}.$inferInsert;
    * one fails at the driver, where a failed `user_ext` write is read as the
    * table being absent.
    */
+  /**
+   * How `field`'s `user_ext` column holds its value, for deciding whether a
+   * value written to it is the one already there (`sameStoredValue`); null
+   * for a field this service stores in no column. Read from the column the
+   * field is stored in, so the comparison and the column are one answer.
+   */
+  storedAs(field: UserFieldConfig): StoredAs | null {
+    const column = this.columnFor(field);
+    if (column === null) return null;
+    switch (column.kind) {
+      case "varchar":
+      case "text":
+        return "text";
+      case "number":
+        return "number";
+      case "boolean":
+        return "flag";
+      case "timestamp":
+        return "date";
+      case "json":
+        return "json";
+    }
+  }
+
   textColumnLength(field: UserFieldConfig): number | null {
     // Read from the column the field is stored in, so the check and the
     // column are one answer: a URL, email, select or radio is a VARCHAR as
