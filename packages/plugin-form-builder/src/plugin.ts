@@ -125,6 +125,12 @@ import {
   fileStoreWarning,
 } from "./handlers/visitor-file-store";
 import { uploadsEnabled } from "./handlers/visitor-upload";
+import { inboxPeopleRoute } from "./notices/inbox-people-route";
+import {
+  newSubmissionsKind,
+  registerSubmissionInbox,
+  withRenamedInboxKind,
+} from "./notices/submission-inbox";
 import { formPlacementsRoutes } from "./routes/form-placements";
 import { formUploadRoute } from "./routes/form-upload";
 import { publicFormRoutes } from "./routes/public-forms";
@@ -507,6 +513,9 @@ export function formBuilder(
           action: "create",
         },
       ],
+      // New submissions in the Inbox of the people a form names; see
+      // `notices/submission-inbox`.
+      notices: [newSubmissionsKind(resolvedConfig)],
       // Custom permission — gates submission export beyond CRUD. The
       // canonical example third-party plugin authors copy.
       permissions: [
@@ -563,6 +572,9 @@ export function formBuilder(
         // The script that draws a form's bot check on a page builder page;
         // see `form-provider/bot-check-script`.
         botCheckScriptRoute(),
+        // The people a form's "Tell in the Inbox" choice offers; see
+        // `notices/inbox-people-route`.
+        inboxPeopleRoute(resolvedConfig),
         {
           // The builder UI reads the host's resolved field enable/disable map
           // from here, so the plugin option actually gates the type picker.
@@ -1026,6 +1038,12 @@ export function formBuilder(
         forms: formsSlug,
         submissions: submissionSlug,
       });
+      // Each new submission told in the Inbox of the people its form names,
+      // once it has committed.
+      registerSubmissionInbox(nextly, resolvedConfig, {
+        forms: formsSlug,
+        submissions: submissionSlug,
+      });
 
       // Inject a real submissionCount into form reads (spam excluded — the
       // number answers "how many people submitted", not "how many bots").
@@ -1036,7 +1054,9 @@ export function formBuilder(
   });
 
   return {
-    plugin,
+    // Its `.rename()` also re-addresses the Inbox kind to the renamed
+    // submissions collection; see `notices/submission-inbox`.
+    plugin: withRenamedInboxKind(plugin, resolvedConfig),
     collections: [
       formsCol,
       submissionsCol,

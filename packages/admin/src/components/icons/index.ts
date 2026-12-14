@@ -165,6 +165,7 @@ export {
   SeparatorHorizontal, // Rich text editor: horizontal rule
   Search,
   Send, // Collection Settings: icon picker
+  Server, // Settings › Environments: its place in the Settings panel
   Settings,
   Shield,
   ShieldAlert,

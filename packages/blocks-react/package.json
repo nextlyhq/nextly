@@ -73,7 +73,7 @@
     "@nextlyhq/blocks-engine": "workspace:*"
   },
   "peerDependencies": {
-    "next": "^16.4.1",
+    "next": "^16.5.1",
     "nextly": "workspace:*",
     "react": "^19.3.0"
   },

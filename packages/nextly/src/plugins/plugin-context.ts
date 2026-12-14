@@ -45,6 +45,17 @@ import {
   useRecipientDigester,
 } from "../domains/email/queued-send-changes";
 import { pluginKeyScope, scopedSender } from "../domains/email/send-claims";
+import type {
+  BulkSendDeclaration,
+  BulkSendDecision,
+} from "../domains/environments/bulk-sends/declare";
+import {
+  registerBulkSendKind,
+  registerHeldKind,
+  type BulkSendHandlers,
+  type HeldKindDeclaration,
+} from "../domains/environments/bulk-sends/registry";
+import type { DeclaringMeta } from "../domains/environments/bulk-sends/store";
 import type { SiteEnvironment } from "../domains/environments/environments";
 import { deployProductionAddresses } from "../domains/environments/production-addresses";
 import type { FieldGroupRegistryService } from "../domains/field-groups/services/field-group-registry-service";
@@ -873,6 +884,32 @@ export interface PluginSiteReading {
 }
 
 /**
+ * @experimental A plugin's bulk and scheduled sends (`ctx.site.bulkSends`): a
+ * send to many people, or one scheduled for later (a newsletter, a campaign),
+ * held unsent while the site is not production or is held, and listed in
+ * Settings › Environments until a person releases or discards it.
+ */
+export interface PluginBulkSends {
+  /**
+   * Declare what releasing and discarding this plugin's held sends of `kind`
+   * does, and what one is called. Call it when the plugin starts, before
+   * declaring a send of that kind. `release` sends it now through core's
+   * email (`ctx.services.email`), which follows the site's email rule; it
+   * must send, never declare the send again.
+   */
+  handle(kind: string, handlers: BulkSendHandlers): void;
+  /**
+   * Ask before a bulk or scheduled send. `{ held: false }`: the site is
+   * production and not held, so send it now. `{ held: true, id }`: it is
+   * held, and nothing is to be sent; a person's Release later calls the
+   * kind's `release`. Declaring the same `ref` again holds it once, and a
+   * send already held stays held, for a person to release, even once the
+   * site sends normally.
+   */
+  declare(send: BulkSendDeclaration): Promise<BulkSendDecision>;
+}
+
+/**
  * @experimental The read-only `site` view of the plugin context.
  */
 export interface PluginSiteView {
@@ -883,6 +920,15 @@ export interface PluginSiteView {
    * asking then decides it.
    */
   read(): Promise<PluginSiteReading>;
+  /** This plugin's bulk and scheduled sends, held outside production. */
+  readonly bulkSends: PluginBulkSends;
+  /**
+   * Declare a kind of outgoing side effect this plugin holds itself while the
+   * site is held (a search ping), so what waits counts it beside core's own:
+   * the held banner and Settings › Environments. The plugin keeps what it
+   * holds in its own package; `count` answers how many wait now.
+   */
+  declareHeld(kind: string, held: HeldKindDeclaration): void;
   /**
    * The site's production addresses, the origins its real visitors use, as
    * the deploy names them in `NEXTLY_PRODUCTION_ADDRESSES`: http(s) origins,
@@ -2510,6 +2556,42 @@ function fieldsBySlug<R extends { slug: string }, F>(
   return new Map(records.map(record => [record.slug, fieldsOf(record)]));
 }
 
+/** The owner core's own declarations are kept under, in a context with no plugin. */
+const CORE_SENDS_OWNER = "nextly";
+
+/** The longest name a kind of held send or side effect may have. */
+const MAX_HELD_KIND = 64;
+
+/** `words`, checked: what a held kind is called, one and many, each with text in it. */
+function heldWordsOf(words: unknown, what: string): void {
+  const ok =
+    typeof words === "object" &&
+    words !== null &&
+    ["one", "other"].every(key => {
+      const value = (words as Record<string, unknown>)[key];
+      return typeof value === "string" && value.trim() !== "";
+    });
+  if (!ok) {
+    throw NextlyError.invalidInput({
+      message: `${what} needs \`words\`: what one is called and what many are, such as { one: "newsletter", other: "newsletters" }.`,
+    });
+  }
+}
+
+/** `kind`, checked: a name with text in it, of at most 64 characters. */
+function heldKindOf(kind: unknown, what: string): string {
+  if (
+    typeof kind !== "string" ||
+    kind.trim() === "" ||
+    kind.length > MAX_HELD_KIND
+  ) {
+    throw NextlyError.invalidInput({
+      message: `${what} needs a kind: a name of 1 to ${MAX_HELD_KIND} characters.`,
+    });
+  }
+  return kind.trim();
+}
+
 /**
  * The context's `site` view: the environment service's answer, narrowed to
  * what a plugin reads and frozen, so a plugin can neither set the environment
@@ -2519,8 +2601,23 @@ function fieldsBySlug<R extends { slug: string }, F>(
  * are the deploy's, read from the process at each ask, as the plugins read
  * them before core held them: they need no database, and a test that names
  * them after the start is answered with them.
+ *
+ * What the plugin declares about the sends it holds is kept under its name
+ * (`owner`), and taken back before the plugin starts again, as its hooks are.
  */
-function pluginSiteView(): PluginSiteView {
+function pluginSiteView(
+  pluginName: string | undefined,
+  /**
+   * The registration's own `nextly_meta`, where held sends are kept: an older
+   * registration's callback, run after a reload, keeps to its own database.
+   */
+  heldSendStore: () => DeclaringMeta
+): PluginSiteView {
+  const owner = pluginName ?? CORE_SENDS_OWNER;
+  /** Take a registration back when the plugin starts again. */
+  const tracked = (undo: () => void): void => {
+    if (pluginName !== undefined) recordPluginSubscription(pluginName, undo);
+  };
   return Object.freeze({
     async read(): Promise<PluginSiteReading> {
       const { currentSiteEnvironment } = await import(
@@ -2531,6 +2628,51 @@ function pluginSiteView(): PluginSiteView {
         environment: state.environment,
         held: state.held,
       });
+    },
+    bulkSends: Object.freeze({
+      handle(kind: string, handlers: BulkSendHandlers): void {
+        const name = heldKindOf(kind, "ctx.site.bulkSends.handle");
+        heldWordsOf(handlers?.words, "ctx.site.bulkSends.handle");
+        // Checked by kind, not called: a plugin written without types can
+        // hand anything here.
+        if (
+          typeof handlers.release !== "function" ||
+          !["function", "undefined"].includes(typeof handlers.discard)
+        ) {
+          throw NextlyError.invalidInput({
+            message:
+              "ctx.site.bulkSends.handle needs `release`, a function that sends one now, and an optional `discard`.",
+          });
+        }
+        tracked(registerBulkSendKind(owner, name, handlers));
+      },
+      async declare(send: BulkSendDeclaration): Promise<BulkSendDecision> {
+        // Loaded on the first declaration, as the environment service is.
+        const { declareBulkSend, siteSendsNow } = await import(
+          "../domains/environments/bulk-sends/declare"
+        );
+        return declareBulkSend(
+          {
+            meta: heldSendStore(),
+            // Whether the site sends now, as `read()` answers its environment.
+            sendsNow: siteSendsNow,
+            now: () => new Date(),
+          },
+          owner,
+          send
+        );
+      },
+    }),
+    declareHeld(kind: string, held: HeldKindDeclaration): void {
+      const name = heldKindOf(kind, "ctx.site.declareHeld");
+      heldWordsOf(held?.words, "ctx.site.declareHeld");
+      if (typeof held.count !== "function") {
+        throw NextlyError.invalidInput({
+          message:
+            "ctx.site.declareHeld needs `count`, a function answering how many wait now.",
+        });
+      }
+      tracked(registerHeldKind(owner, name, held));
     },
     get productionAddresses(): readonly string[] {
       return deployProductionAddresses();
@@ -3393,7 +3535,7 @@ export function createPluginContext(
     // The site's environment and held state, read-only. A plain frozen object,
     // as it holds no per-request state; the environment service keeps the one
     // answer.
-    site: pluginSiteView(),
+    site: pluginSiteView(pluginName, () => getServiceFn("metaService")),
     webhooks: createPluginWebhooks(
       owner,
       () => asSecretsAdapter(getServiceFn("adapter")),

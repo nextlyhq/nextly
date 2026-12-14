@@ -3,6 +3,7 @@
 import { Fragment } from "react";
 import type React from "react";
 
+import { useDocumentHistory } from "@admin/components/features/versions/document-history-context";
 import { PluginSlot } from "@admin/components/shared/plugin-slot";
 import { containedContributionEvents } from "@admin/components/shared/target-slot/IsolatedContribution";
 import { PlaceContributionFallback } from "@admin/components/shared/target-slot/PlaceContributionFallback";
@@ -413,6 +414,10 @@ export function PanelSectionsAboveForm({
   placedSectionProps?: SidebarSectionProps | DocumentPanelSectionProps;
   className?: string;
 }): React.ReactElement | null {
+  // A past version leads with its changes; nothing of the live document sits
+  // above them.
+  const { viewing } = useDocumentHistory();
+  if (viewing !== null) return null;
   if (sections.length === 0 || placedSectionProps === undefined) return null;
   return (
     <div
