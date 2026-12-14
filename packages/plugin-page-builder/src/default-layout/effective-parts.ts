@@ -14,6 +14,7 @@
  * @module default-layout/effective-parts
  */
 import {
+  layoutRelationId,
   PAGE_PARTS,
   pagePartChoices,
   regionsOf,
@@ -29,6 +30,8 @@ import {
   type StoredSiteParts,
 } from "@nextlyhq/blocks-engine";
 
+import { chunked, ID_BATCH_SIZE } from "../id-batches";
+
 import { PAGE_PART_NONE_FIELDS } from "./part-fields";
 import {
   readLayoutSettings,
@@ -37,12 +40,20 @@ import {
   type DefaultLayoutSlugs,
 } from "./store";
 
-/** The RESOLVED slugs these reads use; a host may rename any of them. */
+/**
+ * The RESOLVED slugs these reads use; a host may rename any of them.
+ *
+ * @experimental As {@link effectivePartsFor}.
+ */
 export interface PartsSlugs extends DefaultLayoutSlugs {
   readonly components: string;
 }
 
-/** What the helper reads through. */
+/**
+ * What the helper reads through.
+ *
+ * @experimental As {@link effectivePartsFor}.
+ */
 export interface EffectivePartsDeps {
   readonly nextly: Pick<DefaultLayoutDirectApi, "find" | "findSingle">;
   readonly slugs: PartsSlugs;
@@ -51,39 +62,22 @@ export interface EffectivePartsDeps {
 /**
  * A stored page as read: each part's component an id or a populated row, and
  * the set it may still name.
+ *
+ * @experimental As {@link effectivePartsFor}.
  */
 export type StoredPage = Readonly<Record<string, unknown>>;
 
-/** What a stored page says about each part, read off the row. */
+/**
+ * What a stored page says about each part, read off the row with the id
+ * reader the page route uses, so a blank id means no choice to both.
+ */
 export function storedPagePartsOf(page: StoredPage): StoredPageParts {
   return {
-    header: relationId(page.header),
+    header: layoutRelationId(page.header),
     noHeader: page[PAGE_PART_NONE_FIELDS.header] === true,
-    footer: relationId(page.footer),
+    footer: layoutRelationId(page.footer),
     noFooter: page[PAGE_PART_NONE_FIELDS.footer] === true,
   };
-}
-
-/** Whether the page chose `part` itself: None, or a component it names. */
-function pageChose(parts: StoredPageParts, part: PagePart): boolean {
-  return part === "header"
-    ? parts.noHeader === true || parts.header != null
-    : parts.noFooter === true || parts.footer != null;
-}
-
-/**
- * Whether `part` is None for this page whatever the site says: the page's
- * own None, or the old switch that leaves out both parts.
- */
-function pageChoseNone(
-  parts: StoredPageParts,
-  part: PagePart,
-  switchedOff: boolean
-): boolean {
-  return (
-    switchedOff ||
-    (part === "header" ? parts.noHeader === true : parts.noFooter === true)
-  );
 }
 
 /** Whether the site chose its default for `part` itself. */
@@ -115,22 +109,29 @@ export async function effectivePartsFor(
 
   const pageSetId = relationId(page.layout);
   const switchedOff = page.noHeaderFooter === true;
+  // What the page answers before any set is read, asked of the same rule: a
+  // part the page names a component for beats the old switch, and a part
+  // left to the page's set reads as "default" until that set is read.
+  const early = pagePartChoices(
+    stored,
+    switchedOff ? { switchedOff: true } : null
+  );
   const wanted = new Set<string>();
   if (
     !switchedOff &&
     pageSetId !== null &&
-    PAGE_PARTS.some(part => !pageChose(stored, part))
+    PAGE_PARTS.some(part => early[part].kind === "default")
   ) {
     wanted.add(pageSetId);
   }
-  // The site's default set only answers a part the page may leave to the
-  // site and the site did not choose on its own.
+  // The site's default set only answers a part that may reach the site's
+  // default (one not None for this page) and that the site did not choose on
+  // its own. A component the page names may be unpublished, and then falls
+  // back to that default too.
   if (
     settings.defaultLayout !== null &&
     PAGE_PARTS.some(
-      part =>
-        !pageChoseNone(stored, part, switchedOff) &&
-        !siteChose(settings.parts, part)
+      part => early[part].kind !== "none" && !siteChose(settings.parts, part)
     )
   ) {
     wanted.add(settings.defaultLayout);
@@ -193,19 +194,22 @@ async function publishedSetRegions(
   ids: readonly string[]
 ): Promise<ReadonlyMap<string, readonly LayoutRegion[]>> {
   const found = new Map<string, readonly LayoutRegion[]>();
-  if (ids.length === 0) return found;
-  const rows = await nextly.find({
-    collection,
-    where: { id: { in: [...ids].sort() } },
-    status: "published",
-    limit: ids.length,
-    depth: 0,
-    select: { id: true, areas: true },
-    overrideAccess: true,
-  });
-  for (const row of rows.items) {
-    const id = relationId(row);
-    if (id !== null && ids.includes(id)) found.set(id, regionsOf(row));
+  // In batches: a collection query is clamped to its page size and returns a
+  // subset silently, so one read of many ids would drop some.
+  for (const batch of chunked([...ids].sort(), ID_BATCH_SIZE)) {
+    const rows = await nextly.find({
+      collection,
+      where: { id: { in: batch } },
+      status: "published",
+      limit: batch.length,
+      depth: 0,
+      select: { id: true, areas: true },
+      overrideAccess: true,
+    });
+    for (const row of rows.items) {
+      const id = relationId(row);
+      if (id !== null && batch.includes(id)) found.set(id, regionsOf(row));
+    }
   }
   return found;
 }
@@ -220,19 +224,23 @@ export async function publishedComponentIds(
   ids: readonly string[]
 ): Promise<ReadonlySet<string>> {
   const published = new Set<string>();
-  if (ids.length === 0) return published;
-  const rows = await nextly.find({
-    collection,
-    where: { id: { in: [...ids] } },
-    status: "published",
-    limit: ids.length,
-    depth: 0,
-    select: { id: true },
-    overrideAccess: true,
-  });
-  for (const row of rows.items) {
-    const id = relationId(row);
-    if (id !== null) published.add(id);
+  // In batches: a collection query is clamped to its page size and returns a
+  // subset silently, and a page-reach count can ask about more components
+  // than one page holds; a published one left out would read as unpublished.
+  for (const batch of chunked([...ids], ID_BATCH_SIZE)) {
+    const rows = await nextly.find({
+      collection,
+      where: { id: { in: batch } },
+      status: "published",
+      limit: batch.length,
+      depth: 0,
+      select: { id: true },
+      overrideAccess: true,
+    });
+    for (const row of rows.items) {
+      const id = relationId(row);
+      if (id !== null) published.add(id);
+    }
   }
   return published;
 }

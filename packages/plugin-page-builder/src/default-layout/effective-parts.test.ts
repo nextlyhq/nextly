@@ -1,12 +1,11 @@
 /**
  * Which header and which footer a stored page draws, read from the site: the
- * page's own choice per part, the site's default per part, and, until the
- * header & footer sets are carried over, the set a page or the site still
- * names. It reads and never writes.
+ * page's own choice per part, the site's default per part, and the header &
+ * footer set a page or the site still names. It reads and never writes.
  */
 import { describe, expect, it } from "vitest";
 
-import { effectivePartsFor } from "./effective-parts";
+import { effectivePartsFor, publishedComponentIds } from "./effective-parts";
 import type { DefaultLayoutDirectApi } from "./store";
 
 interface SetRow {
@@ -180,7 +179,7 @@ describe("effectivePartsFor", () => {
     });
   });
 
-  describe("before the header & footer sets are carried over", () => {
+  describe("while a page or the site still names a header & footer set", () => {
     it("draws the default set's parts for a page that names nothing", async () => {
       const { nextly } = siteReading({
         settings: { defaultLayout: "main" },
@@ -286,6 +285,32 @@ describe("effectivePartsFor", () => {
       expect(reads.some(read => read.startsWith("layouts:"))).toBe(false);
     });
 
+    it("falls back to the default set's header for a page whose own header is a draft while the old switch is on", async () => {
+      // The page names a header, which beats the switch for that part; while
+      // it is a draft the page draws the site's header, here the default
+      // set's, as the route draws it. The footer stays off with the switch.
+      const { nextly } = siteReading({
+        settings: { defaultLayout: "main" },
+        sets: [MAIN_SET],
+        published: LIVE,
+      });
+      expect(
+        await effectivePartsFor(
+          { noHeaderFooter: true, header: "draft-header" },
+          { nextly, slugs }
+        )
+      ).toEqual({
+        header: {
+          kind: "component",
+          id: "main-header",
+          source: "default",
+          set: "main",
+          fellBackFrom: "draft-header",
+        },
+        footer: { kind: "none", reason: "chose-none" },
+      });
+    });
+
     it("says no default is set where the default set is not published", async () => {
       const { nextly } = siteReading({
         settings: { defaultLayout: "main" },
@@ -337,5 +362,32 @@ describe("effectivePartsFor", () => {
       "settings",
       "components:main-footer,main-header,promo-header",
     ]);
+  });
+});
+
+describe("publishedComponentIds", () => {
+  it("finds every published component when asked about more than one query returns", async () => {
+    // The collection query clamps its page size, as the store does, and
+    // returns the first rows silently: a published component past the clamp
+    // must still be found.
+    const ids = Array.from(
+      { length: 600 },
+      (_, n) => `c${String(n).padStart(3, "0")}`
+    );
+    const nextly = {
+      find: async ({
+        where,
+        limit,
+      }: {
+        where: { id: { in: string[] } };
+        limit: number;
+      }) => ({
+        items: where.id.in.slice(0, Math.min(limit, 500)).map(id => ({ id })),
+        meta: { hasNext: false },
+      }),
+    } as unknown as DefaultLayoutDirectApi;
+    const published = await publishedComponentIds(nextly, "components", ids);
+    expect(published.size).toBe(600);
+    expect(published.has("c599")).toBe(true);
   });
 });
