@@ -189,8 +189,9 @@ test.describe("adding a block from Add", () => {
       .poll(async () => (await structure(page)).at(-1))
       .toBe(`${HERO}>${added}`);
     const list = await block(page, added);
-    // Wholly in view, not merely touching the canvas's edge.
-    await expect(list).toBeInViewport({ ratio: 1 });
+    // Wholly in view, not merely touching the canvas's edge (short of 1 by
+    // the frame's subpixel scale, which measures 0.99999 for a whole block).
+    await expect(list).toBeInViewport({ ratio: 0.99 });
     await expect(list).toHaveAttribute("data-nx-just-added", /^(fade|still)$/);
     await expect(shownTab(page)).toHaveText("Content");
     // Brief: the outline is taken off again.
