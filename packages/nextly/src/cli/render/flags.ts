@@ -29,7 +29,7 @@ export type FlaggedOperation = Pick<
   OperationDefinition,
   "command" | "dryRun" | "long" | "printsSecret" | "content"
 > &
-  Partial<Pick<OperationDefinition, "input">>;
+  Partial<Pick<OperationDefinition, "input" | "positional">>;
 
 /** The help line each flag carries on every command that takes it. */
 export const FLAG_HELP = Object.freeze({
