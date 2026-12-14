@@ -100,6 +100,8 @@ export const SEO_SETTINGS_LABELS: Record<
   indexNowLast: "runtime",
   indexNowKeyCheck: "runtime",
   indexNowKeyCheckUntil: "runtime",
+  // The addresses noted while this site was held, still to be told.
+  indexNowWaiting: "runtime",
   searchConsoleFailed: "runtime",
   searchConsoleReport: "runtime",
   importedAt: "runtime",
