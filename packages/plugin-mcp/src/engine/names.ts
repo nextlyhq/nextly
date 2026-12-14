@@ -121,7 +121,7 @@ function frozenRows(rows: readonly ToolTableRow[]): readonly ToolTableRow[] {
  * The tools release one serves, and the one name reserved for a tool that
  * comes later (`get_approval_status`). No operation exists for any of them
  * yet; each row gains its operation's ID with that operation. Frozen, list and
- * rows: the package exports it, and `readonly` is a promise to the type
+ * rows: the engine exports it, and `readonly` is a promise to the type
  * checker only, so a door could otherwise add a row or fill one in and serve
  * a tool this table doesn't name.
  */

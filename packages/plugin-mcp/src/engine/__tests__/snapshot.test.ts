@@ -2,9 +2,9 @@
  * The fixture door's tool list against its checked-in snapshot: any change to
  * a name, title, description, hint or schema fails here until the snapshot is
  * updated in the same change. A real door's snapshot sits in
- * `src/__snapshots__/` and is checked the same way.
+ * `src/engine/__snapshots__/` and is checked the same way.
  *
- * To accept a change: `UPDATE_TOOL_SNAPSHOTS=1 pnpm --filter @nextlyhq/mcp test`.
+ * To accept a change: `UPDATE_TOOL_SNAPSHOTS=1 pnpm --filter @nextlyhq/plugin-mcp test`.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -34,7 +34,7 @@ describe("the tool-list snapshot", () => {
     // file never count as a change; every value still must match.
     expect(
       JSON.parse(built),
-      "The tool list changed. Review the difference, then accept it with UPDATE_TOOL_SNAPSHOTS=1 pnpm --filter @nextlyhq/mcp test"
+      "The tool list changed. Review the difference, then accept it with UPDATE_TOOL_SNAPSHOTS=1 pnpm --filter @nextlyhq/plugin-mcp test"
     ).toEqual(JSON.parse(readFileSync(SNAPSHOT, "utf8")));
   });
 
