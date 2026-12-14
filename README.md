@@ -51,7 +51,7 @@ Developers define the content model in TypeScript, or build it in the admin with
 - **Connect it to the rest of your stack.** Webhooks with signing secrets and retries, background jobs, and dashboard widgets in the admin.
 - **Extend it.** A plugin SDK covering schema, services, routes, admin UI and permissions. The Visual Page Builder is itself a plugin.
 - **Typed from your config.** `nextly generate:types` writes types for the collections, singles and field groups in your config. Those made in the Visual Schema Builder get none.
-- **Your database, your storage.** PostgreSQL, MySQL, or SQLite. Local disk by default; S3 (and R2, MinIO), Vercel Blob, or UploadThing for production.
+- **Your database, your storage.** PostgreSQL, MySQL, or SQLite. Local disk by default; Amazon S3 and S3-compatible services (Cloudflare R2, DigitalOcean Spaces, Supabase Storage, self-hosted servers), Vercel Blob, or UploadThing for production.
 - **Self-hosted, MIT-licensed.** Your stack, your data, no vendor lock-in.
 
 ## Quickstart
@@ -134,7 +134,7 @@ Set `DATABASE_URL` (and `DB_DIALECT`) in your `.env`; Nextly picks the dialect a
 
 | Package                           | Description                |
 | --------------------------------- | -------------------------- |
-| **@nextlyhq/storage-s3**          | Amazon S3 (also R2, MinIO) |
+| **@nextlyhq/storage-s3**          | Amazon S3 or S3-compatible |
 | **@nextlyhq/storage-vercel-blob** | Vercel Blob storage        |
 | **@nextlyhq/storage-uploadthing** | UploadThing storage        |
 
@@ -165,7 +165,7 @@ Nextly has a plugin SDK, in alpha: pin exact versions. The Visual Page Builder i
 
 | Tool       | Minimum                                                                                                        |
 | ---------- | -------------------------------------------------------------------------------------------------------------- |
-| Node.js    | 22.12+ or 24+ (not 23; Node 24 LTS recommended)                                                                |
+| Node.js    | `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0` (not 23 or 25; Node 24 LTS recommended)                                 |
 | pnpm       | 9+ recommended; npm, yarn, and bun also supported                                                              |
 | Next.js    | [Supported versions](https://nextlyhq.com/docs/getting-started/installation#requirements), App Router required |
 | React      | [Supported versions](https://nextlyhq.com/docs/getting-started/installation#requirements)                      |

@@ -39,7 +39,7 @@ import {
   variableTip,
 } from "../../panels/design/variable-choice";
 import { contrastWords } from "../../panels/design/variable-contrast";
-import { BuilderPopoverContent } from "../../popups/builder-popover";
+import { BlockPopoverContent } from "../../popups/block-popover";
 import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import { useLiveGesture } from "../../shared/live-gesture";
 import type { PreferenceStore } from "../../shell-state";
@@ -679,7 +679,7 @@ function ColourPicker({
         described={described}
         invalid={invalid}
       />
-      <BuilderPopoverContent
+      <BlockPopoverContent
         align="end"
         className="nx-style-inspector__picker"
         // Off here as well as on the tab: the picker is drawn outside the tab,
@@ -728,7 +728,7 @@ function ColourPicker({
           fallback={PICKER_FALLBACK}
           onColour={onColour}
         />
-      </BuilderPopoverContent>
+      </BlockPopoverContent>
     </Popover>
   );
 }

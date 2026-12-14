@@ -12,6 +12,7 @@ import {
   getReleaseManifest,
   readFirstPublishAcknowledgements,
 } from "./lib.mjs";
+import { checkCommand as checkPluginCatalogue } from "../build-plugin-catalogue.mjs";
 import { skillsVersionMismatches } from "./skills-version.mjs";
 import { stampWiringProblems } from "./stamp-usage-build.mjs";
 
@@ -29,6 +30,26 @@ function reportUnstampedPublishes(manifest) {
   for (const { name, reason } of unstamped) {
     console.error(`  ${name}: ${reason}`);
   }
+  return true;
+}
+
+/**
+ * Whether the plugin catalogue blocks the release, printing why when it does.
+ * `nextly` ships the catalogue of its own plugins, and the CLI and the admin
+ * trust it to describe them; a catalogue that differs from the plugins'
+ * package.json files (a hand edit, or a declaration changed without a
+ * rebuild) would ship a description of plugins this release does not have.
+ * The check's own report is printed, so CI and the release say the same.
+ */
+function pluginCatalogueBlocks() {
+  const report = [];
+  const exit = checkPluginCatalogue(undefined, {
+    log: () => {},
+    error: line => report.push(line),
+  });
+  if (exit === 0) return false;
+  console.error("\nBlocked: the plugin catalogue does not match its packages");
+  for (const line of report) console.error(`  ${line}`);
   return true;
 }
 
@@ -66,8 +87,12 @@ async function main() {
     console.log(`  never published:      ${bootstrapNeeded.length}`);
   }
 
-  // Printed first among the refusals; the others below add to it.
-  let blocked = reportUnstampedPublishes(manifest);
+  // The plugin catalogue and the usage-data stamp are checked first, both
+  // always, so each prints its own report; each check below can only add.
+  let blocked = [
+    pluginCatalogueBlocks(),
+    reportUnstampedPublishes(manifest),
+  ].includes(true);
 
   if (metadataErrors.length > 0) {
     blocked = true;

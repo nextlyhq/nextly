@@ -1673,8 +1673,9 @@ async function generatePluginPackageJson(
     // Only the built library ships. The dev/ playground is never published.
     files: ["dist"],
     keywords: ["nextly", "nextly-plugin"],
-    // The Node its build and test tools both run on, so a plugin never
-    // promises one its own `build` or `test` script refuses.
+    // The Node its build and test tools and the Nextly packages it installs
+    // all run on, so a plugin never promises one its own `build` or `test`
+    // script refuses or its install warns about.
     engines: { node: PLUGIN_NODE_ENGINES },
     scripts: {
       build: "tsdown",

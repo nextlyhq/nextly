@@ -12,13 +12,13 @@ import {
 } from "./check-tool-snapshot-changeset.mjs";
 
 const SCRIPT = resolve(dirname(fileURLToPath(import.meta.url)), "check-tool-snapshot-changeset.mjs");
-const SNAPSHOT = "packages/mcp/src/__snapshots__/chat.json";
-const COVERING = '---\n"nextly": patch\n"@nextlyhq/mcp": patch\n---\n\nRenamed a tool.\n';
+const SNAPSHOT = "packages/plugin-mcp/src/engine/__snapshots__/chat.json";
+const COVERING = '---\n"nextly": patch\n"@nextlyhq/plugin-mcp": patch\n---\n\nRenamed a tool.\n';
 const OTHER = '---\n"nextly": patch\n---\n\nSomething else.\n';
 
 describe("which changes need a changeset", () => {
   it("needs none when no snapshot changed", () => {
-    expect(snapshotChangesetProblem([{ status: "M", paths: ["packages/mcp/src/names.ts"] }], () => "")).toBeUndefined();
+    expect(snapshotChangesetProblem([{ status: "M", paths: ["packages/plugin-mcp/src/engine/names.ts"] }], () => "")).toBeUndefined();
   });
 
   it.each(["A", "M", "D"])("refuses a snapshot change (%s) with no changeset, naming the file", status => {
@@ -27,7 +27,7 @@ describe("which changes need a changeset", () => {
 
   it("refuses a snapshot renamed away with no changeset", () => {
     const problem = snapshotChangesetProblem(
-      [{ status: "R", paths: [SNAPSHOT, "packages/mcp/src/old.json"] }],
+      [{ status: "R", paths: [SNAPSHOT, "packages/plugin-mcp/src/engine/old.json"] }],
       () => ""
     );
     expect(problem).toContain(SNAPSHOT);
@@ -63,8 +63,8 @@ describe("which changes need a changeset", () => {
   });
 
   it("reads the package names from the frontmatter only", () => {
-    expect(changesetPackages(COVERING)).toEqual(["nextly", "@nextlyhq/mcp"]);
-    expect(changesetPackages("No frontmatter. \"@nextlyhq/mcp\": patch")).toEqual([]);
+    expect(changesetPackages(COVERING)).toEqual(["nextly", "@nextlyhq/plugin-mcp"]);
+    expect(changesetPackages("No frontmatter. \"@nextlyhq/plugin-mcp\": patch")).toEqual([]);
   });
 });
 
@@ -113,7 +113,7 @@ describe("the check run on a repository", () => {
   });
 
   it("fails on a snapshot whose name git would quote", () => {
-    const result = run(repository({ 'packages/mcp/src/__snapshots__/we"ird\tname.json': '{"tools":[]}\n' }));
+    const result = run(repository({ 'packages/plugin-mcp/src/engine/__snapshots__/we"ird\tname.json': '{"tools":[]}\n' }));
     expect(result.code).toBe(1);
     expect(result.out).toContain('we"ird');
   });
