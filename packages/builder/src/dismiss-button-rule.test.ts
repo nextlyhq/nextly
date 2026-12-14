@@ -8,12 +8,17 @@
  * Read from the AST: in each element, the buttons among its children (through
  * fragments and `cond ? <Button /> : null`), and of those, the ones that back
  * out, by their words ("Cancel", "Keep", "Keep it", "Keep editing", or a
- * glossary's `.cancel` or `.keep`) or by being an `AlertDialogCancel`. A row
- * with a backing-out button and an acting one must draw the first as
- * `variant="outline"` and give both the same size.
+ * glossary's `.cancel` or `.keep`, an icon beside them allowed) or by being
+ * an `AlertDialogCancel`, or a component in the same file that draws one. A
+ * row with a backing-out button and an acting one must draw the first as
+ * `variant="outline"`, at the acting one's height: the height the shared
+ * button's size gives it, unless a written class sets another (`h-…`, or
+ * `h-auto` with `min-h-…`, or the Design panel's editor class).
  *
- * ⚠️ Bounded: it compares the buttons of one row, as written. A size set by a
- * computed `className`, or a row split across components, walks past it.
+ * ⚠️ Bounded: it compares the buttons of one row, as written. A size or class
+ * that is computed is reported rather than guessed, a back-out word chosen by
+ * a condition is not read, and a wrapper component drawn in another file is
+ * not followed.
  *
  * @module dismiss-button-rule.test
  */
@@ -26,6 +31,7 @@ import {
   parseSource,
   walk,
 } from "@nextlyhq/module-specifiers/parse-source";
+import { buttonVariants } from "@nextlyhq/ui";
 import type { Node as AstNode } from "oxc-parser";
 import { describe, expect, it } from "vitest";
 
@@ -44,13 +50,22 @@ const BACK_OUT = /^(?:Cancel|Keep|Keep it|Keep editing)$/;
 /** A glossary entry spelling those words: `WORDS.cancel`, `WORDS.keep`. */
 const BACK_OUT_ENTRY = new Set(["cancel", "keep"]);
 
+/**
+ * The Design panel's editor buttons are drawn at this height by
+ * `styles/variables.css` (`.nx-vars-editor .nx-vars-editor__button`).
+ */
+const EDITOR_BUTTON_CLASS = "nx-vars-editor__button";
+const EDITOR_BUTTON_HEIGHT = "1.75rem";
+
 /** One shared button in a row, as its source draws it. */
 interface Drawn {
   readonly line: number;
   readonly backsOut: boolean;
   /** Its variant, `default` when unset, `?` when computed. */
   readonly variant: string;
-  /** What decides its height: its size and any class that sets one. */
+  /** Its size's name, `md` when unset, `?` when computed. */
+  readonly size: string;
+  /** The height it is drawn at, `?` where the source computes it. */
   readonly height: string;
 }
 
@@ -78,14 +93,77 @@ function attribute(node: AstNode, name: string): string | undefined {
   return undefined;
 }
 
+/**
+ * The classes written in a `className`: its words, a template's fixed parts,
+ * and the words of each argument of a call (`cn(…)`). A named constant
+ * (`DESTRUCTIVE_CONFIRM_CLASS`) is read as no class, since it is a colour or
+ * a shape the file shares, never a height here; a choice between two is
+ * `?`, which can't be compared.
+ */
+function classesIn(node: AstNode): string {
+  const literal = literalText(node);
+  if (literal !== null) return literal;
+  if (node.type === "TemplateLiteral") {
+    const parts = node.expressions.map(classesIn);
+    if (parts.includes("?")) return "?";
+    return [...node.quasis.map(each => each.value.cooked ?? ""), ...parts].join(
+      " "
+    );
+  }
+  if (node.type === "Identifier" || node.type === "MemberExpression") return "";
+  if (node.type === "CallExpression") {
+    const parts = node.arguments.map(each => classesIn(each as AstNode));
+    return parts.includes("?") ? "?" : parts.join(" ");
+  }
+  return "?";
+}
+
+/** A button's `className`, as {@link classesIn} reads it; `undefined` unset. */
+function classNameOf(node: AstNode): string | undefined {
+  if (node.type !== "JSXElement") return undefined;
+  for (const each of node.openingElement.attributes) {
+    if (each.type !== "JSXAttribute") continue;
+    if (each.name.type !== "JSXIdentifier" || each.name.name !== "className") {
+      continue;
+    }
+    const value = each.value;
+    if (value === null) return "";
+    return value.type === "JSXExpressionContainer"
+      ? classesIn(value.expression as AstNode)
+      : (literalText(value) ?? "?");
+  }
+  return undefined;
+}
+
+/**
+ * The components a file defines that draw a dialog's Cancel and nothing
+ * else (`function SafeButton() { return <AlertDialogCancel …/> }`), so a
+ * row of them is read as a row of that Cancel.
+ */
+function cancelWrappers(program: AstNode): Set<string> {
+  const found = new Set<string>();
+  walk(program, (node: AstNode) => {
+    if (node.type !== "FunctionDeclaration" || node.id === null) return;
+    const body = node.body?.body ?? [];
+    const last = body[body.length - 1];
+    if (last?.type !== "ReturnStatement" || last.argument === null) return;
+    let drawn: AstNode = last.argument;
+    while (drawn.type === "ParenthesizedExpression") drawn = drawn.expression;
+    if (tagOf(drawn) === "AlertDialogCancel") found.add(node.id.name);
+  });
+  return found;
+}
+
 /** Whether a button's own children are words that back out. */
 function backsOut(node: AstNode): boolean {
   if (node.type !== "JSXElement") return false;
-  if (tagOf(node) === "AlertDialogCancel") return true;
   let text = "";
   for (const child of node.children) {
     if (child.type === "JSXText") {
       text += child.value;
+    } else if (child.type === "JSXElement") {
+      // An icon beside the words draws no words of its own.
+      continue;
     } else if (child.type === "JSXExpressionContainer") {
       const expression = child.expression as AstNode;
       const literal = literalText(expression);
@@ -108,38 +186,73 @@ function backsOut(node: AstNode): boolean {
   return BACK_OUT.test(text.replace(/\s+/g, " ").trim());
 }
 
+/** The value inside a Tailwind height class's brackets, or its scale step. */
+function classValue(name: string): string {
+  return name.startsWith("[") && name.endsWith("]") ? name.slice(1, -1) : name;
+}
+
+/** The sizes the shared button takes, as its own variants name them. */
+type ButtonSize = NonNullable<
+  NonNullable<Parameters<typeof buttonVariants>[0]>["size"]
+>;
+
 /**
- * What a shared button's height comes from. The size, with the shared
- * `default` and an unset size both at the control's own height (`md`); an
- * `AlertDialog*` button takes the shared button's default size; and the
- * Design panel's editor class, which sets a height of its own.
+ * The height the shared button's size draws, read from the button itself. A
+ * size it doesn't know gives no height class, and is named instead.
  */
-function heightOf(node: AstNode): string {
-  const tag = tagOf(node);
-  const size = tag === "Button" ? (attribute(node, "size") ?? "md") : "md";
-  const plain = size === "default" ? "md" : size;
-  const className = attribute(node, "className") ?? "";
-  return className.split(/\s+/).includes("nx-vars-editor__button")
-    ? `${plain} + nx-vars-editor__button`
-    : plain;
+function sizeHeight(size: string): string {
+  const classes = buttonVariants({ size: size as ButtonSize }).split(/\s+/);
+  const height = classes.find(name => name.startsWith("h-"));
+  return height === undefined ? `size ${size}` : classValue(height.slice(2));
+}
+
+/**
+ * The height a shared button is drawn at: its size's, unless a class written
+ * on it sets another. A later class wins, as the button's class merge keeps
+ * the last one; the editor class wins over both, being two classes deep.
+ */
+function heightOf(size: string, className: string | undefined): string {
+  if (size === "?" || className === "?") return "?";
+  let fixed: string | undefined;
+  let auto = false;
+  let least: string | undefined;
+  for (const name of (className ?? "").split(/\s+/)) {
+    if (name === EDITOR_BUTTON_CLASS) return EDITOR_BUTTON_HEIGHT;
+    if (name === "h-auto") {
+      auto = true;
+      fixed = undefined;
+    } else if (name.startsWith("h-")) {
+      auto = false;
+      fixed = classValue(name.slice(2));
+    } else if (name.startsWith("min-h-")) {
+      least = classValue(name.slice(6));
+    }
+  }
+  if (fixed !== undefined) return fixed;
+  if (auto) return least ?? "auto";
+  return sizeHeight(size);
 }
 
 /** The shared buttons among some children, through fragments and choices. */
-function buttonsAmong(children: readonly AstNode[], into: AstNode[]): void {
+function buttonsAmong(
+  children: readonly AstNode[],
+  isButton: (tag: string) => boolean,
+  into: AstNode[]
+): void {
   for (const child of children) {
     if (child.type === "JSXElement") {
       const tag = tagOf(child);
-      if (tag !== null && BUTTONS.has(tag)) into.push(child);
+      if (tag !== null && isButton(tag)) into.push(child);
     } else if (child.type === "JSXFragment") {
-      buttonsAmong(child.children, into);
+      buttonsAmong(child.children, isButton, into);
     } else if (child.type === "JSXExpressionContainer") {
-      buttonsAmong([child.expression as AstNode], into);
+      buttonsAmong([child.expression as AstNode], isButton, into);
     } else if (child.type === "ConditionalExpression") {
-      buttonsAmong([child.consequent, child.alternate], into);
+      buttonsAmong([child.consequent, child.alternate], isButton, into);
     } else if (child.type === "LogicalExpression") {
-      buttonsAmong([child.right], into);
+      buttonsAmong([child.right], isButton, into);
     } else if (child.type === "ParenthesizedExpression") {
-      buttonsAmong([child.expression], into);
+      buttonsAmong([child.expression], isButton, into);
     }
   }
 }
@@ -149,29 +262,52 @@ function lineOf(text: string, node: AstNode): number {
   return text.slice(0, node.start).split("\n").length;
 }
 
+/** How a button in a row is drawn, a dialog's Cancel or a wrapper of one. */
+function drawnOf(text: string, button: AstNode, wrappers: Set<string>): Drawn {
+  const tag = tagOf(button) ?? "";
+  const line = lineOf(text, button);
+  if (tag === "AlertDialogCancel" || wrappers.has(tag)) {
+    // The dialog's own Cancel: the outline button at the default size.
+    return {
+      line,
+      backsOut: true,
+      variant: "outline",
+      size: "md",
+      height: heightOf(
+        "md",
+        wrappers.has(tag) ? undefined : classNameOf(button)
+      ),
+    };
+  }
+  const size = tag === "Button" ? (attribute(button, "size") ?? "md") : "md";
+  return {
+    line,
+    backsOut: backsOut(button),
+    variant: attribute(button, "variant") ?? "default",
+    size,
+    height: heightOf(size, classNameOf(button)),
+  };
+}
+
 /**
  * Every row in a source text whose backing-out button is not drawn as the
  * outline button at its acting neighbour's height, one line each.
  */
 export function mismatchedRows(text: string, file: string): string[] {
   const found: string[] = [];
-  walk(parseSource(text, file).program, (node: AstNode) => {
+  const program = parseSource(text, file).program;
+  const wrappers = cancelWrappers(program);
+  const isButton = (tag: string): boolean =>
+    BUTTONS.has(tag) || wrappers.has(tag);
+  walk(program, (node: AstNode) => {
     if (node.type !== "JSXElement" && node.type !== "JSXFragment") return;
     const buttons: AstNode[] = [];
-    buttonsAmong(node.children, buttons);
-    const row: Drawn[] = buttons.map(button => ({
-      line: lineOf(text, button),
-      backsOut: backsOut(button),
-      variant:
-        tagOf(button) === "AlertDialogCancel"
-          ? "outline"
-          : (attribute(button, "variant") ?? "default"),
-      height: heightOf(button),
-    }));
+    buttonsAmong(node.children, isButton, buttons);
+    const row = buttons.map(button => drawnOf(text, button, wrappers));
     const out = row.filter(each => each.backsOut);
     // Icon buttons sit in rows for other reasons; they are not the pair.
     const acting = row.filter(
-      each => !each.backsOut && !each.height.startsWith("icon")
+      each => !each.backsOut && !each.size.startsWith("icon")
     );
     if (out.length === 0 || acting.length === 0) return;
     for (const each of out) {
@@ -179,9 +315,13 @@ export function mismatchedRows(text: string, file: string): string[] {
         found.push(`${String(each.line)}: drawn ${each.variant}, not outline`);
       }
       for (const other of acting) {
-        if (other.height !== each.height) {
+        if (each.height === "?" || other.height === "?") {
           found.push(
-            `${String(each.line)}: at ${each.height}, beside ${other.height} (line ${String(other.line)})`
+            `${String(each.line)}: a computed size or class beside line ${String(other.line)}, so the heights can't be compared`
+          );
+        } else if (other.height !== each.height) {
+          found.push(
+            `${String(each.line)}: ${each.height} high, beside ${other.height} (line ${String(other.line)})`
           );
         }
       }
@@ -263,7 +403,9 @@ describe("a popup's Cancel matches its main button", () => {
       probe(
         '<div><Button variant="outline">{WORDS.cancel}</Button><Button size="sm">Add</Button></div>'
       )
-    ).toEqual(["1: at md, beside sm (line 1)"]);
+    ).toEqual([
+      "1: var(--nx-control-height) high, beside var(--nx-control-height-md) (line 1)",
+    ]);
     // "Keep it" beside a destructive button, inside a fragment and a choice.
     expect(
       probe(
@@ -275,13 +417,54 @@ describe("a popup's Cancel matches its main button", () => {
       probe(
         '<div><AlertDialogCancel>Cancel</AlertDialogCancel><Button size="sm">Go</Button></div>'
       )
-    ).toEqual(["1: at md, beside sm (line 1)"]);
+    ).toEqual([
+      "1: var(--nx-control-height) high, beside var(--nx-control-height-md) (line 1)",
+    ]);
     // One side carrying the editor's own height class.
     expect(
       probe(
         '<div><Button variant="outline" size="sm" className="nx-vars-editor__button">Keep</Button><Button size="sm">Go</Button></div>'
       )
-    ).toEqual(["1: at sm + nx-vars-editor__button, beside sm (line 1)"]);
+    ).toEqual(["1: 1.75rem high, beside var(--nx-control-height-md) (line 1)"]);
+    // A height class written on the main button, as a wrapping one takes.
+    expect(
+      probe(
+        '<div><AlertDialogCancel>Cancel</AlertDialogCancel><Button variant="destructive" className="h-auto min-h-9 py-2">Go</Button></div>'
+      )
+    ).toEqual(["1: var(--nx-control-height) high, beside 9 (line 1)"]);
+    expect(
+      probe(
+        '<div><Button variant="outline" className="h-8">Cancel</Button><Button>Go</Button></div>'
+      )
+    ).toEqual(["1: 8 high, beside var(--nx-control-height) (line 1)"]);
+    // A size the source computes can't be compared, so it is said.
+    expect(
+      probe(
+        '<div><Button variant="outline" size={a ? "sm" : "md"}>Cancel</Button><Button size={b ? "lg" : "sm"}>Go</Button></div>'
+      )
+    ).toEqual([
+      "1: a computed size or class beside line 1, so the heights can't be compared",
+    ]);
+    // An icon beside the words.
+    expect(
+      probe(
+        '<div><Button variant="ghost" size="sm"><X aria-hidden="true" />Cancel</Button><Button size="sm">Go</Button></div>'
+      )
+    ).toEqual(["1: drawn ghost, not outline"]);
+    // A component of the file that draws the dialog's Cancel.
+    expect(
+      mismatchedRows(
+        [
+          "function SafeButton({ label }) {",
+          "  return <AlertDialogCancel>{label}</AlertDialogCancel>;",
+          "}",
+          'const x = (<><SafeButton label="Cancel" /><Button size="sm">Go</Button></>);',
+        ].join("\n"),
+        "probe.tsx"
+      )
+    ).toEqual([
+      "4: var(--nx-control-height) high, beside var(--nx-control-height-md) (line 4)",
+    ]);
   });
 
   it("passes a matching pair, and leaves rows with no Cancel alone", () => {
@@ -303,6 +486,12 @@ describe("a popup's Cancel matches its main button", () => {
     expect(
       probe(
         '<div><Button size="sm">Add links</Button><Button variant="ghost" size="sm">Start empty</Button></div>'
+      )
+    ).toEqual([]);
+    // A main button that may wrap, at least the Cancel's height.
+    expect(
+      probe(
+        '<div><AlertDialogCancel>Cancel</AlertDialogCancel><Button variant="destructive" className="h-auto min-h-[var(--nx-control-height)] whitespace-normal">Go</Button></div>'
       )
     ).toEqual([]);
     // An icon button beside a Cancel is not its pair.
