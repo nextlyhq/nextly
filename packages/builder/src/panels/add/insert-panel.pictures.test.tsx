@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * The Saved sections tab draws a picture of each saved section, through the
+ * The Sections tab draws a picture of each saved section, through the
  * host's `renderPicture`, with the real picture part behind it.
  *
  * Each case names the broken version it rules out:
@@ -172,7 +172,7 @@ function columns(): string | undefined {
     ?.style.getPropertyValue("--nx-insert-columns");
 }
 
-describe("the Saved sections tab's pictures", () => {
+describe("the Sections tab's pictures", () => {
   it("puts each saved section's picture in its tile, in place of the mark", () => {
     registerBlocks([TEXT], { source: "acme" });
     const { show } = stubObserver();

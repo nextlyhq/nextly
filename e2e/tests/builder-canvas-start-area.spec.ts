@@ -11,8 +11,8 @@
  *   centred on the screen lands on the footer.
  * - "＋ Add a block" opens the picker by the button and adds at the page's
  *   top level, with the left side open and hidden; "Add a section"
- *   opens Add on its Saved sections tab with focus in its search, and a
- *   saved section clicked there lands at the top level.
+ *   opens Add on its Sections tab with focus in its search, and a
+ *   section clicked there lands at the top level.
  * - A Heading dragged from Add onto the start area lands at the top level,
  *   and the area shows as where it drops while it is dragged.
  * - By keyboard alone: Tab to "＋ Add a block", Enter, Enter, and the caret
@@ -234,7 +234,7 @@ test.describe("the start area of an empty page", () => {
     }
   });
 
-  test("inserts a saved section from its own tab, with the left side open and hidden", async ({
+  test("inserts a section from its own tab, with the left side open and hidden", async ({
     page,
   }) => {
     const t = stamp();
@@ -259,7 +259,7 @@ test.describe("the start area of an empty page", () => {
         "aria-selected",
         "true"
       );
-      // The Saved sections tab names its search for what it adds.
+      // The Sections tab names its search for what it adds.
       const search = page.getByRole("combobox", {
         name: "Add a section",
       });

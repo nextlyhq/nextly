@@ -46,7 +46,7 @@ const OVERVIEW_LINES: ReadonlyArray<readonly [string, string, string]> = [
 ];
 
 /** The names the libraries no longer go by, anywhere an author reads them. */
-const OLD_NAMES = /\b(?:Layouts?|Patterns?|Templates)\b/;
+const OLD_NAMES = /\b(?:Layouts?|Patterns?|Templates|Saved sections?)\b/;
 
 /** The rail's entries, each named by its label. */
 function rail(page: Page): Locator {
