@@ -81,10 +81,14 @@ for (const theme of THEMES) {
     await gotoAdmin(page, "/collections/pages", theme);
     await page.getByRole("button", { name: /^New / }).click();
     const dialog = page.getByRole("dialog", { name: "New page" });
-    await expect(
-      dialog.getByRole("combobox", { name: "Header & footer" })
-    ).toBeEnabled();
+    // With a missing title said on the field, then with the page URL hint.
+    await dialog.getByRole("button", { name: "Create page" }).click();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await expectNoAxeViolations(page, { include: '[role="dialog"]' });
     await dialog.getByRole("textbox", { name: "Title" }).fill(`Axe ${RUN}`);
+    await expect(dialog.locator("[data-slot=new-page-url]")).toContainText(
+      `/axe-${RUN}`.toLowerCase()
+    );
     await expectNoAxeViolations(page, { include: '[role="dialog"]' });
   });
 
