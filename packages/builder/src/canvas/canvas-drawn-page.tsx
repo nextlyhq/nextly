@@ -9,7 +9,11 @@
  * @module canvas-drawn-page
  */
 
-import { allBlocks, type BlockDocument } from "@nextlyhq/blocks-engine";
+import {
+  allBlocks,
+  type BlockDocument,
+  type BlockNode,
+} from "@nextlyhq/blocks-engine";
 import {
   PageRenderer,
   registeredBlocks,
@@ -19,7 +23,7 @@ import {
   BlockEnvironmentProvider,
   type BlockEnvironment,
 } from "@nextlyhq/blocks-react/environment";
-import { useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 
 import {
   revealedDefinitions,
@@ -127,6 +131,57 @@ function drawnRenderOf(
 }
 
 /**
+ * Whether two documents hold the same blocks, by id, in the same places:
+ * only what the blocks hold (their settings, words and styles) differs.
+ */
+function sameBlocks(
+  before: readonly BlockNode[] | undefined,
+  after: readonly BlockNode[] | undefined
+): boolean {
+  if (before === after) return true;
+  if (before === undefined || after === undefined) return false;
+  if (before.length !== after.length) return false;
+  return before.every((node, index) => {
+    const other = after[index];
+    if (other === undefined || other.id !== node.id) return false;
+    if (other.type !== node.type) return false;
+    const slots = new Set([
+      ...Object.keys(node.slots ?? {}),
+      ...Object.keys(other.slots ?? {}),
+    ]);
+    for (const slot of slots) {
+      if (!sameBlocks(node.slots?.[slot], other.slots?.[slot])) return false;
+    }
+    return true;
+  });
+}
+
+/**
+ * The document the page is drawn from.
+ *
+ * A block whose output arrives after a promise (a Button resolving its link
+ * or icon, an Image, a list) runs again when what it holds changes, and the
+ * renderer's boundary around it would hide what it drew (`display: none`)
+ * until the new output arrived: the block left the canvas for a few frames on
+ * every change of its settings. So while the page holds the same blocks, the
+ * edit is drawn as a deferred value: React draws the page again with it in
+ * the background, and keeps what it drew on screen until that render is
+ * ready rather than hiding it, which is React's own way of showing the old
+ * content while new content loads (`useDeferredValue`). A page with nothing
+ * waiting draws the edit at once all the same.
+ *
+ * Blocks added, removed or moved are drawn from the new document at once:
+ * the canvas selects, marks and scrolls to a block by its element straight
+ * after the edit, so the element has to be there.
+ */
+function useDrawnDocument(document: BlockDocument): BlockDocument {
+  const deferred = useDeferredValue(document);
+  return deferred === document || sameBlocks(deferred.nodes, document.nodes)
+    ? deferred
+    : document;
+}
+
+/**
  * The page, drawn, and the regions of its Layout around it.
  *
  * The parts in drawing order, each with how it treats the site sheet:
@@ -137,7 +192,7 @@ export function useDrawnPage({
   regions,
   rendered,
   sheet,
-  document,
+  document: edited,
   environment,
   applied,
   addressed,
@@ -169,6 +224,8 @@ export function useDrawnPage({
   region?: CanvasEditingRegion | undefined;
 }): { drawn: LayoutParts | undefined; page: React.JSX.Element } {
   const drawn = useLayoutParts(regions, rendered, sheet);
+  // Kept on screen while a block's new output is on its way; see there.
+  const document = useDrawnDocument(edited);
   // Every conditioned block drawn, whoever the page would show it to, so the
   // author can see and select it; the marks say it isn't shown to everyone.
   // While conditions are applied, `document` is already the page as they
