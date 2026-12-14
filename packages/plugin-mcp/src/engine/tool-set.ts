@@ -463,7 +463,7 @@ async function validResult(
   if (tool.paged && outcome.page === undefined) {
     logSafely(
       logger,
-      "@nextlyhq/mcp: a list operation answered without its page",
+      "@nextlyhq/plugin-mcp: a list operation answered without its page",
       context
     );
     return undefined;
@@ -474,7 +474,7 @@ async function validResult(
   if (!checked.issues) return { result: checked.value };
   logSafely(
     logger,
-    "@nextlyhq/mcp: an operation's result failed its output schema",
+    "@nextlyhq/plugin-mcp: an operation's result failed its output schema",
     {
       ...context,
       paths: checked.issues.map(issue => issuePath(issue.path)),
@@ -806,7 +806,7 @@ function taskRefusal(
   }
   logSafely(
     binding.logger,
-    "@nextlyhq/mcp: a run's status or cancel operation failed",
+    "@nextlyhq/plugin-mcp: a run's status or cancel operation failed",
     { tool, ...(NextlyError.is(error) ? { code: error.code } : {}) }
   );
   return new ProtocolError(
@@ -891,9 +891,10 @@ export function buildToolSet<Caller>(
 
 /**
  * {@link buildToolSet} against `table` instead of the adapter's own, for the
- * package's tests, whose fixture operations have no row there. The package's
- * entry point doesn't export it, so a door can't serve a tool the reviewed
- * table doesn't name.
+ * engine's tests, whose fixture operations have no row there. The engine's
+ * entry point doesn't export it, and `__tests__/entry.test.ts` keeps the rest
+ * of the plugin importing the engine only through that entry, so a door can't
+ * serve a tool the reviewed table doesn't name.
  */
 export function toolSetWithTable<Caller>(
   source: OperationSource<Caller>,
@@ -1071,7 +1072,7 @@ export function toolSetWithTable<Caller>(
     if (!isJob(job) || job.operation !== tool.operation.id || !jobTools) {
       logSafely(
         binding.logger,
-        "@nextlyhq/mcp: a long operation answered without its run",
+        "@nextlyhq/plugin-mcp: a long operation answered without its run",
         { requestId, tool: tool.name, operation: tool.operation.id }
       );
       return refuse(NextlyError.internal(), afterRun);
@@ -1201,7 +1202,7 @@ export function toolSetWithTable<Caller>(
       if (!isJob(outcome.job) || outcome.job.id !== jobId) {
         logSafely(
           binding.logger,
-          "@nextlyhq/mcp: a run's status or cancel operation answered without the run",
+          "@nextlyhq/plugin-mcp: a run's status or cancel operation answered without the run",
           { tool: jobTool.name, operation: jobTool.operation.id }
         );
         throw new ProtocolError(

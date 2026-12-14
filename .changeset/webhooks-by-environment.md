@@ -27,7 +27,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 A local site, and a staging site such as a Vercel preview, no longer call other systems through webhooks (`@experimental`). A local site sends no webhook delivery and records each as "Not sent: webhooks are off on local sites". A staging site sends a webhook only once a person who may change settings turns on its "Send from this staging site" switch on the webhook's page, and records the others as not sent; every webhook starts off, and the switch can be changed only on a staging site, so a copy of a production database sends nothing until someone chooses. Production sends as before. Send test follows the same rule and says why a test was not sent. Each change of the switch is in the activity log. `nextly migrate` adds the switch, off, to every webhook an installation holds; until it runs, a staging site sends no webhook. On upgrade, a site run with `next dev` on a database on its own machine is `local`, so its webhooks stop sending.

@@ -1,10 +1,13 @@
+// The engine's entry, and the only part of the engine the MCP doors import
+// (`__tests__/entry.test.ts` holds them to it). It leaves out the builder that
+// takes any tool table, so a door serves only tools the reviewed table names.
 /**
- * `@nextlyhq/mcp`: turns the operations marked for agents into Model Context
- * Protocol tools. Every MCP door uses it, so both serve the same tools from
- * the same adapter: build a door's tools once with `buildToolSet`, then call
- * `serve` on each request's server with the caller.
+ * The plugin's tool engine: turns the operations marked for agents into Model
+ * Context Protocol tools. Every MCP door uses it, so both serve the same tools
+ * from the same adapter: build a door's tools once with `buildToolSet`, then
+ * call `serve` on each request's server with the caller. Internal to
+ * `@nextlyhq/plugin-mcp`: the package's exports map doesn't reach it.
  *
- * @module @nextlyhq/mcp
  * @experimental
  */
 export type {
