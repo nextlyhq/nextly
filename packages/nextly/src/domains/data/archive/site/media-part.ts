@@ -26,6 +26,7 @@ import { Readable } from "node:stream";
 import type { Table } from "drizzle-orm";
 
 import { NextlyError } from "../../../../errors/nextly-error";
+import { tagsFromStored } from "../../../../schemas/_internal/sqlite-tag-list";
 import {
   isContentHash,
   wholeReadOptions,
@@ -148,20 +149,17 @@ function lineOf(table: Table, row: Row, instants: readonly string[]): Row {
 }
 
 /**
- * A record's tags as a list. PostgreSQL and MySQL answer a list; SQLite keeps
- * the list as JSON text, answered as it is stored.
+ * A record's tags as a list. Every dialect's column answers one now:
+ * PostgreSQL's text array, MySQL's JSON, and SQLite's tag-list column, which
+ * reads its JSON text back as a list. Text reaches here only from a read
+ * that skips the column's own mapping, and is read exactly as that column
+ * reads what it stores (`tagsFromStored`), so the archive and the column
+ * never read one stored value two ways (`[1,2]` is one tag to both).
  */
 function tagsOf(value: unknown): string[] | null {
   if (value === null || value === undefined) return null;
   if (Array.isArray(value)) return value.map(String);
-  if (typeof value !== "string") return null;
-  try {
-    const parsed: unknown = JSON.parse(value);
-    if (Array.isArray(parsed)) return parsed.map(String);
-  } catch {
-    // Not JSON: a single tag stored as plain text.
-  }
-  return [value];
+  return typeof value === "string" ? tagsFromStored(value) : null;
 }
 
 /** What the media parts hold beyond their lines. */

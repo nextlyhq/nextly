@@ -78,6 +78,7 @@ describe("operations that run without access checks", () => {
       plugins: [
         {
           name: SEO_PLUGIN,
+          owns: { collections: [], permissions: [] },
           operations: [
             renamed(fixtures.reset, "seo.rebuild", {
               kind: "plugin",
@@ -101,6 +102,7 @@ describe("operations that run without access checks", () => {
       plugins: [
         {
           name: SEO_PLUGIN,
+          owns: { collections: [], permissions: [] },
           operations: [
             {
               ...fixtures.migrate,

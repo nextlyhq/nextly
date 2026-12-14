@@ -40,7 +40,7 @@
   //
   // Documentation: https://turborepo.com/docs/reference/configuration
 
-  "$schema": "https://v2-9-7.turborepo.dev/schema.json",
+  "$schema": "https://v2-11-14.turborepo.dev/schema.json",
   "ui": "tui", // Terminal UI for better task visualization
 
   // The local cache's bound. Turbo keeps every task's outputs until told
@@ -144,8 +144,6 @@
     "R2_ACCOUNT_ID",
     "R2_ACCESS_KEY_ID",
     "R2_SECRET_ACCESS_KEY",
-    "UPLOADTHING_TOKEN",
-    "UPLOADTHING_SECRET",
     "RESEND_BASE_URL", // Resend email provider: capture server / egress proxy host
     "RESEND_USER_AGENT", // Resend email provider: User-Agent some proxies filter on
     "DATABASE_URL",
@@ -199,7 +197,6 @@
     "TEST_MYSQL_URL",
     "TEST_POSTGRES_URL",
     "TEST_SQLITE_URL",
-    "UPLOADTHING_TOKEN", // @nextlyhq/storage-uploadthing runtime config
     "TEST_DATABASE_URL_POSTGRES", // @nextlyhq/adapter-postgres integration tests
     "TEST_DATABASE_URL_MYSQL", // @nextlyhq/adapter-mysql integration tests
     "TRUSTED_PROXY_IPS", // nextly trust-proxy CIDR list

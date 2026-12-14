@@ -86,6 +86,7 @@ import {
   layoutParentOf,
   rootInFrameViewport,
 } from "./geometry-dom";
+import { JUST_ADDED_ATTRIBUTE } from "./reveal-node";
 import { useSiteChrome, type SiteChromeDrawn } from "./site-chrome";
 import { SiteChromeCues } from "./site-chrome-cues";
 import { pageSchemeOf } from "./site-ground";
@@ -1224,6 +1225,12 @@ const PAGE_CHROME_TOKENS: readonly {
     // Its tag holds the admin's words alone, so it takes the admin's face.
     selector: ".nx-canvas-region__tag",
     tokens: ["--font-sans"],
+  },
+  {
+    // A block just added is outlined for a moment in the editor's
+    // selection colour, the mark the editor draws around a selected block.
+    selector: `[${JUST_ADDED_ATTRIBUTE}]`,
+    tokens: ["--nx-builder-select"],
   },
 ];
 

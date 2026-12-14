@@ -1,7 +1,6 @@
 /**
- * Core's operations against the levels table: each one's level, "Always
- * allow" mark, raise rules, effects, doors and chat mark, and the operations
- * the deploy door is open to.
+ * Core's operations against the levels table: each one's level, raise rules,
+ * effects, doors and chat mark, and the operations the deploy door is open to.
  */
 import { describe, expect, it } from "vitest";
 
@@ -24,7 +23,6 @@ import {
 
 const READ_ROW: LevelsRow = {
   level: "read",
-  alwaysAllow: true,
   raises: [],
   effects: {
     destroys: false,
@@ -62,14 +60,13 @@ describe("the levels table", () => {
 
   it.each([
     ["level", { level: "draft" }],
-    ["Always allow", { alwaysAllow: false }],
     ["destroys", { effects: { ...READ_ROW.effects, destroys: true } }],
     ["idempotent", { effects: { ...READ_ROW.effects, idempotent: false } }],
     ["outside", { effects: { ...READ_ROW.effects, outside: true } }],
     ["spendsAi", { effects: { ...READ_ROW.effects, spendsAi: true } }],
     ["doors", { doors: ["local"] }],
     ["chat mark", { chatExposed: true }],
-    ["raise rules", { raises: [{ level: "change", alwaysAllow: true }] }],
+    ["raise rules", { raises: [{ level: "change" }] }],
   ] satisfies [string, Partial<LevelsRow>][])(
     "reports a declaration whose %s differs from its row",
     async (_fact, change) => {
@@ -120,8 +117,7 @@ describe("the chat mark", () => {
 describe("the levels table on operations whose risk depends on the run", () => {
   const settingsRow: LevelsRow = {
     level: "change",
-    alwaysAllow: true,
-    raises: [{ level: "critical", alwaysAllow: false }],
+    raises: [{ level: "critical" }],
     effects: {
       destroys: true,
       idempotent: true,
@@ -133,7 +129,6 @@ describe("the levels table on operations whose risk depends on the run", () => {
   };
   const activityRow: LevelsRow = {
     level: "critical",
-    alwaysAllow: false,
     raises: [],
     effects: {
       destroys: true,
@@ -145,7 +140,7 @@ describe("the levels table on operations whose risk depends on the run", () => {
     chatExposed: false,
   };
 
-  it('matches a raise rule\'s level and its "Always allow" refusal (control)', async () => {
+  it("matches a raise rule's level (control)", async () => {
     const list = await assembleOperationList({
       core: [settingsSetLike, activityDeleteLike],
     });
@@ -155,30 +150,6 @@ describe("the levels table on operations whose risk depends on the run", () => {
         "activity.delete": activityRow,
       })
     ).toEqual([]);
-  });
-
-  it('reports a security setting whose rule lost its refusal of "Always allow"', async () => {
-    const rule = settingsSetLike.raise?.[0];
-    if (!rule) throw new Error("the settings fixture has no raise rule");
-    const list = await assembleOperationList({
-      core: [
-        { ...settingsSetLike, raise: [{ ...rule, alwaysAllow: undefined }] },
-      ],
-    });
-    expect(
-      levelsTableProblems(list.operations, { "settings.set": settingsRow })
-    ).toEqual([expect.stringMatching(/^"settings\.set" differs from its row/)]);
-  });
-
-  it('reports an operation that lost its own refusal of "Always allow"', async () => {
-    const list = await assembleOperationList({
-      core: [{ ...activityDeleteLike, alwaysAllow: undefined }],
-    });
-    expect(
-      levelsTableProblems(list.operations, { "activity.delete": activityRow })
-    ).toEqual([
-      expect.stringMatching(/^"activity\.delete" differs from its row/),
-    ]);
   });
 
   it("does not depend on the order of keys", async () => {
@@ -206,7 +177,6 @@ describe("the levels table on operations whose risk depends on the run", () => {
             outside: false,
           },
           raises: [],
-          alwaysAllow: true,
           level: "read",
         },
       })

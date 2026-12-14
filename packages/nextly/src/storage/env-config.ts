@@ -54,8 +54,7 @@ async function ensureEnvLoaded(): Promise<void> {
  * Uses a cascade detection approach (first match wins):
  * 1. BLOB_READ_WRITE_TOKEN → Vercel Blob
  * 2. S3_BUCKET → S3 (also covers S3-compatible services: R2, Supabase, self-hosted)
- * 3. UPLOADTHING_TOKEN → Uploadthing
- * 4. Nothing detected → Local disk (zero-config default)
+ * 3. Nothing detected → Local disk (zero-config default)
  *
  * For Vercel Blob:
  * - `BLOB_READ_WRITE_TOKEN`: Required token
@@ -68,9 +67,6 @@ async function ensureEnvLoaded(): Promise<void> {
  * - `S3_ENDPOINT`: Optional custom endpoint (for R2 and self-hosted servers)
  * - `S3_PUBLIC_URL`: Optional public URL prefix
  * - `S3_FORCE_PATH_STYLE`: Optional "true" for path-style URLs (most self-hosted servers)
- *
- * For Uploadthing:
- * - `UPLOADTHING_TOKEN`: Required API token
  *
  * @returns Array of configured storage plugins (always returns at least local storage)
  */
@@ -143,30 +139,7 @@ export async function getStorageFromEnv(): Promise<StoragePlugin[]> {
     }
   }
 
-  // --- Cascade 3: Uploadthing ---
-  const uploadthingToken = process.env.UPLOADTHING_TOKEN;
-  if (uploadthingToken) {
-    try {
-      const { uploadthingStorage } = await importOptionalPackage(
-        "@nextlyhq/storage-uploadthing"
-      );
-      consoleLogger.info(
-        "[Nextly] Storage: Uploadthing (auto-detected from UPLOADTHING_TOKEN)"
-      );
-      return [
-        uploadthingStorage({
-          token: uploadthingToken,
-          collections: { media: true },
-        }),
-      ];
-    } catch {
-      consoleLogger.warn(
-        "[Nextly] UPLOADTHING_TOKEN set but @nextlyhq/storage-uploadthing not installed. Run: pnpm add @nextlyhq/storage-uploadthing"
-      );
-    }
-  }
-
-  // --- Cascade 4: Local disk (default fallback) ---
+  // --- Cascade 3: Local disk (default fallback) ---
   // No cloud storage env vars detected — use local filesystem.
   // This enables zero-config development: just run `pnpm dev` and uploads work.
   const { localStorage } = await import("./adapters/local-plugin");

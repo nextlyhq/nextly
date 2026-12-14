@@ -374,7 +374,7 @@ describe("core/menu's marks for the page being read", () => {
     expect(marks(body)).toEqual({ "About us": "none", About: "none" });
   });
 
-  it('gives a link the page sits under the "Current area" look, without aria-current, on a post\'s page', async () => {
+  it('gives a link the page sits under the "Current page link" look, without aria-current, on a post\'s page', async () => {
     const body = await drawn(
       menuDocument([
         pick("home"),
@@ -400,7 +400,7 @@ describe("core/menu's marks for the page being read", () => {
     expect(marks(home)).toEqual({ Home: "current+page" });
   });
 
-  it("gives a dropdown's top the Current area look while one of its sub-links is the page", async () => {
+  it("gives a dropdown's top the Current page link look while one of its sub-links is the page", async () => {
     const pages = site();
     // An address that does not nest under the top's, so only the sub-link
     // being current can mark the top.

@@ -7,6 +7,11 @@
 export const NEXTLY_ERROR_STATUS = {
   VALIDATION_ERROR: 400,
   INVALID_INPUT: 400,
+  // A call to the command door naming a protocol version the site does not
+  // serve, or none. Separate from INVALID_INPUT: the call itself may be
+  // sound, and what fixes it is upgrading the command line or the site,
+  // which the message names.
+  PROTOCOL_VERSION_UNSUPPORTED: 400,
   AUTH_REQUIRED: 401,
   AUTH_INVALID_CREDENTIALS: 401,
   TOKEN_EXPIRED: 401,
@@ -37,6 +42,11 @@ export const NEXTLY_ERROR_STATUS = {
   // permission, and the row is what is wrong. Generic: it never says which
   // rule, or which field.
   ACTION_NOT_AVAILABLE: 403,
+  // An agent's run through the command door above what the site's AI access
+  // level lets agents run. Separate from FORBIDDEN: the person the agent acts
+  // for may hold every permission the run needs, and the setting, which the
+  // message names, is what an owner changes.
+  AI_ACCESS_LEVEL_EXCEEDED: 403,
   NOT_FOUND: 404,
   // A write to a collection or Single removed from code: its registry row
   // says the app's code defines it, and the running configuration no longer

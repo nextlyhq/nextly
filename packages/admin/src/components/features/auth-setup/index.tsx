@@ -18,12 +18,13 @@ import { ROUTES } from "@admin/constants/routes";
 import { useAppName } from "@admin/context/providers/BrandingProvider";
 import { useApi } from "@admin/hooks/useApi";
 import { useAuthRefusal } from "@admin/hooks/useAuthRefusal";
-import { useSetupStatus } from "@admin/hooks/useSetupStatus";
 import { getCsrfToken } from "@admin/lib/api/csrf";
 import { apiErrorMessage } from "@admin/lib/api/parseApiError";
 import type { ActionResponse } from "@admin/lib/api/response-types";
 
+import { HowDidYouHear } from "./HowDidYouHear";
 import { UsageDataSwitch } from "./UsageDataSwitch";
+import { useFirstAdminUsageAnswers } from "./useFirstAdminUsageAnswers";
 import { useSetupTokenRequired } from "./useSetupTokenRequired";
 
 export function Setup(): JSX.Element {
@@ -33,16 +34,7 @@ export function Setup(): JSX.Element {
   const [isLoading, setIsLoading] = useState(false);
   const tokenRequired = useSetupTokenRequired();
   const [setupToken, setSetupToken] = useState("");
-  // Where the usage-data switch starts (unticked where the installer wrote
-  // the person's "no") and what locks it, from the same setup-status answer
-  // the token field waits for. The person's own choice, once they make one,
-  // is held apart from that start, so a late answer never overrides it.
-  const usageStart = useSetupStatus()?.usageData;
-  const [usageChoice, setUsageChoice] = useState<boolean | undefined>(
-    undefined
-  );
-  const usageLockedBy = usageStart?.lockedBy ?? null;
-  const shareUsageData = usageChoice ?? usageStart?.startsOn ?? true;
+  const usage = useFirstAdminUsageAnswers();
 
   const form = useSignupForm();
   // A refused submission is shown in the form, where it stays while the
@@ -65,9 +57,7 @@ export function Setup(): JSX.Element {
         password: values.password,
         csrfToken,
         ...(tokenRequired ? { setupToken: setupToken.trim() } : {}),
-        // No choice while a server variable locks the switch: the screen
-        // could not change it, and the server stores where it starts.
-        ...(usageLockedBy === null ? { shareUsageData } : {}),
+        ...usage.requestFields(),
       });
 
       // Prefer the server message; fall back to the welcome string
@@ -138,10 +128,17 @@ export function Setup(): JSX.Element {
           <AuthSignupFields />
 
           <UsageDataSwitch
-            checked={shareUsageData}
-            lockedBy={usageLockedBy}
-            onCheckedChange={setUsageChoice}
-          />
+            checked={usage.shareUsageData}
+            lockedBy={usage.usageLockedBy}
+            onCheckedChange={usage.onUsageChoice}
+          >
+            {usage.askHeardFrom ? (
+              <HowDidYouHear
+                answer={usage.heardFrom}
+                onAnswerChange={usage.setHeardFrom}
+              />
+            ) : null}
+          </UsageDataSwitch>
 
           <Button
             size="md"

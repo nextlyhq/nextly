@@ -113,7 +113,7 @@ describe("savePreset", () => {
 
   it("is read back by --preset as the same plan", async () => {
     const plan = resolvePlan(
-      { start: "website", host: "server", images: "uploadthing", git: false },
+      { start: "website", host: "server", images: "s3", git: false },
       ENV
     );
     await savePreset("team", plan, {
