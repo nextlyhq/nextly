@@ -234,6 +234,32 @@ describe("the Page Builder's archive hook", () => {
     expect(asked).toEqual(["components"]);
   });
 
+  it("moves the images a component's variants set, with an index or without", () => {
+    const shape = blocksReferences(registry());
+    // The component's own definition, a variant setting its picture, as an
+    // archive carries it: core's walker reads none of `variants`.
+    const withVariant = (indexed: boolean): ComponentDocument => ({
+      ...definition,
+      variants: {
+        dark: { label: "Dark", overrides: { pic: PICKED, cap: PHOTO } },
+      },
+      ...(indexed ? { assets: { mediaIds: [PICKED] } } : {}),
+    });
+    for (const indexed of [false, true]) {
+      const moved = shape.visit(
+        withVariant(indexed),
+        at,
+        undefined
+      ) as ComponentDocument;
+      // The image exposure moves; the text one, holding a media id's
+      // spelling, is text and stays.
+      expect(moved.variants?.dark.overrides, String(indexed)).toEqual({
+        pic: PICKED_HERE,
+        cap: PHOTO,
+      });
+    }
+  });
+
   it("reads a placement's image settings only from the component's definition", () => {
     const shape = blocksReferences(registry());
     const moved = shape.visit(page(), at, undefined) as BlockDocument;

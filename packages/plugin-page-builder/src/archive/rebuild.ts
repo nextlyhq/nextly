@@ -29,8 +29,12 @@
  * component of that id; kept over an older restored backup, it would make
  * the restored component and the pages holding it unsaveable, and a run in
  * flight would freeze the component until the person who started it came
- * back to it. An import from another site leaves this site's own as they
- * are. The breakpoint removals' hosts stay: a backup carries them.
+ * back to it. The Layout removals go the same way: a `removed` row stays to
+ * fence an unpublished Layout or record a deleted one, and the default and
+ * page assignment refuse any Layout that has one, so kept over a restored
+ * backup it would leave the restored Layout unusable. An import from another
+ * site leaves this site's own as they are. The breakpoint removals' hosts
+ * stay: a backup carries them.
  *
  * @module archive/rebuild
  */
@@ -47,6 +51,7 @@ import {
   bindingReportRuns,
   bindingUses,
   breakpointRemovals,
+  layoutRemovals,
   classUsageRows,
   componentDeletionHosts,
   componentDeletions,
@@ -89,7 +94,10 @@ const SETTLED_MARKERS = ["binding-uses-filled", "address-claims-settled"];
 /** Delete every row of `table`; each of these is keyed by its `id`. */
 async function clear(
   tx: PluginTransaction,
-  table: (typeof DERIVED)[number] | typeof componentDeletions
+  table:
+    | (typeof DERIVED)[number]
+    | typeof componentDeletions
+    | typeof layoutRemovals
 ): Promise<void> {
   await tx.delete(table).where(isNotNull(tx.table(table).id));
 }
@@ -122,7 +130,10 @@ export async function rebuildPageBuilder(
     await tx
       .delete(siteOptions)
       .where(inArray(tx.table(siteOptions).name, SETTLED_MARKERS));
-    if (imported.kind === "restore") await clearComponentDeletions(tx);
+    if (imported.kind === "restore") {
+      await clearComponentDeletions(tx);
+      await clear(tx, layoutRemovals);
+    }
   });
   // The start passes reconcile every page's and entry's claims with what it
   // holds now; their marker is gone, so they run whatever it said.

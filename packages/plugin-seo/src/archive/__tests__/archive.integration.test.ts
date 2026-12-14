@@ -3,8 +3,8 @@
  * another, on every dialect, through the calls core makes
  * (`archiveTestKit`), and what it rebuilds once the run ends.
  *
- * The source site has three published posts, a redirect a named person
- * added, a not-found log entry, a page its build recorded, connections with
+ * The source site has three published posts, one with an author and a
+ * cover picture, a redirect a named person added, a not-found log entry, a page its build recorded, connections with
  * credentials, and settings naming its production address and a
  * verification code. Its data is written as an export and as a backup, the
  * tables two rows a page. The content dates, which nothing can work out
@@ -21,7 +21,10 @@
  * without running them. Importing the export's tables there and rebuilding
  * must:
  *
- * - give each page back its date, under the id it has on the target;
+ * - give each page back its date, under the id it has on the target, the
+ *   one whose author and picture have ids of the target's own included:
+ *   their ids are in its content's fingerprint, which the rebuild makes
+ *   again for the target while keeping the date;
  * - leave the same rows when a batch is written twice;
  * - carry none of the site's own working state;
  * - make the address record, the redirect's From address in it, and the
@@ -34,6 +37,8 @@ process.env.NEXTLY_SECRET =
   "test-secret-must-be-at-least-32-characters-long!!";
 
 import { randomUUID } from "node:crypto";
+import { rmdir } from "node:fs/promises";
+import path from "node:path";
 
 import type { PluginContext } from "@nextlyhq/plugin-sdk";
 import { asc, eq, isNotNull } from "@nextlyhq/plugin-sdk/db";
@@ -46,7 +51,8 @@ import {
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
-import { defineCollection, text } from "nextly";
+import { defineCollection, relationship, text, upload } from "nextly";
+import sharp from "sharp";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
@@ -64,6 +70,7 @@ import { seoPlugin } from "../../plugin";
 import { checkedInTurn } from "../../problems/check";
 import { PROBLEMS_SLUG, readPages } from "../../problems/store";
 import { REDIRECTS_SLUG } from "../../redirects/collection";
+import { ARCHIVED_FINGERPRINT } from "../archived-dates";
 import { putRedirect } from "../../redirects/store";
 import {
   addressClaims,
@@ -75,12 +82,58 @@ import { SEO_SETTINGS_SLUG } from "../../settings/contract";
 
 const SEO = "@nextlyhq/plugin-seo";
 
-let current: TestNextly | undefined;
+/**
+ * Where the media library keeps uploads in a test: the package's own
+ * `public` folder, the default local storage.
+ */
+const UPLOADS = path.resolve(import.meta.dirname, "../../../public");
 
-afterEach(async () => {
+let current: TestNextly | undefined;
+/** The media items the site now running added, deleted with their files. */
+const uploaded: string[] = [];
+
+/** Delete the running site's uploads, then the site. */
+async function closeSite(): Promise<void> {
+  for (const id of uploaded.splice(0)) {
+    await current?.nextly.media.delete({ id });
+  }
   await current?.destroy();
   current = undefined;
+}
+
+afterEach(async () => {
+  await closeSite();
+  // The folders the uploads were put in, where nothing else is left in them.
+  const month = new Date();
+  for (const folder of [
+    `uploads/${String(month.getFullYear())}/${String(month.getMonth() + 1).padStart(2, "0")}`,
+    `uploads/${String(month.getFullYear())}`,
+    "uploads",
+    "",
+  ]) {
+    await rmdir(path.join(UPLOADS, folder)).catch(() => undefined);
+  }
 });
+
+/** A picture in the media library, named `name`. */
+async function picture(t: TestNextly, name: string): Promise<string> {
+  const data = await sharp({
+    create: {
+      width: 40,
+      height: 30,
+      channels: 3,
+      background: { r: 15, g: 61, b: 42 },
+    },
+  })
+    .png()
+    .toBuffer();
+  const image = await t.nextly.media.upload({
+    file: { data, name, mimetype: "image/png", size: data.length },
+    altText: name,
+  });
+  uploaded.push(String(image.id));
+  return String(image.id);
+}
 
 const POSTS = [
   {
@@ -109,9 +162,18 @@ async function boot(dialect: TestDialect): Promise<{
     plugins: [seoPlugin({ collections: ["posts"] })],
     collections: [
       defineCollection({
+        slug: "people",
+        fields: [text({ name: "name" })],
+      }),
+      defineCollection({
         slug: "posts",
         status: true,
-        fields: [text({ name: "title" }), text({ name: "slug" })],
+        fields: [
+          text({ name: "title" }),
+          text({ name: "slug" }),
+          relationship({ name: "author", relationTo: "people" }),
+          upload({ name: "cover", relationTo: "media" }),
+        ],
         publicAddress: "/blog/{slug}",
       }),
     ],
@@ -130,10 +192,19 @@ async function addContent(
   addedBy: string
 ): Promise<{ names: Map<string, string>; ids: Map<string, string> }> {
   const names = new Map<string, string>();
+  // Alpha's author and cover, each site's own: an import that made copies
+  // gives them ids of the target's.
+  const author = await t.nextly.create({
+    collection: "people",
+    data: { name: "Ada" },
+  });
+  const cover = await picture(t, "cover.png");
   for (const post of POSTS) {
+    const related =
+      post.slug === "alpha" ? { author: String(author.item.id), cover } : {};
     const created = await t.nextly.create({
       collection: "posts",
-      data: { ...post, status: "published" },
+      data: { ...post, ...related, status: "published" },
     });
     names.set(String(created.item.id), post.slug);
   }
@@ -353,8 +424,7 @@ describe.each(getConfiguredTestDialects())(
         "indexNowKey",
         "searchConsole",
       ]);
-      await source.t.destroy();
-      current = undefined;
+      await closeSite();
 
       // --- The target site: the same content under ids of its own, and
       // none of what the hooks would have kept for it.
@@ -373,6 +443,16 @@ describe.each(getConfiguredTestDialects())(
           id: item.id,
         });
       }
+      // The fingerprints the target's own saves made: alpha's names the
+      // target's author and picture, so it is not the source's.
+      const targetFingerprints = Object.fromEntries(
+        Object.entries(await datesByName(target.ctx, targetContent.names)).map(
+          ([at, row]) => [at, row.fingerprint]
+        )
+      );
+      expect(targetFingerprints["alpha|en"]).not.toBe(
+        sourceDates["alpha|en"].fingerprint
+      );
       await target.ctx.db
         .delete(contentDates)
         .where(isNotNull(target.ctx.db.table(contentDates).id));
@@ -396,7 +476,8 @@ describe.each(getConfiguredTestDialects())(
       const tables = parts.filter(part => part.kind === "table");
       await targetKit.importTables(tables, { sameSite: false, references });
       const imported = await datesByName(target.ctx, targetContent.names);
-      // Each date under the page's id here, keyed as a save would key it.
+      // Each date under the page's id here, keyed as a save would key it,
+      // marked for the rebuild to give it this site's fingerprint.
       expect(imported).toEqual(
         Object.fromEntries(
           Object.entries(sourceDates).map(([at, row]) => {
@@ -407,6 +488,7 @@ describe.each(getConfiguredTestDialects())(
                 ...row,
                 holderId: id,
                 pageKey: pageDateKey({ collection: "posts", id }, "en"),
+                fingerprint: ARCHIVED_FINGERPRINT,
               },
             ];
           })
@@ -432,10 +514,16 @@ describe.each(getConfiguredTestDialects())(
       expect(await problemsByName(target.ctx, targetContent.names)).toEqual(
         sourceProblems
       );
-      // The full check kept each date that travelled: the content is the
-      // one it was taken for.
+      // The full check kept each date that travelled, alpha's included: the
+      // content is the one it was taken for. Each row now holds the
+      // fingerprint this site's content has.
       expect(await datesByName(target.ctx, targetContent.names)).toEqual(
-        imported
+        Object.fromEntries(
+          Object.entries(imported).map(([at, row]) => [
+            at,
+            { ...row, fingerprint: targetFingerprints[at] },
+          ])
+        )
       );
       // Lock rows aside, nothing but what the pages and redirect hold.
       expect(
