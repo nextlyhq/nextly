@@ -1305,6 +1305,8 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       `${await tableOf(t, POSTS)}_locales`,
       id
     );
+    // The events the person's two edits recorded, which the restore adds to.
+    const eventsBefore = await outboxTypesOf(t, id);
 
     expect(
       await restore(t, { ...backup, values }, { ...runOf(), runId: "run-2" })
@@ -1367,8 +1369,9 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(
       rows.find(row => Number(row.versionNo) === 1)?.importRunId ?? null
     ).toBeNull();
-    // Held for the run that wrote over it, as a document it updated.
-    expect(await outboxTypesOf(t, id)).toEqual([]);
+    // Held for the run that wrote over it, as a document it updated: no
+    // event of its own beside the edits'.
+    expect(await outboxTypesOf(t, id)).toEqual(eventsBefore);
     expect(await heldActionsOf(t, id, "run-2")).toEqual(["updated"]);
     // Handed to the early stop once committed, as a save of it is.
     await vi.waitFor(() =>

@@ -154,8 +154,15 @@ async function boot(dialect: TestDialect, seen: Seen): Promise<TestNextly> {
   return t;
 }
 
-/** Entry `n` of the import, as the site it came from held it. */
-function post(n: number): RestoredEntry {
+/**
+ * Entry `n` of the import, as the site it came from held it, with `values`
+ * in the site's default language: the harness's site keeps text per
+ * language.
+ */
+function post(
+  n: number,
+  values: Record<string, unknown> = { title: `Post ${n}` }
+): RestoredEntry {
   const at = new Date(Date.UTC(2024, 0, 1, 0, 0, n));
   return {
     kind: "collection",
@@ -168,8 +175,17 @@ function post(n: number): RestoredEntry {
     revision: 1,
     changedAt: null,
     changedBy: null,
-    values: { title: `Post ${n}` },
-    languages: {},
+    // The address every language shares.
+    values: { slug: `post-${n}` },
+    languages: {
+      en: {
+        values,
+        revision: 1,
+        updatedAt: at,
+        changedAt: null,
+        changedBy: null,
+      },
+    },
   };
 }
 
@@ -204,7 +220,9 @@ function importKind(
           for (const entry of batch) {
             const answer = await restoreEntry(tx, entry, { runId, person });
             if (!answer.restored) {
-              throw new Error(`entry ${entry.id} was refused`);
+              throw new Error(
+                `entry ${entry.id} was refused: ${JSON.stringify(answer)}`
+              );
             }
           }
           if (last) await endHeldRun(tx, runId, "finished");
@@ -322,9 +340,21 @@ describe.each(getConfiguredTestDialects())(
         kinds,
         heldEffects: heldRunEffects,
       });
-      const run = await runs.start({ kind: IMPORT, input: { total: ENTRIES } });
+      // What setting the site up flushed (its roles' grants) is not the run's.
+      spy.flushes.length = 0;
+      const run = await runs.start({
+        kind: IMPORT,
+        input: { total: ENTRIES },
+        startedBy: person.id,
+        onBehalfOf: person.id,
+      });
 
       await runJobs(t, jobsFor(t, kinds, spy));
+      const ended = await runs.get(run.id);
+      expect({ state: ended?.state, error: ended?.error }).toEqual({
+        state: "done",
+        error: null,
+      });
 
       // Seven steps' writes were committed while the run went on, and none
       // of them set anything off.
@@ -341,7 +371,6 @@ describe.each(getConfiguredTestDialects())(
         });
       });
 
-      expect((await runs.get(run.id))?.state).toBe("done");
       expect(await observe(t, seen, spy)).toEqual({
         written: ENTRIES,
         hooks: 0,
@@ -379,7 +408,11 @@ describe.each(getConfiguredTestDialects())(
 
       // The controls: a person's create sets each of them off, so each count
       // above was able to see one.
-      await t.nextly.create({ collection: POSTS, data: { title: "Control" } });
+      await t.nextly.create({
+        collection: POSTS,
+        locale: "en",
+        data: { title: "Control" },
+      });
       expect(seen.hooks).toEqual(
         expect.arrayContaining([
           "beforeChange",
@@ -422,9 +455,21 @@ describe.each(getConfiguredTestDialects())(
         kinds,
         heldEffects: heldRunEffects,
       });
-      const run = await runs.start({ kind: IMPORT, input: { total: ENTRIES } });
+      // What setting the site up flushed (its roles' grants) is not the run's.
+      spy.flushes.length = 0;
+      const run = await runs.start({
+        kind: IMPORT,
+        input: { total: ENTRIES },
+        startedBy: person.id,
+        onBehalfOf: person.id,
+      });
 
       await runJobs(t, jobsFor(t, kinds, spy));
+      const ended = await runs.get(run.id);
+      expect({ state: ended?.state, error: ended?.error }).toEqual({
+        state: "cancelled",
+        error: null,
+      });
 
       const half = ENTRIES / 2;
       expect(between).toHaveLength(3);
@@ -438,7 +483,6 @@ describe.each(getConfiguredTestDialects())(
           flushes: 0,
         });
       }
-      expect((await runs.get(run.id))?.state).toBe("cancelled");
       expect(await observe(t, seen, spy)).toEqual({
         written: half,
         hooks: 0,
@@ -484,19 +528,16 @@ describe.each(getConfiguredTestDialects())(
       };
 
       // Validation: a required value missing.
-      const untitled = post(1);
-      expect(
-        await restore({ ...untitled, values: { title: null } })
-      ).toMatchObject({
+      expect(await restore(post(1, { title: null }))).toMatchObject({
         restored: false,
-        issues: [expect.objectContaining({ path: "title" })],
+        issues: [expect.objectContaining({ path: "title", locale: "en" })],
       });
       // Field access: a value given for a field no one may set.
       expect(
-        await restore({ ...post(2), values: { title: "Two", secret: "x" } })
+        await restore(post(2, { title: "Two", secret: "x" }))
       ).toMatchObject({
         restored: false,
-        issues: [expect.objectContaining({ path: "secret" })],
+        issues: [expect.objectContaining({ path: "secret", locale: "en" })],
       });
 
       expect(await t.adapter.select(HELD_WRITES_TABLE)).toEqual([]);
