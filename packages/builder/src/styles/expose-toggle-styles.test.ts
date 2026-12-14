@@ -33,11 +33,13 @@ function ruleBody(selector: string): string {
 
 /** The label column's width, as the field grid declares it. */
 function labelColumn(): string {
-  const columns = /grid-template-columns:\s*minmax\(0,\s*([\d.]+rem)\)/.exec(
-    ruleBody(".nx-inspector__field")
-  );
+  // The one label column every row type shares, by its token.
+  const columns =
+    /grid-template-columns:\s*var\((--nx-field-label-column)\)/.exec(
+      ruleBody(".nx-inspector__field")
+    );
   if (columns?.[1] === undefined) throw new Error("no label column");
-  return columns[1];
+  return `var(${columns[1]})`;
 }
 
 describe("the expose icon beside a property", () => {
@@ -54,10 +56,25 @@ describe("the expose icon beside a property", () => {
     expect(toggle).toContain("justify-self: start;");
     // The label column's own width, less the icon's: its trailing edge,
     // reaching half into the gap before the control and no further.
-    expect(toggle).toContain(
-      `margin-left: calc(${labelColumn()} + 0.25rem - var(--nx-expose-toggle-size));`
+    // Read with its line breaks folded: the formatter wraps a long calc.
+    expect(toggle.replace(/\s+/g, " ")).toContain(
+      `margin-left: calc( ${labelColumn()} + var(--nx-field-gap) / 2 - var(--nx-expose-toggle-size) );`
     );
-    expect(ruleBody(".nx-inspector__field")).toContain("column-gap: 0.5rem;");
+    expect(ruleBody(".nx-inspector__field")).toContain(
+      "column-gap: var(--nx-field-gap);"
+    );
+  });
+
+  it("goes to the row's end where the label sits above its field", () => {
+    // At the label column's end it would sit on the label spanning the row.
+    const at = CHROME.indexOf(
+      '.nx-inspector__prop:has([data-row="above"]) .nx-expose__toggle,'
+    );
+    expect(at).toBeGreaterThan(-1);
+    const open = CHROME.indexOf("{", at);
+    const body = CHROME.slice(open + 1, CHROME.indexOf("}", open));
+    expect(body).toContain("justify-self: end;");
+    expect(body).toContain("margin-left: 0;");
   });
 
   it("leaves the label room for it, held or not", () => {
@@ -90,8 +107,8 @@ describe("a variant's value row", () => {
     expect(ruleBody(".nx-variants__value")).not.toContain(
       "grid-template-columns"
     );
-    expect(ruleBody(".nx-inspector__field")).toContain(
-      "grid-template-columns: minmax(0, 6.5rem) minmax(0, 1fr);"
+    expect(ruleBody(".nx-inspector__field")).toMatch(
+      /grid-template-columns:\s*var\(--nx-field-label-column\) minmax\(0, 1fr\)\s*var\(--nx-field-end-slot\);/
     );
   });
 

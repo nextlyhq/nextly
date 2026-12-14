@@ -326,6 +326,23 @@ export {
 } from "nextly";
 
 /**
+ * Where a plugin's setup lives, and how the running plugin reports how far
+ * along it is: `admin.setup` names its setup page and one of its own `GET`
+ * routes, and that route answers `pluginSetupProgress(steps)`, `{ done,
+ * total }`. The Plugins screen reads the route with its own permission and
+ * points to the setup page while setup is unfinished.
+ *
+ * @experimental New with plugin installs; intended to be stable once the
+ *   Plugins screen draws it in a release.
+ */
+export {
+  pluginSetupProgress,
+  type PluginAdminSetup,
+  type PluginSetupProgress,
+  type PluginSetupStep,
+} from "./setup-progress";
+
+/**
  * Which `locale` values are instructions rather than languages.
  * @experimental `isLocaleSelector` — a route that forwards `?locale=` into
  *   `ctx.services` has to tell a visitor's language from the wildcards the

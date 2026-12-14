@@ -84,24 +84,22 @@ describe("a colour's notes", () => {
 });
 
 describe("the minimum and maximum of a dimension", () => {
-  const WIDE = "@container nx-inspector-fields (min-width: 18.5rem)";
-
-  it("share a line from a 320px panel, each half its width", () => {
-    const wide = atRuleBody(WIDE);
-    const halves = wide.slice(0, wide.indexOf("}"));
+  it("share a line at every width the panel takes, each half its width", () => {
+    // A side-by-side row is a type of its own: no width query undoes it.
+    expect(FLAT).not.toContain(
+      "@container nx-inspector-fields (min-width: 18.5rem)"
+    );
+    const halves = FLAT.slice(
+      FLAT.indexOf('[data-property="minWidth"],'),
+      FLAT.indexOf("flex-basis: calc(50% - var(--nx-builder-row-gap) / 2)") + 1
+    );
     for (const property of ["minWidth", "maxWidth", "minHeight", "maxHeight"]) {
       expect(halves).toContain(`[data-property="${property}"]`);
     }
-    expect(halves).toContain(
-      "flex-basis: calc(50% - var(--nx-builder-row-gap) / 2)"
-    );
   });
 
-  it("take a whole line each below that, as every other row does", () => {
-    // Outside the query the pairs are rows like any other: the whole line.
-    expect(FLAT.split(WIDE)[0]).toContain(
-      "> .nx-setting > * { flex: 1 1 100%;"
-    );
+  it("leave every other row of the section the whole line", () => {
+    expect(FLAT).toContain("> .nx-setting > * { flex: 1 1 100%;");
   });
 });
 
