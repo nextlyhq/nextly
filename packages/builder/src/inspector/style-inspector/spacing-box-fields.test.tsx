@@ -751,3 +751,34 @@ describe("the gap's value in force, with a gap set", () => {
     }
   });
 });
+
+describe("a refused custom number", () => {
+  it("keeps the number open on Enter, with why, to be corrected", () => {
+    mount(SECTION());
+    choose("Padding", "Sides", /^Custom…/);
+    const input = within(rowOf("Padding", "Sides")).getByRole("textbox", {
+      name: "Sides",
+    });
+    fireEvent.change(input, { target: { value: "-24" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input.isConnected).toBe(true);
+    expect(within(group("Padding")).getByRole("alert").textContent).not.toBe(
+      ""
+    );
+    expect(stored("padding")).toBeUndefined();
+  });
+});
+
+describe("a side holding the variable the other side is in force from", () => {
+  it("reads as one value, set here, not Mixed", () => {
+    mount(
+      pageOf(
+        nodeOf("s", "core/section", {
+          styles: at({ padding: { blockEnd: { $token: "space.section-y" } } }),
+        })
+      )
+    );
+    expect(shown("Padding", "Top & bottom")).toBe("Normal");
+    expect(dotted("Padding", "Top & bottom")).toBe(true);
+  });
+});

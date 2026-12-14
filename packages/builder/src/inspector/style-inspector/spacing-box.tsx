@@ -200,12 +200,16 @@ export type RowShown =
   | { readonly kind: "mixed"; readonly own: boolean };
 
 /** Whether two values a side shows are the same value. */
-function sameShown(a: StyleValue | undefined, b: StyleValue | undefined) {
-  if (a === undefined || b === undefined) return a === b;
-  // A variable and the value reading it whole are not compared: the two are
-  // told apart where they are named.
-  if (isTokenRef(a) !== isTokenRef(b)) return false;
-  return sameStyleValue(a, b);
+function sameShown(
+  a: StyleValue | undefined,
+  b: StyleValue | undefined,
+  normalize: (value: StyleValue | undefined) => StyleValue
+) {
+  // Each as a side would store it, so a variable held here and the same
+  // variable in force as the CSS reading it are one value.
+  const [x, y] = [normalize(a), normalize(b)];
+  if (isTokenRef(x) !== isTokenRef(y)) return false;
+  return sameStyleValue(x, y);
 }
 
 /**
@@ -213,13 +217,17 @@ function sameShown(a: StyleValue | undefined, b: StyleValue | undefined) {
  * same, marked as set here where any side holds it here, else "Mixed",
  * marked likewise.
  */
-export function rowShown(sides: readonly SideShown[]): RowShown {
+export function rowShown(
+  sides: readonly SideShown[],
+  /** A value as a side would store it, for comparing two sides. */
+  normalize: (value: StyleValue | undefined) => StyleValue
+): RowShown {
   const [first, ...rest] = sides;
   if (first === undefined) {
     return { kind: "one", own: false, value: undefined, source: undefined };
   }
   const own = sides.some(side => side.own);
-  if (!rest.every(side => sameShown(side.value, first.value))) {
+  if (!rest.every(side => sameShown(side.value, first.value, normalize))) {
     return { kind: "mixed", own };
   }
   // Set here on one side and in force on the other, the same value reads

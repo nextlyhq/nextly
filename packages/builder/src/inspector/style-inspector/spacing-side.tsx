@@ -258,6 +258,9 @@ function CustomNumber(
   props: SpacingRowProps & { onDone: (backToPicker: boolean) => void }
 ): React.JSX.Element {
   const box = React.useRef<HTMLDivElement>(null);
+  // What the number's last write came to: a refused one keeps the number
+  // open on what was typed, its refusal said under the rows, to correct.
+  const outcome = React.useRef<CommitOutcome | undefined>(undefined);
   // Into the number at once: the author asked to type one.
   React.useEffect(() => {
     box.current?.querySelector("input")?.focus();
@@ -266,6 +269,11 @@ function CustomNumber(
     <div
       ref={box}
       className="nx-spacing-row__custom"
+      // Before the number's own Enter commits: the outcome read after it is
+      // that commit's, or none where nothing changed.
+      onKeyDownCapture={event => {
+        if (event.key === "Enter") outcome.current = undefined;
+      }}
       // After the number's own keys have committed its draft. Keys from a
       // list the number opened (its unit menu) are that list's own.
       onKeyDown={event => {
@@ -275,7 +283,7 @@ function CustomNumber(
         // the menu.
         if (event.key === "Enter" && isInput(at)) {
           event.preventDefault();
-          props.onDone(true);
+          if (outcome.current !== "refused") props.onDone(true);
           return;
         }
         if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
@@ -309,9 +317,11 @@ function CustomNumber(
           actionName={props.actionName}
           describedBy={undefined}
           offerVariables={false}
-          onCommit={value =>
-            value === null ? reset(props) : props.onPick(value)
-          }
+          onCommit={value => {
+            outcome.current =
+              value === null ? reset(props) : props.onPick(value);
+            return outcome.current;
+          }}
         />
       </InheritedValue.Provider>
     </div>

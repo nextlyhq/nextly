@@ -78,6 +78,7 @@ import {
 import {
   StyleTargetContext,
   TokenPrefixContext,
+  type CommitOutcome,
   type StyleFieldSurroundings,
 } from "./style-field-surroundings";
 import {
@@ -596,7 +597,7 @@ function useGroupEdits(
 ): {
   readonly linked: boolean;
   readonly toggle: () => void;
-  readonly pick: (row: SpacingRowSpec, value: StyleValue) => void;
+  readonly pick: (row: SpacingRowSpec, value: StyleValue) => CommitOutcome;
   readonly reset: (row: SpacingRowSpec) => void;
 } {
   const { nodeId, state, breakpoint, editor, orientation } = surroundings;
@@ -669,7 +670,7 @@ function useGroupEdits(
     toggle,
     pick: (row, value) => {
       keepOpen();
-      group.writes.commitSides(
+      return group.writes.commitSides(
         row.controls.map(each => each.path),
         value
       );
@@ -689,7 +690,7 @@ interface RowRead {
 
 function readRow(row: SpacingRowSpec, group: GroupReading): RowRead {
   const reading = group.readingOf(row);
-  const shown = rowShown(row.controls.map(group.sideShown));
+  const shown = rowShown(row.controls.map(group.sideShown), group.storable);
   return {
     row,
     control: row.controls[0],
@@ -748,7 +749,7 @@ function GroupRow({
   group: GroupReading;
   width: number;
   tokens: SiteTokenSet | undefined;
-  onPick: (value: StyleValue) => void;
+  onPick: (value: StyleValue) => CommitOutcome;
   onReset: () => void;
 }): React.JSX.Element | null {
   const { row, control, reading, shown, named } = read;
@@ -773,10 +774,7 @@ function GroupRow({
       cssNames={row.controls.map(each => each.leaf.cssProperty)}
       summary={property.summary}
       source={source}
-      onPick={value => {
-        onPick(value);
-        return "applied";
-      }}
+      onPick={onPick}
       onReset={onReset}
     />
   );
