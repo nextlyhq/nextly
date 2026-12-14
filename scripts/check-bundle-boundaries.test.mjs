@@ -334,16 +334,16 @@ describe("the AI and MCP libraries in what a site builds", () => {
 
   /**
    * A checkout where core installs one adapter, the admin stands alone, a plugin is built into no
-   * site, and `@nextlyhq/ai` declares the SDK, installed with its marker.
+   * site, and `@nextlyhq/plugin-ai` declares the SDK, installed with its marker.
    */
   function checkout() {
-    manifest("packages/ai", {
-      name: "@nextlyhq/ai",
+    manifest("packages/plugin-ai", {
+      name: "@nextlyhq/plugin-ai",
       dependencies: { ai: "7.0.0", "@ai-sdk/openai": "4.0.0" },
     });
-    manifest("packages/ai/node_modules/ai", { name: "ai", version: "7.0.0" });
+    manifest("packages/plugin-ai/node_modules/ai", { name: "ai", version: "7.0.0" });
     write(
-      "packages/ai/node_modules/ai/dist/index.mjs",
+      "packages/plugin-ai/node_modules/ai/dist/index.mjs",
       'const marker = Symbol.for("vercel.ai.error");\n'
     );
     manifest("packages/nextly", {
@@ -362,7 +362,7 @@ describe("the AI and MCP libraries in what a site builds", () => {
     manifest("packages/plugin-x", { name: "@nextlyhq/plugin-x" });
   }
 
-  it('holds on a checkout that keeps them in @nextlyhq/ai, a string "ai" in core included', () => {
+  it('holds on a checkout that keeps them in @nextlyhq/plugin-ai, a string "ai" in core included', () => {
     checkout();
     expect(aiOutputProblems(base)).toEqual([]);
   });
@@ -408,9 +408,9 @@ describe("the AI and MCP libraries in what a site builds", () => {
       "imports ai",
     ],
     [
-      "an import of @nextlyhq/ai",
-      'export { ai } from "@nextlyhq/ai";\n',
-      "imports @nextlyhq/ai",
+      "an import of @nextlyhq/plugin-ai",
+      'export { ai } from "@nextlyhq/plugin-ai";\n',
+      "imports @nextlyhq/plugin-ai",
     ],
     [
       "the SDK bundled in",
@@ -459,17 +459,17 @@ describe("the AI and MCP libraries in what a site builds", () => {
     expect(aiOutputProblems(base)).toEqual([]);
   });
 
-  it("fails when core installs @nextlyhq/ai, so every site would be built from it", () => {
+  it("fails when core installs @nextlyhq/plugin-ai, so every site would be built from it", () => {
     checkout();
     manifest("packages/nextly", {
       name: "nextly",
       dependencies: {
         "@nextlyhq/adapter-x": "workspace:*",
-        "@nextlyhq/ai": "workspace:*",
+        "@nextlyhq/plugin-ai": "workspace:*",
       },
     });
     expect(aiOutputProblems(base)).toEqual([
-      "every site is built from packages/ai: packages/nextly or packages/admin installs it",
+      "every site is built from packages/plugin-ai: packages/nextly or packages/admin installs it",
     ]);
   });
 
@@ -483,20 +483,20 @@ describe("the AI and MCP libraries in what a site builds", () => {
 
   it("fails when its names or marker no longer match the SDK, rather than matching nothing", () => {
     checkout();
-    write("packages/ai/node_modules/ai/dist/index.mjs", "export {};\n");
+    write("packages/plugin-ai/node_modules/ai/dist/index.mjs", "export {};\n");
     expect(aiOutputProblems(base)).toEqual([
-      'ai as installed for packages/ai does not hold "vercel.ai.error": is it still the SDK\'s marker?',
+      'ai as installed for packages/plugin-ai does not hold "vercel.ai.error": is it still the SDK\'s marker?',
     ]);
-    manifest("packages/ai", { name: "@nextlyhq/ai", dependencies: {} });
+    manifest("packages/plugin-ai", { name: "@nextlyhq/plugin-ai", dependencies: {} });
     expect(aiOutputProblems(base)).toEqual([
-      "packages/ai does not declare ai: is it still the AI SDK's name?",
+      "packages/plugin-ai does not declare ai: is it still the AI SDK's name?",
     ]);
   });
 
-  it("keeps them in packages/ai, out of what core and the admin build every site from", () => {
+  it("keeps them in packages/plugin-ai, out of what core and the admin build every site from", () => {
     expect(AI_OUTPUT).toEqual(
       expect.objectContaining({
-        owner: "packages/ai",
+        owner: "packages/plugin-ai",
         sdk: "ai",
         siteRoots: ["packages/nextly", "packages/admin"],
       })

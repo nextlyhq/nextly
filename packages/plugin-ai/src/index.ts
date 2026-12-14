@@ -17,7 +17,7 @@ export { AI_PLUGIN_NAME } from "./name";
  * @experimental Adds AI to a site: one entry in the Nextly config's `plugins`.
  *
  * ```ts
- * import { ai } from "@nextlyhq/ai";
+ * import { ai } from "@nextlyhq/plugin-ai";
  *
  * export default defineConfig({
  *   plugins: [

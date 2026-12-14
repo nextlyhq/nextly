@@ -1,4 +1,4 @@
-# @nextlyhq/ai
+# @nextlyhq/plugin-ai
 
 AI for a Nextly site: the providers it may call, which model serves each role,
 and the permissions that say who may use AI. Added with one entry in the Nextly
@@ -10,11 +10,11 @@ config's `plugins`; a site without it has no AI at all.
 ## Install
 
 ```bash
-pnpm add @nextlyhq/ai
+pnpm add @nextlyhq/plugin-ai
 ```
 
 ```ts
-import { ai } from "@nextlyhq/ai";
+import { ai } from "@nextlyhq/plugin-ai";
 import { defineConfig } from "nextly/config";
 
 export default defineConfig({

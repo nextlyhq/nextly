@@ -106,8 +106,8 @@ function pipelineMissing(request: AIProviderRunRequest): NextlyError {
   const task = `${request.task.owner}/${request.task.name}`;
   return NextlyError.serviceUnavailable({
     publicMessage:
-      "AI tasks can't run yet: this version of @nextlyhq/ai has no task pipeline.",
-    logMessage: `@nextlyhq/ai: the task "${task}" was refused, since no run pipeline is in place to give the model its instructions and handle its result.`,
+      "AI tasks can't run yet: this version of @nextlyhq/plugin-ai has no task pipeline.",
+    logMessage: `@nextlyhq/plugin-ai: the task "${task}" was refused, since no run pipeline is in place to give the model its instructions and handle its result.`,
     logContext: { reason: "ai-task-pipeline-missing", task },
   });
 }

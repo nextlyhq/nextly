@@ -228,7 +228,7 @@ export function resolveOptions(options: unknown): ResolvedOptions {
     // The options are the developer's own configuration, so the message names
     // the mistake rather than hiding it behind a generic one.
     throw NextlyError.invalidInput({
-      message: `@nextlyhq/ai: the options given to ai(...) are not valid:\n${z.prettifyError(parsed.error)}`,
+      message: `@nextlyhq/plugin-ai: the options given to ai(...) are not valid:\n${z.prettifyError(parsed.error)}`,
       logContext: {
         reason: "ai-options-invalid",
         issues: parsed.error.issues.map(issue => ({
@@ -272,7 +272,7 @@ function invalid(
   context: Record<string, unknown>
 ): NextlyError {
   return NextlyError.invalidInput({
-    message: `@nextlyhq/ai: ${detail}.`,
+    message: `@nextlyhq/plugin-ai: ${detail}.`,
     logContext: { reason, ...context },
   });
 }

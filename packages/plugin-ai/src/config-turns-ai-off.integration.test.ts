@@ -45,7 +45,7 @@ function counted(plugin: PluginDefinition) {
   return { ran, plugin: watched };
 }
 
-describe('the config\'s ai: "off" on a start with @nextlyhq/ai (sqlite)', () => {
+describe('the config\'s ai: "off" on a start with @nextlyhq/plugin-ai (sqlite)', () => {
   let dir: string;
   let url: string;
 
@@ -98,7 +98,7 @@ describe('the config\'s ai: "off" on a start with @nextlyhq/ai (sqlite)', () => 
         NextlyError.is(refused) ? refused.logContext : undefined
       ).toMatchObject({
         reason: "ai-plugin-while-ai-off",
-        plugins: ["@nextlyhq/ai"],
+        plugins: ["@nextlyhq/plugin-ai"],
         switch: 'ai: "off" in the Nextly config',
       });
       expect(locked.ran).toEqual({ setup: 0, init: 0 });

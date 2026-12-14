@@ -422,7 +422,7 @@ export async function loadAILibraryTest(): Promise<AILibraryTest> {
 }
 
 /**
- * The AI and MCP libraries a walk reached, each as `specifier@version`, sorted. `@nextlyhq/ai` is
+ * The AI and MCP libraries a walk reached, each as `specifier@version`, sorted. `@nextlyhq/plugin-ai` is
  * the one package that depends on them, and a site adds it to have AI at all, so the admin's browser
  * bundle carries none of them on any site, with that package or without it.
  */

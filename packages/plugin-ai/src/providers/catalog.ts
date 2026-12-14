@@ -119,7 +119,7 @@ function keyOf(provider: ResolvedProvider): string | undefined {
   if (key === undefined || key === "") {
     throw NextlyError.serviceUnavailable({
       publicMessage: "This AI provider has no key set where the site runs.",
-      logMessage: `@nextlyhq/ai: the provider "${provider.id}" reads its key from ${named}, which is not set.`,
+      logMessage: `@nextlyhq/plugin-ai: the provider "${provider.id}" reads its key from ${named}, which is not set.`,
       logContext: {
         reason: "ai-provider-key-missing",
         provider: provider.id,

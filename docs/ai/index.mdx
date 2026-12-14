@@ -1,26 +1,26 @@
 ---
 title: AI
-description: Add AI to a site with the @nextlyhq/ai package, choose the providers it may call, and decide who may use it.
+description: Add AI to a site with the @nextlyhq/plugin-ai package, choose the providers it may call, and decide who may use it.
 ---
 
 # AI
 
-> **Alpha (`0.x`) — `@experimental`.** `@nextlyhq/ai` is new, and its options and exports may change between alpha releases.
+> **Alpha (`0.x`) — `@experimental`.** `@nextlyhq/plugin-ai` is new, and its options and exports may change between alpha releases.
 
-A Nextly site has no AI until you add the `@nextlyhq/ai` package. The package holds the providers your site may call, which of their models serves each kind of work, and the permissions that decide who may use AI. Plugins that offer AI features, such as alt text or a summary, declare [AI tasks](/docs/plugins/ai-tasks) and leave the calling to this package, so your keys and your spending stay in one place.
+A Nextly site has no AI until you add the `@nextlyhq/plugin-ai` package. The package holds the providers your site may call, which of their models serves each kind of work, and the permissions that decide who may use AI. Plugins that offer AI features, such as alt text or a summary, declare [AI tasks](/docs/plugins/ai-tasks) and leave the calling to this package, so your keys and your spending stay in one place.
 
 In this version, the package can't run an AI task yet: a task's run is refused, saying the task pipeline isn't in place, and no model is asked. The pipeline that gives a model the task's instructions and handles its result comes in a later version.
 
 ## Add the package
 
 ```bash
-pnpm add @nextlyhq/ai
+pnpm add @nextlyhq/plugin-ai
 ```
 
 Then add it to `plugins` in your Nextly config:
 
 ```ts
-import { ai } from "@nextlyhq/ai";
+import { ai } from "@nextlyhq/plugin-ai";
 import { defineConfig } from "nextly/config";
 
 export default defineConfig({
@@ -101,7 +101,7 @@ If your site has a collection of its own with the slug `ai`, "Use AI" shares tha
 
 ## Turn AI off
 
-Set `NEXTLY_AI=off` where the site is deployed, or `ai: "off"` in your Nextly config. While AI is off, a site whose `plugins` include `@nextlyhq/ai` doesn't start. The error names the package and the setting. The check comes before any of the package's code runs, so the package makes no request. Remove the package from `plugins`, or turn AI back on. See [Environment variables](/docs/configuration/environment) and [`nextly.config.ts`](/docs/configuration/nextly-config).
+Set `NEXTLY_AI=off` where the site is deployed, or `ai: "off"` in your Nextly config. While AI is off, a site whose `plugins` include `@nextlyhq/plugin-ai` doesn't start. The error names the package and the setting. The check comes before any of the package's code runs, so the package makes no request. Remove the package from `plugins`, or turn AI back on. See [Environment variables](/docs/configuration/environment) and [`nextly.config.ts`](/docs/configuration/nextly-config).
 
 ## Remove the package
 

@@ -120,7 +120,7 @@ export const TEST_ENTRIES = [
 ];
 
 /**
- * The AI and MCP libraries stay out of what a site without `@nextlyhq/ai` builds.
+ * The AI and MCP libraries stay out of what a site without `@nextlyhq/plugin-ai` builds.
  *
  * `check-core-ai-libraries.mjs` keeps every library on its list out of core's resolved dependency
  * tree. This reads the other side, the built output: no chunk or declaration file of the packages
@@ -134,7 +134,7 @@ export const TEST_ENTRIES = [
  * matching nothing.
  */
 export const AI_OUTPUT = {
-  owner: "packages/ai",
+  owner: "packages/plugin-ai",
   sdk: "ai",
   marker: "vercel.ai.error",
   siteRoots: ["packages/nextly", "packages/admin"],
@@ -650,8 +650,8 @@ export function main(
   const outcomes = [
     reportCheck(
       aiOutputProblems(base, aiRule),
-      "the AI libraries stay in @nextlyhq/ai, out of every site built without it",
-      "an AI library reaches a site that did not add @nextlyhq/ai"
+      "the AI libraries stay in @nextlyhq/plugin-ai, out of every site built without it",
+      "an AI library reaches a site that did not add @nextlyhq/plugin-ai"
     ),
     ...neverShipped.map(rule =>
       reportCheck(

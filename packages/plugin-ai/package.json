@@ -1,5 +1,5 @@
 {
-  "name": "@nextlyhq/ai",
+  "name": "@nextlyhq/plugin-ai",
   "version": "0.0.2-alpha.87",
   "description": "Experimental AI for Nextly: the site's AI providers, model roles and AI permissions, added as one plugin",
   "license": "MIT",
@@ -126,7 +126,7 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/nextlyhq/nextly.git",
-    "directory": "packages/ai"
+    "directory": "packages/plugin-ai"
   },
   "publishConfig": {
     "access": "public",
