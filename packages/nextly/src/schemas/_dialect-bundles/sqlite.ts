@@ -38,6 +38,7 @@ export {
 export { nextlyLimitStore } from "../limit-store/sqlite";
 export { nextlyCacheTagExpiries } from "../cache-tag-expiries/sqlite";
 export { nextlyCliCredentialsSqlite as nextlyCliCredentials } from "../cli-credentials/sqlite";
+export { nextlyDataRunsSqlite as nextlyDataRuns } from "../data-runs/sqlite";
 export { nextlySpentChallenges } from "../spent-challenges/sqlite";
 export { nextlySchemaOwners } from "../schema-owners/sqlite";
 export { nextlyWidgetLayout } from "../widget-layout/sqlite";
@@ -117,6 +118,7 @@ export { nextlyJobsSqlite as nextlyJobs } from "../jobs/sqlite";
 // Each person's own notices; in the bundle for the reason the releases note
 // above gives — this map is what the push creates.
 export { nextlyNoticesSqlite as nextlyNotices } from "../notices/sqlite";
+export { nextlyNoticeSettingsSqlite as nextlyNoticeSettings } from "../notice-settings/sqlite";
 // Each reader's pinned entries and dashboard preferences; in the bundle for
 // the reason the releases note above gives — this map is what the push
 // creates.
@@ -140,6 +142,7 @@ export { nextlyVersionViewsSqlite as nextlyVersionViews } from "../version-views
 export { nextlyReviewStatesSqlite as nextlyReviewStates } from "../review-states/sqlite";
 export { nextlyTranslationProvenanceSqlite as nextlyTranslationProvenance } from "../translation-provenance/sqlite";
 export { nextlyTranslationSourcesSqlite as nextlyTranslationSources } from "../translation-sources/sqlite";
+export { nextlyTranslationSuggestionsSqlite as nextlyTranslationSuggestions } from "../translation-suggestions/sqlite";
 export { nextlyWorkflowSettingsSqlite as nextlyWorkflowSettings } from "../workflow-settings/sqlite";
 export { nextlyScheduleWindowsSqlite as nextlyScheduleWindows } from "../schedule-windows/sqlite";
 // The record of content events; in the bundle so freshPushSchema creates the

@@ -322,10 +322,10 @@ function PagesPanel({
     // In the builder's panel text; the surface is the panel region's own.
     // The panel scrolls as one, so every group stays reachable however long
     // the one above it is.
-    <div className="text-[color:var(--nx-builder-text)] flex h-full flex-col gap-4 overflow-auto p-3">
+    <div className="nx-pb-pages">
       <HeaderFooterInCodeLine />
-      <section aria-label="Pages" className="grid gap-3">
-        <div className="flex items-center justify-between">
+      <section aria-label="Pages" className="nx-pb-pages__group">
+        <div className="nx-pb-pages__group-head">
           <GroupToggle
             heading="Pages"
             count={list.items.length}
@@ -388,21 +388,18 @@ function PagesGroupBody({
 } & Omit<React.ComponentProps<typeof PageList>, "query">): React.JSX.Element {
   return (
     <>
-      <label className="relative block">
-        <span className="sr-only">Search pages</span>
-        <Search
-          aria-hidden="true"
-          className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
-        />
+      <label className="nx-pb-pages__search">
+        <span className="nx-sr-only">Search pages</span>
+        <Search aria-hidden="true" className="nx-pb-pages__search-icon" />
         <Input
           value={query}
           onChange={event => onQuery(event.target.value)}
           placeholder="Search pages"
-          className="h-8 pl-7 text-sm"
+          className="nx-pb-pages__search-input"
         />
       </label>
       {problem === null ? null : (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="nx-pb-pages__problem">
           {problem}
         </p>
       )}
@@ -677,7 +674,7 @@ function PageList({
 }): React.JSX.Element {
   if (list.state === "failed") {
     return (
-      <div className="grid justify-items-start gap-2 text-sm text-muted-foreground">
+      <div className="nx-pb-pages__failed">
         <p>Couldn&rsquo;t load the pages.</p>
         <Button type="button" size="sm" variant="outline" onClick={list.reload}>
           Retry
@@ -689,7 +686,7 @@ function PageList({
   // it (rows the author may not open, skipped), reached with Show more.
   if (list.state === "ready" && list.items.length === 0 && !list.hasMore) {
     return (
-      <p className="text-sm text-muted-foreground">
+      <p className="nx-pb-pages__empty">
         {query.trim() === ""
           ? "No pages yet."
           : `No pages match "${query.trim()}".`}
@@ -698,27 +695,27 @@ function PageList({
   }
   const groups = groupsOf(homeFirst(list.items, home));
   return (
-    <div className="grid min-w-0 grid-cols-1 gap-2">
+    <div className="nx-pb-pages__collections">
       {groups.map(group => (
         <section
           key={group.collection}
           aria-label={group.label}
-          className="min-w-0"
+          className="nx-pb-pages__collection"
         >
           {groups.length > 1 ? (
-            <h3 className="px-1.5 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            <h3 className="nx-pb-pages__collection-title">
               {group.label}
               {/* Why a collection other than Pages is listed at all: an
                   author who knows Posts as blog entries finds them here. */}
               {group.collection === list.firstCollection ? null : (
-                <span className="font-normal normal-case tracking-normal">
+                <span className="nx-pb-pages__collection-note">
                   {" "}
                   · uses the Page Builder
                 </span>
               )}
             </h3>
           ) : null}
-          <ul className="grid min-w-0 grid-cols-1 gap-0.5">
+          <ul className="nx-pb-pages__list">
             {group.items.map(page => (
               <PageRow
                 key={`${page.collection}:${page.id}`}
@@ -791,8 +788,8 @@ function groupsOf(
 /** A chip in the admin's own status style: a dot and a word, no colour block. */
 function Chip({ children }: { children: string }): React.JSX.Element {
   return (
-    <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
-      <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
+    <span className="nx-pb-pages__chip">
+      <span aria-hidden="true" className="nx-pb-pages__chip-dot" />
       {children}
     </span>
   );
@@ -826,9 +823,11 @@ function PageRow({
     // The raised surface on the panel's muted one, as Add marks its current
     // tile, so the page being edited stands out in light and dark.
     <li
-      className={`group flex h-8 min-w-0 items-center gap-2 rounded-md px-1.5 text-sm ${
-        editing ? "bg-background" : "hover:bg-background/60"
-      }`}
+      className={
+        editing
+          ? "nx-pb-pages__row nx-pb-pages__row--editing"
+          : "nx-pb-pages__row"
+      }
     >
       {/* The homepage's house in place of the page icon, named for a
           screen reader, which hears it before the title. */}
@@ -836,13 +835,10 @@ function PageRow({
         <House
           role="img"
           aria-label={HOMEPAGE_BADGE}
-          className="size-4 shrink-0 text-muted-foreground"
+          className="nx-pb-pages__row-icon"
         />
       ) : (
-        <FileText
-          aria-hidden="true"
-          className="size-4 shrink-0 text-muted-foreground"
-        />
+        <FileText aria-hidden="true" className="nx-pb-pages__row-icon" />
       )}
       {renaming ? (
         <RenameField
@@ -857,7 +853,7 @@ function PageRow({
       ) : (
         <button
           type="button"
-          className="min-w-0 flex-1 truncate text-left focus-visible:outline-none focus-visible:underline"
+          className="nx-pb-pages__row-open"
           onClick={() => {
             if (!editing) actions.open(page);
           }}
@@ -869,7 +865,7 @@ function PageRow({
       {/* Plain words, not a chip: being edited is where the author is, not
           a state of the page beside its status. */}
       {editing ? (
-        <span className="shrink-0 text-xs text-muted-foreground">Editing</span>
+        <span className="nx-pb-pages__row-editing">Editing</span>
       ) : null}
       {page.state === undefined ? null : <Chip>{STATE_WORDS[page.state]}</Chip>}
       <RowMenu
@@ -939,13 +935,19 @@ function RowMenu({
         <button
           type="button"
           aria-label={`More for ${page.title || "Untitled"}`}
-          className="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100"
+          className="nx-pb-pages__row-menu"
         >
-          <MoreHorizontal aria-hidden="true" className="size-4" />
+          <MoreHorizontal
+            aria-hidden="true"
+            className="nx-pb-pages__row-menu-icon"
+          />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="start"
+        // The menu opens outside the panel, so it carries the builder's
+        // tokens the noted items' second lines are drawn with.
+        className="nx-builder-tokens"
         onCloseAutoFocus={event => {
           if (!renameAfterClose.current) return;
           renameAfterClose.current = false;
@@ -1117,14 +1119,12 @@ function SetHomepageDialog({
 function NotedItem({
   note,
   unavailable = false,
-  className,
   variant,
   onSelect,
   children,
 }: {
   note: string;
   unavailable?: boolean;
-  className?: string;
   /** A destructive item keeps its red, as the menu draws it, while highlighted. */
   variant?: React.ComponentProps<typeof DropdownMenuItem>["variant"];
   onSelect?: () => void;
@@ -1137,19 +1137,23 @@ function NotedItem({
         {...(unavailable ? { "aria-disabled": "true" as const } : {})}
         aria-describedby={noteId}
         variant={variant}
-        className={`items-start ${className ?? ""}`}
+        className="nx-pb-pages__noted-item"
         onSelect={event => {
           if (unavailable) event.preventDefault();
           else onSelect?.();
         }}
       >
-        <span className="flex flex-col gap-0.5">
-          <span className={unavailable ? "opacity-50" : undefined}>
+        <span className="nx-pb-pages__noted-body">
+          <span
+            className={
+              unavailable ? "nx-pb-pages__noted-label--unavailable" : undefined
+            }
+          >
             {children}
           </span>
           {/* Seen, not read: assistive technology hears the description, so
               the item's name stays the action alone. */}
-          <span aria-hidden="true" className="text-xs text-muted-foreground">
+          <span aria-hidden="true" className="nx-pb-pages__noted-note">
             {note}
           </span>
         </span>
@@ -1181,7 +1185,7 @@ function NewPageButton({
       variant="outline"
       onClick={() => onOpen(collection)}
     >
-      <Plus aria-hidden="true" className="size-3.5" />
+      <Plus aria-hidden="true" className="nx-pb-pages__new-icon" />
       New page
     </Button>
   );
@@ -1306,7 +1310,7 @@ function HeaderFooterInCodeLine(): React.JSX.Element | null {
         href={SITE_HEADER_FOOTER_DOCS_HREF}
         target="_blank"
         rel="noreferrer"
-        className="underline underline-offset-2"
+        className="nx-pb-pages__note-link"
         // The visible word first, so a voice user can say what they see.
         aria-label="Details about a site that draws its header and footer in code (opens in a new tab)"
       >

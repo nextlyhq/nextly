@@ -21,6 +21,7 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import { clickBlock, openLayers, selection } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { canvasFrame } from "./support/canvas-frame";
+import { LOCK } from "./support/locks";
 import { storedPageNodes } from "./support/stored-page";
 import { test } from "./support/test";
 
@@ -142,6 +143,12 @@ async function openPhoneMenu(page: Page): Promise<void> {
 function devices(page: Page) {
   return page.getByRole("radiogroup", { name: "Device" });
 }
+
+// Reads the site's screen sizes ("Show ☰ menu on" lists them, and Mobile is
+// pressed on the Device radiogroup), which are the site style's: a spec
+// storing other breakpoints ("Phone" in `builder-editing-device`) under its
+// lock, run beside this one, changed the list this test reads.
+test.describe.configure({ lock: [LOCK.siteStyle] });
 
 test.describe("a Menu edited on the canvas", () => {
   test.describe.configure({ timeout: 240_000 });

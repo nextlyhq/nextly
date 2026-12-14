@@ -1,6 +1,6 @@
 /**
- * "Set up email" read from the email domain's own records: done once a provider that is on has had
- * a test send accepted. Each read of the delivery log is bounded, so a busy site's
+ * "Set up email" read from the email domain's own records: done once the default provider, which
+ * is on, has had a test send accepted. Each read of the delivery log is bounded, so a busy site's
  * log never holds the card up: a test send is found among a provider's first rows (the guided
  * setup tests a provider before it sends anything) or its latest (a test sent again later).
  */
@@ -77,18 +77,31 @@ const ON_NOT_DEFAULT: Provider = { id: "p2", isActive: true, isDefault: false };
 const busy = (count: number): Delivery[] =>
   Array.from({ length: count }, () => ({ providerId: "p1", ...ORDINARY }));
 
-describe("whether a provider that is on had a test send accepted", () => {
+describe("whether the default provider had a test send accepted", () => {
   it("is done once the default provider's test send was accepted", async () => {
     const { db } = logOf([DEFAULT], [{ providerId: "p1", ...TEST_SEND }]);
     expect(await providerTestAccepted(db)).toBe(true);
   });
 
-  it("is done for a provider that is on, though it is not the default", async () => {
+  /**
+   * Only the default provider sends a site's mail, so only its accepted test
+   * send says email works. Another provider that is on, tested and accepted,
+   * says nothing about the mail the site sends.
+   */
+  it("is not done by another provider's test send, though it is on", async () => {
     const { db } = logOf(
-      [ON_NOT_DEFAULT],
+      [DEFAULT, ON_NOT_DEFAULT],
       [{ providerId: "p2", ...TEST_SEND }]
     );
-    expect(await providerTestAccepted(db)).toBe(true);
+    expect(await providerTestAccepted(db)).toBe(false);
+    const both = logOf(
+      [DEFAULT, ON_NOT_DEFAULT],
+      [
+        { providerId: "p2", ...TEST_SEND },
+        { providerId: "p1", ...TEST_SEND },
+      ]
+    );
+    expect(await providerTestAccepted(both.db)).toBe(true);
   });
 
   it("is not done for a provider that is off, whatever its test send said", async () => {

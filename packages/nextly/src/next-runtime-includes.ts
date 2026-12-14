@@ -26,8 +26,13 @@
  * through pnpm's links. `react`, which the server entry also requires, is
  * already in every App Router function.
  *
- * The patterns come from the require graph of a production server answering
- * through those four entries: the files its traces left out. Directories are
+ * The patterns come from the require graph of those four entries, loaded as a
+ * production server loads them: the files an App Router page's own build
+ * trace holds none of when it does not follow Nextly's requires. A trace that
+ * reaches an installed `nextly` follows them and holds the whole graph, so
+ * this is the net under a host or a tracer that does not. Each covered file's
+ * own top-level requires are covered too: shipping a file without one it
+ * requires fails its load as surely as shipping neither. Directories are
  * named where a file's neighbours are as likely to be loaded by the next
  * Next.js release, single files where the directory is large. A test holds
  * each pattern to a file in the installed Next.js, so a release that renames
@@ -48,6 +53,7 @@ export const NEXT_RUNTIME_PATTERNS: readonly string[] = [
   "dist/build/output/log.js",
   "dist/client/components/*.js",
   "dist/client/components/http-access-fallback/*.js",
+  "dist/compiled/@edge-runtime/cookies/*.js",
   "dist/compiled/ua-parser-js/*.js",
   "dist/lib/batcher.js",
   "dist/server/after/*.js",
@@ -55,6 +61,7 @@ export const NEXT_RUNTIME_PATTERNS: readonly string[] = [
   "dist/server/create-deduped-by-callsite-server-error-logger.js",
   "dist/server/lib/clone-response.js",
   "dist/server/lib/dedupe-fetch.js",
+  "dist/server/lib/dev-request-id.js",
   "dist/server/lib/encode-header-safe.js",
   "dist/server/lib/patch-fetch*.js",
   "dist/server/lib/trace/**/*.js",
@@ -67,11 +74,15 @@ export const NEXT_RUNTIME_PATTERNS: readonly string[] = [
   "dist/server/use-cache/**/*.js",
   "dist/server/web/*.js",
   "dist/server/web/spec-extension/**/*.js",
+  "dist/shared/lib/action-revalidation-kind.js",
   "dist/shared/lib/errors/*.js",
   "dist/shared/lib/get-hostname.js",
   "dist/shared/lib/hash.js",
+  "dist/shared/lib/htmlescape.js",
   "dist/shared/lib/i18n/*.js",
+  "dist/shared/lib/lazy-dynamic/bailout-to-csr.js",
   "dist/shared/lib/request-insights.js",
+  "dist/shared/lib/request-insights-summary.js",
   "dist/shared/lib/router/utils/**/*.js",
 ];
 
@@ -151,9 +162,11 @@ const DATABASE_TRACING_INCLUDES = [
   "./node_modules/@nextlyhq/adapter-sqlite/**/*",
   "./node_modules/@nextlyhq/adapter-drizzle/**/*",
   "./node_modules/drizzle-orm/**/*",
-  // The PostgreSQL and MySQL adapters' optional peer, imported at connect on
-  // Vercel to attach their pool; matches nothing in an app without it.
-  "./node_modules/@vercel/functions/**/*",
+  // Not `@vercel/functions`, the PostgreSQL and MySQL adapters' optional peer:
+  // their import of it is a plain literal the build traces, which ships its
+  // pool-attaching files from the adapter's own resolution. A glob here would
+  // copy the whole package into every function, and gave an app that is not
+  // wrapped in `withNextly` nothing (scripts/adapter-vercel-trace-app.mjs).
 ];
 
 /**

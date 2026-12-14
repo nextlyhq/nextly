@@ -2,6 +2,7 @@ import { CACHE_TAG_EXPIRIES_TABLE } from "../schemas/cache-tag-expiries/table-na
 import { CLI_CREDENTIALS_TABLE } from "../schemas/cli-credentials/table-name";
 import { DASHBOARD_PINS_TABLE } from "../schemas/dashboard-pins/table-name";
 import { DASHBOARD_PREFERENCES_TABLE } from "../schemas/dashboard-preferences/table-name";
+import { DATA_RUNS_TABLE } from "../schemas/data-runs/table-name";
 import { EMAIL_BRAND_TABLE } from "../schemas/email-brand/table-name";
 import { EMAIL_QUEUE_TABLE } from "../schemas/email-queue/table-name";
 import { EMAIL_QUEUE_RECIPIENTS_TABLE } from "../schemas/email-queue-recipients/table-name";
@@ -10,6 +11,7 @@ import { EXTERNAL_IDENTITIES_TABLE } from "../schemas/external-identities/table-
 import { LANGUAGES_TABLE } from "../schemas/languages/table-name";
 import { LIMIT_STORE_TABLE } from "../schemas/limit-store/table-name";
 import { MEDIA_USAGE_TABLE } from "../schemas/media-usage/table-name";
+import { NOTICE_SETTINGS_TABLE } from "../schemas/notice-settings/table-name";
 import { NOTICES_TABLE } from "../schemas/notices/table-name";
 import { RBAC_EPOCH_TABLE } from "../schemas/rbac-epoch/table-name";
 import { SCHEMA_OWNERS_TABLE } from "../schemas/schema-owners/table-name";
@@ -224,7 +226,11 @@ export function generateSqliteCoreTableStatements(): string[] {
       "folder_id" TEXT REFERENCES "media_folders"("id") ON DELETE SET NULL,
       "uploaded_by" TEXT REFERENCES "users"("id") ON DELETE CASCADE,
       "uploaded_at" INTEGER NOT NULL DEFAULT (unixepoch()),
-      "updated_at" INTEGER NOT NULL DEFAULT (unixepoch())
+      "updated_at" INTEGER NOT NULL DEFAULT (unixepoch()),
+      "sha256" TEXT,
+      "thumbnail_96_url" TEXT,
+      "thumbnail_320_url" TEXT,
+      "main_color" TEXT
     )`,
     `CREATE INDEX IF NOT EXISTS "media_uploaded_by_idx"
       ON "media" ("uploaded_by")`,
@@ -234,6 +240,8 @@ export function generateSqliteCoreTableStatements(): string[] {
       ON "media" ("uploaded_at")`,
     `CREATE INDEX IF NOT EXISTS "media_folder_id_idx"
       ON "media" ("folder_id")`,
+    `CREATE INDEX IF NOT EXISTS "media_sha256_idx"
+      ON "media" ("sha256")`,
     // The counter every instance reads to decide whether a cached
     // authorization answer is still current. One row, keyed `global`: the
     // primary key is what makes a second counter unrepresentable, so nothing
@@ -306,6 +314,7 @@ export function generateSqliteCoreTableStatements(): string[] {
       "webhooks" TEXT,
       "admin" TEXT,
       "hooks" TEXT,
+      "workflow" TEXT,
       "source" TEXT NOT NULL DEFAULT 'ui',
       "locked" INTEGER NOT NULL DEFAULT 0,
       "config_path" TEXT,
@@ -337,6 +346,7 @@ export function generateSqliteCoreTableStatements(): string[] {
       "admin" TEXT,
       "source" TEXT NOT NULL DEFAULT 'ui',
       "locked" INTEGER NOT NULL DEFAULT 0,
+      "workflow" TEXT,
       "status" INTEGER NOT NULL DEFAULT 0,
       "localized" INTEGER NOT NULL DEFAULT 0,
       "versions" TEXT,
@@ -418,7 +428,8 @@ export function generateSqliteCoreTableStatements(): string[] {
       "base_draft_revision" INTEGER,
       "field_sources" TEXT,
       "changed_locales" TEXT,
-      "shared_changed" INTEGER
+      "shared_changed" INTEGER,
+      "import_run_id" TEXT
     )`,
     `CREATE UNIQUE INDEX IF NOT EXISTS "nextly_versions_seq_uidx"
       ON "nextly_versions" ("scope_kind", "scope_slug", "entry_id", "version_no")`,
@@ -479,6 +490,7 @@ export function generateSqliteCoreTableStatements(): string[] {
       "approved_by" TEXT,
       "approved_at" INTEGER,
       "definition_hash" TEXT NOT NULL,
+      "workflow" TEXT,
       "revision" INTEGER NOT NULL,
       "created_at" INTEGER NOT NULL,
       "updated_at" INTEGER NOT NULL
@@ -533,6 +545,32 @@ export function generateSqliteCoreTableStatements(): string[] {
     )`,
     `CREATE UNIQUE INDEX IF NOT EXISTS "nextly_translation_sources_uidx"
       ON "nextly_translation_sources" ("scope_kind", "scope_slug", "entry_id", "source_locale", "field_path", "fingerprint")`,
+    // The translation suggested for each text. Columns match
+    // schemas/translation-suggestions/sqlite.ts.
+    `CREATE TABLE IF NOT EXISTS "nextly_translation_suggestions" (
+      "id" TEXT PRIMARY KEY NOT NULL,
+      "scope_kind" TEXT NOT NULL,
+      "scope_slug" TEXT NOT NULL,
+      "entry_id" TEXT NOT NULL,
+      "target_locale" TEXT NOT NULL,
+      "source_locale" TEXT NOT NULL,
+      "field_path" TEXT NOT NULL,
+      "unit_key" TEXT NOT NULL,
+      "unit_address" TEXT NOT NULL,
+      "value" TEXT NOT NULL,
+      "origin" TEXT NOT NULL,
+      "engine" TEXT,
+      "model" TEXT,
+      "source_fingerprint" TEXT NOT NULL,
+      "created_by_kind" TEXT,
+      "created_by_id" TEXT,
+      "created_by_principal_kind" TEXT,
+      "created_at" INTEGER NOT NULL
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "nextly_translation_suggestions_uidx"
+      ON "nextly_translation_suggestions" ("scope_kind", "scope_slug", "entry_id", "target_locale", "unit_key")`,
+    `CREATE INDEX IF NOT EXISTS "nextly_translation_suggestions_field_idx"
+      ON "nextly_translation_suggestions" ("scope_kind", "scope_slug", "field_path")`,
     // What admins change for each workflow. Columns match schemas/workflow-settings/sqlite.ts.
     `CREATE TABLE IF NOT EXISTS "nextly_workflow_settings" (
       "id" TEXT PRIMARY KEY NOT NULL,
@@ -718,6 +756,9 @@ export function generateSqliteCoreTableStatements(): string[] {
       "locked_by" TEXT,
       "locked_until" INTEGER,
       "last_error" TEXT,
+      "cancel_requested_at" INTEGER,
+      "person_actions" TEXT,
+      "released_dedupe_key" TEXT,
       "created_at" INTEGER NOT NULL,
       "updated_at" INTEGER NOT NULL
     )`,
@@ -901,6 +942,37 @@ export function generateSqliteCoreTableStatements(): string[] {
       ON "${CLI_CREDENTIALS_TABLE}" ("family_id")`,
     `CREATE INDEX IF NOT EXISTS "ncc_ends_at_idx"
       ON "${CLI_CREDENTIALS_TABLE}" ("ends_at")`,
+    // One row per long data run. Columns match schemas/data-runs/sqlite.ts;
+    // JSON is text and times are integer timestamps, as on nextly_jobs.
+    `CREATE TABLE IF NOT EXISTS "${DATA_RUNS_TABLE}" (
+      "id" TEXT PRIMARY KEY NOT NULL,
+      "kind" TEXT NOT NULL,
+      "state" TEXT NOT NULL,
+      "stage" TEXT,
+      "counts" TEXT,
+      "position" TEXT,
+      "input" TEXT,
+      "step" INTEGER NOT NULL DEFAULT 0,
+      "plan_digest" TEXT,
+      "started_by" TEXT,
+      "on_behalf_of" TEXT,
+      "site_role" TEXT,
+      "backup_id" TEXT,
+      "runs_in" TEXT NOT NULL,
+      "runner_id" TEXT,
+      "held_until" INTEGER,
+      "cancel_requested_at" INTEGER,
+      "error" TEXT,
+      "result" TEXT,
+      "queued_at" INTEGER NOT NULL,
+      "started_at" INTEGER,
+      "ended_at" INTEGER,
+      "updated_at" INTEGER NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS "ndr_state_queued_idx"
+      ON "${DATA_RUNS_TABLE}" ("state", "queued_at")`,
+    `CREATE INDEX IF NOT EXISTS "ndr_kind_queued_idx"
+      ON "${DATA_RUNS_TABLE}" ("kind", "queued_at")`,
     // The two-factor challenges already answered, so an answer is accepted
     // once on every instance. An integer of milliseconds for the expiry, as
     // the Drizzle bundle declares.
@@ -945,6 +1017,18 @@ export function generateSqliteCoreTableStatements(): string[] {
       ON "${NOTICES_TABLE}" ("user_id", "intent", "done_at", "updated_at", "id")`,
     `CREATE INDEX IF NOT EXISTS "nextly_notices_open_idx"
       ON "${NOTICES_TABLE}" ("user_id", "intent", "resolved_at")`,
+    // What each person changed about how a kind of notice reaches them.
+    // Columns match schemas/notice-settings/sqlite.ts.
+    `CREATE TABLE IF NOT EXISTS "${NOTICE_SETTINGS_TABLE}" (
+      "id" TEXT PRIMARY KEY NOT NULL,
+      "user_id" TEXT NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+      "kind" TEXT NOT NULL,
+      "in_app" INTEGER,
+      "email" INTEGER,
+      "updated_at" INTEGER NOT NULL
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "nextly_notice_settings_user_kind_uidx"
+      ON "${NOTICE_SETTINGS_TABLE}" ("user_id", "kind")`,
     // Each reader's pinned entries and Singles. Columns match
     // schemas/dashboard-pins/sqlite.ts; a Single's `entry_id` is "" so the
     // unique index holds without a partial index.

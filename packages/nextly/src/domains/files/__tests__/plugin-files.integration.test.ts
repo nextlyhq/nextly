@@ -196,7 +196,8 @@ describe.each(getConfiguredTestDialects())(
       url.replace(/^\/admin\/api\//, "").split("/");
 
     async function entriesOf(slug: string): Promise<number> {
-      const found = await new Nextly().find({
+      // The test's own read, trusted: an instance is checked unless it asks.
+      const found = await new Nextly({ overrideAccess: true }).find({
         collection: slug,
         limit: 100,
       } as never);
@@ -280,7 +281,7 @@ describe.each(getConfiguredTestDialects())(
         size: bytes.length,
       });
 
-      const entry = (await new Nextly().findByID({
+      const entry = (await new Nextly({ overrideAccess: true }).findByID({
         collection: VAULT,
         id: stored.id,
       } as never)) as Record<string, unknown>;

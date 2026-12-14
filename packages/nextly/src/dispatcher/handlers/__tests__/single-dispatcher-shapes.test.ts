@@ -281,7 +281,9 @@ describe("dispatchSingles, single-doc reads (respondDoc)", () => {
     // it from the same predicate -- a divergence shows the editor one
     // behaviour while the server performs the other. `workflow` names the
     // workflow attached to the Single, null where none is, so the editor
-    // knows before a save whether publishing waits for review.
+    // knows before a save whether publishing waits for review, and
+    // `workflowFallback` the one its definition file names that this start
+    // could not use, null where there is none, as every schema read says.
     // `ownIdentityFields` names the `title`/`slug` the author declared as
     // their own, which the editor saves as stored rather than pinning to the
     // Single's label and slug; read from the registry, which answers none.
@@ -292,6 +294,7 @@ describe("dispatchSingles, single-doc reads (respondDoc)", () => {
       draftsEnabled: false,
       ownIdentityFields: [],
       workflow: null,
+      workflowFallback: null,
       previewLinkLanguage: { required: true, defaultLocale: "en" },
     });
     expect(body).not.toHaveProperty("data");

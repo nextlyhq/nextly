@@ -105,13 +105,21 @@ async function chooseState(
   ).toBeVisible();
 }
 
-/** A field's row in the right panel, by its text box's name. */
+/**
+ * The Background section's colour field. Its row is named "Color", since
+ * the section says what it colours, and the name goes on with where the
+ * value comes from.
+ */
+const BACKGROUND_COLOR = /^Color(\s|$)/;
+
+/** The Background section's colour row in the right panel. */
 function backgroundRow(page: Page): Locator {
   return page
     .getByTestId("inspector")
+    .getByRole("region", { name: /^Background(\s?has changes)?$/ })
     .locator(".nx-inspector__field")
     .filter({
-      has: page.getByRole("textbox", { name: /^Background color/ }),
+      has: page.getByRole("textbox", { name: BACKGROUND_COLOR }),
     });
 }
 
@@ -135,7 +143,7 @@ async function inheritedBackground(page: Page) {
   await openBackground(page);
   const row = backgroundRow(page);
   await expect(row).toBeVisible();
-  const box = row.getByRole("textbox", { name: /^Background color/ });
+  const box = row.getByRole("textbox", { name: BACKGROUND_COLOR });
   const swatch = row.locator(".nx-style-inspector__swatch");
   return {
     value: await box.inputValue(),

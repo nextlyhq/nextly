@@ -14,8 +14,19 @@
 // tight pattern (a version, a random id, a command's generic name, a stable
 // error code), never free text.
 
-/** The catalog's own version. Version 1 is the earlier CLI-only catalog. */
-export const CATALOG_VERSION = 2;
+/**
+ * The catalog's own version. Version 1 is the earlier CLI-only catalog.
+ * Version 3 gives `command_run` the environment of the site a command acted
+ * on, where version 2 gave its role, and takes a command's name as typed
+ * (`migrate:status`) until the command moves onto the operation list.
+ * Version 4 gives every site event the site's environment (`local`,
+ * `staging` or `production`), where version 3 gave its role, which also
+ * named a preview: a host's preview deployment is a staging site.
+ * Version 5 gives `install_failed` the code `answers_missing`, for a run with
+ * no terminal that stops because answers it needs were not given, which
+ * version 4 sent as `unknown`.
+ */
+export const CATALOG_VERSION = 5;
 
 /**
  * The installer's and CLI's notice version. The notice is shown again on each
@@ -118,10 +129,14 @@ export const CODING_TOOLS = ["claude_code", "cursor", "codex"] as const;
 
 /**
  * Why an install failed. A cancel after the start notice is a failure with
- * `cancelled`. The rest are the codes `classifyError` already returns.
+ * `cancelled`. A run with no terminal that stops because answers it needs
+ * were not given, rather than guess them, is `answers_missing`: the
+ * installer's refusal, not a fault. The rest are the codes `classifyError`
+ * already returns.
  */
 export const INSTALL_ERROR_CODES = [
   "cancelled",
+  "answers_missing",
   "install_failed",
   "install_network",
   "install_permission",
@@ -137,17 +152,18 @@ export const INSTALL_ERROR_CODES = [
 /** The CLI's exit codes, the same for every command. */
 export const EXIT_CODES = [0, 1, 2, 3, 4, 5, 130] as const;
 
-/** A site's role. A CLI command with no target site reports `none`. */
-export const SITE_ROLES = [
+/**
+ * A running site's environment, as the site's own environment service
+ * answers it: a host's preview deployment is `staging`.
+ */
+export const SITE_ENVIRONMENTS = ["local", "staging", "production"] as const;
+
+/**
+ * The environment of the site a CLI command acted on, as the site's own
+ * environment rule gives it, or `none` for a command that acted on no site.
+ */
+export const COMMAND_ENVIRONMENTS = [
   "local",
-  "preview",
-  "staging",
-  "production",
-] as const;
-// The site roles, written out again for the same reason as INSTALL_STEPS.
-export const COMMAND_ROLES = [
-  "local",
-  "preview",
   "staging",
   "production",
   "none",
@@ -281,7 +297,7 @@ type SiteBase = {
     readonly source: Enum<readonly ["site"]>;
     readonly catalog_version: Enum<readonly [typeof CATALOG_VERSION]>;
     readonly nextly_version: PatternProperty;
-    readonly role: Enum<typeof SITE_ROLES>;
+    readonly environment: Enum<typeof SITE_ENVIRONMENTS>;
   };
   readonly optional: Record<never, never>;
 };
@@ -319,7 +335,7 @@ type Events = {
     readonly required: {
       readonly command: PatternProperty;
       readonly alias: BooleanProperty;
-      readonly role: Enum<typeof COMMAND_ROLES>;
+      readonly environment: Enum<typeof COMMAND_ENVIRONMENTS>;
     };
     readonly optional: {
       readonly duration_ms: IntegerProperty;
@@ -418,7 +434,7 @@ export const SITE_BASE_PROPERTIES: SiteBase = {
     source: { type: "enum", values: ["site"] },
     catalog_version: { type: "enum", values: [CATALOG_VERSION] },
     nextly_version: VERSION,
-    role: { type: "enum", values: SITE_ROLES },
+    environment: { type: "enum", values: SITE_ENVIRONMENTS },
   },
   optional: {},
 };
@@ -458,19 +474,20 @@ export const USAGE_EVENTS: Events = {
   command_run: {
     sources: ["cli"],
     required: {
-      // The command's generic name from the CLI's operation list: up to four
-      // lowercase words ("schema pull", "content create", "plugin command",
-      // "unknown"), or a Nextly plugin's package name. The operation list,
-      // not this pattern, is what reduces a generated or third-party command
-      // to its generic shape.
+      // The command's generic name: up to four lowercase words from the CLI's
+      // operation list ("schema pull", "content create", "plugin command",
+      // "unknown"), or a Nextly plugin's package name. A command not on the
+      // list yet is named as typed, and some of those names hold a colon
+      // ("migrate:status"). The operation list, not this pattern, is what
+      // reduces a generated or third-party command to its generic shape.
       command: {
         type: "pattern",
         pattern:
-          "^(?:[a-z][a-z0-9-]{0,31}(?: [a-z][a-z0-9-]{0,31}){0,3}|@nextlyhq/[a-z0-9-]{1,60})$",
+          "^(?:[a-z][a-z0-9:-]{0,31}(?: [a-z][a-z0-9:-]{0,31}){0,3}|@nextlyhq/[a-z0-9-]{1,60})$",
         maxLength: 80,
       },
       alias: BOOLEAN,
-      role: { type: "enum", values: COMMAND_ROLES },
+      environment: { type: "enum", values: COMMAND_ENVIRONMENTS },
     },
     optional: {
       duration_ms: DURATION_MS,

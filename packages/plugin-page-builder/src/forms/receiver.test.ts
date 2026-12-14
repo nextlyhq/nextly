@@ -25,9 +25,10 @@ import {
   MOST_POST_BYTES,
   MOST_POST_FIELDS,
   receiveFormPost,
+  takeFormEntries,
   type ReceiverDeps,
 } from "./receiver";
-import { FORM_SEND_LIMITS } from "./route";
+import { formSendLimits } from "./route";
 
 /** A simple form node, as a published page stores it. */
 function simpleForm(overrides: Partial<BlockNode> = {}): BlockNode {
@@ -49,10 +50,10 @@ function simpleForm(overrides: Partial<BlockNode> = {}): BlockNode {
 
 /**
  * A limiter that counts as the declared rule does: a window of
- * `FORM_SEND_LIMITS[FORM_SEND_RULE]` per key, on a clock the test holds.
+ * `formSendLimits()[FORM_SEND_RULE]` per key, on a clock the test holds.
  */
 function windowLimiter(clientKey: string | null = "203.0.113.9") {
-  const rule = FORM_SEND_LIMITS[FORM_SEND_RULE];
+  const rule = formSendLimits()[FORM_SEND_RULE];
   if (rule?.type !== "window") throw new Error("the send rule is a window");
   const [{ max, perMs }] = rule.windows;
   const counted = new Map<string, number[]>();
@@ -545,7 +546,7 @@ describe("what is refused before anything is read", () => {
 describe("sends per visitor address", () => {
   it("are declared as ten a minute", () => {
     expect(FORM_SENDS_PER_MINUTE).toBe(10);
-    expect(FORM_SEND_LIMITS[FORM_SEND_RULE]).toEqual({
+    expect(formSendLimits()[FORM_SEND_RULE]).toEqual({
       type: "window",
       windows: [{ max: 10, perMs: 60_000 }],
     });
@@ -1398,5 +1399,167 @@ describe("a provider form with a file field, sent with no script", () => {
       "email",
       "message",
     ]);
+  });
+});
+
+/** The parts of `request`'s body, as a framework parses them for the page. */
+async function parsed(request: Request): Promise<[string, string | File][]> {
+  return [...(await request.formData()).entries()];
+}
+
+describe("a post the page itself takes", () => {
+  it("lists every field refused, in the order drawn, and keeps the answers", async () => {
+    const { deps, delivered } = parts();
+    const request = post({
+      email: "not-an-email",
+      name: "",
+      message: "Unique-answer-7f3c",
+    });
+    const taken = await takeFormEntries(await parsed(request), request, deps);
+
+    expect(taken).toEqual({
+      kind: "taken",
+      back: "/contact",
+      anchor: "form-f1",
+      outcome: {
+        kind: "invalid",
+        refused: [
+          { field: 0, name: "name", message: "An answer is needed." },
+          { field: 1, name: "email", message: "Enter an email address." },
+        ],
+        answers: new Map([
+          ["name", [""]],
+          ["email", ["not-an-email"]],
+          ["message", ["Unique-answer-7f3c"]],
+        ]),
+      },
+    });
+    expect(delivered).toEqual([]);
+  });
+
+  it("keeps a provider's answers to draw again, an Other box's too, never a hidden field's or a file's", async () => {
+    const { deps, providers } = parts(
+      simpleForm({ props: { form: { provider: "acme", ref: "contact" } } })
+    );
+    const described = await fakeProvider().describe("contact", {
+      access: { as: "public" },
+    });
+    if ("unavailable" in described) throw new Error("described");
+    providers.set(
+      "acme",
+      fakeProvider({
+        describe: async () => ({
+          ...described,
+          fields: [
+            { name: "token", label: "Token", kind: "hidden" },
+            {
+              name: "topic",
+              label: "Topic",
+              kind: "radio",
+              options: [{ value: "a", label: "A" }],
+              other: {
+                label: "Other",
+                value: "other",
+                textName: "topic-other",
+              },
+            },
+            { name: "cv", label: "CV", kind: "file" },
+            ...described.fields,
+          ],
+        }),
+        accept: async () => ({
+          kind: "invalid",
+          issues: [
+            { field: "email", message: "Not an address." },
+            { field: "token", message: "Stale." },
+            { field: "topic", message: "Say what it is." },
+            { field: "topic", message: "A second reason." },
+          ],
+        }),
+      })
+    );
+    const request = post({
+      token: "posted-token",
+      topic: "other",
+      "topic-other": "",
+      cv: "file-id",
+      email: "x",
+    });
+    const taken = await takeFormEntries(await parsed(request), request, deps);
+
+    expect(taken.kind === "taken" ? taken.outcome : taken).toEqual({
+      kind: "invalid",
+      refused: [
+        { field: 1, name: "topic", message: "Say what it is." },
+        { field: 3, name: "email", message: "Not an address." },
+      ],
+      answers: new Map([
+        ["topic", ["other"]],
+        ["topic-other", [""]],
+        ["email", ["x"]],
+      ]),
+    });
+  });
+
+  it("says where a sent form goes, and that it was sent, without answering", async () => {
+    const { deps, delivered } = parts();
+    const request = post(ANSWERS);
+    const taken = await takeFormEntries(await parsed(request), request, deps);
+
+    expect(taken).toEqual({
+      kind: "taken",
+      back: "/contact",
+      anchor: "form-f1",
+      outcome: { kind: "sent" },
+    });
+    expect(delivered).toHaveLength(1);
+  });
+
+  it("refuses a post another site's page made the browser send, before reading it", async () => {
+    const { deps, read } = parts();
+    const request = post(ANSWERS, {
+      headers: { "sec-fetch-site": "cross-site" },
+    });
+    const taken = await takeFormEntries(await parsed(request), request, deps);
+
+    expect(taken).toEqual({
+      kind: "refused",
+      status: 403,
+      message: "This form can only be sent from its own site.",
+    });
+    expect(read).toEqual([]);
+  });
+
+  it("refuses answers past the receiver's cap, whatever the framework read", async () => {
+    const { deps, read } = parts();
+    const request = post({ message: "x".repeat(MOST_POST_BYTES) });
+    const taken = await takeFormEntries(await parsed(request), request, deps);
+
+    expect(taken).toMatchObject({ kind: "refused", status: 413 });
+    expect(read).toEqual([]);
+  });
+
+  it("answers a filled spam trap as sent, and passes nothing on", async () => {
+    const { deps, delivered, read } = parts();
+    const request = post({ ...ANSWERS, _hp: "bot" });
+    const taken = await takeFormEntries(await parsed(request), request, deps);
+
+    expect(taken).toMatchObject({ kind: "taken", outcome: { kind: "sent" } });
+    expect(delivered).toEqual([]);
+    expect(read).toEqual([]);
+  });
+
+  it("counts each send against the visitor's limit, refusing past it", async () => {
+    const { deps, delivered } = parts();
+    const send = async () => {
+      const request = post(ANSWERS);
+      return takeFormEntries(await parsed(request), request, deps);
+    };
+    for (let at = 0; at < FORM_SENDS_PER_MINUTE; at++) await send();
+    expect(await send()).toMatchObject({
+      kind: "taken",
+      outcome: { kind: "error", retryAfter: expect.any(Number) },
+    });
+    expect(delivered).toHaveLength(FORM_SENDS_PER_MINUTE);
   });
 });

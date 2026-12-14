@@ -55,3 +55,41 @@ describe("the jobs read is distinct from the jobs trigger", () => {
     }
   });
 });
+
+describe("a person's Retry and Cancel on one job", () => {
+  it("parses POST /api/jobs/{id}/retry and /cancel, naming the job", () => {
+    expect(parseRestRoute(["jobs", "j-1", "retry"], "POST")).toMatchObject({
+      service: "jobs",
+      method: "retryJob",
+      routeParams: { jobId: "j-1" },
+    });
+    expect(parseRestRoute(["jobs", "j-1", "cancel"], "POST")).toMatchObject({
+      service: "jobs",
+      method: "cancelJob",
+      routeParams: { jobId: "j-1" },
+    });
+  });
+
+  it("offers them under POST only, so a read or a link never acts", () => {
+    for (const verb of ["GET", "PATCH", "PUT", "DELETE"]) {
+      for (const action of ["retry", "cancel"]) {
+        expect(parseRestRoute(["jobs", "j-1", action], verb)).not.toMatchObject(
+          { service: "jobs" }
+        );
+      }
+    }
+  });
+
+  it("refuses a longer path, and never reads `run` as a job", () => {
+    expect(
+      parseRestRoute(["jobs", "j-1", "cancel", "extra"], "POST")
+    ).not.toMatchObject({ service: "jobs" });
+    expect(parseRestRoute(["jobs", "run", "cancel"], "POST")).not.toMatchObject(
+      { service: "jobs" }
+    );
+    // The control: the trigger itself still parses.
+    expect(parseRestRoute(["jobs", "run"], "POST")).toMatchObject({
+      method: "runJobs",
+    });
+  });
+});

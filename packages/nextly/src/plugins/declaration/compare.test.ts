@@ -44,24 +44,14 @@ function definition(
   });
 }
 
-/** A declaration in format 2, the one that may say the plugin sends email. */
-type Format2Declaration = Extract<PluginPackageDeclaration, { format: 2 }>;
-
-/**
- * The declaration that agrees with {@link definition}: in format 1, or in
- * format 2 when the overrides name it, as only format 2 holds `sendsEmail`.
- */
+/** The declaration that agrees with {@link definition}. */
 function declaration(
-  overrides: Partial<Format2Declaration> = {}
+  overrides: Partial<PluginPackageDeclaration> = {}
 ): PluginPackageDeclaration {
-  const { format, sendsEmail, ...shared } = overrides;
-  const agreeing = {
+  return {
+    format: 1,
     core: "^0.0.2-alpha.81",
-    databases: [
-      "postgresql",
-      "mysql",
-      "sqlite",
-    ] as PluginPackageDeclaration["databases"],
+    databases: ["postgresql", "mysql", "sqlite"],
     plugins: {
       requires: { "@acme/forms": "^2.0.0" },
       worksWith: { "@acme/media-tools": ">=1.0.0" },
@@ -70,16 +60,10 @@ function declaration(
     tables: ["seo_redirects"],
     collections: ["redirects"],
     singles: ["seo-settings"],
-    extends: [
-      "posts",
-      { every: ["collection", "single"], except: ["users"] },
-    ] as PluginPackageDeclaration["extends"],
+    extends: ["posts", { every: ["collection", "single"], except: ["users"] }],
     steps: { install: true, uninstall: false },
-    ...shared,
+    ...overrides,
   };
-  return format === 2
-    ? { ...agreeing, format, sendsEmail }
-    : { ...agreeing, format: 1 };
 }
 
 describe("comparing a declaration with the plugin's definition", () => {
@@ -93,7 +77,7 @@ describe("comparing a declaration with the plugin's definition", () => {
   it.each<
     [
       string,
-      Partial<Format2Declaration>,
+      Partial<PluginPackageDeclaration>,
       Partial<PluginDefinition>,
       string,
       RegExp,
@@ -338,7 +322,7 @@ describe("comparing a declaration with the plugin's definition", () => {
     // The must-differ half: both sides saying the same agree.
     expect(
       comparePluginPackageDeclaration(
-        declaration({ format: 2, sendsEmail: sends }),
+        declaration({ sendsEmail: sends }),
         definition({ sendsEmail: sends })
       )
     ).toEqual([]);
@@ -356,7 +340,7 @@ describe("comparing a declaration with the plugin's definition", () => {
     ]);
     expect(
       comparePluginPackageDeclaration(
-        declaration({ format: 2, sendsEmail: sends }),
+        declaration({ sendsEmail: sends }),
         definition()
       )
     ).toEqual([
@@ -368,7 +352,7 @@ describe("comparing a declaration with the plugin's definition", () => {
     ]);
     expect(
       comparePluginPackageDeclaration(
-        declaration({ format: 2, sendsEmail: sends }),
+        declaration({ sendsEmail: sends }),
         definition({ sendsEmail: { reason: "your newsletter needs it" } })
       )
     ).toEqual([

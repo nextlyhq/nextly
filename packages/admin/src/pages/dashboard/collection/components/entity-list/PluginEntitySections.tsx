@@ -8,6 +8,7 @@ import {
   DataTableView,
   type NextlyColumn,
   type RowAction,
+  rowActionsName,
 } from "@admin/components/ui/table/data-table";
 import { useBranding } from "@admin/context/providers/BrandingProvider";
 import {
@@ -184,6 +185,7 @@ function PluginSection<Row extends { label?: string }>({
             onRowClick={onRowClick}
             primaryColumn="label"
             rowActions={rowActions}
+            rowActionsLabel={row => rowActionsName(row.label)}
             ariaLabel={`${group.name} ${noun.many}`}
             bordered={false}
           />

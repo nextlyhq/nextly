@@ -26,6 +26,7 @@ import { refusedInsideNamedQuery } from "../../auth/named-query-scope";
 import { runAsPrincipal } from "../../auth/principal-scope";
 import type { RequestActor } from "../../auth/request-actor";
 import { visitorReadsSystemResource } from "../../auth/resource-readable";
+import type { SecurityActor } from "../../domains/auth/services/api-key-service";
 import {
   builtInMarkOf,
   isAssignableRole,
@@ -45,6 +46,7 @@ import { assertRunnableAsPrincipal } from "../../plugins/principals/run-as";
 import { withCurrentSchema } from "../../route-handler/schema-version";
 import type { TrustBound } from "../../services/collections/trust-grant";
 import type { RequestContext } from "../../shared/types/index";
+import { guidedOnRefusal } from "../checked-by-default-guidance";
 import type {
   DirectAPIConfig,
   FieldGroupDefinition,
@@ -60,7 +62,7 @@ import type {
  * Merge operation-specific config with the Direct API's default config.
  *
  * Operation-level options win; defaults fill in the rest (e.g. `overrideAccess`
- * defaults to `true` unless the call sets it to `false`).
+ * is `false`, checked, unless the call asks for trust with `true`).
  */
 export function mergeConfig<T extends DirectAPIConfig>(
   defaultConfig: DirectAPIConfig,
@@ -79,9 +81,9 @@ export function mergeConfig<T extends DirectAPIConfig>(
  * (`auth/principal-scope`), so every access decision, field rule and hook
  * the operation reaches sees the person, however many hops it takes to get
  * there. It runs under access rules: `overrideAccess` is set to `false`
- * for it, which replaces the instance default of `true` rather than
- * inheriting it, and a call that asks to skip the rules, or that also names a
- * staff user or an API key, is refused before anything runs.
+ * for it, whatever the instance's default says, and a call that asks to skip
+ * the rules, or that also names a staff user or an API key, is refused before
+ * anything runs.
  *
  * A call naming no person opens a frame with none, so it never inherits the
  * person of an operation that set it going, such as a hook's own call.
@@ -112,9 +114,15 @@ export async function runAsCaller<
   // reads only through the reader it is handed, whose reads leave the frame.
   const refused = refusedInsideNamedQuery("a collection or Single operation");
   if (refused !== undefined) throw refused;
-  return withCurrentSchema(() =>
-    withCurrentLanguages(() =>
-      runWithAccessMemo(() => runAsCallerInMemo(defaultConfig, args, operation))
+  // A refusal of a call that relied on the old trusted default says so
+  // (`guidedOnRefusal`).
+  return guidedOnRefusal(defaultConfig, [args], () =>
+    withCurrentSchema(() =>
+      withCurrentLanguages(() =>
+        runWithAccessMemo(() =>
+          runAsCallerInMemo(defaultConfig, args, operation)
+        )
+      )
     )
   );
 }
@@ -125,23 +133,32 @@ export async function runAsCaller<
  * runs a collection or Single call: for a namespace whose calls reach content
  * without passing through `runAsCaller`, such as a form submission or a field group's change.
  */
-export function withLanguagesPinned<N extends object>(namespace: N): N {
+export function withLanguagesPinned<N extends object>(
+  namespace: N,
+  guidedBy?: DirectAPIConfig
+): N {
   const members: [string, unknown][] = Object.entries(namespace);
   return Object.fromEntries(
     members.map(([name, member]) => [
       name,
       // A namespace inside a namespace (`media.folders`) is pinned the same way.
       isPlainNamespace(member)
-        ? withLanguagesPinned(member)
+        ? withLanguagesPinned(member, guidedBy)
         : typeof member === "function"
-          ? (...args: unknown[]) =>
+          ? (...args: unknown[]) => {
               // Every method of these namespaces returns a promise; wrapped, a value one returned
               // directly still reaches the caller as a resolved promise.
-              withCurrentSchema(() =>
-                withCurrentLanguages(() =>
-                  Promise.resolve(member.apply(namespace, args))
-                )
-              )
+              const run = () =>
+                withCurrentSchema(() =>
+                  withCurrentLanguages(() =>
+                    Promise.resolve(member.apply(namespace, args))
+                  )
+                );
+              // A namespace the access default judges is handed its
+              // instance's defaults, so a refusal of a call that relied on the
+              // old trusted default says so (`guidedOnRefusal`).
+              return guidedBy ? guidedOnRefusal(guidedBy, args, run) : run();
+            }
           : member,
     ])
   ) as N;
@@ -174,8 +191,8 @@ function runAsCallerInMemo<A extends DirectAPIConfig & RunAsPrincipal, R>(
       // The call's own bound, not an instance default: a bound narrows an
       // override, and a person's call has none for it to narrow.
       trusted: args.trusted,
-      // The call's own setting, never the instance default of `true`, which
-      // a call made as a person replaces rather than asks for.
+      // The call's own setting, never the instance's default, which a call
+      // made as a person replaces rather than asks for.
       overrideAccess: args.overrideAccess,
       // Only `find` and `count` take it; read off the call itself, since no
       // config supplies it.
@@ -189,7 +206,7 @@ function runAsCallerInMemo<A extends DirectAPIConfig & RunAsPrincipal, R>(
  * The acting identity a Direct API call carries, if it carries one.
  *
  * `DirectAPIConfig.user` is how a caller says who this operation is for --
- * required whenever `overrideAccess` is false, and available whenever the
+ * required by a checked call to a system resource, and available whenever the
  * caller knows. Forwarding it is what lets a write through this API be
  * attributed like a write through the admin, instead of the trail silently
  * covering one supported surface and not the other.
@@ -219,6 +236,56 @@ export function directApiActor(
 
   const id = config.user?.id;
   return id ? { type: "user", id } : undefined;
+}
+
+/**
+ * Every option of a Direct API call that says who is calling, under which
+ * key, as which plugin person or account, with which roles, or with what
+ * trust: the keys `accessOptions` and `suppliedByCall` read for a call's
+ * access, and those a namespace reads for the account it acts for
+ * (`principal`, `userId`, `userRoles`, `apiKeyId`, `authenticatedScope`),
+ * which it reads only through `ownCallerOption`. The one list of them: a
+ * handle that names its caller itself refuses a call carrying any of these.
+ *
+ * @experimental
+ */
+export const CALLER_OPTION_KEYS = Object.freeze([
+  "user",
+  "overrideAccess",
+  "enforceFieldAccess",
+  "fieldAccessUser",
+  "trusted",
+  "actor",
+  "request",
+  "principal",
+  "userId",
+  "userRoles",
+  "apiKeyId",
+  "authenticatedScope",
+] as const);
+
+/** One of the options that carry a caller (`CALLER_OPTION_KEYS`). */
+export type CallerOptionKey = (typeof CALLER_OPTION_KEYS)[number];
+
+/**
+ * Whether a call gives `key`, one of the options that carry a caller, as its
+ * OWN key, and its value. The one way a namespace reads such an option off a
+ * call's arguments: a key the call inherits from a prototype is not the
+ * call's, so it is never taken for the caller, and a key not in the list
+ * can't be read this way at all.
+ *
+ * @experimental
+ */
+export function ownCallerOption<
+  A extends object,
+  K extends CallerOptionKey & keyof A,
+>(
+  args: A,
+  key: K
+): { readonly given: boolean; readonly value: A[K] | undefined } {
+  return Object.hasOwn(args, key)
+    ? { given: true, value: args[key] }
+    : { given: false, value: undefined };
 }
 
 /**
@@ -285,7 +352,7 @@ export function accessOptions(config: DirectAPIConfig): AccessOptions {
  * the call by grants that were never the new user's. A call that names
  * `user: undefined` names nobody, and is refused.
  */
-function suppliedByCall(args: DirectAPIConfig): DirectAPIConfig {
+export function suppliedByCall(args: DirectAPIConfig): DirectAPIConfig {
   const supplied: DirectAPIConfig = { ...args };
   if (supplied.overrideAccess === undefined) delete supplied.overrideAccess;
   if ("user" in args && !("actor" in args)) supplied.actor = undefined;
@@ -327,8 +394,8 @@ function asRouteCaller(userId: string, access: AccessOptions): AuthContext {
  * The caller a checked operation on a system resource is made as, or `null`
  * for a trusted one.
  *
- * Checked when the call, over the instance's defaults, says
- * `overrideAccess: false`. Read through `accessOptions`, so the identity and
+ * Checked unless the call, over the instance's defaults, says
+ * `overrideAccess: true`. Read through `accessOptions`, so the identity and
  * the key scope travel together as they do at every other namespace. A checked
  * call names who it is for, as a REST request must be signed in, so one that
  * names nobody is refused here.
@@ -343,7 +410,7 @@ export function checkedCaller(
   const access = accessOptions(
     mergeConfig(defaultConfig, suppliedByCall(args))
   );
-  if (access.overrideAccess !== false) return null;
+  if (access.overrideAccess === true) return null;
 
   const userId = access.user?.id;
   if (!userId) {
@@ -413,6 +480,26 @@ export async function checkWrite(
 export const checkRead = checkWrite;
 
 /**
+ * The check an account's own routes run, as REST's `/api/me` routes ask it: a
+ * person acting on their own account needs only to be named, as a signed-in
+ * caller of `/api/me` needs only a session; another account takes `grant`,
+ * and so does every call made under an API key, its maker's own account
+ * included, as REST asks of a key there. Nothing for a trusted call.
+ */
+export async function checkOwnAccountOr(
+  defaultConfig: DirectAPIConfig,
+  args: DirectAPIConfig,
+  userId: string,
+  grant: RouteGrant
+): Promise<void> {
+  const caller = checkedCaller(defaultConfig, args);
+  if (!caller) return;
+  const ownSession =
+    caller.authMethod === "session" && caller.userId === userId;
+  if (!ownSession) await authorizeChecked(caller, grant);
+}
+
+/**
  * The check a read of media runs first. A checked call naming no user and no
  * key is a visitor's: judged by the one decision with the Public role's grants
  * (`read-media`), as REST's media routes judge a request with no credential,
@@ -462,11 +549,12 @@ export async function checkedRoleChange<T>(
  * The same three fields, for one namespace operation calling another.
  *
  * A nested Direct API call re-enters `mergeConfig`, so anything the caller
- * leaves out is filled from the instance defaults — and `overrideAccess`
- * defaults to `true`. An operation that omits these does not inherit the
- * caller's restrictions, it discards them: a key scoped to update a row could
- * update it under its own grants and then read the result back with access
- * checks off entirely, past field redaction it was never allowed to see.
+ * leaves out is filled from the instance defaults, which may be trusted (an
+ * instance of one's own built with `overrideAccess: true`). An operation that
+ * omits these does not inherit the caller's restrictions, it discards them: a
+ * key scoped to update a row could update it under its own grants and then
+ * read the result back with access checks off entirely, past field redaction
+ * it was never allowed to see.
  *
  * Distinct from `accessOptions` because the boundary is different. A service
  * takes the caller's scope as `authenticatedScope`; a Direct API operation
@@ -930,4 +1018,33 @@ export function buildMutationMessage(
 ): string {
   const noun = collection.charAt(0).toUpperCase() + collection.slice(1);
   return `${noun} ${verb}.`;
+}
+
+/**
+ * Who a Direct API change is recorded as made by, for its security row: the
+ * call's user over the instance's default, read as {@link checkedCaller}
+ * reads them, so the row names who the call is authorized as. As a key, by
+ * that user as its maker, when the effective scope is a key's; a call naming
+ * a user without a key drops the instance's key scope, as it does for its
+ * authorization. The scope carries no key id, so none is recorded. No user,
+ * from the call or the instance, or one cleared by the call: null, recorded
+ * as trusted server code's.
+ */
+export function directApiSecurityActor(
+  defaultConfig: DirectAPIConfig,
+  args: DirectAPIConfig
+): SecurityActor | null {
+  const access = accessOptions(
+    mergeConfig(defaultConfig, suppliedByCall(args))
+  );
+  const id = access.user?.id;
+  if (id === undefined || id === null || String(id) === "") return null;
+  const userId = String(id);
+  return {
+    userId,
+    actor:
+      access.authenticatedScope?.actorType === "apiKey"
+        ? { type: "apiKey" }
+        : { type: "user", id: userId },
+  };
 }

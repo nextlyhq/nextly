@@ -15,6 +15,10 @@
 import { expect, type Browser, type Page } from "@playwright/test";
 
 import { test } from "./support/test";
+import { deleteFormsAfterThisFile } from "./support/made-forms";
+
+// The forms this file makes go when it ends (`support/made-forms`).
+const made = deleteFormsAfterThisFile();
 
 const API = "/admin/api";
 const STORED = ["ham", "egg", "kale", "corn", "leek", "beet"];
@@ -53,6 +57,7 @@ async function seed(page: Page): Promise<{ slug: string }> {
   const formId = String(
     ((await form.json()) as { item: { id: string } }).item.id
   );
+  made.add(formId);
   const slug = `toppings-page-${stamp}`;
   const created = await page.request.post(`${API}/collections/pages/entries`, {
     data: {
@@ -285,12 +290,18 @@ test.describe("a shuffled set of checkboxes asking for 2 to 3 picks", () => {
 
       await visitorPage.locator('input[value="ham"]').check();
       await visitorPage.getByRole("button", { name: "Submit" }).click();
-      await expect(visitorPage).toHaveURL(/#form-toppings-invalid-0$/);
-      const reason = visitorPage.locator("[data-nx-form-refusal]:visible");
-      // Other is offered, so an empty Other box could be the reason too: the
-      // form's general words, read with the field's label.
-      await expect(reason).toHaveText("Toppings: Please check this answer.");
-      await expect(reason).toBeFocused();
+      // The page answers the post with itself, the refusal summary focused
+      // and the field's reason beside it.
+      await expect(visitorPage).toHaveURL(/#form-toppings-invalid$/);
+      const summary = visitorPage.locator("#form-toppings-invalid:visible");
+      await expect(summary.getByRole("link")).toHaveText([/^Toppings: /]);
+      await expect(summary).toBeFocused();
+      const reason = visitorPage
+        .getByRole("group", { name: /^Toppings/ })
+        .locator("[data-nx-form-refused]");
+      await expect(reason).toBeVisible();
+      // The one pick the visitor made is still ticked.
+      await expect(visitorPage.locator('input[value="ham"]')).toBeChecked();
     } finally {
       await context.close();
     }

@@ -18,6 +18,7 @@ import type { LogActivityInput } from "../../../services/dashboard/activity-log-
 import type { Logger } from "../../../services/shared";
 import { SYSTEM_ACTOR } from "../../../auth/request-actor";
 import { SYSTEM_CONTEXT } from "../../../shared/types";
+import { forgetRecordedSystemWrites } from "../../audit/system-run";
 import { createTableBody } from "../../schema/pipeline/sql-templates/create-table-body";
 import { EMAIL_PROVIDER_ACTIVITY_COLLECTION } from "../provider-activity";
 import { defineEmailProvider } from "../provider-definition";
@@ -133,8 +134,16 @@ describe("email provider activity", () => {
 
     logged.length = 0;
     // `register` takes a FACTORY, so the fake is returned rather than stored.
+    // A new start's places, so the site's own change is recorded afresh.
+    forgetRecordedSystemWrites();
+    // Both writes: the one a person's change goes through, and the one that
+    // must land, which the site's own change goes through.
     container.register("activityLogService", () => ({
       logActivity: (input: LogActivityInput) => {
+        logged.push(input);
+        return Promise.resolve();
+      },
+      logActivityOrThrow: (input: LogActivityInput) => {
         logged.push(input);
         return Promise.resolve();
       },
@@ -513,11 +522,18 @@ describe("email provider activity", () => {
       }
     );
 
-    expect(logged).toHaveLength(1);
+    // The key's row, and the site's own change as the site's, never as a
+    // person.
+    expect(logged).toHaveLength(2);
     expect(logged[0]).toMatchObject({ actorType: "apiKey", userId: "key-1" });
+    expect(logged[1]).toMatchObject({
+      actorType: "system",
+      userId: "system",
+      action: "run",
+    });
   });
 
-  it("records nothing for a system actor, in either shape it arrives in", async () => {
+  it("records a system actor's changes, in either shape it arrives in, as one System row per place per start", async () => {
     // `actorForWrite(null, null)` returns `SYSTEM_ACTOR` for every write that
     // names no actor — imports, jobs, migrations, and any internal call that
     // simply did not pass one. Requiring an id would drop exactly those.
@@ -532,11 +548,17 @@ describe("email provider activity", () => {
       { type: "user", id: SYSTEM_CONTEXT.user?.id ?? "system" }
     );
 
-    // Refused on ORDERING grounds rather than on anything about the actor: a
-    // plugin's `init()` hook writes content BEFORE pending migrations run, so
-    // on an upgraded database the insert would name a column `activity_log`
-    // does not have yet — and this recorder propagates that failure into boot.
-    expect(logged).toHaveLength(0);
+    // Both are the site's own change from one place: one System row, and
+    // never a person's.
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toMatchObject({
+      actorType: "system",
+      userId: "system",
+      action: "run",
+      collection: "system-runs",
+      entryId: `settings:${EMAIL_PROVIDER_ACTIVITY_COLLECTION}:created`,
+      metadata: expect.objectContaining({ run: "system-write" }),
+    });
   });
 
   it("does not fail the mutation when the trail cannot be written", async () => {
@@ -792,8 +814,16 @@ describe("an update over a configuration nobody can decrypt", () => {
       makeAdapter(drizzle({ client: sqlite })),
       logger
     );
+    // A new start's places, so the site's own change is recorded afresh.
+    forgetRecordedSystemWrites();
+    // Both writes: the one a person's change goes through, and the one that
+    // must land, which the site's own change goes through.
     container.register("activityLogService", () => ({
       logActivity: (input: LogActivityInput) => {
+        logged.push(input);
+        return Promise.resolve();
+      },
+      logActivityOrThrow: (input: LogActivityInput) => {
         logged.push(input);
         return Promise.resolve();
       },

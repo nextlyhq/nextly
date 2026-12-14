@@ -32,13 +32,13 @@ import {
 import { CircleAlert } from "lucide-react";
 import * as React from "react";
 
-import type { EditorState } from "../store/editor-state";
 import { STYLE_PROPERTY_WORDS } from "../glossary/words";
 import {
   chooseVariantOp,
   variantChoiceOf,
   type VariantChoice,
 } from "../panels/components/component-variants";
+import type { EditorState } from "../store/editor-state";
 
 /**
  * What the picker's control spells "no variant". Every variant's own value is

@@ -56,21 +56,21 @@ export function UndoStepPanel({
   if (step.kind === "confirm") {
     const words = undoConfirmWords(step.target.labels);
     return (
-      <div className="space-y-3" data-breakpoint-undo="confirm">
+      <div className="nx-pb-bp-step" data-breakpoint-undo="confirm">
         <section
           aria-labelledby="breakpoint-undo-title"
-          className="space-y-2 rounded-md border border-border p-4"
+          className="nx-pb-bp-step__box"
         >
           <h4
             ref={title}
             tabIndex={-1}
             id="breakpoint-undo-title"
-            className="text-base font-semibold outline-none"
+            className="nx-pb-bp-step__title"
           >
             {words.title}
           </h4>
-          <p className="text-sm text-muted-foreground">{words.body}</p>
-          <p className="text-sm text-muted-foreground">{words.hint}</p>
+          <p className="nx-pb-setting__note">{words.body}</p>
+          <p className="nx-pb-setting__note">{words.hint}</p>
         </section>
         <Actions>
           <Button
@@ -137,9 +137,9 @@ export function UndoStepPanel({
 /** One document the undo could not put every value back into. */
 function SkippedItem({ line }: { line: SkippedLine }): JSX.Element {
   return (
-    <li className="flex flex-wrap gap-x-2 border-t border-border py-1 first:border-t-0">
+    <li className="nx-pb-bp-undo__line">
       {line.href === undefined ? (
-        <span className="text-foreground">{line.name}</span>
+        <span className="nx-pb-bp-undo__name">{line.name}</span>
       ) : (
         // Underlined always, beside names that are not links; in a new tab,
         // so Settings stays where it is. In the text colour: a brand's primary
@@ -148,12 +148,12 @@ function SkippedItem({ line }: { line: SkippedLine }): JSX.Element {
           href={line.href}
           target="_blank"
           rel="noopener noreferrer"
-          className="font-medium text-foreground underline underline-offset-2"
+          className="nx-pb-bp-undo__link"
         >
           {line.name}
         </a>
       )}
-      <span className="text-muted-foreground">{line.why}</span>
+      <span className="nx-pb-bp-step__muted">{line.why}</span>
     </li>
   );
 }
@@ -234,7 +234,7 @@ function SkippedList({
 }): JSX.Element | null {
   if (lines.length === 0) return null;
   return (
-    <ul className="mt-1.5 text-sm">
+    <ul className="nx-pb-bp-undo__lines">
       {lines.map(line => (
         <SkippedItem key={`${line.name}|${line.why}`} line={line} />
       ))}
@@ -264,27 +264,27 @@ function Row({
     <div
       role="status"
       data-breakpoint-undo={state}
-      className="flex items-start gap-2.5 rounded-md border border-border px-3.5 py-3 text-sm"
+      className="nx-pb-bp-step__status"
     >
       {icon === "going" ? (
         <Loader2
-          className="mt-0.5 size-4 shrink-0 animate-spin text-muted-foreground"
+          className="nx-pb-setting__icon nx-pb-setting__icon--fixed nx-pb-setting__icon--working nx-pb-setting__icon--muted nx-pb-bp-step__status-icon"
           aria-hidden="true"
         />
       ) : icon === "done" ? (
         <Check
-          className="mt-0.5 size-4 shrink-0 text-success"
+          className="nx-pb-setting__icon nx-pb-setting__icon--fixed nx-pb-setting__icon--success nx-pb-bp-step__status-icon"
           aria-hidden="true"
         />
       ) : (
         <TriangleAlert
-          className="mt-0.5 size-4 shrink-0 text-warning"
+          className="nx-pb-setting__icon nx-pb-setting__icon--fixed nx-pb-bp-step__status-icon nx-pb-bp-step__status-icon--left"
           aria-hidden="true"
         />
       )}
-      <div className="flex-1 space-y-0.5">
-        <p className="font-medium">{title}</p>
-        <p className="text-muted-foreground">{hint}</p>
+      <div className="nx-pb-bp-step__status-words">
+        <p className="nx-pb-bp-step__name">{title}</p>
+        <p className="nx-pb-bp-step__muted">{hint}</p>
         {below}
       </div>
       {beside}

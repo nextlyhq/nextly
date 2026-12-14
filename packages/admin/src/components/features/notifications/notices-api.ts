@@ -39,6 +39,12 @@ export interface Notice {
   doneAt: string | null;
   /** The group this row stands for and how many items it holds, or `null` for one alone. */
   group: { key: string; count: number } | null;
+  /**
+   * The plugin its kind comes from, by its name and the label the admin
+   * gives it; `null` for one of core's. Absent from a server that predates
+   * plugins' kinds, which reads as core's.
+   */
+  source?: { plugin: string; label: string } | null;
 }
 
 /** A page of notices, newest first. */
@@ -52,6 +58,57 @@ export interface NoticeListResponse {
  * "Alerts", what on the site needs fixing.
  */
 export type InboxTab = "for-you" | "alerts";
+
+/**
+ * The Inbox page's views: the two tabs, and "Done", where items marked Done
+ * are kept until they are moved back.
+ */
+export type InboxView = InboxTab | "done";
+
+/** One page of a view, as the Inbox page asks for it. */
+export interface InboxPageQuery {
+  view: InboxView;
+  /** Only this kind's items. */
+  kind?: string;
+  /** Only unread ones ("Unread only"). */
+  unread?: boolean;
+  /** From 1. */
+  page: number;
+  limit: number;
+}
+
+/** A page of the Inbox page's list, with how many there are in all. */
+export interface InboxPageResponse {
+  items: Notice[];
+  meta: {
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+    hasNext: boolean;
+  };
+}
+
+/** A kind the person may receive, as the kind filter offers it. */
+export interface ReceivableKind {
+  key: string;
+  label: string;
+  /** The tab its items are listed in. */
+  tab: InboxTab;
+}
+
+/** The query string of a view's page: its tab or Done, and its filters. */
+function pageSearch(query: InboxPageQuery): string {
+  const search = new URLSearchParams({ tab: query.view });
+  if (query.kind !== undefined) search.set("kind", query.kind);
+  if (query.unread === true) search.set("unread", "true");
+  search.set("page", String(query.page));
+  search.set("limit", String(query.limit));
+  return search.toString();
+}
+
+/** The most items a collapsed row's list shows: the most a page may hold. */
+const GROUP_MEMBERS_LIMIT = 100;
 
 /**
  * The Inbox's counts, one answer for the Inbox button and both tabs: `total`
@@ -95,4 +152,38 @@ export const noticesApi = {
     protectedApi.post<{ marked: number }>("/notices/read", body),
   markUnread: (body: { ids: string[] }): Promise<{ marked: number }> =>
     protectedApi.post<{ marked: number }>("/notices/unread", body),
+  /** One page of a view on the Inbox page, newest first; Alerts' open ones first. */
+  page: (query: InboxPageQuery): Promise<InboxPageResponse> =>
+    protectedApi.get<InboxPageResponse>(`/notices?${pageSearch(query)}`),
+  /**
+   * The items a collapsed row stands for, newest first, listed apart: its
+   * kind's members of its group, in the view it was opened in.
+   */
+  groupMembers: (query: {
+    view: InboxView;
+    kind: string;
+    group: string;
+    /** Only unread ones, as the view's "Unread only" asks. */
+    unread?: boolean;
+  }): Promise<InboxPageResponse> => {
+    const search = new URLSearchParams({
+      tab: query.view,
+      kind: query.kind,
+      group: query.group,
+    });
+    if (query.unread === true) search.set("unread", "true");
+    search.set("page", "1");
+    search.set("limit", String(GROUP_MEMBERS_LIMIT));
+    return protectedApi.get<InboxPageResponse>(`/notices?${search.toString()}`);
+  },
+  /** The kinds the person may receive: the kind filter's choices. */
+  kinds: async (): Promise<ReceivableKind[]> =>
+    (await protectedApi.get<{ items: ReceivableKind[] }>("/notices/kinds"))
+      .items,
+  /** Mark items Done; an alert still open is refused, and the request with it. */
+  markDone: (body: { ids: string[] }): Promise<{ marked: number }> =>
+    protectedApi.post<{ marked: number }>("/notices/done", body),
+  /** "Move back to Inbox": Done items go back to their tab. */
+  markUndone: (body: { ids: string[] }): Promise<{ marked: number }> =>
+    protectedApi.post<{ marked: number }>("/notices/undone", body),
 };

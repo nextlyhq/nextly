@@ -85,8 +85,6 @@ import {
 } from "lucide-react";
 import * as React from "react";
 
-import { ReuseMark } from "../shared/block-icon";
-import type { EditorState } from "../store/editor-state";
 import type { Rect } from "../geometry";
 import { REUSE_FAMILY_WORDS } from "../glossary/words";
 import {
@@ -95,15 +93,17 @@ import {
   lockStatusOf,
   lockViewOf,
 } from "../inspector/inspector";
-import { lockRefusalWording } from "../store/lock-refusal";
-import { lockBlockingEdit } from "../store/locking";
-import { refusalAnnouncement } from "../store/move-refusal";
 import { layerLabel, pathTo } from "../panels/layers/layers";
+import { ReuseMark } from "../shared/block-icon";
 import { blockActionRunners } from "../shell/builder-commands";
 import {
   useBlockActionsContext,
   useToolbarFocusSlot,
 } from "../shell/keyboard-actions";
+import type { EditorState } from "../store/editor-state";
+import { lockRefusalWording } from "../store/lock-refusal";
+import { lockBlockingEdit } from "../store/locking";
+import { refusalAnnouncement } from "../store/move-refusal";
 
 import { CANVAS_ROOT_CLASS, CHROME_ATTRIBUTE } from "./canvas";
 import { nodeAddressOf } from "./canvas-addressing";

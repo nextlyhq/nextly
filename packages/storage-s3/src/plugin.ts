@@ -82,7 +82,7 @@ import type { S3StorageConfig } from "./types";
  *
  * - AWS S3 (standard)
  * - Cloudflare R2 (S3-compatible)
- * - MinIO (S3-compatible, self-hosted)
+ * - Self-hosted S3-compatible servers
  * - DigitalOcean Spaces (S3-compatible)
  * - Any other S3-compatible service
  *

@@ -17,7 +17,9 @@
  */
 import { expect, type Page } from "@playwright/test";
 
+import { keepFromVisitors } from "../support/visitor-read";
 import { test } from "../support/visible";
+import { signIn } from "../support/production-sign-in";
 
 /** The admin's record that this browser has signed in here before. */
 const SIGNED_IN_HERE_KEY = "nextly:admin:signed-in-here";
@@ -106,9 +108,25 @@ test("a signed-out visit to Media is left to the route's guard, as on any other 
     }
   };
 
-  // The control: Users asks nothing ahead of its guard.
-  const users = await open("users");
-  const media = await open("media");
+  // Visitors may read Media unless the site says otherwise (the Public role
+  // holds `read-media`), and then the early read is answered, not refused:
+  // taken away here, as a site keeping its media private does, so a
+  // signed-out browser's early read is refused.
+  const owner = await browser.newContext({ baseURL });
+  const restore = await keepFromVisitors(
+    await signIn(await owner.newPage()),
+    "media"
+  );
+  let users: Awaited<ReturnType<typeof open>>;
+  let media: Awaited<ReturnType<typeof open>>;
+  try {
+    // The control: Users asks nothing ahead of its guard.
+    users = await open("users");
+    media = await open("media");
+  } finally {
+    await restore();
+    await owner.close();
+  }
   // Refused, the early read moved nothing: still on Media's address.
   expect(media.whileHeld).toBe("/admin/media");
   // And the guard then left the visitor where it leaves one on Users.

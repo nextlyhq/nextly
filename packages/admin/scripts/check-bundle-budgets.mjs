@@ -62,7 +62,21 @@ export const BUDGETS = {
   // minified), the Inbox (7.2), the Builders panel listing every entity (6.4), the command palette
   // (4.4), changing one's own password (4.3), the Builder's field rows (3.1) and smaller ones. The
   // rest is growth of modules already shipped. 1,480 is the 1% rule.
-  totalGzipKB: 1480,
+  // Measured again at 1,564.5 KB on 2026-12-09, 103.6 KB above 2026-12-04, once the routes stopped
+  // loading the form library through the UI barrel. The growth is the features merged since:
+  // translating a document on a page of its own and the translators' queue (the two translation
+  // pages ship 194 KB of their own, most of it the translation editor), the activity log page and
+  // its export, background jobs' retry, cancel and run controls, notification settings, and the
+  // entry editor's review, translation and publish steps (its route's own code is 33 KB larger).
+  // 1,590 is the 1% rule.
+  // Measured again at 1,627.7 KB on 2026-12-14 with Lexical 0.54, against 1,588.2 KB for `dev`
+  // with Lexical 0.47 the same day: the 39.5 KB is Lexical's own growth. Its core alone went from
+  // 55.3 to 74.1 KB gzipped (0.51 generates serialization code and a schema for every built-in
+  // node), and its list, Markdown, table, rich-text, code, link and HTML packages grew with it;
+  // moving the editors to its extension composer and history signals is about 1.6 KB of it. All of
+  // it is in the lazily loaded rich-text routes, whose pins moved with it; the shell is unchanged.
+  // 1,650 is the 1% rule.
+  totalGzipKB: 1650,
   // The shared shell, measured at 140.3 KB gzipped on 2026-11-13 once the
   // root entry exported only what an application mounts (it was 331 KB), the
   // form library and zod's classic API left it, and the packages
@@ -78,7 +92,11 @@ export const BUDGETS = {
   // avatar menu's help (1.5). The rest is growth of modules already in it. The 160 set here is
   // held close to the measurement, as before; the Inbox popover's contents, drawn only once it
   // opens, are the next code that can leave it.
-  shellGzipKB: 160,
+  // Measured again at 162.9 KB on 2026-12-09, 6.1 KB above 2026-12-04. Modules first added since
+  // then that the shell draws or reaches: the editor's phone action bar, the address of the
+  // notification settings, the toast clearance hook, translation addresses and the translation
+  // units service; the rest is growth of modules already in it. 165 is held close to it, as before.
+  shellGzipKB: 165,
   // Spec R-3: each route's own code may grow this share above its pin...
   routeHeadroom: 0.1,
   // ...or this many KB, whichever is more, so a route that adds almost
@@ -348,6 +366,17 @@ export const KEPT_OUT_OF_SHELL = [
   "src/components/features/media-library/MediaPickerDialog",
   "src/components/field-ui/",
   "src/components/ui/table/data-table/",
+  // How a past version is paired for comparison, and the versions API it
+  // asks: the history panel and the comparison page load them. The shell
+  // reads only the history panel's address keys (`history-address.ts`),
+  // which import neither.
+  "src/components/features/versions/version-pairing",
+  "src/services/versionApi",
+  // What the held banner says, and its reading of the server's answer: the
+  // banner fetches them once the site is held. The shell keeps only the
+  // question (`useHeldSite.ts`) and the fetch (`HeldBanner.tsx`).
+  "src/components/features/environments/held-words",
+  "src/components/features/environments/held-banner-model",
 ];
 
 /**

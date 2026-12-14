@@ -289,7 +289,8 @@ export function SettingsDialog({
         <DialogContent
           // One height for every tab, so moving between them never resizes
           // the dialog under the pointer.
-          className="flex h-[min(85vh,720px)] max-w-[680px] flex-col gap-0 p-0"
+          // The builder's tokens: the code tab draws site code's parts with them.
+          className="nx-builder-tokens nx-pb-page-settings"
           data-page-settings=""
           onKeyDown={keepEnterFromThePage}
           onEscapeKeyDown={leaveEscapeToItsControl}
@@ -297,18 +298,18 @@ export function SettingsDialog({
           onOpenAutoFocus={event => keepFocusFor(event, tabs.focusPath)}
           onCloseAutoFocus={event => returnFocusTo(event, returnFocus())}
         >
-          <DialogHeader className="px-6 pt-6">
-            <DialogTitle className="truncate">
+          <DialogHeader className="nx-pb-page-settings__header">
+            <DialogTitle className="nx-pb-page-settings__title">
               {headingOf(kind, pageTitle)}
             </DialogTitle>
-            <DialogDescription className="sr-only">
+            <DialogDescription className="nx-sr-only">
               {"This page's settings, in tabs."}
             </DialogDescription>
           </DialogHeader>
           <Tabs
             value={tabs.shown}
             onValueChange={tabs.choose}
-            className="flex min-h-0 flex-1 flex-col"
+            className="nx-pb-page-settings__tabs"
           >
             <TabRow
               showsFields={tabs.fields !== null}
@@ -386,7 +387,7 @@ function SettingsBody({
   return (
     <div
       ref={bodyRef}
-      className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-4"
+      className="nx-pb-page-settings__body"
       data-settings-body=""
     >
       <TabPanel value={GENERAL_TAB} shown={tabs.shown}>
@@ -586,10 +587,7 @@ function ReadOnlyNote(): JSX.Element | null {
   const readOnly = useDocumentField("title")?.writable === false;
   if (!readOnly) return null;
   return (
-    <p
-      role="note"
-      className="mx-6 mt-3 rounded-md border border-border bg-muted px-3 py-2 text-sm text-muted-foreground"
-    >
+    <p role="note" className="nx-pb-page-settings__read-only">
       {READ_ONLY_NOTE}
     </p>
   );
@@ -613,9 +611,9 @@ function TabRow({
   site: (() => void) | undefined;
 }): JSX.Element {
   return (
-    <div className="mx-6 mt-3 flex min-w-0 items-end">
-      <div className="min-w-0 flex-1">
-        <TabsList scrollable className="justify-start">
+    <div className="nx-pb-page-settings__tab-row">
+      <div className="nx-pb-page-settings__tab-list-box">
+        <TabsList scrollable className="nx-pb-page-settings__tab-list">
           <TabsTrigger value={GENERAL_TAB}>General</TabsTrigger>
           {showsFields ? (
             <TabsTrigger value={FIELDS_TAB}>
@@ -638,7 +636,7 @@ function TabRow({
       </div>
       {site === undefined ? null : (
         // On the same rail as the tabs, so the row reads as one line.
-        <div className="flex h-10 shrink-0 items-center border-b border-border pl-3">
+        <div className="nx-pb-page-settings__site">
           <Button
             type="button"
             variant="ghost"
@@ -647,7 +645,7 @@ function TabRow({
             aria-label="Site settings"
           >
             Site settings
-            <ChevronRight className="size-4" aria-hidden="true" />
+            <ChevronRight className="nx-pb-setting__icon" aria-hidden="true" />
           </Button>
         </div>
       )}
@@ -662,8 +660,8 @@ function SavedWithThePage({
   openAsForm: (() => void) | undefined;
 }): JSX.Element {
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border px-6 py-3">
-      <p className="text-xs text-muted-foreground">
+    <div className="nx-pb-page-settings__footer">
+      <p className="nx-pb-setting__hint">
         Saved with the page when you Save or Publish.
       </p>
       {openAsForm === undefined ? null : (
@@ -671,7 +669,7 @@ function SavedWithThePage({
           type="button"
           variant="link"
           size="sm"
-          className="ml-auto h-auto px-0"
+          className="nx-pb-page-settings__form-link"
           onClick={openAsForm}
         >
           {/* The ⋯ menu's words for the same move. */}

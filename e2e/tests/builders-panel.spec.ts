@@ -63,7 +63,8 @@ test.describe("the Builders panel", () => {
     // address.
     const linkTo = (slug: string) =>
       panel.locator(`a[href$="/admin/builder/collections/${slug}"]`);
-    await expect(tree.getByText("Headline")).toBeVisible();
+    // The field's label exactly: its row also shows its name, "headline".
+    await expect(tree.getByText("Headline", { exact: true })).toBeVisible();
     await expect(linkTo(first)).toHaveAttribute("aria-current", "page");
 
     // The find box narrows the panel to the other one, by its name.
@@ -74,7 +75,7 @@ test.describe("the Builders panel", () => {
     await expect(page).toHaveURL(
       new RegExp(`/admin/builder/collections/${second}$`)
     );
-    await expect(tree.getByText("Summary")).toBeVisible();
+    await expect(tree.getByText("Summary", { exact: true })).toBeVisible();
     await panel.getByRole("textbox").fill("");
     await expect(linkTo(second)).toHaveAttribute("aria-current", "page");
     await expect(linkTo(first)).not.toHaveAttribute("aria-current", "page");

@@ -1,7 +1,10 @@
 /**
- * A Forms form on a published page, refused with JavaScript off for an
- * answer the browser can't check: the visitor comes back to that field, with
- * why beside it and focus on it.
+ * A Forms form on a published page that posts to the receiver's own
+ * address, refused with JavaScript off for an answer the browser can't
+ * check: the visitor comes back to that field, with why beside it and focus
+ * on it. A form with a file field always posts there, since only the
+ * receiver reads files under the form's own size limits; a form without one
+ * posts to its page (`forms-refused-on-the-page.spec.ts`).
  *
  * Seeded through the admin API, as `forms-choice-extras-on-a-page.spec.ts`
  * seeds its form and page. Black box like the rest of `e2e/`: no product
@@ -12,12 +15,19 @@
 import { expect, type Browser, type Page } from "@playwright/test";
 
 import { test } from "./support/test";
+import { deleteFormsAfterThisFile } from "./support/made-forms";
+
+// The forms this file makes go when it ends (`support/made-forms`).
+const made = deleteFormsAfterThisFile();
 
 const API = "/admin/api";
 
 const stampOf = () => `${Date.now()}-${Math.round(Math.random() * 1e6)}`;
 
-/** A form with a name, a required set of checkboxes and a dropdown, on a page. */
+/**
+ * A form with a name, a required set of checkboxes, a dropdown and a file
+ * field, which keeps its post at the receiver's address, on a page.
+ */
 async function seed(page: Page): Promise<{ slug: string }> {
   const stamp = stampOf();
   const form = await page.request.post(`${API}/collections/forms/entries`, {
@@ -47,6 +57,7 @@ async function seed(page: Page): Promise<{ slug: string }> {
             { label: "South", value: "south" },
           ],
         },
+        { type: "file", name: "papers", label: "Papers" },
       ],
       settings: { confirmationType: "message", successMessage: "Thanks." },
     },
@@ -55,6 +66,7 @@ async function seed(page: Page): Promise<{ slug: string }> {
   const formId = String(
     ((await form.json()) as { item: { id: string } }).item.id
   );
+  made.add(formId);
   const slug = `words-page-${stamp}`;
   const created = await page.request.post(`${API}/collections/pages/entries`, {
     data: {
@@ -106,7 +118,7 @@ test.describe("a Forms form refused on a published page", () => {
       await expect(name).toBeVisible({ timeout: 30_000 });
       // Must-be-found: the reasons are drawn, every one hidden until named.
       const refusals = visitorPage.locator("[data-nx-form-refusal]");
-      await expect(refusals).toHaveCount(3);
+      await expect(refusals).toHaveCount(4);
       const shown = visitorPage.locator("[data-nx-form-refusal]:visible");
       await expect(shown).toHaveCount(0);
 

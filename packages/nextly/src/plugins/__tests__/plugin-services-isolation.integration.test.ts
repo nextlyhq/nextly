@@ -133,7 +133,7 @@ it("hands a collection transaction's work a token without execute", async () => 
           tx,
           "posts",
           { title: "in a transaction" },
-          {}
+          { as: "system" }
         );
       });
     },
@@ -153,7 +153,12 @@ it("refuses a transaction the plugin did not get from withTransaction", async ()
     nextly: ">=0.0.1",
     init: async ctx => {
       refused = await ctx.services.collections
-        .createEntryInTransaction({} as never, "posts", { title: "forged" }, {})
+        .createEntryInTransaction(
+          {} as never,
+          "posts",
+          { title: "forged" },
+          { as: "system" }
+        )
         .catch((error: unknown) => error);
     },
   };

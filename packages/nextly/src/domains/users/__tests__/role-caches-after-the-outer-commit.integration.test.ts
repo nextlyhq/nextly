@@ -106,7 +106,9 @@ async function newUser(b: Booted, withRole: boolean): Promise<string> {
       password: "Password123!",
       ...(withRole ? { roles: [b.roleId] } : {}),
     },
-    {}
+    // The plugin making the account as itself, which a call naming nobody
+    // no longer is: it would run as a visitor and be refused.
+    { as: "system" }
   );
   return String(made.id);
 }

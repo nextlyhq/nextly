@@ -600,13 +600,14 @@ export function templateVersionColumns(
 type DeliveryLogReader = Pick<DrizzleAdapter, "select">;
 
 /**
- * The providers whose accepted test send "Set up email" is done by: any that
- * is on, as the step is worded. The one place this rule is written: to count
- * only the provider that sends, add `{ column: "isDefault", op: "=", value:
- * true }`.
+ * The provider whose accepted test send "Set up email" is done by: the
+ * default one, which is on. It is the one that sends the site's mail, so its
+ * test send is the one that says email works; another provider's test says
+ * nothing about it. The one place this rule is written.
  */
 const SENDING_PROVIDER = [
   { column: "isActive", op: "=", value: true },
+  { column: "isDefault", op: "=", value: true },
 ] as const;
 
 /** At most this many of the providers' rows are read from each end of their log. */

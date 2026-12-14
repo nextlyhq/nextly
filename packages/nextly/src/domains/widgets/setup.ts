@@ -169,7 +169,7 @@ export async function isSetupReader(caller: ReadCaller): Promise<boolean> {
 }
 
 /**
- * "Set up email": done once a provider is on and a test send from it was
+ * "Set up email": done once the default provider is on and a test send from it was
  * accepted, read from the email domain's own record of the send. Its hint
  * carries why installed plugins need it. Offered only to a reader who can
  * finish the site's setup (`siteSetup`).

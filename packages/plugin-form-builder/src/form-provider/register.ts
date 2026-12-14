@@ -10,6 +10,7 @@ import type { FormProviderService } from "@nextlyhq/plugin-sdk/blocks";
 import type { PluginContext } from "nextly";
 
 import type { ResolvedFormBuilderConfig } from "../types";
+import { savedWordsReader } from "../utils/saved-visitor-words";
 
 import { formsProvider } from "./provider";
 
@@ -55,6 +56,11 @@ export function registerFormProvider(
   config: ResolvedFormBuilderConfig
 ): void {
   formService(context)?.register(
-    formsProvider({ config, context: () => context })
+    formsProvider({
+      config,
+      context: () => context,
+      // The words authors saved in the admin, read as each form is drawn.
+      savedWords: savedWordsReader(context),
+    })
   );
 }

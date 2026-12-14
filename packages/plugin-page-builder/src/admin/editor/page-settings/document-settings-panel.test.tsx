@@ -61,6 +61,9 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
     };
   },
   useDocumentIdentity: () => ({ kind: live.identity, slug: "pages" }),
+  // Nobody signed in: the type's plural reads its route, as with no
+  // start-up read (`builder-route-read`).
+  useCurrentUserId: () => null,
   usePluginRoute: (args: { enabled?: boolean; path: string }) => ({
     data:
       args.enabled === false

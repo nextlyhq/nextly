@@ -32,8 +32,14 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { eq, sql } from "drizzle-orm";
 
+import type { RequestActor } from "../../auth/request-actor";
 import { loadedDialect } from "../../database/dialect-tables";
+import { lockActivityActor } from "../../domains/audit/activity-actor-lock";
+import { rowLockServer } from "../../domains/audit/audit-log-writer";
+import { recordSettingsActivity } from "../../domains/audit/record-settings-activity";
+import { safeValueChanges } from "../../domains/audit/safe-values";
 import { flushContentChange } from "../../domains/flush-content-change";
+import { PLUGIN_SETTINGS_ACTIVITY_COLLECTION as SITE_SETTINGS_ACTIVITY_COLLECTION } from "../../domains/plugins/settings-activity";
 import { nextlySiteSettingsTags } from "../../runtime/cache/nextly-tags";
 import type {
   GeneralSettingsRecord,
@@ -45,6 +51,8 @@ import {
   markFollowedChanged,
   type FollowedState,
 } from "../../shared/lib/followed-value";
+import { LockedBaseline } from "../../shared/lib/locked-baseline";
+import { sameStoredValue } from "../../shared/lib/same-stored-value";
 import { BaseService } from "../base-service";
 import type { Logger } from "../shared";
 
@@ -91,6 +99,43 @@ export interface CustomSidebarGroup {
   slug: string;
   name: string;
   icon?: string;
+}
+
+/**
+ * Which of the site's settings a row is about: the General settings screen's,
+ * or the admin's custom sidebar groups, saved on their own.
+ */
+type SettingsArea = "general" | "sidebar-groups";
+
+/**
+ * The settings a write can move, by the name the request and the row both
+ * use. Compared as stored, never recorded: an address or a URL is a value.
+ */
+const SETTING_KEYS = [
+  "applicationName",
+  "siteUrl",
+  "adminEmail",
+  "timezone",
+  "dateFormat",
+  "timeFormat",
+  "logoUrl",
+  "customSidebarGroups",
+  "pluginPlacements",
+] as const;
+
+/**
+ * The settings `data` moves, compared with the row as it stood, read under
+ * the save's lock on it: a value written as it stands is no change.
+ */
+function settingsMoved(
+  before: LockedBaseline<Record<string, unknown>>,
+  data: Partial<GeneralSettingsUpdate>
+): string[] {
+  return SETTING_KEYS.filter(
+    // Every one is a text column, the lists included, stored as the JSON
+    // text they are sent as: compared verbatim.
+    key => key in data && !sameStoredValue(before.value[key], data[key], "text")
+  );
 }
 
 export class GeneralSettingsService extends BaseService {
@@ -247,12 +292,18 @@ export class GeneralSettingsService extends BaseService {
    * If the row doesn't exist yet, it is created with the provided values.
    */
   async updateSettings(
-    data: Partial<GeneralSettingsUpdate>
+    data: Partial<GeneralSettingsUpdate>,
+    actor?: RequestActor | null,
+    area: SettingsArea = "general"
   ): Promise<GeneralSettingsRecord> {
     const now = new Date();
 
     try {
-      await this.writeSettings(data, now);
+      // The write and its activity row in one transaction: the row names the
+      // settings that moved, and commits with them or not at all.
+      await this.withTransaction(tx =>
+        this.writeSettings(tx, data, now, actor, area)
+      );
     } finally {
       // Read again by the next caller here, so it answers with this write.
       markFollowedChanged(settingsState());
@@ -270,14 +321,71 @@ export class GeneralSettingsService extends BaseService {
     return this.getSettings();
   }
 
-  /** The update or insert {@link updateSettings} makes. */
+  /**
+   * The update or insert {@link updateSettings} makes, in `tx`, and the row
+   * that records it, naming the settings whose stored value moved.
+   */
   private async writeSettings(
+    tx: unknown,
     data: Partial<GeneralSettingsUpdate>,
-    now: Date
+    now: Date,
+    actor: RequestActor | null | undefined,
+    area: SettingsArea
   ): Promise<void> {
-    const existing = await this.db.select().from(this.siteSettings).limit(1);
+    const db = tx as typeof this.db;
+    // The person first, before the settings row (`lockActivityActor`).
+    await lockActivityActor(tx, actor, this.adapter, this.dialect);
+    // The settings row as it stands, read under the exclusive lock on it
+    // that the write below then holds until it commits: a plain read, even
+    // in this transaction, lets another save commit between it and the
+    // write, and setting a value back to what that read saw would then
+    // record nothing. A locking read also reads what is committed now on
+    // MySQL, not a snapshot. A first save finds no row to lock; a second
+    // first save at the same moment then fails on the row's key rather
+    // than committing a wrong record.
+    const existing = await LockedBaseline.read<Record<string, unknown>[]>(
+      db.select().from(this.siteSettings).limit(1),
+      rowLockServer(this.adapter, this.dialect)
+    );
 
-    const hasRow = existing && existing.length > 0;
+    const hasRow = existing.value.length > 0;
+    const stored = LockedBaseline.derive(existing, rows => rows[0] ?? {});
+    const moved = settingsMoved(stored, data);
+    // The site's name is the one setting here whose before and after a row
+    // keeps (the short list of safe settings): its public name, which every
+    // visitor sees. The rest, an address or a URL among them, by name only.
+    const values = moved.includes("applicationName")
+      ? safeValueChanges(
+          {
+            trail: "activity",
+            kind: SITE_SETTINGS_ACTIVITY_COLLECTION,
+            area,
+          },
+          [
+            {
+              field: "applicationName",
+              before: LockedBaseline.derive(
+                stored,
+                row => row.applicationName ?? null
+              ),
+              after: data.applicationName ?? null,
+            },
+          ]
+        )
+      : undefined;
+    await recordSettingsActivity(
+      {
+        action: "update",
+        collection: SITE_SETTINGS_ACTIVITY_COLLECTION,
+        entityId: SETTINGS_ID,
+        entityTitle: "Site settings",
+        changedFields: moved,
+        metadata: { area },
+        ...(values ? { values } : {}),
+        actor,
+      },
+      { tx }
+    );
 
     if (hasRow) {
       // Build update payload — only include keys that were explicitly provided
@@ -295,12 +403,12 @@ export class GeneralSettingsService extends BaseService {
       if ("pluginPlacements" in data)
         updateData.pluginPlacements = data.pluginPlacements ?? null;
 
-      await this.db
+      await db
         .update(this.siteSettings)
         .set(updateData)
         .where(eq(this.siteSettings.id, SETTINGS_ID));
     } else {
-      await this.db.insert(this.siteSettings).values({
+      await db.insert(this.siteSettings).values({
         id: SETTINGS_ID,
         applicationName: data.applicationName ?? null,
         siteUrl: data.siteUrl ?? null,
@@ -337,10 +445,15 @@ export class GeneralSettingsService extends BaseService {
    * Persists as a JSON string in the `custom_sidebar_groups` column.
    */
   async updateCustomSidebarGroups(
-    groups: CustomSidebarGroup[]
+    groups: CustomSidebarGroup[],
+    actor?: RequestActor | null
   ): Promise<CustomSidebarGroup[]> {
     const json = JSON.stringify(groups);
-    await this.updateSettings({ customSidebarGroups: json });
+    await this.updateSettings(
+      { customSidebarGroups: json },
+      actor,
+      "sidebar-groups"
+    );
     return groups;
   }
 }

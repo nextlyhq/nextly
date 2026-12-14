@@ -30,8 +30,8 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { EditorState } from "../store/editor-state";
 import { applyOps, type BuilderOp, type OpPosition } from "../op-vocabulary";
+import type { EditorState } from "../store/editor-state";
 
 /** The choosers a block can ask for when it is first added. */
 export type FirstAddChooser =

@@ -702,7 +702,11 @@ export {
  * handler and an agent all reach the same `apply`, so undo covers every one of
  * them rather than only the path that happened to implement it.
  */
-export { MAX_HISTORY, useDocumentView, useEditorState } from "./store/editor-state";
+export {
+  MAX_HISTORY,
+  useDocumentView,
+  useEditorState,
+} from "./store/editor-state";
 
 /**
  * Keeping an editor's history across a remount of the same document, for a
@@ -710,7 +714,10 @@ export { MAX_HISTORY, useDocumentView, useEditorState } from "./store/editor-sta
  * @experimental
  */
 export { startsFromKept } from "./store/editor-keeping";
-export type { EditorStateKeeping, KeptEditorState } from "./store/editor-keeping";
+export type {
+  EditorStateKeeping,
+  KeptEditorState,
+} from "./store/editor-keeping";
 
 /**
  * A handler that keeps its identity across renders and calls the newest one,
@@ -946,6 +953,7 @@ export type {
   VariableReach,
   VariablesAccess,
   VariablesTogether,
+  VariablesUncounted,
   VariablesUsage,
   VariableUse,
   VariableUseKind,

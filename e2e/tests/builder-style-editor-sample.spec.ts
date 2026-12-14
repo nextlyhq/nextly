@@ -251,9 +251,12 @@ test.describe("a block style's sample", () => {
     await expect(tiles.nth(1)).toHaveAttribute("aria-current", "true");
     const release = await holdStyleWrites(page);
     await openSection(page, "Background");
+    // Background's own colour row is named "Color", the section saying what
+    // it colours.
     const field = page
       .getByTestId("inspector")
-      .getByRole("textbox", { name: "Background color" });
+      .getByRole("region", { name: /^Background(\s?has changes)?$/ })
+      .getByRole("textbox", { name: /^Color(\s|$)/ });
     await field.fill("#ff0000");
     await field.press("Enter");
 

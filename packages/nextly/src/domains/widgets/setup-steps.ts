@@ -100,7 +100,7 @@ export interface SampleSetupStep {
 }
 
 /**
- * "Set up email": done once a provider is on and a test send from it was
+ * "Set up email": done once the default provider is on and a test send from it was
  * accepted. `neededBy` holds, in the plugins' order, the reason each
  * installed plugin that sends email gives ("your forms need it").
  */

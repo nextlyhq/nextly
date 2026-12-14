@@ -25,9 +25,9 @@ import {
 import { Button } from "@nextlyhq/ui";
 import * as React from "react";
 
+import { blockLabel } from "../panels/add/inserter";
 import type { EditorState } from "../store/editor-state";
 import { repairStepSentence } from "../store/lock-refusal";
-import { blockLabel } from "../panels/add/inserter";
 
 import { repairOps, type RepairRefusal } from "./repair-ops";
 

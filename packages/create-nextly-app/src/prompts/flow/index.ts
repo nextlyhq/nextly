@@ -3,6 +3,7 @@ export {
   INTERRUPTED_EXIT_CODE,
   createPromptFlow,
   type AskContext,
+  type Asker,
   type CancelPlace,
   type PromptFlowHooks,
 } from "./flow";

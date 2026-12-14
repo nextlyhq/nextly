@@ -48,6 +48,19 @@ export interface DatabaseTarget {
   place: DatabasePlace;
 }
 
+/**
+ * The database as the run's line names it: its target, then its dialect where one is known
+ * (`./data/nextly.db · SQLite`). The one wording, for the line and the JSON document's `target`
+ * alike.
+ */
+export function databaseText(
+  database: Pick<DatabaseTarget, "target" | "dialect">
+): string {
+  return database.dialect
+    ? `${database.target} · ${database.dialect}`
+    : database.target;
+}
+
 /** The text of `address`, as its dialect names it. */
 function targetText(address: DatabaseAddress): string {
   switch (address.kind) {

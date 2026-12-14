@@ -57,25 +57,27 @@ expectTypeOf<CheckPluginPackageDeclarationOptions["databases"]>().toEqualTypeOf<
   readonly PluginDatabaseKind[] | undefined
 >();
 
-// A read declaration is the declaration type, in format 1 or 2, and 2 is the newest format.
+// A read declaration is the declaration type, and format 1 is the format.
 expectTypeOf<
   Extract<PluginPackageDeclarationReading, { kind: "declared" }>["declaration"]
 >().toEqualTypeOf<PluginPackageDeclaration>();
-expectTypeOf<PluginPackageDeclaration["format"]>().toEqualTypeOf<1 | 2>();
-expectTypeOf(PLUGIN_PACKAGE_DECLARATION_FORMAT).toEqualTypeOf<2>();
+expectTypeOf<PluginPackageDeclaration["format"]>().toEqualTypeOf<1>();
+expectTypeOf(PLUGIN_PACKAGE_DECLARATION_FORMAT).toEqualTypeOf<1>();
 expectTypeOf<PluginPackageDeclaration["core"]>().toEqualTypeOf<string>();
 expectTypeOf<PluginPackageDeclaration["plugin"]>().toEqualTypeOf<
   PluginPackageRegistration | undefined
 >();
-// The type says what the reader holds: `sendsEmail` is format 2's, and a format 1 declaration
-// that says it sends email is not a declaration, in the type as in the reader.
-expectTypeOf<
-  Extract<PluginPackageDeclaration, { format: 1 }>["sendsEmail"]
->().toEqualTypeOf<undefined>();
-expectTypeOf<
-  Extract<PluginPackageDeclaration, { format: 2 }>["sendsEmail"]
->().toEqualTypeOf<{ reason: string } | undefined>();
+// That the plugin sends email is an optional key of format 1, with why.
+expectTypeOf<PluginPackageDeclaration["sendsEmail"]>().toEqualTypeOf<
+  { reason: string } | undefined
+>();
 
 expectTypeOf(pluginPackageDeclarationJsonSchema).returns.toEqualTypeOf<
   Record<string, unknown>
+>();
+
+// A plugin may give the name people see for it, or leave it out and be shown
+// by its package name.
+expectTypeOf<PluginPackageDeclaration["displayName"]>().toEqualTypeOf<
+  string | undefined
 >();

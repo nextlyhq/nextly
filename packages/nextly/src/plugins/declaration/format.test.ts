@@ -23,6 +23,13 @@ const read = (fields: Record<string, unknown>) =>
     nextly: { ...BASE, ...fields },
   });
 
+/** The author's reading: strict, refusing a key the format does not name. */
+const readStrictly = (fields: Record<string, unknown>) =>
+  readPluginPackageDeclaration(
+    { name: "@acme/seo", nextly: { ...BASE, ...fields } },
+    { unknownKeys: "refuse" }
+  );
+
 describe("a declaration in format 1", () => {
   it("holds its format, the Nextly versions and the databases", () => {
     expect(read({})).toEqual({ kind: "declared", declaration: BASE });
@@ -116,6 +123,7 @@ describe("a declaration in format 1", () => {
       },
     ],
     ["steps before removing it", { beforeRemove: ["Export your redirects."] }],
+    ["the name it is shown by", { displayName: "SEO" }],
   ])("holds %s", (_, fields) => {
     expect(read(fields)).toEqual({
       kind: "declared",
@@ -280,9 +288,14 @@ describe("a declaration in format 1", () => {
       { beforeRemove: [" "] },
       "nextly.beforeRemove.0",
     ],
+    [
+      "an empty name to be shown by",
+      { displayName: " " },
+      "nextly.displayName",
+    ],
     ["a field it does not know", { tier: "official" }, "nextly"],
-  ])("refuses %s", (_, fields, path) => {
-    const reading = read(fields);
+  ])("the author's reading refuses %s", (_, fields, path) => {
+    const reading = readStrictly(fields);
     expect(reading.kind).toBe("invalid");
     const problems = reading.kind === "invalid" ? reading.problems : [];
     // At the field, or under it: a union or a record names the member or key
@@ -308,66 +321,58 @@ describe("a declaration in format 1", () => {
   });
 });
 
-describe("a declaration in format 2", () => {
-  it("holds everything format 1 does, and that the plugin sends email, with why", () => {
+describe("that the plugin sends email", () => {
+  /**
+   * An optional key added after format 1 keeps the format: the declaration
+   * stays format 1, and a Nextly that does not know the key reads the rest.
+   */
+  it("is read in format 1, with why, and a declaration without it is read as before", () => {
     const sendsEmail = { reason: "your forms need it" };
-    expect(read({ format: 2, sendsEmail })).toEqual({
+    expect(read({ sendsEmail })).toEqual({
       kind: "declared",
-      declaration: { ...BASE, format: 2, sendsEmail },
+      declaration: { ...BASE, sendsEmail },
     });
-    // Format 1 is still read as it always was.
     expect(read({})).toEqual({ kind: "declared", declaration: BASE });
-  });
-
-  it("refuses the email key in format 1, so an older Nextly says the format is newer rather than malformed", () => {
-    const reading = read({ sendsEmail: { reason: "your forms need it" } });
-    expect(reading.kind).toBe("invalid");
-    expect(reading.kind === "invalid" && reading.problems).toEqual([
-      "nextly.sendsEmail: `sendsEmail` is format 2's: declare `format: 2`",
-    ]);
   });
 
   it.each<[string, unknown]>([
     ["no reason", {}],
     ["an empty reason", { reason: " " }],
-    ["a key it does not hold", { reason: "x", to: "admins" }],
     ["a yes on its own", true],
   ])("refuses the email key with %s", (_name, sendsEmail) => {
-    expect(read({ format: 2, sendsEmail }).kind).toBe("invalid");
+    expect(read({ sendsEmail }).kind).toBe("invalid");
   });
 
-  it("reads a format after 2 as newer", () => {
-    expect(read({ format: 3 })).toEqual({
+  it("reads past a key the email key does not hold, which the author's reading refuses", () => {
+    const sendsEmail = { reason: "x", to: "admins" };
+    expect(read({ sendsEmail })).toEqual({
+      kind: "declared",
+      declaration: { ...BASE, sendsEmail: { reason: "x" } },
+    });
+    expect(
+      readPluginPackageDeclaration(
+        { nextly: { ...BASE, sendsEmail } },
+        { unknownKeys: "refuse" }
+      ).kind
+    ).toBe("invalid");
+  });
+
+  it("reads a format after 1 as newer", () => {
+    expect(read({ format: 2 })).toEqual({
       kind: "newer-format",
-      format: 3,
+      format: 2,
       core: BASE.core,
     });
   });
 });
 
-/** The JSON Schema's branch for `format`. */
-function formatBranch(format: 1 | 2): {
-  properties: Record<string, unknown>;
-  required: string[];
-  additionalProperties: boolean;
-} {
-  const schema = pluginPackageDeclarationJsonSchema() as {
-    oneOf?: Array<{
-      properties: Record<string, { const?: unknown }>;
+describe("the declaration's JSON Schema", () => {
+  it("describes every field the format holds, and refuses any other", () => {
+    const schema = pluginPackageDeclarationJsonSchema() as {
+      properties: Record<string, unknown>;
       required: string[];
       additionalProperties: boolean;
-    }>;
-  };
-  const branch = schema.oneOf?.find(
-    each => each.properties.format?.const === format
-  );
-  if (branch === undefined) throw new Error(`no branch for format ${format}`);
-  return branch;
-}
-
-describe("the declaration's JSON Schema", () => {
-  it.each([1, 2] as const)("describes every field format %s holds", format => {
-    const schema = formatBranch(format);
+    };
     expect(Object.keys(schema.properties).sort()).toEqual(
       [
         "access",
@@ -379,6 +384,7 @@ describe("the declaration's JSON Schema", () => {
         "conflictingFiles",
         "core",
         "databases",
+        "displayName",
         "env",
         "extends",
         "files",
@@ -393,15 +399,7 @@ describe("the declaration's JSON Schema", () => {
       ].sort()
     );
     expect(schema.required.sort()).toEqual(["core", "databases", "format"]);
+    // The author's editor is held to the strict format, as the author's check is.
     expect(schema.additionalProperties).toBe(false);
-  });
-
-  it("refuses the email key in format 1, as the reader does, so an editor and Nextly agree", () => {
-    // Derived from the same branches the reader parses with: format 1's key admits no value.
-    expect(formatBranch(1).properties.sendsEmail).toEqual({ not: {} });
-    expect(formatBranch(2).properties.sendsEmail).toMatchObject({
-      type: "object",
-      required: ["reason"],
-    });
   });
 });

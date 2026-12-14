@@ -43,7 +43,8 @@ const CARD_FILE = /^([0-9a-f]{8})\.jpg$/;
 /** The picture an address names, or none where it names no picture. */
 async function pictureNamed(ctx: PluginRouteContext, id: string) {
   try {
-    const media = await ctx.services.media.findById(id, {});
+    // Read as the plugin itself: a media read naming nobody is a visitor's.
+    const media = await ctx.services.media.findById(id, { as: "system" });
     return ctx.services.media.isImage(media.mimeType) ? media : undefined;
   } catch (error) {
     if (NextlyError.isCode(error, "NOT_FOUND")) return undefined;

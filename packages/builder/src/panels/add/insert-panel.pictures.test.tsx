@@ -160,8 +160,9 @@ function openTab(name: "Blocks" | "Saved sections"): void {
   fireEvent.mouseDown(screen.getByRole("tab", { name }), { button: 0 });
 }
 
-function tile(name: string): HTMLElement {
-  return screen.getByRole("option", { name });
+/** A saved section's tile, named by its title and the Copy mark it draws. */
+function tile(title: string): HTMLElement {
+  return screen.getByRole("option", { name: `${title}, Copy` });
 }
 
 /** The columns the open tab's grid is laid out in. */
@@ -218,7 +219,7 @@ describe("the Saved sections tab's pictures", () => {
       />
     );
 
-    expect(tile("Text")).toBeTruthy();
+    expect(screen.getByRole("option", { name: "Text" })).toBeTruthy();
     expect(document.querySelector(".nx-picture")).toBeNull();
     expect(renderPicture).not.toHaveBeenCalled();
     expect(columns()).toBe("2");

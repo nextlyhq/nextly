@@ -42,10 +42,9 @@ vi.mock("@clack/prompts", () => ({
   text: vi.fn(),
   confirm: vi.fn(),
 }));
-vi.mock("@nextlyhq/telemetry", () => ({
-  capture: vi.fn(),
-  classifyError: () => "unknown",
-}));
+vi.mock("@nextlyhq/telemetry", async () =>
+  (await import("./clack-recorder")).telemetry()
+);
 vi.mock("../installers/dependencies", () => ({ installDependencies: install }));
 vi.mock("../utils/detect", async importOriginal => ({
   ...(await importOriginal<typeof import("../utils/detect")>()),
@@ -102,7 +101,7 @@ async function existingApp(): Promise<string> {
   // A supported Next.js, so the run gets past the framework version check.
   await writeFile(
     path.join(app, "package.json"),
-    JSON.stringify({ dependencies: { next: "16.4.2" } })
+    JSON.stringify({ dependencies: { next: "16.5.1" } })
   );
   await writeFile(
     path.join(app, "src/app/page.tsx"),

@@ -29,11 +29,11 @@ import {
 import { toast } from "@nextlyhq/ui";
 import * as React from "react";
 
-import type { EditorState } from "../store/editor-state";
-import { LIGHT_TEXT_WORDS } from "../glossary/editor-words";
 import type { Rect } from "../geometry";
+import { LIGHT_TEXT_WORDS } from "../glossary/editor-words";
 import { blockNameOf } from "../panels/layers/layers";
 import { CANVAS_ROOT_CLASS } from "../shell-state";
+import type { EditorState } from "../store/editor-state";
 import { BASE_BREAKPOINT } from "../styles/breakpoints";
 import { styleClearOp, styleWriteOp } from "../styles/style-values";
 

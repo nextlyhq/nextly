@@ -4,7 +4,9 @@
  * the list and the "Waiting for my review" view cannot disagree. The list and its count agree.
  * An API key is judged by its own scope: a key scoped to one of its owner's roles keeps only that
  * role's work, never the owner's other roles' or the owner's own, and a scope that names no key
- * keeps nothing. A collection no workflow holds keeps nothing. On every configured dialect.
+ * keeps nothing. A collection no workflow holds keeps nothing. The filter needs only which
+ * documents wait, so it reads no part's last move, which the waiting list's own page still names.
+ * On every configured dialect.
  */
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
@@ -14,6 +16,8 @@ import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import { randomUUID } from "node:crypto";
 
 import { afterEach, describe, expect, it } from "vitest";
+
+import { statementsOf } from "../../../database/__tests__/integration/helpers/count-statements";
 
 import { apiKeyScope } from "../../../auth/authenticated-scope";
 import { buildClaims } from "../../../auth/jwt/claims";
@@ -28,6 +32,7 @@ import { permissionSlug } from "../../../schemas/_zod/rbac";
 import type { ApiKeyService } from "../../auth/services/api-key-service";
 import { workflowDefinitionHash } from "../hash";
 import { entityOf } from "../implicit-stage";
+import { takeWorkflowStep } from "../steps";
 
 import {
   bootSteps,
@@ -230,6 +235,78 @@ describe.each(getConfiguredTestDialects())(
         ids: [],
         total: 0,
       });
+    });
+
+    it("reads no part's last move for the filter, while the waiting list's page names each", async () => {
+      t = await bootSteps(dialect);
+      await person(t, "sam", [
+        ["read", "pages"],
+        ["sign-off", "pages"],
+      ]);
+      // Each Page sent to Legal check by a step, so each part has a last move to read.
+      const ids: string[] = [];
+      for (let n = 0; n < 3; n += 1) {
+        const id = await entry(t, "pages");
+        // Seen as the document's own review read gives it, as a caller who just read it sends.
+        const review = (await t.nextly.workflows.reviewState({
+          document: { collection: "pages", id },
+        })) as unknown as {
+          parts: { part: string | null; revision: number; version: string }[];
+        };
+        const shared = review.parts.find(part => part.part === null);
+        await takeWorkflowStep(t.adapter, {
+          document: {
+            scopeKind: "collection",
+            scopeSlug: "pages",
+            entryId: id,
+          },
+          step: "send",
+          parts: [null],
+          seen: [
+            {
+              part: null,
+              revision: shared?.revision ?? 0,
+              version: String(shared?.version),
+            },
+          ],
+          caller: { kind: "system" },
+        });
+        ids.push(id);
+      }
+      const eventReads = (statements: readonly string[]) =>
+        statements.filter(statement =>
+          statement.includes("nextly_content_event")
+        );
+
+      let kept: { ids: string[]; total: number } = { ids: [], total: 0 };
+      const filtered = await statementsOf(dialect, async () => {
+        kept = await listedFor(t!, "pages", "sam", WAITING);
+      });
+      // The filter kept every waiting Page, and asked the content events nothing to do so.
+      expect(kept).toEqual({ ids: [...ids].sort(), total: 3 });
+      expect(eventReads(filtered), eventReads(filtered).join("\n")).toEqual([]);
+
+      // The waiting list's own page reads them: each item names its last move.
+      const { waitingPage } = await import("../../../api/workflows");
+      let page: { items: { lastMove: unknown }[] } = { items: [] };
+      const paged = await statementsOf(dialect, async () => {
+        page = (await waitingPage(
+          {
+            user: { id: "sam" } as never,
+            scope: undefined,
+            caller: { kind: "user", userId: "sam" },
+          },
+          { page: 1, limit: 50 }
+        )) as unknown as { items: { lastMove: unknown }[] };
+      });
+      expect(page.items).toHaveLength(3);
+      for (const item of page.items) {
+        expect(item.lastMove).toMatchObject({
+          kind: "workflow-submit",
+          to: "legal",
+        });
+      }
+      expect(eventReads(paged)).toHaveLength(2);
     });
 
     it("marks the list's total a floor when there is more waiting than the filter reads", async () => {

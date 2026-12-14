@@ -45,7 +45,7 @@ import {
   FORM_SERVICE,
   startFormProviders,
 } from "./forms/providers";
-import { FORM_SEND_LIMITS, formReceiverRoute } from "./forms/route";
+import { formReceiverRoute, formSendLimits } from "./forms/route";
 import { SITE_FORMS_SERVICE_NAME, siteForms } from "./forms/site-forms";
 import { PAGE_BUILDER_PLUGIN_NAME } from "./library-contract";
 import { registerNamedQueriesAtBoot } from "./named-queries";
@@ -185,6 +185,7 @@ export const pageBuilder = (
   const pageForms = siteForms({
     providers: formProviders,
     componentStore: componentStoreOf(opts),
+    ...(opts.limits === undefined ? {} : { limits: opts.limits }),
   });
   const { state, templateAddresses, configStyle, configClassIds, fonts } = def;
   // The site's CSS as this page builder's routes read it, once its boot has
@@ -326,7 +327,7 @@ export const pageBuilder = (
       startFormProviders(ctx.services);
       // And this boot's page check providers, the same way.
       startPageCheckProviders(ctx.services);
-      pageForms.start(ctx.self);
+      pageForms.start(ctx.self, ctx);
       // The site's named queries and the ones plugins declare, into a
       // registry emptied for this boot.
       state.namedQueries = registerNamedQueriesAtBoot(ctx, opts.namedQueries);
@@ -496,8 +497,9 @@ export const pageBuilder = (
         // started (`pageBuilderCustomCss({ plugin })`).
         [SITE_CSS_SERVICE]: ctx => siteCssService(ctx.db),
       },
-      // The form receiver's send limit per visitor address.
-      limits: FORM_SEND_LIMITS,
+      // The form receiver's send limit per visitor address, as the site
+      // sets it or the default.
+      limits: formSendLimits(opts.formSendsPerMinute),
       // The backfill sweep. Contributed unconditionally beside the index it
       // fills: the work is owed from the moment this plugin meets existing
       // content, and no request or hook ever becomes the moment to enqueue it.

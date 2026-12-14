@@ -256,10 +256,25 @@ test.describe("a site with one header & footer", () => {
       .filter({ hasText: "now has its own header" })
       .getByRole("button", { name: "Undo" })
       .click();
-    await expect(pageMenu(page).locator('[data-slot="hf-name"]')).toHaveText(
-      "Site header & footer",
-      { timeout: 30_000 }
-    );
+    // Done leaves the header selected, its card in the right panel in place
+    // of the page's settings: a click on the ground around the page lets it
+    // go, as an author does.
+    const named = pageMenu(page).locator('[data-slot="hf-name"]');
+    const headerCard = page
+      .getByRole("complementary", { name: "Right panel" })
+      .getByRole("region", { name: "Site header" });
+    await expect(named.or(headerCard)).toBeVisible({ timeout: 30_000 });
+    if (await headerCard.isVisible()) {
+      const canvas = await page
+        .getByRole("region", { name: "Canvas" })
+        .boundingBox();
+      if (canvas === null) throw new Error("[e2e] the canvas drew no box");
+      await page.mouse.click(
+        canvas.x + canvas.width / 2,
+        canvas.y + canvas.height - 16
+      );
+    }
+    await expect(named).toHaveText("Site header & footer", { timeout: 30_000 });
     await expect
       .poll(async () => stored(page, "layouts", first ?? ""))
       .toBeNull();

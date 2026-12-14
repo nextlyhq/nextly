@@ -34,9 +34,9 @@ import {
   shutdownServices,
 } from "../di/register";
 import { getService } from "../di/service-access";
-import { requireNextly, resetNextlyInstance } from "../direct-api/nextly";
-import type { Nextly } from "../direct-api/nextly";
+import { Nextly, resetNextlyInstance } from "../direct-api/nextly";
 import { resetEmailProviderRegistry } from "../domains/email/services/email-provider-registry";
+import { forgetSiteEnvironmentDecisions } from "../domains/environments/current";
 import { normalizeLocalization } from "../domains/i18n/config/normalize";
 import type {
   LanguageAddressRule,
@@ -72,7 +72,10 @@ import { companionReadinessWarmedForTests } from "../init/warm-companion-readine
 import { resetDispatcherForTests } from "../route-handler/auth-handler";
 import type { Logger } from "../services/shared";
 import { _resetEnvCache } from "../shared/lib/env";
-import type { SecurityConfig } from "../shared/types/config";
+import type {
+  AdminEnvironmentConfig,
+  SecurityConfig,
+} from "../shared/types/config";
 import type { SingleConfig } from "../singles/config/types";
 import { getImageProcessor } from "../storage/image-processor";
 import type { StoragePlugin } from "../storage/types";
@@ -344,10 +347,23 @@ export interface CreateTestNextlyOptions {
    * @experimental Until the widget SDK's test helpers settle.
    */
   widgets?: AdminDashboardConfig["widgets"];
+  /**
+   * The site's own name for its environment and the safety defaults its
+   * config changes, as `admin.environment` in a site config: read as a start
+   * reads them, so a test can check what a changed default does.
+   *
+   * @experimental With the environments.
+   */
+  environment?: AdminEnvironmentConfig;
   /** Code-first singles. */
   singles?: SingleConfig[];
   /** Code-first field groups. */
   fieldGroups?: FieldGroupConfig[];
+  /**
+   * The workflows the configuration lists (`defineConfig({ workflows })`), which a Schema Builder
+   * collection or Single may name whether or not the code attaches them.
+   */
+  workflows?: NonNullable<NextlyServiceConfig["workflows"]>;
   /** Content-localization config (i18n). Normalized and wired so localized reads resolve. */
   localization?: LocalizationConfig;
   /** How each language's public address is formed, as an app declares it. */
@@ -406,13 +422,19 @@ export interface CreateTestNextlyOptions {
 
 export interface TestNextly {
   /**
-   * The booted direct-API facade for CRUD assertions.
+   * A trusted direct-API handle for the test's own setup and assertions.
    *
-   * Resolved on access. Resolving it registers the `nextlyDirectAPI` container
-   * binding as a side effect, and that binding is what a hook's `req.nextly`
-   * comes from — so a test that reads this property before asserting anything
-   * about `req.nextly` has supplied the answer itself. Assert the binding
-   * first, then read this.
+   * The test is trusted server code, so its calls skip access rules unless
+   * they say `overrideAccess: false`, as a site's own seeding asks for trust
+   * explicitly. It is NOT the handle product code reaches: `getNextly()`,
+   * `requireNextly()` and a hook's `req.nextly` are checked by default, so a
+   * plugin's or core's own call that relies on trust it never asked for
+   * still fails under this harness. Never hand this handle into code under
+   * test in place of those; for the checked view a site's code gets, call
+   * this one with `overrideAccess: false`, or use `requireNextly()`.
+   *
+   * Resolved on access, and built apart from the product instance, so reading
+   * it registers nothing in the container.
    */
   nextly: Nextly;
   /** Container accessor for inspecting any registered service. */
@@ -459,6 +481,7 @@ function snapshotEnv(): () => void {
   const previousUrl = process.env.DATABASE_URL;
   const previousDialect = process.env.DB_DIALECT;
   const previousSecret = process.env.NEXTLY_SECRET;
+  const previousEnvironment = process.env.NEXTLY_ENV;
   // One-shot. `destroy()` may be called more than once, and a repeat must not
   // reapply a snapshot that has already been honoured — by then the values it
   // holds are stale, and whatever set the environment since (the next test's
@@ -474,6 +497,8 @@ function snapshotEnv(): () => void {
     else process.env.DB_DIALECT = previousDialect;
     if (previousSecret === undefined) delete process.env.NEXTLY_SECRET;
     else process.env.NEXTLY_SECRET = previousSecret;
+    if (previousEnvironment === undefined) delete process.env.NEXTLY_ENV;
+    else process.env.NEXTLY_ENV = previousEnvironment;
     _resetEnvCache();
   };
 }
@@ -485,6 +510,18 @@ function snapshotEnv(): () => void {
  */
 function giveTestSecret(): void {
   process.env.NEXTLY_SECRET ??= randomBytes(32).toString("hex");
+}
+
+/**
+ * The environment of a booted instance's site: production, unless the test
+ * names another in `NEXTLY_ENV` before the boot. The environment decides what
+ * a site sends (a local site writes its email to the log), and where the
+ * database is would otherwise decide it per dialect: a database on this
+ * machine makes a site local, and in-memory SQLite, which has no address,
+ * production. Put back by the instance's environment snapshot.
+ */
+function giveTestEnvironment(): void {
+  process.env.NEXTLY_ENV ??= "production";
 }
 
 /**
@@ -644,6 +681,7 @@ async function provisionDatabase(
     process.env.DATABASE_URL = serverUrl;
     process.env.DB_DIALECT = dialect;
     giveTestSecret();
+    giveTestEnvironment();
     // Everything that reads the dialect through the `env` proxy — the boolean
     // conversion in `toDialectBool`, the schema services' fallback — would
     // otherwise answer for whichever dialect booted first in this process.
@@ -778,6 +816,10 @@ export async function createTestNextly(
   resetWebhookActivation();
   resetPluginRouteRegistry();
   resetNextlyInstance();
+  // The site's environment is decided once per adapter for the process; a
+  // boot is a start of its own, so an adapter the caller boots again is
+  // decided afresh, with this boot's config.
+  forgetSiteEnvironmentDecisions();
   // The REST dispatcher is cached for the process and keeps the adapter it was
   // built on. A previous instance's adapter is disconnected by now, so its
   // dispatcher would answer this instance's REST requests from a closed
@@ -907,6 +949,7 @@ async function defaultSqliteAdapter(
   // needs no DATABASE_URL, and production-only checks are skipped under test.
   process.env.DB_DIALECT = "sqlite";
   giveTestSecret();
+  giveTestEnvironment();
   // Same reason as the provisioned path: a previous boot on another dialect
   // would otherwise still be the one this process's `env` reports.
   _resetEnvCache();
@@ -980,6 +1023,22 @@ function seedingStart(): { settle: (failure?: unknown) => void } {
 }
 
 /**
+ * The site config's `admin` block a test's options give: its own widgets and
+ * its environment, where it names either; nothing otherwise.
+ */
+function adminConfigOf(
+  opts: Pick<CreateTestNextlyOptions, "widgets" | "environment">
+): { admin?: NextlyServiceConfig["admin"] } {
+  if (opts.widgets === undefined && opts.environment === undefined) return {};
+  return {
+    admin: {
+      ...(opts.widgets ? { dashboard: { widgets: opts.widgets } } : {}),
+      ...(opts.environment ? { environment: opts.environment } : {}),
+    },
+  };
+}
+
+/**
  * The boot itself, split out so a failure anywhere in it can release the
  * database its caller created.
  */
@@ -1017,12 +1076,12 @@ async function bootServices(
       pluginConsent: opts.pluginConsent,
       ...(opts.storagePlugins ? { storagePlugins: opts.storagePlugins } : {}),
       collections: opts.collections,
-      // A site's own widgets reach boot where a site config puts them.
-      ...(opts.widgets
-        ? { admin: { dashboard: { widgets: opts.widgets } } }
-        : {}),
+      // A site's own widgets and environment reach boot where a site config
+      // puts them.
+      ...adminConfigOf(opts),
       singles: opts.singles,
       fieldGroups: opts.fieldGroups,
+      ...(opts.workflows === undefined ? {} : { workflows: opts.workflows }),
       ...(opts.db === undefined && opts.postgresSchema === undefined
         ? {}
         : {
@@ -1083,18 +1142,22 @@ async function bootServices(
   // a getter without a setter would turn that into a TypeError under the
   // strict mode ES modules always run in.
   let nextlyOverride: Nextly | undefined;
+  // The test's own trusted handle, made once per harness on first use.
+  let trustedNextly: Nextly | undefined;
 
   return {
-    // Resolved on access, not while assembling this object. `requireNextly()`
-    // registers the `nextlyDirectAPI` container binding as a side effect of
-    // building its instance, so calling it here made that binding exist under
-    // this harness whatever the code under test did. `req.nextly` resolves
-    // through exactly that binding, so a test asserting a hook receives the
-    // handle passed whether or not service registration had provided it --
-    // the harness was answering the question the test was asking. Deferring
-    // leaves the container the shape service registration alone gives it.
+    // Resolved on access, not while assembling this object, and built apart
+    // from the product instance. `requireNextly()` registers the
+    // `nextlyDirectAPI` container binding that `req.nextly` resolves through,
+    // so building that instance here made the binding exist whatever the code
+    // under test did -- the harness answering the question a test asks. And
+    // the product instance is checked by default while a test's own calls are
+    // trusted server code: one handle cannot be both.
     get nextly(): Nextly {
-      return nextlyOverride ?? requireNextly();
+      return (
+        nextlyOverride ??
+        (trustedNextly ??= new Nextly({ overrideAccess: true }))
+      );
     },
     set nextly(replacement: Nextly) {
       nextlyOverride = replacement;

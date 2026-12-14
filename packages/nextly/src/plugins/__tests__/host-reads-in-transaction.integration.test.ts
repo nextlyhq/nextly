@@ -142,7 +142,7 @@ describeEachDialect("a plugin's host reads on its transaction", dialect => {
         tx,
         HOSTED,
         { title: "uncommitted", panel: { body: { v: 2 } } },
-        {}
+        { as: "system" }
       );
       const listed = await ownCollections.listHostEntriesInTransaction(
         tx,

@@ -68,8 +68,23 @@ describe("a plugin's suite checking its declaration", () => {
     );
     expect(rest).toEqual([]);
     expect(problem).toBe(
-      `The declaration is in format 99, and this Nextly reads formats up to 2: this format needs a newer Nextly, and the plugin says it works with Nextly "^5.0.0".`
+      `The declaration is in format 99, and this Nextly reads formats up to 1: this format needs a newer Nextly, and the plugin says it works with Nextly "^5.0.0".`
     );
+  });
+
+  /**
+   * A site reads past a key the format does not name; the author's check
+   * does not, so a misspelt key fails in the plugin's own tests.
+   */
+  it("names a key the format does not have, which a site would read past", () => {
+    expect(
+      checkPluginPackageDeclaration(
+        manifest({ collection: ["notes"] }),
+        fixturePlugin()
+      )
+    ).toEqual([
+      expect.stringMatching(/^The declaration does not parse: nextly: .*collection/),
+    ]);
   });
 
   it("names each problem with a declaration that does not parse", () => {

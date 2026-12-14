@@ -22,6 +22,7 @@ import {
   buildCompanionExists,
   readCompanionLocaleStatusAllOf,
   SOURCE_LOCALES_KEY,
+  TRANSLATION_OVERVIEW_KEY,
 } from "./companion-join";
 import { EVERY_TRANSLATION } from "./locale-selector";
 import type { CompanionSchema } from "./runtime/companion-io";
@@ -299,19 +300,24 @@ export function valuesBesideRow(
 /**
  * Withhold `languages` from every language's values beside `row`
  * (`_allLocales`): each field's value in each of them is removed, its own
- * fields' and its field groups' alike. How a language a read rule refuses
- * leaves a read of every language; a row with nothing beside it is unchanged.
+ * fields' and its field groups' alike. Their standing beside it
+ * (`_translations`) goes too: whether each is translated or published, holds
+ * a change, or where its values came from is that language's to tell. How a
+ * language a read rule refuses leaves a read of every language; a row with
+ * nothing beside it is unchanged.
  */
 export function withholdLanguages(
   row: Record<string, unknown>,
   languages: ReadonlySet<string> | undefined
 ): void {
-  const every = valuesBesideRow(row);
-  if (!every || !languages) return;
-  for (const values of Object.values(every)) {
+  if (!languages) return;
+  for (const values of Object.values(valuesBesideRow(row) ?? {})) {
     if (!isValues(values)) continue;
     for (const code of languages) delete values[code];
   }
+  const standing = row[TRANSLATION_OVERVIEW_KEY];
+  if (!isValues(standing)) return;
+  for (const code of languages) delete standing[code];
 }
 
 /**

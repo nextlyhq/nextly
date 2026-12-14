@@ -491,20 +491,21 @@ describe("one control per stored value", () => {
     expect(coreBlocks.length).toBeGreaterThanOrEqual(23);
   });
 
+  // One case per block and parent, not one per block: drawing a block's
+  // inspector in all four parents took up to 33 s on a loaded CI runner,
+  // past the package's 30 s budget, while one parent takes a quarter of that.
+  // A failure also names the parent it was found in.
   for (const block of coreBlocks) {
-    it(`${block.name}: no value has two independent controls`, () => {
-      const found: Record<string, Record<string, readonly string[]>> = {};
-      for (const parent of PARENTS) {
+    for (const parent of PARENTS) {
+      it(`${block.name} in a ${parent} parent: no value has two independent controls`, () => {
         const { rows, reported, drawn } = drawnRows(block.name, parent);
         // The tab read the parent it sits in, so its rows are that parent's,
         // and its fields were read (every block draws its Advanced-free
         // Style rows somewhere).
         expect(reported.parent).toBe(parent);
         expect(drawn.size).toBeGreaterThan(0);
-        const shared = sharedWrites(rows);
-        if (shared.size > 0) found[parent] = Object.fromEntries(shared);
-      }
-      expect(found).toEqual({});
-    });
+        expect(Object.fromEntries(sharedWrites(rows))).toEqual({});
+      });
+    }
   }
 });

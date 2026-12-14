@@ -13,6 +13,7 @@
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
+import { saveLanded } from "./support/builder-save";
 import { expectNoAxeViolations } from "./support/axe";
 import { LOCK } from "./support/locks";
 import {
@@ -25,6 +26,11 @@ import { test } from "./support/test";
 // Creating a collection changes the schema and the dashboard's cards, as for the
 // other specs that create one.
 test.describe.configure({ lock: [LOCK.dashboard, LOCK.schema] });
+// Wide enough for a field's settings to dock beside its list, as they do on
+// a wide screen: at 1280 px, beside the Builders panel, they open over the
+// list as a dialog instead, which keeps the toolbar's Save out of reach
+// until it closes, and these save with a field's settings open.
+test.use({ viewport: { width: 1440, height: 900 } });
 
 const API = "/admin/api";
 
@@ -189,6 +195,7 @@ test("a field change saved, the hooks read back unchanged", async ({
       .getByRole("textbox", { name: "Label", exact: true })
       .fill("Title line");
     await page.getByRole("button", { name: "Save", exact: true }).click();
+    await saveLanded(page);
 
     await expect
       .poll(async () => {
@@ -294,6 +301,7 @@ test("a settings change saved, the hooks read back unchanged", async ({
       "Description: none → Pages with stored hooks"
     );
     await review.getByRole("button", { name: "Save", exact: true }).click();
+    await saveLanded(page);
 
     await expect
       .poll(async () => {

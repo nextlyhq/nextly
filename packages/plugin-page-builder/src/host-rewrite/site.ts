@@ -89,7 +89,11 @@ export interface RewriteDirectApi extends LayoutGuardDirectApi {
   }): Promise<unknown>;
   /** The field-group registry's definitions, a page at a time, as the system. */
   fieldGroups: {
-    find(args: { limit?: number; offset?: number }): Promise<{
+    find(args: {
+      limit?: number;
+      offset?: number;
+      overrideAccess?: boolean;
+    }): Promise<{
       items: readonly { slug: string; fields?: unknown }[];
       meta: { total: number; hasNext: boolean };
     }>;

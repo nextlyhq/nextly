@@ -131,7 +131,8 @@ export function typeOf(input: PageMetadataInput): {
 async function mediaOf(ctx: PluginContext, value: unknown): Promise<unknown> {
   if (typeof value !== "string" || value === "") return value;
   try {
-    return await ctx.services.media.findById(value, {});
+    // Read as the plugin itself: a media read naming nobody is a visitor's.
+    return await ctx.services.media.findById(value, { as: "system" });
   } catch (error) {
     // A missing image is no image: the next level supplies one. Any other
     // failure is thrown, so the page's head is not answered, and cached,

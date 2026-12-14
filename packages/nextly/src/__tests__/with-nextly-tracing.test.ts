@@ -53,9 +53,18 @@ describe("withNextly's file tracing includes", () => {
     );
   });
 
-  it("adds @vercel/functions, which the adapters import on Vercel when the app installs it", () => {
+  // The adapters' import of @vercel/functions is traced from the adapters
+  // themselves; package-smoke's adapter-vercel-trace job proves a deployment
+  // resolves it with no include. This holds withNextly to adding none, so every
+  // function is not handed the whole package besides.
+  it("adds no @vercel/functions glob: the adapters' own import is traced", () => {
     const includes = wrap({}).outputFileTracingIncludes as Includes;
-    expect(includes["/**"]).toContain("./node_modules/@vercel/functions/**/*");
+    expect(
+      includes["/**"]?.some(glob => glob.includes("@vercel/functions"))
+    ).toBe(false);
+    // The list the check reads is the populated one, not an empty list that
+    // would satisfy any absence.
+    expect(includes["/**"]).toContain(PG);
   });
 
   it("keeps the app's own top-level entries, for every route pattern", () => {

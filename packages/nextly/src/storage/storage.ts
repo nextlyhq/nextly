@@ -3,7 +3,7 @@
  *
  * Manages storage adapters and routes uploads to appropriate backends
  * based on collection configuration. Supports:
- * - AWS S3 / Cloudflare R2 / MinIO (via @nextlyhq/storage-s3)
+ * - AWS S3 and S3-compatible services (via @nextlyhq/storage-s3)
  * - Vercel Blob (via @nextlyhq/storage-vercel-blob)
  * - Collection-specific storage routing
  *
@@ -43,8 +43,12 @@
  * ```
  */
 
+import { resolve } from "node:path";
+
+import { isServicesRegistered } from "../di/service-access";
 import { NextlyError } from "../errors/nextly-error";
 import { env } from "../lib/env";
+import { consoleLogger } from "../shared/types";
 
 import { LocalStorageAdapter } from "./adapters/local-adapter";
 import { LocalPrivateStore } from "./adapters/local-private-store";
@@ -164,12 +168,21 @@ function defaultLocalAdapter(
     local?.previousUploadDir ??
     (uploadDir === undefined ? LEGACY_LOCAL_UPLOADS_DIR : undefined);
   return new LocalStorageAdapter({
-    basePath: uploadDir ?? DEFAULT_LOCAL_UPLOADS_DIR,
+    basePath: localUploadsDir(local),
     baseUrl: local?.publicPath ?? "/uploads",
     ...(previousUploadDir !== undefined
       ? { previousBasePath: previousUploadDir }
       : {}),
   });
+}
+
+/**
+ * The folder the local adapter keeps public uploads in: the upload directory
+ * given, else the default. The one reading, for the adapter's `basePath` and
+ * for where the site keeps its media (`locationDescription`).
+ */
+function localUploadsDir(local: MediaStorageConfig["local"]): string {
+  return local?.uploadDir ?? DEFAULT_LOCAL_UPLOADS_DIR;
 }
 
 /**
@@ -364,6 +377,13 @@ export class MediaStorage {
   /** Local storage adapter (always available as fallback) */
   private localAdapter: IStorageAdapter;
 
+  /**
+   * The folder the local adapter keeps public uploads in, resolved against
+   * the process's folder as the adapter resolves it: part of where this site
+   * keeps its media (`locationDescription`).
+   */
+  private localFolder: string;
+
   /** Collections whose files are private, routed fail-closed. */
   private privateCollections: ReadonlySet<string>;
 
@@ -381,6 +401,8 @@ export class MediaStorage {
   constructor(config?: MediaStorageConfig) {
     // Always create local adapter as the fallback
     this.localAdapter = defaultLocalAdapter(config?.local);
+    // Resolved against the process's folder, as the adapter resolves it.
+    this.localFolder = resolve(localUploadsDir(config?.local));
     this.privateCollections = new Set(config?.privateCollections);
     // Links are signed with the install's secret, read on each use, as the
     // session handlers read it, so a rotation applies at once.
@@ -465,6 +487,35 @@ export class MediaStorage {
   hasAdapter(): boolean {
     // Always true — local adapter is always available
     return true;
+  }
+
+  /**
+   * Where this site keeps its media, as text that is the same for the same
+   * place and differs between places, for a fingerprint of it (the database's
+   * stamp keeps a hash, never this text). Reads only; changes nothing.
+   *
+   * Each storage plugin is described by its type, its name, the collections it
+   * holds and the address it forms for a file, which names the bucket or the
+   * public URL in front of it where the adapter forms one; the local folder by
+   * its resolved path. An adapter that forms no address (a private store) is
+   * described without one. Sorted, so the order of the storage array does not
+   * change it.
+   *
+   * @internal
+   */
+  locationDescription(): string {
+    const lines = this.plugins.map(plugin => {
+      let address: string;
+      try {
+        address = plugin.adapter.getPublicUrl("");
+      } catch {
+        address = "(no public address)";
+      }
+      const collections = Object.keys(plugin.collections).sort().join(",");
+      return `${plugin.type}|${plugin.name}|${collections}|${address}`;
+    });
+    lines.push(`local|${this.localFolder}`);
+    return lines.sort().join("\n");
   }
 
   /**
@@ -981,7 +1032,21 @@ export class MediaStorage {
 // Singleton Management
 // ============================================================
 
-let storageInstance: MediaStorage | null = null;
+/**
+ * The storage, held on `globalThis` under a registry symbol rather than in this
+ * module, so every copy of the module in one process reads the same one. A
+ * bundler can load this file more than once: an app's instrumentation and its
+ * routes are separate entries, and a workspace that compiles Nextly's source
+ * beside its built output holds a copy of each. The boot initializes storage
+ * in one copy, and a route served by another must reach that storage, not
+ * build an empty one that knows no private collection.
+ *
+ * It is the one answer: the boot registers this same instance as the
+ * services' `mediaStorage`, which plugins reach, and a later
+ * `initializeMediaStorage` or `resetMediaStorage` changes it for every copy.
+ */
+const MEDIA_STORAGE = Symbol.for("nextly.mediaStorage");
+const held = globalThis as { [MEDIA_STORAGE]?: MediaStorage };
 
 /**
  * Initialize the global MediaStorage instance with plugins.
@@ -1005,15 +1070,20 @@ let storageInstance: MediaStorage | null = null;
 export function initializeMediaStorage(
   config?: MediaStorageConfig
 ): MediaStorage {
-  storageInstance = new MediaStorage(config);
-  return storageInstance;
+  const storage = new MediaStorage(config);
+  held[MEDIA_STORAGE] = storage;
+  return storage;
 }
 
 /**
  * Get the global MediaStorage instance.
  *
- * Returns the initialized MediaStorage singleton. If not yet initialized,
- * creates a new instance without plugins (which will throw errors on upload).
+ * Returns the storage `initializeMediaStorage` set up, from whichever copy of
+ * this module set it: at the boot, the same instance the services register
+ * and plugins' private files go through. Before anything is set up (a script,
+ * or code that runs ahead of the boot) it creates one without plugins. After
+ * the boot that is never right, as such a storage knows no private
+ * collection, so it is still answered but the log says so.
  *
  * @returns The MediaStorage instance
  *
@@ -1030,10 +1100,16 @@ export function initializeMediaStorage(
  * ```
  */
 export function getMediaStorage(): MediaStorage {
-  if (!storageInstance) {
-    storageInstance = new MediaStorage();
+  const storage = held[MEDIA_STORAGE];
+  if (storage) return storage;
+  if (isServicesRegistered()) {
+    consoleLogger.error(
+      "[Nextly] Services are registered but no media storage was set up, so an empty one without storage plugins or private collections is used. Private file routes will refuse."
+    );
   }
-  return storageInstance;
+  const empty = new MediaStorage();
+  held[MEDIA_STORAGE] = empty;
+  return empty;
 }
 
 /**
@@ -1051,5 +1127,5 @@ export function getMediaStorage(): MediaStorage {
  * ```
  */
 export function resetMediaStorage(): void {
-  storageInstance = null;
+  delete held[MEDIA_STORAGE];
 }

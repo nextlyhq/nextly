@@ -15,8 +15,8 @@ import {
 import { Switch } from "@nextlyhq/ui";
 import * as React from "react";
 
-import type { EditorState } from "../../store/editor-state";
 import type { BuilderOp } from "../../op-vocabulary";
+import type { EditorState } from "../../store/editor-state";
 import {
   BUTTON_BLOCK,
   FULL_SCREEN,

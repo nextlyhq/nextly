@@ -200,20 +200,17 @@ describe("the browser boundary", () => {
      * AVIF, SVG, WebM and every audio format, which the allowlist accepts — so
      * files the server wanted could not be dragged at all.
      *
-     * A format counts as offered by its exact type OR by its family wildcard,
-     * because the wildcard is deliberate: an install adding `image/heic`
-     * through `additionalMimeTypes` is accepted by the server, and an
-     * exact-only map built from this build's defaults would refuse it in the
-     * browser before a request existed. What the wildcard must still carry is
-     * the SUFFIX, since a browser reporting no type has nothing else to match.
+     * Each format is offered by its EXACT type, carrying its suffixes, since
+     * a browser reporting no type has nothing else to match. Not by its family
+     * wildcard: React Dropzone reads a wildcard paired with suffixes as those
+     * suffixes alone, so suffixes there would narrow the family to this
+     * build's list. Which files the map takes, through the library itself, is
+     * covered by the drop tests in `media-library-uploads.test.tsx`.
      */
     expect(DEFAULT_ACCEPTED_FORMATS.length).toBeGreaterThan(0);
 
     for (const format of DEFAULT_ACCEPTED_FORMATS) {
-      const family = `${format.mimeType.split("/")[0] ?? ""}/*`;
-      const offered =
-        DEFAULT_ACCEPTED_FILE_TYPES[format.mimeType] ??
-        DEFAULT_ACCEPTED_FILE_TYPES[family];
+      const offered = DEFAULT_ACCEPTED_FILE_TYPES[format.mimeType];
 
       expect(offered).toBeDefined();
       for (const extension of format.extensions) {
@@ -223,23 +220,15 @@ describe("the browser boundary", () => {
 
     /*
      * And nothing offered that the server refuses. A family wildcard passes
-     * because the server is the authority on what that family contains; an
-     * EXACT type must be one the allowlist names, which is what caught AVI.
+     * because the server is the authority on what that family contains, and
+     * it carries no suffix, which would narrow it; an EXACT type must be one
+     * the allowlist names, which is what caught AVI.
      */
     for (const [offered, extensions] of Object.entries(
       DEFAULT_ACCEPTED_FILE_TYPES
     )) {
       if (offered.endsWith("/*")) {
-        const family = offered.slice(0, -1);
-        for (const extension of extensions) {
-          expect(
-            DEFAULT_ACCEPTED_FORMATS.some(
-              format =>
-                format.mimeType.startsWith(family) &&
-                format.extensions.includes(extension)
-            )
-          ).toBe(true);
-        }
+        expect(extensions).toEqual([]);
         continue;
       }
       expect(
@@ -286,11 +275,15 @@ describe("an explicit accept filter", () => {
      * `accept="font/*"` names every format this product serves, and the
      * exact-type lookup cannot match it — so it fell to the generic branch with
      * an empty list, and a browser reporting no type matched neither the type
-     * nor a suffix.
+     * nor a suffix. The suffixes ride on each font's exact type, and the
+     * wildcard itself carries none: React Dropzone reads a wildcard paired with
+     * suffixes as those suffixes alone, which would narrow the family the
+     * filter names.
      */
     const parsed = parseAcceptString("font/*");
+    expect(parsed?.["font/*"]).toEqual([]);
     for (const format of WEB_FONT_FORMATS) {
-      expect(parsed?.["font/*"]).toContain(format.extension);
+      expect(parsed?.[format.mimeType]).toContain(format.extension);
     }
   });
 

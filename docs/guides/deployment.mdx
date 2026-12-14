@@ -6,7 +6,7 @@ description: Deploy a Nextly application to Vercel (recommended) or self-host on
 A Nextly application is a standard Next.js app, so anywhere Next.js runs is fair game. This guide covers the two paths Nextly is built around:
 
 - **Vercel** (recommended) -- the default target. Zero-config Next.js, first-class Vercel Blob storage, build-step migrations.
-- **Self-host** -- Node.js 22.12+ or 24+ behind a process manager and reverse proxy. Linked out for the operator-side details rather than reproduced here.
+- **Self-host** -- Node.js `^22.22.2 || ^24.15.0 || >=26.0.0` behind a process manager and reverse proxy. Linked out for the operator-side details rather than reproduced here.
 
 Whichever you choose, run database migrations on a CI/CD step (or your laptop) **before** the new app code takes traffic. The deployed app never touches schema -- see [Production migrations](/docs/guides/production-migrations) for why.
 
@@ -127,6 +127,8 @@ So on Vercel (where `VERCEL` is set, in functions and builds) the PostgreSQL and
 pnpm add @vercel/functions
 ```
 
+A project made by `create-nextly-app` for Vercel with PostgreSQL or MySQL (`--host vercel`, or Vercel chosen at "Where will the site run?") already has it, and so does an existing app it adds Nextly to with `--host vercel`.
+
 With it installed, the adapter hands its pool to [`attachDatabasePool`](https://vercel.com/docs/functions/functions-api-reference/vercel-functions-package#attachdatabasepool), which keeps an instance alive until its idle connections have closed, rather than suspending it with them open. Without it the adapter logs one warning when it connects and relies on the short idle timeout alone.
 
 To size the pool yourself, set `DB_POOL_MAX`, `DB_POOL_MIN`, `DB_POOL_IDLE_TIMEOUT` or `DB_POOL_CONNECTION_TIMEOUT`, or pass `pool` to the adapter. Each setting replaces only its own default, so `DB_POOL_MAX=10` gives a larger pool that still closes idle connections after 5 seconds. Setting the first three (`DB_POOL_MAX=10`, `DB_POOL_MIN=0`, `DB_POOL_IDLE_TIMEOUT=30000`) returns to the defaults of a long-running server, on PostgreSQL and MySQL alike.
@@ -167,11 +169,11 @@ Set `security.trustProxy: true` in `nextly.config.ts`, so sign-in is rate limite
 
 ## Self-host with Node.js
 
-Run Nextly on any host that supports Node.js 22.12+ or 24+. The deployment shape is intentionally boring: build the app, run it under a process manager, put a reverse proxy in front for SSL.
+Run Nextly on any host that supports Node.js `^22.22.2 || ^24.15.0 || >=26.0.0`. The deployment shape is intentionally boring: build the app, run it under a process manager, put a reverse proxy in front for SSL.
 
 ### Requirements
 
-- **Node.js 22.12+ or 24+** (matches the `serverExternalPackages` and `sharp` ABI requirements).
+- **Node.js `^22.22.2 || ^24.15.0 || >=26.0.0`** (matches the `serverExternalPackages` and `sharp` ABI requirements).
 - **A process manager** -- pm2, systemd, Docker, or similar. Keep the Node process supervised so crashes auto-restart.
 - **A reverse proxy** -- nginx or Caddy in front for TLS termination, HTTP/2, and access logging.
 

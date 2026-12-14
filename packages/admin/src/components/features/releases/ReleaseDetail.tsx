@@ -44,6 +44,7 @@ import { ReleaseAboutPanel } from "./ReleaseAboutPanel";
 import { ReleaseDocuments } from "./ReleaseDocuments";
 import { ReleasePageHeader } from "./ReleasePageHeader";
 import { ReleaseRowDialogs, type OpenDialog } from "./ReleaseRowMenu";
+import { ScheduledWorkReleasesStrip } from "./ScheduledWorkWarnings";
 import { useMinuteClock } from "./useMinuteClock";
 
 export function ReleaseDetail({ id }: { id: string }): JSX.Element {
@@ -172,6 +173,10 @@ function ReleasePage({ release }: { release: Release }) {
           setDialogOpen(true);
         }}
       />
+
+      {/* While scheduled work is late or not running, a scheduled release
+          won't go out on time: said here as on the Releases page. */}
+      <ScheduledWorkReleasesStrip release={release} />
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
         <ReleaseDocuments

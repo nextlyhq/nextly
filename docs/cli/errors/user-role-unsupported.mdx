@@ -1,0 +1,24 @@
+---
+title: USER_ROLE_UNSUPPORTED
+description: "`nextly users create` was given no `--role`, or a role other than `admin`, the one role it makes."
+---
+
+## Cause
+
+`nextly users create` was given no `--role`, or a role other than `admin`, the one role it makes.
+
+`nextly users create` makes the site's first administrator, so `--role admin` is the only role it takes. It stopped before it connected, and made nothing.
+
+## Fix
+
+- Run `nextly users create --role admin --email <email>`, or `nextly users create-admin --email <email>`, which needs no `--role`.
+- Add any other account from the admin's Users screen.
+
+## Example
+
+```text
+✗ Nothing was created: `editor` is not a role this command makes.
+  Why:  `nextly users create` makes the first administrator, so it takes `--role admin` alone. Other accounts are added in the admin.
+  Next: Run it with `--role admin`, or add the account from the admin's Users screen.
+  Docs: https://nextlyhq.com/docs/cli/errors/user-role-unsupported  (USER_ROLE_UNSUPPORTED)
+```

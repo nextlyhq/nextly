@@ -34,10 +34,12 @@ import {
 
 import {
   DeliveryStatusBadge,
+  deliveryStatusPresentation,
   describeResource,
   formatDeliveryTimestamp,
   formatLatency,
   formatStatusCode,
+  notSentReason,
 } from "./deliveryStatus";
 
 /**
@@ -103,7 +105,7 @@ export const DeliveryTable: React.FC<DeliveryTableProps> = ({
       {
         name: "status",
         header: "Status",
-        cell: ({ row }) => <DeliveryStatusBadge status={row.status} />,
+        cell: ({ row }) => <DeliveryStatusCell row={row} />,
       },
       {
         name: "eventType",
@@ -183,7 +185,7 @@ export const DeliveryTable: React.FC<DeliveryTableProps> = ({
             <SelectItem value={ALL}>All statuses</SelectItem>
             {WEBHOOK_DELIVERY_STATUSES.map(value => (
               <SelectItem key={value} value={value}>
-                {value.charAt(0).toUpperCase() + value.slice(1)}
+                {deliveryStatusPresentation(value).label}
               </SelectItem>
             ))}
           </SelectContent>
@@ -227,6 +229,33 @@ export const DeliveryTable: React.FC<DeliveryTableProps> = ({
     </div>
   );
 };
+
+/**
+ * A delivery's status, and for one the site's environment kept from being
+ * sent, why, beneath it: the reason is what the row is read for.
+ */
+function DeliveryStatusCell({
+  row,
+}: {
+  row: WebhookDeliverySummary;
+}): React.ReactElement {
+  const reason = notSentReason(row);
+  if (reason === undefined) return <DeliveryStatusBadge status={row.status} />;
+  // Each line follows the cell's own alignment: left in the table, right in
+  // the narrow screen's cards.
+  return (
+    <div className="space-y-1">
+      <div>
+        <DeliveryStatusBadge status={row.status} />
+      </div>
+      <div>
+        <span className="inline-block max-w-64 text-xs text-muted-foreground">
+          {reason}
+        </span>
+      </div>
+    </div>
+  );
+}
 
 /**
  * The delivery log's event filter: the types the server lists, by label, and

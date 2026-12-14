@@ -656,10 +656,12 @@ const DOORS: Door[] = [
     slug: PAGES,
     parts: [null],
     publish: id =>
-      pluginService().updateEntry(PAGES, id, {
-        status: "published",
-        _overwrite: true,
-      }),
+      pluginService().updateEntry(
+        PAGES,
+        id,
+        { status: "published", _overwrite: true },
+        { as: "system" }
+      ),
   },
   {
     name: "a plugin's service update inside its transaction",
@@ -668,10 +670,16 @@ const DOORS: Door[] = [
     publish: id => {
       const collections = pluginService();
       return collections.withTransaction(tx =>
-        collections.updateEntryInTransaction(tx, PAGES, id, {
-          status: "published",
-          _overwrite: true,
-        })
+        collections.updateEntryInTransaction(
+          tx,
+          PAGES,
+          id,
+          {
+            status: "published",
+            _overwrite: true,
+          },
+          { as: "system" }
+        )
       );
     },
   },
@@ -680,9 +688,11 @@ const DOORS: Door[] = [
     slug: PAGES,
     parts: [null],
     publish: async id => {
-      const result = await pluginService().updateMany(PAGES, [
-        { id, data: { status: "published", _overwrite: true } },
-      ]);
+      const result = await pluginService().updateMany(
+        PAGES,
+        [{ id, data: { status: "published", _overwrite: true } }],
+        { as: "system" }
+      );
       // A batch names each refused row rather than throwing.
       if (result.failed > 0) throw new Error(JSON.stringify(result));
       return result;
@@ -1095,9 +1105,11 @@ describe.each(getConfiguredTestDialects())(
       it("is refused in a plugin's batch create, trusted, where nothing was approved", async () => {
         await boot(dialect);
 
-        const result = await pluginService().createMany(PAGES, [
-          { title: "Straight out", status: "published" },
-        ]);
+        const result = await pluginService().createMany(
+          PAGES,
+          [{ title: "Straight out", status: "published" }],
+          { as: "system" }
+        );
 
         expect(result.failed, JSON.stringify(result)).toBe(1);
         // A batch names each refused row by its message: the gate's, for the stage holding it.
@@ -1175,10 +1187,14 @@ describe.each(getConfiguredTestDialects())(
             }),
         }));
 
-        const result = await pluginService().createMany(PAGES, [
-          { title: "Goes live", status: "published" },
-          { title: "Stays a draft" },
-        ]);
+        const result = await pluginService().createMany(
+          PAGES,
+          [
+            { title: "Goes live", status: "published" },
+            { title: "Stays a draft" },
+          ],
+          { as: "system" }
+        );
 
         expect(result.failed, JSON.stringify(result)).toBe(1);
         expect((await storedPages()).map(page => page.title)).toEqual([
@@ -1214,10 +1230,14 @@ describe.each(getConfiguredTestDialects())(
           },
         }));
 
-        const result = await pluginService().createMany(PAGES, [
-          { title: "Undone", status: "published" },
-          { title: "Kept", status: "published" },
-        ]);
+        const result = await pluginService().createMany(
+          PAGES,
+          [
+            { title: "Undone", status: "published" },
+            { title: "Kept", status: "published" },
+          ],
+          { as: "system" }
+        );
 
         expect(result.failed, JSON.stringify(result)).toBe(1);
         expect((await storedPages()).map(page => page.title)).toEqual(["Kept"]);
@@ -1257,10 +1277,14 @@ describe.each(getConfiguredTestDialects())(
           },
         }));
 
-        const result = await pluginService().createMany(PAGES, [
-          { title: "Undone", status: "published" },
-          { title: "Kept", status: "published" },
-        ]);
+        const result = await pluginService().createMany(
+          PAGES,
+          [
+            { title: "Undone", status: "published" },
+            { title: "Kept", status: "published" },
+          ],
+          { as: "system" }
+        );
 
         expect(result.failed, JSON.stringify(result)).toBe(1);
         expect(asked).toBe(2);
@@ -1296,10 +1320,14 @@ describe.each(getConfiguredTestDialects())(
           },
         }));
 
-        const result = await pluginService().createMany(PAGES, [
-          { title: "Undone", status: "published" },
-          { title: "Aborts", status: "published" },
-        ]);
+        const result = await pluginService().createMany(
+          PAGES,
+          [
+            { title: "Undone", status: "published" },
+            { title: "Aborts", status: "published" },
+          ],
+          { as: "system" }
+        );
 
         expect(result.successful, JSON.stringify(result)).toBe(0);
         expect(await storedPages()).toEqual([]);
@@ -1310,9 +1338,11 @@ describe.each(getConfiguredTestDialects())(
         await boot(dialect);
         const reason = { [WITHOUT_REVIEW_KEY]: { reason: "Nightly import" } };
 
-        const batch = await pluginService().createMany(PAGES, [
-          { title: "In a batch", status: "published", ...reason },
-        ]);
+        const batch = await pluginService().createMany(
+          PAGES,
+          [{ title: "In a batch", status: "published", ...reason }],
+          { as: "system" }
+        );
         const single = await createdOnCallersTransaction({
           title: "On a transaction",
           status: "published",

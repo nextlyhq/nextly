@@ -36,6 +36,22 @@ function resume(form) {
   if (HTMLFormElement.prototype.requestSubmit) HTMLFormElement.prototype.requestSubmit.call(form);
   else HTMLFormElement.prototype.submit.call(form);
 }
+// A token is spent by the send it went with: the provider checks it once. A
+// page that answers a send in place, leaving the visitor on the form, would
+// otherwise post the spent token again, and its send be kept as spam. So once
+// a send goes with a token (nothing held it before this listener), the token
+// is cleared, after the send has read the form's answers: a plain post has
+// left the page by then, and a page answering in place reads them as the
+// send starts. \`renew\` asks for the next token.
+function spentOnSend(form, input, renew) {
+  form.addEventListener("submit", event => {
+    if (event.defaultPrevented || input.value === "") return;
+    setTimeout(() => {
+      input.value = "";
+      renew();
+    }, 0);
+  });
+}
 const loaded = new Map();
 function load(src) {
   if (!loaded.has(src)) {
@@ -57,15 +73,19 @@ function turnstile(input, siteKey) {
   // A send made before the widget gives its token is held, then sent once
   // the token arrives: a send without one is kept as spam.
   let held = false;
+  let widget;
   if (form) {
     form.addEventListener("submit", event => {
       if (input.value !== "") return;
       event.preventDefault();
       held = true;
     });
+    spentOnSend(form, input, () => {
+      if (widget !== undefined && window.turnstile) window.turnstile.reset(widget);
+    });
   }
   load("https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit").then(() => {
-    window.turnstile.render(box, {
+    widget = window.turnstile.render(box, {
       sitekey: siteKey,
       "response-field": false,
       callback: token => {
@@ -90,6 +110,8 @@ function turnstile(input, siteKey) {
 function recaptcha(input, siteKey) {
   const form = input.form;
   if (!form) return;
+  // The next send makes its own token, as a first one does.
+  spentOnSend(form, input, () => undefined);
   const ready = load("https://www.google.com/recaptcha/api.js?render=" + encodeURIComponent(siteKey));
   form.addEventListener("submit", event => {
     if (input.value !== "") return;

@@ -98,6 +98,13 @@ export const nextlyVersionsPg = pgTable(
     // as unknown, so neither has a default.
     changedLocales: jsonb("changed_locales").$type<string[]>(),
     sharedChanged: boolean("shared_changed"),
+    // The run a restore or import recorded this version for, for the person in
+    // `created_by`: on the version an entry brought in with no history of its
+    // own records (it reads as imported by that run), and on the one an entry
+    // the run wrote over records (restored by that run). NULL on every other
+    // version, and on every version recorded before it existed, so it has no
+    // default.
+    importRunId: text("import_run_id"),
   },
   table => [
     // Durable versions get a unique, monotonic sequence per document.

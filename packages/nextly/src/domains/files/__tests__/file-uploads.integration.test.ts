@@ -259,14 +259,18 @@ describe.each(getConfiguredTestDialects())(
 
     /** The entry as trusted code reads it. */
     async function entry(id: string, collection = CONTRACTS) {
-      return (await new Nextly().findByID({
+      return (await new Nextly({ overrideAccess: true }).findByID({
         collection,
         id,
       } as never)) as Record<string, unknown> | null;
     }
 
     async function entryCount(collection = CONTRACTS): Promise<number> {
-      return (await new Nextly().count({ collection } as never)).total;
+      return (
+        await new Nextly({ overrideAccess: true }).count({
+          collection,
+        } as never)
+      ).total;
     }
 
     it("starts an upload for staff with the permission, recording it pending, and confirms the bytes", async () => {
@@ -368,17 +372,18 @@ describe.each(getConfiguredTestDialects())(
       }
       storage.browserPut(upload, second);
       const secondConfirm = complete(await staff("uploader"), id);
-      await Promise.all([firstConfirm, secondConfirm]);
+      const answers = await Promise.all([firstConfirm, secondConfirm]);
 
-      // Each confirmed copy under a key of its own, holding its own bytes.
+      // One of them settles the upload and stores its copy; the other finds
+      // it settled and is answered as that one was, storing nothing.
+      expect(answers.map(answer => answer.status)).toEqual([200, 200]);
+      expect(answers[1].body.item).toEqual(answers[0].body.item);
       const added = [...storage.objects.keys()].filter(key => !before.has(key));
-      expect(added).toHaveLength(2);
-      const held = added.map(key => storage.objects.get(key)!.bytes);
-      expect(held.some(bytes => bytes.equals(first))).toBe(true);
-      expect(held.some(bytes => bytes.equals(second))).toBe(true);
-      // And the entry names one of them with that copy's own hash.
       const ready = (await entry(id))!;
+      expect(added).toEqual([String(ready.storageKey)]);
+      // And the entry names that copy with the copy's own hash.
       const kept = storage.objects.get(String(ready.storageKey))!.bytes;
+      expect([first, second].some(bytes => bytes.equals(kept))).toBe(true);
       expect(ready.sha256).toBe(
         createHash("sha256").update(kept).digest("hex")
       );
@@ -439,7 +444,10 @@ describe.each(getConfiguredTestDialects())(
       expect(storage.objects.has(doneKey)).toBe(true);
       expect(storage.objects.has(waitingKey)).toBe(true);
       for (const id of [done.id, waiting.id]) {
-        await new Nextly().delete({ collection: CONTRACTS, id } as never);
+        await new Nextly({ overrideAccess: true }).delete({
+          collection: CONTRACTS,
+          id,
+        } as never);
       }
       await expect(entry(done.id)).rejects.toMatchObject({ code: "NOT_FOUND" });
       expect(storage.objects.has(doneKey)).toBe(false);
@@ -456,7 +464,7 @@ describe.each(getConfiguredTestDialects())(
       const key = String((await entry(done.id))!.storageKey);
 
       storage.refuseDeletes = 1;
-      await new Nextly().delete({
+      await new Nextly({ overrideAccess: true }).delete({
         collection: CONTRACTS,
         id: done.id,
       } as never);
@@ -484,7 +492,10 @@ describe.each(getConfiguredTestDialects())(
       await complete(await staff("uploader"), kept.id, STAFF_ONLY);
       const key = String((await entry(kept.id, STAFF_ONLY))!.storageKey);
       await expect(
-        new Nextly().delete({ collection: STAFF_ONLY, id: kept.id } as never)
+        new Nextly({ overrideAccess: true }).delete({
+          collection: STAFF_ONLY,
+          id: kept.id,
+        } as never)
       ).rejects.toThrow();
       expect((await entry(kept.id, STAFF_ONLY))!.fileStatus).toBe("ready");
       expect(storage.objects.has(key)).toBe(true);

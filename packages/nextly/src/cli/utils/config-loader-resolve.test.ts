@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 
 import type { SanitizedNextlyConfig } from "../../collections/config/define-config";
 import type { CollectionConfig } from "../../collections/config/define-collection";
@@ -7,6 +8,14 @@ import {
   isSubscribableEventType,
   publishWebhookEventTypes,
 } from "../../domains/webhooks/event-type-registry";
+import {
+  clearNoticeKindsForTests,
+  definePluginNoticeKind,
+  noticeKindPlugin,
+  registeredNoticeKind,
+  stagePluginNoticeKinds,
+} from "../../domains/notices/notice-kinds";
+import { publishedPluginAuditKinds } from "../../domains/audit/plugin-audit-kinds";
 import { componentImportMapPaths } from "../../plugins/codegen/component-import-map";
 import { NO_PLUGIN_CONSENT } from "../../plugins/plugin-consent";
 import type { PluginDefinition } from "../../plugins/plugin-context";
@@ -41,6 +50,115 @@ describe("orderConfigPlugins (CLI resolution — D5/D6/D7)", () => {
     orderConfigPlugins([], NO_PLUGIN_CONSENT);
     expect(isSubscribableEventType("acme-shop.order.paid")).toBe(false);
     publishWebhookEventTypes([]);
+  });
+
+  it("publishes the Inbox kinds a plugin declares, and none once no plugin is left", () => {
+    const billing = plugin("@acme/billing", {
+      contributes: {
+        notices: [
+          definePluginNoticeKind({
+            key: "acme-billing.invoice-paid",
+            intent: "activity",
+            label: "Invoice paid",
+            subjectType: "invoice",
+            data: z.object({}),
+            render: () => ({ title: "Paid" }),
+            audience: { action: "update", resource: "settings" },
+          }),
+        ],
+      },
+    });
+    try {
+      orderConfigPlugins([billing], NO_PLUGIN_CONSENT);
+      expect(noticeKindPlugin("acme-billing.invoice-paid")).toBe(
+        "@acme/billing"
+      );
+
+      // A dev reload down to no plugins resolves nothing; once it commits,
+      // the last plugin's kinds must still stop being known.
+      const reload = stagePluginNoticeKinds();
+      orderConfigPlugins([], NO_PLUGIN_CONSENT);
+      // Held while the reload runs...
+      expect(noticeKindPlugin("acme-billing.invoice-paid")).toBe(
+        "@acme/billing"
+      );
+      reload.commit();
+      // ...and gone once it lands.
+      expect(registeredNoticeKind("acme-billing.invoice-paid")).toBeUndefined();
+    } finally {
+      clearNoticeKindsForTests();
+    }
+  });
+
+  // The CLI holds a plugin's kinds to the checks the runtime does: here, an
+  // email nobody can turn off and a check before every person's read.
+  it.each([
+    [
+      "plugin-notice-kind-email-always",
+      {
+        intent: "activity",
+        channels: { email: "always", emailAlwaysReason: "Invoices expire" },
+      },
+    ],
+    [
+      "plugin-notice-kind-core-only",
+      { intent: "operational", check: async () => undefined },
+    ],
+  ])(
+    "refuses a plugin's kind with %s, as the runtime does",
+    (reason, extra) => {
+      const billing = plugin("@acme/billing", {
+        contributes: {
+          notices: [
+            {
+              key: "acme-billing.invoice-paid",
+              label: "Invoice paid",
+              subjectType: "invoice",
+              data: z.object({}),
+              render: () => ({ title: "Paid" }),
+              audience: { action: "update", resource: "settings" },
+              ...extra,
+            },
+          ],
+        } as unknown as PluginDefinition["contributes"],
+      });
+      try {
+        let thrown: unknown;
+        try {
+          orderConfigPlugins([billing], NO_PLUGIN_CONSENT);
+        } catch (error) {
+          thrown = error;
+        }
+        expect(thrown).toMatchObject({
+          logContext: {
+            reason,
+            plugin: "@acme/billing",
+            kind: "acme-billing.invoice-paid",
+          },
+        });
+        expect(
+          registeredNoticeKind("acme-billing.invoice-paid")
+        ).toBeUndefined();
+      } finally {
+        clearNoticeKindsForTests();
+      }
+    }
+  );
+
+  it("replaces every registry resolution publishes once no plugin is left", () => {
+    // The class, beside the two kinds above: a plugin's audit kinds, which
+    // only resolution publishes, are gone after a reload down to no plugins.
+    const keeper = plugin("@acme/keeper", {
+      contributes: {
+        audit: {
+          kinds: [{ kind: "acme-keeper.kept", type: "data", label: "Kept" }],
+        },
+      },
+    });
+    orderConfigPlugins([keeper], NO_PLUGIN_CONSENT);
+    expect(publishedPluginAuditKinds().has("acme-keeper.kept")).toBe(true);
+    orderConfigPlugins([], NO_PLUGIN_CONSENT);
+    expect(publishedPluginAuditKinds().has("acme-keeper.kept")).toBe(false);
   });
 
   it("returns plugins in dependency (topo) order, not array order", () => {

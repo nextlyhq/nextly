@@ -55,7 +55,10 @@ import {
   TabsList,
   TabsTrigger,
 } from "@admin/components/ui";
-import type { NextlyColumn } from "@admin/components/ui/table/data-table";
+import {
+  type NextlyColumn,
+  rowActionsName,
+} from "@admin/components/ui/table/data-table";
 import { ListView, type ListEmpty } from "@admin/components/ui/table/list-view";
 import { PAGINATION } from "@admin/constants/pagination";
 import { buildRoute, ROUTES } from "@admin/constants/routes";
@@ -535,8 +538,12 @@ function HideSinglesSwitch({
  * Asked only for the rows that have something to check: a release with no
  * documents has nothing to be ready, and in Done nothing is left to get
  * ready. The answer is looked up per row by id.
+ *
+ * The Board's columns read it too, one read per column, handing their
+ * releases in as the rows and no placeholder: what a column shows is never a
+ * placeholder page. Whether the rows are a placeholder stays with the caller.
  */
-function usePageReadiness(
+export function usePageReadiness(
   tab: ReleaseListTab,
   list: {
     rows: readonly Release[] | undefined;
@@ -564,11 +571,18 @@ function usePageReadiness(
     const byId = new Map(
       read.data.items.map(entry => [entry.releaseId, entry])
     );
-    return (releaseId: string) => ({
-      status: "known",
-      entry: byId.get(releaseId),
-    });
-  }, [read.isError, read.data]);
+    return (releaseId: string) => {
+      const entry = byId.get(releaseId);
+      if (entry !== undefined) return { status: "known", entry };
+      // While the answer shown is the previous question's, an id it has
+      // nothing for is one the new question newly gained: its check is on
+      // its way, not made and empty. Only a completed answer with no entry
+      // means the check itself gave nothing back.
+      return read.isPlaceholderData
+        ? { status: "pending" }
+        : { status: "known", entry: undefined };
+    };
+  }, [read.isError, read.data, read.isPlaceholderData]);
 }
 
 export interface ReleaseListProps {
@@ -912,6 +926,7 @@ export function ReleaseList({
       }
       primaryColumn="title"
       rowActions={release => rowActionsFor(release, openDialog)}
+      rowActionsLabel={release => rowActionsName(release.title)}
       registryKey={RELEASES_LIST}
       ariaLabel={`${RELEASE_TAB_LABEL[q.tab]} releases`}
       loading={list.isPending || firstCount}

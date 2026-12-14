@@ -30,6 +30,7 @@ import {
 import { FORM_EDITOR_VIEW } from "../form-pages";
 import type { FormField, ResolvedFormBuilderConfig } from "../types";
 import { choiceImageReferences } from "../utils/choice-images";
+import { inboxRecipientsValid } from "../utils/form-settings";
 import {
   documentReachability,
   parseRedirectReference,
@@ -689,6 +690,7 @@ async function readRedirectTarget(
 > {
   try {
     const row = (await nextly.findByID({
+      overrideAccess: true,
       collection: reference.collection,
       id: reference.id,
     })) as RedirectTargetDocument | null;
@@ -777,20 +779,56 @@ function redirectRefusal(message: string, field: PickedDocumentField) {
  * collection, and no one else: what the people managing a form may see, and
  * a visitor may not.
  *
- * A super-admin is admitted by role. They may save any form, since the
- * collection gate admits them before any rule, but field rules still apply
- * to them, and their role need not hold `update-<slug>` as a stored grant. A
- * field they could save but not read would come back empty to the editor
- * and be saved empty. So everyone who can save a form can read these fields.
+ * Decided by the permission alone, as every shipped rule is: the super-admin
+ * role holds every permission, a role named anything else holding this one is
+ * admitted too, and an API key is judged by its own. `collection` is the slug
+ * the host installed the collection under, so a renamed collection is judged
+ * by its own permission: one naming the declared slug would hide these fields
+ * from the renamed collection's editors, and a form they save would send them
+ * back empty.
  */
-function readableByFormEditors(
-  slug: string
-): (context: {
+function readableByFormEditors(context: {
   permissions: readonly string[];
-  roles: readonly string[];
-}) => boolean {
-  return ({ permissions, roles }) =>
-    permissions.includes(`update-${slug}`) || roles.includes("super-admin");
+  collection: string;
+}): boolean {
+  return context.permissions.includes(`update-${context.collection}`);
+}
+
+/** Who may see the site's users, and so choose who a form tells. */
+function readsUsers(context: { permissions: readonly string[] }): boolean {
+  return context.permissions.includes("read-users");
+}
+
+/**
+ * A field write rule admitting the callers who may see the site's users:
+ * choosing who a form tells needs it, so no one names a person they could not
+ * list. Refused, a field in the settings group keeps its stored value, so an
+ * editor who may not see users still saves the rest of the form.
+ */
+function writableByUserReaders(context: {
+  permissions: readonly string[];
+}): boolean {
+  return readsUsers(context);
+}
+
+/**
+ * The settings group's write rule. A group is stored whole, and core keeps a
+ * child its writer may not change by putting the stored value back into the
+ * group they send; a group sent as nothing at all (`null`) has no place to put
+ * it back, so it would clear who the form tells. Only someone who may choose
+ * them may send that; anyone else's empty group is left out, keeping the
+ * stored settings whole. A new form has nothing stored to lose, so creating
+ * one is not limited.
+ */
+function settingsWritable(context: {
+  permissions: readonly string[];
+  data?: Record<string, unknown>;
+}): boolean {
+  const sent = context.data?.settings;
+  return (
+    (typeof sent === "object" && sent !== null && !Array.isArray(sent)) ||
+    readsUsers(context)
+  );
 }
 
 export function formsCollection(
@@ -979,7 +1017,28 @@ export function formsCollection(
       // For the people who manage the form. The public read of a form returns
       // its row, and the Public role may read forms, so the note is withheld
       // from anyone who cannot edit them.
-      access: { read: readableByFormEditors(slug) },
+      access: { read: readableByFormEditors },
+    }),
+
+    // The ids of the admin users told in their Inbox about each new
+    // submission. Who is told is for the people who manage the form, and the
+    // Public role may read forms, so the ids are withheld from anyone who
+    // cannot edit them; only someone who may see users may change them. One
+    // list for every language, so `localized: false`.
+    json({
+      name: "inboxRecipients",
+      localized: false,
+      label: "Tell in the Inbox",
+      admin: {
+        description: "People told in their Inbox about each new submission.",
+      },
+      access: {
+        read: readableByFormEditors,
+        create: writableByUserReaders,
+        update: writableByUserReaders,
+      },
+      // A list, and no longer than a form may name: whoever writes it.
+      validate: value => inboxRecipientsValid(value),
     }),
 
     // A key the captcha service issued: never translated, so it says
@@ -1059,6 +1118,7 @@ export function formsCollection(
       name: "settings",
       label: "Form Settings",
       fields: settingsFields,
+      access: { update: settingsWritable },
     }),
 
     // ============================================================
@@ -1077,7 +1137,7 @@ export function formsCollection(
       // rules, with their recipients' addresses, are withheld from anyone who
       // cannot edit forms. Sending reads the form as the system, which this
       // rule does not limit.
-      access: { read: readableByFormEditors(slug) },
+      access: { read: readableByFormEditors },
     }),
 
     // ============================================================

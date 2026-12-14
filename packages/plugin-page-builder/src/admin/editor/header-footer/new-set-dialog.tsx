@@ -107,7 +107,11 @@ export function NewSetDialog({
         onOpenChange(next);
       }}
     >
-      <DialogContent className="sm:max-w-[480px]" data-slot="new-set-dialog">
+      <DialogContent
+        // The builder's tokens: the form's notes and refusal read them.
+        className="nx-builder-tokens nx-pb-new-set"
+        data-slot="new-set-dialog"
+      >
         <DialogTitle>New header & footer</DialogTitle>
         <DialogDescription>
           A header and a footer that pages can use.
@@ -189,8 +193,11 @@ function NewSetForm({
     }
   };
   return (
-    <form className="grid gap-4" onSubmit={event => void submit(event)}>
-      <div className="grid gap-1.5">
+    <form
+      className="nx-pb-new-set__form"
+      onSubmit={event => void submit(event)}
+    >
+      <div className="nx-pb-setting__field">
         <Label htmlFor={nameId}>Name</Label>
         <Input
           id={nameId}
@@ -201,15 +208,18 @@ function NewSetForm({
           autoFocus
         />
       </div>
-      <fieldset className="grid gap-2">
-        <legend id={startId} className="mb-1.5 text-sm font-medium">
+      <fieldset className="nx-pb-new-set__starts">
+        <legend
+          id={startId}
+          className="nx-pb-setting__label nx-pb-new-set__legend"
+        >
           Start from
         </legend>
         <RadioGroup
           aria-labelledby={startId}
           value={start}
           onValueChange={value => setStart(value as NewLayoutStart)}
-          className="grid gap-2"
+          className="nx-pb-new-set__starts"
         >
           {starts.map(each => (
             <StartChoice key={each} start={each} label={startLabel(each)} />
@@ -217,7 +227,7 @@ function NewSetForm({
         </RadioGroup>
       </fieldset>
       {problem === null ? null : (
-        <p role="alert" className="m-0 text-sm text-destructive">
+        <p role="alert" className="nx-pb-setting__refusal">
           {problem}
         </p>
       )}
@@ -250,13 +260,11 @@ function StartChoice({
 }): JSX.Element {
   const id = useId();
   return (
-    <div className="flex items-start gap-2.5">
-      <RadioGroupItem id={id} value={start} className="mt-0.5" />
-      <Label htmlFor={id} className="grid gap-0.5 font-normal">
-        <span className="font-medium">{label}</span>
-        <span className="text-xs text-muted-foreground">
-          {START_NOTES[start]}
-        </span>
+    <div className="nx-pb-new-set__start">
+      <RadioGroupItem id={id} value={start} className="nx-pb-new-set__radio" />
+      <Label htmlFor={id} className="nx-pb-new-set__start-label">
+        <span className="nx-pb-new-set__start-name">{label}</span>
+        <span className="nx-pb-setting__hint">{START_NOTES[start]}</span>
       </Label>
     </div>
   );

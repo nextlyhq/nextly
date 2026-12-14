@@ -100,8 +100,8 @@ export function SeparateCopy({
     }
   };
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <p className="text-[color:var(--nx-builder-text-muted)] m-0 min-w-0 text-xs">
+    <div className="nx-pb-set-settings__copy">
+      <p className="nx-pb-setting__line nx-pb-set-settings__copy-words">
         {usedBy.length === 0 ? mayBeSharedWords(area) : alsoUsedByWords(usedBy)}
       </p>
       {disabled ? null : (

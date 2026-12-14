@@ -273,7 +273,13 @@ async function readDocumentRevisions(
 export interface SelectsRows {
   select(fields: Record<string, unknown>): {
     from(table: never): {
-      where(condition: unknown): PromiseLike<Record<string, unknown>[]>;
+      where(condition: unknown): PromiseLike<Record<string, unknown>[]> & {
+        /**
+         * A locking read: PostgreSQL's and MySQL's builders have it, SQLite's
+         * has none.
+         */
+        for?(strength: "update"): PromiseLike<Record<string, unknown>[]>;
+      };
     };
   };
 }
@@ -288,12 +294,23 @@ export interface SelectsRows {
  */
 export async function readLanguageRevisions(
   db: SelectsRows,
-  args: { dialect: SupportedDialect; table: string; ids: readonly string[] }
+  args: {
+    dialect: SupportedDialect;
+    table: string;
+    ids: readonly string[];
+    /**
+     * Read the rows under a lock, as they stand now: on MySQL a plain read
+     * answers from the snapshot the transaction's first plain read fixed, so
+     * a counter a save moved since is missed. SQLite runs one writing
+     * transaction at a time, and takes no lock.
+     */
+    forUpdate?: boolean;
+  }
 ): Promise<Map<string, Map<string, number>>> {
   const out = new Map<string, Map<string, number>>();
   if (args.ids.length === 0) return out;
   const table = languageRevisionTable(args.dialect, args.table);
-  const rows = await db
+  const query = db
     .select({
       _parent: table._parent,
       _locale: table._locale,
@@ -301,6 +318,10 @@ export async function readLanguageRevisions(
     })
     .from(table as never)
     .where(inArray(table._parent as never, [...args.ids]));
+  const rows =
+    args.forUpdate && args.dialect !== "sqlite" && query.for
+      ? await query.for("update")
+      : await query;
   for (const row of rows) {
     const parent = String(row._parent);
     const languages = out.get(parent) ?? new Map<string, number>();

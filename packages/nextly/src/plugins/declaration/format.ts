@@ -15,9 +15,10 @@
  * ```
  *
  * The format carries a number so a Nextly that meets a newer one refuses it
- * rather than misreading it. Format 1 is the first; a change to what a field
- * means, or a new field, is a new number. Format 2 adds `sendsEmail`; a
- * format 1 declaration is read as it always was. `plugin` is the registration part,
+ * rather than misreading it. Format 1 is the first. A new number marks only a
+ * change an older Nextly would misread: a field whose meaning changes, or a
+ * new required field. An optional field added later, such as `displayName`,
+ * keeps the number. `plugin` is the registration part,
  * read exactly as it was before the format had a number: a package whose
  * `nextly` key holds only `plugin` is read as it always was.
  *
@@ -27,7 +28,7 @@
  * comparison, so the two cannot drift silently.
  *
  * @experimental The format is new and may change before it is stable; a
- *   change is a new format number.
+ *   change an older Nextly would misread is a new format number.
  *
  * @module plugins/declaration/format
  */
@@ -42,8 +43,13 @@ export { PLUGIN_PACKAGE_DECLARATION_FORMAT };
 /** A JavaScript name an import can bind and an object literal can key. */
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
 
-/** An npm package name, scoped or not, as npm accepts a new one. */
-const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/;
+/**
+ * An npm package name, scoped or not, as npm accepts a new one. The one
+ * reading of a package name: the plugin catalogue's tiers and name
+ * resolution import it rather than keep a copy.
+ */
+export const PACKAGE_NAME =
+  /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/;
 
 /** An environment variable's name, as a shell and a `.env` file both accept it. */
 const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
@@ -222,83 +228,63 @@ const PLUGINS = z
 
 /**
  * That the plugin sends email, and why, in a few words a site's owner reads
- * ("your forms need it"). Format 2's.
+ * ("your forms need it"). Optional, so it keeps format 1: a declaration
+ * without it is read as before, and a reader that does not know it reads the
+ * rest (`readPluginPackageDeclaration`).
  */
 const SENDS_EMAIL = z.object({ reason: text }).strict();
 
-/** Why a format 1 declaration may not say it sends email. */
-const SENDS_EMAIL_FORMAT = "`sendsEmail` is format 2's: declare `format: 2`";
-
 /**
- * Every field formats 1 and 2 share. Every field but `core` and `databases`
+ * A declaration in format 1. Every field but `format`, `core` and `databases`
  * may be left out, and a field left out means none: no tables, no access, no
  * install step.
  */
-const DECLARED = {
-  core: range,
-  databases: uniqueList(z.enum(PLUGIN_DATABASE_KINDS)).min(
-    1,
-    "must name at least one database"
-  ),
-  plugin: REGISTRATION.optional(),
-  companions: z.record(packageName, range).optional(),
-  plugins: PLUGINS.optional(),
-  env: z
-    .array(ENV_VAR)
-    .refine(
-      vars => new Set(vars.map(v => v.name)).size === vars.length,
-      "names a variable more than once"
-    )
-    .optional(),
-  tables: uniqueList(z.string().regex(NAME)).optional(),
-  collections: uniqueList(z.string().regex(NAME)).optional(),
-  singles: uniqueList(z.string().regex(NAME)).optional(),
-  extends: z.array(CONTENT_TARGET).optional(),
-  files: z.array(FILE).optional(),
-  conflictingFiles: z.array(CONFLICTING_FILE).optional(),
-  commands: uniqueList(z.string().regex(OPERATION_NAME)).optional(),
-  agentTools: uniqueList(z.string().regex(OPERATION_NAME)).optional(),
-  steps: z
-    .object({ install: z.boolean(), uninstall: z.boolean() })
-    .strict()
-    .optional(),
-  liveSwitch: z.boolean().optional(),
-  access: ACCESS.optional(),
-  beforeRemove: z.array(text).optional(),
-};
-
-/**
- * A declaration in format 1 or 2, one branch per format, chosen by `format`:
- * the reader, the TypeScript type and the JSON Schema all derive from these
- * branches, so none of them can admit what another refuses. `sendsEmail` is
- * format 2's alone: in format 1 it admits no value (its type is `undefined`),
- * so a Nextly that reads only format 1 says the declaration is newer, never
- * that it is malformed.
- */
-export const PLUGIN_PACKAGE_DECLARATION_SCHEMA = z.discriminatedUnion(
-  "format",
-  [
-    z
-      .object({
-        format: z.literal(1),
-        ...DECLARED,
-        sendsEmail: z.never({ error: SENDS_EMAIL_FORMAT }).optional(),
-      })
-      .strict(),
-    z
-      .object({
-        format: z.literal(PLUGIN_PACKAGE_DECLARATION_FORMAT),
-        ...DECLARED,
-        sendsEmail: SENDS_EMAIL.optional(),
-      })
-      .strict(),
-  ]
-);
+export const PLUGIN_PACKAGE_DECLARATION_SCHEMA = z
+  .object({
+    format: z.literal(PLUGIN_PACKAGE_DECLARATION_FORMAT),
+    // The name people see for the plugin in the catalogue, the plan and the
+    // admin ("MCP server" for `@nextlyhq/plugin-mcp`). Optional: without it a
+    // plugin is shown by its package name. A display name claims nothing: the
+    // tier is still read from the package name alone.
+    displayName: text.optional(),
+    core: range,
+    databases: uniqueList(z.enum(PLUGIN_DATABASE_KINDS)).min(
+      1,
+      "must name at least one database"
+    ),
+    plugin: REGISTRATION.optional(),
+    companions: z.record(packageName, range).optional(),
+    plugins: PLUGINS.optional(),
+    env: z
+      .array(ENV_VAR)
+      .refine(
+        vars => new Set(vars.map(v => v.name)).size === vars.length,
+        "names a variable more than once"
+      )
+      .optional(),
+    tables: uniqueList(z.string().regex(NAME)).optional(),
+    collections: uniqueList(z.string().regex(NAME)).optional(),
+    singles: uniqueList(z.string().regex(NAME)).optional(),
+    extends: z.array(CONTENT_TARGET).optional(),
+    files: z.array(FILE).optional(),
+    conflictingFiles: z.array(CONFLICTING_FILE).optional(),
+    commands: uniqueList(z.string().regex(OPERATION_NAME)).optional(),
+    agentTools: uniqueList(z.string().regex(OPERATION_NAME)).optional(),
+    steps: z
+      .object({ install: z.boolean(), uninstall: z.boolean() })
+      .strict()
+      .optional(),
+    liveSwitch: z.boolean().optional(),
+    access: ACCESS.optional(),
+    beforeRemove: z.array(text).optional(),
+    sendsEmail: SENDS_EMAIL.optional(),
+  })
+  .strict();
 
 /** The registration part on its own: today's `nextly.plugin` block. */
 export const PLUGIN_REGISTRATION_SCHEMA = REGISTRATION;
 
-/** @experimental A plugin package's declaration, in format 1 or 2. */
+/** @experimental A plugin package's declaration, in format 1. */
 export type PluginPackageDeclaration = z.infer<
   typeof PLUGIN_PACKAGE_DECLARATION_SCHEMA
 >;
