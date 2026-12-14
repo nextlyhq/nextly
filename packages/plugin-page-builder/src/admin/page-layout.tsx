@@ -14,23 +14,16 @@
  */
 import { layoutRelationId, type PagePart } from "@nextlyhq/blocks-engine";
 import {
-  ownHeaderDeleteUnfinished,
-  ownHeaderKeptInUse,
-  ownHeaderKeptUnchecked,
-  ownHeaderMade,
-} from "@nextlyhq/builder";
-import {
   useDocumentField,
   useDocumentIdentity,
   useDocumentLocale,
   useDocumentStatus,
   usePluginRoute,
 } from "@nextlyhq/plugin-sdk/admin";
-import { Button, Label, toast } from "@nextlyhq/ui";
+import { Button, Label } from "@nextlyhq/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useCallback,
-  useContext,
   useEffect,
   useId,
   useMemo,
@@ -57,18 +50,11 @@ import {
   type LayoutChoicesResponse,
   type PageCollectionResponse,
 } from "../layout-choices-contract";
-import type { MadeOwnHeader } from "../layout-writes-contract";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 
 import { useBuilderRoute } from "./builder-route-read";
 import { askComponentFactsAgain } from "./component-facts-client";
-import { ManageSetsContext } from "./editor/header-footer/manage-sets";
-import {
-  askToEditRegion,
-  askToEndRegionEditing,
-  forgetRegionEditAsk,
-  isEditingRegionOf,
-} from "./editor/header-footer/region-edit-asks";
+import { askToEndRegionEditing } from "./editor/header-footer/region-edit-asks";
 import { useHeaderFooterInCode } from "./header-footer-in-code";
 import { HeaderFooterMenu, type MenuSearch } from "./header-footer-menu";
 import { useSetPictures } from "./header-footer-pictures";
@@ -76,7 +62,6 @@ import {
   layoutPickerView,
   layoutValue,
   NO_HEADER_FOOTER_VALUE,
-  OWN_HEADER_VALUE,
   SITE_DEFAULT_VALUE,
   storedFor,
   type LayoutChoicesState,
@@ -84,7 +69,6 @@ import {
   type PickerOption,
   type StoredLayoutChoice,
 } from "./layout-choice-view";
-import { makeOwnHeader, undoOwnHeader } from "./layout-writes-client";
 import { PagePartRows, UseAnotherPart, usePartMenu } from "./page-part-rows";
 import {
   NOTHING_DRAWN,
@@ -146,11 +130,6 @@ const pageChoice: {
   droppers: new Set(),
   rereaders: new Set(),
 };
-
-/** A header & footer was made or taken back from a page's menu. */
-function announceSetsChanged(): void {
-  for (const reread of pageChoice.rereaders) reread();
-}
 
 /**
  * Run `reread` whenever a page's menu makes or takes back a header & footer,
@@ -552,7 +531,7 @@ function PageLayoutSection<T extends FieldValues>({
           Header and footer
         </h3>
         <p className="text-xs text-muted-foreground">
-          Which header & footer this page is drawn inside.
+          Which header and footer this page shows.
         </p>
       </div>
       <PageLayoutPicker control={control} />
@@ -606,14 +585,18 @@ function PartRows<T extends FieldValues>({
       control,
       name: PART_FIELDS.header.component as Path<T>,
     }).field,
-    noHeader: useController({ control, name: PART_FIELDS.header.none as Path<T> })
-      .field,
+    noHeader: useController({
+      control,
+      name: PART_FIELDS.header.none as Path<T>,
+    }).field,
     footer: useController({
       control,
       name: PART_FIELDS.footer.component as Path<T>,
     }).field,
-    noFooter: useController({ control, name: PART_FIELDS.footer.none as Path<T> })
-      .field,
+    noFooter: useController({
+      control,
+      name: PART_FIELDS.footer.none as Path<T>,
+    }).field,
   };
   const { state } = usePageChoices(stored);
   const write = (next: PartsWrite) => {
@@ -643,7 +626,8 @@ export function UseAnotherPartOnPage({
 }: {
   part: PagePart;
 }): JSX.Element | null {
-  const form = useFormContext<FieldValues>() as UseFormReturn<FieldValues> | null;
+  const form =
+    useFormContext<FieldValues>() as UseFormReturn<FieldValues> | null;
   const held = useDocumentField(TITLE_FIELD)?.writable === false;
   if (form === null || held) return null;
   return <PartOffer part={part} form={form} />;
@@ -690,9 +674,7 @@ export function NewPageLayoutPicker<T extends FieldValues>({
   const stored = useWatchedLayout(control);
   // None where the site draws its header and footer in code, as on a page.
   if (useHeaderFooterInCode()) return null;
-  return (
-    <Picker control={control} stored={stored} disabled={false} manage={false} />
-  );
+  return <Picker control={control} stored={stored} disabled={false} />;
 }
 
 /** Above this many sets the menu is searched rather than scrolled. */
@@ -755,23 +737,14 @@ function useOptionPictures(
 
 const NO_DEFINITIONS: LayoutChoicesResponse["meta"]["regionDefinitions"] = {};
 
-/** Where "Manage headers & footers ↗" opens: the admin's list of sets. */
-function manageHrefOf(state: LayoutChoicesState): string | undefined {
-  if (state.kind !== "ready") return undefined;
-  return `/admin/collections/${encodeURIComponent(state.choices.meta.layoutsCollection)}`;
-}
-
 function Picker<T extends FieldValues>({
   control,
   stored,
   disabled,
-  manage = true,
 }: {
   control: Control<T>;
   stored: { layout: unknown; noHeaderFooter: boolean };
   disabled: boolean;
-  /** Whether the menu offers "Manage headers & footers". */
-  manage?: boolean;
 }): JSX.Element {
   // Registered only here, once the form is known to hold both fields.
   const { field: layoutField, fieldState } = useController({
@@ -784,12 +757,7 @@ function Picker<T extends FieldValues>({
   });
   const selected = selectedOf(stored);
   const { state, retry } = useLayoutChoices(true, selected);
-  // "Use a different header on this page" is offered in the builder only,
-  // where the new header can be edited in place at once.
-  const inBuilder = useContext(ManageSetsContext) !== null;
-  const view = layoutPickerView(stored, state, {
-    offerOwnHeader: manage && inBuilder,
-  });
+  const view = layoutPickerView(stored, state);
   const [open, setOpen] = useState(false);
   const id = useId();
   const whyId = `${id}-why`;
@@ -806,14 +774,7 @@ function Picker<T extends FieldValues>({
     },
     [layoutField, switchField]
   );
-  const ownHeader = useOwnHeader(control, stored, write);
-  const choose = (value: string) => {
-    if (value === OWN_HEADER_VALUE) {
-      ownHeader();
-      return;
-    }
-    write(storedFor(value, stored));
-  };
+  const choose = (value: string) => write(storedFor(value, stored));
   const { picture, searchProps } = usePickerSearch(open, stored, view, state);
 
   return (
@@ -831,7 +792,6 @@ function Picker<T extends FieldValues>({
         onChoose={choose}
         picture={picture}
         {...searchProps}
-        {...(manage ? withManage(manageHrefOf(state)) : {})}
       />
       <WhyLine id={whyId} view={view} state={state} retry={retry} />
       <RefusedLine id={errorId} refused={refused} />
@@ -973,184 +933,6 @@ function useUnsavedChoiceShared<T extends FieldValues>(
   }, [share]);
 }
 
-/**
- * The header each page menu made for its page, by the header & footer it is
- * in: the in-place bar counts the open page among that header's pages until
- * the page is saved choosing it.
- */
-const madeHeaders = new Map<string, string>();
-
-/** The header made for the open page in header & footer `setId`, if any. */
-export function madeHeaderOf(setId: string): string | undefined {
-  return madeHeaders.get(setId);
-}
-
-/** Remember the header a page menu made, in header & footer `setId`. */
-export function rememberMadeHeader(setId: string, headerId: string): void {
-  madeHeaders.set(setId, headerId);
-}
-
-/** How the toast's Undo reads and writes the page's choice. */
-interface ChoiceHandle {
-  readonly read: () => StoredLayoutChoice;
-  readonly write: (next: StoredLayoutChoice) => void;
-}
-
-/**
- * The page's choice, read and written through its form, so the Undo works
- * once the menu that made the header is gone (the right panel shows the
- * header while it is edited, then the region it leaves selected). Without
- * the form's own context, through the menu's fields.
- */
-function useChoiceHandle(
-  stored: StoredLayoutChoice,
-  write: (next: StoredLayoutChoice) => void
-): ChoiceHandle {
-  const form = useFormContext() as ReturnType<typeof useFormContext> | null;
-  const latest = useRef({ stored, write });
-  useEffect(() => {
-    latest.current = { stored, write };
-  }, [stored, write]);
-  return useMemo(() => {
-    if (form === null) {
-      return {
-        read: () => latest.current.stored,
-        write: next => latest.current.write(next),
-      };
-    }
-    return {
-      read: () => ({
-        layout: form.getValues(LAYOUT_FIELD) as unknown,
-        noHeaderFooter: form.getValues(SWITCH_FIELD) === true,
-      }),
-      write: next => {
-        form.setValue(LAYOUT_FIELD, next.layout, { shouldDirty: true });
-        form.setValue(SWITCH_FIELD, next.noHeaderFooter, {
-          shouldDirty: true,
-        });
-      },
-    };
-  }, [form]);
-}
-
-/**
- * "Use a different header on this page": make the page its own header &
- * footer (a copy of the site header, the same footer, named after the page),
- * choose it, and start editing its header in place once the canvas draws
- * it. The page's next Save stores the choice, as any other. Until then the
- * toast's Undo takes it back: the choice and the new header & footer.
- */
-function useOwnHeader<T extends FieldValues>(
-  control: Control<T>,
-  stored: StoredLayoutChoice,
-  write: (next: StoredLayoutChoice) => void
-): () => void {
-  const typedTitle: unknown = useWatch({
-    control,
-    name: TITLE_FIELD as Path<T>,
-  });
-  const [busy, setBusy] = useState(false);
-  const handle = useChoiceHandle(stored, write);
-  return useCallback(() => {
-    if (busy) return;
-    const title =
-      typeof typedTitle === "string" && typedTitle.trim() !== ""
-        ? typedTitle.trim()
-        : "This page";
-    const before = handle.read();
-    setBusy(true);
-    makeOwnHeader(title).then(
-      made => {
-        setBusy(false);
-        // A choice the author made while it was being made wins: the made
-        // header & footer is taken back, unused, and nothing is opened.
-        if (!sameChoice(handle.read(), before)) {
-          void undoOwnHeader(made).then(announceSetsChanged, () => undefined);
-          return;
-        }
-        rememberMadeHeader(made.id, made.header.id);
-        handle.write({ layout: made.id, noHeaderFooter: false });
-        announceSetsChanged();
-        askToEditRegion(made.id, "header");
-        offerUndo(made, title, before, handle);
-      },
-      (error: unknown) => {
-        setBusy(false);
-        toast.error(
-          error instanceof Error && error.message !== ""
-            ? error.message
-            : "The header could not be made. Try again."
-        );
-      }
-    );
-  }, [busy, typedTitle, handle]);
-}
-
-/**
- * The toast saying the page has its own header, with its Undo. Offered until
- * it is used or closed: the header is edited first, and Undo waits for its
- * Done. The server takes the header & footer back first, and refuses while a
- * saved page names it; only then does the page's choice go back.
- */
-function offerUndo(
-  made: MadeOwnHeader,
-  title: string,
-  before: StoredLayoutChoice,
-  handle: ChoiceHandle
-): void {
-  toast.success(ownHeaderMade(title), {
-    duration: Number.POSITIVE_INFINITY,
-    closeButton: true,
-    action: {
-      label: "Undo",
-      onClick: event => {
-        // The header being edited is the one to delete: its editing ends
-        // first, by Done, so no work in it is dropped unasked. The toast
-        // stays, so Undo is still there after Done.
-        if (isEditingRegionOf(made.id)) {
-          event.preventDefault();
-          toast.error("Press Done on the header first, then Undo.");
-          return;
-        }
-        forgetRegionEditAsk(made.id);
-        undoOwnHeader(made).then(
-          header => {
-            madeHeaders.delete(made.id);
-            if (layoutRelationId(handle.read().layout) === made.id) {
-              handle.write(before);
-            }
-            announceSetsChanged();
-            if (header === "kept") {
-              toast.message(
-                `${made.header.title} stays in Components, used by nothing.`
-              );
-            } else if (header === "in-use") {
-              toast.message(ownHeaderKeptInUse(made.title));
-            } else if (header === "unchecked") {
-              toast.message(ownHeaderKeptUnchecked(made.title));
-            } else if (header === "unfinished") {
-              toast.message(ownHeaderDeleteUnfinished(made.title));
-            }
-          },
-          (error: unknown) => {
-            announceSetsChanged();
-            toast.error(
-              error instanceof Error && error.message !== ""
-                ? error.message
-                : "The header & footer could not be taken back. Delete it from the Pages panel."
-            );
-          }
-        );
-      },
-    },
-  });
-}
-
-/** The menu's "Manage headers & footers ↗", where there is a list to open. */
-function withManage(href: string | undefined): { manageHref?: string } {
-  return href === undefined ? {} : { manageHref: href };
-}
-
 /** The menu's description: why the set applies, and a refusal if any. */
 function describedByOf(
   whyId: string,
@@ -1290,7 +1072,6 @@ function WhyLine({
     </p>
   );
 }
-
 
 /**
  * The regions the editor draws around the page, from the unsaved values.

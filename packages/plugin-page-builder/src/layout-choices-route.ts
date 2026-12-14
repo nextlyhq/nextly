@@ -259,14 +259,12 @@ export async function readLayoutChoices(
     { ...asUser, ...inLocale }
   );
   // The components chosen per part, by the page and by the site, read as
-  // this author: what the per-part rule asks of each, and its title.
+  // this author: what the per-part rule asks of each, and its title. None
+  // is read for a page and a site that choose no part on their own.
   const partFacts = await partComponentFacts(
     nextly,
     components,
-    [
-      ...partIdsOf(request.parts, storedSiteParts),
-      ...focused.flatMap(item => item.regions.map(r => r.componentId)),
-    ],
+    partIdsOf(request.parts, storedSiteParts),
     { ...asUser, ...inLocale }
   );
   const partRegions = partRegionsOf(request.parts, storedSiteParts, partFacts);

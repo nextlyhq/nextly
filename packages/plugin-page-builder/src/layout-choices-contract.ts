@@ -282,10 +282,9 @@ export interface LayoutChoicesResponse {
     /** Per part, whether the site's default component is one the caller can't read. */
     readonly sitePartsUnreadable?: Readonly<Partial<Record<PagePart, true>>>;
     /**
-     * The components the page (as asked) and the site name for a part, and
-     * those the page's own set and the default set draw, by id, as the
-     * caller reads them. Their PUBLISHED definitions are in
-     * `regionDefinitions`.
+     * The components the page (as asked) and the site name for a part, by
+     * id, as the caller reads them. The PUBLISHED definitions of those
+     * published now are in `regionDefinitions`.
      */
     readonly partComponents?: Readonly<Record<string, PartComponentFacts>>;
   };

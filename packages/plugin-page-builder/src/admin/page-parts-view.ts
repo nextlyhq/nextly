@@ -66,7 +66,9 @@ export function partValue(id: string): string {
 
 /** The component a row's value names, or null for the default or None. */
 export function componentOfValue(value: string): string | null {
-  return value.startsWith("component:") ? value.slice("component:".length) : null;
+  return value.startsWith("component:")
+    ? value.slice("component:".length)
+    : null;
 }
 
 /** One option in a row's menu. */
@@ -113,7 +115,9 @@ function publishedSetOf(
 ): PublishedSet | null {
   if (id === null) return null;
   const item = choices.items.find(each => each.id === id);
-  return item?.published === true ? { id: item.id, regions: item.regions } : null;
+  return item?.published === true
+    ? { id: item.id, regions: item.regions }
+    : null;
 }
 
 /**
@@ -290,7 +294,12 @@ export function partRowView(
       defaultOption(part, choices, listed),
       ...ownCurrent,
       ...others,
-      { value: PART_NONE, label: "None", note: `No ${partWord(part)} on this page`, picture: [] },
+      {
+        value: PART_NONE,
+        label: "None",
+        note: `No ${partWord(part)} on this page`,
+        picture: [],
+      },
     ],
     value,
     ...whyOf(part, choice, resolution, choices, listed),
@@ -313,12 +322,17 @@ function currentOption(
       : undefined;
   return {
     value: partValue(id),
-    label: title ?? `A ${partWord(part)} you can't view`,
+    label:
+      title ??
+      (set === undefined
+        ? `A ${partWord(part)} you can't view`
+        : `${set.title} ${partWord(part)}`),
     ...(set === undefined
       ? {}
       : { note: `From the ${set.title} header & footer` }),
+    // Drawn where it is published: a set's part as the set draws it.
     picture:
-      choices.meta.partComponents?.[id]?.published === true
+      set !== undefined || choices.meta.partComponents?.[id]?.published === true
         ? [{ area: part, componentId: id }]
         : [],
   };
@@ -415,8 +429,7 @@ export function partsWriteFor(
     footer: "",
   };
   for (const each of PAGE_PARTS) {
-    values[each] =
-      each === part ? value : keptValueOf(each, stored, choices);
+    values[each] = each === part ? value : keptValueOf(each, stored, choices);
   }
   return {
     layout: null,

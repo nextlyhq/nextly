@@ -173,8 +173,7 @@ function PartList({
                 menu.choose(option.value);
               }}
             />
-            {option.value === PART_SITE_DEFAULT &&
-            view.options.length > 2 ? (
+            {option.value === PART_SITE_DEFAULT && view.options.length > 2 ? (
               <CommandSeparator className="my-1" />
             ) : null}
           </Fragment>

@@ -179,7 +179,10 @@ function drawnRegionsOf(
         {
           region,
           set,
-          source: { title: set.title, isDefault: set.id === meta.defaultLayout },
+          source: {
+            title: set.title,
+            isDefault: set.id === meta.defaultLayout,
+          },
           from: undefined,
         },
       ];
@@ -190,7 +193,11 @@ function drawnRegionsOf(
       {
         region,
         set: undefined,
-        source: { title, isDefault: from === "site", ...(from === "page" ? { own: true } : {}) },
+        source: {
+          title,
+          isDefault: from === "site",
+          ...(from === "page" ? { own: true } : {}),
+        },
         from,
       },
     ];
@@ -219,15 +226,22 @@ export function regionsOf(
       area: region.area,
       document: regionDocument([region]),
       definitions,
-      ...regionNaming(source, region.area, starterOf(region, meta) === region.area),
+      ...regionNaming(
+        source,
+        region.area,
+        starterOf(region, meta) === region.area
+      ),
       ...(set === undefined ? {} : editOf(set, meta)),
     })
   );
   const layers = drawn.map(
     ({ region, source }): LayersRegionRow => ({
       area: region.area,
-      name: regionNaming(source, region.area, starterOf(region, meta) === region.area)
-        .name,
+      name: regionNaming(
+        source,
+        region.area,
+        starterOf(region, meta) === region.area
+      ).name,
       origin: originOf(source),
       onActivate: () => {
         // Shown and focused on the canvas, where it is selected.
