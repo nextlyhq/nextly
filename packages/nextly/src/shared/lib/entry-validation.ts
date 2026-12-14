@@ -127,8 +127,10 @@ export interface ValidateEntryOptions {
    * empty, at any depth, and the document is held to `required` whole when it
    * goes live (the publish judges it without this). Every other rule still
    * applies to the values a draft does hold: type, format, pattern, length,
-   * range, options and the field types' own checks. Absent or `false`, as on
-   * every write of a collection without drafts, `required` is judged as always.
+   * range, options and the field types' own checks. A required password is
+   * judged on the draft too, since publishing never reads one back. Absent or
+   * `false`, as on every write of a collection without drafts, `required` is
+   * judged as always.
    */
   draft?: boolean;
   /**
@@ -660,8 +662,10 @@ function requiredIsEnforced(
   path: string,
   options: ValidateEntryOptions
 ): boolean {
-  // A draft waits for publishing to be complete; see `draft`.
-  if (options.draft === true) return false;
+  // A draft waits for publishing to be complete; see `draft`. A password is
+  // the exception: no read returns a stored one, so publishing cannot see
+  // whether it was ever given, and it is required of the draft that sets it.
+  if (options.draft === true && field.type !== "password") return false;
   if (
     options.enforceLocalizedRequired === false &&
     field.name != null &&

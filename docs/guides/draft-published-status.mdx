@@ -79,7 +79,8 @@ publishing refuses it, with a validation error naming each empty required field
 
 Every other rule still applies to the values a draft holds: a field's type, its
 format and pattern, its length and range, its options, uniqueness and its own
-`validate` function. A write that puts the entry live is held to `required` as
+`validate` function. A required password is asked for on the draft too: no read
+returns a stored password, so publishing could not tell whether one was given. A write that puts the entry live is held to `required` as
 before: a create or update naming `published`, a `beforeChange` hook that sets
 `published`, and any save of an entry that is already live in some language,
 including one that unpublishes it in the same write.

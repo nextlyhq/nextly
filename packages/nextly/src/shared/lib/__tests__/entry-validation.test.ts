@@ -604,6 +604,25 @@ describe("validateEntryData: a draft's write", () => {
     });
   });
 
+  it("still requires a password on a draft, which publishing cannot read back", async () => {
+    const fields: ValidatableField[] = [
+      { name: "pin", type: "password", required: true },
+      {
+        name: "account",
+        type: "group",
+        fields: [{ name: "secret", type: "password", required: true }],
+      },
+    ];
+    const issues = await validateEntryData({ account: {} }, fields, {
+      mode: "create",
+      draft: true,
+    });
+    expect(issues.map(i => [i.path, i.code])).toEqual([
+      ["pin", "REQUIRED"],
+      ["account.secret", "REQUIRED"],
+    ]);
+  });
+
   it("refuses the same empty fields on a write that is not a draft, naming each", async () => {
     const issues = await validateEntryData({}, DRAFT_FIELDS, {
       mode: "create",

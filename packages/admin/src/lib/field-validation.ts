@@ -85,7 +85,8 @@ export interface GenerateSchemaOptions {
    * Whether the schema judges a draft's save: a collection with
    * Draft/Published lets a draft keep its required fields empty, at any
    * depth, and holds the entry to `required` when it is published, as the
-   * server does. Every other rule still judges the values the draft holds.
+   * server does. Every other rule still judges the values the draft holds, and
+   * a required password is still asked for on create.
    * @default false
    */
   draft?: boolean;
@@ -384,8 +385,9 @@ function fieldToZodSchema(
   if (isPasswordField(field) && options.mode === "edit") {
     isRequired = false;
   }
-  // A draft's save leaves `required` to publishing (`GenerateSchemaOptions.draft`).
-  if (options.draft === true) {
+  // A draft's save leaves `required` to publishing (`GenerateSchemaOptions.draft`),
+  // except a password's, which publishing cannot read back, as on the server.
+  if (options.draft === true && !isPasswordField(field)) {
     isRequired = false;
   }
 

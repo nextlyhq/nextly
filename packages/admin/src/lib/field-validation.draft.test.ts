@@ -62,6 +62,21 @@ describe("generateClientSchema for a draft's save", () => {
     ).toEqual(["code", "rating"]);
   });
 
+  it("still requires a password on a draft's create, as the server does", () => {
+    const pin = [
+      { name: "pin", type: "password", required: true },
+    ] as unknown as FieldConfig[];
+    expect(
+      generateClientSchema(pin, { draft: true }).safeParse({ pin: "" }).success
+    ).toBe(false);
+    // Blank on edit still means "keep the current password".
+    expect(
+      generateClientSchema(pin, { draft: true, mode: "edit" }).safeParse({
+        pin: "",
+      }).success
+    ).toBe(true);
+  });
+
   it("requires every field when the save is not a draft's", () => {
     for (const schema of [
       generateClientSchema(fields),
