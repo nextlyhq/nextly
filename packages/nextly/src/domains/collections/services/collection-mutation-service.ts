@@ -4956,8 +4956,8 @@ export class CollectionMutationService extends BaseService {
 
   /**
    * The `slug` a write stores, settled in place on `data`. The address the
-   * entry is saved at (`stored`), sent back unchanged by a save of something
-   * else, is kept exactly as stored: a rule that would read it differently
+   * entry is saved at (`savedSlug`), sent back unchanged by a save of
+   * something else, is kept exactly as stored: a rule that would read it differently
    * today (capitals, or a rule that changed since it was saved) must not move
    * an address the author did not edit. Any other value is stored by the
    * collection's own slug rule, one segment or a path where it stores paths,
@@ -4967,9 +4967,9 @@ export class CollectionMutationService extends BaseService {
   private slugOnWrite(
     data: Record<string, unknown>,
     collection: unknown,
-    stored: Record<string, unknown> | undefined
+    savedSlug: unknown
   ): void {
-    if (stored !== undefined && data.slug === stored.slug) return;
+    if (typeof savedSlug === "string" && data.slug === savedSlug) return;
     if (typeof data.slug === "string" && data.slug.trim()) {
       const name = (collection as { slug?: unknown }).slug;
       data.slug =
@@ -4994,6 +4994,11 @@ export class CollectionMutationService extends BaseService {
     rowIds: {
       stored: Record<string, unknown> | undefined;
       reach: FieldGroupReach;
+      /**
+       * The address the entry is saved at, on an update: sent back unchanged,
+       * it is kept exactly as stored rather than read by today's rule.
+       */
+      savedSlug?: unknown;
     }
   ): {
     manyToManyData: Record<string, string[]>;
@@ -5096,7 +5101,7 @@ export class CollectionMutationService extends BaseService {
     const shouldHandleSlug = isPluginCollection ? hasSlugField : true;
 
     if (shouldHandleSlug && data.slug !== undefined) {
-      this.slugOnWrite(data, collection, rowIds.stored);
+      this.slugOnWrite(data, collection, rowIds.savedSlug);
     }
 
     // Final safety pass: ensure upload field values are IDs, not populated objects.
@@ -15943,6 +15948,7 @@ export class CollectionMutationService extends BaseService {
       {
         stored: args.live,
         reach: await this.passwordReach(fields, tx.getDrizzle()),
+        savedSlug: args.live.slug,
       }
     );
     // Rebuild the companion payload from the promoted document, and do it
@@ -19369,7 +19375,7 @@ export class CollectionMutationService extends BaseService {
         fields,
         manyToManyFields,
         collection,
-        { stored: storedContainers, reach }
+        { stored: storedContainers, reach, savedSlug: storedRow.slug }
       );
 
       // Update main entry
