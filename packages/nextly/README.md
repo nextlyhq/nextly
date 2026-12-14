@@ -16,7 +16,7 @@ The core Nextly package: collection runtime, database services, REST and Direct 
 - **Code-first or visual schema.** Define collections in TypeScript, or build them in the Schema Builder. Same data model either way.
 - **Type-safe everywhere.** REST API, Direct API, and the admin UI are typed end-to-end.
 - **Pluggable databases.** PostgreSQL, MySQL, SQLite via official adapters.
-- **Pluggable storage.** Local disk by default; S3 (and R2, MinIO) or Vercel Blob for production.
+- **Pluggable storage.** Local disk by default; Amazon S3 and S3-compatible services (Cloudflare R2, DigitalOcean Spaces, Supabase Storage, self-hosted servers) or Vercel Blob for production.
 - **Granular access control.** Roles, permissions, and field-level access out of the box.
 - **Self-hosted, MIT-licensed.** Your stack, your data, no vendor lock-in.
 

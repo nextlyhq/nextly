@@ -257,7 +257,7 @@ Plugins are declared with `definePlugin` and registered in `nextly.config.ts`:
 ## Media and storage
 
 Media entries live in core with a storage-adapter interface; the storage
-packages (S3/R2/MinIO, Vercel Blob) implement upload, URL
+packages (S3 and S3-compatible, Vercel Blob) implement upload, URL
 resolution, and deletion. Uploads pass a security pipeline (filename and
 extension checks, MIME and magic-byte verification, size limits, SVG
 sanitization) whose failure modes are first-class error codes.
