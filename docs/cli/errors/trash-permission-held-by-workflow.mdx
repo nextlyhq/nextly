@@ -1,0 +1,24 @@
+---
+title: TRASH_PERMISSION_HELD_BY_WORKFLOW
+description: "A trash command was asked to restore or remove deleted entries of a collection whose trash permission a review workflow's step made first, so nothing was changed."
+---
+
+## Cause
+
+A trash command was asked to restore or remove deleted entries of a collection whose trash permission a review workflow's step made first, so nothing was changed.
+
+The trash asks for `restore-<collection>` to bring a deleted entry back and `empty-<collection>` to remove deleted entries for good. Before the trash existed, a review workflow could name a step `restore` or `empty`, which made a permission of the same name on each collection it was attached to. That permission and its grants stay the workflow's: the trash does not take it for its own, so it refuses to restore or empty that collection rather than let a grant made for a workflow step decide it. Listing the trash is not affected. `nextly trash restore` and `nextly trash empty` end with exit code 2; REST and the Direct API answer `409` with the same code, the permission and the collection in `data`.
+
+## Fix
+
+- Rename the workflow step's permission (its `permission` in the workflow's definition) to an action of its own, such as `approve`, and grant that to the roles that took the step.
+- Then run the command again. A workflow may no longer name a step `restore` or `empty`: its definition is refused, naming the reserved action.
+
+## Example
+
+```text
+✗ The permission `restore-posts` belongs to a review workflow's step, so deleted entries of "posts" cannot be restored or removed for good. Nothing was changed.
+  Why:  The trash asks for `restore-<collection>` and `empty-<collection>`. A workflow step made a permission of the same name first, and its grants stay the workflow's, so the trash does not take it for its own.
+  Next: Rename that workflow step's permission (its `permission` in the workflow's definition), then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/trash-permission-held-by-workflow  (TRASH_PERMISSION_HELD_BY_WORKFLOW)
+```

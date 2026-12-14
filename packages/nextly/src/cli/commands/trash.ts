@@ -271,6 +271,14 @@ async function withTrashAs<T>(
  * to act as, the gate's refusals, a permission the person lacks), else 1.
  */
 function exitStatusOf(error: unknown): 1 | 2 {
+  // The trash refusing a collection whose permission a workflow's step made
+  // first: fixed by renaming that step, so a refusal.
+  if (
+    NextlyError.is(error) &&
+    error.code === "TRASH_PERMISSION_HELD_BY_WORKFLOW"
+  ) {
+    return 2;
+  }
   if (
     error instanceof CliError &&
     (error.code === "OPERATION_LIVE_DATABASE_REFUSED" ||

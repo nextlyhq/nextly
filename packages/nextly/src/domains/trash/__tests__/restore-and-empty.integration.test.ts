@@ -23,7 +23,11 @@ import { randomUUID } from "node:crypto";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { superAdminUser } from "../../../__tests__/fixtures/permission-holders";
+import {
+  grantTo,
+  superAdminUser,
+  userWhoMay,
+} from "../../../__tests__/fixtures/permission-holders";
 import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import { defineCollection, text } from "../../../config";
 import { container } from "../../../di/container";
@@ -785,6 +789,61 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     // Trusted code still sees it.
     const all = await t.nextly.trash.list({ collection: POSTS });
     expect(all.items.map(item => item.itemId)).toEqual([id]);
+  });
+
+  it("leaves a workflow's own restore permission its own, and refuses the trash's restore on that collection until it is renamed", async () => {
+    const t = await boot(dialect);
+    const reviewer = await userWhoMay(t, "trashback-reviewer", "read", [POSTS]);
+    await grantTo(t, reviewer, "restore", [POSTS]);
+    const asReviewer = { user: { id: reviewer }, overrideAccess: false };
+
+    // Before any collision, the grant restores as the trash's permission.
+    const first = await post(t, "before");
+    await t.nextly.delete({ collection: POSTS, id: first });
+    expect(await restoreOf(t, { id: first, ...asReviewer })).toMatchObject({
+      restored: true,
+    });
+
+    // `restore-<collection>` as a review workflow's step made it, with its
+    // grant: a row under the workflow group, which the seeder then meets.
+    const whereRestore = {
+      and: [
+        { column: "action", op: "=" as const, value: "restore" },
+        { column: "resource", op: "=" as const, value: POSTS },
+      ],
+    };
+    await t.adapter.update(
+      "permissions",
+      { permissionGroup: "workflow" },
+      whereRestore
+    );
+    await (
+      t.getService("permissionSeedService" as never) as {
+        seedCollectionPermissions(slug: string): Promise<unknown>;
+      }
+    ).seedCollectionPermissions(POSTS);
+    const [row] = await t.adapter.select<{ permissionGroup: unknown }>(
+      "permissions",
+      { where: whereRestore }
+    );
+    expect(row.permissionGroup).toBe("workflow");
+
+    // Its grantee is refused the trash's restore, naming the collision, and
+    // the entry stays in the trash.
+    const second = await post(t, "after");
+    await t.nextly.delete({ collection: POSTS, id: second });
+    const refused = await restoreOf(t, { id: second, ...asReviewer }).then(
+      () => undefined,
+      (error: unknown) =>
+        NextlyError.is(error)
+          ? { code: error.code, status: error.statusCode }
+          : error
+    );
+    expect(refused).toEqual({
+      code: "TRASH_PERMISSION_HELD_BY_WORKFLOW",
+      status: 409,
+    });
+    expect(await stored(t, second)).toBeUndefined();
   });
 
   it("the preset Editor restores and empties; the preset Author is refused both", async () => {

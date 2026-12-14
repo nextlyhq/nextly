@@ -14,6 +14,10 @@
 
 import { permissionSlug } from "../../../schemas/_zod/rbac";
 import {
+  TRASH_EMPTY_ACTION,
+  TRASH_RESTORE_ACTION,
+} from "../../trash/trash-actions";
+import {
   WORKFLOW_PERMISSION_GROUP,
   workflowPermissionActions,
 } from "../../workflows/permissions";
@@ -43,8 +47,8 @@ export const COLLECTION_SEEDED_ACTIONS = [
   // entries for good. Apart from `delete`, so a role may restore without
   // emptying, and granted by the presets as `delete` is. Each one word: a
   // permission slug is read as `<action>-<resource>` at its first hyphen.
-  "restore",
-  "empty",
+  TRASH_RESTORE_ACTION,
+  TRASH_EMPTY_ACTION,
 ] as const;
 
 export const SINGLE_SEEDED_ACTIONS = [

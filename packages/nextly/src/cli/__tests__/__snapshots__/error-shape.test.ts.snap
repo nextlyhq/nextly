@@ -2477,6 +2477,13 @@ exports[`each code, as a command ends with it > TRANSLATIONS_UNRECORDED 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/translations-unrecorded  (TRANSLATIONS_UNRECORDED)"
 `;
 
+exports[`each code, as a command ends with it > TRASH_PERMISSION_HELD_BY_WORKFLOW 1`] = `
+"✗ The permission \`restore-posts\` belongs to a review workflow's step, so deleted entries of "posts" cannot be restored or removed for good. Nothing was changed.
+  Why:  The trash asks for \`restore-<collection>\` and \`empty-<collection>\`. A workflow step made a permission of the same name first, and its grants stay the workflow's, so the trash does not take it for its own.
+  Next: Rename that workflow step's permission (its \`permission\` in the workflow's definition), then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/trash-permission-held-by-workflow  (TRASH_PERMISSION_HELD_BY_WORKFLOW)"
+`;
+
 exports[`each code, as a command ends with it > UI_SCHEMA_INVALID 1`] = `
 "✗ \`ui-schema.json\` failed validation.
   Why:  collections.0.slug: slug must match ^[a-z][a-z0-9_-]*$

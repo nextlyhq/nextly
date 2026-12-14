@@ -469,6 +469,37 @@ export class NextlyError extends Error {
   }
 
   /**
+   * A restore or an emptying of a collection whose trash permission
+   * (`restore-<collection>` or `empty-<collection>`) a review workflow's step
+   * made first. That row is the workflow's, with its grants, and the trash
+   * does not take it for its own, so it refuses that collection until the
+   * step's permission is renamed. The message names the permission and the
+   * fix; `publicData` carries both names.
+   */
+  static trashPermissionHeldByWorkflow(opts: {
+    permission: string;
+    collection: string;
+  }): NextlyError {
+    return new NextlyError({
+      code: "TRASH_PERMISSION_HELD_BY_WORKFLOW",
+      publicMessage:
+        `The permission \`${opts.permission}\` belongs to a review workflow's step, ` +
+        `so the trash does not use it, and deleted entries of "${opts.collection}" ` +
+        `cannot be restored or removed for good. Rename that workflow step's ` +
+        `permission, then try again.`,
+      publicData: {
+        permission: opts.permission,
+        collection: opts.collection,
+      },
+      logContext: {
+        permission: opts.permission,
+        collection: opts.collection,
+        reason: "trash-permission-held-by-workflow",
+      },
+    });
+  }
+
+  /**
    * A read or write of a collection or Single the database has not been
    * migrated for: the column of one of its declared fields is missing, its
    * table is missing, or this running instance never registered it (an

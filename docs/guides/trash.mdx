@@ -59,6 +59,8 @@ Each collection has two permissions beside `delete`:
 
 The preset roles get them the way they get `delete`: Admin and Editor may, Author and Viewer may not.
 
+A review workflow may not name a step `restore` or `empty`: those are the trash's own permissions. If a workflow made one of them on a collection before the trash existed, that permission and its grants stay the workflow's, and restoring or emptying that collection is refused with [`TRASH_PERMISSION_HELD_BY_WORKFLOW`](/docs/cli/errors/trash-permission-held-by-workflow) until the step's permission is renamed.
+
 A person sees only trashed entries they may read. Some collections' read rule is a function, which needs the entry to judge. For those, only a super admin sees the trashed entries.
 
 ## Direct API

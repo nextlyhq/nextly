@@ -283,6 +283,7 @@
     "sync-confirmation-required",
     "table-busy",
     "translations-unrecorded",
+    "trash-permission-held-by-workflow",
     "ui-schema-invalid",
     "ui-schema-not-json",
     "ui-schema-unreadable",

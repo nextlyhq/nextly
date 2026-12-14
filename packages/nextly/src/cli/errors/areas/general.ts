@@ -116,6 +116,31 @@ export const GENERAL_CODES = defineCodes({
       },
     ],
   },
+  TRASH_PERMISSION_HELD_BY_WORKFLOW: {
+    cause:
+      "A trash command was asked to restore or remove deleted entries of a collection whose trash permission a review workflow's step made first, so nothing was changed.",
+    from: [
+      {
+        // The trash service's refusal, naming the permission and its
+        // collection in `publicData`.
+        code: "TRASH_PERMISSION_HELD_BY_WORKFLOW",
+        describe: error => {
+          const data = error.publicData as
+            | { permission?: unknown; collection?: unknown }
+            | undefined;
+          const permission =
+            typeof data?.permission === "string" ? data.permission : "";
+          const collection =
+            typeof data?.collection === "string" ? data.collection : "";
+          return {
+            what: `The permission \`${permission}\` belongs to a review workflow's step, so deleted entries of "${collection}" cannot be restored or removed for good. Nothing was changed.`,
+            why: "The trash asks for `restore-<collection>` and `empty-<collection>`. A workflow step made a permission of the same name first, and its grants stay the workflow's, so the trash does not take it for its own.",
+            next: "Rename that workflow step's permission (its `permission` in the workflow's definition), then run the command again.",
+          };
+        },
+      },
+    ],
+  },
   UNEXPECTED_ERROR: {
     cause: "The command stopped on an error that no other code describes.",
   },

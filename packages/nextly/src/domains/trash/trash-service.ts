@@ -53,6 +53,7 @@ import {
 import { ReleasesRepository } from "../releases/releases-repository";
 import { expandComponentFields } from "../webhooks/expand-component-fields";
 import { sensitiveFieldPaths } from "../webhooks/sensitive-fields";
+import { isWorkflowSeededRow } from "../workflows/permissions";
 
 import { keptValueAnswerable } from "./field-read-rule";
 import { TRASH_LABEL_FIELDS } from "./move-to-trash";
@@ -62,6 +63,7 @@ import {
   type RestoreCollection,
   type RestoreEntryResult,
 } from "./restore-entry";
+import { TRASH_EMPTY_ACTION, TRASH_RESTORE_ACTION } from "./trash-actions";
 import {
   collectionsHoldingItem,
   labelFieldsOf,
@@ -76,8 +78,8 @@ import {
 } from "./trash-records";
 
 /** The two permissions the trash adds to every collection. */
-const RESTORE_ACTION = "restore";
-const EMPTY_ACTION = "empty";
+const RESTORE_ACTION = TRASH_RESTORE_ACTION;
+const EMPTY_ACTION = TRASH_EMPTY_ACTION;
 
 /** Who is asking, as every collection operation takes it. */
 export interface TrashCaller {
@@ -226,7 +228,45 @@ async function holds(
   slug: string
 ): Promise<boolean> {
   if (caller.overrideAccess === true) return true;
+  // A permission of that name a review workflow's step made first is the
+  // workflow's: the trash fails closed on the collection, naming why.
+  if (await heldByWorkflow(action, slug)) {
+    throw NextlyError.trashPermissionHeldByWorkflow({
+      permission: permissionSlug(action, slug),
+      collection: slug,
+    });
+  }
   return callerHoldsPermission(permissionSlug(action, slug), readerOf(caller));
+}
+
+/**
+ * Whether the trash's permission `action` on `slug` is a row a review
+ * workflow's step made (`isWorkflowSeededRow`): the seeder leaves such a row
+ * the workflow's, with its grants, and the trash does not take it for its
+ * own.
+ */
+async function heldByWorkflow(action: string, slug: string): Promise<boolean> {
+  const [row] = await adapter().select<{
+    owner: unknown;
+    permissionGroup: unknown;
+  }>("permissions", {
+    columns: ["owner", "permissionGroup"],
+    where: {
+      and: [
+        { column: "action", op: "=", value: action },
+        { column: "resource", op: "=", value: slug },
+      ],
+    },
+    limit: 1,
+  });
+  return (
+    row !== undefined &&
+    isWorkflowSeededRow({
+      owner: typeof row.owner === "string" ? row.owner : null,
+      group:
+        typeof row.permissionGroup === "string" ? row.permissionGroup : null,
+    })
+  );
 }
 
 /** The database the trash lives in. */
@@ -1129,6 +1169,12 @@ async function collectionsToEmpty(
   if (visible === undefined) return undefined;
   const allowed: string[] = [];
   for (const slug of visible) {
+    // With no collection named, one the trash does not act on (its
+    // permission a workflow's) is left alone, as one the caller may not
+    // empty is; named, it is refused, naming why (`holds`).
+    if (named === undefined && (await heldByWorkflow(EMPTY_ACTION, slug))) {
+      continue;
+    }
     if (await holds(caller, EMPTY_ACTION, slug)) allowed.push(slug);
   }
   if (named === undefined || allowed.length > 0) return allowed;

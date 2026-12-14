@@ -22,6 +22,7 @@ import type { Logger } from "../../../services/shared";
 import { isUniqueViolation } from "../../../shared/lib/unique-violation";
 import { isMissingTable } from "../../field-groups/migration/session";
 import { resolveRegistryTableName } from "../../field-groups/storage/resolve-storage-names";
+import { TRASH_ACTIONS } from "../../trash/trash-actions";
 
 import {
   builtInEntityPermissions,
@@ -909,6 +910,20 @@ export class PermissionSeedService extends BaseService {
     const held = new Set(
       stored.map(row => permissionKey(String(row.action), String(row.resource)))
     );
+    // A trash permission's name a review workflow's step took first: its row
+    // stays the workflow's, with its grants, and the trash refuses to act on
+    // that collection until the step is renamed (`trash-service`).
+    const { isWorkflowSeededRow } = await import("../../workflows/permissions");
+    const heldByWorkflow = new Set(
+      stored
+        .filter(row =>
+          isWorkflowSeededRow({
+            owner: (row.owner ?? null) as string | null,
+            group: (row.permissionGroup ?? null) as string | null,
+          })
+        )
+        .map(row => permissionKey(String(row.action), String(row.resource)))
+    );
     const { workflowAttachedTo } = await import("../../workflows/registry");
     const declared: PermissionDeclaration[] = [];
     // Spelled and grouped by the helpers a migration snapshot records them by.
@@ -927,6 +942,14 @@ export class PermissionSeedService extends BaseService {
     };
     for (const entitySlug of slugs) {
       for (const permission of builtInEntityPermissions(kind, entitySlug)) {
+        if (
+          TRASH_ACTIONS.has(permission.action) &&
+          heldByWorkflow.has(permissionKey(permission.action, entitySlug))
+        ) {
+          result.total++;
+          result.skipped++;
+          continue;
+        }
         declare(permission);
       }
       const attached = workflowAttachedTo(kind, entitySlug);
