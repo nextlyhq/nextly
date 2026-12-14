@@ -288,6 +288,7 @@
   "SITE_NOT_SAVED": "The site name given is not one this project saves a site under, so nothing was changed.",
   "SITE_NOT_SIGNED_IN": "A command was run on a saved site this command line is not signed in to, or whose sign-in has ended, so nothing was sent to it.",
   "SITE_OPERATION_NOT_OFFERED": "The saved site's command door does not offer the operation the command runs, as its discovery document says, so nothing was sent to it.",
+  "SITE_PRODUCTION_TAKEN": "`nextly sites add --env production` was given while this project already saves a production site, so nothing was saved.",
   "SITE_SIGN_IN_ELSEWHERE": "The sign-in kept for a saved site's issuer was made at another address than the one the saved site names, so the command line sent it nowhere.",
   "SITE_UNREACHABLE": "The command line could not reach the site for its discovery document, so nothing was sent to it and nothing was saved.",
   "SNAPSHOT_WITHOUT_ENTITIES": "The newest applied migration's snapshot, written by an earlier release, records no entities, while an older applied one does.",

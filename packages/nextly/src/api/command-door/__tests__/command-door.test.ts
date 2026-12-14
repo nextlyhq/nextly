@@ -52,6 +52,7 @@ import type { OperationRunRow } from "../../../operations/run/activity";
 import { rateLimitClient } from "../../../plugins/routes/route-options";
 import type { CommandDoorApiKey } from "../authenticate";
 import { createCommandDoor, type CommandDoorDeps } from "../route";
+import type { SiteEnvironment } from "../../../domains/environments/environments";
 
 // A fixture signing key: long enough for HS256, plainly not a real one.
 const SECRET = "fixture-".repeat(6);
@@ -76,6 +77,20 @@ const downStore: LimitStore = {
   sweep: () => Promise.reject(limitStoreUnavailable("unreachable")),
 };
 
+/** What the door reads of the running site. */
+interface SiteFacts {
+  environment: SiteEnvironment;
+  held: boolean;
+  schemaVersion: string | null;
+}
+
+/** The site the door runs on unless a test says otherwise: staging, not held. */
+const STAGING_SITE: SiteFacts = {
+  environment: "staging",
+  held: false,
+  schemaVersion: "20261201_120000_add_menus",
+};
+
 interface Door {
   call(
     method: string,
@@ -87,6 +102,10 @@ interface Door {
   rows: OperationRunRow[];
   /** How many times the door asked for its dependencies. */
   started: () => number;
+  /** How many times the door read the site's environment, held state or schema version. */
+  siteStateReads: () => number;
+  /** What the door logged on the site of a read it left out, by field. */
+  siteReadWarnings: string[];
   signIn: string;
   pass: string;
   chatAppPass: string;
@@ -103,6 +122,10 @@ async function doorAt(
     plugins?: OperationListSources["plugins"];
     /** Whether the site's configuration allows phone sign-in; it does unless said. */
     phoneSignIn?: boolean;
+    /** The running site's environment, held state and schema version: staging and not held unless said. */
+    siteState?: SiteFacts;
+    /** A read of the site that fails, as a broken database or start would. */
+    failingRead?: keyof SiteFacts;
   } = {}
 ): Promise<Door> {
   const credentialStore = memoryCliCredentialStore();
@@ -180,6 +203,18 @@ async function doorAt(
     apiKeyId: "k1",
   };
   let started = 0;
+  let siteStateReads = 0;
+  const siteReadWarnings: string[] = [];
+  /** The read of `field`: counted, and failing where the test says. */
+  const siteRead =
+    <K extends keyof SiteFacts>(field: K) =>
+    (): Promise<SiteFacts[K]> => {
+      siteStateReads += 1;
+      if (options.failingRead === field) {
+        return Promise.reject(new Error(`${field} could not be read`));
+      }
+      return Promise.resolve((options.siteState ?? STAGING_SITE)[field]);
+    };
   const deps = (): Promise<CommandDoorDeps> => {
     started += 1;
     return Promise.resolve({
@@ -236,6 +271,14 @@ async function doorAt(
             },
           },
         }),
+      siteState: {
+        environment: siteRead("environment"),
+        held: siteRead("held"),
+        schemaVersion: siteRead("schemaVersion"),
+        warn: (_message, context) => {
+          siteReadWarnings.push(String(context.field));
+        },
+      },
     });
   };
   const serve = createCommandDoor(deps);
@@ -262,6 +305,8 @@ async function doorAt(
       ),
     rows,
     started: () => started,
+    siteStateReads: () => siteStateReads,
+    siteReadWarnings,
     signIn: signIn.accessToken,
     pass: pass.accessToken,
     chatAppPass: await signAccessToken(
@@ -675,6 +720,8 @@ describe("the command door's discovery document", () => {
         },
       }
     `);
+    // The site's environment and held state go only to a signed-in caller.
+    expect(door.siteStateReads()).toBe(0);
   });
 
   it("lists a plugin's operation once the plugin is installed", async () => {
@@ -811,6 +858,9 @@ describe("the command door's caller", () => {
       person: { id: "u1", name: "Uma" },
       credential: "cli-sign-in",
       agent: null,
+      environment: "staging",
+      held: false,
+      schemaVersion: "20261201_120000_add_menus",
     });
     const pass = await door.call("GET", bearer(door.pass), [
       "command",
@@ -820,9 +870,49 @@ describe("the command door's caller", () => {
       person: { id: "u1", name: "Uma" },
       credential: "agent-pass",
       agent: "an agent",
+      environment: "staging",
+      held: false,
+      schemaVersion: "20261201_120000_add_menus",
     });
     // Nothing ran, so nothing was recorded.
     expect(door.rows).toEqual([]);
+  });
+
+  it("tells a signed-in caller the site's environment, that it is held, and its schema version", async () => {
+    const door = await doorAt("read-only", {
+      siteState: {
+        environment: "production",
+        held: true,
+        schemaVersion: null,
+      },
+    });
+    const answer = await door.call("GET", bearer(door.signIn), [
+      "command",
+      "caller",
+    ]);
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toMatchObject({
+      environment: "production",
+      held: true,
+      schemaVersion: null,
+    });
+  });
+
+  it("still answers who a caller is where a read of the site fails, leaving that one out and logging it", async () => {
+    const door = await doorAt("read-only", { failingRead: "held" });
+    const answer = await door.call("GET", bearer(door.signIn), [
+      "command",
+      "caller",
+    ]);
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toEqual({
+      person: { id: "u1", name: "Uma" },
+      credential: "cli-sign-in",
+      agent: null,
+      environment: "staging",
+      schemaVersion: "20261201_120000_add_menus",
+    });
+    expect(door.siteReadWarnings).toEqual(["held"]);
   });
 
   it("answers no one who presents no token, and is not there while AI access is Off", async () => {
@@ -830,10 +920,13 @@ describe("the command door's caller", () => {
     expect((await open.call("GET", {}, ["command", "caller"])).status).toBe(
       401
     );
+    // Nothing about the site is read for a caller the door has not authenticated.
+    expect(open.siteStateReads()).toBe(0);
     const shut = await doorAt("off");
     expect(
       (await shut.call("GET", bearer(shut.signIn), ["command", "caller"]))
         .status
     ).toBe(404);
+    expect(shut.siteStateReads()).toBe(0);
   });
 });

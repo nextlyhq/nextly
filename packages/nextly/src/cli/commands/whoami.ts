@@ -10,8 +10,10 @@
  * folder and never in the project, then prints the same line.
  *
  * With `--site <name>`, or `NEXTLY_SITE` in the process environment, it names who the command
- * line acts as on that saved site instead, as the site's command door names them:
- * `LIVE <host> · as <person>`. No database of this machine is read for it.
+ * line acts as on that saved site instead, as the site's command door names them, with the
+ * environment the site says it is in: `STAGING <host> · as <person>` (`HELD` after it while the
+ * site is held, `LIVE` in its place for a site that does not say). No database of this machine is
+ * read for it.
  *
  * It exits 2 where the command line acts as no one: no administrator yet, a chosen person who
  * can no longer act, or a database that is not on this machine, where it acts as no one until
@@ -241,7 +243,8 @@ async function openReadOnly(options: {
 
 /**
  * Who the command line acts as on the saved site `name`, as the site's door names them: one line,
- * `LIVE <host> · as <person>` (or `· <agent>, for <person>` with an agent pass). Refused, as a run
+ * `STAGING <host> · as <person>` (or `· <agent>, for <person>` with an agent pass), its
+ * environment the site's own (`liveLine`). Refused, as a run
  * on the site is, where the site is not saved, its AI access is off, or this command line is not
  * signed in to it.
  */

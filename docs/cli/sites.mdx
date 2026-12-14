@@ -33,6 +33,26 @@ It then saves the name, the address and the site's sign-in issuer. Nothing else 
 
 A name is lowercase letters, digits and dashes, such as `live` or `staging`. A name already saved is refused; remove it first to point it somewhere else.
 
+## Saving the environment you expect
+
+`--env` saves the environment you expect the site to be in: `local`, `staging` or `production`.
+
+```bash
+nextly sites add staging https://staging.example.com --env staging
+```
+
+It is your expectation only. A run on the site names the environment the site itself says it is in, and if that differs from the saved one, it prints both and how to update the saved entry:
+
+```text
+● PRODUCTION staging.example.com · as Sara Malik
+  The site says it is production; nextly.sites.json saves "staging" as staging. The site's own environment is the one used.
+  To save what the site says: nextly sites remove staging && nextly sites add staging https://staging.example.com --env production
+```
+
+The saved environment never stands in for the site's own: a site that doesn't say which environment it is in shows none.
+
+A project has one production. Saving a second site as `production` is refused with `SITE_PRODUCTION_TAKEN`, naming the one already saved.
+
 `--dry-run` says what `sites add` would do and calls no site.
 
 ## The file
@@ -42,13 +62,16 @@ A name is lowercase letters, digits and dashes, such as `live` or `staging`. A n
   "sites": {
     "live": {
       "url": "https://example.com",
-      "issuer": "https://example.com"
+      "issuer": "https://example.com",
+      "env": "production"
     }
   }
 }
 ```
 
 A site a teammate saved appears for you once you pull their change. Each person still signs in for themselves.
+
+When the command line writes the file, it keeps any key it doesn't know, so a teammate on an older or a newer version of Nextly doesn't drop a field yours wrote, or the other way round.
 
 ## Listing and removing
 
@@ -57,7 +80,7 @@ nextly sites list
 nextly sites remove staging
 ```
 
-`sites list` prints each saved site's name and address; with `--json`, one document with each site's name, address and issuer. `sites remove` removes a site from the file. It does not sign you out of the site: `nextly logout <url>` does that.
+`sites list` prints each saved site's name, address and the environment it was saved as (`saved as staging`); with `--json`, one document with each site's name, address, issuer and saved `env` (null where none was saved). It reads only the file and reaches no site, so it doesn't show a site's own environment or version: a run on the site, or `nextly whoami --site <name>`, does. `sites remove` removes a site from the file. It does not sign you out of the site: `nextly logout <url>` does that.
 
 ## Running a command on a saved site
 
@@ -68,10 +91,14 @@ nextly posts list --site live
 ```
 
 ```text
-● LIVE example.com · as Sara Malik
+● PRODUCTION example.com · as Sara Malik
 ```
 
-That line goes to standard error before anything is sent, so `--json` output stays one document. With an agent pass, it names the agent and the person it acts for: `● LIVE example.com · an agent, for Sara Malik`.
+That line goes to standard error before anything is sent, so `--json` output stays one document. It names the environment the site says it is in: local in blue, staging in amber, production in red. While the site is held, `HELD` follows the environment, in red. With colour off (`NO_COLOR`, `--no-color`, or output that isn't a terminal), the words are the same. A site on an older version of Nextly doesn't say its environment, and the line names none: `● LIVE example.com · as Sara Malik`. With an agent pass, the line names the agent and the person it acts for: `● PRODUCTION example.com · an agent, for Sara Malik`.
+
+Under `--json`, the document carries the same two facts as `environment` (`"local"`, `"staging"` or `"production"`) and `held` (`true` or `false`), each `null` where the site doesn't say.
+
+A command run on this machine names its database first. Once connected, it names the environment the database is stamped with, `● LOCAL · this database's environment stamp`, with `HELD` where a site started with the same settings would be held. Whether a database on this machine is held can depend on whether the site runs under `next dev` or `next start`, which a command can't know: then the line leaves `HELD` out and the document's `held` is `null`. A database with no stamp yet gets no such line.
 
 `NEXTLY_SITE=live` in the process environment does the same for every command run where it is set, as a CI job might. It is never read from an environment file: a `NEXTLY_SITE` in `.env` names no site, so a project's files can't point your commands at a live site. Without either, every command works on the local project. There is no remembered "current" site.
 
@@ -86,7 +113,7 @@ A command that runs only on this machine is refused with `--site`, or with `NEXT
 `nextly whoami --site live` names who you are signed in to the site as:
 
 ```text
-LIVE example.com · as Sara Malik
+PRODUCTION example.com · as Sara Malik
 ```
 
 `nextly login` and `nextly logout` take a saved name too: `nextly login live`.
@@ -103,7 +130,7 @@ Each site publishes a discovery document at `GET /admin/api/command/discovery`, 
 
 It holds nothing about any person and needs no token. Like the command door, it answers 404 while the site's AI access is Off.
 
-`GET /admin/api/command/caller`, with a sign-in's token, names who the door takes the token to be: the person, the kind of credential, and for an agent pass the agent's name. The command line reads it for the line above.
+`GET /admin/api/command/caller`, with a sign-in's token, names who the door takes the token to be: the person, the kind of credential, and for an agent pass the agent's name. It also names the site's `environment`, whether it is `held`, and its `schemaVersion`, the newest migration its database's schema version names, as `nextly migrate status` reports it. The command line reads it for the line above. The discovery document carries none of these: they go only to a signed-in caller.
 
 ## Protocol versions
 

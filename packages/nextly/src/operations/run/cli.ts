@@ -50,7 +50,9 @@ import {
   reachSite,
   realSiteDoorDeps,
   runOnSite,
+  savedEnvironmentNotice,
   siteRefusalExitCode,
+  type SiteReport,
 } from "../../cli/door-client/site-run";
 import { runTargetOf } from "../../cli/door-client/target";
 import { DRY_RUN_DONE } from "../../cli/dry-run";
@@ -58,6 +60,7 @@ import {
   announceStart,
   readFurtherEnvironment,
   runDatabaseTarget,
+  runLineInColor,
 } from "../../cli/environment";
 import { connectionFailure } from "../../cli/errors/areas/database";
 import {
@@ -72,6 +75,7 @@ import {
   runGateAnswer,
   throwGateRefusals,
 } from "../../cli/local-owner/setup-only";
+import { targetLine } from "../../cli/render/environment-mark";
 import { commandInput } from "../../cli/render/input-flags";
 import type {
   DocumentActor,
@@ -89,6 +93,10 @@ import { exitRun } from "../../cli/usage-data/exit";
 import { createCliAdapter, openDryRunAdapter } from "../../cli/utils/adapter";
 import { databaseEnvOrThrow } from "../../cli/utils/command-prerequisites";
 import { loadConfig } from "../../cli/utils/config-loader";
+import {
+  readThisDatabaseEnvironment,
+  type ThisDatabaseEnvironment,
+} from "../../domains/environments/this-database";
 import { getEventBus } from "../../events/event-bus";
 import type { Door, OperationDefinition, OperationPlan } from "../definition";
 import { assembleOperationList, type OperationList } from "../list";
@@ -252,11 +260,12 @@ function documentPlanOf(plan: ShownPlan): DocumentPlan {
   };
 }
 
-/** The run path's outcome as the command line writes it. */
+/** The run path's outcome as the command line writes it, with what the run knows of the site's environment. */
 function renderedOutcome(
   outcome: OperationRunOutcome,
   target: DocumentTarget,
-  actor: DocumentActor
+  actor: DocumentActor,
+  site?: ThisDatabaseEnvironment
 ): RunOutcome<unknown> {
   return {
     exitCode: outcome.exitCode,
@@ -264,6 +273,9 @@ function renderedOutcome(
     errors: outcome.error === undefined ? [] : [outcome.error],
     target,
     actor,
+    ...(site === undefined
+      ? {}
+      : { environment: site.environment, held: site.held }),
     ...(outcome.plan === undefined
       ? {}
       : { plan: documentPlanOf(outcome.plan) }),
@@ -362,6 +374,13 @@ async function siteOutcome(
   // The gate settles who the run acts as at this first connection, or ends the run.
   const adapter = await openFor(database, readOnly);
   try {
+    // Once connected, the environment the database is stamped with, on the run's line too.
+    const here = await readThisDatabaseEnvironment(
+      adapter,
+      createContext(globals).logger
+    );
+    const line = databaseEnvironmentLine(here, runLineInColor());
+    if (line !== undefined) announceStart(line);
     const gate = runGateAnswer();
     const caller = localCaller(adapter, gate, loaded.config);
     const actor: DocumentActor = {
@@ -397,10 +416,28 @@ async function siteOutcome(
       ask
     );
     if (outcome.plan !== undefined) keepPlan(outcome.plan);
-    return renderedOutcome(outcome, runTarget(door), actor);
+    return renderedOutcome(outcome, runTarget(door), actor, here);
   } finally {
     await adapter.disconnect().catch(() => {});
   }
+}
+
+/**
+ * The line naming the environment of the database a run on this machine connected to, after the
+ * line naming the database itself: `● STAGING · this database's environment stamp`, `HELD` after
+ * the environment where a site started from this run's settings would be held. Nothing where
+ * neither is known: the run names no environment it can't read.
+ */
+function databaseEnvironmentLine(
+  here: ThisDatabaseEnvironment,
+  color: boolean
+): string | undefined {
+  if (here.environment === null && here.held !== true) return undefined;
+  const rest =
+    here.environment === null
+      ? "· this database carries no environment stamp"
+      : "· this database's environment stamp";
+  return targetLine(rest, here, { color, unknown: "" });
 }
 
 /**
@@ -501,6 +538,11 @@ async function savedSiteOutcome(
     site: { name, role: "live" },
   };
   let actor: DocumentActor = { person: null };
+  // What the site says of itself, once it has said it: the run's own document carries it.
+  let report: Pick<SiteReport, "environment" | "held"> = {
+    environment: null,
+    held: null,
+  };
   try {
     const input = commandInput(command);
     const deps = realSiteDoorDeps(projectFolder);
@@ -509,8 +551,11 @@ async function savedSiteOutcome(
       person: site.caller.person,
       ...(site.caller.agent === null ? {} : { agent: site.caller.agent }),
     };
+    report = site.report;
     // Before anything is sent for the run, on standard error, so `--json` stays one document.
-    announceStart(liveLine(site));
+    announceStart(liveLine(site, runLineInColor()));
+    // The site's own environment wins over the one the project saved it with: both are named.
+    for (const line of savedEnvironmentNotice(site)) announceStart(line);
     const answer = await runOnSite(
       site,
       {
@@ -527,6 +572,8 @@ async function savedSiteOutcome(
       errors: [],
       target,
       actor,
+      environment: report.environment,
+      held: report.held,
       ...(answer.plan === undefined
         ? {}
         : { plan: documentPlanOf(answer.plan) }),
@@ -541,6 +588,8 @@ async function savedSiteOutcome(
       errors: [error],
       target,
       actor,
+      environment: report.environment,
+      held: report.held,
     };
   }
 }
