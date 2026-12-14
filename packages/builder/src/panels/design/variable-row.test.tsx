@@ -22,6 +22,8 @@ import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { TokensPanel, type TokensPanelProps } from "./tokens-panel";
+import { variableGroups, type VariableEntry } from "./tokens-studio";
+import { tailWords } from "./variable-row";
 import type {
   VariableReach,
   VariablesAccess,
@@ -646,5 +648,78 @@ describe("the row's tooltip, as before", () => {
     );
     expect(await tip(/^Text.*Not used$/)).toContain("Not used");
     expect(await tip(/^Line.*Not counted yet$/)).toContain("Not counted yet");
+  });
+});
+
+describe("a type size's chip", () => {
+  /** The Type group's row for `font-size.h1`, with a line height or none. */
+  function h1(size: string, line?: string): VariableEntry {
+    const tokens: SiteTokenSet = {
+      tokens: [
+        { name: "font-size.h1", kind: "dimension", values: { light: size } },
+        ...(line === undefined
+          ? []
+          : [
+              {
+                name: "line-height.h1",
+                kind: "dimension" as const,
+                values: { light: line },
+              },
+            ]),
+      ],
+    };
+    const entry = variableGroups(tokens)
+      .find(group => group.group === "type")
+      ?.entries.find(each => each.row.name === "font-size.h1");
+    if (entry === undefined) throw new Error("no type size");
+    return entry;
+  }
+  const words = (size: string, line?: string): string =>
+    tailWords(h1(size, line), size);
+
+  it("says a fixed size in px, whether written in rem, em or px", () => {
+    expect(words("2.25rem", "1.2")).toBe("36 / 1.2");
+    expect(words("1.5em", "1.3")).toBe("24 / 1.3");
+    expect(words("18px", "1.5")).toBe("18 / 1.5");
+    expect(words("0.875rem")).toBe("14px");
+    expect(words("1.5em")).toBe("24px");
+    expect(words("18px")).toBe("18px");
+  });
+
+  it("says a fluid size by its two ends in px, beside its line height or alone", () => {
+    const fluid = "clamp(2rem, 1.5rem + 2vw, 3rem)";
+    expect(words(fluid, "1.17")).toBe("32 → 48 / 1.17");
+    expect(words("clamp(20px, 1rem + 1vw, 1.75em)", "1.4")).toBe(
+      "20 → 28 / 1.4"
+    );
+    expect(words(fluid)).toBe("Fluid · 32–48px");
+  });
+
+  it("keeps a size it cannot read in px as written", () => {
+    expect(words("var(--x)", "1.2")).toBe("var(--x) / 1.2");
+    expect(words("5vw")).toBe("5vw");
+  });
+
+  it("puts the value as written in the chip's tooltip where the chip says it in px", () => {
+    const site = (body: string): SiteTokenSet => ({
+      tokens: [
+        { name: "font-size.body", kind: "dimension", values: { light: body } },
+        {
+          name: "line-height.body",
+          kind: "dimension",
+          values: { light: "1.5" },
+        },
+      ],
+    });
+    render(<Hosted tokens={site("1.125rem")} />);
+    const chip = row(/^Body/).querySelector(".nx-vars__chip");
+    expect(chip?.textContent).toBe("18 / 1.5");
+    expect(chip?.getAttribute("title")).toBe("1.125rem");
+    cleanup();
+    // Written in px already, the chip says it as written: no tooltip to add.
+    render(<Hosted tokens={site("18px")} />);
+    const same = row(/^Body/).querySelector(".nx-vars__chip");
+    expect(same?.textContent).toBe("18 / 1.5");
+    expect(same?.getAttribute("title")).toBeNull();
   });
 });

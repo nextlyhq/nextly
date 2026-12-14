@@ -712,6 +712,79 @@ describe("+ New group", () => {
   });
 });
 
+describe("a new group left without a name", () => {
+  const BEFORE = ["Brand: Brand, Accent", "Text and surfaces: Text, Muted"];
+
+  async function newGroupField(): Promise<HTMLElement> {
+    fireEvent.click(screen.getByRole("button", { name: "New group" }));
+    return screen.findByRole("textbox", { name: "Group name" });
+  }
+
+  it("goes on Escape, the list as it was, and focus back on New group", async () => {
+    render(<Host />);
+    fireEvent.keyDown(await newGroupField(), { key: "Escape" });
+    expect(listed()).toEqual(BEFORE);
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "New group" })
+      )
+    );
+  });
+
+  it("goes on leaving the field untouched, or emptied", async () => {
+    render(<Host />);
+    fireEvent.blur(await newGroupField());
+    expect(listed()).toEqual(BEFORE);
+    const emptied = await newGroupField();
+    fireEvent.change(emptied, { target: { value: "  " } });
+    fireEvent.blur(emptied);
+    expect(listed()).toEqual(BEFORE);
+  });
+
+  it("stays once named, by Enter or by leaving the field", async () => {
+    render(<Host />);
+    const first = await newGroupField();
+    fireEvent.change(first, { target: { value: "Accents" } });
+    fireEvent.blur(first);
+    const second = await newGroupField();
+    fireEvent.change(second, { target: { value: "Highlights" } });
+    fireEvent.keyDown(second, { key: "Enter" });
+    expect(listed()).toEqual([...BEFORE, "Accents: ", "Highlights: "]);
+  });
+
+  it("stays where Enter keeps the name it came with", async () => {
+    render(<Host />);
+    fireEvent.keyDown(await newGroupField(), { key: "Enter" });
+    expect(listed()).toEqual([...BEFORE, "New group: "]);
+  });
+
+  it("is not a group already named: Escape on its rename keeps it", async () => {
+    render(<Host />);
+    const field = await newGroupField();
+    fireEvent.change(field, { target: { value: "Accents" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    for (const group of ["Accents", "Brand"]) {
+      fireEvent.click(
+        within(await openGroupMenu(group)).getByRole("menuitem", {
+          name: "Rename group",
+        })
+      );
+      fireEvent.keyDown(
+        await screen.findByRole("textbox", { name: "Group name" }),
+        { key: "Escape" }
+      );
+      await waitFor(() =>
+        expect(document.activeElement).toBe(
+          screen.getByRole("button", {
+            name: `More actions for group ${group}`,
+          })
+        )
+      );
+    }
+    expect(listed()).toEqual([...BEFORE, "Accents: "]);
+  });
+});
+
 describe("a group's name", () => {
   it("is no longer than a stored label, and a longer one keeps the old name", async () => {
     saved = SITE;

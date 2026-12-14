@@ -30,8 +30,10 @@ import { DESKTOP_PREVIEW_WIDTH } from "../../canvas/canvas-width";
 import { COLOUR_SELECTION_WORDS } from "../../glossary/editor-words";
 import {
   fluidRange,
+  lengthInPx,
   previewTextPx,
   pxAtWidth,
+  readableNumber,
   SPECIMEN_CURVE,
 } from "../../styles/fluid-size";
 import { colourHexOf } from "../../styles/style-colour";
@@ -862,14 +864,30 @@ function colourText(
 }
 
 /**
- * What the value chip says: a fluid length's range ("Fluid · 16–20px"),
- * the content width in px, as the block panel's Boxed option measures it,
- * or the value in the picker's words.
+ * What the value chip says: a type size in px beside its line height
+ * ("36 / 1.2", a fluid one by its ends, "32 → 48 / 1.17"), so the type
+ * scale reads in one unit whatever each size is written in; a fluid
+ * length's range ("Fluid · 16–20px"); a font size alone in px; the content
+ * width in px, as the block panel's Boxed option measures it; or the value
+ * in the picker's words. The value as written is the chip's tooltip.
  */
 export function tailWords(entry: VariableEntry, own: string): string {
   const range = fluidRange(own);
-  if (range !== undefined && entry.lineHeight === undefined) {
+  if (entry.lineHeight !== undefined) {
+    const size =
+      range === undefined
+        ? sizePx(own)
+        : `${readableNumber(range.minPx)} → ${readableNumber(range.maxPx)}`;
+    return size === undefined
+      ? chipText(entry, own)
+      : `${size} / ${bare(entry.lineHeight.value)}`;
+  }
+  if (range !== undefined) {
     return `Fluid · ${String(Math.round(range.minPx))}–${String(Math.round(range.maxPx))}px`;
+  }
+  if (lengthFamilyOf(entry.row) === "font-size") {
+    const size = sizePx(own);
+    if (size !== undefined) return `${size}px`;
   }
   if (variableGroupOf(entry.row) === "content") {
     const px = pxAtWidth(own, DESKTOP_PREVIEW_WIDTH);
@@ -899,6 +917,12 @@ function chipText(
         });
   if (entry.lineHeight === undefined) return text;
   return `${bare(text)} / ${bare(entry.lineHeight.value)}`;
+}
+
+/** A fixed size's px as a number, as designers write a type scale. */
+function sizePx(value: string): string | undefined {
+  const px = lengthInPx(value);
+  return px === undefined ? undefined : readableNumber(px);
 }
 
 /** A px value without its unit, as designers write a type scale. */

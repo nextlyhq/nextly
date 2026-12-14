@@ -6,6 +6,10 @@
  * and "Edit as CSS" reads typed CSS back into the fields, or keeps it as CSS
  * where it cannot.
  */
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import type { SiteTokenSet } from "@nextlyhq/blocks-engine";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import * as React from "react";
@@ -176,6 +180,25 @@ describe("the preview", () => {
     render(<Host initial={ONE} />);
     expect(cards().map(card => card.dataset.mode)).toEqual(["light"]);
     expect(cards()[0]?.style.boxShadow).toContain("12px");
+  });
+
+  it("edges each card with a neutral line inside it, which the shadow drawn on it does not replace", () => {
+    render(<Host initial="0 2px 4px var(--site-color-text)" />);
+    // jsdom applies no stylesheet, so the card's rule is read: the shadow is
+    // the card's own inline box-shadow, so the edge is an outline drawn just
+    // inside the card, in the panel's border colour for light and dark, and
+    // a white card on a white site still shows where it ends.
+    const css = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "../../styles/shadow.css"),
+      "utf8"
+    );
+    const rule = /(?:^|\n)\.nx-shadow__card\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(rule).toMatch(/outline:\s*1px solid var\(--nx-border\);/);
+    expect(rule).toMatch(/outline-offset:\s*-1px;/);
+    for (const card of cards()) {
+      expect(card.style.outline).toBe("");
+      expect(card.style.boxShadow).not.toBe("");
+    }
   });
 
   it("shows it in dark too, in the dark value of a colour variable it uses", () => {
