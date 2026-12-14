@@ -28,6 +28,7 @@ import { useId, useState } from "react";
 
 import { useSearchCheck } from "@admin/components/features/dashboard/use-search-check";
 import { Lock, OctagonAlert } from "@admin/components/icons";
+import { SectionErrorFallback } from "@admin/components/shared/error-fallbacks";
 import { toast } from "@admin/components/ui";
 import {
   useUpdateWebhook,
@@ -97,10 +98,11 @@ function Section({
 }): React.JSX.Element {
   const headingId = useId();
   return (
-    <section aria-labelledby={headingId}>
+    // Spaced from what comes before it, except at the top of the page.
+    <section aria-labelledby={headingId} className="mt-7 first:mt-0">
       <h2
         id={headingId}
-        className="mt-7 mb-2.5 text-xs font-semibold tracking-[0.08em] text-muted-foreground uppercase"
+        className="mb-2.5 text-xs font-semibold tracking-[0.08em] text-muted-foreground uppercase"
       >
         {title}
       </h2>
@@ -576,7 +578,6 @@ export function EnvironmentsSettingsView({
   settings: EnvironmentSettings;
   mayChange: boolean;
 }): React.JSX.Element {
-  const staging = settings.testInbox !== null;
   return (
     <div className="max-w-[896px]">
       {!mayChange && (
@@ -597,7 +598,8 @@ export function EnvironmentsSettingsView({
           mayChange={mayChange}
         />
       )}
-      {staging && settings.defaults.webhooks === "one-by-one" && (
+      {/* Switched on one by one only where that is the webhook default. */}
+      {settings.defaults.webhooks === "one-by-one" && (
         <StagingWebhooks held={settings.held !== null} />
       )}
       {settings.heldSends !== null && (
@@ -613,21 +615,14 @@ export function EnvironmentsSettings(): React.JSX.Element {
   const { hasPermission } = useCurrentUserPermissions();
   if (error) {
     return (
-      <div role="alert" className="text-sm text-muted-foreground">
-        <p className="m-0">
-          This site&apos;s environment could not be read.{" "}
-          {apiErrorMessage(error, "Try again in a moment.")}
-        </p>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="mt-3"
-          onClick={() => void refetch()}
-        >
-          Try again
-        </Button>
-      </div>
+      <SectionErrorFallback
+        error={error}
+        title="This site's environment could not be read"
+        description={apiErrorMessage(error, "Try again in a moment.")}
+        reset={() => {
+          void refetch();
+        }}
+      />
     );
   }
   if (isPending) {
