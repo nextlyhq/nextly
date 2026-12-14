@@ -106,11 +106,37 @@ describe("a provider's failed answer", () => {
           reason: "ai-provider-failed",
           provider: "box",
           status: 400,
+          // A refused request: the same content would be refused again.
+          retryable: false,
         },
       });
       expect(logged(failure)).not.toContain(SECRET);
       expect(logged(failure)).not.toContain(INPUT);
       expect((failure as NextlyError).cause).toBeUndefined();
+    }
+  );
+
+  it.each([401, 403])(
+    "fails a run the provider answers with %s as a refused key, and nothing it sent or got back",
+    async status => {
+      const failure = await providerOver(failingWith(status))
+        .run(REQUEST)
+        .then(
+          () => undefined,
+          (error: unknown) => error
+        );
+      expect(failure).toMatchObject({
+        logContext: {
+          reason: "ai-provider-key-refused",
+          provider: "box",
+          status,
+        },
+      });
+      expect((failure as NextlyError).publicMessage).toContain(
+        "refused its key"
+      );
+      expect(logged(failure)).not.toContain(SECRET);
+      expect(logged(failure)).not.toContain(INPUT);
     }
   );
 
@@ -130,6 +156,7 @@ describe("a provider's failed answer", () => {
         reason: "ai-provider-failed",
         provider: "box",
         status: 503,
+        retryable: true,
       },
     });
     expect(logged(failure)).not.toContain(SECRET);

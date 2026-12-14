@@ -5,7 +5,7 @@
  * the inspector's tabs, the Add panel, the Design panel — so a rename is one
  * edit and two surfaces cannot call one place by two names. The words are
  * the author's, not the code's: "Shared styles" rather than classes,
- * "Variables" rather than tokens, "Saved sections" rather than patterns.
+ * "Variables" rather than tokens, "Sections" rather than patterns.
  *
  * The words for what a variable gives the places using it are here too, by
  * kind, for the same reason, in US spelling: "color", and "size" rather than
@@ -34,7 +34,7 @@ export const EDITOR_WORDS = {
   siteText: "Default text",
   // The Text tab's named looks of text, which any block can wear.
   textStyles: "Text styles",
-  sections: "Saved sections",
+  sections: "Sections",
   content: "Content",
   style: "Style",
   advanced: "Advanced",
@@ -541,6 +541,17 @@ export const NO_ICON_WORDS = {
   label: "No icon",
   off: "Shows its style's icon.",
   on: "Its style's icon is hidden on this button.",
+} as const;
+
+/**
+ * A list's items in the Content tab: what an item with no text shows in its
+ * field (the panel's word only, never stored or published; on the canvas the
+ * block keeps its own placeholder), and what a screen reader hears once an
+ * item is moved, by Move up, Move down or a drag.
+ */
+export const LIST_ITEM_WORDS = {
+  empty: "Empty item",
+  movedTo: (position: number): string => `Moved to position ${position}`,
 } as const;
 
 /**

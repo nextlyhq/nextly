@@ -71,10 +71,10 @@ import {
 import { describeError, immediateMessage } from "../../errors/index";
 import { NextlyError } from "../../errors/nextly-error";
 import { busyTableNotices } from "../busy-table-options";
+import type { CommandContext } from "../context";
 import { reportDryRun } from "../dry-run";
 import { exitWithError } from "../errors";
 import { CliError } from "../errors/cli-error";
-import type { CommandContext } from "../program";
 import {
   createCliAdapter,
   openDryRunAdapter,

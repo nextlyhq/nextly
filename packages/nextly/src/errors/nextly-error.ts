@@ -12,6 +12,7 @@ import {
 import type {
   JobActionRefusalPublicData,
   NotMigratedPublicData,
+  ProtocolVersionPublicData,
   PublicData,
   ReleaseNotDeletablePublicData,
   ReleaseProblemsPublicData,
@@ -601,6 +602,44 @@ export class NextlyError extends Error {
       code: "AI_ACCESS_LEVEL_EXCEEDED",
       publicMessage: `This site's AI access is ${opts.setting}, which lets agents run ${opts.agentsMayRun}, and this run of \`${opts.command}\` is a ${opts.level}. Nothing was changed. Someone who manages AI access can change the level in Settings › AI › Access.`,
       logContext: { setting: opts.setting, level: opts.level },
+    });
+  }
+
+  /**
+   * A call to the command door naming a protocol version the site does not
+   * serve (`asked`), or none (null). The message names the versions the site
+   * serves and which side to upgrade: the command line when it speaks an
+   * older version than any served, or named none, and the site when it
+   * speaks a newer one. The versions are public: the site's discovery
+   * document names them to anyone who may reach the door.
+   *
+   * @experimental
+   */
+  static protocolVersionUnsupported(opts: {
+    asked: number | null;
+    /** The versions the site serves, newest first. */
+    served: readonly number[];
+  }): NextlyError {
+    const served = [...opts.served];
+    const serves = `This site serves command protocol ${served.join(" and ")}`;
+    const newest = Math.max(...served);
+    let publicMessage: string;
+    if (opts.asked === null) {
+      publicMessage = `${serves}, and the request named no version in its Nextly-Protocol-Version header. Upgrade the command line (nextly) and try again.`;
+    } else if (opts.asked > newest) {
+      publicMessage = `${serves}, and the request speaks ${opts.asked}, which is newer. Upgrade Nextly on the site, or use a command line of the site's Nextly version.`;
+    } else {
+      publicMessage = `${serves}, and the request speaks ${opts.asked}, which is older. Upgrade the command line (nextly) and try again.`;
+    }
+    const publicData: ProtocolVersionPublicData = {
+      served,
+      asked: opts.asked,
+    };
+    return new NextlyError({
+      code: "PROTOCOL_VERSION_UNSUPPORTED",
+      publicMessage,
+      publicData,
+      logContext: { asked: opts.asked, served },
     });
   }
 

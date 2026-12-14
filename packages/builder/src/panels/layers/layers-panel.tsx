@@ -976,7 +976,7 @@ function useRowVerbs(
           }
           return layersLockChangeable(status)
             ? undefined
-            : "The area it sits in fixes this.";
+            : "The part it sits in fixes this.";
         }
       }
     },

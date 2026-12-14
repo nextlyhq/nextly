@@ -26,9 +26,9 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { Command } from "commander";
 
 import { pruneWebhookData } from "../../domains/webhooks/prune";
+import { createContext, type CommandContext } from "../context";
 import { announceMode } from "../environment";
 import { exitWithError } from "../errors";
-import { createContext, type CommandContext } from "../program";
 import {
   openOrConnect,
   requireDatabaseEnv,

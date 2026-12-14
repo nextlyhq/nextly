@@ -282,20 +282,21 @@ export interface PageBuilderOptions {
    */
   namedQueries?: readonly NamedQueryDefinition[];
   /**
-   * The site's starter pages: ready-made page bodies an author can start a
-   * new page from, in the New page dialog and on an empty page, made with
-   * `defineStarterPage` from `@nextlyhq/plugin-sdk/blocks`. Listed beside
-   * the page builder's own and the ones plugins declare, and checked at
-   * start-up: one that names a block the site doesn't have, or fails
-   * validation, stops the start with a message naming it.
+   * The site's starter pages: ready-made page bodies an author can start an
+   * empty page from, made with `defineStarterPage` from
+   * `@nextlyhq/plugin-sdk/blocks`. Listed beside the ones plugins declare
+   * (and the page builder's own, where `builtInStarterPages` turns them
+   * on), and checked at start-up: one that names a block the site doesn't
+   * have, or fails validation, stops the start with a message naming it.
    *
    * @experimental
    */
   starterPages?: readonly StarterPageDefinition[];
   /**
-   * Whether the page builder's own starter pages are listed beside the
-   * site's and its plugins'. Default true; `false` lists only the ones
-   * registered in code.
+   * Whether the page builder's own five starter pages (Landing, About,
+   * Contact, Pricing and Coming soon) are offered on an empty page, before
+   * the site's and its plugins'. Default `false`: only the starter pages
+   * registered in code are offered. `true` turns the five on.
    *
    * @experimental
    */

@@ -5,8 +5,8 @@
  *
  * @module site-code/page-code
  */
-import { currentSiteOrigin } from "@nextlyhq/plugin-sdk";
 import { isPlainRecord } from "@nextlyhq/blocks-engine";
+import { currentSiteOrigin } from "@nextlyhq/plugin-sdk";
 
 /** A page's code as one document holds it: each place's text. */
 export interface HeldPageCode {

@@ -272,7 +272,7 @@ type BarLock =
   | { readonly kind: "around"; readonly id: string; readonly name: string };
 
 /** What a pinned lock says where the area it sits in gives no reason. */
-const HELD_REASON = "The area it sits in fixes this.";
+const HELD_REASON = "The part it sits in fixes this.";
 
 /**
  * What a placed component's Layers lock says: the lock refusal's own words

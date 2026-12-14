@@ -83,7 +83,13 @@ beforeEach(async () => {
   fixtures = runFixtures(world);
   list = await assembleOperationList({
     core: coreFixtures(fixtures),
-    plugins: [{ name: "@nextlyhq/plugin-seo", operations: [fixtures.report] }],
+    plugins: [
+      {
+        name: "@nextlyhq/plugin-seo",
+        operations: [fixtures.report],
+        owns: { collections: [], permissions: [] },
+      },
+    ],
   });
 });
 

@@ -346,8 +346,14 @@ describe("the glossary", () => {
     });
     expect(VERB_WORDS).toEqual({
       saveDraft: "Save draft",
-      addSavedSection: "Add a saved section",
-      browseAll: "Browse all blocks and saved sections →",
+      addSavedSection: "Add a section",
+      browseAll: "Browse all blocks and sections →",
+    });
+    // The link to the page a visitor is on, and the link to the part of the
+    // site that page is in, each a style group of the Menu block.
+    expect(MENU_WORDS).toMatchObject({
+      currentLink: "Current link",
+      currentPageLink: "Current page link",
     });
     expect(BOX_DESCRIPTION).toBe("An empty box that holds other blocks.");
     expect(CHOICE_WORDS).toEqual({
@@ -468,6 +474,10 @@ describe("the glossary", () => {
       "Collection templates": ["template"],
       [EDITOR_WORDS.variables]: ["token"],
       [EDITOR_WORDS.add]: ["insert"],
+      "Leave this text out of Google's search snippets": [
+        "nosnippet",
+        "search preview",
+      ],
     });
   });
 });

@@ -321,10 +321,12 @@ export const pageBuilderPlugin = pageBuilder({
   ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
     ? { namedQueries: [...E2E_NAMED_QUERIES] }
     : {}),
-  // The browser tests' starter page, by the same switch: a new page made
-  // from it in the New page dialog, and an empty page started from it.
+  // The browser tests' starter page, by the same switch: an empty page
+  // started from it. The page builder's own five, off by default, are turned
+  // on there too, so the browser tests reach them as a site that turns them
+  // on does; the playground otherwise offers none, as a default install.
   ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
-    ? { starterPages: [...E2E_STARTER_PAGES] }
+    ? { starterPages: [...E2E_STARTER_PAGES], builtInStarterPages: true }
     : {}),
   pagePreviewPath: "/{slug}",
   // Each post is served at `/blog/<its slug>` by the same route as the pages,
