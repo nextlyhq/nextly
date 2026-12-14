@@ -27,6 +27,8 @@ export function leftWords(reason: LeftDocumentReason): string {
       return "Saving the converted copy was refused by the document's own rules.";
     case "layout":
       return "A header & footer uses the component. Choose a different component in that header & footer first.";
+    case "site-default":
+      return "The site uses the component as its default header or footer. Choose another default header or footer for the site first.";
   }
 }
 
