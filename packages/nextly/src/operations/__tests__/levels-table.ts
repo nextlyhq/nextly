@@ -51,6 +51,7 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     effects: PLAIN,
     doors: ["local"],
     chatExposed: false,
+    personOnly: false,
   },
   // Saves a site in the project's file, after reading the site's discovery document over the
   // network; \`sites remove\` puts it back. A second run with the same name is refused.
