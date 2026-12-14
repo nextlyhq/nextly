@@ -547,12 +547,45 @@ describe.each(getConfiguredTestDialects())("notices (%s)", dialect => {
     expect(await notices.markRead({ userId: "bob", all: true })).toBe(1);
     expect(askedOfStopped).toEqual([]);
 
-    // Alice holds one, so every read asks it, and its answer still narrows.
+    // Alice holds one, so a read asks it.
     expect((await notices.counts("alice")).total).toBe(1);
     expect(askedOfStopped).toEqual(["alice"]);
+  });
+
+  it("still hides a notice someone holds of a kind its own check now refuses them", async () => {
+    const notices = await boot(dialect);
+    await notices.record({
+      kind: stopped,
+      userId: "alice",
+      subjectId: "r1",
+      occurrence: "1",
+      data: { title: "Spring" },
+    });
+    await notices.record({
+      kind: plain,
+      userId: "alice",
+      subjectId: "t1",
+      occurrence: "1",
+      data: { n: 1 },
+    });
+    // Refused after the item was recorded: holding it is no reason to show it.
     mayReadReleases.delete("alice");
-    expect((await notices.counts("alice")).total).toBe(0);
-    expect((await notices.find({ userId: "alice" })).rows).toEqual([]);
+    askedOfStopped = [];
+
+    const counts = await notices.counts("alice");
+    expect(counts.total).toBe(1);
+    expect(counts.forYou).toBe(1);
+    const page = await notices.find({ userId: "alice" });
+    expect(page.rows.map(n => n.kind)).toEqual(["test.plain"]);
+    expect(page.total).toBe(1);
+    // Mark all read reaches only what she may see: the refused item stays unread.
+    expect(await notices.markRead({ userId: "alice", all: true })).toBe(1);
+    mayReadReleases.add("alice");
+    expect(await notices.count({ userId: "alice", unread: true })).toBe(1);
+    // The check was asked for each of those reads, as she holds the kind.
+    expect(
+      askedOfStopped.filter(who => who === "alice").length
+    ).toBeGreaterThan(0);
   });
 
   it("offers a kind in the filter and settings before any item of it exists, as its check answers", async () => {
