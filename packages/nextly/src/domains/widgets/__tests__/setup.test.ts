@@ -676,12 +676,6 @@ describe("checking image storage", () => {
       { kind: "storage", status: "open", storage: "Vercel Blob" },
     ],
     ["S3", "s3", false, { kind: "storage", status: "open", storage: "S3" }],
-    [
-      "UploadThing",
-      "uploadthing",
-      false,
-      { kind: "storage", status: "open", storage: "UploadThing" },
-    ],
   ])("for %s is %o", (_name, type, onVercel, expected) => {
     expect(storageStepOf({ type, onVercel, checked: undefined })).toEqual(
       expected

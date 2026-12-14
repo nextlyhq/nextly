@@ -261,9 +261,6 @@ const nextConfig: NextConfig = {
       "@nextlyhq/storage-vercel-blob": [
         "../../packages/storage-vercel-blob/src/index.ts",
       ],
-      "@nextlyhq/storage-uploadthing": [
-        "../../packages/storage-uploadthing/src/index.ts",
-      ],
       // Public sub-path imports of nextly (e.g. /runtime, /config,
       // /errors, /api, /storage, /database, /auth, /observability,
       // /next, /actions, /validation, /api/<route>, /cli/utils).
