@@ -542,7 +542,8 @@
   grid-column: 1;
 }
 
-/* A list's items, one quiet row each: its field, then its actions. */
+/* A list's items, one quiet row each: its handle, its field, then its
+   actions. */
 .nx-inspector__array {
   display: grid;
   gap: 0.375rem;
@@ -550,12 +551,59 @@
 
 .nx-inspector__array-item {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: end;
   gap: 0.25rem 0.375rem;
   padding: 0.375rem;
   border: 1px solid var(--nx-border-subtle);
   border-radius: var(--radius-sm);
+}
+
+/*
+ * The item just moved, for a moment at its new place: the accent's edge and
+ * soft wash, as a highlighted choice is drawn, so a swap of two items that
+ * look alike can be seen. It fades in and out with the editor's opt-in motion.
+ */
+.nx-inspector__array-item[data-moved] {
+  border-color: var(--nx-primary);
+  background: color-mix(in oklch, var(--nx-primary) 12%, transparent);
+}
+
+/* The item being dragged is drawn faint, so the place it is going reads. */
+.nx-inspector__array-item[data-dragged] {
+  opacity: 0.5;
+}
+
+/* The handle an item is dragged by, the height of its field beside it. */
+.nx-inspector__array-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 1rem;
+  block-size: var(--nx-builder-control-height);
+  color: var(--nx-builder-text-muted);
+  cursor: grab;
+}
+
+.nx-inspector__array-grip:active {
+  cursor: grabbing;
+}
+
+.nx-inspector__array-grip[data-disabled] {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.nx-inspector__array-grip svg {
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+}
+
+/* Forced colours: the moved item keeps an edge the system draws. */
+@media (forced-colors: active) {
+  .nx-inspector__array-item[data-moved] {
+    border-color: Highlight;
+  }
 }
 
 /* An item's fields, one above another, taking the row's width. */
