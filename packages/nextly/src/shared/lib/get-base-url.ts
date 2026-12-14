@@ -60,9 +60,21 @@ export function resolveOutboundOrigin(
       : { origin: null, example: address.origin };
   }
 
-  const production = process.env[VERCEL_PRODUCTION_ADDRESS_ENV]?.trim();
-  const vercel = production ? vercelOrigin(production) : null;
+  const vercel = vercelProductionOrigin(process.env);
   return vercel === null ? { origin: null, example: null } : { origin: vercel };
+}
+
+/**
+ * Vercel's production address in `source` (`VERCEL_PROJECT_PRODUCTION_URL`),
+ * as an origin, or null where it is unset or not a bare hostname. The address
+ * a link built with no request may use, here and wherever such a link is
+ * built from an environment other than the running one.
+ */
+export function vercelProductionOrigin(
+  source: Readonly<Record<string, string | undefined>>
+): string | null {
+  const production = source[VERCEL_PRODUCTION_ADDRESS_ENV]?.trim();
+  return production ? vercelOrigin(production) : null;
 }
 
 /**
@@ -91,7 +103,7 @@ export function getPublicOrigin(override?: string | null): string | null {
  * message names a configuration value and nothing about an account, so it is
  * the same answer for every caller of a route and safe to show.
  */
-export function outboundAddressMissing(example: string | null): NextlyError {
+function outboundAddressMissing(example: string | null): NextlyError {
   const value = example ?? "https://your-site.example";
   return new NextlyError({
     code: "CONFIGURATION_ERROR",

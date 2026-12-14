@@ -29,6 +29,8 @@ const SERVER = "http://localhost";
 const CSRF = "c".repeat(64);
 const EMAIL = "reset-address@example.com";
 const MISSING = "nobody-here@example.com";
+/** An account that has not verified its email yet, which a resend is for. */
+const UNVERIFIED = "not-yet-verified@example.com";
 
 interface TestDb {
   insert: (table: unknown) => { values: (data: unknown) => Promise<unknown> };
@@ -66,7 +68,26 @@ function forgotPassword(
   email: string,
   handlers: ReturnType<typeof createDynamicHandlers>
 ): Promise<Response> {
-  const request = new Request(`${SERVER}/admin/api/auth/forgot-password`, {
+  return authPost(["auth", "forgot-password"], host, email, handlers);
+}
+
+/** A verification-resend POST carrying `host`, past CSRF as a forger can get it. */
+function resendVerification(
+  host: string,
+  email: string,
+  handlers: ReturnType<typeof createDynamicHandlers>
+): Promise<Response> {
+  return authPost(["auth", "verify-email", "resend"], host, email, handlers);
+}
+
+/** An auth POST of `{ email }` to `path`, with `host`, past CSRF. */
+function authPost(
+  path: string[],
+  host: string,
+  email: string,
+  handlers: ReturnType<typeof createDynamicHandlers>
+): Promise<Response> {
+  const request = new Request(`${SERVER}/admin/api/${path.join("/")}`, {
     method: "POST",
     headers: {
       host,
@@ -78,7 +99,7 @@ function forgotPassword(
     body: JSON.stringify({ email }),
   });
   return handlers.POST(request, {
-    params: Promise.resolve({ params: ["auth", "forgot-password"] }),
+    params: Promise.resolve({ params: path }),
   });
 }
 
@@ -108,6 +129,14 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       isActive: true,
       passwordHash: null,
     });
+    await db.insert(getDialectTables(dialect).users).values({
+      id: "reset-address-unverified",
+      email: UNVERIFIED,
+      name: "Not Yet Verified",
+      emailVerified: null,
+      isActive: true,
+      passwordHash: null,
+    });
     const email = current.getService("emailService") as unknown as EmailService;
     sends = vi
       .spyOn(email, "sendWithTemplate")
@@ -133,6 +162,23 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     );
 
     expect(existing).toEqual(missing);
+    expect(sends).not.toHaveBeenCalled();
+  });
+
+  /**
+   * A resend asks the link's address before it looks the account up, as a
+   * reset does: a refusal that only an account waiting for verification
+   * reached would tell a stranger which addresses have one.
+   */
+  it("answers a forged Host's verification resend the same for an account waiting for it and one that does not exist", async () => {
+    const waiting = await answerOf(
+      await resendVerification("evil.com", UNVERIFIED, handlers)
+    );
+    const missing = await answerOf(
+      await resendVerification("evil.com", MISSING, handlers)
+    );
+
+    expect(waiting).toEqual(missing);
     expect(sends).not.toHaveBeenCalled();
   });
 
