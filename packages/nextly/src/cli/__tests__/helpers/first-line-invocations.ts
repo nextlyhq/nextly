@@ -66,6 +66,7 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     "plugins info": ["first-line-plugin"],
     "plugins install": [],
     "plugins list": [],
+    "plugins search": [],
     "plugins uninstall": ["first-line-plugin"],
     prune: [],
     "repair-columns": [],

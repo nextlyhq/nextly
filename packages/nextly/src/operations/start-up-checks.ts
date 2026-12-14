@@ -111,6 +111,8 @@ export const OPERATIONS_WITHOUT_PERMISSION: Readonly<
   info: "project",
   "migrations.create": "project",
   "plugins.add": "project",
+  // Reads the plugin catalogue shipped with Nextly and the project's configuration, no site data.
+  "plugins.search": "project",
   "schema.pull": "project",
   // The project's saved-sites file: read or changed with no site data reached.
   "sites.add": "project",
