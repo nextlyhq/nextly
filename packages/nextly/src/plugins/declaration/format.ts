@@ -15,8 +15,10 @@
  * ```
  *
  * The format carries a number so a Nextly that meets a newer one refuses it
- * rather than misreading it. Format 1 is the first; a change to what a field
- * means, or a new field, is a new number. `plugin` is the registration part,
+ * rather than misreading it. Format 1 is the first. A new number marks only a
+ * change an older Nextly would misread: a field whose meaning changes, or a
+ * new required field. An optional field added later, such as `displayName`,
+ * keeps the number. `plugin` is the registration part,
  * read exactly as it was before the format had a number: a package whose
  * `nextly` key holds only `plugin` is read as it always was.
  *
@@ -26,7 +28,7 @@
  * comparison, so the two cannot drift silently.
  *
  * @experimental The format is new and may change before it is stable; a
- *   change is a new format number.
+ *   change an older Nextly would misread is a new format number.
  *
  * @module plugins/declaration/format
  */
@@ -41,8 +43,13 @@ export { PLUGIN_PACKAGE_DECLARATION_FORMAT };
 /** A JavaScript name an import can bind and an object literal can key. */
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
 
-/** An npm package name, scoped or not, as npm accepts a new one. */
-const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/;
+/**
+ * An npm package name, scoped or not, as npm accepts a new one. The one
+ * reading of a package name: the plugin catalogue's tiers and name
+ * resolution import it rather than keep a copy.
+ */
+export const PACKAGE_NAME =
+  /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/;
 
 /** An environment variable's name, as a shell and a `.env` file both accept it. */
 const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;

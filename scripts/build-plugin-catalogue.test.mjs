@@ -83,6 +83,15 @@ describe("building the plugin catalogue", () => {
       { name: "@nextlyhq/plugin-seo", description: "Experimental: SEO for Nextly" },
       "is an Official plugin, and its description calls it experimental",
     ],
+    [
+      "an Official plugin whose display name calls it experimental",
+      {
+        name: "@nextlyhq/plugin-seo",
+        description: "SEO for Nextly",
+        nextly: { format: 1, core: "^0.0.2", databases: ["sqlite"], displayName: "SEO (Experimental)" },
+      },
+      "is an Official plugin, and its display name calls it experimental",
+    ],
   ])("refuses %s", (_, pkg, problem) => {
     repository({ sources: [{ package: "@nextlyhq/plugin-seo", shortName: "seo" }], packages: { "plugin-seo": pkg } });
     const { problems } = buildPluginCatalogue(base);

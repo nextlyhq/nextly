@@ -54,6 +54,25 @@ function workspaceManifests(base) {
 }
 
 /**
+ * Why an Official plugin's own words break its tier, if they do. Only Labs is
+ * Experimental: an Official plugin whose one line, or the name people see for
+ * it, calls it experimental would undo what its tier promises, and a plugin
+ * too young to be Official is published in Labs instead.
+ */
+function officialCalledExperimental(name, pkg) {
+  if (name.startsWith(`${LABS_SCOPE}/`)) return undefined;
+  const experimental = /\bexperimental\b/i;
+  if (experimental.test(pkg.description)) {
+    return `${name}: is an Official plugin, and its description calls it experimental; publish it in Labs (${LABS_SCOPE}) or describe it without the word`;
+  }
+  const displayName = pkg.nextly?.displayName;
+  if (typeof displayName === "string" && experimental.test(displayName)) {
+    return `${name}: is an Official plugin, and its display name calls it experimental; publish it in Labs (${LABS_SCOPE}) or name it without the word`;
+  }
+  return undefined;
+}
+
+/**
  * The catalogue as the source list and the packages make it, with each reason
  * it cannot be made. An entry carries the package's name, its short name, its
  * one-line description, and its declaration (`nextly`) when it has one; the
@@ -80,11 +99,9 @@ export function buildPluginCatalogue(base = root) {
       problems.push(`${source.package}: its package.json has no description to show as its one line`);
       continue;
     }
-    // Only Labs is Experimental: an Official plugin whose one line calls it
-    // experimental would undo what its tier promises, and a plugin too young
-    // to be Official is published in Labs instead.
-    if (!source.package.startsWith(`${LABS_SCOPE}/`) && /\bexperimental\b/i.test(pkg.description)) {
-      problems.push(`${source.package}: is an Official plugin, and its description calls it experimental; publish it in Labs (${LABS_SCOPE}) or describe it without the word`);
+    const claim = officialCalledExperimental(source.package, pkg);
+    if (claim !== undefined) {
+      problems.push(claim);
       continue;
     }
     const entry = { package: source.package, shortName: source.shortName, description: pkg.description };

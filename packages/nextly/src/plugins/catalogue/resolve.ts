@@ -12,9 +12,9 @@
  * @module plugins/catalogue/resolve
  */
 import { nearestNames } from "../../cli/render/nearest-names";
+import { PACKAGE_NAME } from "../declaration/format";
 
 import { PLUGIN_CATALOGUE, type PluginCatalogueEntry } from "./catalogue";
-import { PACKAGE_NAME } from "./tier";
 
 /**
  * The community naming convention for an unscoped plugin package, which is
@@ -24,6 +24,17 @@ const COMMUNITY_PREFIX = "nextly-plugin-";
 
 /** A packed package's file name, as npm tells one from a package name. */
 const TARBALL = /\.(?:tgz|tar\.gz|tar)$/i;
+
+/**
+ * Where a folder, git or web address begins, as npm reads one: a relative,
+ * home or absolute path (a Windows drive included), `file:`, any `scheme://`
+ * address (`https://`, `git+ssh://`), a git host's shorthand, an scp-style
+ * git address, or an unscoped `owner/repo`. Only these are locations; a name
+ * that is neither a location nor a readable name is refused, so no word
+ * reaches the registry by being passed on.
+ */
+const LOCATION =
+  /^(?:\.{1,2}[\\/]|~[\\/]|\/|[A-Za-z]:[\\/]|file:|[a-z][a-z0-9+.-]*:\/\/|(?:github|gitlab|bitbucket|gist):|git@|[A-Za-z0-9][\w.-]*\/[^/])/;
 
 /**
  * What may follow a name's `@` and still be read as its version: a version,
@@ -39,13 +50,15 @@ const readsAsVersion = (version: string | undefined): boolean =>
 
 /**
  * @experimental A name given for a plugin, read: a short name, a package on
- * the registry (each with the version or tag given after `@`, if any), or a
- * location (a folder, a git address or a URL), passed on as given.
+ * the registry (each with the version or tag given after `@`, if any), a
+ * location (a folder, a git address or a URL), passed on as given, or an
+ * unreadable name, to be refused.
  */
 export type PluginNameReading =
   | { kind: "short-name"; name: string; version?: string }
   | { kind: "package"; name: string; version?: string }
-  | { kind: "location"; location: string };
+  | { kind: "location"; location: string }
+  | { kind: "unreadable"; given: string };
 
 /**
  * @experimental Reads a name given for a plugin. This is the one place that
@@ -56,9 +69,11 @@ export type PluginNameReading =
  * - any other unscoped name is a short name, so a word near a Nextly
  *   plugin's (`form`) is refused rather than installed from whoever published
  *   it, version or not;
- * - anything that is not a package name with a version, range or tag after
- *   it (an alias such as `seo@npm:other`, a folder, an address) is a
- *   location, and never resolves through the catalogue.
+ * - a folder, git or web address, or a tarball, is a location, passed on as
+ *   given and never resolved through the catalogue;
+ * - anything else that is not a package name with a version, range or tag
+ *   after it (an alias such as `seo@npm:other`, a name npm would still read
+ *   as a registry package, such as `seo!`) is unreadable, and refused.
  *
  * The version is split off before the name is read, so `seo@1.2.0` is still
  * the short name `seo`, and a package's tier and look-alike are read from its
@@ -66,15 +81,22 @@ export type PluginNameReading =
  */
 export function readPluginName(given: string): PluginNameReading {
   // A tarball is a file to install, as npm reads one, even with no folder
-  // before its name (`plugin.tgz`).
-  if (TARBALL.test(given)) return { kind: "location", location: given };
+  // before its name (`plugin.tgz`); the other locations begin as LOCATION says.
+  if (TARBALL.test(given) || LOCATION.test(given)) {
+    return { kind: "location", location: given };
+  }
   const at = given.indexOf("@", given.startsWith("@") ? 1 : 0);
   const name = at === -1 ? given : given.slice(0, at);
-  const version = at === -1 ? undefined : given.slice(at + 1);
+  // Nothing after the `@` is no version: npm reads `seo@` as `seo` at any
+  // version, so it is read as the name alone, and resolves as `seo` does.
+  const after = at === -1 ? "" : given.slice(at + 1);
+  const version = after === "" ? undefined : after;
   // Package names are lower case; a short name is read in any case.
   const lower = name.toLowerCase();
   if (!PACKAGE_NAME.test(lower) || !readsAsVersion(version)) {
-    return { kind: "location", location: given };
+    // An alias (`seo@npm:other`), an address after the name, or a word npm
+    // would still read as a registry package (`seo!`): refused, never passed on.
+    return { kind: "unreadable", given };
   }
   const kind =
     name.startsWith("@") || lower.startsWith(COMMUNITY_PREFIX)
@@ -96,7 +118,12 @@ export function readPluginName(given: string): PluginNameReading {
  */
 export type PluginNameResolution =
   | { kind: "catalogue"; entry: PluginCatalogueEntry; version?: string }
-  | { kind: "unknown-short-name"; name: string; nearest: string[] }
+  | {
+      kind: "unknown-short-name";
+      name: string;
+      version?: string;
+      nearest: string[];
+    }
   | Exclude<PluginNameReading, { kind: "short-name" }>;
 
 /** @experimental Resolves a name given for a plugin, through the catalogue alone. */
@@ -114,7 +141,14 @@ export function resolvePluginName(
       read.name,
       catalogue.map(listed => listed.shortName)
     );
-    return { kind: "unknown-short-name", name: read.name, nearest };
+    return read.version === undefined
+      ? { kind: "unknown-short-name", name: read.name, nearest }
+      : {
+          kind: "unknown-short-name",
+          name: read.name,
+          version: read.version,
+          nearest,
+        };
   }
   return read.version === undefined
     ? { kind: "catalogue", entry }

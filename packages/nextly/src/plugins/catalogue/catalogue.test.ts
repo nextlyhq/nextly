@@ -3,24 +3,12 @@
  * name that resolves to it, a tier that is Official or Labs, and a
  * declaration that reads.
  */
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-
 import { describe, expect, it } from "vitest";
 
 import { NextlyError } from "../../errors/nextly-error";
 
 import { PLUGIN_CATALOGUE, readPluginCatalogue } from "./catalogue";
 import { readPluginName, resolvePluginName } from "./resolve";
-
-/** The `nextly` package's folder, three above this file's (`src/plugins/catalogue`). */
-const PACKAGE_ROOT = join(
-  dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "..",
-  ".."
-);
 
 describe("reading the catalogue file", () => {
   const record = {
@@ -81,6 +69,22 @@ describe("reading the catalogue file", () => {
     expect(undeclared[0].displayName).toBe("@nextlyhq/plugin-seo");
     expect(unnamed[0].displayName).toBe("@nextlyhq/plugin-seo");
   });
+
+  it("names a plugin by its package name when its declaration doesn't read, display name or not", () => {
+    // A declaration missing a required field is no declaration: what it says
+    // about the plugin's name is not taken either.
+    const [entry] = readPluginCatalogue({
+      format: 1,
+      plugins: [
+        {
+          ...record,
+          nextly: { format: 1, core: "^0.0.2", displayName: "Not SEO" },
+        },
+      ],
+    });
+    expect(entry.declaration.kind).toBe("invalid");
+    expect(entry.displayName).toBe("@nextlyhq/plugin-seo");
+  });
 });
 
 describe("the plugin catalogue", () => {
@@ -122,23 +126,6 @@ describe("the plugin catalogue", () => {
         entry.declaration.kind
       );
     }
-  });
-
-  it("ships in the published package as `nextly/plugin-catalogue.json`", () => {
-    // Only `dist` is published otherwise, and nothing built imports the
-    // catalogue yet, so the data file is listed and exported by name.
-    const manifest = JSON.parse(
-      readFileSync(join(PACKAGE_ROOT, "package.json"), "utf8")
-    ) as { files: string[]; exports: Record<string, unknown> };
-    const shipped = "src/plugins/catalogue/catalogue.json";
-    expect(manifest.files).toContain(shipped);
-    expect(manifest.exports["./plugin-catalogue.json"]).toBe(`./${shipped}`);
-    // The file it names is the one this module reads.
-    expect(
-      JSON.parse(readFileSync(join(PACKAGE_ROOT, shipped), "utf8")).plugins.map(
-        (record: { package: string }) => record.package
-      )
-    ).toEqual(PLUGIN_CATALOGUE.map(entry => entry.package));
   });
 
   it("gives each plugin its one line", () => {

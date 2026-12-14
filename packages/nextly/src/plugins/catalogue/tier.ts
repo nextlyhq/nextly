@@ -16,6 +16,9 @@
  *
  * @module plugins/catalogue/tier
  */
+// An npm package name is read as the plugin declaration's format reads one,
+// so the catalogue's tiers and its name resolution share that one reading.
+import { PACKAGE_NAME } from "../declaration/format";
 
 /** @experimental Who stands behind a plugin. */
 export type PluginTier = "official" | "labs" | "community";
@@ -28,14 +31,6 @@ const OFFICIAL_PREFIX = `${OFFICIAL_SCOPE}/plugin-`;
 
 /** The scope Labs plugins are published under. */
 export const LABS_SCOPE = "@nextly-labs";
-
-/**
- * An npm package name, scoped or not, as the plugin declaration's format
- * reads one: the catalogue's tiers and its name resolution share this one
- * reading.
- */
-export const PACKAGE_NAME =
-  /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/;
 
 /**
  * @experimental How each tier is shown wherever a plugin is: in an install

@@ -5,7 +5,10 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { pluginShortNameUnknown } from "../../cli/errors/areas/plugins";
+import {
+  pluginNameUnreadable,
+  pluginShortNameUnknown,
+} from "../../cli/errors/areas/plugins";
 
 import { pluginLookAlike } from "./look-alike";
 import { readPluginName, resolvePluginName } from "./resolve";
@@ -45,17 +48,16 @@ describe("resolving a short name", () => {
   );
 
   it.each([
-    ["sitemap", "sitemap", []],
+    ["sitemap", { name: "sitemap", nearest: [] }],
     // A version does not turn a short name into a package on npm.
-    ["form@1.0.0", "form", ["forms"]],
-    ["seo-tools@latest", "seo-tools", []],
-  ])(
+    ["form@1.0.0", { name: "form", version: "1.0.0", nearest: ["forms"] }],
+    ["seo-tools@latest", { name: "seo-tools", version: "latest", nearest: [] }],
+  ] as const)(
     "refuses %s, a short name the catalogue does not hold, rather than looking for it on npm",
-    (given, name, nearest) => {
+    (given, refused) => {
       expect(resolvePluginName(given)).toEqual({
         kind: "unknown-short-name",
-        name,
-        nearest,
+        ...refused,
       });
     }
   );
@@ -93,6 +95,17 @@ describe("resolving a short name", () => {
     expect(error.next).toContain("`nextly plugins add seo`");
     // A suggestion is only offered; nothing is installed under it.
     expect(error.why).toContain("Nothing was changed.");
+  });
+
+  it("keeps the version given with a near miss, in the name it suggests", () => {
+    expect(resolvePluginName("seoo@1.2.0")).toEqual({
+      kind: "unknown-short-name",
+      name: "seoo",
+      version: "1.2.0",
+      nearest: ["seo"],
+    });
+    const error = pluginShortNameUnknown("seoo", ["seo"], "1.2.0");
+    expect(error.next).toContain("`nextly plugins add seo@1.2.0`");
   });
 
   it("names every official plugin equally near a miss", () => {
@@ -142,22 +155,47 @@ describe("reading a name given for a plugin", () => {
     "plugin.tgz",
     "plugin.tar.gz",
     "Plugin.TAR",
-    // An alias or an address after `@` is not a version: it would install
-    // another package under the name, so it never resolves through the
-    // catalogue.
-    "seo@npm:evil",
-    "seo@npm:@acme/seo@1.0.0",
-    "seo@github:acme/seo",
-    "seo@file:../seo",
-    "@acme/seo@npm:other",
-    // Not a name npm accepts, so not one to look up anywhere.
-    "seo@",
-    "@acme",
   ])("reads %s as a location, passed on as given", given => {
     expect(readPluginName(given)).toEqual({
       kind: "location",
       location: given,
     });
+  });
+
+  it.each([
+    // An alias or an address after `@` is not a version: npm would install
+    // another package, or a registry package, under the name. Nothing is
+    // passed on, so no word reaches npm by this road.
+    "seo@npm:evil",
+    "seo@npm:@acme/seo@1.0.0",
+    "seo@github:acme/seo",
+    "seo@file:../seo",
+    "@acme/seo@npm:other",
+    // Neither a name npm reads as a package of ours to look up, nor a
+    // folder, git or web address. npm reads `seo!` as the registry package.
+    "seo!",
+    "@acme",
+  ])("refuses %s, which is neither a name to look up nor a location", given => {
+    expect(readPluginName(given)).toEqual({ kind: "unreadable", given });
+    expect(resolvePluginName(given)).toEqual({ kind: "unreadable", given });
+  });
+
+  it("reads a name with nothing after its `@` as the name alone, so `seo@` is the catalogue's seo", () => {
+    // npm reads `seo@` as the registry package `seo` at any version; here it
+    // is the short name, resolved through the catalogue like `seo`.
+    expect(readPluginName("seo@")).toEqual({ kind: "short-name", name: "seo" });
+    const resolved = resolvePluginName("seo@");
+    expect(resolved.kind === "catalogue" && resolved.entry.package).toBe(
+      "@nextlyhq/plugin-seo"
+    );
+  });
+
+  it("refuses an unreadable name by saying what a plugin may be named by", () => {
+    const error = pluginNameUnreadable("seo@npm:evil");
+    expect(error.code).toBe("PLUGIN_NAME_UNREADABLE");
+    expect(error.what).toContain('"seo@npm:evil"');
+    expect(error.why).toContain("Nothing was changed.");
+    expect(error.next).toContain("`nextly-plugin-");
   });
 
   it("gives a versioned package's name alone, so its tier and look-alike read the name", () => {

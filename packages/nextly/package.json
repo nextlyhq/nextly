@@ -309,12 +309,10 @@
     "./zod": {
       "types": "./dist/zod.d.mts",
       "import": "./dist/zod.mjs"
-    },
-    "./plugin-catalogue.json": "./src/plugins/catalogue/catalogue.json"
+    }
   },
   "files": [
-    "dist",
-    "src/plugins/catalogue/catalogue.json"
+    "dist"
   ],
   "scripts": {
     "build": "rimraf dist .dts-tmp && tsc -p tsconfig.dts.json && tsdown && tsdown -c tsdown.dts.config.ts && node scripts/postbuild.cjs",

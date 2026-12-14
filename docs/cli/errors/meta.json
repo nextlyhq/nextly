@@ -224,6 +224,7 @@
     "plugin-schema-version-missing",
     "plugin-schema-version-not-advanced",
     "plugin-setup-failed",
+    "plugin-name-unreadable",
     "plugin-short-name-unknown",
     "plugin-tables-not-migrated",
     "plugin-table-identity-unreadable",
