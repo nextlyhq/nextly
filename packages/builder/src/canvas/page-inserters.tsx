@@ -254,10 +254,15 @@ function useStartTyping(
     // Not drawn yet: asked again on the next change of the page.
     if (added === undefined || !drawnOnCanvas(layer.current, added)) return;
     setAdded(undefined);
+    const { frame } = canvasFrame;
+    // The button went with the page's emptiness, so focus moves to the canvas
+    // first: the host's way into typing answers as soon as it starts loading
+    // the text editor, which then takes focus into the text block, or never
+    // does when its load fails, and focus is not left on nothing either way.
+    // Plainly, without the keyboard outline, which typing would leave drawn.
+    frame?.focus({ preventScroll: true });
     if (onEditText?.(added) === true) return;
-    // The button went with the page's emptiness; focus is not left on
-    // nothing.
-    if (canvasFrame.frame !== null) returnFocusToCanvas(canvasFrame.frame);
+    if (frame !== null) returnFocusToCanvas(frame);
   }, [added, document, onEditText, layer, canvasFrame]);
 
   if (typing === undefined || document === undefined) return undefined;

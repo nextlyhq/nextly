@@ -277,27 +277,36 @@ describe("Start typing on an empty page", () => {
     expect(drawnWhenOpened).toEqual([true]);
   });
 
-  it("moves focus to the canvas where the text block can't be opened for typing", async () => {
-    const frame = document.createElement("iframe");
-    document.body.append(frame);
-    try {
-      const { editor, onEditText } = mount({ opens: false, frame });
-      await act(async () => undefined);
-      const button = typingButton() as HTMLElement;
-      button.focus();
-      act(() => {
-        fireEvent.click(button);
-      });
-      await act(async () => undefined);
-      expect(editor().document.nodes).toHaveLength(2);
-      expect(onEditText).toHaveBeenCalledTimes(1);
-      // The button went with the page's emptiness; focus didn't go with it.
-      expect(button.isConnected).toBe(false);
-      expect(document.activeElement).toBe(frame);
-    } finally {
-      frame.remove();
+  it.each([
+    ["can't be opened for typing", false],
+    // The host's answer is true as soon as it starts loading the text
+    // editor, which arrives later, or never when its load fails: focus is
+    // already on the canvas by then, not on the button that went.
+    ["is opened by an editor still loading, or failing to", true],
+  ])(
+    "moves focus to the canvas where the text block %s",
+    async (_case, opens) => {
+      const frame = document.createElement("iframe");
+      document.body.append(frame);
+      try {
+        const { editor, onEditText } = mount({ opens, frame });
+        await act(async () => undefined);
+        const button = typingButton() as HTMLElement;
+        button.focus();
+        act(() => {
+          fireEvent.click(button);
+        });
+        await act(async () => undefined);
+        expect(editor().document.nodes).toHaveLength(2);
+        expect(onEditText).toHaveBeenCalledTimes(1);
+        // The button went with the page's emptiness; focus didn't go with it.
+        expect(button.isConnected).toBe(false);
+        expect(document.activeElement).toBe(frame);
+      } finally {
+        frame.remove();
+      }
     }
-  });
+  );
 
   it("adds the text block alone on a page with no title yet", async () => {
     const { editor, onEditText } = mount({ title: "  " });
