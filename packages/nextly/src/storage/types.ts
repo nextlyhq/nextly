@@ -26,6 +26,15 @@ export interface UploadOptions {
   collection?: string;
   /** Optional Content-Disposition header value (e.g., 'attachment' for SVG security) */
   contentDisposition?: "inline" | "attachment";
+  /**
+   * The file is never rewritten: a changed version is stored as a new file
+   * (a thumbnail made from an original). An adapter that gives each upload a
+   * key of its own can then store a cache header that lets a browser keep it
+   * for a year without asking again; an adapter whose key can be reused, or
+   * that sets no per-file header, ignores this. Optional, so an adapter
+   * written before it keeps working.
+   */
+  immutable?: boolean;
 }
 
 export interface UploadResult {

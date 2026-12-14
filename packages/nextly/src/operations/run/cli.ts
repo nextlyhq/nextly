@@ -71,7 +71,8 @@ import { assembleOperationList, type OperationList } from "../list";
 
 import { SITE_ACTIVITY_LOG } from "./activity";
 import { LOCAL_AND_DEPLOY_APPROVALS } from "./approval";
-import { LOCAL_SITE, localCaller } from "./local-door";
+import { localCaller } from "./local-door";
+import { LOCAL_SITE } from "./local-site";
 import { RUN_EXIT_CODES, type OperationRunOutcome } from "./request";
 
 /** What a built command's run is handed: the operation, and the command Commander parsed. */

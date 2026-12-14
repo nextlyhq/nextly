@@ -6,6 +6,7 @@ import { useCallback, useState } from "react";
 
 import { SettingsLayout } from "@admin/components/features/settings/SettingsLayout";
 import { DeleteWebhookDialog } from "@admin/components/features/webhooks/DeleteWebhookDialog";
+import { testNotSentWords } from "@admin/components/features/webhooks/deliveryStatus";
 import { resendOffer } from "@admin/components/features/webhooks/status";
 import { WebhookTable } from "@admin/components/features/webhooks/WebhookTable";
 import { Plus } from "@admin/components/icons";
@@ -91,7 +92,10 @@ const WebhooksContent: React.FC = () => {
     (webhook: WebhookEndpointSummary) => {
       doTest(webhook.id, {
         onSuccess: result => {
-          if (result.delivered) {
+          const notSent = testNotSentWords(result, webhook);
+          if (notSent !== undefined) {
+            toast.info(notSent.title, { description: notSent.description });
+          } else if (result.delivered) {
             toast.success("Test event delivered", {
               description: `Responded ${result.statusCode} in ${result.latencyMs}ms.`,
             });

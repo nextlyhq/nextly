@@ -120,6 +120,7 @@ import {
   respondList,
   respondMutation,
 } from "./response-shapes";
+import { storedFileCacheControl } from "./stored-file-response";
 import {
   answerForStoredAddress,
   collectionsOfAddress,
@@ -312,9 +313,11 @@ async function gateMediaRoute(
  * of drawing local media, since its session never reaches the uploads route.
  * Asked what the uploads route asks: the read permission of every collection
  * the address can belong to (`collectionsOfAddress`), and refused as if
- * absent. Kept by the browser alone and revalidated by its `ETag` on each
- * use. Only the gated mount has it: the public one's visitors use the uploads
- * route itself.
+ * absent. Kept by the browser alone: a year and `immutable` for a file under
+ * a generated key, whose address never names other bytes (the uploads route's
+ * rule), so a reload asks for none of a page's thumbnails again; revalidated
+ * by its `ETag` on each use otherwise (`storedFileCacheControl`). Only the gated mount has it: the
+ * public one's visitors use the uploads route itself.
  *
  * An address no local storage gives out (a public image of the site's own)
  * is sent on to itself, whoever asks: it is no stored file, so no
@@ -334,7 +337,9 @@ async function serveStoredFileOnMount(
   }
   const answer = await answerForStoredAddress(request, address, {
     withBody: true,
-    cacheControl: "private, no-cache",
+    // The uploads route's rule by the key, for the browser alone, judged on
+    // the canonical stored path the address opens.
+    cacheControl: storedPath => storedFileCacheControl(storedPath, "private"),
   });
   return answer ?? storedFileRefusal(request);
 }

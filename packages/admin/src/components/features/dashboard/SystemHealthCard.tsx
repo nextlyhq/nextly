@@ -37,6 +37,7 @@ import {
   healthSummary,
   pluginDetails,
   runtimeDetails,
+  searchKeptOut,
   systemHealthFacts,
   type HealthAction,
   type HealthDetail,
@@ -47,12 +48,15 @@ import {
   useCopyDiagnostics,
   type CopyDiagnostics,
 } from "./use-copy-diagnostics";
+import { useSearchCheck } from "./use-search-check";
 
 /**
  * System health, for super-admins: one status line, then the Nextly version,
  * the environment, the database, whether its connection is encrypted,
- * migrations, storage, email, background jobs and whether scheduled work is
- * running; and "Copy diagnostics" and "Details" at its foot. Details opens a drawer adding the runtime, the plugins
+ * migrations, storage, email, off production whether search engines are told
+ * to stay away (asked of the site's home page, `useSearchCheck`), background
+ * jobs and whether scheduled work is running; and "Copy diagnostics" and
+ * "Details" at its foot. Details opens a drawer adding the runtime, the plugins
  * and the exact report "Copy diagnostics" copies.
  *
  * A declared widget's view: the frame draws loading and error, and this draws
@@ -68,7 +72,11 @@ export const SystemHealthCard: React.FC<DeclaredComponentProps> = ({
   data,
 }) => {
   const now = useNowTick();
-  const facts = useMemo(() => systemHealthFacts(data, now), [data, now]);
+  const search = useSearchCheck(searchKeptOut(data) === true);
+  const facts = useMemo(
+    () => systemHealthFacts(data, now, search),
+    [data, now, search]
+  );
   const summary = useMemo(() => healthSummary(facts), [facts]);
   const [detailsOpen, setDetailsOpen] = useState(false);
   // A refused copy opens Details on the report it just read, so it is not read
@@ -246,11 +254,14 @@ function FactAction({ action }: { action: HealthAction }) {
       asChild
       size="sm"
       variant="outline"
-      className="h-7 shrink-0 rounded-md px-2.5 text-xs"
+      className="h-7 shrink-0 gap-1 rounded-md px-2.5 text-xs"
     >
       {action.external ? (
         <a href={action.href} target="_blank" rel="noopener noreferrer">
           {action.label}
+          {action.icon === "external" && (
+            <Icons.ExternalLink aria-hidden className="size-3" />
+          )}
         </a>
       ) : (
         <Link href={action.href}>{action.label}</Link>

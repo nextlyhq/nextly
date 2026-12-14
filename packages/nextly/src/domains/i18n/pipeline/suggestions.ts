@@ -24,8 +24,6 @@ import { DOCUMENT_VERSION_KEY } from "../../../lib/system-columns";
 import { TRANSLATION_PROVENANCE_TABLE } from "../../../schemas/translation-provenance";
 import { withOnWritten } from "../../../shared/lib/on-written";
 import { isPlainObject } from "../../../shared/lib/plain-copy";
-import { lockActivityActor } from "../../audit/activity-actor-lock";
-import { recordTranslationReview } from "../../audit/record-activity";
 import { transactionTableProbe } from "../../dashboard/table-presence";
 import { componentSourceReaderOf } from "../provenance/component-source-text";
 import {
@@ -54,7 +52,11 @@ import {
 } from "./document-access";
 import { restoreStoredTexts, shownTextValues } from "./document-texts";
 import { readableTexts } from "./document-units";
-import { registeredEntity, translationTableOf } from "./source-review";
+import {
+  registeredEntity,
+  reviewActivityWriters,
+  translationTableOf,
+} from "./source-review";
 import { translationSuggestionsPresent } from "./suggestion-rows";
 import {
   keepSuggestion,
@@ -406,6 +408,9 @@ export async function dismissSuggestion(
     [text === undefined ? [{ field }] : pathOf(address)]
   );
   const { adapter } = reading;
+  // Loaded where a dismissal is recorded (`reviewActivityWriters`).
+  const { lockActivityActor, recordTranslationReview } =
+    await reviewActivityWriters();
   await adapter.transaction(async tx => {
     // Who dismisses it first, before the document's row (`lockActivityActor`).
     await lockActivityActor(

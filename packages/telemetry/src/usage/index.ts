@@ -70,6 +70,7 @@ export type { ExitRequest, FlushOptions } from "./sender.js";
 export {
   openSiteUsage,
   openToolsUsage,
+  usageDebug,
   type SiteUsageOptions,
   type SiteUsageSession,
   type ToolsUsageOptions,

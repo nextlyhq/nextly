@@ -1,6 +1,7 @@
 import { detectArch, detectOs, detectPackageManager } from "../environment.js";
 
 import { detectAgent, type DetectAgentOptions } from "./agent.js";
+import { buildProject } from "./build-stamp.js";
 import { nodeMajor } from "./builders.js";
 import {
   type SITE_ENVIRONMENTS,
@@ -34,8 +35,9 @@ import { basePropertiesFor, checkEvent } from "./validate.js";
 //
 // `NEXTLY_TELEMETRY_DEBUG=1` prints each event that would be sent and sends
 // nothing: to standard error from the installer and the CLI, to the server
-// log from a site. `NEXTLY_TELEMETRY_PROJECT=test` marks the run's events for
-// the test project.
+// log from a site. Only a published release sends to the production project,
+// and `NEXTLY_TELEMETRY_PROJECT=test` sends even a release's run to the test
+// project; every other build sends to the test project (`build-stamp.ts`).
 
 export interface UsageSession<E extends string, D> {
   /** Whether usage data is on for this run, and if not, which rule said so. */
@@ -106,9 +108,39 @@ export type SiteUsageSession = UsageSession<
   SiteDecision
 >;
 
-/** The line debug mode prints for one event. */
-function debugLine(event: string, properties: object): string {
-  return `nextly usage data (debug, not sent): ${event} ${JSON.stringify(properties)}`;
+/**
+ * The line debug mode prints for one event, naming the project it would go
+ * to, so the run's mark can be checked where it is printed.
+ */
+function debugLine(
+  project: UsageProject,
+  event: string,
+  properties: object
+): string {
+  return `nextly usage data (debug, not sent, project ${project}): ${event} ${JSON.stringify(properties)}`;
+}
+
+/**
+ * Whether the run is in debug mode, which prints what it would send and
+ * sends nothing.
+ *
+ * @experimental
+ */
+export function usageDebug(env: Env): boolean {
+  return isSwitchedOn(env.NEXTLY_TELEMETRY_DEBUG);
+}
+
+/**
+ * The PostHog project a run's events go to: the one place that decides it.
+ * Production only from a published release (`build-stamp.ts`), and the test
+ * project from every other build. `NEXTLY_TELEMETRY_PROJECT=test` sends even
+ * a release's run to the test project; no value of it sends an unreleased
+ * build's events to production.
+ */
+function usageProject(env: Env): UsageProject {
+  return env.NEXTLY_TELEMETRY_PROJECT?.trim().toLowerCase() === "test"
+    ? "test"
+    : buildProject();
 }
 
 function inertSession<D>(decision: D): UsageSession<never, D> {
@@ -129,13 +161,9 @@ function inertSession<D>(decision: D): UsageSession<never, D> {
  * one so it cannot send by mistake.
  */
 function senderFor(env: Env, opts: CommonOptions): Sender | null {
-  if (isSwitchedOn(env.NEXTLY_TELEMETRY_DEBUG)) return null;
-  const project: UsageProject =
-    env.NEXTLY_TELEMETRY_PROJECT?.trim().toLowerCase() === "test"
-      ? "test"
-      : "production";
+  if (usageDebug(env)) return null;
   return createSender({
-    project,
+    project: usageProject(env),
     ...(opts.endpoint ? { endpoint: opts.endpoint } : {}),
     ...(opts.fetch ? { fetch: opts.fetch } : {}),
     ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
@@ -173,7 +201,9 @@ function liveSession<E extends string, D>(
   opts: CommonOptions,
   defaultDebugWrite: (line: string) => void
 ): UsageSession<E, D> {
-  const sender = senderFor(opts.env ?? process.env, opts);
+  const env = opts.env ?? process.env;
+  const sender = senderFor(env, opts);
+  const project = usageProject(env);
   const debugWrite = opts.debugWrite ?? defaultDebugWrite;
   const now = opts.now ?? (() => new Date());
   const validId = isSourceId(source, distinctId);
@@ -195,7 +225,7 @@ function liveSession<E extends string, D>(
       const checked = checkEvent(source, event, { ...own, ...base });
       if (!checked) return;
       if (!sender) {
-        debugWrite(debugLine(event, checked));
+        debugWrite(debugLine(project, event, checked));
         return;
       }
       const wire: WireEvent = {

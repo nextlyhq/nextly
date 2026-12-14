@@ -137,6 +137,7 @@ export async function testEndpoint(id: string): Promise<WebhookTestResult> {
     latencyMs: result.latencyMs,
     error: result.error,
     responseSnippet: result.responseSnippet,
+    notSent: result.notSent,
   };
 }
 

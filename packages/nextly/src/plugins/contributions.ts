@@ -33,6 +33,7 @@ import type {
   ComponentPath,
 } from "./admin-contributions";
 import type { AITaskDeclaration } from "./ai-tasks/types";
+import type { PluginArchiveDeclaration } from "./archive/types";
 import type { PluginAuthContributions } from "./auth-contributions";
 import type { ContentTypeScope } from "./content-type-scope";
 import type { EntityTransform } from "./entity-transforms";
@@ -1218,6 +1219,18 @@ export interface PluginContributions<W extends AnyWidget = AnyWidget> {
    * plugin's own: no other plugin can name, read or spend them.
    */
   limits?: Record<string, LimitRule>;
+
+  /**
+   * @experimental How this plugin's own data goes into an archive (an export,
+   * a backup) and comes back out of one (an import, a restore): its tables'
+   * rows a page at a time and back with an ID map, each column's label, what
+   * it rebuilds rather than archives, and the references its field types
+   * hold. Its collections and Singles go into archives like any other
+   * content without it. A plugin that keeps tables of its own and declares
+   * none of this is listed as "not included" wherever an archive says what
+   * it holds. See {@link PluginArchiveDeclaration}.
+   */
+  archive?: PluginArchiveDeclaration;
 }
 
 /**

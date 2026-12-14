@@ -30,8 +30,12 @@ const cachedTemplates: { data: unknown } = { data: undefined };
 vi.mock("@admin/hooks/queries/useEmailTemplates", () => ({
   useEmailTemplates: () => cachedTemplates,
 }));
+// What the sending settings answer, the site's email rule among them; read
+// only by a reader who may read the providers.
+const sendingSettings: { data: unknown } = { data: undefined };
 vi.mock("@admin/hooks/queries/useEmailProviders", () => ({
   useEmailProviders: () => ({ data: undefined }),
+  useSendingSettings: () => sendingSettings,
 }));
 // The grants the reader holds; read-email-deliveries alone unless a case adds more.
 const held = new Set<string>(["read-email-deliveries"]);
@@ -297,5 +301,44 @@ describe("searching by address", () => {
       expect.anything(),
       { search: undefined }
     );
+  });
+});
+
+describe("a send the log took, on a local site", () => {
+  const LOGGED = activityRow({
+    kind: "delivery",
+    id: "d-log",
+    createdAt: "2026-11-16T11:00:00.000Z",
+    status: "sent",
+    template: { slug: "password-reset" },
+    provider: { id: null, type: "log", origin: "code" },
+    recipientKinds: ["to"],
+    failureReason: null,
+    attempts: null,
+    nextAttemptAt: null,
+    erased: false,
+  });
+
+  it("names the local site for a reader who may read the providers", () => {
+    held.add("read-email-providers");
+    sendingSettings.data = { rule: { environment: "local", route: "log" } };
+    activity({ rows: [LOGGED] });
+    render(<ActivityScreen />);
+    expect(
+      screen.getAllByText("Written to the log (local site)").length
+    ).toBeGreaterThan(0);
+    held.delete("read-email-providers");
+    sendingSettings.data = undefined;
+  });
+
+  it("names no site to a reader who may not, from what is cached", () => {
+    sendingSettings.data = { rule: { environment: "local", route: "log" } };
+    activity({ rows: [LOGGED] });
+    render(<ActivityScreen />);
+    expect(screen.getAllByText("Written to the log").length).toBeGreaterThan(0);
+    expect(
+      screen.queryAllByText("Written to the log (local site)")
+    ).toHaveLength(0);
+    sendingSettings.data = undefined;
   });
 });

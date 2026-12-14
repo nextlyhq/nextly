@@ -85,6 +85,12 @@ type BlobCredentials = { token: string } | { storeId: string };
 const PRIVATE_CACHE_MAX_AGE_SECONDS = 60;
 
 /**
+ * The max age, in seconds, a file whose address never names other bytes (an
+ * upload asked `immutable`) is written with: a year.
+ */
+const IMMUTABLE_MAX_AGE_SECONDS = 31536000;
+
+/**
  * The store id credentials name: the one a read-write token carries
  * (`vercel_blob_rw_<store id>_<secret>`), or the one given, without the
  * `store_` prefix Vercel's dashboard shows. `undefined` for a token naming no
@@ -282,7 +288,7 @@ export class VercelBlobStorageAdapter implements IStorageAdapter {
       ...this.credentials(),
       contentType: options.contentType || options.mimeType,
       addRandomSuffix: this.resolvedConfig.addRandomSuffix,
-      cacheControlMaxAge: this.resolvedConfig.cacheControlMaxAge,
+      cacheControlMaxAge: this.maxAgeFor(options),
     });
 
     // SVGs are served via Vercel Blob's `downloadUrl` (the same URL with
@@ -940,6 +946,19 @@ export class VercelBlobStorageAdapter implements IStorageAdapter {
   // ============================================================
   // Helper Methods
   // ============================================================
+
+  /**
+   * How long, in seconds, browsers and the CDN may keep an upload. A file
+   * that is never rewritten is kept a year, whatever the setting for
+   * originals, but only when its path is unique: without the random suffix
+   * the path is the file's name, which a later upload can reuse. Blob takes
+   * only a lifetime, so it cannot also be marked `immutable`.
+   */
+  private maxAgeFor(options: UploadOptions): number {
+    return options.immutable && this.resolvedConfig.addRandomSuffix
+      ? IMMUTABLE_MAX_AGE_SECONDS
+      : this.resolvedConfig.cacheControlMaxAge;
+  }
 
   /**
    * Build pathname for Vercel Blob upload.

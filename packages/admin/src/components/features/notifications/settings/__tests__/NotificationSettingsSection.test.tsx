@@ -23,6 +23,11 @@ const server = vi.hoisted(() => ({
   asked: [] as string[],
   /** When set, a save or a reset answers only once it settles. */
   hold: null as Promise<void> | null,
+  /**
+   * Whether the site sends email, as the settings read's meta says it;
+   * `undefined` answers as a server from before it was sent.
+   */
+  emailSetUp: true as boolean | undefined,
 }));
 
 vi.mock("@admin/lib/api/protectedApi", () => ({
@@ -30,7 +35,21 @@ vi.mock("@admin/lib/api/protectedApi", () => ({
     get: vi.fn(async (path: string) => {
       server.asked.push(`GET ${path}`);
       if (path === "/notices/settings") {
-        return { items: server.rows.map(row => ({ ...row })) };
+        const count = server.rows.length;
+        return {
+          items: server.rows.map(row => ({ ...row })),
+          meta: {
+            total: count,
+            page: 1,
+            limit: Math.max(count, 1),
+            totalPages: 1,
+            hasNext: false,
+            hasPrev: false,
+            ...(server.emailSetUp === undefined
+              ? {}
+              : { emailSetUp: server.emailSetUp }),
+          },
+        };
       }
       throw new Error(`no such route: ${path}`);
     }),
@@ -161,6 +180,7 @@ async function kindsIn(heading: string): Promise<string[]> {
 beforeEach(() => {
   server.asked = [];
   server.hold = null;
+  server.emailSetUp = true;
 });
 
 describe("the Notifications section", () => {
@@ -487,6 +507,94 @@ describe("the Notifications section", () => {
     await screen.findByRole("table", { name: "For you" });
     expect(screen.queryByText(/Turned off for/)).toBeNull();
   });
+
+  it("says Email isn't set up on this site in each kind's Email cell, with no Email switch, where the site sends no email", async () => {
+    server.emailSetUp = false;
+    renderSection([
+      ASSIGNED,
+      // As the server reads a critical kind where no email goes.
+      { ...STOPPED, locked: { inApp: true, email: false } },
+      { ...ASSIGNED, kind: "workflows.mentioned", label: "Mentioned" },
+    ]);
+    // Once per kind, in place of its switch.
+    expect(
+      await screen.findAllByText("Email isn't set up on this site")
+    ).toHaveLength(3);
+    expect(screen.queryAllByRole("switch", { name: /: Email$/ })).toEqual([]);
+    // Nor how the email would go, since none goes.
+    expect(screen.queryByText("if unread after 1 hour")).toBeNull();
+    expect(screen.queryByText("at once")).toBeNull();
+    // The words sit in the Email column, one row each.
+    const forYou = screen.getByRole("table", { name: "For you" });
+    for (const each of within(forYou).getAllByRole("row").slice(1)) {
+      expect(within(each).getAllByRole("cell")[1]?.textContent).toBe(
+        "Email isn't set up on this site"
+      );
+    }
+    // In the app is untouched for a kind that is not critical: a switch,
+    // free to press.
+    for (const name of [
+      "Assigned to you: In the app",
+      "Mentioned: In the app",
+    ]) {
+      const inApp = screen.getByRole("switch", { name });
+      expect(inApp).toBeChecked();
+      expect(inApp).toBeEnabled();
+    }
+  });
+
+  it("locks a critical kind's In the app on where the site sends no email, saying why, and leaves other kinds free", async () => {
+    server.emailSetUp = false;
+    renderSection([
+      ASSIGNED,
+      // As the server reads it there: In the app on and locked, with the
+      // person's Email still on, since no email goes.
+      { ...STOPPED, locked: { inApp: true, email: false } },
+    ]);
+    const critical = await screen.findByRole("switch", {
+      name: "Release stopped: In the app",
+    });
+    expect(critical).toBeChecked();
+    expect(critical).toBeDisabled();
+    // Its own reason, beside it in its row: not the one-way reason, which
+    // would point at an Email that sends nothing.
+    const row = critical.closest("tr")!;
+    expect(
+      within(row).getByText(
+        "Critical alerts always reach your Inbox while email isn't set up on this site"
+      )
+    ).toBeVisible();
+    expect(
+      screen.queryByText("Critical alerts always reach you one way")
+    ).toBeNull();
+    const plain = screen.getByRole("switch", {
+      name: "Assigned to you: In the app",
+    });
+    expect(plain).toBeChecked();
+    expect(plain).toBeEnabled();
+    // The locked switch saves nothing when pressed.
+    await userEvent.click(critical);
+    expect(server.asked.filter(each => each.startsWith("PATCH"))).toEqual([]);
+  });
+
+  it.each([
+    ["sends email", true],
+    ["predates saying so", undefined],
+  ] as const)(
+    "offers the Email switches where the server %s",
+    async (_, emailSetUp) => {
+      server.emailSetUp = emailSetUp;
+      renderSection([ASSIGNED, STOPPED]);
+      expect(
+        await screen.findByRole("switch", { name: "Assigned to you: Email" })
+      ).toBeChecked();
+      expect(
+        screen.getByRole("switch", { name: "Release stopped: Email" })
+      ).toBeChecked();
+      expect(screen.getByText("if unread after 1 hour")).toBeVisible();
+      expect(screen.queryByText("Email isn't set up on this site")).toBeNull();
+    }
+  );
 
   it("puts every kind back at its defaults, offered only once one differs", async () => {
     renderSection([{ ...ASSIGNED, email: false, overridden: true }]);

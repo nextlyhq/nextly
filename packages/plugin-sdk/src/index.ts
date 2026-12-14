@@ -1731,6 +1731,28 @@ export type {
 export { Secret, secret, isSecret } from "./secret";
 
 /**
+ * How a plugin's own data goes into an archive (an export, a backup) and
+ * comes back out of one (an import, a restore): the types
+ * `contributes.archive` is written in, read off `PluginContributions` so they
+ * cannot drift from what core accepts.
+ * @experimental Every name here, until the archive, backup and restore built
+ *   on the declaration have shipped; its shape may still change.
+ */
+export type {
+  PluginArchiveBatch,
+  PluginArchiveDeclaration,
+  PluginArchiveIds,
+  PluginArchiveImported,
+  PluginArchiveLabel,
+  PluginArchivePage,
+  PluginArchiveRows,
+  PluginArchiveTable,
+  PluginDataImported,
+  PluginFieldReference,
+  PluginReferenceShape,
+} from "./archive";
+
+/**
  * Build a contributable email provider.
  *
  * A value export, not a type: an author calls this so their own config type is

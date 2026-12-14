@@ -21,6 +21,7 @@
 
 import { nextly } from "../../direct-api/nextly";
 import { createApiKeyExpiryAlertsJob } from "../../domains/auth/api-key-expiry-alerts";
+import { coreRunKinds, createDataRunJob } from "../../domains/data/runs";
 import {
   createDocumentLockSweepJob,
   type DocumentLockService,
@@ -43,6 +44,7 @@ import { databaseRunAs } from "../../domains/jobs/jobs-runner";
 import { createMediaFinalizeDeletesJob } from "../../domains/media/finalize-deletes-job";
 import { createMediaHashBackfillJob } from "../../domains/media/hash-backfill/backfill-job";
 import { registerNoticeKind } from "../../domains/notices/notice-kinds";
+import { createNoticeSummaryEmailJob } from "../../domains/notices/notice-summary-email";
 import type { NoticesService } from "../../domains/notices/notices-service";
 import { createPluginNoticeEmailJob } from "../../domains/notices/plugin-notice-email";
 import { SCHEDULED_WORK_NOTICE } from "../../domains/notices/scheduled-work-notice";
@@ -272,6 +274,10 @@ export function registerJobServices(ctx: RegistrationContext): void {
     // slug for every plugin: queued with the item, sent an hour later if the
     // item is still unread.
     registry.register(createPluginNoticeEmailJob(noticeEmailDeps));
+    // The summary of a kind whose email is summed up, hourly or daily: queued
+    // with the window's first notice, sent once the window has ended, for
+    // every core and plugin kind alike.
+    registry.register(createNoticeSummaryEmailJob(noticeEmailDeps));
     // The one email of a webhook the site switched off: queued in the
     // switch-off's transaction, and sent once that has committed.
     registry.register(createSwitchedOffEmailJob(noticeEmailDeps));
@@ -405,6 +411,15 @@ export function registerJobServices(ctx: RegistrationContext): void {
     registry.register(
       createGrantsContentExpiryJob({
         jobs: () => container.get<JobsRepository>("jobsRepository"),
+      })
+    );
+
+    // A long data run's passes: each takes the run's steps until the pass's
+    // deadline nears, then queues the next, so a run finishes across passes.
+    registry.register(
+      createDataRunJob({
+        db: () => adapter,
+        kinds: coreRunKinds(),
       })
     );
 

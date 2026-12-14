@@ -63,12 +63,14 @@ vi.mock("../../cli/utils/adapter", async importOriginal => ({
 
 // The site's handles: never reached here, where every run ends before the database opens, and
 // left out so the test loads none of the Direct API or the Activity log.
-vi.mock("../run/local-door", () => ({
+vi.mock("../run/local-site", () => ({
   LOCAL_SITE: {
     forAccess: () => {
       throw new Error("the site was reached");
     },
   },
+}));
+vi.mock("../run/local-door", () => ({
   localCaller: () => ({ kind: "unresolved" }),
 }));
 vi.mock("../run/activity", () => ({

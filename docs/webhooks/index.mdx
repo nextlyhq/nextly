@@ -20,6 +20,14 @@ An endpoint is a URL plus a filter describing which events it wants. Registering
 to one URL works, but filtering per endpoint means a receiver is not woken for events it
 will ignore.
 
+An endpoint's address is treated as a secret, because many carry the receiver's key (Slack,
+Discord and Zapier links do). It is stored encrypted with `NEXTLY_SECRET` and is never sent
+back: screens, alerts, logs and delivery history name it by its start, such as
+`https://hooks.slack.com/services/…`, and the API returns that as `urlPrefix`. To change an
+address, enter a new one; the old one is replaced whole. Upgrading to the release that
+encrypts addresses, `nextly migrate` encrypts the ones already saved, so it needs
+`NEXTLY_SECRET` set where it runs.
+
 ## Event types
 
 An endpoint subscribes to event types by their exact ids, or to `*` for every current and future
@@ -315,11 +323,49 @@ A `2xx` response counts as delivered. A `429` or any `5xx` is retried. Other `4x
 responses are not retried, because a receiver rejecting the request as malformed will
 reject it again.
 
+## By environment
+
+What a site sends depends on its [environment](/docs/environments) (`@experimental`), so a copy
+of your site can't call the systems production calls:
+
+| Environment  | What is sent                                                                                                                    |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| `local`      | Nothing. Each delivery is recorded as **Not sent**: "Not sent: webhooks are off on local sites".                                |
+| `staging`    | Only the webhooks switched on for this site. Every webhook starts off, and the others' deliveries are recorded as **Not sent**. |
+| `production` | Every webhook, as described above.                                                                                              |
+
+A Vercel preview deployment is a staging site. A [held](/docs/environments/held-mode) site sends
+nothing, whatever its environment.
+
+On a staging site, a webhook's page has a **Send from this staging site** switch, off until a
+person turns it on and saves. Changing it needs `update-settings` as well as `update-webhooks`,
+and each change is recorded in the [Activity log](/docs/audit-log) with who made it, before and
+after. The switch belongs to the site that set it:
+
+- Only a staging site can set it. A production site can't, so a copy of a production database
+  arrives on staging with every switch off and sends nothing until someone chooses what to send.
+- It never leaves in an export or a copy to another site; this site's own backups keep it.
+- Turning it on sends what happens from then on. A delivery already recorded as not sent stays
+  so; **Redeliver** on its page sends it, once the switch is on.
+
+**Send test** follows the same rule: a local site sends no test, and a staging site sends one
+only for a webhook switched on there. The result says it was not sent and why, and on staging how
+to turn the switch on.
+
+Over the API, `PATCH /api/webhooks/{id}` takes `sendFromStaging: true | false`, and a read of an
+endpoint returns `sendFromStaging`: `true` or `false` on a staging site, `null` elsewhere. A test
+send kept back answers `delivered: false` with `notSent`, the reason.
+
+Upgrading to the release that adds the switch, `nextly migrate` adds it, off, to every webhook you
+already have; until it has run, a staging site reads every switch as off. A site run with
+`next dev` on a database on its own machine is `local`, so its webhooks stop sending.
+
 ## An endpoint that keeps failing
 
 A delivery **fails for good** when its retries run out, when the receiver refuses it with a
-`4xx`, or when the endpoint can never be sent to (no signing secret, or an address
-deliveries may not go to). Nextly keeps count of an endpoint's deliveries that failed for
+`4xx`, or when the endpoint can never be sent to (no signing secret, an address
+deliveries may not go to, or an address this server can't read because it was encrypted
+with a different `NEXTLY_SECRET`). Nextly keeps count of an endpoint's deliveries that failed for
 good in a row. The run starts with its first failure, and any delivery that arrives ends it.
 
 - **Failing.** Once a run has lasted 12 hours with no delivery arriving, the endpoint is
@@ -342,7 +388,7 @@ good in a row. The run starts with its first failure, and any delivery that arri
   deliveries failed for good and the last one's time and error, how long events are kept
   (your [retention](/docs/webhooks/retention)), that you'll be offered to resend them once
   it's turned back on, and a link to the
-  endpoint's page, where the whole address is shown. The endpoint's creator is among them
+  endpoint's page. The endpoint's creator is among them
   while they may still manage webhooks. No other email is sent for that switch-off. The email
   is queued with the switch-off and sent by the next background jobs run
   ([background jobs](/docs/jobs)); it needs an email provider
@@ -464,11 +510,13 @@ notice while it needs you:
 ## Delivery history
 
 Deliveries are recorded so you can see what was sent, what came back and how many attempts
-it took. That history is trimmed on a schedule — see
-[retention](/docs/webhooks/retention).
+it took. A delivery the site's environment kept from being sent shows as **Not sent**, with
+the reason beneath it; it is finished, like one that failed, and makes no request. That
+history is trimmed on a schedule — see [retention](/docs/webhooks/retention).
 
 ## Related
 
 - [Retention](/docs/webhooks/retention) — how long delivery history is kept
+- [Safety defaults](/docs/environments/safety-defaults) — what each environment sends
 - [Background jobs](/docs/jobs) — work that runs outside the request
 - [ISR caching](/docs/guides/isr-caching) — updating your own pages on a change

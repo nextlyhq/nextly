@@ -21,7 +21,7 @@
 
 import { ArrowLeftRight, Link2, RotateCcw } from "lucide-react";
 import type { JSX } from "react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   Breadcrumbs,
@@ -38,7 +38,6 @@ import {
 } from "@admin/hooks/queries/useVersions";
 import { useCan } from "@admin/hooks/useCan";
 import { useLocalization } from "@admin/hooks/useLocalization";
-import { validationIssues } from "@admin/lib/api/parseApiError";
 import { formatDateTime } from "@admin/lib/dates/format";
 import { navigateTo } from "@admin/lib/navigation";
 import type {
@@ -63,7 +62,13 @@ import {
 import { useMarkVersionSeen } from "./useMarkVersionSeen";
 import { versionAuthorLabel } from "./version-author";
 import { isFieldChange } from "./version-changes";
-import { baselineLabel, type PairResolution } from "./version-pairing";
+import {
+  baselineLabel,
+  baselineOptions,
+  baselineRefusalOf,
+  useOfferedBaselines,
+  type PairResolution,
+} from "./version-pairing";
 import {
   namesServerBaseline,
   resolvePair,
@@ -125,14 +130,6 @@ export interface VersionComparePageProps {
   /** How the address asks the comparison to be drawn. */
   view?: "inline" | "side";
 }
-
-/** The baselines the older side may be, as "Compare" offers them. */
-const COMPARE_WITH: readonly { value: string; label: string }[] = [
-  { value: "previous", label: "The version before" },
-  { value: "published", label: "Currently published" },
-  { value: "draft", label: "Current draft" },
-  { value: "last-viewed", label: "The version you last looked at" },
-];
 
 /** A version as the page names it: its own name, else its number. */
 function versionName(versionNo: number, meta: VersionMeta | undefined): string {
@@ -216,17 +213,6 @@ interface DrawnComparison {
   from: number;
   to: number;
   locale: string | null;
-}
-
-/**
- * Why the server refused a baseline, in its words: nothing to compare with
- * (no current draft, nothing published, no earlier visit), or a name it does
- * not know, which it answers with the ones it does. Undefined for any other
- * failure, which is a comparison that did not load.
- */
-function baselineRefusalOf(error: unknown): string | undefined {
-  return validationIssues(error).find(issue => issue.path === "baseline")
-    ?.message;
 }
 
 /** What fills the comparison side: a failure, a reason there is no pair, or one. */
@@ -430,7 +416,13 @@ export function VersionComparePage({
     () => list.data?.pages.flatMap(page => page.items) ?? [],
     [list.data]
   );
-  const pair = resolvePair(versions, from, to, list.hasNextPage ?? false);
+  const asked = resolvePair(
+    versions,
+    from,
+    to,
+    list.hasNextPage ?? false,
+    locale
+  );
   // Derived once and given to BOTH surfaces. An infinite query flips to
   // `isError` when a LATER page fails while keeping the pages it already holds,
   // so the aggregate state says "this failed" about a page nobody asked for.
@@ -439,22 +431,48 @@ export function VersionComparePage({
   // failure that left nothing on screen is a failure of the history itself.
   const historyUnavailable = list.isError && versions.length === 0;
 
+  // The page's own opening pair asks what is live first; where the server
+  // says there is nothing live to compare with, the page opens on the newest
+  // change instead, rather than on that refusal. Once refused, it keeps to
+  // that change for this document's newest version and asks no more: the
+  // same answer has other readers (the choices ask what is published for the
+  // version shown), and one mounting asks again, whose wait would put the
+  // page back on "Loading" until the refusal came round once more.
+  const opening =
+    asked.kind === "baseline" && asked.fallback !== undefined ? asked : null;
+  const openingKey =
+    opening?.to === undefined
+      ? null
+      : `${scopeKey(scope).join(":")}#${opening.to}`;
+  const [refusedOpening, setRefusedOpening] = useState<string | null>(null);
+  const keptToFallback = openingKey !== null && refusedOpening === openingKey;
+
   // A baseline only the server resolves is asked of it; its answer names the
   // two versions compared.
   const baselineDiff = useBaselineDiff({
     scope,
-    baseline: pair.kind === "baseline" ? pair.baseline : null,
-    ...(pair.kind === "baseline" && pair.to !== undefined
-      ? { to: pair.to }
+    baseline:
+      asked.kind === "baseline" && !keptToFallback ? asked.baseline : null,
+    ...(asked.kind === "baseline" && asked.to !== undefined
+      ? { to: asked.to }
       : {}),
     // The language to pair in when the address names no version; with one,
     // the server takes that version's own.
     ...(locale !== undefined ? { locale } : {}),
   });
-  const refusal =
-    pair.kind === "baseline" && baselineDiff.isError
+  const askedRefusal =
+    asked.kind === "baseline" && baselineDiff.isError
       ? baselineRefusalOf(baselineDiff.error)
       : undefined;
+  const openingRefused = opening !== null && askedRefusal !== undefined;
+  useEffect(() => {
+    if (openingRefused && openingKey !== null) setRefusedOpening(openingKey);
+  }, [openingRefused, openingKey]);
+  const pair =
+    opening?.fallback !== undefined && (openingRefused || keptToFallback)
+      ? opening.fallback
+      : asked;
+  const refusal = pair.kind === "baseline" ? askedRefusal : undefined;
   const pairFrom = pair.kind === "pair" ? pair.from : baselineDiff.data?.from;
   const pairTo = pair.kind === "pair" ? pair.to : baselineDiff.data?.to;
   const shown = useMemo(
@@ -495,6 +513,18 @@ export function VersionComparePage({
     scopeId,
     seen ? Math.max(seen.from, seen.to) : null
   );
+
+  // The baselines the newer side can be compared with, as the editor's
+  // "Compared with" offers them: those the server has an answer for. The
+  // version the address names stands in while no pair has resolved (the
+  // baseline it asked for has nothing, say), so the others stay offered; an
+  // address naming none asks nothing until a pair is drawn.
+  const { offered } = useOfferedBaselines(scope, shown?.to ?? to ?? null);
+  const compareWith = baselineOptions({
+    offered,
+    chosen: from ?? (pair.kind === "baseline" ? pair.baseline : undefined),
+    previousLabel: "The version before",
+  });
 
   // What "Restore…" hands the editor: the version on screen, in the language
   // its loaded comparison names, which is the comparison's own and holds
@@ -753,8 +783,14 @@ export function VersionComparePage({
     { label: documentTitle || "Document", href: backHref },
     { label: "Compare" },
   ];
+  // The opening pair, once the server answered it, is said as the baseline
+  // it is ("Currently published"), not as the version that baseline found.
   const olderValue =
-    typeof from === "string" ? from : String(from ?? shown?.from ?? "");
+    typeof from === "string"
+      ? from
+      : from === undefined && pair.kind === "baseline"
+        ? pair.baseline
+        : String(from ?? shown?.from ?? "");
   const newerValue = String(shown?.to ?? to ?? "");
   const newerMeta = metaOf(Number(newerValue));
   // The newer side's language: its record where it is loaded, else what the
@@ -846,14 +882,11 @@ export function VersionComparePage({
                 onChange={event => chooseFrom(event.target.value)}
               >
                 {olderValue === "" ? <option value="">Choose…</option> : null}
-                {/* A baseline another feature registered, named by the
-                    address, is offered as itself, so the control says what
-                    is compared rather than showing another choice. */}
-                {typeof from === "string" &&
-                !COMPARE_WITH.some(option => option.value === from) ? (
-                  <option value={from}>{baselineLabel(from)}</option>
-                ) : null}
-                {COMPARE_WITH.map(option => (
+                {/* The editor's "Compared with" choices: a baseline named by
+                    the address is offered as itself even where it has
+                    nothing to compare, so the control says what is
+                    compared rather than showing another choice. */}
+                {compareWith.map(option => (
                   <option key={option.value} value={option.value}>
                     {option.label}
                   </option>

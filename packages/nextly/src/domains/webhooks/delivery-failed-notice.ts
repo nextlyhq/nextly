@@ -56,6 +56,7 @@ const DELIVERY_PROBLEMS = [
   "blocked-address",
   "no-signing-secret",
   "unreadable-signing-secret",
+  "unreadable-address",
 ] as const;
 
 export type DeliveryProblem = (typeof DELIVERY_PROBLEMS)[number];
@@ -99,6 +100,8 @@ function problemWords(data: FailedDeliveryNoticeData): string {
       return "the webhook has no signing secret";
     case "unreadable-signing-secret":
       return "the webhook's signing secret could not be read";
+    case "unreadable-address":
+      return "the webhook's address could not be read on this server";
   }
 }
 
@@ -223,9 +226,8 @@ export const WEBHOOK_DELIVERY_FAILED_NOTICE: OperationalNoticeKind<FailedDeliver
         ? new Set<string>()
         : webhooksNoLongerDelivering(db, ids);
     },
-    // Its defaults: in the app, and by email at most once an hour. Declared
-    // for when notice emails follow each kind's channels; until then nothing
-    // emails this kind.
+    // Its defaults: in the app, and by email at most once an hour, as one
+    // summary of the hour's failed deliveries to each person it reaches.
     channels: { inApp: true, email: true, emailTiming: "hourly" },
   });
 
@@ -240,7 +242,8 @@ function notices(): NoticesService | undefined {
 export interface FailedDelivery {
   id: string;
   webhookId: string;
-  url: string;
+  /** The address's scheme, host and start of path; never the address. */
+  urlPrefix: string;
   problem: DeliveryProblem;
   status?: number;
   /** When the failure was recorded. */
@@ -430,7 +433,7 @@ export function deliveryFailureAlerts(
           subjectId: delivery.webhookId,
           occurrence,
           data: {
-            host: webhookHost(delivery.url),
+            host: webhookHost(delivery.urlPrefix),
             problem: delivery.problem,
             ...(delivery.status === undefined
               ? {}
