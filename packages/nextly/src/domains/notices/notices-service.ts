@@ -394,7 +394,9 @@ function identityOf(
  */
 export async function kindVisibleTo(
   kind: NoticeKind<unknown>,
-  userId: string
+  userId: string,
+  // The notice being recorded, when one is: see the kind's `visible`.
+  recording?: { subjectId: string; data: unknown }
 ): Promise<boolean> {
   if (
     kind.audience !== undefined &&
@@ -402,7 +404,7 @@ export async function kindVisibleTo(
   ) {
     return false;
   }
-  return kind.visible === undefined || kind.visible(userId);
+  return kind.visible === undefined || kind.visible(userId, recording);
 }
 
 export class NoticesService {

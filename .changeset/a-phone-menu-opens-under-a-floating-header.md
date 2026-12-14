@@ -27,7 +27,6 @@
 "@nextlyhq/module-specifiers": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
-"@nextlyhq/mcp": patch
 ---
 
 A Menu's phone menu set to "Below the header" opens under the header's bar when that bar is Fixed, Absolute or floating over the hero, rather than at the top of the page over the bar. Its top never goes above the window either, so in Firefox "Close" and the first links no longer open off screen after the page has scrolled.
