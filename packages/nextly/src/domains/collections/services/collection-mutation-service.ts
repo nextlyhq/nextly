@@ -3766,7 +3766,9 @@ export class CollectionMutationService extends BaseService {
    * read from the rows it removes (`buildEventDocument`). The localized
    * readiness the read consults is resolved here, before the transaction, as
    * the delete resolves it: inside one, a read can only consult what is
-   * already resolved. The reader answers undefined where no such entry is.
+   * already resolved. The reader answers undefined where no such entry is,
+   * and with the document the language it holds the translation of, where
+   * the collection is localized, so the event names it as a create's does.
    */
   async eventDocumentReader(
     collectionName: string
@@ -3774,7 +3776,9 @@ export class CollectionMutationService extends BaseService {
     (
       tx: TransactionContext,
       entryId: string
-    ) => Promise<Record<string, unknown> | undefined>
+    ) => Promise<
+      { document: Record<string, unknown>; locale?: string } | undefined
+    >
   > {
     await this.warmLocalizedReadiness(collectionName);
     return async (tx, entryId) => {
@@ -3789,7 +3793,7 @@ export class CollectionMutationService extends BaseService {
         where: this.whereEq("id", entryId),
       });
       if (!row) return undefined;
-      const { document } = await this.buildEventDocument(current, {
+      return this.buildEventDocument(current, {
         collectionName,
         entryId,
         tableName,
@@ -3799,7 +3803,6 @@ export class CollectionMutationService extends BaseService {
           []) as FieldDefinition[],
         locale: this.localization?.defaultLocale,
       });
-      return document;
     };
   }
 

@@ -146,7 +146,9 @@ export interface RestoreDeps {
   eventDocument(
     tx: TransactionContext,
     id: string
-  ): Promise<Record<string, unknown> | undefined>;
+  ): Promise<
+    { document: Record<string, unknown>; locale?: string } | undefined
+  >;
 }
 
 /**
@@ -1262,7 +1264,7 @@ async function restoredEventDocument(
   deps: RestoreDeps,
   record: TrashRecord,
   eventFields: readonly SensitiveFieldSource[]
-): Promise<Record<string, unknown>> {
+): Promise<{ document: Record<string, unknown>; locale?: string }> {
   const written = await deps.eventDocument(tx, record.itemId);
   if (written === undefined) {
     throw NextlyError.internal({
@@ -1272,10 +1274,15 @@ async function restoredEventDocument(
       },
     });
   }
-  return sanitizedChange({
-    data: written,
-    sensitiveFields: sensitiveFieldPaths(eventFields),
-  }).data;
+  return {
+    document: sanitizedChange({
+      data: written.document,
+      sensitiveFields: sensitiveFieldPaths(eventFields),
+    }).data,
+    // The language the document holds the translation of, where the
+    // collection is localized.
+    ...(written.locale === undefined ? {} : { locale: written.locale }),
+  };
 }
 
 /**
@@ -1520,7 +1527,12 @@ export async function restoreTrashedEntry(
     // group whose target is gone) is left out of it too; hidden and password
     // values are stripped as every delivery strips them. Every language and
     // the shared fields came back, as a create's do.
-    const document = await restoredEventDocument(tx, deps, record, eventFields);
+    const { document, locale } = await restoredEventDocument(
+      tx,
+      deps,
+      record,
+      eventFields
+    );
     await withWriteParts(WHOLE_DOCUMENT, () =>
       recordMutationEvent(tx, {
         type: "entry.created",
@@ -1528,6 +1540,8 @@ export async function restoreTrashedEntry(
           kind: "entry",
           collection: record.scopeSlug,
           id: record.itemId,
+          // Named as a create's is: the document is this language's.
+          ...(locale === undefined ? {} : { locale }),
         },
         data: document,
         previous: null,

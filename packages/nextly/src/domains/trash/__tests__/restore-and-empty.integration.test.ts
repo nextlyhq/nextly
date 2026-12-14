@@ -789,6 +789,9 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(restored?.data).toMatchObject({ id, title: "Hello" });
     // Every language and the shared fields came back.
     expect(restored?.shared).toBe(true);
+    // Its document is one language's translation, named as a create's is.
+    expect(plain.resource.locale).toBe("en");
+    expect(restored?.resource.locale).toBe("en");
   });
 
   it("emptying removes the entry for good and ends its history", async () => {
