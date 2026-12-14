@@ -27,7 +27,7 @@ Checked against `nextly` 0.0.2-alpha.67 with Next.js 16.4. Run
   or later within 19.x), with the App Router (`app/` or `src/app/`). The
   [supported versions](https://nextlyhq.com/docs/getting-started/installation#requirements)
   are kept current there.
-- Node.js `^22.12.0 || >=24.0.0`. Node 20 and Node 23 are not supported.
+- Node.js `^22.22.2 || ^24.15.0 || >=26.0.0`. Node 20, 23 and 25 are not supported.
 - A clean git working tree, so every change below is visible in one diff.
 
 ## 1. Run the generator in the project root
