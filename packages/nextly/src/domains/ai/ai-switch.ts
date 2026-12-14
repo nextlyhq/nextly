@@ -278,20 +278,5 @@ export function aiTurnedOff(): boolean {
  * `ai: "off"` is not read yet.
  */
 export function aiLockRecorded(): boolean {
-  return globalForAILock.__nextly_aiLockedOff !== undefined;
-}
-
-/**
- * Which switch holds AI off on this site, for a refusal or a screen that must
- * name it: `environment` for `NEXTLY_AI=off`, `configuration` for the
- * config's `ai: "off"`, or null while AI is not locked off.
- *
- * Derived from {@link aiTurnedOff}, so it never names a switch where that
- * answer is open: the environment's `off` is named first, as it wins; a lock
- * the environment does not hold now is the configuration's, the only other
- * source a boot records.
- */
-export function aiLockedBy(): "environment" | "configuration" | null {
-  if (!aiTurnedOff()) return null;
-  return aiLockSource({ environment: process.env }) ?? "configuration";
+  return globalForAILock.__nextly_aiLockSource !== undefined;
 }

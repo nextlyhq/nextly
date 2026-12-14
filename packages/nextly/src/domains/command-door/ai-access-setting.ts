@@ -26,7 +26,7 @@ import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import type { RequestActor } from "../../auth/request-actor";
 import { NextlyError } from "../../errors/nextly-error";
 import { AI_ACCESS_LEVEL_LABELS, type AIAccessLevel } from "../ai/ai-contract";
-import { aiLockRecorded, aiLockedBy } from "../ai/ai-switch";
+import { aiLockRecorded, aiLockSourceOfBoot } from "../ai/ai-switch";
 import type { MetaService } from "../meta/services/meta-service";
 
 import {
@@ -41,7 +41,7 @@ import {
 
 /** The switch holding the level at Off on this site now, or null. */
 function currentLock(): AIAccessLock | null {
-  return aiAccessLockOf(aiLockedBy());
+  return aiAccessLockOf(aiLockSourceOfBoot());
 }
 
 /**
