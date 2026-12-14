@@ -609,6 +609,87 @@ export default defineConfig({ plugins });
     });
   });
 
+  describe("what the run installs", () => {
+    it("installs a companion it could not read at its declared range, never as a bare name", async () => {
+      registry = fixtureRegistry({
+        packages: {
+          "@acme/p": {
+            name: "@acme/p",
+            "dist-tags": { latest: "1.0.0" },
+            versions: {
+              "1.0.0": {
+                ...PLAIN.manifest,
+                nextly: {
+                  format: 1,
+                  core: ">=0.0.2-alpha.0",
+                  databases: ["sqlite"],
+                  companions: { "@acme/helper": "^1.0.0" },
+                },
+              },
+            },
+          },
+        },
+      });
+      await installed(PLAIN);
+      expect(await add()).toBeUndefined();
+      expect(install.runs).toEqual([
+        ["pnpm", "add", "@acme/p@1.0.0", "@acme/helper@^1.0.0"],
+      ]);
+    });
+  });
+
+  describe("a plugin already added whose newest version does not fit", () => {
+    it("checks the version the site keeps, and adds nothing", async () => {
+      install.configured = ["@acme/existing"];
+      await installed(
+        {
+          manifest: {
+            ...PLAIN.manifest,
+            name: "@acme/existing",
+            nextly: {
+              format: 1,
+              core: ">=0.0.2-alpha.0",
+              databases: ["sqlite"],
+            },
+          },
+          entry: `export const existingPlugin = { name: "@acme/existing", version: "1.0.0", nextly: "*" };\n`,
+        },
+        "@acme/existing"
+      );
+      registry = fixtureRegistry({
+        packages: {
+          "@acme/existing": {
+            name: "@acme/existing",
+            "dist-tags": { latest: "2.0.0" },
+            versions: {
+              "1.0.0": { ...PLAIN.manifest, name: "@acme/existing" },
+              "2.0.0": {
+                ...PLAIN.manifest,
+                name: "@acme/existing",
+                version: "2.0.0",
+                nextly: {
+                  format: 1,
+                  core: ">=99.0.0",
+                  databases: ["sqlite"],
+                },
+              },
+            },
+          },
+        },
+      });
+      const { plan } = await run("@acme/existing", { plan: true, json: true });
+      expect(plan.alreadyAdded).toEqual({ version: "1.0.0" });
+      expect(plan.plugin).toMatchObject({
+        version: "1.0.0",
+        readFrom: "installed",
+      });
+      expect(plan.fit).toMatchObject({ checked: true, fits: true });
+      // The newer version does not fit, so none is offered.
+      expect(plan.newerVersion).toBeNull();
+      expect(install.runs).toEqual([]);
+    });
+  });
+
   describe("refusals before anything is read or installed", () => {
     it("refuses --site, reading nothing", async () => {
       await expect(run("seo", { site: "production" })).rejects.toMatchObject({

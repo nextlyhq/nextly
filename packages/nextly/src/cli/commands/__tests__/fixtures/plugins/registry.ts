@@ -218,7 +218,7 @@ export function fixtureRegistry(
   const downloads = options.downloads ?? FIXTURE_DOWNLOADS;
   const asked: string[] = [];
   return {
-    address: FIXTURE_REGISTRY_ADDRESS,
+    addressOf: () => FIXTURE_REGISTRY_ADDRESS,
     asked,
     async read(name): Promise<RegistryAnswer> {
       asked.push(name);

@@ -151,6 +151,10 @@ function project(): { cwd: string; ran: string; env: Record<string, string> } {
     ran,
     env: {
       PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+      // A home of its own, so the registry settings of this machine's
+      // ~/.npmrc (a scope's own registry) don't reach past the fixture's.
+      HOME: root,
+      USERPROFILE: root,
       npm_config_registry: registry.address,
       ...DATABASES.sqlite,
     },

@@ -381,7 +381,11 @@ async function readFromRegistry(
       target.entry &&
       fromCatalogue(target.entry, target.wanted ?? pinned, answer.reason);
     if (fallback) return fallback;
-    throw pluginRegistryUnreachable(name, registry.address, answer.reason);
+    throw pluginRegistryUnreachable(
+      name,
+      registry.addressOf(name),
+      answer.reason
+    );
   }
   const version = versionToInstall(answer.found, target.wanted, pinned);
   const manifest = version && answer.found.versions[version];
@@ -633,6 +637,32 @@ async function buildSection(
   }
 }
 
+/**
+ * The package to check. For a plugin the config registers already and
+ * `node_modules` holds, that is the installed package: it is the version the
+ * site keeps, so it is the one checked, and nothing is installed again. The
+ * registry is still asked, only for a newer version that fits; an answer it
+ * can't give changes nothing. Otherwise the package as `target` names it.
+ */
+async function readToCheck(
+  target: AddTarget,
+  added: string | undefined,
+  cwd: string,
+  options: ResolvedAddOptions,
+  registry: PluginRegistry
+): Promise<ReadPackage> {
+  if (added !== undefined && target.kind === "package") {
+    const installed = await findInstalledPackage(cwd, target.name);
+    if (installed !== undefined) {
+      const kept = await readInstalled(target.name, cwd);
+      if (options.skipInstall) return kept;
+      const answer = await registry.read(target.name);
+      return answer.kind === "found" ? { ...kept, found: answer.found } : kept;
+    }
+  }
+  return readTarget(target, cwd, options, registry);
+}
+
 /** The plan, and what the run needs of it to go on. */
 interface Planned {
   plan: PluginAddPlan;
@@ -649,15 +679,16 @@ async function planAdd(
   options: ResolvedAddOptions,
   sources: AddSources
 ): Promise<Planned> {
-  const registry = sources.registry ?? pluginRegistry();
+  const registry = sources.registry ?? pluginRegistry({ cwd });
   const target = targetOf(given, cwd);
   const notes: string[] = [];
-  const read = await readTarget(target, cwd, options, registry);
-  notes.push(...read.notes);
   const site =
     sources.site === undefined
       ? await siteFactsOf(cwd, options)
       : await sources.site();
+  const added = site.plugins[target.kind === "package" ? target.name : ""];
+  const read = await readToCheck(target, added, cwd, options, registry);
+  notes.push(...read.notes);
   const check = checkPluginFits({
     name: read.name,
     version: read.version,
@@ -667,7 +698,6 @@ async function planAdd(
   });
   const planOnly = options.plan === true || options.dryRun === true;
   const config = await configSection(read, site, cwd, options, planOnly, notes);
-  const added = site.plugins[read.name];
   const plan = pluginAddPlan({
     package: read.name,
     version: read.version,
@@ -930,7 +960,9 @@ async function installStep(
   const { logger } = context;
   const companions = plan.packages
     .filter(each => each.name !== read.name)
-    .map(each => (each.exact ? `${each.name}@${each.version}` : each.name));
+    // An exact version, or the range the declaration gives where none was
+    // read: never the bare name, which would install whatever is newest.
+    .map(each => `${each.name}@${each.version}`);
   const specs = [read.install, ...companions];
   const pm = detectPackageManager(cwd);
   const args = buildInstallArgs(pm, specs, options.dev ?? false);

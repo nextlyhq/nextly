@@ -103,6 +103,9 @@ describe("nextly add --dry-run", () => {
       const env = {
         PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
         npm_config_registry: registry.address,
+        // A home of its own, so this machine's ~/.npmrc settings stay out.
+        HOME: root,
+        USERPROFILE: root,
         DB_DIALECT: "sqlite",
       };
       const before = folderSnapshot(cwd);

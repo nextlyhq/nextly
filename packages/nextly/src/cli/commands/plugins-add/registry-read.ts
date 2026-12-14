@@ -5,12 +5,18 @@
  * own registry, how often it was downloaded last week. Nothing is downloaded
  * and nothing is written: `nextly plugins add` checks and plans from this.
  *
- * The registry is the one the package manager uses: `npm_config_registry`,
- * which npm, pnpm and yarn set for the scripts they run and a person may set
- * themselves, or npm's public registry.
+ * The registry is the one the package manager would install the package
+ * from, read from the same settings: `npm_config_*` in the environment, then
+ * the project's `.npmrc`, then the person's own `~/.npmrc`, with a scope's
+ * own registry (`@acme:registry=...`) before the default one, and the
+ * registry's token (`//host/:_authToken=...`) sent to that registry alone.
  *
  * @module cli/commands/plugins-add/registry-read
  */
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
 import rcompare from "semver/functions/rcompare.js";
 import valid from "semver/functions/valid.js";
 import maxSatisfying from "semver/ranges/max-satisfying.js";
@@ -50,8 +56,8 @@ export type RegistryAnswer =
  * network.
  */
 export interface PluginRegistry {
-  /** The registry's address, for messages. */
-  readonly address: string;
+  /** The address of the registry `name` is read from, for messages. */
+  addressOf(name: string): string;
   /** The package `name`, every version of it. */
   read(name: string): Promise<RegistryAnswer>;
   /** How many times `name` was downloaded last week, or undefined where that is not known. */
@@ -113,32 +119,126 @@ function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** The settings a `.npmrc` file holds, `${NAME}` read from `env`; none where it can't be read. */
+function npmrcSettings(
+  path: string,
+  env: Readonly<Record<string, string | undefined>>
+): Record<string, string> {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch {
+    return {};
+  }
+  const settings: Record<string, string> = {};
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line === "" || line.startsWith("#") || line.startsWith(";")) continue;
+    const at = line.indexOf("=");
+    if (at <= 0) continue;
+    const value = line
+      .slice(at + 1)
+      .trim()
+      .replace(/^(["'])(.*)\1$/, "$2")
+      .replace(/\$\{([^}]+)\}/g, (_, name: string) => env[name] ?? "");
+    settings[line.slice(0, at).trim()] = value;
+  }
+  return settings;
+}
+
+/** The `npm_config_*` settings in `env`, by the name a `.npmrc` gives them. */
+function environmentSettings(
+  env: Readonly<Record<string, string | undefined>>
+): Record<string, string> {
+  const settings: Record<string, string> = {};
+  for (const [name, value] of Object.entries(env)) {
+    const match = /^npm_config_(.+)$/i.exec(name);
+    if (match && value !== undefined && value.trim() !== "") {
+      settings[match[1].toLowerCase()] = value.trim();
+    }
+  }
+  return settings;
+}
+
+/** Where the package manager reads its registry settings from: where `nextly` runs, and who runs it. */
+export interface RegistrySettingsFrom {
+  env?: Readonly<Record<string, string | undefined>>;
+  /** The project, whose `.npmrc` is read. */
+  cwd?: string;
+  /** The person's home folder, whose `.npmrc` is read. */
+  home?: string;
+}
+
 /**
- * The registry `env` names (`npm_config_registry`), or npm's public one,
- * read with `fetch`.
+ * The registry settings as the package manager reads them: the environment
+ * over the project's `.npmrc` over the person's `~/.npmrc`.
+ */
+function registrySettings(from: RegistrySettingsFrom): Record<string, string> {
+  const env = from.env ?? process.env;
+  return {
+    ...npmrcSettings(join(from.home ?? homedir(), ".npmrc"), env),
+    ...npmrcSettings(join(from.cwd ?? process.cwd(), ".npmrc"), env),
+    ...environmentSettings(env),
+  };
+}
+
+/** The registry `name` is installed from: its scope's own, the default, or npm's. */
+function registryFor(settings: Record<string, string>, name: string): string {
+  const scope = name.startsWith("@") ? name.slice(0, name.indexOf("/")) : "";
+  const scoped = scope === "" ? undefined : settings[`${scope}:registry`];
+  return withSlash(scoped ?? settings.registry ?? NPM_REGISTRY);
+}
+
+/**
+ * The token a setting names for `registry` (`//host/path/:_authToken`), the
+ * longest match winning, so it is sent to that registry and to no other.
+ */
+function tokenFor(
+  settings: Record<string, string>,
+  registry: string
+): string | undefined {
+  const bare = registry.replace(/^[a-z]+:/i, "");
+  let best: { length: number; token: string } | undefined;
+  for (const [key, value] of Object.entries(settings)) {
+    // Case aside: a token set in the environment comes in lower case.
+    if (!key.toLowerCase().endsWith(":_authtoken")) continue;
+    const prefix = withSlash(key.slice(0, -":_authtoken".length));
+    if (bare.startsWith(prefix) && prefix.length > (best?.length ?? 0)) {
+      best = { length: prefix.length, token: value };
+    }
+  }
+  return best?.token;
+}
+
+/**
+ * The registry each package would be installed from, by the package
+ * manager's settings (`RegistrySettingsFrom`), read with `fetch`.
  */
 export function pluginRegistry(
-  options: {
-    env?: Readonly<Record<string, string | undefined>>;
-    fetch?: RegistryFetch;
-  } = {}
+  options: RegistrySettingsFrom & { fetch?: RegistryFetch } = {}
 ): PluginRegistry {
-  const env = options.env ?? process.env;
-  const address = withSlash(env.npm_config_registry?.trim() || NPM_REGISTRY);
+  const settings = registrySettings(options);
   const get: RegistryFetch =
     options.fetch ?? ((url, init) => globalThis.fetch(url, init));
-  const request = (url: string) =>
-    get(url, {
+  const request = (url: string, registry: string) => {
+    const token = tokenFor(settings, registry);
+    return get(url, {
       // The whole document: the short one installers read leaves out the
       // `nextly` key and the keywords.
-      headers: { accept: "application/json" },
+      headers: {
+        accept: "application/json",
+        ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
+      },
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
+  };
+  const addressOf = (name: string) => registryFor(settings, name);
   return {
-    address,
+    addressOf,
     async read(name) {
       try {
-        const response = await request(packageAddress(address, name));
+        const address = addressOf(name);
+        const response = await request(packageAddress(address, name), address);
         if (response.status === 404) return { kind: "missing" };
         if (!response.ok) {
           return {
@@ -156,9 +256,12 @@ export function pluginRegistry(
     },
     async weeklyDownloads(name) {
       // Only npm's public registry reports downloads; another one is not asked.
-      if (address !== NPM_REGISTRY) return undefined;
+      if (addressOf(name) !== NPM_REGISTRY) return undefined;
       try {
-        const response = await request(`${NPM_DOWNLOADS}${name}`);
+        const response = await request(
+          `${NPM_DOWNLOADS}${name}`,
+          NPM_DOWNLOADS
+        );
         if (!response.ok) return undefined;
         const body: unknown = await response.json();
         return isRecord(body) && typeof body.downloads === "number"
