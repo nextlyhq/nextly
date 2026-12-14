@@ -1,6 +1,6 @@
 {
   "name": "@nextlyhq/ui",
-  "version": "0.0.2-alpha.87",
+  "version": "0.0.2-alpha.88",
   "description": "Nextly UI — Reusable React component library for Nextly plugins and custom admin UIs",
   "license": "MIT",
   "keywords": [
@@ -121,7 +121,7 @@
     "postcss": "^8.5.6",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "rimraf": "^6.1.3",
+    "rimraf": "^6.1.5",
     "tailwindcss": "^4.3.2",
     "tsdown": "^0.23.1",
     "tsx": "^4.20.5",
