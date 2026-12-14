@@ -472,6 +472,8 @@ export function lexicalPackages(manifestDir = PACKAGE_ROOT) {
 export function developmentTexts(builds) {
   const texts = new Map();
   for (const { from, development } of builds) {
+    // Named `.mjs` for the parser only: each is an ES module whatever its
+    // own extension, and the name decides how it is parsed.
     walk(parseSource(development, `${from}.dev.mjs`).program, node => {
       const candidates =
         node.type === "TemplateLiteral"
@@ -495,23 +497,53 @@ export function developmentTexts(builds) {
 }
 
 /**
+ * Each pair of builds an `exports` map offers under the `development` and
+ * `production` conditions, as the paths it names, once per pair.
+ *
+ * Read from the map rather than from file names because the map is what a
+ * bundler resolves, so these are the two builds a build actually chooses
+ * between. File names are not a contract: Lexical published `*.dev.mjs` and
+ * `*.prod.mjs` until 0.51 made its packages ESM-only as `*.dev.js` and
+ * `*.prod.js`, and a check matching the old names then found no development
+ * build at all.
+ */
+export function conditionPairs(exportsField) {
+  const pairs = new Map();
+  const visit = value => {
+    if (value === null || typeof value !== "object") return;
+    const { development, production } = value;
+    if (typeof development === "string" && typeof production === "string") {
+      // Keyed by the development build: one subpath and its `.js` alias name
+      // the same pair, which is read once.
+      pairs.set(development, { development, production });
+    }
+    for (const nested of Object.values(value)) visit(nested);
+  };
+  visit(exportsField);
+  return [...pairs.values()];
+}
+
+/**
  * The development-only texts of every Lexical module the package's build
- * bundles: each `*.dev.mjs` beside its `*.prod.mjs` in each package's `dist`.
+ * bundles: each module's development build beside its production build, as
+ * each package's `exports` map pairs them ({@link conditionPairs}).
  */
 export function lexicalDevelopmentTexts(manifestDir = PACKAGE_ROOT) {
   const builds = [];
   for (const [from, dir] of lexicalPackages(manifestDir)) {
-    const dist = join(dir, "dist");
-    if (!existsSync(dist)) continue;
-    for (const file of readdirSync(dist).filter(name =>
-      name.endsWith(".dev.mjs")
+    const manifest = JSON.parse(
+      readFileSync(join(dir, "package.json"), "utf8")
+    );
+    for (const { development, production } of conditionPairs(
+      manifest.exports
     )) {
-      const production = join(dist, file.replace(/\.dev\.mjs$/, ".prod.mjs"));
-      if (!existsSync(production)) continue;
+      const developmentFile = join(dir, development);
+      const productionFile = join(dir, production);
+      if (!existsSync(developmentFile) || !existsSync(productionFile)) continue;
       builds.push({
         from,
-        development: readFileSync(join(dist, file), "utf8"),
-        production: readFileSync(production, "utf8"),
+        development: readFileSync(developmentFile, "utf8"),
+        production: readFileSync(productionFile, "utf8"),
       });
     }
   }

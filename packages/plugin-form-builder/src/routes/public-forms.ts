@@ -43,6 +43,7 @@ import {
 import { publicBotCheck } from "../handlers/bot-check";
 import { publicOneResponse } from "../handlers/one-response";
 import { submitForm } from "../handlers/submit-form";
+import { signedInSubmitter } from "../notices/submission-inbox";
 import type { ResolvedFormBuilderConfig } from "../types";
 import { formAvailabilityNow } from "../utils/form-closing";
 import { normalizeFormSettings } from "../utils/form-settings";
@@ -426,6 +427,10 @@ async function acceptSubmission(
         page: req.headers.get("referer") ?? undefined,
       },
       access: PUBLIC,
+      // Someone signed in who sends it is still sending it as a visitor; the
+      // session, read on the server once the submission has passed its
+      // checks, only keeps them out of the Inbox item about their own.
+      submitter: () => signedInSubmitter(ctx, req),
     },
     {
       pluginContext: ctx,

@@ -76,6 +76,12 @@ import {
   renewLock,
 } from "./api/document-lock";
 import { getHeldSite } from "./api/environment-held";
+import {
+  discardHeldSendRoute,
+  getEnvironmentSettings,
+  releaseHeldSendRoute,
+  updateTestInbox,
+} from "./api/environment-settings";
 import { buildErrorResponse } from "./api/error-response";
 import { handleFileRoute } from "./api/file-routes";
 import {
@@ -552,6 +558,37 @@ async function handleGeneralSettingsRequest(
  * two paths are told apart by the parsed method, then each takes one verb;
  * the bare path keeps the switch's two.
  */
+/** The environment routes, each by its path's method and the verb it serves. */
+async function handleEnvironmentRequest(
+  req: Request,
+  httpMethod: string,
+  method: string | undefined,
+  routeParams: Record<string, string> | undefined
+): Promise<Response> {
+  switch (method) {
+    case "getEnvironmentSettings":
+      return httpMethod === "GET"
+        ? getEnvironmentSettings(req)
+        : methodNotAllowed(req, ["GET"]);
+    case "updateTestInbox":
+      return httpMethod === "PATCH"
+        ? updateTestInbox(req)
+        : methodNotAllowed(req, ["PATCH"]);
+    case "releaseHeldSend":
+    case "discardHeldSend": {
+      if (httpMethod !== "POST") return methodNotAllowed(req, ["POST"]);
+      const id = routeParams?.id ?? "";
+      return method === "releaseHeldSend"
+        ? releaseHeldSendRoute(req, id)
+        : discardHeldSendRoute(req, id);
+    }
+    default:
+      return httpMethod === "GET"
+        ? getHeldSite(req)
+        : methodNotAllowed(req, ["GET"]);
+  }
+}
+
 async function handleUsageDataRequest(
   req: Request,
   httpMethod: string,
@@ -1945,12 +1982,11 @@ async function serveServiceRequest(
     return handleUsageDataRequest(req, httpMethod, method);
   }
 
-  // ==================== HELD SITE DIRECT DISPATCH ====================
-  // Owns its auth (requireAuthentication) and is read-only.
+  // ==================== ENVIRONMENT DIRECT DISPATCH ====================
+  // The held banner's answer and Settings › Environments; each route owns its
+  // auth (`api/environment-held`, `api/environment-settings`).
   if (service === "environment") {
-    return httpMethod === "GET"
-      ? getHeldSite(req)
-      : methodNotAllowed(req, ["GET"]);
+    return handleEnvironmentRequest(req, httpMethod, method, routeParams);
   }
 
   // ==================== DASHBOARD DIRECT DISPATCH ====================
