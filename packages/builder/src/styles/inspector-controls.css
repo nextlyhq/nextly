@@ -307,9 +307,19 @@
  * Each choice is at least as wide as its word. A toggle's buttons may shrink
  * to nothing so most strips fit any column; these hold their words instead.
  * Named through the field as well, to outweigh the toggle's own rule.
+ *
+ * Their pad is narrower than the toggle's 0.5rem, so the three words fit
+ * beside the 7.5rem label at the panel's default 320px with room to spare,
+ * even where the panel's scrollbar takes width of its own. At 0.5rem they
+ * fitted only where it takes none: on Linux its 15px left the control column
+ * 121px against the words' 122px, the row's label column gave way to the
+ * strip, and the strip started left of the Position row's control. A wider
+ * strip shares its extra room out among the choices, so the pad shows only
+ * where a choice is at its least.
  */
 .nx-background-size .nx-background-size__choices > button {
   min-width: max-content;
+  padding-inline: 0.375rem;
 }
 
 /* Inherited: drawn, but not pressed, so it never reads as set here. */
