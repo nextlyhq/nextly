@@ -62,7 +62,7 @@ A provider's `id` defaults to its `kind`. Two providers of the same kind need di
 
 Your site's requests go only to the providers you list. The package declares their hosts as its outbound hosts, and every request goes through Nextly's [plugin transport](/docs/plugins/security#outbound-requests), which reaches no other host, follows a redirect only to one of them, and refuses an address inside your network. A request it refuses fails with an error naming the provider and its address. Give each address by its host name, not an IP address, with no user name, password or query in it.
 
-A `baseURL` you give a cloud provider (every kind but `openai-compatible`) must be `https`, since the provider's key goes with every request. A model you run on the same machine, such as Ollama or LM Studio, works while the site runs in development, at `http://localhost:<port>/v1`. Bedrock regions outside AWS's standard partition, such as `cn-north-1`, aren't supported.
+A `baseURL` you give a cloud provider (every kind but `openai-compatible`) must be `https`, since the provider's key goes with every request. A model you run yourself, such as Ollama or LM Studio, works while the site runs in development, at `http://localhost:<port>/v1`. In production it's an address inside your network, so the transport refuses it until you name that host and port for `@nextlyhq/plugin-ai` under [`security.pluginPrivateHosts`](/docs/plugins/security#private-hosts-the-site-names) in your config. Bedrock regions outside AWS's standard partition, such as `cn-north-1`, aren't supported.
 
 ## Roles
 

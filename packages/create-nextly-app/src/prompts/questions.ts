@@ -233,7 +233,6 @@ export function guidedQuestions(context: QuestionsContext): FlowQuestion[] {
         { value: "local", label: "This project’s folder" },
         { value: "vercel-blob", label: "Vercel Blob" },
         { value: "s3", label: "Amazon S3" },
-        { value: "uploadthing", label: "UploadThing" },
         {
           value: "later",
           label: "Decide later",

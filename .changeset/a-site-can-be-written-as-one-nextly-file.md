@@ -3,6 +3,7 @@
 "create-nextly-app": patch
 "@nextlyhq/admin": patch
 "@nextlyhq/admin-css": patch
+"@nextlyhq/plugin-ai": patch
 "@nextlyhq/blocks-engine": patch
 "@nextlyhq/blocks-react": patch
 "@nextlyhq/ui": patch
@@ -11,7 +12,6 @@
 "@nextlyhq/adapter-mysql": patch
 "@nextlyhq/adapter-sqlite": patch
 "@nextlyhq/storage-s3": patch
-"@nextlyhq/storage-uploadthing": patch
 "@nextlyhq/storage-vercel-blob": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch

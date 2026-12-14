@@ -115,12 +115,11 @@ function png(): Promise<Buffer> {
 
 /**
  * Two uploads of one image, two records of one file's bytes: one left with
- * the fingerprint of a file it no longer holds, one with none, and tags in
- * each database's own form.
+ * the fingerprint of a file it no longer holds, one with none, and a tag
+ * list.
  */
 async function seedMedia(
-  t: TestNextly,
-  dialect: TestDialect
+  t: TestNextly
 ): Promise<{ image: Buffer; stale: string; none: string }> {
   // Two uploads of one image: two records, one file's bytes.
   const image = await png();
@@ -132,15 +131,11 @@ async function seedMedia(
     ids.push(item.id);
   }
   const [stale, none] = ids;
-  // Tags in each database's own form: SQLite keeps the list as JSON text.
+  // Tags as a list on every database: the adapter stores and reads the tag
+  // list the same way whichever database keeps it.
   await t.adapter.update(
     "media",
-    {
-      tags:
-        dialect === "sqlite"
-          ? JSON.stringify(["hero", "brand"])
-          : ["hero", "brand"],
-    },
+    { tags: ["hero", "brand"] },
     { and: [{ column: "id", op: "=", value: stale }] }
   );
   // An earlier release that replaced the file left the old fingerprint; and
@@ -185,6 +180,15 @@ async function seedPluginRowsAndSettings(t: TestNextly): Promise<void> {
     owner: ARCHIVE_PLUGIN,
     key: "greeting",
     value: JSON.stringify("Welcome aboard"),
+    isSecret: false,
+    updatedAt: new Date(),
+  });
+  // A key the plugin labels `settings`, beside `greeting`, which it labels
+  // nothing.
+  await t.adapter.insert("nextly_plugin_settings", {
+    owner: ARCHIVE_PLUGIN,
+    key: "siteTitle",
+    value: JSON.stringify("Harbor"),
     isSecret: false,
     updatedAt: new Date(),
   });
@@ -457,7 +461,7 @@ async function boot(dialect: TestDialect): Promise<Site> {
     overrideAccess: true,
   } as never);
 
-  const { image, stale, none } = await seedMedia(t, dialect);
+  const { image, stale, none } = await seedMedia(t);
   await seedPluginRowsAndSettings(t);
   return {
     t,
@@ -794,13 +798,22 @@ describeEachDialect("a site written as one .nextly file", dialect => {
       expect(read.warnings.unlabelled).toContainEqual(
         expect.objectContaining({ column: "scratch" })
       );
-      // A plugin's setting it did not declare secret moves with content.
+      // The plugin labels its settings keys, and the writer applies those
+      // labels: `siteTitle`, labelled `settings`, moves with content;
+      // `greeting`, which a plugin that labels its keys leaves unlabelled,
+      // stays home and is named among the unlabelled, rather than moving as
+      // every setting not declared secret did before the labels reached the
+      // writer; `token` is still a declared secret.
       const settings = read.json.get("settings/content.json") as {
         tables: Record<string, Array<Record<string, unknown>>>;
       };
       expect(
         settings.tables.nextly_plugin_settings?.map(row => row.key)
-      ).toEqual(["greeting"]);
+      ).toEqual(["siteTitle"]);
+      expect(read.warnings.unlabelled).toContainEqual({
+        table: "nextly_plugin_settings",
+        row: `${ARCHIVE_PLUGIN}: greeting`,
+      });
     }
   });
 

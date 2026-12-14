@@ -5,8 +5,9 @@
  * wired.
  */
 import type { PluginContext, PluginProxyHandler } from "@nextlyhq/plugin-sdk";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import { siteView } from "../../__tests__/site-view";
 import { indexNowKeyProxyHandler } from "../../connections/indexnow";
 import { plainCopyProxyHandler } from "../../outputs/ai-outputs";
 import type { ReadRules } from "../../resolver/provider";
@@ -17,13 +18,12 @@ import type { ProxySeenNotes } from "../proxy-seen";
 /** Rules read as nothing switched on; a handler that reads them reads this. */
 const readRules = (async () => ({})) as unknown as ReadRules;
 
+// A production site whose deploy names its address: the staging guard
+// reads what core holds alone, and never the rules.
 const ctx = {
   logger: { warn: vi.fn(), error: vi.fn() },
+  site: siteView({ productionAddresses: ["https://acme.example"] }),
 } as unknown as PluginContext;
-
-afterEach(() => {
-  vi.unstubAllEnvs();
-});
 
 /** Each handler, given the note-taker `seen`. */
 const handlers: [string, (seen: ProxySeenNotes) => PluginProxyHandler][] = [
@@ -38,8 +38,6 @@ const handlers: [string, (seen: ProxySeenNotes) => PluginProxyHandler][] = [
 
 describe("the Proxy seen", () => {
   it.each(handlers)("is noted by %s", async (_name, make) => {
-    // The staging guard reads the environment alone where it names the site.
-    vi.stubEnv("NEXTLY_PRODUCTION_ADDRESSES", "https://acme.example");
     const note = vi.fn(async () => undefined);
 
     // An admin address: no handler has anything to answer for it, so the

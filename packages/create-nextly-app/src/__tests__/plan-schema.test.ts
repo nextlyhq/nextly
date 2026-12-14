@@ -45,7 +45,7 @@ const ENV: PlanEnvironment = {
 const ANSWER_SETS: PlanAnswers[] = [
   {},
   { start: "blank", host: "server", db: "mysql", images: "s3" },
-  { host: "vercel", images: "uploadthing", agents: [] },
+  { host: "vercel", images: "vercel-blob", agents: [] },
   {
     start: "website",
     host: "unsure",
