@@ -51,7 +51,7 @@ import type {
   RunCaller,
   SiteHandles,
 } from "../../operations/run/request";
-import { respondAction } from "../response-shapes";
+import { respondAccepted, respondAction } from "../response-shapes";
 
 import type { CommandDoorCaller } from "./authenticate";
 
@@ -182,9 +182,6 @@ function failureOf(error: unknown): NextlyError {
   });
 }
 
-/** Accepted, not yet acted on: a run held for a person's approval. */
-const HELD_STATUS = 202;
-
 /**
  * The outcome of a run of `op` as the door answers it. A run that went
  * ahead, a dry run's plan and a held run are an action's answer, naming the
@@ -208,11 +205,11 @@ function answerOf(op: ListedOperation, outcome: OperationRunOutcome): Response {
     case "planned":
       return respondAction(`Planned ${words}. Nothing was changed.`, ended);
     case "held":
-      return respondAction(
-        `${words} waits for a person's approval.`,
-        { ...ended, approval: outcome.approval },
-        { status: HELD_STATUS }
-      );
+      // Accepted, not yet acted on: a run held for a person's approval.
+      return respondAccepted(`${words} waits for a person's approval.`, {
+        ...ended,
+        approval: outcome.approval,
+      });
     case "refused":
       throw refusalOf(outcome.error);
     case "invalid":
