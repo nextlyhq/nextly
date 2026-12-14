@@ -94,10 +94,13 @@ describe.skipIf(!TEST_DB_URL)(
 
 /**
  * The URL with a server setting every session it opens starts with, as a
- * database's or role's own default would set it.
+ * database's or role's own default would set it. node-postgres lets a URL's
+ * `options` replace the adapter's own, and with them the configured schema's
+ * `search_path`, which connect then finds missing; so the schema is named here
+ * too, as the adapter names it.
  */
 function withSessionOption(url: string | undefined, setting: string): string {
   const parsed = new URL(url ?? "");
-  parsed.searchParams.set("options", `-c ${setting}`);
+  parsed.searchParams.set("options", `-c ${setting} -c search_path=${SCHEMA}`);
   return parsed.toString();
 }

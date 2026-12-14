@@ -430,17 +430,25 @@ describe("a look's sides, named by the site's direction", () => {
     ).map(label => label.textContent);
   }
 
-  /** The spacing box's field for one side, and which logical side it writes. */
+  /**
+   * The logical side a spacing row writes, by its property and its name on
+   * screen ("Padding right"), its sides set each on their own row.
+   */
   function sideOf(name: string): string | null | undefined {
-    const box = window.document.querySelector(".nx-spacing-box");
-    expect(box).not.toBeNull();
-    return within(box as HTMLElement)
-      .getByLabelText(name)
-      .closest("[data-side]")
-      ?.getAttribute("data-side");
+    const [property = "", side = ""] = name.split(" ");
+    const group = screen.getByRole("group", { name: property });
+    const split = within(group).queryByRole("button", {
+      name: /Set each side/,
+    });
+    if (split !== null) fireEvent.click(split);
+    const row = side.charAt(0).toUpperCase() + side.slice(1);
+    return [...group.querySelectorAll(".nx-spacing-row__label")]
+      .find(label => label.textContent === row)
+      ?.closest("[data-sides]")
+      ?.getAttribute("data-sides");
   }
 
-  it("draws the spacing box with Top, Right, Bottom, Left on a left-to-right site", () => {
+  it("names the spacing rows Top, Right, Bottom, Left on a left-to-right site", () => {
     mountOnSite("ltr");
     expect(sideOf("Padding top")).toBe("blockStart");
     expect(sideOf("Padding right")).toBe("inlineEnd");
@@ -463,7 +471,7 @@ describe("a look's sides, named by the site's direction", () => {
     expect(screen.queryByText("Inline end")).toBeNull();
   });
 
-  it("mirrors the box on a right-to-left site, as a block's box does", () => {
+  it("mirrors the rows on a right-to-left site, as a block's do", () => {
     mountOnSite("rtl");
     // Inline start is the right edge on a right-to-left site.
     expect(sideOf("Padding right")).toBe("inlineStart");
@@ -484,7 +492,7 @@ describe("a look's sides, named by the site's direction", () => {
     ]);
   });
 
-  it("mirrors the box when the site's direction changes while the look is open", async () => {
+  it("mirrors the rows when the site's direction changes while the look is open", async () => {
     // The canvas is watched, as it is for a block: a page drawn again in the
     // other direction re-reads the site's direction.
     let direction: "ltr" | "rtl" = "ltr";
@@ -507,9 +515,9 @@ describe("a look's sides, named by the site's direction", () => {
     });
   });
 
-  it("draws a right-to-left site's box mirrored from the first paint", () => {
+  it("names a right-to-left site's rows mirrored from the first paint", () => {
     // Read on the first render, before any effect runs: an effect-only read
-    // would paint a left-to-right box first and mirror it a frame later.
+    // would name the rows left to right first and mirror them a frame later.
     const canvas = window.document.createElement("div");
     const real = window.getComputedStyle.bind(window);
     vi.spyOn(window, "getComputedStyle").mockImplementation(((
@@ -526,14 +534,10 @@ describe("a look's sides, named by the site's direction", () => {
     function FirstPaint(): null {
       // Runs after React's commit and before passive effects re-render.
       React.useLayoutEffect(() => {
-        const box = window.document.querySelector(".nx-spacing-box");
         seen.push(
-          box === null
-            ? undefined
-            : within(box as HTMLElement)
-                .getByLabelText("Padding right")
-                .closest("[data-side]")
-                ?.getAttribute("data-side")
+          window.document
+            .querySelector('[data-property="padding"] [data-sides]')
+            ?.getAttribute("data-sides")
         );
       }, []);
       return null;
@@ -553,7 +557,10 @@ describe("a look's sides, named by the site's direction", () => {
         <FirstPaint />
       </>
     );
-    expect(seen).toEqual(["inlineStart"]);
+    // Drawn linked from the first paint, Top & bottom first; split, the
+    // right row is the inline start.
+    expect(seen).toEqual(["blockStart blockEnd"]);
+    expect(sideOf("Padding right")).toBe("inlineStart");
   });
 
   it("names the sides left to right while the canvas can't say", () => {
